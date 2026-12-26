@@ -13,7 +13,7 @@ import { ReadingPane, useView, type Scope } from "./Workspace";
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
 	handle: string; project: string; sessionId: string; path: string;
-	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
+	pinned?: boolean; instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
 type Target = Artifact | LocalFile;
@@ -59,21 +59,21 @@ export function ArtifactLinks({ text, handle, open }: { text: string; handle: st
 	</button>);
 }
 
-async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {
+export async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {
 	const { sessionId, project, handle } = target;
 	const missing = new HostError("previewVersion", 404);
 	if (handle !== api.scope.handle) throw missing;
 	// Read the actual owner, even when the source is a parent task and
 	// the author is an archived child absent from the active task list.
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
-	if (session.id !== sessionId || (session.projectId ?? "") !== project ||
+	if (!session || session.id !== sessionId || (session.projectId ?? "") !== project ||
 		target.instance && instance(session) !== target.instance) throw missing;
 	const file = target.artifactId ? session.artifactFiles?.find(f => f.id === target.artifactId) :
 		artifactAtPath(session.artifactFiles, target.path);
 	if (!file) throw missing;
 	const { body } = await api.read("listSessionArtifactVersions", { sessionId, path: file.path }, signal);
 	if (body.path !== file.path || !Array.isArray(body.versions)) throw missing;
-	return { path: file.path, artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
+	return { session, path: file.path, artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
 }
 
 function errorLabel(error: unknown) {
@@ -184,7 +184,8 @@ function SavedFile({ api, target, select }: { api: PairedClient; target: Artifac
 	return <>
 		<small>{project || "General Chat"} / {sessionId} / {path}</small>
 		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button onClick={history.refresh}>Retry</button></>}
-		{rows.length > 0 && <label className="version">Saved version
+		{target.pinned && pinned && <strong>Delivered version · v{pinned.version} · {sizeLabel(pinned.size)}</strong>}
+		{!target.pinned && rows.length > 0 && <label className="version">Saved version
 			<select value={pinned?.version ?? ""} onChange={e => {
 				const row = rows.find(v => String(v.version) === e.target.value);
 				if (row) choose(row);

@@ -3,6 +3,7 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
+import { ready, workflow } from "./planning";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { Sheet } from "./Surface";
@@ -27,11 +28,11 @@ export function TaskStatus({ row }: { row: Session }) {
 		{merged && label !== "Merged" && <span className="merged"> · Merged PR</span>}</span>;
 }
 
-function matches(row: Session, filters: Filters) {
+function matches(row: Session, filters: Filters, delivered = false) {
 	const { needs, closed } = presentation(row);
 	const term = filters.search.trim().toLowerCase();
 	return (!filters.group || row.taskGroupId === filters.group) && (!filters.type || row.taskType === filters.type) &&
-		(filters.status !== "Needs you" || needs) && (filters.status !== "Active" || !closed) &&
+		(filters.status !== "Needs you" || needs || delivered) && (filters.status !== "Active" || !closed) &&
 		(filters.status !== "On hold" || row.taskLifecycle === "on_hold") &&
 		(filters.status !== "Completed" || row.taskLifecycle === "completed") &&
 		(!term || [title(row), row.displayName, row.id, row.issueId, ...row.prs.map(pr => "#" + pr.number)]
@@ -71,7 +72,26 @@ export function TaskList({ project, client, nav }: Props) {
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
-	const visible = rows.filter(row => matches(row, filters));
+	// Session status and unread activity cannot establish delivery. Inspect
+	// only open Planning leads in Needs you, in bounded batches.
+	const [limit, increase] = useState(40);
+	const candidates = filters.status === "Needs you" ? rows.filter(row => row.taskType === "planning" &&
+		!presentation(row).closed && matches(row, filters, true)) : [];
+	const batchRows = candidates.slice(0, limit);
+	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(batchRows.map(instance)),
+		async (api, signal) => {
+			const delivered = new Set<string>();
+			let missing = false;
+			for (const row of batchRows) {
+				signal.throwIfAborted();
+				try {
+					if (ready(await workflow(api, row, signal))) delivered.add(instance(row));
+				} catch { missing = true; }
+			}
+			return { delivered, missing };
+		});
+	const delivered = (row: Session) => !!attention.value?.delivered.has(instance(row));
+	const visible = rows.filter(row => matches(row, filters, delivered(row)));
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
 	const [batch, setBatch] = useState(0);
@@ -82,10 +102,10 @@ export function TaskList({ project, client, nav }: Props) {
 	// Sparse results (especially general sessions on a busy host) should
 	// not look empty. Bound automatic lookahead and offer another batch.
 	useEffect(() => {
-		if (!client || !more || visible.length || query.loading || query.error || pages >= batch + 5) return;
+		if (!client || !more || visible.length || attention.loading || candidates.length > limit || query.loading || query.error || pages >= batch + 5) return;
 		const timer = setTimeout(loadMore, 250);
 		return () => clearTimeout(timer);
-	}, [client, more, visible.length, query.loading, query.error, pages, batch, filters]);
+	}, [client, more, visible.length, attention.loading, candidates.length, limit, query.loading, query.error, pages, batch, filters]);
 	function update(patch: Partial<Filters>) {
 		if (!patch.status || (patch.status === "Archived") === history) resetAnchor(undefined);
 		save({ ...filters, ...patch });
@@ -100,7 +120,7 @@ export function TaskList({ project, client, nav }: Props) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		nav.select(taskRoute(row), trigger);
+		nav.select(taskRoute(row, delivered(row) ? { tab: "Results" } : undefined), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
@@ -153,7 +173,10 @@ export function TaskList({ project, client, nav }: Props) {
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
-			{query.value && !visible.length && !query.loading && !query.error &&
+			{attention.loading && <p role="status">Checking Planning deliveries…</p>}
+			{attention.value?.missing && <p role="alert">Some Planning results couldn’t be checked. Refresh tasks.</p>}
+			{candidates.length > limit && <button className="secondary" onClick={() => increase(limit + 40)}>Check more plans</button>}
+			{query.value && !visible.length && !attention.loading && candidates.length <= limit && !query.loading && !query.error &&
 				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
 					project ? "No tasks in this project." : "No general Chat sessions."}</p>}
 			{visible.map(row => {
@@ -164,7 +187,7 @@ export function TaskList({ project, client, nav }: Props) {
 					<span className="task-copy">
 						<strong>{title(row)}</strong>
 						<small>{[row.id, row.taskGroupId && groupLabel(row.taskGroupId), agent(row)].filter(Boolean).join(" · ")}</small>
-						<small><TaskStatus row={row} /> · {row.prs.length ? "PR #" + row.prs[0].number :
+						<small>{delivered(row) ? <span className="task-status attention">Review Planning result</span> : <TaskStatus row={row} />} · {row.prs.length ? "PR #" + row.prs[0].number :
 							row.workflowRef || types[row.taskType] || "Chat"}</small>
 					</span>
 					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}

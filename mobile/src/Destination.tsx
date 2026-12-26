@@ -1,5 +1,5 @@
 import { useQueue } from "./useQueue";
-import { eligibility, readItem } from "./queue";
+import { describe, eligibility, readItem } from "./queue";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
@@ -149,6 +149,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			<button disabled={!client} onClick={query.refresh}>Try again</button>
 		</>}
 	</ReadingPane>;
+	const planning = target.tab === "Results" && row.taskType === "planning" && !row.taskParentId;
 	const tabs: TaskTab[] = ["Summary"];
 	if (row.mode === "chat") tabs.push("Chat");
 	if (query.value?.lead.kind === "worker") tabs.push("Team", "Details");
@@ -171,11 +172,14 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					<small>{heading.id} · {heading.taskParentId ? "Task agent" : !project ? "General Chat" :
 						heading.kind === "orchestrator" ? "Orchestrator" : types[heading.taskType]}</small>
 					<h2>{title(heading)}</h2>
-					{target.tab !== "Details" && target.tab !== "Team" && <TaskStatus row={row} />}
+					{!planning && target.tab !== "Details" && target.tab !== "Team" && <TaskStatus row={row} />}
 				</div>
-				{["Details", "Summary", "Results"].includes(target.tab) && related?.map(item =>
+				{["Details", "Summary", "Results"].includes(target.tab) && related?.filter(item =>
+					!planning || item.leadSessionId === target.sessionId).map(item =>
 					<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
-						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}</button>)}
+						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}
+						{target.tab === "Results" && " · " + describe(item, !!queue?.view?.queue.running).phase}
+					</button>)}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? query.value?.unavailable ? <p role="alert">Task agents unavailable.</p> :
 						<Team lead={query.value!.lead} agents={query.value!.agents} nav={nav} client={client} /> :
@@ -196,14 +200,16 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					target.tab === "Run" ? <>
 						<h2>Workflow</h2><p>{row.workflowRef}</p>
 						<WorkflowFiles row={row} host={host} client={client} />
-					</> : target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav} /> : <>
+					</> : target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav}
+						refreshTask={query.refresh} stale={!!query.error || !!query.loading || !!query.value?.unavailable ||
+							!!query.value?.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : <>
 						{row.branchState && <p>{row.branch} · {row.branchState.commits} commits · {row.branchState.behind} behind</p>}
 						{row.prs.map(pr => <div key={pr.url} data-anchor={pr.url}>
 							<strong className={pr.state === "merged" ? "merged" : ""}>PR #{pr.number} · {pr.state}</strong>
 							<p>CI {pr.ci} · Review {pr.review.replaceAll("_", " ")}</p>
 						</div>)}
 					</>}
-				<button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>
+				{!planning && <button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>}
 			</section>
 		</ReadingPane>}
 	</>;

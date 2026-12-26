@@ -74,7 +74,8 @@ interface TaskWrites {
 		Required<Pick<Schema["ControllersSessionInputRequest"], "content">>;
 	resolveSessionConversationApproval: Path<"resolveSessionConversationApproval"> & Interaction &
 		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
-	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] & { command: "hold" | "release_hold" };
+	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] &
+		({ command: "hold" | "release_hold"; reason?: never } | { command: "complete"; reason: "accepted" });
 	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
 }
 interface Reads {

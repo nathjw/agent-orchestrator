@@ -281,10 +281,16 @@ internal class Operation private constructor(
                     Operation(url, "", taskLifecycle = true)
                 }
                 "applyTaskCommand" -> {
-                    fields("sessionId", "command", "expectedRevision", "requestId")
-                    require(args.text("command") in setOf("hold", "release_hold"))
+                    val revision = if (args.text("command") == "complete") {
+                        fields("sessionId", "command", "expectedRevision", "requestId", "reason")
+                        require(args.text("reason") == "accepted")
+                        args.positive("expectedRevision")
+                    } else {
+                        fields("sessionId", "command", "expectedRevision", "requestId")
+                        require(args.text("command") in setOf("hold", "release_hold"))
+                        if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
+                    }
                     require(creationId.matches(args.text("requestId")))
-                    val revision = if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
                     val body = args.filterKeys { it != "sessionId" } + ("expectedRevision" to revision)
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow"), json.toJson(body), taskLifecycle = true)
                 }

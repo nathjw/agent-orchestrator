@@ -1,0 +1,94 @@
+import { expect, it, vi } from "vitest";
+import type { PairedClient, Session, Workflow } from "./client";
+import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked, verifyFiles,
+	type Delivery, type Reference } from "./planning";
+import type { Queue } from "./queue";
+
+const lead = { id: "lead", projectId: "lab", kind: "worker", createdAt: "2026-01-01", updatedAt: "2026-01-02",
+	prs: [] as Session["prs"], statusReadiness: "ready", taskLifecycle: "open", taskType: "planning", interactionState: "available" } as Session;
+const file: Reference = { kind: "artifact", sessionId: "reader", projectId: "lab", artifactId: "saved",
+	reference: "report.md", fingerprint: "a".repeat(64), version: 2 };
+const result: Delivery = { current: true, id: "delivered", epoch: 1, taskId: lead.id, deliveredAt: "2026-01-01",
+	summary: "Regional pack", references: [file] };
+const task: Workflow = { taskId: lead.id, lifecycle: "open", outputReady: true, revision: 7, epoch: 1,
+	updatedAt: "2026-01-01", planningResults: [result], reviewAutoArchiveOnMerge: false };
+
+it("requires explicit delivery and binds the entire current set to this revision", () => {
+	expect(ready(task)).toBe(true);
+	for (const patch of [{ current: false }, { presentationOnly: true }, { epoch: 2 }, { taskId: "other" }, { references: [] }])
+		expect(ready({ ...task, planningResults: [{ ...result, ...patch }] })).toBe(false);
+	expect(ready({ ...task, planningResults: undefined })).toBe(false);
+	expect(ready({ ...task, outputReady: false })).toBe(false);
+	expect(ready({ ...task, revision: 0 })).toBe(false);
+	const second = { ...result, id: "second" };
+	const both = { ...task, planningResults: [{ ...result, current: false }, result, second] };
+	expect(current(both)).toEqual([result, second]);
+	const key = reviewKey(lead, task, undefined, []);
+	for (const changed of [both, { ...task, revision: 8 }, { ...task, epoch: 2 },
+		{ ...task, planningResults: [{ ...result, references: [{ ...file, version: 3 }] }] }])
+		expect(reviewKey(lead, changed, undefined, [])).not.toEqual(key);
+});
+
+it("keeps design decisions, holds and non-Planning work outside acceptance", () => {
+	expect(acceptanceBlock(lead, task)).toBeUndefined();
+	for (const patch of [{ taskType: "implementation" as const }, { taskParentId: "other" },
+		{ taskOperationId: "busy" }, { interactionState: "checkpoint" as const }, { taskCostLimitReached: true },
+		{ taskAgentStopPending: true }, { queueOwned: true }, { isTerminated: true }])
+		expect(acceptanceBlock({ ...lead, ...patch }, task)).toBeTruthy();
+	for (const lifecycle of ["on_hold", "completed", "archived"] as const)
+		expect(acceptanceBlock(lead, { ...task, lifecycle })).toBeTruthy();
+	expect(runBlocked({ currentEpoch: true, steps: [{ control: "decide" }] } as Parameters<typeof runBlocked>[0])).toBe(true);
+});
+
+it("describes queue neighbours and dependent work without including drafts or promising admission", () => {
+	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true }], items: [
+		{ id: "origin", leadSessionId: lead.id, state: "in_progress", laneId: "lane" },
+		{ id: "draft", state: "pending", draft: true, laneId: "lane" },
+		{ id: "cross", state: "pending", laneId: "other", dependencies: [{ id: "origin" }] },
+		{ id: "same", state: "pending", laneId: "lane" },
+		{ id: "other", state: "pending", laneId: "other" },
+	] } as Queue;
+	expect(impact(task, queue)).toMatchObject({ paused: true, waiting: [{ id: "cross" }, { id: "same" }] });
+	queue.queue.running = false;
+	expect(acceptanceBlock(lead, task, queue)).toMatch(/stopped/);
+});
+
+it("never substitutes a live path, different fingerprint, archived owner or truncated bytes", async () => {
+	for (const patch of [{ version: 0 }, { fingerprint: undefined }, { artifactId: undefined }, { sessionId: undefined }])
+		expect(fileTarget({ ...file, ...patch }, "host")).toBeUndefined();
+	const reader = { ...lead, taskParentId: lead.id, id: "reader", taskAgentArchived: true,
+		artifactFiles: [{ id: "saved", path: "renamed.md", size: 42 }] };
+	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: reader } :
+		op === "listSessionArtifactVersions" ? { path: "renamed.md", versions: [{ version: 2, size: 42, fileFingerprint: file.fingerprint }] } :
+			{ kind: "text", truncated: true } }));
+	const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
+	const signal = new AbortController().signal;
+	const check = async (ref: Reference) => (await inspectResults(api, lead,
+		[{ ...result, references: [ref] }], undefined, signal))[0];
+	const reviewed = await check(file);
+	expect(reviewed.file).toMatchObject({ handle: "phone", version: 2, artifactId: "saved", pinned: true });
+	expect(await verifyFiles(api, [reviewed], signal)).toMatch(/partial/);
+	expect(read).toHaveBeenCalledWith("previewVersion", { sessionId: "reader", path: "renamed.md",
+		version: 2, size: 42, fingerprint: file.fingerprint, page: 1 }, signal);
+	expect((await check({ ...file, fingerprint: "b".repeat(64) })).error).toBeTruthy();
+	reader.taskParentId = "other";
+	expect((await check(file)).error).toBeTruthy();
+	expect(read.mock.calls.filter(([op]) => op === "previewVersion")).toHaveLength(1);
+});
+
+it("resolves the exact completed assistant turn and rejects another conversation or rollback", async () => {
+	const ref: Reference = { kind: "response", reference: "m", sessionId: "lead", projectId: "lab",
+		conversationId: "original", turnId: "turn" };
+	const chat = { sessionId: "lead", conversationId: "original", mode: "chat", activities: [],
+		turns: [{ id: "turn", state: "completed", rolledBack: false }],
+		messages: [{ kind: "message", id: "m", turnId: "turn", role: "assistant", revision: 2, text: "Research" }] };
+	const api = { read: async (op: string) => ({ body: op === "getSession" ? { session: lead } : chat }) } as unknown as PairedClient;
+	const check = async () => (await inspectResults(api, lead, [{ ...result, references: [ref] }],
+		undefined, new AbortController().signal))[0];
+	expect((await check()).response).toBe("Research");
+	chat.turns[0].rolledBack = true;
+	expect((await check()).error).toBeTruthy();
+	chat.turns[0].rolledBack = false;
+	chat.conversationId = "new";
+	expect((await check()).error).toBeTruthy();
+});

@@ -1,0 +1,176 @@
+import type { components } from "../../frontend/src/api/schema";
+import { HostError, type PairedClient, type Session, type Workflow } from "./client";
+import { canQuote, readPage } from "./conversation";
+import { archived, instance, title, valid } from "./discovery";
+import { versions, type Artifact } from "./Evidence";
+import { itemTitle, type Queue } from "./queue";
+
+export type Delivery = components["schemas"]["DomainPlanningResult"];
+export type Reference = components["schemas"]["DomainPlanningReference"];
+export const references = (result: Delivery) => result.references.flatMap(r => [r, ...r.supporting ?? []]);
+
+// The daemon completes a revision of the whole task. Several declarations
+// can share its current delivery boundary. Presentations never count.
+export const current = (task: Workflow) => task.planningResults?.filter(r => r.current === true && !r.presentationOnly && r.epoch === task.epoch) ?? [];
+export function ready(task: Workflow) {
+	const results = current(task);
+	return task.lifecycle === "open" && !task.operation && task.outputReady === true &&
+		Number.isSafeInteger(task.revision) && task.revision > 0 && Number.isSafeInteger(task.epoch) && task.epoch > 0 &&
+		!task.planningResults?.some(r => r.current && !r.presentationOnly && r.epoch !== task.epoch) &&
+		results.length > 0 && results.every(r => r.taskId === task.taskId && r.epoch === task.epoch && r.id &&
+			r.summary?.trim() && r.references?.length);
+}
+
+export async function workflow(api: PairedClient, lead: Session, signal: AbortSignal) {
+	const { body: { task } } = await api.read("getTaskWorkflow", { sessionId: lead.id }, signal);
+	if (task?.taskId !== lead.id || task.planningResults && (!Array.isArray(task.planningResults) ||
+		task.planningResults.some(r => !r || r.taskId !== lead.id || !r.id || typeof r.summary !== "string" ||
+			!Array.isArray(r.references) || r.references.some(ref => !ref || ref.supporting && !Array.isArray(ref.supporting)))))
+		throw new HostError("getTaskWorkflow", 409);
+	return task;
+}
+
+export async function readRun(api: PairedClient, task: Workflow, signal: AbortSignal) {
+	const { body } = await api.read("getWorkflowRun", { sessionId: task.taskId }, signal);
+	if (body.run !== task.workflowRun || body.epoch !== task.epoch || !Array.isArray(body.steps))
+		throw new HostError("getWorkflowRun", 409);
+	return body;
+}
+
+export function runBlocked(run?: components["schemas"]["WorkflowInspection"]) {
+	return !run?.currentEpoch || !!run.exit || !!run.hold || !!run.blockers?.length ||
+		run.steps.some(s => s.control || s.status === "gate");
+}
+
+export function acceptanceBlock(lead: Session, task: Workflow, queue?: Queue) {
+	if (!ready(task)) return "No eligible delivery for this task revision.";
+	if (lead.taskType !== "planning" || lead.taskParentId || task.taskId !== lead.id || lead.kind !== "worker" ||
+		lead.taskLifecycle !== "open" || archived(lead) || lead.taskAgentLocked || lead.taskOperationId ||
+		lead.taskAgentStopPending || lead.taskCostLimitReached || lead.statusReadiness !== "ready" ||
+		lead.interactionState !== "available") return "Check the task state and any holds in Details.";
+	if (lead.queueOwned && !queue?.items.some(i => i.leadSessionId === lead.id))
+		return "Queue origin unavailable. Check the item on Desktop.";
+	const item = queue?.items.find(i => i.leadSessionId === lead.id);
+	if (item && (item.cancelRequested || item.state === "in_progress" &&
+		(!queue?.queue.running || item.phase === "paused" || item.phase === "stopping")))
+		return "Queue work is stopped or cancelling. Check Queue.";
+	return undefined;
+}
+
+// Capture only the facts presented to the reviewer. A lane can also have
+// eligible neighbours without an explicit dependency on this task.
+export function impact(task: Workflow, queue?: Queue) {
+	const item = queue?.items.find(i => i.leadSessionId === task.taskId && i.state === "in_progress");
+	if (!queue || !item) return;
+	const lane = queue.lanes.find(l => l.id === item.laneId);
+	const waiting = queue.items.filter(i => i.state === "pending" && !i.draft &&
+		(i.laneId === item.laneId || i.dependencies?.some(d => d.id === item.id)));
+	return { id: item.id, title: itemTitle(item), revision: item.revision, lane: lane?.name, paused: lane?.paused,
+		waiting: waiting.map(i => ({ id: i.id, title: itemTitle(i), revision: i.revision })), partial: queue.hasMore };
+}
+
+export interface EvidenceCheck {
+	error?: string;
+	file?: Artifact & { version: number; fingerprint: string; size: number };
+	owner?: Session;
+	response?: string;
+	proposal?: { id: string; revision: number; title: string; draft?: boolean };
+}
+
+export function fileTarget(ref: Reference, handle: string): Artifact | undefined {
+	if (ref.kind !== "artifact" || !ref.sessionId || !ref.artifactId || !Number.isSafeInteger(ref.version) ||
+		!ref.version || ref.version < 1 || !ref.fingerprint?.match(/^[0-9a-f]{64}$/)) return;
+	return { handle, pinned: true, sessionId: ref.sessionId, project: ref.projectId ?? "", artifactId: ref.artifactId,
+		path: ref.reference, version: ref.version, fingerprint: ref.fingerprint };
+}
+
+function belongs(owner: Session, lead: Session) {
+	return valid(owner) && (owner.projectId ?? "") === (lead.projectId ?? "") &&
+		(owner.id === lead.id ? instance(owner) === instance(lead) : owner.taskParentId === lead.id);
+}
+
+export function linkedProposal(ref: Reference, queue?: Queue) {
+	return queue?.items.find(item => item.id === ref.reference && item.raisedByAgent?.sessionId === ref.sessionId);
+}
+
+async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: Queue | undefined,
+	signal: AbortSignal): Promise<EvidenceCheck> {
+	const sessionId = ref.sessionId;
+	if (!sessionId || !ref.reference || (ref.projectId ?? "") !== (lead.projectId ?? ""))
+		return { error: "Missing or mismatched source." };
+	if (ref.kind === "proposal") {
+		const proposal = linkedProposal(ref, queue);
+		return proposal ? { proposal: { id: proposal.id, revision: proposal.revision, title: itemTitle(proposal), draft: proposal.draft } } :
+			{ error: "Proposal unavailable in this queue snapshot." };
+	}
+	if (ref.kind === "artifact") {
+		const target = fileTarget(ref, api.scope.handle);
+		if (!target) return { error: "No saved version pinned. Ask for a versioned delivery or review on Desktop." };
+		const history = await versions(api, target, signal);
+		const version = history.versions.find(v => v.version === ref.version && v.fileFingerprint === ref.fingerprint);
+		if (!version || !belongs(history.session, lead)) return { error: "Original file or saved version unavailable." };
+		if (version.size > 16 * 1048576) return { error: "File too large. Review on Desktop." };
+		return { file: { ...target, instance: history.owner, path: history.path, version: version.version,
+			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session };
+	}
+	if (ref.kind === "response" && ref.turnId && ref.conversationId) {
+		const { body: { session } } = await api.read("getSession", { sessionId }, signal);
+		if (session?.id !== sessionId || !belongs(session, lead)) return { error: "Response owner unavailable." };
+		let before: number | undefined;
+		for (let i = 0; i < 9; i++) {
+			const page = await readPage(api, sessionId, signal, before);
+			if (page.conversationId !== ref.conversationId) break;
+			const reply = page.messages.find(m => m.id === ref.reference && m.turnId === ref.turnId);
+			if (reply?.text.trim() && canQuote(reply, page.turns.find(t => t.id === ref.turnId)))
+				return { owner: session, response: reply.text };
+			if (!page.hasMoreBefore) break;
+			before = page.oldestSequence;
+		}
+		return { error: "Returned response unavailable in recent history. Review on Desktop." };
+	}
+	return { error: "Unsupported evidence. Review on Desktop." };
+}
+
+function evidenceError(error: unknown) {
+	return error instanceof HostError && error.unsupported ? "Evidence unsupported. Update the host or review on Desktop." :
+		"Original evidence unavailable. Refresh or review on Desktop.";
+}
+
+// Version metadata can outlive the archived bytes. Kotlin checks length
+// and SHA-256. Keep these slow reads outside the final live state check.
+export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], signal: AbortSignal) {
+	for (const { file } of checks) {
+		if (!file) continue;
+		signal.throwIfAborted();
+		const { sessionId, path, version, fingerprint, size } = file;
+		try {
+			const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, signal);
+			if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
+				return "Only partial evidence is available. Review on Desktop.";
+		} catch (error) {
+			signal.throwIfAborted();
+			return evidenceError(error);
+		}
+	}
+	return undefined;
+}
+
+export async function inspectResults(api: PairedClient, lead: Session, results: Delivery[], queue: Queue | undefined,
+	signal: AbortSignal) {
+	const checks: EvidenceCheck[] = [];
+	for (const ref of results.flatMap(references)) {
+		signal.throwIfAborted();
+		try {
+			checks.push(await inspect(api, lead, ref, queue, signal));
+		} catch (error) {
+			signal.throwIfAborted();
+			checks.push({ error: evidenceError(error) });
+		}
+	}
+	return checks;
+}
+
+export function reviewKey(lead: Session, task: Workflow, queue: Queue | undefined, checks: EvidenceCheck[]) {
+	return JSON.stringify([instance(lead), title(lead), task.revision, task.epoch, task.workflowRun, current(task),
+		impact(task, queue), checks.map(c => [c.error, c.file, c.owner && instance(c.owner), c.response, c.proposal])]);
+}

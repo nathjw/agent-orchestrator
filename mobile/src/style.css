@@ -279,3 +279,11 @@ select {
 	.reader .version { display: block; }
 	.reader-tools { flex-wrap: wrap; }
 }
+
+.delivery { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--pad); gap: .625rem; }
+.delivery > strong, .result-ref blockquote { white-space: pre-wrap; }
+.result-ref blockquote { margin: .5rem 0; border-inline-start: 3px solid var(--border); padding-inline-start: .75rem; }
+.result-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
+.result-actions button { padding-inline: .375rem; font-size: .875rem; }
+.result-accepted { color: var(--green); }
+[data-anchor="result-state"] small, .acceptance small { display: block; }

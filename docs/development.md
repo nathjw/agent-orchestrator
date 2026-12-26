@@ -116,9 +116,10 @@ node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
+node mobile/discovery.mjs --results
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
-(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -256,6 +257,21 @@ the guard. Desktop requests that omit it keep their existing behaviour.
 **Cancel work** leaves the team in its slot until the daemon confirms shutdown.
 Run `node mobile/discovery.mjs --management` to exercise these actions with
 isolated data at both widths.
+
+#### Android Planning results
+
+In **Tasks → Needs you**, check open Planning leads on the loaded pages for
+explicit deliveries. Open **Results** to inspect the current cycle and earlier
+output. Queue proposals open the existing item editor. **Request changes**
+appends an unsent draft to the lead conversation. For unversioned files,
+missing evidence or responses outside the bounded history, review on Desktop.
+
+**Accept Planning result** reviews all current deliveries together because the
+host completes a task revision. Confirming checks the evidence, queue, holds
+and revision again. The device saves the request ID for an explicit retry of
+that revision after refresh. Only the host advances the queue. Run
+`node mobile/discovery.mjs --results` with the production bundle to test
+both layouts, stale evidence, lost replies, draft restoration and Back.
 
 #### Android New task
 

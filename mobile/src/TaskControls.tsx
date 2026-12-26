@@ -77,7 +77,7 @@ const effects = {
 	release_hold: "Remove the hold without starting the team. Resume is a separate action.",
 	resume: "Start the lead again. The host may restore the conversation, replay the saved prompt or start fresh.",
 };
-async function readState(api: PairedClient, signal: AbortSignal, expected: Session): Promise<State> {
+export async function readState(api: PairedClient, signal: AbortSignal, expected: Session): Promise<State> {
 	const args = { sessionId: expected.id };
 	const [session, workflow, cost] = await Promise.all([api.read("getSession", args, signal),
 		api.read("getTaskWorkflow", args, signal), api.read("getTaskCostLimit", args, signal)]);
@@ -89,7 +89,7 @@ async function readState(api: PairedClient, signal: AbortSignal, expected: Sessi
 	return { lead, task, budget };
 }
 
-function stopped(b: Budget) {
+export function stopped(b: Budget) {
 	return b.stopPending || b.reached || b.groupReached || b.groupResumeRequired;
 }
 export function available({ lead, task, budget }: State): Command | undefined {
