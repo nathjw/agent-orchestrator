@@ -120,7 +120,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         ) fail(Status.IDENTITY)
     }
 
-    fun execute(host: Host, operation: Operation, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
+    fun execute(host: Host, operation: Operation, previews: Previews? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
         if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
         verify(host.identity)
         val requestId = java.util.UUID.randomUUID().toString()
@@ -133,8 +133,14 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
             request.post(it.toRequestBody("application/json".toMediaType()))
         }
+        operation.upload?.let {
+            request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
+            if (operation.edit) request.put(it) else request.post(it)
+        }
         val transport = if (operation.stream) client.newBuilder()
-            .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build() else client
+            .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
+        else if (operation.upload != null || operation.preview != null)
+            client.newBuilder().callTimeout(120, TimeUnit.SECONDS).build() else client
         val call = transport.newCall(request.build())
         work.start(call)
         call.execute().use { response ->
@@ -144,6 +150,11 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             if (operation.stream && response.isSuccessful) {
                 if (response.header("Content-Type")?.substringBefore(';') != "text/event-stream") fail(Status.INCOMPATIBLE)
                 readChanges(source, emit)
+            }
+            if (operation.preview != null && response.isSuccessful) {
+                if (status != 200) fail(Status.STALE)
+                val body = requireNotNull(previews).download(operation.preview, source, work)
+                return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Bound decompressed bytes, including chunked responses without Content-Length.
             if (source.request(524289)) fail(Status.LIMIT)

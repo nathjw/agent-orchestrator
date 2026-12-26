@@ -3,6 +3,7 @@ package httpd
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 )
@@ -35,9 +38,40 @@ func (*androidProjects) EventsAfter(context.Context, int64, int) ([]cdc.Event, e
 	return nil, nil
 }
 
+type androidVersions struct {
+	controllers.ArtifactVersionService
+}
+
+const androidPath = "field notes #100%.md"
+const androidText = "# Survey\nNorth track"
+
+func (*androidVersions) List(_ context.Context, id domain.SessionID, path string) ([]domain.SessionArtifactVersion, error) {
+	if id != "lab-1" || path != androidPath {
+		return nil, nil
+	}
+	return []domain.SessionArtifactVersion{{SessionID: id, Path: androidPath, Version: 3, Source: "agent",
+		Size: int64(len(androidText)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidText)))}}, nil
+}
+
+func (*androidVersions) ReadVersion(_ domain.SessionRecord, _ domain.SessionArtifactVersion) ([]byte, error) {
+	return []byte(androidText), nil
+}
+
 type androidSessions struct {
 	controllers.SessionService
 	controllers.TaskGroupStore
+	files *attachmentstore.Store
+}
+
+func (s *androidSessions) StageAttachments(ctx context.Context, id domain.SessionID, files []ports.SpawnAttachment) ([]string, error) {
+	if id != "lab-1" || len(files) != 1 || string(files[0].Data) != "survey notes" || files[0].Ext != ".txt" {
+		return nil, apierr.Invalid("UNEXPECTED_FILE", "Unexpected fixture file", nil)
+	}
+	const name = "attachment-0123456789.txt"
+	if err := s.files.PutCanonical(ctx, id, name, files[0].Data); err != nil {
+		return nil, err
+	}
+	return []string{attachmentstore.WorkspaceDir + "/" + name}, nil
 }
 
 func (*androidSessions) ListTaskGroups(context.Context, domain.ProjectID) ([]domain.TaskGroup, error) {
@@ -61,7 +95,8 @@ func (*androidSessions) Get(_ context.Context, id domain.SessionID) (domain.Sess
 		ID: id, ProjectID: "lab", Kind: domain.KindWorker, Mode: domain.SessionModeChat,
 		DisplayName: "Survey creek crossings", Harness: domain.HarnessCodex, TaskGroupID: "park",
 		CreatedAt: at, UpdatedAt: at, TaskType: "planning",
-	}, Status: domain.StatusIdle, StatusReadiness: "ready", DisplayStatus: "Idle", KanbanColumn: "building"}, nil
+	}, ArtifactFiles: []domain.SessionArtifactFile{{Path: androidPath, Name: androidPath, Kind: "markdown", Size: int64(len(androidText))}},
+		Status: domain.StatusIdle, StatusReadiness: "ready", DisplayStatus: "Idle", KanbanColumn: "building"}, nil
 }
 
 func (s *androidSessions) TaskAgents(ctx context.Context, id domain.SessionID) ([]domain.Session, error) {
@@ -79,7 +114,7 @@ func (*androidSessions) TaskAgentTerminalHistory(context.Context, domain.Session
 }
 
 // Run from AndroidTransportTest with private pipes and a temporary directory.
-// Only project, group, session and CDC sources are substituted. No public bind,
+// Only project, group, session, artifact and CDC sources are substituted. No public bind,
 // primary listener, real profiles, queue service or executor.
 func TestAndroidSecondaryFixture(t *testing.T) {
 	dir := os.Getenv("AO_ANDROID_TEST_DIR")
@@ -95,9 +130,9 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	bridge := &controllers.BridgeService{HostID: "test-android", Devices: devices, Codes: codes}
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
-	tasks := &androidSessions{}
+	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		HostID: bridge.HostID, Projects: projects, Sessions: tasks, TaskGroups: tasks, CDC: projects, Events: live,
+		HostID: bridge.HostID, Projects: projects, Sessions: tasks, TaskGroups: tasks, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())

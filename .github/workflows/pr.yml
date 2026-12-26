@@ -91,6 +91,7 @@ jobs:
           npx playwright install --with-deps --only-shell chromium
           node mobile/adaptive.mjs
           node mobile/discovery.mjs
+          node mobile/discovery.mjs --files
           if grep -Rq "Compare tile providers" mobile/dist; then exit 1; fi
       - name: Launch offline and test pairing, resize, recreation and Android Back
         run: |

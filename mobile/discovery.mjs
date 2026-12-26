@@ -1,6 +1,7 @@
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
 const browser = await chromium.launch();
@@ -11,6 +12,7 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	const origin = "https://appassets.androidplatform.net";
+	const files = process.argv.includes("--files");
 	const before = process.argv.includes("--baseline");
 	const capture = async name => {
 		if (process.env.AO_CAPTURE) await page.screenshot({ path: process.env.AO_CAPTURE + "/" + name + ".png" });
@@ -25,7 +27,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(() => {
+	await page.addInitScript(files => {
 		const handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: "ONLINE", address: "https://lab.invalid" };
 		window.aoBootstrap = { postMessage(raw) {
@@ -49,6 +51,17 @@ try {
 			displayName: titles[i] ?? "Survey route " + i, prs: i === 1 ? [{ number: 34, state: "open", review: "none", ci: "passing" }] : [],
 			workflowRef: i === 0 ? "Field research v2" : undefined,
 		}));
+		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
+		const selection = [
+			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
+			{ name: "Crossings.csv", id: "two", mimeType: "text/csv", bytes: 4532 },
+		];
+		window.aoDocuments = { postMessage(raw) {
+			const request = JSON.parse(raw);
+			if (request.op === "remove") return;
+			const result = request.op === "pick" ? selection : selection.find(f => f.id === request.file);
+			queueMicrotask(() => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
+		} };
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,
 			status: "terminated", prs: [{ number: 7, state: "merged", review: "approved", ci: "passing" }] };
 		window.aoData = { postMessage(raw) {
@@ -76,10 +89,22 @@ try {
 					{ sessions: tasks.slice(start, end), nextCursor: end < tasks.length ? String(end) : "" };
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
 			else if (op === "listTaskAgents") body = { agents: [] };
+			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
+			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
+				messages: [{ id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
+			else if (op === "getProjectWorkQueue") body = { lanes: [{ id: "survey", projectId: "lab-0", name: "Survey" }], items: [] };
+			else if (op === "listSessionArtifactVersions") body = { path: args.path,
+				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
+			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
+				text: "# Creek crossings\nRevision " + (args.version ?? 3) + " · Northern track\n\n" +
+				"## Field notes\nThe northern footbridge is open. The lower ford was underwater during the survey.\n\n" +
+				"## Suggested route\n- Follow the ridge to the old mill.\n- Cross the footbridge at the marked trail.\n- Rejoin the creek path after 400 m.\n\n" +
+				"> Check the lower ford again after the wet season.\n\n" +
+				Array.from({ length: 45 }, (_, i) => "## Waypoint " + (i + 1) + "\nDistance from the start · " + (i + 1) * 100 + " m\n").join("\n") };
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	});
+	}, files);
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -91,7 +116,10 @@ try {
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
-	if (before) {
+	if (files) {
+		await checkFiles({ page, button, before, capture, back, cover, unfold });
+		assert.deepEqual(errors, []);
+	} else if (before) {
 		await capture("before-cover");
 		await unfold();
 		await capture("before-expanded");

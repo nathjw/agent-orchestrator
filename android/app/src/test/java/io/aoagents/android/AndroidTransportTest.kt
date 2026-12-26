@@ -38,7 +38,9 @@ class AndroidTransportTest {
             assertEquals(Status.ONLINE, host.status)
             val ui = LinkedBlockingQueue<() -> Unit>()
             val replies = mutableListOf<Map<*, *>>()
-            DataChannel({ ui.add(it) }, registry::revoke).use { channel ->
+            val documents = Documents(temp.root)
+            val previews = Previews(documents) { _, _, _, _ -> error("Unexpected media") }
+            DataChannel({ ui.add(it) }, registry::revoke, documents, previews).use { channel ->
                 fun send(id: String, op: String, args: Map<String, Any> = emptyMap()) {
                     val msg = mapOf("v" to 1, "handle" to host.handle, "generation" to channel.generation,
                         "id" to id, "op" to op, "args" to args)
@@ -80,6 +82,33 @@ class AndroidTransportTest {
                 assertEquals(selected, (agents.single() as Map<*, *>)["taskParentId"])
                 send("11", "getSession", mapOf("sessionId" to "missing"))
                 assertEquals(404.0, next("11")["status"])
+                val reference = mapOf("sessionId" to selected, "path" to "field notes #100%.md")
+                send("14", "listSessionArtifactVersions", reference)
+                val rows = (next("14")["body"] as Map<*, *>)["versions"] as List<*>
+                val saved = rows.single() as Map<*, *>
+                val preview = reference + mapOf("version" to 3, "page" to 1, "size" to saved["size"]!!,
+                    "fingerprint" to saved["fileFingerprint"]!!)
+                send("15", "previewVersion", preview)
+                val shown = next("15")
+                assertEquals(200.0, shown["status"])
+                assertEquals("# Survey\nNorth track", (shown["body"] as Map<*, *>)["text"])
+                send("16", "previewVersion", preview + ("version" to 1))
+                assertEquals(404.0, next("16")["status"])
+                send("17", "previewVersion", preview + ("fingerprint" to "0".repeat(64)))
+                assertEquals("STALE", next("17")["failure"])
+                val scope = mapOf("project" to "lab", "owner" to selected, "instance" to "one",
+                    "kind" to "chat", "draft" to "one", "version" to "1")
+                val note = documents.import(FileScope.parse(host.handle, scope), "field.txt", "text/plain",
+                    "survey notes".byteInputStream(), Work())
+                val upload = mapOf("scope" to scope, "body" to emptyMap<String, String>(),
+                    "ids" to listOf(note.id), "retained" to emptyList<String>())
+                send("12", "stageSessionAttachments", upload)
+                val staged = next("12")
+                assertEquals(201.0, staged["status"])
+                assertEquals(listOf(".ao/attachments/attachment-0123456789.txt"), (staged["body"] as Map<*, *>)["paths"])
+                documents.close()
+                send("13", "stageSessionAttachments", upload)
+                assertEquals("STALE", next("13")["failure"])
                 command("change")
                 assertEquals("lab", (next("1")["event"] as Map<*, *>)["projectId"])
                 projects("3", "Lab 1")

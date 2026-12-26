@@ -13,6 +13,7 @@ export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
 		sessionId: string; agentInstance?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string }
+	| { kind: "brief"; lane?: string }
 	| { kind: "settings"; page: string };
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
 export interface Navigation {

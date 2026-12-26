@@ -1,0 +1,200 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { FileTextIcon } from "../../packages/product-ui/src/icons";
+import { artifactAtPath } from "../../packages/shared/artifacts/deliverables";
+import { parseArtifactLink } from "../../packages/shared/artifacts/links";
+import type { components } from "../../frontend/src/api/schema";
+import { HostError, type FileScope, type PairedClient, type Preview } from "./client";
+import { instance, useLive } from "./discovery";
+import { Sheet } from "./Surface";
+import { ReadingPane, useView, type Scope } from "./Workspace";
+
+type Version = components["schemas"]["ArtifactVersionSummary"];
+export interface Artifact {
+	handle: string; project: string; sessionId: string; path: string;
+	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
+}
+export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
+type Target = Artifact | LocalFile;
+
+export function artifactReference(handle: string, link: string, version?: number): Artifact | undefined {
+	const parsed = parseArtifactLink(link);
+	if (!parsed || version !== undefined && (!Number.isSafeInteger(version) || version < 1)) return;
+	return { handle, project: parsed.projectId === "__standalone__" ? "" : parsed.projectId,
+		sessionId: parsed.sessionId, path: parsed.path, version };
+}
+
+export function sizeLabel(bytes: number) {
+	return bytes < 1024 ? bytes + " B" : bytes < 1048576 ? (bytes / 1024).toFixed(1) + " KiB" :
+		(bytes / 1048576).toFixed(1) + " MiB";
+}
+
+export function ArtifactLinks({ text, handle, open }: { text: string; handle: string; open: (target: Artifact) => void }) {
+	const links = new Map<string, Artifact>();
+	for (const match of text.matchAll(/ao:\/\/sessions\/[^\s<>"`]+/g)) {
+		const link = match[0].replace(/[),.;\]]+$/, "");
+		const target = artifactReference(handle, link);
+		if (target) links.set(link, target);
+		if (links.size >= 16) break;
+	}
+	return Array.from(links, ([link, target]) => <button className="secondary" key={link} onClick={() => open(target)}>
+		<FileTextIcon />{target.sessionId} · {target.path}
+	</button>);
+}
+
+async function versions(api: PairedClient, target: Artifact, signal: AbortSignal) {
+	const { sessionId, project, handle } = target;
+	const missing = new HostError("previewVersion", 404);
+	if (handle !== api.scope.handle) throw missing;
+	// Read the actual owner, even when the source is a parent task and
+	// the author is an archived child absent from the active task list.
+	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
+	if (session.id !== sessionId || (session.projectId ?? "") !== project ||
+		target.instance && instance(session) !== target.instance) throw missing;
+	const file = target.artifactId ? session.artifactFiles?.find(f => f.id === target.artifactId) :
+		artifactAtPath(session.artifactFiles, target.path);
+	if (!file) throw missing;
+	const { body } = await api.read("listSessionArtifactVersions", { sessionId, path: file.path }, signal);
+	if (body.path !== file.path || !Array.isArray(body.versions)) throw missing;
+	return { path: file.path, artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
+}
+
+function errorLabel(error: unknown) {
+	if (error instanceof HostError) {
+		if ([401, 403].includes(error.status)) return "Access revoked or denied. Check the pairing.";
+		if (error.status === 413 || error.failure === "LIMIT") return "Too large to preview here. Open Desktop to inspect the full file.";
+		if (error.status === 404 || error.failure === "STALE") return "This file or saved version is unavailable. Check the owner or choose another version.";
+		if (error.failure === "DENIED") return "Unsupported or malformed file. Review it on Desktop.";
+		if (error.unsupported) return "This host does not support saved versions.";
+	}
+	return "Couldn’t load this preview. Check your connection.";
+}
+
+// A deliberately small Markdown subset. Never pass document content to
+// an HTML parser, URL attribute, embedded viewer or privileged listener.
+export function DocumentText({ text, markdown }: { text: string; markdown: boolean }) {
+	if (!text) return <p>Empty file</p>;
+	const lines = text.split("\n");
+	if (lines.length > 2000 || text.split("**", 1001).length > 1000) return <pre>{text}</pre>;
+	let code = false;
+	return lines.map((line, index) => {
+		let content: ReactNode = line || "\n";
+		if (markdown) {
+			if (line.startsWith("```")) code = !code;
+			if (code || line.startsWith("```")) content = <code>{content}</code>;
+			else if (/^#{1,6} /.test(line)) content = <h3>{line.replace(/^#+ /, "")}</h3>;
+			else if (/^[-*] /.test(line)) content = "• " + line.slice(2);
+			else if (line.startsWith("> ")) content = <blockquote>{line.slice(2)}</blockquote>;
+			else if (line.length < 1000 && line.includes("**")) content = line.split("**").map((part, i) =>
+				i % 2 ? <strong key={i}>{part}</strong> : part);
+		}
+		return <div key={index} data-anchor={"line-" + index}>{content}</div>;
+	});
+}
+
+function Reader({ api, target, version }: { api: PairedClient; target: Target; version?: Version }) {
+	const local = "file" in target;
+	const name = local ? target.name : target.path;
+	const scope: Scope = { project: local ? target.scope.project : target.project, form: "preview",
+		instance: local ? target.file : JSON.stringify([target.sessionId, target.instance, name]),
+		version: version && version.version + "/" + version.fileFingerprint };
+	const [zoom, scale] = useView(scope, "zoom", 100);
+	const [page, turn] = useView(scope, "page", 1);
+	const [source, showSource] = useView(scope, "source", false);
+	const [data, set] = useState<{ page: number; value?: Preview; error?: string }>();
+	const [attempt, retry] = useState(0);
+	useEffect(() => {
+		const controller = new AbortController();
+		const { signal } = controller;
+		set(undefined);
+		async function load() {
+			if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
+			const { body } = local ? await api.read("previewLocal", { scope: target.scope, file: target.file, page }, signal) :
+				await api.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
+					fingerprint: version!.fileFingerprint, size: version!.size, page }, signal);
+			if (body.kind !== "text" && !/^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(body.src))
+				throw new Error("Invalid preview");
+			if (!signal.aborted) set({ page, value: body });
+		}
+		load().catch(error => { if (!signal.aborted) set({ page, error: errorLabel(error) }); });
+		return () => controller.abort();
+	}, [api, page, attempt]);
+	if (!data || data.page !== page) return <p role="status">Loading preview…</p>;
+	const content = data.value;
+	if (!content) return <><p role="alert">{data.error}</p><button onClick={() => retry(attempt + 1)}>Retry preview</button></>;
+	const markdown = /\.(md|markdown)$/i.test(name);
+	return <>
+		<div className="reader-tools">
+			<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
+			<button className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
+			<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
+			{content.kind === "pdf" && <>
+				<button className="ghost" disabled={page <= 1} onClick={() => turn(page - 1)}>Previous</button>
+				<span>Page {page} of {content.pages}</span>
+				<button className="ghost" disabled={page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
+			</>}
+			{markdown && content.kind === "text" && <button className="ghost" onClick={() => showSource(!source)}>
+				{source ? "Markdown" : "Source"}</button>}
+		</div>
+		{content.kind === "text" && content.truncated && <p className="partial" role="alert">
+			Partial preview · First 96 KiB only. Review the full evidence on Desktop before deciding.</p>}
+		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
+		<ReadingPane scope={{ ...scope, agent: String(page) }} label="File contents">
+			{content.kind === "text" ? <article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
+				<DocumentText text={content.text} markdown={markdown && !source} />
+			</article> : <img className="page-image" style={{ width: zoom + "%" }} alt={name + " · Page " + page}
+				src={content.src} onError={() => set({ page, error: "Preview expired." })} />}
+		</ReadingPane>
+	</>;
+}
+
+function SavedFile({ api, target, select }: { api: PairedClient; target: Artifact; select: (target: Artifact) => void }) {
+	const { sessionId, project, path } = target;
+	const history = useLive(api, project, JSON.stringify(api.key(sessionId, path, target.instance ?? "", target.artifactId ?? "")),
+		(client, signal) => versions(client, target, signal));
+	const record = history.value;
+	const rows = record?.versions ?? [];
+	const current = rows.find(row => target.version !== undefined ? row.version === target.version :
+		!(target.fingerprint || record?.current) || row.fileFingerprint === (target.fingerprint || record?.current));
+	const pinned = current && (!target.fingerprint || current.fileFingerprint === target.fingerprint) ? current : undefined;
+	function choose(row: Version) {
+		select({ ...target, artifactId: record!.artifactId, path: record!.path, version: row.version, instance: record!.owner, fingerprint: row.fileFingerprint });
+	}
+	useEffect(() => {
+		if (pinned && (!target.fingerprint || !target.instance || !target.version)) choose(pinned);
+	}, [record, pinned]);
+	if (!record && !history.error) return <p role="status">Checking saved versions…</p>;
+	return <>
+		<small>{project || "General Chat"} / {sessionId} / {path}</small>
+		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button onClick={history.refresh}>Retry</button></>}
+		{rows.length > 0 && <label className="version">Saved version
+			<select value={pinned?.version ?? ""} onChange={e => {
+				const row = rows.find(v => String(v.version) === e.target.value);
+				if (row) choose(row);
+			}}>
+				{!pinned && <option disabled value="">Unavailable</option>}
+				{rows.map((row, index) => <option value={row.version} key={row.version}>
+					v{row.version}{index === 0 ? " · Latest saved" : ""} · {sizeLabel(row.size)}</option>)}
+			</select></label>}
+		{record && !pinned && <p role="alert">{target.version ? "Version " + target.version : "This revision"} is unavailable.
+			No other version was substituted.</p>}
+		{pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
+		{pinned && target.fingerprint && target.version && target.instance && <Reader api={api}
+			key={JSON.stringify(api.key(sessionId, path, String(pinned.version), pinned.fileFingerprint))}
+			target={{ ...target, path: record!.path }} version={pinned} />}
+	</>;
+}
+
+export function Evidence({ client, target, select }: { client?: PairedClient; target: Target; select: (next?: Target) => void }) {
+	return <Sheet title="File preview" close={() => select(undefined)}>
+		<div className="reader">
+			{!client || client.scope.handle !== target.handle ? <p role="status">Reconnect to the original host to view this file.</p> :
+				"file" in target ? <><strong>{target.name}</strong><Reader key={JSON.stringify(client.key(target.file))} api={client} target={target} /></> :
+					<SavedFile api={client} target={target} select={select} />}
+		</div>
+	</Sheet>;
+}
+
+export function useEvidence(scope: Scope, client?: PairedClient) {
+	const [target, open] = useView<Target | undefined>(scope, "evidence", undefined);
+	return { open, viewer: target && <Evidence client={client} target={target} select={open} /> };
+}

@@ -1,0 +1,173 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { FileComposer } from "./Attachments";
+import type { NativePort } from "./bridge";
+import { PairedClient, type FileScope } from "./client";
+import { artifactReference, type Artifact, useEvidence } from "./Evidence";
+import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
+import { Workspace } from "./Workspace";
+
+const handle = "home";
+const scope: FileScope = { project: "lab", owner: "agent", instance: JSON.stringify(["agent", "1"]),
+	kind: "chat", draft: "reply", version: "1" };
+const file = (id: string): Selected => ({ name: "a.md", bytes: 100, id, mimeType: "text/markdown" });
+const address = { scope, handle };
+const checkpoint = { postMessage: vi.fn(), onmessage: null };
+
+function picker(batch: Selected[] | string) {
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		const result = msg.op === "pick" ? batch : msg.op === "check" ? file(msg.file) : "CANCELLED";
+		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) })));
+	} };
+	window.aoDocuments = port;
+}
+
+function paired(reply: (op: string, args: Record<string, unknown>) => object, host = handle) {
+	const calls: { op: string; args: Record<string, unknown> }[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		if (msg.op === "cancel") return;
+		calls.push(msg);
+		const data = JSON.stringify({ ...msg, status: 200, ...reply(msg.op, msg.args) });
+		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
+	} };
+	const client = new PairedClient(port, { handle: host, generation: "1" }, vi.fn());
+	client.reconciled(0);
+	return { client, calls };
+}
+
+afterEach(() => { delete window.aoDocuments; });
+
+it("does not adopt a cancelled selection, including Back from DocumentsUI", async () => {
+	picker("CANCELLED");
+	await expect(documents(address, "pick")).rejects.toThrow("CANCELLED");
+	const controller = new AbortController();
+	picker([file("late")]);
+	const result = documents(address, "pick", undefined, controller.signal);
+	controller.abort();
+	await expect(result).rejects.toThrow("CANCELLED");
+});
+
+it("counts retained references against both limits", () => {
+	const old = { path: "previous", name: "old", bytes: 50 * 1048576, mimeType: "text/plain" };
+	checkLimits([old, { ...file("new"), bytes: old.bytes }]);
+	expect(() => checkLimits([old, { ...file("new"), bytes: old.bytes }, file("extra")])).toThrow("LIMIT");
+	expect(() => checkLimits([old, ...Array.from({ length: 8 }, (_, i) => file(String(i)))])).toThrow("LIMIT");
+});
+
+it("blocks expired grants after recreation without losing the draft", async () => {
+	const { client } = paired(() => ({}));
+	picker([file("one")]);
+	const view = (initial?: string) => <Workspace port={checkpoint} handle={handle} initial={initial}>
+		<FileComposer client={client} {...address} /></Workspace>;
+	const first = render(view());
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Still here" } });
+	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
+	fireEvent.click(screen.getByText("Attach files"));
+	await screen.findByText("a.md");
+	const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
+	expect(saved).not.toContain("content://");
+	first.unmount();
+	delete window.aoDocuments;
+	render(view(saved));
+	expect(await screen.findByRole("alert")).toHaveTextContent("access expired");
+	expect(screen.getByRole("textbox")).toHaveValue("Still here");
+	expect(screen.getByText("Send message")).toBeDisabled();
+});
+
+it("keeps staged identities on retry and omits the removed same-name file from the message", async () => {
+	picker([file("one"), file("two")]);
+	const { client, calls } = paired(op => {
+		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
+			status: "idle", activity: { state: "idle" }, prs: [], statusReadiness: "ready" } } };
+		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [] } };
+		if (op === "stageSessionAttachments") return { body: { sessionId: "agent",
+			paths: [".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"] } };
+		return { status: 503, body: {} };
+	});
+	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
+	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
+	fireEvent.click(screen.getByText("Attach files"));
+	const send = () => screen.getByRole("button", { name: /Send message/ });
+	async function submit() {
+		await waitFor(() => expect(send()).toBeEnabled());
+		fireEvent.click(send());
+		await screen.findByText(/Delivery uncertain/);
+		act(() => client.reconciled(client.version));
+	}
+	await submit();
+	await submit();
+	fireEvent.click(screen.getByRole("button", { name: /Remove a.md · 1 of 2/ }));
+	await submit();
+	const sends = calls.filter(c => c.op === "sendSessionConversationMessage").map(c => c.args);
+	expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(1);
+	expect(sends[1]).toEqual(sends[0]);
+	expect(sends[2].clientMessageId).not.toBe(sends[0].clientMessageId);
+	expect(sends[2].text).toContain("attachment-bb.md");
+	expect(sends[2].text).not.toContain("attachment-aa.md");
+});
+
+it("fences queue replacements and sends only reviewed handles on launch", async () => {
+	picker([]);
+	const { client, calls } = paired(op => {
+		if (op === "listProjects") return { body: { projects: [{ id: "lab" }] } };
+		if (op === "spawnSession") return { body: { session: { id: "lab-9", projectId: "lab" } } };
+		return { body: { item: { id: "agent", projectId: "lab", revision: 2, draft: true, state: "pending" } } };
+	});
+	const input: Submission = { handle, scope: { ...scope, kind: "launch", owner: "lab" }, files: [file("chosen")],
+		prompt: "Read", title: "", taskType: "planning", laneId: "one", edit: false, requestId: "id", retry: false };
+	const signal = new AbortController().signal;
+	await submitFiles(client, input, vi.fn(), signal);
+	expect(calls.at(-1)?.args).toMatchObject({ ids: ["chosen"], body: { clientRequestId: "id" } });
+	await expect(submitFiles(client, { ...input, handle: "other" }, vi.fn(), signal)).rejects.toMatchObject({ status: 409 });
+	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" }, edit: true }, vi.fn(), signal))
+		.rejects.toMatchObject({ status: 409 });
+	expect(calls.some(call => call.op === "editFileDraft")).toBe(false);
+});
+
+const link = "ao://sessions/lab/archived/artifacts/docs/a%20%23%252F.md";
+function View({ client, target }: { client: PairedClient; target: Artifact }) {
+	const { open, viewer } = useEvidence({ project: "lab" }, client);
+	return <><button onClick={() => open(target)}>Read</button>{viewer}</>;
+}
+
+function viewer(host: string, versions: number[], version = 2) {
+	const target = artifactReference(host, link, version)!;
+	const { client, calls } = paired((op, args) => {
+		if (op === "getSession") return { body: { session: { projectId: "lab", id: "archived", createdAt: "one",
+			isTerminated: true, taskParentId: "lead", artifactFiles: [{ path: target.path }] } } };
+		if (op === "listSessionArtifactVersions") return { body: { path: target.path, versions: versions.map(v =>
+			({ version: v, fileFingerprint: String(v).repeat(64), size: 10 })) } };
+		return { body: { kind: "text", text: "# " + host + " v" + args.version +
+			"\n<script>throw 1</script><img src='https://example.invalid'>[go](javascript:alert(1))", truncated: true } };
+	}, host);
+	return { client, calls, view: <Workspace handle={host} port={checkpoint}><View client={client} target={target} /></Workspace> };
+}
+
+it("decodes once, keeps archived ownership, renders inert partial source and never reuses another host's bytes", async () => {
+	expect(artifactReference(handle, link)?.path).toBe("docs/a #%2F.md");
+	expect(artifactReference(handle, link + "/%2E%2E")).toBeUndefined();
+	const a = viewer("home", [3, 2]);
+	const b = viewer("office", [2]);
+	const app = render(a.view);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText("home v2");
+	expect(screen.getByRole("alert")).toHaveTextContent("Partial preview");
+	expect(screen.getByRole("dialog").querySelector("script,img,a,iframe")).toBeNull();
+	expect(a.calls.at(-1)?.args).toMatchObject({ version: 2, path: "docs/a #%2F.md", sessionId: "archived" });
+	app.rerender(b.view);
+	expect(screen.queryByText("home v2")).toBeNull();
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText("office v2");
+	expect(screen.queryByText("home v2")).toBeNull();
+});
+
+it("does not substitute the latest bytes when an older version is gone", async () => {
+	const { view, calls } = viewer("home", [3]);
+	render(view);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText(/Version 2 is unavailable/);
+	expect(calls.some(c => c.op === "previewVersion")).toBe(false);
+});

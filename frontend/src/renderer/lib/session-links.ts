@@ -1,16 +1,14 @@
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { decodePath } from "./workspace-file-path";
 
-export type SessionLinkTarget = { projectId: string; sessionId: string };
-export type ArtifactLinkTarget = SessionLinkTarget & { path: string };
+import { SESSION_LINK_PREFIX, ARTIFACT_SEGMENT, parseSessionLink, parseArtifactLink, artifactLink, type SessionLinkTarget } from "../../../../packages/shared/artifacts/links";
+export { parseSessionLink, parseArtifactLink, artifactLink, type ArtifactLinkTarget, type SessionLinkTarget } from "../../../../packages/shared/artifacts/links";
 export type ResolvedSessionLink = SessionLinkTarget & { isTerminated: boolean; taskParentId?: string };
 export type SessionLinkWorkspace = {
 	id: string;
 	sessions: Array<{ id: string; isTerminated?: boolean; status?: string; taskParentId?: string }>;
 };
 
-const SESSION_LINK_PREFIX = "ao://sessions/";
-const ARTIFACT_SEGMENT = "artifacts";
 const RAW_SESSION_LINK = /ao:\/\/sessions\/\S+/g;
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/;
 const TRAILING_DELIMITERS = [
@@ -26,34 +24,6 @@ const TRAILING_DELIMITERS = [
 	["«", "»"],
 	["‹", "›"],
 ] as const;
-
-/** Strictly parse the in-app session route, `ao://sessions/{project}/{session}`. */
-export function parseSessionLink(value: string): SessionLinkTarget | undefined {
-	const segments = linkSegments(value);
-	if (segments?.length !== 2) return undefined;
-	return sessionTarget(segments);
-}
-
-/** Strictly parse the in-app artifact route, `ao://sessions/{project}/{session}/artifacts/{path}`. */
-export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined {
-	const segments = linkSegments(value);
-	if (!segments || segments.length < 4 || segments[2] !== ARTIFACT_SEGMENT) return undefined;
-	const target = sessionTarget(segments.slice(0, 2));
-	if (!target) return undefined;
-	const path: string[] = [];
-	for (const segment of segments.slice(3)) {
-		const decoded = decodeSegment(segment);
-		if (!decoded?.trim() || decoded === "." || decoded === ".." || /[/\\\u0000-\u001f\u007f]/.test(decoded)) return undefined;
-		path.push(decoded);
-	}
-	return { ...target, path: path.join("/") };
-}
-
-/** The canonical artifact route for a slash-separated path inside a session's artifact directory. */
-export function artifactLink(projectId: string, sessionId: string, path: string): string {
-	const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-	return `${SESSION_LINK_PREFIX}${encodeURIComponent(projectId)}/${encodeURIComponent(sessionId)}/${ARTIFACT_SEGMENT}/${encodedPath}`;
-}
 
 type ArtifactPathWorkspace = { id: string; sessions: Array<{ id: string; artifactFiles?: Array<{ path: string; previousPaths?: string[] }> }> };
 
@@ -148,27 +118,6 @@ export function sessionArtifactPath(path: string, sessionId: string): string | u
 /** True for either in-app route: a session or one of its artifacts. */
 export function isAoLink(value: string): boolean {
 	return parseSessionLink(value) !== undefined || parseArtifactLink(value) !== undefined;
-}
-
-function linkSegments(value: string): string[] | undefined {
-	if (!value.startsWith(SESSION_LINK_PREFIX) || value.includes("?") || value.includes("#")) return undefined;
-	const segments = value.slice(SESSION_LINK_PREFIX.length).split("/");
-	return segments.some((segment) => segment.length === 0) ? undefined : segments;
-}
-
-function sessionTarget([project, session]: string[]): SessionLinkTarget | undefined {
-	const projectId = decodeSegment(project!);
-	const sessionId = decodeSegment(session!);
-	if (!projectId?.trim() || !sessionId?.trim() || [projectId, sessionId].some(id => id === "." || id === ".." || /[/\\\u0000-\u001f\u007f]/.test(id))) return undefined;
-	return { projectId, sessionId };
-}
-
-function decodeSegment(segment: string): string | undefined {
-	try {
-		return decodeURIComponent(segment);
-	} catch {
-		return undefined;
-	}
 }
 
 export function isSessionLink(value: string): boolean {

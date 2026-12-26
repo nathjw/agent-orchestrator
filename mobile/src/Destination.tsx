@@ -1,3 +1,6 @@
+import { FileComposer } from "./Attachments";
+import { ArtifactLinks, useEvidence } from "./Evidence";
+import { ChatFiles, Results, WorkflowFiles } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -27,10 +30,18 @@ function QueueItem({ target, ...context }: Context & { target: Extract<Detail, {
 		return item;
 	});
 	const item = query.value;
+	const scope = { project, form: "item", instance: target.item, version: target.revision };
+	const { open, viewer } = useEvidence(scope, client);
 	return <ReadingPane scope={{ project, form: "item", instance: target.item, version: target.revision }} label="Work item">
 		<QueryState query={query} name="this work item" />
 		{item ? <section><h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
-			<p>{item.prompt}</p></section> :
+			<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
+			{viewer}
+			{item.draft && item.state === "pending" ? <FileComposer client={client} handle={context.host.handle} item={item}
+				scope={{ project, kind: "queue", owner: item.id, instance: JSON.stringify([item.id, item.createdAt]),
+					draft: "edit", version: target.revision }} disabled={!!query.error} /> : <>
+				<p>{item.prompt}</p>{item.attachments?.map(file => <p key={file.path}>{file.name} · {file.bytes} bytes · Saved on host</p>)}
+			</>}</section> :
 			!query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;
 }
@@ -90,9 +101,10 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</>}
 	</ReadingPane>;
 	const tabs: TaskTab[] = ["Summary"];
+	if (row.mode === "chat") tabs.push("Chat");
 	if (row.workflowRef) tabs.push("Run");
 	if (row.prs.length || row.branchState) tabs.push("Changes");
-	if (row.artifactFiles?.length) tabs.push("Results");
+	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
 	const fullView = !target.messageId && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
@@ -116,12 +128,12 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 							</button>)}
 						{query.value?.unavailable && <p>Task agents unavailable.</p>}
 						<Reference host={host} project={project} target={target} reason={row.mode === "chat" ?
-							"Open Desktop to read or reply to this conversation." : "Use Desktop to interact with the terminal."} />
-					</> : target.tab === "Run" ? <>
+							"Open Chat to see recent messages and files." : "Use Desktop to interact with the terminal."} />
+					</> : target.tab === "Chat" ? <ChatFiles row={row} host={host} client={client} /> :
+					target.tab === "Run" ? <>
 						<h2>Workflow</h2><p>{row.workflowRef}</p>
-						<Reference {...context} target={target} reason="Inspect run steps and decisions on Desktop." />
-					</> : target.tab === "Results" ? row.artifactFiles?.map(file =>
-						<p data-anchor={file.path} key={file.path}>{file.path} · {file.size.toLocaleString()} bytes</p>) : <>
+						<WorkflowFiles row={row} host={host} client={client} />
+					</> : target.tab === "Results" ? <Results row={row} host={host} client={client} /> : <>
 						{row.branchState && <p>{row.branch} · {row.branchState.commits} commits · {row.branchState.behind} behind</p>}
 						{row.prs.map(pr => <div key={pr.url} data-anchor={pr.url}>
 							<strong className={pr.state === "merged" ? "merged" : ""}>PR #{pr.number} · {pr.state}</strong>
@@ -139,6 +151,16 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 }) {
 	const [, appearance] = useView({ project: "" }, "appearance", false);
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
+	if (target.kind === "brief") {
+		const project = context.project;
+		const kind = target.lane ? "queue" : "launch";
+		const scope = { project, instance: project, form: kind, version: "1" };
+		return <ReadingPane scope={scope} label={target.lane ? "New draft" : "New task"}>
+			{target.lane && <small>Lane · {target.lane}</small>}
+			<FileComposer client={context.client} handle={context.host.handle} lane={target.lane}
+				scope={{ project, instance: project, kind, owner: project, draft: target.lane ?? "new", version: "1" }} />
+		</ReadingPane>;
+	}
 	if (target.kind === "item") return <QueueItem {...context} target={target} />;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
