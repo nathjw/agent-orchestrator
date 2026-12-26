@@ -57,7 +57,11 @@ export function changesHost() {
 			reply({ status: 503, body: { code: "SCM_UNAVAILABLE" } });
 			return true;
 		}
-		if (op === "listSessionPRs") body = { sessionId, prs, linkedPrs: [] };
+		if (op === "getInbox") body = { hasMore: false, entries: args.view === "attention" ? [] : [
+			{ kind: "ci_failing", ref: prs[0].url, project: task.projectId, task: sessionId, agent: sessionId, created: at, agentCreated: at,
+				title: prs[0].title, prUrl: prs[0].url, number: 34, updated: at },
+		] };
+		else if (op === "listSessionPRs") body = { sessionId, prs, linkedPrs: [] };
 		else if (op === "getPRStack") body = { stack: { number: 12, baseBranch: "main", open: true,
 			layers: prs.map(p => ({ ...p, headBranch: p.sourceBranch })) } };
 		else if (op === "getSessionWorkspaceManifest") body = { ...manifest, workspaceVersion: "workspace", truncated: false };
@@ -91,6 +95,28 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	const choose = button(/Choose changed file/);
 	const source = button(/Choose comparison and inspect PR details/);
 	await button(/River Atlas/).press("Enter");
+	if (!before) {
+		await button(/^Inbox/).click();
+		await button(/^Activity/).click();
+		const checks = button(/Checks failing/);
+		await checks.click();
+		await page.getByText("in progress").waitFor();
+		await button("Reviews").click();
+		await source.click();
+		await button(/2. #35/).click();
+		await page.getByText("#35 · Route labels").waitFor();
+		await button("Reviews").click();
+		await page.reload();
+		await page.getByText("#35 · Route labels").waitFor();
+		assert.equal(await button("Reviews").getAttribute("aria-pressed"), "true");
+		await back();
+		await checks.click();
+		await source.waitFor();
+		assert.match(await source.getAttribute("aria-label"), /#34/);
+		assert.equal(await button("Checks").getAttribute("aria-pressed"), "true");
+		await back();
+		await button("Tasks").click();
+	}
 	await button(/Trail search filters/).press("Enter");
 	await button("Chat").click();
 	await editor.fill("Please check the limit.");

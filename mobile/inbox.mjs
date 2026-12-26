@@ -26,12 +26,13 @@ export function inboxHost() {
 				{ ...task(question, "ci_passing", "checks", "Add elevation profiles"), prUrl: "https://github.com/example/river/pull/34", number: 34 },
 				{ ...task(lead, "review_completed", "review", "Automatic review complete"), status: "unread" },
 				{ ...task(question, "active", "fix", "Fix route export on older phones") },
-				{ ...input, kind: "needs_input", status: "unread" },
+				{ ...input, kind: "needs_input", ref: "resolved-notice", status: "unread" },
 			].map(e => ({ ...e, updated }));
 			const entries = [
 				gate && { ...task(lead, "gate", gate.key, "Review offline storage limits"), evidence: gate.evidence,
 					run: window.runLab.run.run, revision: gate.revision },
 				!window.teamWrites.length && input, !window.teamWrites.length && input,
+				state.replacement && task(question, "approval", "new-approval", "Another request"),
 				{ ...task(question, "approval", "permit", "Verify trail markers"), agent: "field" },
 				!state.accepted && { ...task(tasks[4], "planning", "result", "Compare tile providers"), revision: 8 },
 				{ project, title: item.title, created: item.createdAt, kind: "item", ref: item.id, item: item.id, revision: 3 },
@@ -148,5 +149,15 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/API budget/).waitFor();
 	await back();
 	await needs(4).waitFor();
+	// Reopen the old notice after answering. The newer approval is unrelated
+	// and outside this transcript page. It must not become the message target.
+	await page.evaluate(() => window.inbox.replacement = true);
+	await button("Refresh Inbox").click();
+	await button(/Another request/).waitFor();
+	await button("Activity · 3 unread").click();
+	await button(/Input requested/).click();
+	await page.getByText(/user input · resolved/).waitFor();
+	assert.equal(await page.getByText(/Message new-approval/).count(), 0);
+	await back();
 	assert.equal((await calls()).includes("listSessions"), false);
 }

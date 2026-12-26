@@ -7,10 +7,10 @@ import { instance, presentation, taskRoute, useLive } from "./discovery";
 import { manifest, providerPage, prStatus, readFile, same, short, type FileDetail, type FileSummary, type Manifest, type PR, type Revision, type Source } from "./changeModel";
 import { Diff, Pages } from "./Diff";
 import { Checks, Reviews } from "./ReviewDetails";
-import { Companion, type Navigation } from "./Shell";
+import { Companion, type Detail, type Navigation } from "./Shell";
 import { Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
-import { ReadingPane, useView, type Scope } from "./Workspace";
+import { ReadingPane, useClearView, useView, type Scope } from "./Workspace";
 import "./changes.css";
 
 type Props = { lead: Session; client?: PairedClient; handle: string; stale: boolean; nav: Navigation; refreshTask: () => void };
@@ -223,10 +223,29 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	</>;
 }
 
+type LinkedPR = Extract<Detail, { kind: "task" }>["pr"];
+function comparisonScope(project: string, instance: string, linked: LinkedPR) {
+	return { project, instance, form: "changes", version: linked && JSON.stringify(linked) };
+}
+
+// Reset only on an explicit Inbox selection. Remounts within the visit
+// (including Android recreation) keep the user's chosen comparison and tab.
+export function useOpenComparison() {
+	const clear = useClearView();
+	return (project: string, detail: Detail) => {
+		if (detail.kind !== "task" || !detail.pr) return;
+		const scope = comparisonScope(project, detail.agentInstance ?? detail.instance, detail.pr);
+		clear(scope, "source");
+		const target = { ...scope, form: "changes/" + detail.pr.url };
+		clear(target, "tab");
+		clear(target, "sheet");
+	};
+}
+
 export function Changes(props: Props) {
 	const { client, lead, handle, stale, nav, refreshTask } = props;
 	const linked = nav.route.detail?.kind === "task" ? nav.route.detail.pr : undefined;
-	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "changes", version: linked && JSON.stringify(linked) };
+	const scope = comparisonScope(lead.projectId ?? "", instance(lead), linked);
 	const [source, choose] = useView<Source | undefined>(scope, "source", undefined);
 	const [beside, show] = useView(scope, "beside", false);
 	const [epoch, advance] = useState(0);

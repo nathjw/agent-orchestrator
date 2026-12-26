@@ -131,6 +131,11 @@ export function useView<T>(scope: Scope, name: string, fallback: T) {
 		() => (store.get(id) as T | undefined) ?? fallback] as const;
 }
 
+export function useClearView() {
+	const store = useStore();
+	return (scope: Scope, name: string) => store.set(key(scope, name), undefined);
+}
+
 export function useCommitView<T>(scope: Scope, name: string) {
 	const store = useStore();
 	return (value: T, signal: AbortSignal) => store.commit(key(scope, name), value, signal);

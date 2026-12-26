@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
+import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
 import { destination, entryKey, labels, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
@@ -32,6 +33,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	project: string; client?: PairedClient; attention: InboxQuery; nav: Navigation; other: Other[]; switchProject: (id: string) => void;
 }) {
 	const scope = { project, form: "inbox" };
+	const prepareComparison = useOpenComparison();
 	const [activity, select] = useView(scope, "activity", false);
 	const updates = useInbox(client, project);
 	const [seen, mark] = useView<Record<string, string>>(scope, "seen", {});
@@ -48,18 +50,15 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	function count(q: InboxQuery, n: number) {
 		return !q.value ? q.error || !client ? "?" : "…" : n + (q.value.more ? "+" : "") + (q.stale ? "?" : "");
 	}
-	function target(e: Entry) {
-		if (e.kind === "needs_input" && !attention.stale && !attention.value?.more) {
-			const matches = requests.filter(r => r.task === e.task && r.created === e.created &&
-				r.agent === e.agent && r.agentCreated === e.agentCreated && (r.kind === "user_input" || r.kind === "approval"));
-			if (matches.length === 1) return destination(matches[0]);
-		}
-		return destination(e);
-	}
+	// A historical needs_input notification identifies the session only.
+	// An unrelated pending request must never supply its message pin.
 	function open(e: Entry, button: HTMLButtonElement) {
-		const detail = target(e);
+		const detail = destination(e);
 		if (activity && e.updated) mark({ ...Object.fromEntries(Object.entries(seen).slice(-99)), [entryKey(e)]: e.updated });
-		if (detail) nav.select(detail, button);
+		if (detail) {
+			prepareComparison(project, detail);
+			nav.select(detail, button);
+		}
 	}
 	return <>
 		<div className="bar">
@@ -86,7 +85,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 			</section>}
 			{rows.map(e => {
 				const key = entryKey(e);
-				const detail = target(e);
+				const detail = destination(e);
 				const subject = e.title || e.ref;
 				return <button key={key} data-anchor={key} className="task-row inbox-row" disabled={!detail && !activity}
 					aria-pressed={!!detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
