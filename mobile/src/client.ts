@@ -7,11 +7,16 @@ declare global {
 
 type Schema = components["schemas"];
 type Path<K extends keyof operations> = operations[K]["parameters"]["path"];
-type Input<K extends "createWorkQueueItem" | "moveWorkQueueItem"> =
+type QueueAction = "createWorkQueueLane" | "renameWorkQueueLane" | "setWorkQueueLaneConcurrency" |
+	"setWorkQueueLanePaused" | "setProjectWorkQueueRunning" | "retryWorkQueueItem";
+type QueueWrites = { [K in QueueAction]: Path<K> & { body: Input<K> } } &
+	{ deleteWorkQueueLane: Path<"deleteWorkQueueLane"> };
+type Input<K extends "createWorkQueueItem" | "moveWorkQueueItem" | QueueAction> =
 	operations[K]["requestBody"]["content"]["application/json"];
 type Output<K extends keyof operations> = operations[K]["responses"] extends
 	{ 200: { content: { "application/json": infer T } } } ? T :
-	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T : never;
+	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T :
+	operations[K]["responses"] extends { 202: { content: { "application/json": infer T } } } ? T : never;
 
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
@@ -100,7 +105,7 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Args = Reads & Writes & FileWrites & TaskWrites & { events: Record<string, never> };
+type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never> };
 type Reply<K extends keyof Args> = K extends "events" ? never :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" ? Preview :
@@ -159,7 +164,7 @@ export class PairedClient {
 		private readonly lost: (error: HostError) => void) {
 		if (port.onmessage) throw new Error("Connection already active");
 		port.onmessage = ({ data }) => {
-			if (typeof data !== "string" || data.length > 1100000) return;
+			if (typeof data !== "string" || data.length > 3500000) return;
 			let reply;
 			try { reply = JSON.parse(data); } catch { return; }
 			if (reply?.v !== 1 || reply.handle !== scope.handle || reply.generation !== scope.generation) return;
@@ -196,7 +201,7 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);
 	}
-	write<K extends keyof (Writes & FileWrites & TaskWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
+	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
 		if (!this.writable || checked !== this.version) throw new HostError(op, 0, undefined, undefined, "STALE");
 		return this.call(op, args, signal, undefined, checked);
 	}

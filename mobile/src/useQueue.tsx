@@ -1,0 +1,63 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLive, useWriteState } from "./discovery";
+import type { PairedClient } from "./client";
+import { queueState, readQueue } from "./queue";
+import { applyChange, type Outcome, type QueueChange } from "./queueActions";
+
+function useProjectQueue(project: string, client?: PairedClient) {
+	const [result, setResult] = useState<Outcome>();
+	const [busy, setBusy] = useState(false);
+	const lock = useRef<AbortController | null>(null);
+	const [epoch, advance] = useState(0);
+	const [missing, setMissing] = useState<PairedClient>();
+	const [readers, count] = useState(0);
+	const query = useLive(project && readers ? client : undefined, project, "queue", async (api, signal) => ({
+		view: await readQueue(api, project, signal), generation: api.scope.generation, epoch,
+	}), { projectEventsOnly: true, epoch });
+	const view = query.value?.view;
+	const state = useMemo(() => view && queueState(view), [view]);
+	const incompatible = !!client && client === missing || !!query.error?.unsupported;
+	const ready = useWriteState(client) === "ready" && !incompatible && !busy && !query.loading && !query.error &&
+		query.value?.generation === client?.scope.generation && query.value?.epoch === epoch;
+	useEffect(() => () => lock.current?.abort(), []);
+	function refresh() {
+		advance(n => n + 1);
+	}
+	async function submit(change: QueueChange) {
+		if (!ready || !client || lock.current) return false;
+		const controller = new AbortController();
+		lock.current = controller;
+		setBusy(true);
+		setResult(undefined);
+		const outcome = await applyChange(client, project, change, controller.signal);
+		if (controller.signal.aborted) return false;
+		setResult(outcome);
+		if (outcome.unsupported) setMissing(client);
+		// Never repeat an uncertain request. Only a subsequent successful
+		// read on this connection can release the write gate.
+		lock.current = null;
+		setBusy(false);
+		refresh();
+		return outcome.ok;
+	}
+	return { count, epoch, project, client, query, view, state, ready, refresh, submit, result, busy, incompatible,
+		clear: () => { if (!incompatible) setResult(undefined); } };
+}
+
+const Context = createContext<ReturnType<typeof useProjectQueue> | undefined>(undefined);
+export function QueueProvider({ project, client, children }: { project: string; client?: PairedClient; children: ReactNode }) {
+	return <Context.Provider value={useProjectQueue(project, client)}>{children}</Context.Provider>;
+}
+
+// Share one active reader across panes. Leave all transport slots free
+// for conversations when the visible destination needs no queue data.
+export function useQueue(subscribe = false) {
+	const queue = useContext(Context);
+	const count = queue?.count;
+	useEffect(() => {
+		if (!subscribe || !count) return;
+		count(n => n + 1);
+		return () => count(n => n - 1);
+	}, [count, subscribe]);
+	return queue;
+}

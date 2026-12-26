@@ -75,3 +75,39 @@ func TestLanePauseHoldsFollowupPRCycleUntilResume(t *testing.T) {
 		t.Fatal("resumed lane lost follow-up cycle", got)
 	}
 }
+
+func TestAndroidQueuePausedLaneRestart(t *testing.T) {
+	s, _, rt := fixture(t)
+	lane := view(t, s).Lanes[0].ID
+	first := add(t, s, "current", lane)
+	next := add(t, s, "next", lane)
+	start(t, s)
+	sweep(t, s, 3)
+	first = read(t, s, first.ID)
+	if _, err := s.Launch(t.Context(), first.ID, first.Attempt, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 3)
+	lead := read(t, s, first.ID).LeadSessionID
+	if err := s.SetLanePaused(t.Context(), "p", lane, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 3)
+	if rt.stops != 1 || read(t, s, first.ID).Phase != "paused" {
+		t.Fatal("active team did not stop")
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	current := read(t, s, first.ID)
+	if rt.resumes != 1 || current.LeadSessionID != lead || current.State != "in_progress" || !view(t, s).Lanes[0].Paused {
+		t.Fatal("restart lost lane or team ownership")
+	}
+	rt.ready[first.ID] = true
+	sweep(t, s, 3)
+	if read(t, s, first.ID).State != "completed" || read(t, s, next.ID).State != "pending" {
+		t.Fatal("pause did not survive restart")
+	}
+}

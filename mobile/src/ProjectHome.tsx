@@ -1,4 +1,5 @@
-import { QueueFiles } from "./FileScreens";
+import { QueueList, LaneOverview } from "./QueueList";
+import { QueueProvider } from "./useQueue";
 import { BotIcon, ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { Frame, Shell, type Navigation, type Detail } from "./Shell";
 import { Sheet, useBack } from "./Surface";
@@ -97,14 +98,16 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning }: 
 		<Destination key={target.kind} project={id} host={host} client={live} target={target} nav={nav} manage={manage} />;
 	const switchProject = () => show(true);
 	return <>
-		<Shell key={id} host={host} project={{ id, label }} banner={banner} switchContext={switchProject}
-			onExit={() => { save(destination?.from ? { id: destination.from } : undefined); return true; }}
-			screens={{
-				Tasks: { list: nav => <TaskList nav={nav} project={id} client={live} />, detail },
-				Queue: id ? { list: nav => <QueueFiles nav={nav} project={id} client={live} />, detail } : undefined,
-				More: { list: nav => <More nav={nav} project={id} client={live} switchProject={switchProject}
-					general={() => save({ id: "", from: id })} />, detail },
-			}} />
+		<QueueProvider key={id} project={id} client={live}>
+			<Shell host={host} project={{ id, label }} banner={banner} switchContext={switchProject}
+				onExit={() => { save(destination?.from ? { id: destination.from } : undefined); return true; }}
+				screens={{
+					Tasks: { list: nav => <TaskList nav={nav} project={id} client={live} />, detail },
+					Queue: id ? { list: nav => <QueueList nav={nav} />, overview: () => <LaneOverview />, detail } : undefined,
+					More: { list: nav => <More nav={nav} project={id} client={live} switchProject={switchProject}
+						general={() => save({ id: "", from: id })} />, detail },
+				}} />
+		</QueueProvider>
 		{switching && <Sheet title="Projects & hosts" close={() => show(false)}>{projects}</Sheet>}
 	</>;
 }

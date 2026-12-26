@@ -240,7 +240,7 @@ it("retains a child after a roster error, drops it after confirmed absence and t
 const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", createdAt: "start",
 	title: "Plan", prompt: "Original", draft: true, state: "pending" };
 
-const queue = { lanes: [{ projectId: project.id, id: "lane", name: "Main lane" }], items: [] };
+const queue = { queue: { projectId: project.id, running: false, revision: 1 }, lanes: [{ projectId: project.id, id: "lane", name: "Main lane", paused: false, maxConcurrency: 2 }], items: [] };
 
 async function editQueue() {
 	const api = paired();

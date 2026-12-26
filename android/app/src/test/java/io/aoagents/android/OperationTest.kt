@@ -140,6 +140,43 @@ class OperationTest {
         }
     }
 
+    @Test fun queueWritesHaveFixedVerbsPathsAndExactBodies() {
+        val root = "/api/v1/projects/lab/work-queue"
+        val lane = """"projectId":"lab","laneId":"survey""""
+        val create = """{"projectId":"lab","body":{"name":"Field","maxConcurrency":3}}"""
+        val rename = """{$lane,"body":{"name":"Field"}}"""
+        val limit = """{$lane,"body":{"maxConcurrency":3}}"""
+        val pause = """{$lane,"body":{"paused":true}}"""
+        val toggle = """{"projectId":"lab","body":{"revision":3,"running":false}}"""
+        val retry = """{"projectId":"lab","itemId":"survey","body":{"revision":3}}"""
+        for ((name, args, suffix) in listOf(
+            Triple("createWorkQueueLane", create, "/lanes"),
+            Triple("renameWorkQueueLane", rename, "/lanes/survey"),
+            Triple("setWorkQueueLanePaused", pause, "/lanes/survey/paused"),
+            Triple("setWorkQueueLaneConcurrency", limit, "/lanes/survey/concurrency"),
+            Triple("deleteWorkQueueLane", "{$lane}", "/lanes/survey"),
+            Triple("setProjectWorkQueueRunning", toggle, ""),
+            Triple("retryWorkQueueItem", retry, "/items/survey/retry")
+        )) {
+            val op = operation(name, args)
+            assertEquals(root + suffix, op.url.encodedPath)
+            assertEquals(name == "deleteWorkQueueLane", op.delete)
+            assertEquals(name.startsWith("set") || name.startsWith("rename"), op.put)
+            if (op.delete) assertNull(op.post) else assertFalse(op.post!!.contains("3.0"))
+            assertThrows(Exception::class.java) { operation(name, args.replace("lab", "../lab")) }
+            assertThrows(Exception::class.java) { operation(name, args.replaceFirst("{", """{"method":"GET",""")) }
+        }
+        for (value in listOf("0", "101", "1.5", "null")) {
+            assertThrows(Exception::class.java) { operation("setWorkQueueLaneConcurrency", limit.replace("3", value)) }
+            assertThrows(Exception::class.java) { operation("createWorkQueueLane", create.replace("3", value)) }
+        }
+        assertThrows(Exception::class.java) { operation("renameWorkQueueLane", rename.replace("Field", "x".repeat(61))) }
+        assertThrows(Exception::class.java) { operation("deleteWorkQueueLane", "{$lane}".replace("survey", "..")) }
+        assertThrows(Exception::class.java) { operation("setProjectWorkQueueRunning", toggle.replace("3", "0")) }
+        assertThrows(Exception::class.java) { operation("retryWorkQueueItem", retry.replace("3", "1.5")) }
+        assertThrows(Exception::class.java) { operation("setWorkQueueLanePaused", pause.replace("true", "1")) }
+    }
+
     @Test fun fixedRoutesBodiesAndBoundedFiles() {
         assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
         assertTrue(operation("createDraft", draft).post!!.contains(file))
@@ -204,12 +241,14 @@ class OperationTest {
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             val origin = server.url("/")
             val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
-            fun invoke(response: MockResponse): Map<String, Any> {
+            fun invoke(response: MockResponse, queue: Boolean = false): Map<String, Any> {
                 server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
                 server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
                 server.enqueue(response)
                 return Daemon(origin, Work()).use {
-                    it.execute(host, Operation.from(origin, "createDraft", json.fromJson(draft) as Map<*, *>)) {}
+                    val op = if (queue) Operation.from(origin, "getProjectWorkQueue", mapOf("projectId" to "lab"))
+                        else Operation.from(origin, "createDraft", json.fromJson(draft) as Map<*, *>)
+                    it.execute(host, op) {}
                 }
             }
             val result = invoke(MockResponse().setResponseCode(409).setBody(
@@ -228,6 +267,12 @@ class OperationTest {
             assertThrows(Failure::class.java) { invoke(MockResponse().setBody("""{"leak":"${host.token}"}""")) }
             assertThrows(Failure::class.java) { invoke(MockResponse().setResponseCode(307).addHeader("Location", "/shutdown")) }
             assertEquals(12, server.requestCount)
+            val large = """{"items":[],"summary":"${"x".repeat(524289)}"}"""
+            assertEquals(200, invoke(MockResponse().setBody(large), queue = true)["status"])
+            val oversized = assertThrows(Failure::class.java) {
+                invoke(MockResponse().setChunkedBody("x".repeat(3 * 1024 * 1024 + 1), 8192), queue = true)
+            }
+            assertEquals(Status.LIMIT, oversized.status)
         }
     }
 }

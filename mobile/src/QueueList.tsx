@@ -1,0 +1,134 @@
+import { useState } from "react";
+import { MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
+import { useQueueEdits } from "./FileScreens";
+import { LaneSheets, QueueFeedback, useLaneEditor } from "./LaneEditor";
+import { Confirmation } from "./Surface";
+import { QueryState } from "./TaskList";
+import { ReadingPane, useView } from "./Workspace";
+import { TextField } from "./WorkFields";
+import type { Navigation } from "./Shell";
+import { impact } from "./queueActions";
+import { QueueRow } from "./QueueRow";
+import { itemTitle, queueState, type Queue, type Summary } from "./queue";
+import { useQueue } from "./useQueue";
+import "./queue.css";
+
+export function LaneOverview() {
+	const { project, state, view } = useQueue()!;
+	const { edit } = useLaneEditor();
+	return <ReadingPane scope={{ project, form: "lane-overview" }} label="Lane overview">
+		<section>
+			<div className="queue-bar"><h2>Lane overview</h2>
+				<button className="ghost" disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon />Add lane</button></div>
+			{state?.lanes.map(({ lane, active, drafts, items }) =>
+				<section className="lane-summary" key={lane.id} data-anchor={lane.id}>
+					<div className="queue-bar"><strong>{lane.name}</strong><small>{lane.paused && "Paused · "}{active.length} / {lane.maxConcurrency} active</small></div>
+					<progress aria-label={lane.name + " capacity"} value={Math.min(active.length, lane.maxConcurrency)} max={lane.maxConcurrency} />
+					<div className="queue-bar"><small>{items.length} items · {drafts} draft</small>
+						<button className="ghost" aria-label={"Edit " + lane.name} onClick={() => edit(lane)}>Edit lane</button></div>
+				</section>)}
+			<p>Open an item to inspect its brief, dependencies and lead. Paused lanes keep their active work.</p>
+		</section>
+	</ReadingPane>;
+}
+
+function QueueControl({ view }: { view: Queue }) {
+	const { state, ready, submit } = useQueue()!;
+	const [request, set] = useState<{ view: Queue; retry?: boolean }>();
+	const review = request?.view;
+	const action = view.queue.running ? "Stop queue" : "Start queue";
+	const snapshot = review && queueState(review);
+	const changed = review && impact(review) !== impact(view);
+	return <>
+		<div className="queue-bar">
+			<strong className={"task-status " + (view.queue.running ? "working" : "attention")}>{state?.label}</strong>
+			<button className="secondary" disabled={!ready || state?.shutdown} onClick={() => set({ view })}>{action}</button>
+		</div>
+		{state?.shutdown && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
+		{view.queue.error && <>
+			<p role="alert">{view.queue.error}</p>
+			{!state?.shutdown && <button className="secondary" disabled={!ready} onClick={() => set({ view, retry: true })}>Retry queue</button>}
+		</>}
+		{review && snapshot && <Confirmation title={request.retry ? "Retry queue?" : review.queue.running ? "Stop the queue?" : "Start the queue?"}
+			confirmLabel={request.retry ? "Retry queue" : review.queue.running ? "Stop queue" : "Start queue"} disabled={!ready || changed || state?.shutdown}
+			cancel={() => set(undefined)} confirm={() => { set(undefined); void submit({ kind: "toggle", ...request }); }}>
+			{snapshot.active.length} active · {snapshot.pending} pending · Paused lanes · {snapshot.lanes.filter(l => l.lane.paused).length}.
+			{request.retry ? " Ask the host to retry with the queue still " + (review.queue.running ? "running." : "stopped.") :
+				review.queue.running ? " Ask all active leads, agents and reviewers to stop. Teams keep their slots for restart. Pause a lane to prevent new starts only." :
+				" Resume teams stopped by the queue and allow eligible starts. Held tasks keep their slots. Drafts and paused lanes stay as they are."}
+			{snapshot.active.map(i => <span className="queue-team" key={i.id}>{itemTitle(i)} · {i.leadSessionId || i.phase}</span>)}
+			{changed && " Queue changed. Close and review again."}
+		</Confirmation>}
+	</>;
+}
+
+export function QueueList({ nav }: { nav: Navigation }) {
+	const { project, client, query, state, view, refresh, busy, incompatible } = useQueue(true)!;
+	const { edit, show } = useLaneEditor();
+	const [edits] = useQueueEdits(project);
+	const [tab, select] = useView({ project, form: "queue" }, "tab", "Lanes");
+	const scope = { project, form: "queue-" + tab };
+	const [search, find] = useView(scope, "search", "");
+	const [, reset] = useView(scope, "anchor", undefined);
+	const [pages, more] = useView<Record<string, number>>(scope, "pages", {});
+	const term = search.trim().toLowerCase();
+	const matches = (i: Summary) => !term || [i.title, i.id, i.promptPreview, i.leadSessionId, i.category, i.outcome, i.taskGroupId]
+		.some(s => s?.toLowerCase().includes(term));
+	const filtered = (tab === "History" ? state?.history : state?.alerts)?.filter(matches) ?? [];
+	const missing = view && !query.error ? edits.filter(e => !view.items.some(i => i.id === e.item)) : [];
+	function rows(items: Summary[], key: string) {
+		const count = (pages[key] || 1) * 30;
+		return <>{items.slice(0, count).map((i, index) =>
+			<QueueRow key={i.id} item={i} nav={nav} order={tab === "Lanes" && !term ? index + 1 : undefined} />)}
+			{items.length > count && <button className="secondary" onClick={() => more({ ...pages, [key]: count / 30 + 1 })}>
+				Show more · {items.length - count} remaining</button>}</>;
+	}
+	return <>
+		<div className="bar queue-heading">
+			<h1>Work queue</h1>
+			<button className="ghost" disabled={!view} onClick={() => show(true)}>Manage lanes</button>
+			<button className="ghost" aria-label="Refresh queue" disabled={!client || busy} onClick={refresh}>
+				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+					<path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" /></svg></button>
+		</div>
+		<ReadingPane scope={scope} label="Queue briefs">
+			<section className="queue-list">
+				<QueryState query={query} name="the work queue" />
+				{!client && !view && <p>Reconnect to load the work queue.</p>}
+				<QueueFeedback />
+				{view && state && <>
+					<QueueControl view={view} />
+					<small>{state.active.length} active · {state.pending} pending · {state.drafts} draft</small>
+					{view.hasMore && <small>Showing the first {view.items.length} items from the host. Counts and search cover these items only.</small>}
+					<div className="tabs" role="group" aria-label="Queue view">
+						{["Lanes", "History", "Needs you"].map(t => <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>
+							{t}{t === "Needs you" && !!state.alerts.length && " (" + state.alerts.length + ")"}</button>)}
+					</div>
+					<TextField key={tab} scope={scope} label={tab === "Needs you" ? "Search alerts" : "Search " + tab.toLowerCase()} placeholder="Title, ID, category or brief"
+						maxLength={160} value={search} change={s => { reset(undefined); more(undefined); find(s); }} />
+					{missing.map(e => <button className="secondary" key={e.item} disabled={!client}
+						onClick={event => nav.select({ kind: "item", item: e.item, revision: e.revision }, event.currentTarget)}>
+						Open phone copy · {e.item} · Revision {e.revision}</button>)}
+					{tab === "Lanes" ? <>
+						{state.lanes.map(({ lane, items, active }) => {
+							const visible = term && !lane.name.toLowerCase().includes(term) ? items.filter(matches) : items;
+							return <section className="queue-lane" key={lane.id}>
+								<div className="queue-bar" data-anchor={"lane-" + lane.id}>
+									<div><h2>{lane.name}</h2><small>{lane.paused && <b className="queue-alert">Paused · </b>}
+										{active.length} / {lane.maxConcurrency} active · {items.length} items</small></div>
+									<button className="ghost" disabled={incompatible} onClick={() => nav.open({ kind: "brief", lane: lane.id })}>New draft</button>
+									<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => edit(lane)}><MoreHorizontalIcon /></button>
+								</div>
+								{visible.length ? rows(visible, lane.id) : <p>{items.length ? "No matches." : "Empty lane"}</p>}
+							</section>;
+						})}
+						<button className="secondary" disabled={view.lanes.length >= 16} onClick={() => edit()}><PlusIcon />New lane</button>
+						{view.lanes.length >= 16 && <small>Maximum of 16 lanes reached.</small>}
+					</> : filtered.length ? rows(filtered, tab) :
+						<p>{term ? "No matches." : tab === "History" ? "No completed or cancelled items." : "No item alerts."}</p>}
+				</>}
+			</section>
+		</ReadingPane>
+		<LaneSheets />
+	</>;
+}

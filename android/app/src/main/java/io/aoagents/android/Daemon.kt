@@ -129,9 +129,11 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("X-AO-Expected-Host-ID", host.identity)
             .header("X-Request-Id", requestId)
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
+        if (operation.delete) request.delete()
         operation.post?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
-            request.post(it.toRequestBody("application/json".toMediaType()))
+            val body = it.toRequestBody("application/json".toMediaType())
+            if (operation.put) request.put(body) else request.post(body)
         }
         operation.upload?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
@@ -163,7 +165,9 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Bound decompressed bytes, including chunked responses without Content-Length.
-            if (source.request(524289)) fail(Status.LIMIT)
+            // The unpaged queue includes up to 1,000 summaries, even for a one-lane view.
+            val limit = if (operation.queueView && response.isSuccessful) 3L * 1024 * 1024 else 524288L
+            if (source.request(limit + 1)) fail(Status.LIMIT)
             val raw = source.readUtf8()
             if (raw.contains(host.token)) fail(Status.IDENTITY)
             val body = try {

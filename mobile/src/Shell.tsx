@@ -12,7 +12,7 @@ export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
 		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
-	| { kind: "item"; item: string; revision: string }
+	| { kind: "item"; item: string; revision: string; createdAt?: string }
 	| { kind: "brief"; lane?: string }
 	| { kind: "settings"; page: string };
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
@@ -27,6 +27,7 @@ export interface Navigation {
 interface Screen {
 	list: (navigation: Navigation) => ReactNode;
 	detail?: (detail: Detail, navigation: Navigation) => ReactNode;
+	overview?: () => ReactNode;
 	beside?: (detail: Detail, navigation: Navigation) => ReactNode;
 }
 
@@ -104,7 +105,8 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const trigger = useRef<HTMLElement | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
-	const dual = !!detail && (compare || !!preview || !collapsed) && size.split;
+	const overview = !detail && size.split && screen.overview;
+	const dual = !!overview || !!detail && (compare || !!preview || !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
 	function back() {
@@ -142,7 +144,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
 	const showSide = !!preview && dual || compare && (dual || editing);
-	const showDetail = !!detail && (!showSide || dual);
+	const showDetail = !!overview || !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
 	useLayoutEffect(() => {
@@ -151,6 +153,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		const changed = previous.current.page !== route.page || prior?.kind !== detail?.kind ||
 			(prior?.kind === "task" && detail?.kind === "task" &&
 				(prior.instance !== detail.instance || prior.agent !== detail.agent)) ||
+			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
@@ -158,7 +161,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 			trigger.current.focus({ preventScroll: true });
 			trigger.current = null;
 		} else {
-			content.current?.querySelector<HTMLElement>(showDetail ? ".primary" : ".master")?.focus({ preventScroll: true });
+			content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master")?.focus({ preventScroll: true });
 		}
 	}, [route, detail, showDetail]);
 
@@ -184,9 +187,10 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
+					{overview && overview()}
 					{detail && <>
 						<div className="bar">
-							<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
+							<button className="ghost" onClick={back}><ChevronIcon direction="right" />{route.page === "Queue" && detail.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back"}</button>
 							{size.split && !compare && !preview && <button className="ghost" onClick={() => collapse(!collapsed)}>
 								{collapsed ? "Show list" : "Hide list"}</button>}
 						</div>

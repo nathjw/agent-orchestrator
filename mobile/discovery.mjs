@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
+import { checkQueue, queueHost } from "./queue.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
@@ -19,7 +20,9 @@ try {
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
-	const files = team || chat || launch || process.argv.includes("--files");
+	const queue = process.argv.includes("--queue");
+	if (queue) await page.addInitScript(queueHost);
+	const files = queue || team || chat || launch || process.argv.includes("--files");
 	if (launch || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
@@ -93,6 +96,7 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (window.queueReply?.(op, args, reply)) return;
 			if (window.launchReply?.(op, args, tasks, reply)) return;
 			let body = window.teamReply?.(op, args, tasks[0]);
 			if (body) return reply({ status: 200, body });
@@ -110,7 +114,7 @@ try {
 			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
 				messages: [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
-			else if (op === "getProjectWorkQueue") body = { lanes: [{ id: "survey", projectId: "lab-0", name: "Survey" }], items: [] };
+			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
 			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
@@ -135,7 +139,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
+		await (queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

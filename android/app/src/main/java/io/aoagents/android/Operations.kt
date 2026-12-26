@@ -63,6 +63,9 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
 internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
+    val put: Boolean = false,
+    val delete: Boolean = false,
+    val queueView: Boolean = false,
     val stream: Boolean = false,
     val taskLifecycle: Boolean = false,
     val noContent: Boolean = false,
@@ -238,7 +241,50 @@ internal class Operation private constructor(
                 }
                 "getProjectWorkQueue" -> {
                     fields("projectId")
-                    Operation(route(queue()))
+                    Operation(route(queue()), queueView = true)
+                }
+                "deleteWorkQueueLane" -> {
+                    fields("projectId", "laneId")
+                    Operation(route("${queue()}/lanes/${args.identifier("laneId")}"), delete = true)
+                }
+                "createWorkQueueLane", "renameWorkQueueLane", "setWorkQueueLaneConcurrency", "setWorkQueueLanePaused" -> {
+                    val create = name == "createWorkQueueLane"
+                    if (create) fields("projectId", "body") else fields("projectId", "laneId", "body")
+                    val body = args["body"] as Map<*, *>
+                    val path = "${queue()}/lanes" + if (create) "" else "/${args.identifier("laneId")}"
+                    val keys = when (name) {
+                        "createWorkQueueLane" -> setOf("name", "maxConcurrency")
+                        "renameWorkQueueLane" -> setOf("name")
+                        "setWorkQueueLaneConcurrency" -> setOf("maxConcurrency")
+                        else -> setOf("paused")
+                    }
+                    require(body.keys == keys)
+                    if ("name" in keys) {
+                        val label = body.text("name")
+                        require(label.isNotBlank() && label == label.trim() &&
+                            label.codePointCount(0, label.length) <= 60 && label.none { it.isISOControl() })
+                    }
+                    if ("paused" in keys) require(body["paused"] is Boolean)
+                    val payload = if ("maxConcurrency" in keys) {
+                        val limit = body.positive("maxConcurrency")
+                        require(limit <= 100)
+                        body + ("maxConcurrency" to limit)
+                    } else body
+                    val suffix = when (name) {
+                        "setWorkQueueLaneConcurrency" -> "/concurrency"
+                        "setWorkQueueLanePaused" -> "/paused"
+                        else -> ""
+                    }
+                    Operation(route(path + suffix), json.toJson(payload), put = !create)
+                }
+                "setProjectWorkQueueRunning", "retryWorkQueueItem" -> {
+                    val running = name == "setProjectWorkQueueRunning"
+                    if (running) fields("projectId", "body") else fields("projectId", "itemId", "body")
+                    val body = args["body"] as Map<*, *>
+                    if (running) require(body.keys == setOf("running", "revision") && body["running"] is Boolean)
+                    else require(body.keys == setOf("revision"))
+                    val path = if (running) queue() else "${item()}/retry"
+                    Operation(route(path), json.toJson(body + ("revision" to body.positive("revision"))), put = running)
                 }
                 "getWorkQueueItem" -> {
                     fields("projectId", "itemId")

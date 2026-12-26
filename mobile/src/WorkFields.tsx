@@ -26,20 +26,21 @@ function Choice({ label, value, change, rows, wide }: {
 	</label>;
 }
 
-function TextField({ scope, label, value, change, maxLength, numeric }: {
-	scope: Scope; label: string; value: string; change: (text: string) => void; maxLength: number; numeric?: boolean;
+export function TextField({ scope, label, value, change, maxLength, numeric, placeholder }: {
+	scope: Scope; label: string; value: string; change: (text: string) => void; maxLength: number; numeric?: boolean; placeholder?: string;
 }) {
 	const input = useRef<HTMLInputElement>(null);
 	const focus = useFieldFocus(scope, label);
 	const [range, save] = useView<number[]>(scope, label + "-range", []);
 	useLayoutEffect(() => {
 		if (!focus.restore()) return;
+		if (input.current) input.current.dataset.restoreFocus = "";
 		input.current?.focus({ preventScroll: true });
 		if (range.length) input.current?.setSelectionRange(range[0], range[1]);
 	}, []);
 	return <label data-anchor={label}>{label}
 		<input autoComplete="off" ref={input} value={value} onFocus={focus.capture} maxLength={maxLength}
-			inputMode={numeric ? "numeric" : "text"} placeholder={numeric ? "Unlimited" : undefined}
+			inputMode={numeric ? "numeric" : "text"} placeholder={placeholder ?? (numeric ? "Unlimited" : undefined)}
 			onSelect={e => save([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])}
 			onChange={e => change(e.target.value)} />
 	</label>;
