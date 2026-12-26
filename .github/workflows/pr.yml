@@ -72,6 +72,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.16+8'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
       - run: npm ci --ignore-scripts
       - run: npm --prefix mobile run typecheck
       - run: npm --prefix mobile test
@@ -85,6 +90,9 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
       - name: Build mobile assets, lint, unit test and assemble debug APK
+        # Gradle 8.13 retries Maven 429s. Allow 2+4+8+16+32 seconds on a cold cache.
+        env:
+          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
         run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
       - name: Check adaptive layouts and keyboard focus under WebView CSP
         run: |
