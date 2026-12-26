@@ -19,7 +19,7 @@ import (
 )
 
 func newWorkflowsCommand(c *commandContext) *cobra.Command {
-	var project, ref, base, file, output string
+	var project, ref, base, file, output, assignment string
 	var revision int64
 	var example bool
 	cmd := &cobra.Command{
@@ -32,7 +32,9 @@ Use get --ref ID@VERSION (--example for example workflows) to read source and re
 Omit --file for structural checks of a saved ref on a scoped agent connection.
 Declare fresh agents in YAML using agents with exact template versions or inline definitions.
 run SESSION reads an existing run. Publication, decisions, rechecks and launch
-consent require an operator. See ao guide workflows.`,
+consent require an operator. See ao guide workflows.
+For inputs, save and submit, copy --assignment from this turn's prompt.
+Earlier assignments in the same conversation expire.`,
 		Example: `  ao workflows list --project demo
   ao workflows template --project demo --ref ao.security-reviewer@1
   ao workflows copy --project demo --base ao.implementation@1 --ref team.build@1
@@ -40,7 +42,10 @@ consent require an operator. See ao guide workflows.`,
   ao workflows draft --project demo --ref team.build@1 --revision 1 --file edited.yaml
   ao workflows validate --project demo --ref team.build@1 --revision 2
   ao workflows preview --project demo --ref team.build@1 --revision 2 --base ao.implementation@1
-  ao workflows run demo-1`,
+  ao workflows run demo-1
+  ao workflows inputs --assignment "$assignment"
+  ao workflows save --assignment "$assignment" --ref "$id" --output "$new_file"
+  ao workflows submit --assignment "$assignment" --file -`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 1 || len(args) > 2 {
 				return usageError{fmt.Errorf("provide an operation and optional session")}
@@ -65,13 +70,16 @@ consent require an operator. See ao guide workflows.`,
 			if len(args) != 1 || id == "" {
 				return usageError{fmt.Errorf("run inside the assigned task agent")}
 			}
+			if !domain.WorkflowAgentRequest(assignment) {
+				return usageError{errors.New("copy --assignment from the current workflow prompt")}
+			}
 			if op == "save" {
 				if ref == "" || output == "" || output == "-" {
-					return usageError{errors.New("use ao workflows save --ref ARTIFACT_ID --output NEW_FILE")}
+					return usageError{errors.New("use ao workflows save --assignment REQUEST --ref ARTIFACT_ID --output NEW_FILE")}
 				}
-				return c.saveWorkflowArtifact(cmd, id, ref, output)
+				return c.saveWorkflowArtifact(cmd, id, assignment, ref, output)
 			}
-			body := map[string]string{}
+			body := map[string]string{"assignment": assignment}
 			if op == "submit" {
 				b, e := read()
 				if e != nil || len(b) > 256<<10 || !json.Valid(b) {
@@ -200,6 +208,7 @@ consent require an operator. See ao guide workflows.`,
 	f.BoolVar(&example, "example", false, "Read the example even if the same ref exists in the project")
 	f.StringVar(&project, "project", "", "Project ID")
 	f.StringVar(&ref, "ref", "", "Pinned workflow revision, or the assigned Artifact ID for save")
+	f.StringVar(&assignment, "assignment", "", "Current workflow assignment from the delivered prompt")
 	f.StringVar(&output, "output", "", "New local file for save (never overwritten)")
 	f.StringVar(&base, "base", "", "Copy or compare against a published revision such as "+domain.ImplementationWorkflow)
 	f.StringVar(&file, "file", "", "Workflow YAML or decision/recheck JSON, - for standard input")
@@ -209,7 +218,7 @@ consent require an operator. See ao guide workflows.`,
 
 // Stage in the chosen directory. Neither the remote path nor the ID ever
 // determines a filename. Link publishes only a complete, verified new file.
-func (c *commandContext) saveWorkflowArtifact(cmd *cobra.Command, id, ref, output string) error {
+func (c *commandContext) saveWorkflowArtifact(cmd *cobra.Command, id, assignment, ref, output string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(output), ".ao-input-*")
 	if err != nil {
 		return err
@@ -223,7 +232,7 @@ func (c *commandContext) saveWorkflowArtifact(cmd *cobra.Command, id, ref, outpu
 	offset := 0
 	for {
 		chunk := rawAPIResponse{Limit: flow.ArtifactChunkBytes}
-		if err := c.postJSON(cmd.Context(), path, map[string]any{"ref": ref, "offset": offset}, &chunk); err != nil {
+		if err := c.postJSON(cmd.Context(), path, map[string]any{"assignment": assignment, "ref": ref, "offset": offset}, &chunk); err != nil {
 			return err
 		}
 		if chunk.Data == nil || len(chunk.Data) > attachmentstore.MaxFileBytes-offset {

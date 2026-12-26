@@ -230,7 +230,8 @@ func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) r
 	}
 	// Keep the nonce claim but never journal pinned bytes for later replay.
 	// A fresh read must recheck the running assignment, even after restart.
-	if request.URL.Path == "/api/v1/sessions/"+owner.SessionID+"/workflow/agent/artifact" {
+	agentPath := "/api/v1/sessions/" + owner.SessionID + "/workflow/agent"
+	if request.URL.Path == agentPath || request.URL.Path == agentPath+"/artifact" {
 		return result
 	}
 	encoded, _ := json.Marshal(result)

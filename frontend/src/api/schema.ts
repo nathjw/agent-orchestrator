@@ -7225,10 +7225,12 @@ export interface components {
             task: components["schemas"]["DomainTaskWorkflow"];
         };
         ControllersWorkflowAgentArtifactRequest: {
+            assignment: string;
             offset: number;
             ref: string;
         };
         ControllersWorkflowAgentRequest: {
+            assignment: string;
             result?: null | string;
         };
         ControllersWorkflowAgentResponse: {

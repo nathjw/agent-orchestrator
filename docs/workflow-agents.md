@@ -97,10 +97,10 @@ Select `team.assessments@1` under **Planning** in New task or queue settings and
 
 Keep the usual `Artifact` and `Artifact[]` bindings. For example, the assessor finds its first document at `inputs.documents[0]`. Its `ID` selects an entry in `files` with the display name, version and size in bytes. The writer can use the same ID from a nested risk citation. Names may repeat.
 
-During the assigned turn, run `ao workflows inputs` if the prompt omits the JSON. To retrieve a document, set `id` to its exact ID and `new_file` to an unused local path, then run
+Set `assignment` to the exact `--assignment` value in the current prompt. During the assigned turn, run `ao workflows inputs --assignment "$assignment"` if the prompt omits the JSON. To retrieve a document, set `id` to its exact ID and `new_file` to an unused local path, then run
 
 ```sh
-ao workflows save --ref "$id" --output "$new_file"
+ao workflows save --assignment "$assignment" --ref "$id" --output "$new_file"
 ```
 
 AO verifies the pinned bytes even if the workspace copy changes. Choose a harness with tools for the formats you supply. An agent can save binary data even when it cannot interpret it. Cite the original ID and report any reading limitations.
@@ -110,7 +110,7 @@ AO verifies the pinned bytes even if the workspace copy changes. Choose a harnes
 - Names are local to a workflow version. Two callees can use the same name for different agents. Calls can reuse a published revision.
 - Use `Text`, `Bool`, `Int`, named closed records, `{enum: [a, b]}` fields, `T[]` lists and `T?` optional fields. Use the same record shapes and predicates across calls. The step's `returns` must match the agent. Declare every input, including prompt and file ports. Bind only the values the agent needs.
 - A completed reply is one JSON object up to 256 KiB including lists. Records are returned directly. Scalar and list results use a single `value` field. A top-level `Artifact` uses a single `content` string and AO pins the bytes. Nested artifacts use exact supplied IDs. An agent cannot issue decisions or service receipts. Correct validation errors during the same turn.
-- Agents share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file -` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
+- Agents share the task workspace and ordinary AO tools. Pipe the result to `ao workflows submit --file - --assignment "$assignment"` during the assigned turn. Neither an instruction nor a result authorises a lead turn, review publication or merge.
 
 ## Work in the shared checkout
 

@@ -133,11 +133,11 @@ func TestArchitectureCatalogueAndReader(t *testing.T) {
 	}
 	testReaders(t, respond)
 	h.Agents.(*controlledAgents).correctSubmission = respond
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		if data.Inputs["reports"] != nil {
 			// The writer only gets the citation nested in reports[].risks[].
 			for ref := range data.Files {
-				got, err := h.AgentArtifact(ctx, id, ref, 0)
+				got, err := h.AgentArtifact(ctx, id, request, ref, 0)
 				if err != nil || string(got) != "source" {
 					t.Errorf("nested citation read failed: %v", err)
 				}
@@ -301,7 +301,7 @@ steps:
 				t.Fatal(d)
 			}
 			e := d.Effects[0]
-			prompt := systemPrompt(plan.EffectRole(e), e)
+			prompt := systemPrompt(plan.EffectRole(e), e, "wf-agent-test")
 			if strings.Contains(prompt, "Ignore local edits") != tc.comparison ||
 				strings.Contains(prompt, "assigned base and head commits") != tc.comparison ||
 				!strings.Contains(prompt, "Leave the shared checkout and branch unchanged") {

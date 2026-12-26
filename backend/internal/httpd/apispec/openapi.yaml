@@ -21696,22 +21696,33 @@ components:
       type: object
     ControllersWorkflowAgentArtifactRequest:
       properties:
+        assignment:
+          maxLength: 96
+          minLength: 1
+          type: string
         offset:
           minimum: 0
           type: integer
         ref:
           type: string
       required:
+      - assignment
       - ref
       - offset
       type: object
     ControllersWorkflowAgentRequest:
       properties:
+        assignment:
+          maxLength: 96
+          minLength: 1
+          type: string
         result:
           maxLength: 262144
           type:
           - "null"
           - string
+      required:
+      - assignment
       type: object
     ControllersWorkflowAgentResponse:
       properties:

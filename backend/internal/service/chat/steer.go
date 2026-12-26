@@ -540,7 +540,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		settleCtx := context.WithoutCancel(ctx)
 		target, err := c.store.TurnByProviderID(settleCtx, c.conversation.ID, landed)
 		if err == nil && target.ProviderInputText == "" {
-			err = c.store.RecordProviderInput(settleCtx, target.ID, providerMessage.Text)
+			err = c.store.RecordProviderInput(settleCtx, target.ID, providerMessage)
 			providerInput.StoredOnTurn = err == nil
 		}
 		if err != nil {

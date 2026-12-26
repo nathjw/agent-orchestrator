@@ -51,9 +51,9 @@ func TestWorkflowResearchReaders(t *testing.T) {
 	h := fixture(t, implementation, false)
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Kind: domain.ProjectKindScratch, Path: h.dir, RegisteredAt: h.now}))
 	var support, challenge, writer atomic.Int32
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		for ref, file := range data.Files {
-			got, err := h.AgentArtifact(ctx, id, ref, 0)
+			got, err := h.AgentArtifact(ctx, id, request, ref, 0)
 			if err != nil || string(got) != map[string]string{"summary": "p1: adoption rose", "interviews": "p1: adoption fell"}[file.Name] {
 				t.Errorf("wrong research source %v: %v", file, err)
 			}
@@ -209,9 +209,9 @@ func TestRunEvidenceFinalDesign(t *testing.T) { nestedDesign(t, true) }
 func nestedDesign(t *testing.T, final bool) {
 	var drafts atomic.Int32
 	h := fixture(t, implementation, false)
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		if previous, ok := data.Inputs["previous"].(flow.Record); ok {
-			got, err := h.AgentArtifact(ctx, id, previous["ID"].(string), 0)
+			got, err := h.AgentArtifact(ctx, id, request, previous["ID"].(string), 0)
 			if err != nil || string(got) != "first version" {
 				t.Errorf("wrong previous version: %v", err)
 			}

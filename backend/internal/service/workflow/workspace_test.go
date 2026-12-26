@@ -486,7 +486,7 @@ func TestWorkflowPanelAgentRecovery(t *testing.T) {
 			}
 			before := work()
 			if scenario == "accepted" {
-				require.Equal(t, "dispatching", before.Phase)
+				require.Equal(t, "running", before.Phase)
 			} else {
 				require.Equal(t, "pending", before.Phase)
 			}
@@ -764,9 +764,9 @@ func exerciseDesignPanel(t *testing.T, lose, correction, linked bool) {
 	attachment, ok := inputs[0].(flow.Ref)
 	require.True(t, ok)
 	var readChecks atomic.Int32
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		for _, ref := range []string{attachment.ID, spec.ID} {
-			got, err := h.AgentArtifact(ctx, id, ref, 0)
+			got, err := h.AgentArtifact(ctx, id, request, ref, 0)
 			assigned := ref == attachment.ID && data.Inputs["files"] != nil || ref == spec.ID && data.Inputs["spec"] != nil
 			_, listed := data.Files[ref]
 			assert.Equal(t, assigned, listed)

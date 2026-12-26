@@ -192,3 +192,35 @@ func (s *Service) DrainQueued(ctx context.Context, id domain.SessionID) error {
 	}
 	return controller.drainOne(ctx)
 }
+
+// DrainWorkflowTurn resumes a held request through normal Chat dispatch. A
+// delayed receipt sweep must not start another turn or bypass queue order.
+func (s *Service) DrainWorkflowTurn(ctx context.Context, id domain.SessionID, turn string) error {
+	c, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		// A restart can lose the original wake after durable intake.
+		rec, found, err := s.sessions.GetSession(ctx, id)
+		if err == nil && found && rec.HibernatedAt != nil && !rec.ExecutionBlocked() && s.wakeChat != nil {
+			s.startBackgroundWake(id)
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if !c.sendMu.TryLock() {
+		return nil // A later sweep can retry without blocking other receipts.
+	}
+	defer c.sendMu.Unlock()
+	if c.busy() {
+		return nil
+	}
+	head, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return nil
+	}
+	if err != nil || head.TurnID != turn {
+		return err
+	}
+	return c.drainLockedWithLimit(ctx, true, 1)
+}

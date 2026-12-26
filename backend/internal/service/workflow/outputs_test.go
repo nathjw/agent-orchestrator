@@ -72,11 +72,11 @@ func TestWorkflowNamedOutputs(t *testing.T) {
 			var work []func() error
 			l.host.scheduleReader = func(run func() error) { work = append(work, run) }
 			var analystPin string
-			h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+			h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 				if _, ok := data.Inputs["evidence"]; !ok {
 					return
 				}
-				raw, err := h.AgentIO(ctx, id, nil)
+				raw, err := h.AgentIO(ctx, id, request, nil)
 				must(t, err)
 				var input struct {
 					Inputs struct {
@@ -95,10 +95,10 @@ func TestWorkflowNamedOutputs(t *testing.T) {
 				analystPin = input.Inputs.Evidence.ID
 				require.Len(t, data.Files, 1)
 				require.EqualValues(t, 1, data.Files[analystPin].Version)
-				got, err := h.AgentArtifact(ctx, id, analystPin, 0)
+				got, err := h.AgentArtifact(ctx, id, request, analystPin, 0)
 				must(t, err)
 				require.Equal(t, "source bytes", string(got))
-				_, err = h.AgentArtifact(ctx, id, "briefing", 0)
+				_, err = h.AgentArtifact(ctx, id, request, "briefing", 0)
 				require.Error(t, err)
 			}
 			testReaders(t, func(prompt string, data assignment) string {

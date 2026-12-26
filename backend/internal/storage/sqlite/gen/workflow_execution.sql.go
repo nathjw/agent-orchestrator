@@ -85,13 +85,15 @@ func (q *Queries) BindQueueWorkflow(ctx context.Context, arg BindQueueWorkflowPa
 }
 
 const bindWorkflowAgent = `-- name: BindWorkflowAgent :execrows
-UPDATE workflow_commands SET agent_request=?,review_pass=?
- WHERE effect_key=? AND generation=? AND status='claimed' AND superseded=0 AND agent_request=''
+UPDATE workflow_commands SET agent_request=?1,review_pass=?2,agent_generation=generation,agent_previous=?3
+ WHERE effect_key=?4 AND generation=?5 AND status='claimed' AND superseded=0 AND agent_request=''
+ AND (agent_previous='' OR agent_previous=?3)
 `
 
 type BindWorkflowAgentParams struct {
 	AgentRequest string
 	ReviewPass   string
+	Previous     string
 	EffectKey    string
 	Generation   int64
 }
@@ -100,6 +102,7 @@ func (q *Queries) BindWorkflowAgent(ctx context.Context, arg BindWorkflowAgentPa
 	result, err := q.db.ExecContext(ctx, bindWorkflowAgent,
 		arg.AgentRequest,
 		arg.ReviewPass,
+		arg.Previous,
 		arg.EffectKey,
 		arg.Generation,
 	)
@@ -159,7 +162,7 @@ UPDATE workflow_commands SET status=?1,expires=?2,generation=generation+1
 WHERE workflow_commands.effect_key=?3 AND workflow_commands.generation=?4 AND workflow_commands.status=?5
 AND NOT EXISTS(SELECT 1 FROM workflow_commands c WHERE c.effect_key<>?3
  AND c.resource=workflow_commands.resource AND c.resource<>'' AND c.status IN ('claimed','checking','inspection'))
-RETURNING effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json
+RETURNING effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous
 `
 
 type ClaimWorkflowCommandParams struct {
@@ -198,6 +201,8 @@ func (q *Queries) ClaimWorkflowCommand(ctx context.Context, arg ClaimWorkflowCom
 		&i.ReviewPass,
 		&i.ResultTurn,
 		&i.ResultJson,
+		&i.AgentGeneration,
+		&i.AgentPrevious,
 	)
 	return i, err
 }
@@ -641,7 +646,7 @@ func (q *Queries) ObsoleteWorkflowSessions(ctx context.Context) ([]domain.Sessio
 }
 
 const openWorkflowCommands = `-- name: OpenWorkflowCommands :many
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=? AND status NOT IN ('retired','settled') ORDER BY revision,rowid
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE run_id=? AND status NOT IN ('retired','settled') ORDER BY revision,rowid
 `
 
 func (q *Queries) OpenWorkflowCommands(ctx context.Context, runID string) ([]WorkflowCommand, error) {
@@ -672,6 +677,8 @@ func (q *Queries) OpenWorkflowCommands(ctx context.Context, runID string) ([]Wor
 			&i.ReviewPass,
 			&i.ResultTurn,
 			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
 		); err != nil {
 			return nil, err
 		}
@@ -1106,7 +1113,7 @@ func (q *Queries) ResetPlanningOwner(ctx context.Context, root string) error {
 }
 
 const resolveUnreservedAgent = `-- name: ResolveUnreservedAgent :execrows
-UPDATE workflow_commands SET status=?1,expires=0,agent_request='',review_pass=''
+UPDATE workflow_commands SET status=?1,expires=0,agent_request='',agent_generation=0,review_pass=''
  WHERE effect_key=?2 AND generation=?3 AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request)
 `
@@ -1328,17 +1335,26 @@ func (q *Queries) SettleWorkflowCommand(ctx context.Context, arg SettleWorkflowC
 
 const submitWorkflowResult = `-- name: SubmitWorkflowResult :execrows
 UPDATE workflow_commands SET result_turn=?,result_json=?
- WHERE effect_key=? AND status IN ('claimed','checking','inspection') AND superseded=0 AND result_turn=''
+ WHERE effect_key=? AND generation=? AND agent_generation=generation AND agent_request=?
+ AND status='claimed' AND superseded=0 AND result_turn=''
 `
 
 type SubmitWorkflowResultParams struct {
-	ResultTurn string
-	ResultJson string
-	EffectKey  string
+	ResultTurn   string
+	ResultJson   string
+	EffectKey    string
+	Generation   int64
+	AgentRequest string
 }
 
 func (q *Queries) SubmitWorkflowResult(ctx context.Context, arg SubmitWorkflowResultParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, submitWorkflowResult, arg.ResultTurn, arg.ResultJson, arg.EffectKey)
+	result, err := q.db.ExecContext(ctx, submitWorkflowResult,
+		arg.ResultTurn,
+		arg.ResultJson,
+		arg.EffectKey,
+		arg.Generation,
+		arg.AgentRequest,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1471,7 +1487,7 @@ func (q *Queries) WithdrawInterruptedWorkflowOpening(ctx context.Context, arg Wi
 }
 
 const workflowAgentCommand = `-- name: WorkflowAgentCommand :one
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE agent_request=? AND agent_request<>''
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE agent_request=? AND agent_request<>''
 `
 
 func (q *Queries) WorkflowAgentCommand(ctx context.Context, agentRequest string) (WorkflowCommand, error) {
@@ -1496,6 +1512,8 @@ func (q *Queries) WorkflowAgentCommand(ctx context.Context, agentRequest string)
 		&i.ReviewPass,
 		&i.ResultTurn,
 		&i.ResultJson,
+		&i.AgentGeneration,
+		&i.AgentPrevious,
 	)
 	return i, err
 }
@@ -1642,7 +1660,7 @@ func (q *Queries) WorkflowChatOpening(ctx context.Context, root string) (Workflo
 }
 
 const workflowCommand = `-- name: WorkflowCommand :one
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE effect_key=?
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE effect_key=?
 `
 
 func (q *Queries) WorkflowCommand(ctx context.Context, effectKey string) (WorkflowCommand, error) {
@@ -1667,6 +1685,8 @@ func (q *Queries) WorkflowCommand(ctx context.Context, effectKey string) (Workfl
 		&i.ReviewPass,
 		&i.ResultTurn,
 		&i.ResultJson,
+		&i.AgentGeneration,
+		&i.AgentPrevious,
 	)
 	return i, err
 }
@@ -1920,7 +1940,7 @@ func (q *Queries) WorkflowInspectionChecks(ctx context.Context, arg WorkflowInsp
 }
 
 const workflowInspectionCommands = `-- name: WorkflowInspectionCommands :many
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE workflow_commands.run_id=?1
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE workflow_commands.run_id=?1
 AND (status NOT IN ('settled','retired') OR effect_key IN (
  SELECT effect_key FROM workflow_commands WHERE run_id=?1 AND status IN ('retired','settled')
  ORDER BY revision DESC,rowid DESC LIMIT ?2
@@ -1961,6 +1981,8 @@ func (q *Queries) WorkflowInspectionCommands(ctx context.Context, arg WorkflowIn
 			&i.ReviewPass,
 			&i.ResultTurn,
 			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
 		); err != nil {
 			return nil, err
 		}
@@ -1976,7 +1998,7 @@ func (q *Queries) WorkflowInspectionCommands(ctx context.Context, arg WorkflowIn
 }
 
 const workflowInspectionDecisions = `-- name: WorkflowInspectionDecisions :many
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=? AND decision_id IS NOT NULL AND revision<=?
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE run_id=? AND decision_id IS NOT NULL AND revision<=?
 ORDER BY revision,rowid
 `
 
@@ -2013,6 +2035,8 @@ func (q *Queries) WorkflowInspectionDecisions(ctx context.Context, arg WorkflowI
 			&i.ReviewPass,
 			&i.ResultTurn,
 			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
 		); err != nil {
 			return nil, err
 		}
@@ -2281,7 +2305,7 @@ func (q *Queries) WorkflowOwner(ctx context.Context, id domain.SessionID) (Workf
 }
 
 const workflowPageCommands = `-- name: WorkflowPageCommands :many
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=?1
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE run_id=?1
 AND revision>=?2 AND revision<?3
 ORDER BY revision,rowid
 `
@@ -2320,6 +2344,8 @@ func (q *Queries) WorkflowPageCommands(ctx context.Context, arg WorkflowPageComm
 			&i.ReviewPass,
 			&i.ResultTurn,
 			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
 		); err != nil {
 			return nil, err
 		}
@@ -2673,7 +2699,7 @@ func (q *Queries) WorkflowStatus(ctx context.Context, runID string) (string, err
 }
 
 const workflowTimeline = `-- name: WorkflowTimeline :many
-SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid
+SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid
 `
 
 func (q *Queries) WorkflowTimeline(ctx context.Context, runID string) ([]WorkflowCommand, error) {
@@ -2704,6 +2730,8 @@ func (q *Queries) WorkflowTimeline(ctx context.Context, runID string) ([]Workflo
 			&i.ReviewPass,
 			&i.ResultTurn,
 			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
 		); err != nil {
 			return nil, err
 		}

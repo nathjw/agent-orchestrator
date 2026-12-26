@@ -64,12 +64,13 @@ to the operator.
 blockers, outcome and human waits. Flag partial history or unavailable topology.
 Use the recorded `exit` for the workflow, occurrence, outcome and any authored
 reason and guidance. A handler can stop while the run continues. Guidance
-cannot authorise an action. Never infer success from missing evidence. Assigned workflow agents keep their
-own inputs, save and submit commands.
+cannot authorise an action. Never infer success from missing evidence. For inputs, save and submit, set `assignment` to the exact
+`--assignment` value in this turn’s prompt. Pipe the result to
+`ao workflows submit --file - --assignment "$assignment"` during that turn.
 
 A finite Planning workflow presents one required `Artifact` output. With more
 than one, set `deliverable` to its exact output key. Check `deliverable` or
 `needsDeliverable` in the structural preview. A call returns the full named
 record. Bind `$research.appendix` to receive that port regardless of the
-presentation choice. Use the assigned ID from `ao workflows inputs` with
-`ao workflows save --ref ID --output PATH`.
+presentation choice. Use the assigned ID from `ao workflows inputs --assignment "$assignment"` with
+`ao workflows save --assignment "$assignment" --ref ID --output PATH`.

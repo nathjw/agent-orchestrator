@@ -80,7 +80,7 @@ type Store interface {
 	AppendRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
-	RecordProviderInput(ctx context.Context, turnID, text string) error
+	RecordProviderInput(ctx context.Context, turnID string, msg ports.ChatUserMessage) error
 	RecordDeferredInputReceipt(ctx context.Context, conversationID, providerTurnID string, at time.Time) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -101,6 +101,7 @@ type Store interface {
 	RecordUsage(ctx context.Context, conversationID string, usage domain.ConversationUsage) error
 	RecordRateLimits(ctx context.Context, conversationID string, limits domain.ConversationRateLimits) error
 
+	WorkflowAgentDrainPending(ctx context.Context, conversationID string) (bool, error)
 	NextQueuedTurn(ctx context.Context, conversationID string) (domain.QueuedTurn, error)
 	ListQueuedBatch(ctx context.Context, conversationID string, limit int) ([]domain.QueuedTurn, error)
 	ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error)
@@ -1752,6 +1753,9 @@ func (c *Controller) sendLocked(
 		providerMessage = *providerOverride
 	}
 	turn, err := c.dispatch(ctx, turnID, providerMessage, now, false, followers)
+	if errors.Is(err, domain.ErrWorkflowTurnDeferred) {
+		return domain.ConversationTurn{ID: turnID, ConversationID: c.conversation.ID, HandledBySessionID: c.sessionID, State: domain.TurnStateQueued, RequestedAt: now}, nil
+	}
 	dispatched = err == nil
 	return turn, err
 }
@@ -2057,8 +2061,22 @@ func (c *Controller) dispatch(
 	claimed bool,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	// A workflow claim reserves its queue position until RecordProviderInput
+	// commits. Only known pre-send refusals can release it for another drain.
+	deferUnsent := func(cause error) error {
+		request, ok := domain.CoordinationWorkID(msg.ClientMessageID)
+		if !ok || !domain.WorkflowAgentRequest(request) {
+			return cause
+		}
+		if claimed {
+			if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, []string{turnID}); err != nil {
+				return err
+			}
+		}
+		return domain.ErrWorkflowTurnDeferred
+	}
 	if !c.DispatchGate.Enter() {
-		return domain.ConversationTurn{}, dispatch.ErrPaused
+		return domain.ConversationTurn{}, deferUnsent(dispatch.ErrPaused)
 	}
 	defer c.DispatchGate.Leave()
 	// Replay can bypass intake validation. Settle a refused turn before the
@@ -2071,7 +2089,7 @@ func (c *Controller) dispatch(
 		return domain.ConversationTurn{}, err
 	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
-		return domain.ConversationTurn{}, err
+		return domain.ConversationTurn{}, deferUnsent(err)
 	}
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
@@ -2080,7 +2098,16 @@ func (c *Controller) dispatch(
 	msg.Settings = c.turnSettings()
 	msg = excerptDeliveryMessage(msg)
 	deferred, hasDeferredStart := c.conv.(ports.ChatDeferredTurnStarter)
-	if err := c.store.RecordProviderInput(ctx, turnID, msg.Text); err != nil {
+	if err := c.store.RecordProviderInput(ctx, turnID, msg); err != nil {
+		switch {
+		case errors.Is(err, domain.ErrWorkflowTurnDeferred):
+			return domain.ConversationTurn{}, deferUnsent(err)
+		case errors.Is(err, domain.ErrWorkflowTurnRevoked):
+			if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateCancelled, err.Error(), c.now()); settleErr != nil {
+				return domain.ConversationTurn{}, settleErr
+			}
+			return domain.ConversationTurn{}, err
+		}
 		if len(followers) > 0 {
 			ids := append([]string{turnID}, followers...)
 			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, ids,
@@ -2435,30 +2462,35 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			}
 			return err
 		}
-		break
-	}
-	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
-	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
+		if errors.Is(err, domain.ErrNoQueuedTurn) || errors.Is(err, domain.ErrWorkflowTurnDeferred) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		msg, err := c.queuedBatchInput(ctx, batch, nil)
+		if err != nil {
+			if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
+				queuedBatchIDs(batch), err.Error(), c.now()); failErr != nil {
+				return errors.Join(err, failErr)
+			}
+			return err
+		}
+		followers := queuedBatchIDs(batch[1:])
+		if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers); err != nil {
+			if errors.Is(err, domain.ErrWorkflowTurnDeferred) {
+				return nil
+			}
+			if errors.Is(err, domain.ErrWorkflowTurnRevoked) {
+				continue // Only this assignment was cancelled. Preview the new head.
+			}
+			c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
+				"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
+			return err
+		}
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	msg, err := c.queuedBatchInput(ctx, batch, nil)
-	if err != nil {
-		if failErr := c.store.FailQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID,
-			queuedBatchIDs(batch), err.Error(), c.now()); failErr != nil {
-			return errors.Join(err, failErr)
-		}
-		return err
-	}
-	followers := queuedBatchIDs(batch[1:])
-	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers); err != nil {
-		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
-			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
-		return err
-	}
-	return nil
 }
 
 // ArmHandoff is the linearization point for an interface transition. It closes

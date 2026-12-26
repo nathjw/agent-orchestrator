@@ -219,7 +219,8 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 }
 
 type WorkflowAgentRequest struct {
-	Result *string `json:"result,omitempty" maxLength:"262144"`
+	Assignment string  `json:"assignment" minLength:"1" maxLength:"96"`
+	Result     *string `json:"result,omitempty" maxLength:"262144"`
 }
 type WorkflowAgentResponse struct {
 	Inputs   string `json:"inputs,omitempty"`
@@ -232,18 +233,19 @@ func (c *SessionsController) workflowAgent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var in WorkflowAgentRequest
-	if err := decodeJSONStrict(r, &in); err != nil {
-		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_RESULT", "Expected a workflow result", nil)
+	if err := decodeJSONStrict(r, &in); err != nil || !domain.WorkflowAgentRequest(in.Assignment) {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_RESULT", "Supply the assignment from the current prompt and an optional result", nil)
 		return
 	}
-	data, err := c.Workflows.AgentIO(r.Context(), sessionID(r), in.Result)
+	data, err := c.Workflows.AgentIO(r.Context(), sessionID(r), in.Assignment, in.Result)
 	workflowControl(w, r, WorkflowAgentResponse{Inputs: data, Accepted: in.Result != nil && err == nil}, err)
 }
 
 // WorkflowAgentArtifactRequest identifies a byte offset in a bound Artifact ID.
 type WorkflowAgentArtifactRequest struct {
-	Ref    string `json:"ref"`
-	Offset int    `json:"offset" minimum:"0"`
+	Assignment string `json:"assignment" minLength:"1" maxLength:"96"`
+	Ref        string `json:"ref"`
+	Offset     int    `json:"offset" minimum:"0"`
 }
 
 func (c *SessionsController) workflowAgentArtifact(w http.ResponseWriter, r *http.Request) {
@@ -252,11 +254,11 @@ func (c *SessionsController) workflowAgentArtifact(w http.ResponseWriter, r *htt
 		return
 	}
 	var in WorkflowAgentArtifactRequest
-	if err := decodeJSONStrict(r, &in); err != nil || in.Ref == "" || in.Offset < 0 {
-		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ARTIFACT", "Expected an assigned artifact ID and nonnegative offset", nil)
+	if err := decodeJSONStrict(r, &in); err != nil || !domain.WorkflowAgentRequest(in.Assignment) || in.Ref == "" || in.Offset < 0 {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ARTIFACT", "Supply the current assignment, artifact ID and nonnegative offset", nil)
 		return
 	}
-	chunk, err := c.Workflows.AgentArtifact(r.Context(), sessionID(r), in.Ref, in.Offset)
+	chunk, err := c.Workflows.AgentArtifact(r.Context(), sessionID(r), in.Assignment, in.Ref, in.Offset)
 	if err != nil {
 		workflowControl(w, r, nil, err)
 		return

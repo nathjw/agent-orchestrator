@@ -1539,6 +1539,15 @@ func (s *Store) appendUserMessage(
 		}); err != nil {
 			return err
 		}
+		if request, ok := domain.CoordinationWorkID(msg.ClientMessageID); ok && domain.WorkflowAgentRequest(request) {
+			if msg.Origin != domain.MessageOriginAutomation || msg.AuthoredByUser || msg.SenderSessionID == "" || msg.MessageMetadata == nil || msg.MessageMetadata.RequestID != request || reviewID != "" || retryOfTurnID != "" {
+				return domain.ErrCoordinationRequestConflict
+			}
+			n, err := q.AcceptWorkflowChatTurn(ctx, gen.AcceptWorkflowChatTurnParams{ID: request, TurnID: turnID, TargetSessionID: string(session), CallerSessionID: msg.SenderSessionID, Now: timeToNullTime(now)})
+			if err != nil || n != 1 {
+				return errors.Join(err, domain.ErrCoordinationRequestConflict)
+			}
+		}
 		interactionAt := msg.InteractionAt
 		if interactionAt.IsZero() {
 			interactionAt = now
@@ -1721,13 +1730,35 @@ func (s *Store) MarkTurnDispatching(ctx context.Context, turnID string) error {
 
 // RecordProviderInput saves the exact combined text for native replay. A normal
 // send records it before provider I/O; an accepted steer records it afterward.
-func (s *Store) RecordProviderInput(ctx context.Context, turnID, text string) error {
+func (s *Store) RecordProviderInput(ctx context.Context, turnID string, msg ports.ChatUserMessage) error {
+	record := func(q *gen.Queries) error {
+		rows, err := q.SetConversationProviderInputText(ctx, gen.SetConversationProviderInputTextParams{
+			ProviderInputText: msg.Text, ID: turnID,
+		})
+		return expectBatchRow("record provider input", turnID, rows, err)
+	}
+	if request, ok := domain.CoordinationWorkID(msg.ClientMessageID); ok && domain.WorkflowAgentRequest(request) {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		return s.inTx(ctx, "admit workflow provider input", func(q *gen.Queries) error {
+			admitted, err := s.admitWorkflowTurn(ctx, q, request, turnID, &msg.Settings)
+			if err != nil {
+				return err
+			}
+			if !admitted {
+				return domain.ErrWorkflowTurnRevoked
+			}
+			if err := record(q); err != nil {
+				return err
+			}
+			// A workflow queue reservation remains reversible until this
+			// transaction records the exact input for provider dispatch.
+			return q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: turnID})
+		})
+	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	rows, err := q.SetConversationProviderInputText(ctx, gen.SetConversationProviderInputTextParams{
-		ProviderInputText: text, ID: turnID,
-	})
-	return expectBatchRow("record provider input", turnID, rows, err)
+	return record(q)
 }
 
 func expectBatchRow(action, id string, rows int64, err error) error {
@@ -2796,6 +2827,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 	if err != nil {
 		return nil, fmt.Errorf("list queued batch: %w", err)
 	}
+	rows = workflowBatch(rows, true)
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
@@ -2813,6 +2845,35 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 		})
 	}
 	return batch, nil
+}
+
+// A workflow assignment must start its own turn. Do not batch it with
+// queued human input, or promote it into an unrelated running turn.
+func workflowBatch(rows []gen.SelectQueuedConversationBatchRow, dispatch bool) []gen.SelectQueuedConversationBatchRow {
+	for i, row := range rows {
+		if id, ok := domain.CoordinationWorkID(row.ClientMessageID); ok && domain.WorkflowAgentRequest(id) {
+			if i == 0 && dispatch {
+				return rows[:1]
+			}
+			return rows[:i]
+		}
+	}
+	return rows
+}
+
+// WorkflowTurnAdmission checks a reserved workflow message under Chat's
+// writer lock. Settings are available at the final provider input boundary.
+type WorkflowTurnAdmission func(context.Context, *gen.Queries, string, string, *ports.ChatTurnSettings) (bool, error)
+
+func (s *Store) SetWorkflowTurnAdmission(admit WorkflowTurnAdmission) {
+	s.workflowTurnAdmission = admit
+}
+
+func (s *Store) admitWorkflowTurn(ctx context.Context, q *gen.Queries, request, turn string, settings *ports.ChatTurnSettings) (bool, error) {
+	if s.workflowTurnAdmission == nil {
+		return false, errors.New("workflow turn admission unavailable")
+	}
+	return s.workflowTurnAdmission(ctx, q, request, turn, settings)
 }
 
 // ClaimQueuedBatch fixes one delivery boundary before provider I/O. The first
@@ -2836,6 +2897,30 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 		if err != nil {
 			return err
 		}
+		// Accepting a relay into a sleeping controller's queue does not
+		// authorise a later provider send. Retire revoked entries before
+		// claiming anything, including subsequent ordinary human input.
+		for dispatch && len(rows) > 0 {
+			request, ok := domain.CoordinationWorkID(rows[0].ClientMessageID)
+			if !ok || !domain.WorkflowAgentRequest(request) {
+				break
+			}
+			admitted, err := s.admitWorkflowTurn(ctx, q, request, rows[0].ID, nil)
+			if err != nil {
+				return err
+			}
+			if admitted {
+				break
+			}
+			if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
+				ID: rows[0].ID, State: domain.TurnStateCancelled, CompletedAt: timeToNullTime(now),
+				ErrorMessage: "Workflow assignment revoked before dispatch",
+			}); err != nil {
+				return err
+			}
+			rows = rows[1:]
+		}
+		rows = workflowBatch(rows, dispatch)
 		if limit > 0 && len(rows) > limit {
 			rows = rows[:limit]
 		}
@@ -2855,6 +2940,9 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			})
 		}
 		if dispatch && len(batch) > 0 {
+			if id, ok := domain.CoordinationWorkID(batch[0].ClientMessageID); ok && domain.WorkflowAgentRequest(id) {
+				return nil // RecordProviderInput commits the start after final admission.
+			}
 			if err := q.MarkConversationTurnStarted(ctx, gen.MarkConversationTurnStartedParams{ID: batch[0].TurnID}); err != nil {
 				return err
 			}
@@ -2971,6 +3059,7 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 			return err
 		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+		rows = workflowBatch(rows, false)
 		if err != nil {
 			return err
 		}

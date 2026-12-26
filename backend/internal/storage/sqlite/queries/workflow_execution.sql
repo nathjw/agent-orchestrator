@@ -411,15 +411,17 @@ INSERT INTO workflow_rechecks(run_id,request_id,effect_key,evidence,actor,reques
 VALUES(?,?,?,?,?,?);
 
 -- name: BindWorkflowAgent :execrows
-UPDATE workflow_commands SET agent_request=?,review_pass=?
- WHERE effect_key=? AND generation=? AND status='claimed' AND superseded=0 AND agent_request='';
+UPDATE workflow_commands SET agent_request=sqlc.arg(agent_request),review_pass=sqlc.arg(review_pass),agent_generation=generation,agent_previous=sqlc.arg(previous)
+ WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND superseded=0 AND agent_request=''
+ AND (agent_previous='' OR agent_previous=sqlc.arg(previous));
 
 -- name: WorkflowAgentCommand :one
 SELECT * FROM workflow_commands WHERE agent_request=? AND agent_request<>'';
 
 -- name: SubmitWorkflowResult :execrows
 UPDATE workflow_commands SET result_turn=?,result_json=?
- WHERE effect_key=? AND status IN ('claimed','checking','inspection') AND superseded=0 AND result_turn='';
+ WHERE effect_key=? AND generation=? AND agent_generation=generation AND agent_request=?
+ AND status='claimed' AND superseded=0 AND result_turn='';
 
 -- name: SuppressWorkflowWake :exec
 UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Managed by workflow'
@@ -454,7 +456,7 @@ DELETE FROM workflow_snapshots WHERE digest IN (SELECT digest FROM obsolete_work
 DELETE FROM obsolete_workflow_graphs;
 
 -- name: ResolveUnreservedAgent :execrows
-UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',review_pass=''
+UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',agent_generation=0,review_pass=''
  WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request);
 

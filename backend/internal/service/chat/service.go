@@ -751,8 +751,17 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			return nil, err
 		}
 	}
+	// A held child can outlive the controller which first woke for it.
+	// Keep its undispatched queue for the coordination receipt sweep.
+	pendingAssignment := false
+	if sessionFound && sessionRecord.TaskParentID != "" && !waking && cfg.ProviderSwitch == nil {
+		pendingAssignment, err = s.store.WorkflowAgentDrainPending(ctx, conversation.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	hadProviderHistory := false
-	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking || pendingOpening) {
+	if sessionFound && (sessionRecord.ProvisionState.IsProvisioning() || waking || pendingOpening || pendingAssignment) {
 		hadProviderHistory = sessionRecord.Metadata.ProviderConversationID != ""
 		running, listErr := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID)
 		if listErr != nil {

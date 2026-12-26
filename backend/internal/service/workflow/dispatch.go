@@ -121,6 +121,8 @@ func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow
 }
 
 type Claim struct {
+	// Private predecessor request. Empty for all new production assignments.
+	previousAgent string
 	Run
 	Version
 	Effect     flow.Effect
@@ -202,7 +204,7 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 					continue
 				}
 			}
-			candidate := Claim{Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
+			candidate := Claim{previousAgent: cmd.AgentPrevious, Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
 			status := "checking"
 			if !check {
 				status = "claimed"
@@ -326,6 +328,12 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 					}
 					return nil
 				}
+				// Reservation may have raced the host's receipt lookup.
+				// Keep the accepted generation valid until its callback settles.
+				work, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
+				if err != nil || work.Phase != "finished" {
+					return err
+				}
 			}
 			cmd, err = q.ClaimWorkflowCommand(ctx, gen.ClaimWorkflowCommandParams{EffectKey: key, Status: cmd.Status, Generation: cmd.Generation, NextStatus: "checking", Expires: now + lease.Milliseconds()})
 			if err != nil {
@@ -365,6 +373,13 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			return ErrStale
 		}
 		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown && result.Failure == "" {
+			w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
+			if err != nil || w.Phase != "finished" || w.Outcome != "completed" || cmd.ResultTurn != w.TargetTurnID {
+				return ErrStale
+			}
+			if _, err = ownedAgent(ctx, q, claim.Run, cmd, w); err != nil {
+				return err
+			}
 			if cmd.ResultTurn == "" || cmd.ResultJson == "" {
 				return ErrStale
 			}

@@ -74,13 +74,13 @@ func launchQueueWithSource(t *testing.T) liveQueue {
 	must(t, err)
 	var deliveries atomic.Int32
 	t.Cleanup(func() { require.Equal(t, int32(2), deliveries.Load()) })
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		deliveries.Add(1)
 		if len(data.Files) != 1 {
 			t.Errorf("expected one file, got %v", data.Files)
 		}
 		for key, file := range data.Files {
-			data, err := h.AgentArtifact(ctx, id, key, 0)
+			data, err := h.AgentArtifact(ctx, id, request, key, 0)
 			if err != nil || string(data) != "one source" || file.Name != "attachment-1.txt" {
 				t.Errorf("unexpected source %v, %v", file, err)
 			}

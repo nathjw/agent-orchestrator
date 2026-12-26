@@ -585,3 +585,30 @@ func TestWorkflowInputDraftUpgrade(t *testing.T) {
 	forkExec(t, db, `UPDATE work_queue_items SET prompt='ready',draft=FALSE WHERE id='draft'`)
 	forkCount(t, db, `SELECT count(*) FROM change_log WHERE json_extract(payload,'$.itemId')='draft'`, 2)
 }
+
+func TestWorkflowAgentTurnsUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkSession(t, db, "task", "codex", 1)
+	if err := goose.UpTo(db, "migrations", 20261226042159209); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO workflow_snapshots VALUES('digest','graph')`)
+	forkExec(t, db, `INSERT INTO workflow_runs(id,root,epoch,executor,snapshot,policy,item,cycle,generation,item_revision,contract,checkout,checkpoint)
+ VALUES('run','task',1,'simulation','digest',1,'',0,0,0,'','',X'01')`)
+	for _, phase := range []string{"pending", "dispatching", "running"} {
+		forkExec(t, db, `INSERT INTO workflow_commands(effect_key,run_id,revision,path,request,request_hash,resource,final,status,agent_request,generation)
+ VALUES(?,'run',1,'path',X'01','hash','',0,'claimed',?,1)`, phase, "wf-agent-"+phase)
+		forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,phase,wake_suppressed,created_at,updated_at)
+ VALUES(?, 'hash','task','spawn','{"message":"old"}',?,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, "wf-agent-"+phase, phase)
+	}
+	forkExec(t, db, `INSERT INTO coordination_work_requests(id,request_hash,caller_session_id,operation,payload_json,phase,created_at,updated_at)
+ VALUES('ordinary','hash','task','spawn','{"message":"old"}','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE id='wf-agent-pending' AND phase='finished' AND outcome='cancelled' AND payload_json='{}'`, 1)
+	forkCount(t, db, `SELECT count(*) FROM coordination_work_requests WHERE phase<>'finished' AND outcome='' AND payload_json='{"message":"old"}'`, 3)
+	forkCount(t, db, `SELECT count(*) FROM workflow_commands WHERE agent_generation=0 AND agent_previous=''`, 3)
+	forkCount(t, db, `SELECT count(*) FROM pragma_foreign_key_check`, 0)
+}

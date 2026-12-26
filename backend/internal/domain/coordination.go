@@ -9,6 +9,7 @@ import (
 // CoordinationWork is one explicitly requested turn and its durable callback.
 // PayloadJSON and RequestHash are internal replay data, never exposed by the API.
 type CoordinationWork struct {
+	WorkflowGeneration   int64                    `json:"-"` // checked only at reservation
 	BlockedReason        string                   `json:"blockedReason,omitempty"`
 	MessageMetadata      *MessageMetadata         `json:"messageMetadata,omitempty"`
 	ID                   string                   `json:"id"`
@@ -102,6 +103,19 @@ func ValidCoordinationRequestID(id string) bool {
 		return false
 	}
 	return true
+}
+
+// Workflow delivery decisions before provider input. A hold keeps the
+// original queue position. Revocation consumes only the named assignment.
+var (
+	ErrWorkflowTurnDeferred = errors.New("workflow assignment temporarily held")
+	ErrWorkflowTurnRevoked  = errors.New("workflow assignment revoked before provider dispatch")
+)
+
+// WorkflowAgentRequest identifies the reserved request namespace. The ID is
+// a selector, never a credential.
+func WorkflowAgentRequest(id string) bool {
+	return strings.HasPrefix(id, "wf-agent-") && ValidCoordinationRequestID(id)
 }
 
 // CoordinationWorkDeliveryID names the idempotent input delivery for a request.

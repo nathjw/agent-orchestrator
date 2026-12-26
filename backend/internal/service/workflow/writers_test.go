@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -54,13 +53,13 @@ func TestSequentialWorkflowWriters(t *testing.T) {
 					must(t, os.WriteFile(filepath.Join(dir, "double_test.go"), []byte(test), 0600))
 					result = `{"file":"double_test.go","summary":"tested negatives"}`
 				}
-				ctx := caller.WithAgentScope(h.ctx, string(id), "project")
+				ctx := h.agentScope(h.ctx, id)
 				bad := `{"file":"double.go"}`
-				_, err := h.AgentIO(ctx, id, &bad)
+				_, err := h.AgentIO(ctx, id, work.ID, &bad)
 				require.Error(t, err)
 				state := domain.TurnStateCompleted
 				if scenario != "missing" {
-					_, err = h.AgentIO(ctx, id, &result)
+					_, err = h.AgentIO(ctx, id, work.ID, &result)
 					must(t, err)
 					require.Equal(t, work.TargetTurnID, h.view().Commands[0].ResultTurn)
 				}

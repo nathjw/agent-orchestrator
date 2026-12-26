@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -72,11 +71,11 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		if memberErr != nil && !errors.Is(memberErr, sql.ErrNoRows) {
 			return memberErr
 		}
-		if memberErr == nil && (binding.LeadSessionID != string(work.CallerSessionID) || len(input.AfterRequests) > 0) {
+		if memberErr == nil && (domain.WorkflowAgentRequest(work.ID) || binding.LeadSessionID != string(work.CallerSessionID) || len(input.AfterRequests) > 0) {
 			return domain.ErrCoordinationRequestConflict
 		}
 		for _, id := range input.AfterRequests {
-			if !domain.ValidCoordinationRequestID(id) || id == work.ID {
+			if !domain.ValidCoordinationRequestID(id) || domain.WorkflowAgentRequest(id) || id == work.ID {
 				return domain.ErrCoordinationRequestConflict
 			}
 			member, err := q.GetCoordinationWork(ctx, id)
@@ -104,10 +103,22 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}); err != nil {
 			return err
 		}
-		if strings.HasPrefix(work.ID, "wf-agent-") && work.WakeState == "unavailable" {
+		if domain.WorkflowAgentRequest(work.ID) {
 			cmd, err := q.WorkflowAgentCommand(ctx, work.ID)
-			if err != nil || cmd.Status != "claimed" || cmd.Superseded {
+			if err != nil || work.WakeState != "unavailable" || work.WorkflowGeneration <= 0 || cmd.AgentGeneration != work.WorkflowGeneration || cmd.Generation != cmd.AgentGeneration || cmd.Status != "claimed" || cmd.Superseded {
 				return errors.Join(domain.ErrCoordinationRequestConflict, err)
+			}
+			run, err := q.GetWorkflowRun(ctx, cmd.RunID)
+			if err != nil || run.Root != string(work.CallerSessionID) || !run.Active {
+				return errors.Join(domain.ErrCoordinationRequestConflict, err)
+			}
+			if cmd.AgentPrevious != "" {
+				prior, err := q.GetCoordinationWork(ctx, cmd.AgentPrevious)
+				if err != nil || work.Operation != "send" || prior.CallerSessionID != run.Root || prior.TargetSessionID != string(work.TargetSessionID) || prior.Phase != "finished" || prior.Outcome != "completed" || !prior.WakeSuppressed {
+					return errors.Join(domain.ErrCoordinationRequestConflict, err)
+				}
+			} else if work.Operation != "spawn" || work.TargetSessionID != "" {
+				return domain.ErrCoordinationRequestConflict
 			}
 			if err := q.SuppressWorkflowWake(ctx, work.ID); err != nil {
 				return err
@@ -430,6 +441,11 @@ func (s *Store) CoordinationNativeProtocol(ctx context.Context, id domain.Sessio
 func (s *Store) CoordinationChatTurn(ctx context.Context, id domain.SessionID, messageID string) (domain.ConversationTurn, string, bool, error) {
 	row, err := s.qr.CoordinationChatTurn(ctx, gen.CoordinationChatTurnParams{SessionID: id, ClientMessageID: messageID, TurnID: ""})
 	return coordinationChatTurnResult(row, err)
+}
+
+// WorkflowAgentDrainPending identifies undispatched intake on controller restart.
+func (s *Store) WorkflowAgentDrainPending(ctx context.Context, conversationID string) (bool, error) {
+	return s.qr.WorkflowAgentDrainPending(ctx, conversationID)
 }
 
 // CoordinationChatTurnByID follows a steer's recorded target through batching.

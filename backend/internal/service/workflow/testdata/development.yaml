@@ -1,0 +1,227 @@
+apiVersion: ao/v1
+id: lab.general-reviewer@1
+name: General reviewer
+description: Find regressions in the assigned comparison.
+harness: codex
+model: default
+effort: default
+instructions: |
+  Check changed behaviour and edge cases. Cite the affected lines and explain how to reproduce consequential defects.
+  Leave the shared checkout unchanged.
+types:
+  Finding:
+    description: Text
+    file: Text
+    line: Int?
+    recommendation: Text
+    severity:
+      enum: [low, medium, high, critical]
+  PullRequest: {base: Text, head: Text, repository: Text, url: Text}
+  ReviewResult: {approved: Bool, requiredChanges: 'Finding[]', suggestions: 'Finding[]', summary: Text}
+validate:
+  ReviewResult:
+    eq:
+    - $value.approved
+    - {empty: $value.requiredChanges}
+inputs: {pr: PullRequest}
+returns: ReviewResult
+---
+apiVersion: ao/v1
+id: lab.context-reviewer@1
+name: Context reviewer
+description: Check the change against the request and supplied files.
+harness: codex
+model: default
+effort: default
+instructions: |
+  Compare the implementation with the brief and supporting material. Report concrete omissions or unintended scope changes.
+  Leave the shared checkout unchanged.
+types:
+  Finding:
+    description: Text
+    file: Text
+    line: Int?
+    recommendation: Text
+    severity:
+      enum: [low, medium, high, critical]
+  PullRequest: {base: Text, head: Text, repository: Text, url: Text}
+  ReviewResult: {approved: Bool, requiredChanges: 'Finding[]', suggestions: 'Finding[]', summary: Text}
+validate:
+  ReviewResult:
+    eq:
+    - $value.approved
+    - {empty: $value.requiredChanges}
+inputs: {brief: Text, files: 'Artifact[]', pr: PullRequest}
+returns: ReviewResult
+---
+apiVersion: ao/v1
+id: lab.security-reviewer@1
+name: Security reviewer
+description: Check permissions, trust boundaries and input handling.
+harness: codex
+model: gpt-6.3-astra
+effort: high
+instructions: |
+  Trace inputs across trust boundaries and verify permission checks. Describe affected paths, consequences and specific remedies.
+  Leave the shared checkout unchanged.
+types:
+  Finding:
+    description: Text
+    file: Text
+    line: Int?
+    recommendation: Text
+    severity:
+      enum: [low, medium, high, critical]
+  PullRequest: {base: Text, head: Text, repository: Text, url: Text}
+  ReviewResult: {approved: Bool, requiredChanges: 'Finding[]', suggestions: 'Finding[]', summary: Text}
+validate:
+  ReviewResult:
+    eq:
+    - $value.approved
+    - {empty: $value.requiredChanges}
+inputs: {pr: PullRequest}
+returns: ReviewResult
+---
+apiVersion: ao/v1
+id: lab.development-review@2
+types:
+  Finding:
+    description: Text
+    file: Text
+    line: Int?
+    recommendation: Text
+    severity:
+      enum: [low, medium, high, critical]
+  PanelReport: {approved: Bool, reports: 'ReviewResult[]', requiredChanges: 'Finding[]', suggestions: 'Finding[]'}
+  PullRequest: {base: Text, head: Text, repository: Text, url: Text}
+  ReviewResult: {approved: Bool, requiredChanges: 'Finding[]', suggestions: 'Finding[]', summary: Text}
+validate:
+  ReviewResult:
+    eq:
+    - $value.approved
+    - {empty: $value.requiredChanges}
+agents:
+  correctness: {template: lab.general-reviewer@1}
+  intent: {template: lab.context-reviewer@1}
+  security: {template: lab.security-reviewer@1}
+inputs: {files: 'Artifact[]', pr: PullRequest, prompt: Text}
+outputs: {report: PanelReport}
+steps:
+- id: reviews
+  join: all
+  parallel:
+  - agent: correctness
+    id: correctness
+    prompt: |
+      Review the assigned base-to-head change for bugs and regressions. Trace affected callers,
+      edge cases and error paths. Check whether the tests would catch the failures you identify.
+      For each blocker, cite a changed line, a concrete failing scenario and a regression check.
+      Keep speculative risks and optional test improvements out of required changes.
+    returns: ReviewResult
+    session: fresh
+    with: {pr: $in.pr}
+  - agent: intent
+    id: intent
+    prompt: |
+      Compare the assigned change with the brief and attached files. Check each requested
+      outcome and any explicit compatibility constraints. For a missed requirement or
+      unintended behaviour, cite the requirement, relevant code and observable impact.
+      Keep optional extensions and style preferences out of required changes.
+    returns: ReviewResult
+    session: fresh
+    with: {brief: $in.prompt, files: $in.files, pr: $in.pr}
+  - agent: security
+    id: security
+    prompt: |
+      Inspect the assigned change and related code for regressions in access control,
+      input validation and handling of sensitive data. For each blocker, identify the
+      affected path, preconditions, impact and a practical fix. Keep optional hardening
+      in suggestions. If the change affects no security boundary, say so briefly.
+    returns: ReviewResult
+    session: fresh
+    with: {pr: $in.pr}
+- id: combined
+  transform:
+    approved: {all: '$reviews[].approved'}
+    reports: $reviews
+    requiredChanges: {flatten: '$reviews[].requiredChanges'}
+    suggestions: {flatten: '$reviews[].suggestions'}
+- end: {report: $combined}
+---
+apiVersion: ao/v1
+id: lab.general-development@2
+types:
+  PullRequest: {base: Text, head: Text, repository: Text, url: Text}
+inputs: {files: 'Artifact[]', plan: 'Artifact?', prompt: Text}
+outputs: {result: Settlement}
+signals: {merged: MergeProof, opened: PullRequest, ready: ReadyProof}
+watch:
+- event: ao.reviewTarget
+  id: review
+  steps:
+  - action: ao.reserveReview
+    id: pr
+    with: {target: $event}
+  - call: lab.development-review@2
+    id: panel
+    roster: [correctness, intent, security]
+    with: {files: $in.files, pr: $pr, prompt: $in.prompt}
+  - action: ao.submitReview
+    with: {pr: $pr, report: $panel.report}
+- event: ao.ciFailure
+  id: ci
+  steps:
+  - action: ao.sendCI
+    with: {failure: $event}
+- event: ao.feedbackReady
+  id: feedback
+  steps:
+  - action: ao.sendFeedback
+    with: {batch: $event}
+- event: ao.stackConflict
+  id: conflict
+  steps:
+  - action: ao.sendConflict
+    with: {conflict: $event}
+- event: ao.queueAttention
+  id: help
+  steps:
+  - action: ao.notifySupervisor
+    with: {notice: $event}
+- event: ao.mergeEligible
+  id: merge
+  steps:
+  - action: ao.merge
+    with: {target: $event}
+- event: ao.prOpened
+  id: observed
+  steps:
+  - {emit: opened, value: $event}
+- event: ao.readyForHuman
+  id: readyForHuman
+  steps:
+  - {emit: ready, value: $event}
+- event: ao.allMerged
+  id: allMerged
+  steps:
+  - {emit: merged, value: $event}
+- event: ao.completionCandidate
+  id: complete
+  steps:
+  - action: ao.requestCompletion
+    with: {candidate: $event}
+steps:
+- if: $ctx.assign
+  then:
+  - agent: task.lead
+    id: work
+    prompt: |
+      Implement the brief within the saved instructions and authorised scope. Use the supplied
+      plan if present. Inspect the relevant code and tests, follow project conventions and keep
+      changes focused. Add or update regression coverage where appropriate. Run relevant checks
+      and report results and any gaps. Address confirmed review findings and CI failures within scope.
+    returns: Receipt
+    session: lead
+    with: {brief: $in.prompt, files: $in.files, plan: $in.plan}
+- {id: closed, wait: ao.taskCompleted}
+- end: {result: $closed}
