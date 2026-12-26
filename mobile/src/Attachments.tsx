@@ -1,15 +1,21 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileTextIcon, PaperclipIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type FileScope, type PairedClient } from "./client";
-import { checkLimits, documents, local, submitFiles, validateSelection, type Address, type FileEntry, type QueueItem } from "./files";
+import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type QueueItem } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
+import { Confirmation } from "./Surface";
 import { DraftField, useDraft, useView } from "./Workspace";
 
 function dispose(address: Address, entries: FileEntry[]) {
 	for (const file of entries.filter(local)) void documents(address, "remove", file.id).catch(() => {});
 }
 
+const chatLengthError = "Shorten the message to 100 KiB or less, including file references.";
+
 function failure(error: unknown) {
+	if (error instanceof Error && error.message === "LENGTH" ||
+		error instanceof HostError && error.operation === "sendSessionConversationMessage" && error.status === 413)
+		return chatLengthError;
 	if (error instanceof HostError && error.unsupported) return "Update AO on the host to use this operation.";
 	if (error instanceof HostError && (error.status === 409 || error.failure === "STALE")) return "The destination changed. Refresh and review the draft before sending.";
 	if (error instanceof HostError && error.status === 413 || error instanceof Error && error.message === "LIMIT")
@@ -21,9 +27,9 @@ function failure(error: unknown) {
 	return "Delivery uncertain. Check the destination before retrying. Staged files may already be on the host.";
 }
 
-export function AttachmentList({ files, address, preview, change, disabled, checking, expired, pending, status }: {
+export function AttachmentList({ files, address, preview, change, disabled, checking, expired, pending, status, allowPick = true }: {
 	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; change: (files: FileEntry[]) => void;
-	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void;
+	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean;
 }) {
 	const [error, report] = useState("");
 	const controller = useRef<AbortController | null>(null);
@@ -68,7 +74,7 @@ export function AttachmentList({ files, address, preview, change, disabled, chec
 		})}
 		{pending ? <div className="row"><p role="status">Preparing files…</p>
 			<button className="ghost" onClick={() => controller.current?.abort()}>Cancel</button></div> :
-			<button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
+			allowPick && <button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
 				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}</button>}
 		{error && <p role="alert">{error}</p>}
 	</section>;
@@ -78,13 +84,16 @@ const offline = () => () => {};
 interface Props {
 	client?: PairedClient; handle: string; scope: FileScope; item?: QueueItem; lane?: string;
 	disabled?: boolean;
+	onEdit?: (dirty: boolean) => void;
+	onSaved?: (revision: number) => void;
+	onDiscard?: () => void;
 }
 
 export function FileComposer(props: Props) {
 	return <Composer key={JSON.stringify([props.handle, props.scope])} {...props} />;
 }
 
-function Composer({ client, handle, scope, item, lane, disabled }: Props) {
+function Composer({ client, handle, scope, item, lane, disabled, onEdit, onSaved, onDiscard }: Props) {
 	const address = { handle, scope };
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		version: scope.version, form: scope.kind + "/" + scope.draft };
@@ -98,7 +107,7 @@ function Composer({ client, handle, scope, item, lane, disabled }: Props) {
 	const [sending, lock] = useState(false);
 	const [error, report] = useState("");
 	const [notice, inform] = useState("");
-	const [saved, setSaved] = useState(false);
+	const [discarding, confirmDiscard] = useState(false);
 	const active = useRef<AbortController | null>(null);
 	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => client?.writable ?? false);
 	const { open, viewer } = useEvidence(view, client);
@@ -115,8 +124,29 @@ function Composer({ client, handle, scope, item, lane, disabled }: Props) {
 	const laneId = lane ?? item?.laneId ?? "";
 	const prompt = draft.text;
 	const label = chat ? "Send message" : queue ? "Save draft" : "Start task";
-	const tooLong = new TextEncoder().encode(prompt).length > 102400;
-	const blocked = tooLong || disabled || sending || pending || state !== "ready" || !writable ||
+	// Capture unchanged fields too. On recovery the host may already be
+	// showing a different revision, so its defaults no longer apply.
+	useLayoutEffect(() => {
+		if (!item || !onEdit || sending) return;
+		const dirty = pending || prompt !== item.prompt || title !== (item.title ?? "") ||
+			signature !== JSON.stringify(item.attachments ?? []);
+		if (dirty) {
+			setDraft(draft);
+			rename(title);
+			change(files);
+		}
+		onEdit(dirty);
+	}, [onEdit, item, pending, sending, prompt, title, signature]);
+
+	function clear() {
+		dispose(address, files);
+		change(undefined);
+		save(undefined);
+		setDraft(undefined);
+		rename(undefined);
+	}
+	const oversized = tooLong(prompt, chat, files);
+	const blocked = oversized || !!onDiscard || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && !(chat && files.length) || (queue && (!laneId || !item && !title.trim()));
 	async function send() {
 		if (!client || blocked || active.current) return;
@@ -136,13 +166,10 @@ function Composer({ client, handle, scope, item, lane, disabled }: Props) {
 			save({ hash, id: requestId });
 			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt, title, laneId, taskType,
 				requestId, retry, edit: !!item }, change, controller.signal);
-			dispose(address, files);
-			change(undefined);
-			save(undefined);
-			setDraft(undefined);
-			rename(undefined);
-			setSaved(!!item);
-			inform(result);
+			if (controller.signal.aborted) return;
+			clear();
+			if (result.revision !== undefined) onSaved?.(result.revision);
+			else inform(result.notice);
 		} catch (error) {
 			report(failure(error));
 		} finally {
@@ -151,23 +178,29 @@ function Composer({ client, handle, scope, item, lane, disabled }: Props) {
 			lock(false);
 		}
 	}
-	if (saved) return <p role="status">{notice}</p>;
 	return <section className="composer">
 		<fieldset disabled={sending}>
 			<legend>{chat ? "Reply" : queue ? "Queue draft" : "New task"}</legend>
 			<small>{scope.project || "General Chat"}{chat && " / " + scope.owner}
-				{item && " · Revision " + item.revision}</small>
+				{item && " · Revision " + scope.version}</small>
 			{queue && <label>Title<input value={title} maxLength={120} onChange={e => rename(e.target.value)} /></label>}
 			{scope.kind === "launch" && <label>Task type<select value={taskType}
 				onChange={e => choose(e.target.value === "planning" ? "planning" : "implementation")}>
 				<option value="planning">Planning</option><option value="implementation">Implementation</option>
 			</select><small>Chat with project defaults</small></label>}
 			<DraftField scope={view} original={item?.prompt} label={chat ? "Message" : "Brief"} />
-			<AttachmentList address={address} files={files} preview={open} disabled={sending} pending={pending} status={picking}
+			<AttachmentList address={address} files={files} preview={open} allowPick={!onDiscard} disabled={sending} pending={pending} status={picking}
 				checking={state === "checking"} expired={state === "expired"} change={next => { change(next); report(""); }} />
 		</fieldset>
 		{viewer}
-		{tooLong && <p role="alert">Shorten the text to 100 KiB or less.</p>}
+		{oversized && <p role="alert">{chat ? chatLengthError : "Shorten the text to 100 KiB or less."}</p>}
+		{onDiscard && <>
+			<button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>
+			{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
+				confirm={() => { clear(); onDiscard(); }}>
+				Your unsaved edits and file selections will be lost. The host draft stays unchanged.
+			</Confirmation>}
+		</>}
 		{state === "expired" && <p role="alert">{failure(new Error("STALE"))}</p>}
 		{error && <p role="alert">{error}</p>}
 		{notice && <p role="status">{notice}</p>}

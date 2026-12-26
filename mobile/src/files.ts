@@ -1,7 +1,7 @@
 import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { NativePort } from "./bridge";
-import { HostError, type FileScope, type PairedClient } from "./client";
+import { HostError, type FileScope, type PairedClient, type Session } from "./client";
 import { instance, presentation } from "./discovery";
 
 declare global {
@@ -14,6 +14,23 @@ export type FileEntry = Selected | Saved;
 export type QueueItem = components["schemas"]["WorkQueueItem"];
 export type Address = { handle: string; scope: FileScope };
 export const local = (file: FileEntry): file is Selected => "id" in file;
+
+export function canReply(session: Session) {
+	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
+		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached;
+}
+
+export function acceptsMessages(controller: string) {
+	return ["ready", "busy", "hibernated"].includes(controller);
+}
+
+// The host chooses the extension. Reserve the attachment store's maximum
+// basename until staging returns the exact path, including on retries.
+const reservedPath = ".ao/attachments/" + "x".repeat(255);
+const overLimit = (text: string) => new TextEncoder().encode(text).length > 102400;
+export function tooLong(prompt: string, chat: boolean, files: FileEntry[]) {
+	return overLimit(chat ? withAttachmentReferences(prompt, files.filter(local).map(f => f.staged ?? reservedPath)) : prompt);
+}
 
 export function checkLimits(files: FileEntry[]) {
 	if (files.length > 8 || files.some(f => !Number.isSafeInteger(f.bytes) || f.bytes < 1 || f.bytes > 50 * 1048576) ||
@@ -80,12 +97,14 @@ export interface Submission extends Address {
 
 // No operation starts from render or reconnect. Callers lock the reviewed
 // selection during submission. Recheck the owner and revision at the host.
-export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal) {
+export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal):
+	Promise<{ notice: string; revision?: number }> {
 	const { files, scope, handle, prompt, requestId, taskType, title, laneId, edit } = input;
 	const { project: projectId, owner: sessionId } = scope;
 	const checked = api.version;
 	const stale = new HostError("files", 409);
 	if (!api.writable || handle !== api.scope.handle) throw stale;
+	if (tooLong(prompt, scope.kind === "chat", files)) throw new Error("LENGTH");
 	await validateSelection({ handle, scope }, files);
 	const selected = files.filter(local);
 	const ids = selected.map(file => file.id);
@@ -93,13 +112,11 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	if (retained.length && (!edit || scope.kind !== "queue")) throw stale;
 	if (scope.kind === "chat") {
 		const { body: { session } } = await api.read("getSession", { sessionId }, signal);
-		if (instance(session) !== scope.instance || (session.projectId ?? "") !== projectId ||
-			session.mode !== "chat" || presentation(session).closed || session.taskAgentLocked || session.taskAgentStopPending ||
-			session.taskCostLimitReached || session.statusReadiness !== "ready") throw stale;
+		if (instance(session) !== scope.instance || (session.projectId ?? "") !== projectId || !canReply(session)) throw stale;
 		const { body: conversation } = await api.read("getSessionConversation", { sessionId }, signal);
 		if (conversation.sessionId !== sessionId) throw stale;
-		if (conversation.messages.some(m => m.clientMessageId === requestId)) return "Message recorded";
-		if (conversation.controller !== "ready" && conversation.controller !== "busy") throw stale;
+		if (conversation.messages.some(m => m.clientMessageId === requestId)) return { notice: "Message recorded" };
+		if (!acceptsMessages(conversation.controller)) throw stale;
 		const fresh = selected.filter(f => !f.staged);
 		if (fresh.length) {
 			const { body } = await api.write("stageSessionAttachments",
@@ -111,9 +128,10 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 			staged(selected);
 		}
 		const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
+		if (overLimit(text)) throw new Error("LENGTH");
 		const { body } = await api.write("sendSessionConversationMessage", { sessionId, text, clientMessageId: requestId }, checked, signal);
 		if (typeof body.duplicate !== "boolean") throw stale;
-		return "Message recorded";
+		return { notice: "Message recorded" };
 	}
 	if (scope.kind === "launch") {
 		const { body } = await api.read("listProjects", {}, signal);
@@ -121,15 +139,16 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		const result = await api.write("spawnSession", { scope, ids, retained,
 			body: { prompt, taskType, clientRequestId: requestId } }, checked, signal);
 		if (result.body.session.projectId !== projectId || !result.body.session.id) throw stale;
-		return "Task created · " + result.body.session.id;
+		return { notice: "Task created · " + result.body.session.id };
 	}
 	const itemId = edit ? scope.owner : "wq-" + requestId;
 	if (input.retry || edit) {
 		try {
 			const { body: { item } } = await api.read("getWorkQueueItem", { projectId, itemId }, signal);
 			if (item.id !== itemId || item.projectId !== projectId) throw stale;
-			if (!edit) return "Draft already recorded · " + item.id;
-			if (String(item.revision) !== scope.version || !item.draft || item.state !== "pending" ||
+			if (!edit) return { notice: "Draft already recorded · " + item.id };
+			if (JSON.stringify([item.id, item.createdAt]) !== scope.instance ||
+				String(item.revision) !== scope.version || !item.draft || item.state !== "pending" ||
 				retained.some(ref => !item.attachments?.some(f => f.path === ref.path && f.bytes === ref.bytes))) throw stale;
 		} catch (error) {
 			if (edit || !(error instanceof HostError) || error.status !== 404 || error.body?.code !== "WORK_ITEM_NOT_FOUND") throw error;
@@ -142,5 +161,7 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		body: { ...brief, revision: Number(scope.version) } }, checked, signal) :
 		await api.write("createFileDraft", { scope, ids, retained, body: { ...brief, clientRequestId: requestId } }, checked, signal);
 	if (result.body.item.id !== itemId || result.body.item.projectId !== projectId || !result.body.item.draft) throw stale;
-	return "Draft saved · " + itemId;
+	const { revision } = result.body.item;
+	if (edit && (!Number.isSafeInteger(revision) || revision <= Number(scope.version))) throw stale;
+	return { notice: "Draft saved · " + itemId, revision: edit ? revision : undefined };
 }

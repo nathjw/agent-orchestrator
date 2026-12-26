@@ -74,27 +74,53 @@ internal class Previews(private val files: Documents,
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
             if (size != spec.size || hash != spec.fingerprint) fail(Status.STALE)
-            return render(file, spec.name, spec.page, work)
+            return preview(file, spec.name, spec.page, work, disposable = true)
         }
     }
 
-    fun render(file: RandomAccessFile, name: String, page: Int, work: Work): Map<String, Any> {
+    fun render(file: RandomAccessFile, name: String, page: Int, work: Work) =
+        preview(file, name, page, work, disposable = false)
+
+    private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
+        disposable: Boolean): Map<String, Any> {
         work.check()
-        if (file.length() > PREVIEW_LIMIT) fail(Status.LIMIT)
-        val bytes = ByteArray(minOf(file.length(), TEXT_LIMIT.toLong()).toInt())
-        file.seek(0)
-        file.readFully(bytes)
+        val length = file.length()
+        if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
+        val bytes = ByteArray(minOf(length, TEXT_LIMIT.toLong()).toInt())
+        val prefix = ByteBuffer.wrap(bytes)
+        while (prefix.hasRemaining()) {
+            work.check()
+            if (file.channel.read(prefix, prefix.position().toLong()) <= 0) fail(Status.STALE)
+        }
         val mime = mediaType(bytes)
         if (mime == null) {
             if (page != 0 || name.substringAfterLast('.').lowercase() in
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
-            return textPreview(bytes, file.length() > bytes.size)
+            return textPreview(bytes, length > bytes.size)
         }
         val output = scratch(files.dir)
         try {
-            file.seek(0)
             val pdf = mime == "application/pdf"
-            val pages = raster(file, output, page, pdf)
+            // Binder duplicates the descriptor with its original write access.
+            // Only disposable inputs may leave the process, never the upload.
+            val pages = if (disposable) {
+                file.seek(0)
+                raster(file, output, page, pdf)
+            } else scratch(files.dir).use { copy ->
+                val buffer = ByteBuffer.allocate(32768)
+                var offset = 0L
+                while (offset < length) {
+                    work.check()
+                    buffer.clear()
+                    buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
+                    val n = file.channel.read(buffer, offset)
+                    if (n <= 0) fail(Status.STALE)
+                    copy.write(buffer.array(), 0, n)
+                    offset += n
+                }
+                copy.seek(0)
+                raster(copy, output, page, pdf)
+            }
             work.check()
             if (pages <= page || output.length() !in 1L..(12L shl 20)) fail(Status.DENIED)
             synchronized(this) {

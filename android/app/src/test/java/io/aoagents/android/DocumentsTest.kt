@@ -95,6 +95,30 @@ class DocumentsTest {
         }
     }
 
+    @Test fun rendererCannotChangeSelectedUpload() {
+        Documents(temp.root).use { files ->
+            val bytes = "%PDF-1.4 original".toByteArray()
+            val doc = files.import(scope, "a.pdf", "application/pdf", bytes.inputStream(), Work())
+            lateinit var descriptor: java.io.RandomAccessFile
+            val previews = Previews(files) { input, output, _, _ ->
+                descriptor = input
+                input.seek(0)
+                input.write("%PDF-1.4 modified".toByteArray())
+                output.write(1)
+                1
+            }
+            previews.render(doc.file, doc.name, 0, Work())
+            previews.clear()
+            val sink = Buffer()
+            Upload(emptyMap<String, String>(), listOf(doc), emptyList(), false).writeTo(sink)
+            val body = json.fromJson(sink.readUtf8()) as Map<*, *>
+            val upload = (body["attachments"] as List<*>).single() as Map<*, *>
+            assertArrayEquals(bytes, Base64.getDecoder().decode(upload["data"] as String))
+            assertFalse(descriptor.channel.isOpen)
+            assertEquals(0, temp.root.list()!!.size)
+        }
+    }
+
     @Test fun previewEncodesOnceAndAlwaysPinsVersion() {
         val args = mapOf("sessionId" to "archived", "path" to "maps/a #100%.png", "version" to 3.0,
             "fingerprint" to "a".repeat(64), "size" to 11.0, "page" to 1.0)
@@ -122,6 +146,11 @@ class DocumentsTest {
         val send = mapOf("sessionId" to "task", "text" to "sample", "clientMessageId" to "request")
         assertEquals("/api/v1/sessions/task/conversation/messages", Operation.from(url, "sendSessionConversationMessage", send).url.encodedPath)
         assertThrows(Exception::class.java) { Operation.from(url, "sendSessionConversationMessage", send + ("url" to "x")) }
+        val boundary = "é".repeat(51200)
+        Operation.from(url, "sendSessionConversationMessage", send + ("text" to boundary))
+        assertThrows(Exception::class.java) {
+            Operation.from(url, "sendSessionConversationMessage", send + ("text" to boundary + "a"))
+        }
         val scope = mapOf("kind" to "queue", "project" to "lab", "owner" to "lab",
             "instance" to "lab", "draft" to "brief", "version" to "1")
         val brief = mapOf("prompt" to "Check", "laneId" to "one", "title" to "Files")

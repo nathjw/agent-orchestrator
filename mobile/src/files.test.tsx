@@ -171,3 +171,39 @@ it("does not substitute the latest bytes when an older version is gone", async (
 	await screen.findByText(/Version 2 is unavailable/);
 	expect(calls.some(c => c.op === "previewVersion")).toBe(false);
 });
+
+it("accounts for UTF-8 Chat references before staging and checks the exact staged boundary", async () => {
+	picker([file("one")]);
+	const path = ".ao/attachments/attachment-aa.md";
+	const { client, calls } = paired(op => {
+		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
+			status: "idle", activity: { state: "idle" }, prs: [], statusReadiness: "ready" } } };
+		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [] } };
+		if (op === "stageSessionAttachments") return { body: { sessionId: "agent", paths: [path] } };
+		return { status: 503, body: {} };
+	});
+	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
+	const enter = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+	const send = () => screen.getByRole("button", { name: /Send message/ });
+	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
+	enter("é".repeat(51200));
+	expect(send()).toBeEnabled();
+	fireEvent.click(screen.getByText("Attach files"));
+	await screen.findByText("a.md");
+	expect(send()).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent(/including file references/);
+	expect(calls).toHaveLength(0);
+	enter("Short");
+	fireEvent.click(send());
+	await screen.findByText(/Delivery uncertain/);
+	act(() => client.reconciled(client.version));
+	const suffix = String(calls.at(-1)?.args.text).slice("Short".length);
+	const exact = "é".repeat(50000) + "a".repeat(2400 - suffix.length);
+	enter(exact + "x");
+	expect(send()).toBeDisabled();
+	enter(exact);
+	expect(send()).toBeEnabled();
+	fireEvent.click(send());
+	await waitFor(() => expect(calls.filter(c => c.op === "sendSessionConversationMessage")).toHaveLength(2));
+	expect(new TextEncoder().encode(String(calls.at(-1)?.args.text))).toHaveLength(102400);
+});

@@ -231,3 +231,161 @@ it("retains a child after a roster error, drops it after confirmed absence and t
 	expect(screen.getByRole("heading", { name: "Site plan" })).toBeVisible();
 	expect(screen.getByText("Task agents unavailable.")).toBeVisible();
 });
+
+const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", createdAt: "start",
+	title: "Plan", prompt: "Original", draft: true, state: "pending" };
+
+async function editQueue() {
+	const api = paired();
+	const { host, port, client, respond } = api;
+	client.reconciled(0);
+	render(<Workspace handle={host.handle} port={port}>
+		<Shell host={host} project={{ id: "same", label: "Atlas" }} screens={{ Inbox: {
+			list: nav => [7, 8].map(revision => <button key={revision}
+				onClick={() => nav.open({ kind: "item", item: draft.id, revision: String(revision) })}>Edit {revision}</button>),
+			detail: (target, nav) => <Destination project="same" target={target} nav={nav} host={host} client={client} manage={vi.fn()} />,
+		} }} />
+	</Workspace>);
+	fireEvent.click(button("Edit 7"));
+	await respond("getWorkQueueItem", { item: draft });
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Local edits" } });
+	return api;
+}
+
+function attach() {
+	const file = { id: "one", name: "plan.md", mimeType: "text/markdown", bytes: 12 };
+	const port: import("./bridge").NativePort = { onmessage: null, postMessage: vi.fn((raw: string) => {
+		const msg = JSON.parse(raw);
+		if (msg.op === "remove") return;
+		const result = msg.op === "pick" ? [file] : file;
+		port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) }));
+	}) };
+	window.aoDocuments = port;
+	fireEvent.click(button("Attach files"));
+	return port;
+}
+afterEach(() => { delete window.aoDocuments; });
+
+it("keeps a conflicted phone draft and files accessible across Back until explicit discard", async () => {
+	const { client, respond, calls } = await editQueue();
+	const port = attach();
+	await screen.findByText("plan.md");
+	const latest = { ...draft, title: "Remote title", prompt: "Remote edits", revision: 8 };
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { item: latest });
+	act(() => client.reconciled(client.version));
+	function checkRecovery() {
+		expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+		expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+		expect(screen.getByText("Remote edits")).toBeVisible();
+		expect(button(/Remove plan.md/)).toBeEnabled();
+		expect(button("Save draft")).toBeDisabled();
+	}
+	checkRecovery();
+	back();
+	fireEvent.click(button("Edit 8"));
+	await respond("getWorkQueueItem", { item: latest });
+	checkRecovery();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
+	checkRecovery();
+	fireEvent.click(button("Discard phone copy"));
+	back();
+	checkRecovery();
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
+	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(screen.getByLabelText("Brief")).toHaveValue("Remote edits");
+	expect(calls.some(c => c.op === "editFileDraft")).toBe(false);
+});
+
+it("advances to the saved revision and keeps the confirmation through the live refetch", async () => {
+	const { respond, calls } = await editQueue();
+	fireEvent.click(button("Save draft"));
+	await vi.waitFor(() => expect(calls.filter(c => c.op === "getWorkQueueItem")).toHaveLength(2));
+	await respond("getWorkQueueItem", { item: draft });
+	await respond("getProjectWorkQueue", { lanes: [{ projectId: "same", id: "lane" }] });
+	const item = { ...draft, revision: 8, prompt: "Local edits" };
+	vi.useFakeTimers();
+	await respond("editFileDraft", { item });
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	expect(calls.filter(c => c.op === "getWorkQueueItem")).toHaveLength(3);
+	await respond("getWorkQueueItem", { item });
+	expect(screen.getByText(/Draft saved/)).toBeVisible();
+	expect(screen.getByText("Draft · Revision 8")).toBeVisible();
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(screen.queryByText(/revision is unavailable/)).toBeNull();
+});
+
+it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
+	const { view, respond, calls, client } = paired();
+	client.reconciled(0);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listTaskGroups", { groups: [] });
+	await respond("listSessions", { sessions: [task] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [] });
+	fireEvent.click(button("Chat"));
+	const chat = { sessionId: task.id, controller: "hibernated", messages: [] };
+	await respond("getSessionConversation", chat);
+	attach();
+	await screen.findByText("plan.md");
+	expect(button("Send message")).toBeEnabled();
+	fireEvent.click(button("Send message"));
+	await vi.waitFor(() => expect(calls.at(-1)?.op).toBe("getSession"));
+	await respond("getSession", { session: { ...task, taskAgentLocked: true } });
+	expect(calls.some(c => c.op === "stageSessionAttachments")).toBe(false);
+	act(() => client.reconciled(client.version));
+	fireEvent.click(button(/Retry · Send message/));
+	await vi.waitFor(() => expect(calls.filter(c => c.op === "getSession")).toHaveLength(3));
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	await respond("stageSessionAttachments", { sessionId: task.id, paths: [".ao/attachments/attachment-ab.md"] });
+	expect(calls.at(-1)?.args.text).toContain(".ao/attachments/attachment-ab.md");
+	await respond("sendSessionConversationMessage", { duplicate: false });
+	expect(screen.getByText("Message recorded")).toBeVisible();
+});
+
+it("limits delayed reads on live invalidation with a saved preview open in project Chat", async () => {
+	const { view, respond, calls, client } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listTaskGroups", { groups: [] });
+	await respond("listSessions", { sessions: [task] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: task });
+	await respond("listTaskAgents", { agents: [] });
+	fireEvent.click(button("Chat"));
+	const chat = { sessionId: task.id, controller: "ready", messages: [
+		{ id: "1", text: "ao://sessions/same/archived/artifacts/a.md" }] };
+	await respond("getSessionConversation", chat);
+	fireEvent.click(button(/archived · a.md/));
+	const owner = { projectId: "same", id: "archived", createdAt: "one", artifactFiles: [{ path: "a.md" }] };
+	const history = { path: "a.md", versions: [{ version: 2, fileFingerprint: "a".repeat(64), size: 10 }] };
+	for (let i = 0; i < 2; i++) {
+		await respond("getSession", { session: owner });
+		await respond("listSessionArtifactVersions", history);
+	}
+	await respond("previewVersion", { kind: "text", text: "Pinned evidence", truncated: false });
+	expect(screen.getByText("Pinned evidence")).toBeVisible();
+	const start = calls.length;
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	expect(calls.length - start).toBe(4);
+	const replies: Record<string, object> = { listTaskGroups: { groups: [] }, listSessions: { sessions: [task] },
+		listTaskAgents: { agents: [] }, getSessionConversation: chat, listSessionArtifactVersions: history };
+	for (let i = start; i < calls.length; i++) {
+		expect(calls.length - i).toBeLessThanOrEqual(4);
+		const call = calls[i];
+		await act(async () => call.reply(call.op === "getSession" ?
+			{ session: call.args.sessionId === task.id ? task : owner } : replies[call.op]));
+	}
+	expect(calls.slice(start).map(c => c.op).sort()).toEqual([...Object.keys(replies), "getSession", "getSession"].sort());
+	expect(screen.getByText("Pinned evidence")).toBeVisible();
+	expect(screen.queryByRole("alert")).toBeNull();
+});

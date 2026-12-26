@@ -1,5 +1,6 @@
 import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
+import { acceptsMessages, canReply } from "./files";
 import { FileComposer } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
 import { instance, presentation, useLive } from "./discovery";
@@ -59,8 +60,7 @@ export function ChatFiles({ row, host, client }: Props) {
 		return body;
 	});
 	const chat = query.value;
-	const available = chat && !query.error && row.statusReadiness === "ready" && ["ready", "busy"].includes(chat.controller) &&
-		!presentation(row).closed && !row.taskAgentLocked && !row.taskAgentStopPending && !row.taskCostLimitReached;
+	const available = chat && !query.error && canReply(row) && acceptsMessages(chat.controller);
 	return <>
 		<QueryState query={query} name="recent messages" />
 		{chat?.hasMoreBefore && <small>Recent messages only · Earlier history on Desktop</small>}

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { FileComposer } from "./Attachments";
 import { ArtifactLinks, useEvidence } from "./Evidence";
 import { ChatFiles, Results, WorkflowFiles } from "./FileScreens";
@@ -21,28 +22,47 @@ export function Reference({ host, project, target, reason }: Context & { target?
 	</section>;
 }
 
-function QueueItem({ target, ...context }: Context & { target: Extract<Detail, { kind: "item" }> }) {
+function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; target: Extract<Detail, { kind: "item" }> }) {
 	const { project, client } = context;
 	const query = useLive(client, project, JSON.stringify([target.item, target.revision]), async (api, signal) => {
 		const { body: { item } } = await api.read("getWorkQueueItem", { projectId: project, itemId: target.item }, signal);
-		if (item.id !== target.item || item.projectId !== project || String(item.revision) !== target.revision)
+		if (item.id !== target.item || item.projectId !== project)
 			throw new HostError("getWorkQueueItem", 404);
 		return item;
 	});
-	const item = query.value;
+	const latest = query.value;
+	const owner = JSON.stringify([target.item, latest?.createdAt]);
+	const [editing, remember] = useView<string | undefined>({ project, form: "queue-edit", instance: owner }, "revision", undefined);
+	const [savedRevision, setSavedRevision] = useState<string>();
+	const revision = latest && String(latest.revision);
+	const editable = latest?.draft && latest.state === "pending";
+	const conflict = !!editing && (editing !== revision || !editable);
+	// A stale link can only show a different revision alongside the
+	// explicitly blocked phone copy for this same item instance.
+	const item = revision === target.revision || conflict ? latest : undefined;
 	const scope = { project, form: "item", instance: target.item, version: target.revision };
 	const { open, viewer } = useEvidence(scope, client);
-	return <ReadingPane scope={{ project, form: "item", instance: target.item, version: target.revision }} label="Work item">
+	function advance(next: number, saved: boolean) {
+		remember(undefined);
+		setSavedRevision(saved ? String(next) : undefined);
+		nav.replace({ ...target, revision: String(next) });
+	}
+	return <ReadingPane scope={scope} label="Work item">
 		<QueryState query={query} name="this work item" />
+		{savedRevision === target.revision && <p role="status">Draft saved · Revision {target.revision}</p>}
 		{item ? <section><h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
 			<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
 			{viewer}
-			{item.draft && item.state === "pending" ? <FileComposer client={client} handle={context.host.handle} item={item}
-				scope={{ project, kind: "queue", owner: item.id, instance: JSON.stringify([item.id, item.createdAt]),
-					draft: "edit", version: target.revision }} disabled={!!query.error} /> : <>
+			{(!editable || conflict) && <>
 				<p>{item.prompt}</p>{item.attachments?.map(file => <p key={file.path}>{file.name} · {file.bytes} bytes · Saved on host</p>)}
-			</>}</section> :
-			!query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
+			</>}
+			{conflict && <p role="alert">The host item changed. Copy any edits you want to keep from revision {editing} below,
+				then discard the phone copy to load the current item.</p>}
+			{(editable || conflict) && <FileComposer client={client} handle={context.host.handle} item={item}
+				scope={{ project, kind: "queue", owner: item.id, instance: owner, draft: "edit", version: editing ?? target.revision }}
+				disabled={!!query.error} onEdit={conflict ? undefined : dirty => remember(dirty ? target.revision : undefined)}
+				onSaved={next => advance(next, true)} onDiscard={conflict ? () => advance(item.revision, false) : undefined} />}
+		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;
 }
 
@@ -161,7 +181,7 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 				scope={{ project, instance: project, kind, owner: project, draft: target.lane ?? "new", version: "1" }} />
 		</ReadingPane>;
 	}
-	if (target.kind === "item") return <QueueItem {...context} target={target} />;
+	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
 			<h2>Settings</h2>
