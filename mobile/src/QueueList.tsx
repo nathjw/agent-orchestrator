@@ -38,13 +38,17 @@ function QueueControl({ view }: { view: Queue }) {
 	const review = request?.view;
 	const action = view.queue.running ? "Stop queue" : "Start queue";
 	const snapshot = review && queueState(review);
+	const paused = snapshot?.lanes.filter(l => l.lane.paused).length;
 	const changed = review && impact(review) !== impact(view);
 	return <>
 		<div className="queue-bar">
 			<strong className={"task-status " + (view.queue.running ? "working" : "attention")}>{state?.label}</strong>
 			<button className="secondary" disabled={!ready || state?.shutdown} onClick={() => set({ view })}>{action}</button>
 		</div>
-		{state?.shutdown && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
+		{state?.stopping && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
+		{state?.followupFailure ? <p role="alert">{itemTitle(state.followupFailure)} · {state.followupFailure.error}
+			{" "}Review the follow-up on Desktop before restarting.</p> :
+			!view.queue.running && !!state?.followups.length && <p role="status">This phone can’t confirm whether follow-up teams stopped. Check their leads in History.</p>}
 		{view.queue.error && <>
 			<p role="alert">{view.queue.error}</p>
 			{!state?.shutdown && <button className="secondary" disabled={!ready} onClick={() => set({ view, retry: true })}>Retry queue</button>}
@@ -52,11 +56,18 @@ function QueueControl({ view }: { view: Queue }) {
 		{review && snapshot && <Confirmation title={request.retry ? "Retry queue?" : review.queue.running ? "Stop the queue?" : "Start the queue?"}
 			confirmLabel={request.retry ? "Retry queue" : review.queue.running ? "Stop queue" : "Start queue"} disabled={!ready || changed || state?.shutdown}
 			cancel={() => set(undefined)} confirm={() => { set(undefined); void submit({ kind: "toggle", ...request }); }}>
-			{snapshot.active.length} active · {snapshot.pending} pending · Paused lanes · {snapshot.lanes.filter(l => l.lane.paused).length}.
+			{snapshot.active.length} active {snapshot.active.length === 1 ? "slot" : "slots"}
+			{!!snapshot.followups.length && " · " + snapshot.followups.length + " follow-up " + (snapshot.followups.length === 1 ? "team" : "teams")}
+			{" · "}{snapshot.pending} pending · {paused} {paused === 1 ? "lane" : "lanes"} paused.
 			{request.retry ? " Ask the host to retry with the queue still " + (review.queue.running ? "running." : "stopped.") :
 				review.queue.running ? " Ask all active leads, agents and reviewers to stop. Teams keep their slots for restart. Pause a lane to prevent new starts only." :
 				" Resume teams stopped by the queue and allow eligible starts. Held tasks keep their slots. Drafts and paused lanes stay as they are."}
 			{snapshot.active.map(i => <span className="queue-team" key={i.id}>{itemTitle(i)} · {i.leadSessionId || i.phase}</span>)}
+			{!!snapshot.followups.length && <>
+				<span className="queue-team">Follow-ups use no lane slots. {request.retry ? "Retry keeps the current queue state." : review.queue.running ?
+					"Stopping also asks these teams to stop." : "Starting may resume these teams."}</span>
+				{snapshot.followups.map(i => <span className="queue-team" key={i.id}>{itemTitle(i)} · {i.leadSessionId || i.id}</span>)}
+			</>}
 			{changed && " Queue changed. Close and review again."}
 		</Confirmation>}
 	</>;

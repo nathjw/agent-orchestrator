@@ -8,12 +8,19 @@ export type Item = Schema["WorkQueueItem"];
 export type Summary = Schema["WorkQueueItemSummary"];
 export type Queue = Schema["WorkQueueResponse"];
 
+// The item DTO carries the scheduler diagnostic but no retry counter.
+// A separate manual reason can precede the current stop diagnostic.
+function retryingShutdown(item: Summary | Item) {
+	return item.phase === "stopping" && /^Retrying shutdown operation \([12]\/3\)(?::|$)/.test(
+		item.error?.split("\nStop failed: ").at(-1) ?? "");
+}
+
 export function eligibility(item: Summary | Item) {
 	const cleanup = item.phase === "stopping" || item.phase === "blocked" && item.cancelRequested;
 	const pending = item.state === "pending";
 	return {
 		revision: item.revision, editable: pending, executable: pending && !item.draft,
-		retry: !!item.error && !item.draft && (pending || item.state === "in_progress" &&
+		retry: !!item.error && !item.draft && !retryingShutdown(item) && (pending || item.state === "in_progress" &&
 			(cleanup || item.phase === "blocked" && !!item.leadSessionId)),
 	};
 }
@@ -25,6 +32,10 @@ export function itemTitle(item: Summary | Item) {
 export function attention(item: Summary | Item) {
 	// Running/starting diagnostics can describe automatic recovery.
 	if (item.state === "in_progress" && ["starting", "running"].includes(item.phase)) return undefined;
+	if (retryingShutdown(item)) {
+		const reason = item.error?.split("\nStop failed: ")[0];
+		return reason?.startsWith("Manual intervention required: ") ? reason : undefined;
+	}
 	if (item.error || item.phase === "blocked") return item.error || "Host blocked this item";
 	if (eligibility(item).executable && item.dependencies?.some(d => d.outcome === "cancelled"))
 		return "Prerequisite cancelled. Update dependencies before this can start.";
@@ -39,11 +50,18 @@ export function laneState(view: Queue, lane: Lane) {
 
 export function queueState(view: Queue) {
 	const active = view.items.filter(i => i.state === "in_progress");
-	const shutdown = !view.queue.running && active.some(i => i.phase !== "paused" || i.cancelRequested);
-	const blocked = shutdown && active.some(i => i.error && i.phase !== "paused");
+	// An owner can retain its team through a confirmed pause. The queue
+	// snapshot exposes ownership and errors, but no follow-up pause receipt.
+	const followups = view.items.filter(i => i.state === "completed" && i.canCancelFollowup);
+	const followupFailure = view.queue.running ? undefined :
+		followups.find(i => /Follow-up (stop|delivery|cancel) failed:/.test(i.error ?? ""));
+	const stopping = !view.queue.running && active.some(i => i.phase !== "paused" || i.cancelRequested);
+	const shutdown = stopping || !!followupFailure;
+	const blocked = !!followupFailure || stopping && active.some(i => i.error && i.phase !== "paused" && !retryingShutdown(i));
 	return {
-		active, shutdown,
-		label: view.queue.running ? "Running" : blocked ? "Restart blocked" : shutdown ? "Stopping" : "Stopped",
+		active, shutdown, stopping, followups, followupFailure,
+		label: view.queue.running ? "Running" : blocked ? "Restart blocked" : stopping ? "Stopping" :
+			followups.length ? "Stop unconfirmed" : "Stopped",
 		pending: view.items.filter(i => eligibility(i).executable).length,
 		drafts: view.items.filter(i => i.state === "pending" && i.draft).length,
 		alerts: view.items.filter(attention),
@@ -57,14 +75,14 @@ export function describe(item: Summary | Item, running: boolean, group?: ReturnT
 	const issue = attention(item);
 	const phase = item.state === "completed" && item.outcome !== "cancelled" ? "Completed" :
 		workQueuePhase({ ...item, error: issue && item.error }, running);
-	let reason = issue || item.error;
+	let reason = item.error || issue;
 	if (!reason && eligibility(item).executable) {
 		const waiting = item.dependencies?.filter(d => d.state !== "completed" || d.outcome !== "completed");
 		if (waiting?.length) reason = "Requires " + waiting.map(d => d.title || d.id).join(", ");
 		else if (!running) reason = "Waiting for queue start";
 		else if (group?.lane.paused) reason = "Lane paused";
 		else if (group && group.active.length >= group.lane.maxConcurrency) reason = "All lane slots occupied";
-		else if (group?.active.length && !item.parallelisable && !group.active.some(i => i.parallelisable))
+		else if (!item.parallelisable && group?.active.some(i => !i.parallelisable))
 			reason = "Waiting for serial work";
 		else reason = "Awaiting host admission";
 	}

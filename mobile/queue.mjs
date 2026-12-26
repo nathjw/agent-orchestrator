@@ -19,6 +19,7 @@ export function queueHost() {
 		make("labels", "Localise map labels", { laneId: "lane-1", dependencies: [cancelled] }), cancelled,
 		...Array.from({ length: 960 }, (_, i) => make("old-" + i, "Review survey " + i, {
 			state: "completed", phase: "completed", outcome: "completed", laneId: "archive", promptPreview: "Trail notes ".repeat(32),
+			...(i === 959 ? { autoMerge: true, canCancelFollowup: true, leadSessionId: "river-199" } : {}),
 		}))];
 	window.queueReply = (op, args, reply) => {
 		let body = { ok: true };
@@ -152,12 +153,14 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await back();
 	await button("Lanes").click();
 	await button("Stop queue").click();
+	await page.getByRole("dialog").getByText(/Review survey 959 · river-199/).waitFor();
 	await capture("queue-stop");
 	await page.getByRole("dialog").getByRole("button", { name: "Stop queue" }).click();
 	await page.getByText("Stopping", { exact: true }).first().waitFor();
 	assert(await button("Start queue").isDisabled());
 	await page.evaluate(() => window.finishStop());
 	await button("Refresh queue").click();
+	await page.getByText("Stop unconfirmed", { exact: true }).waitFor();
 	await button("Start queue").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Start queue" }).click();
 	await button("Stop queue").waitFor();

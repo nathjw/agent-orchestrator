@@ -14,9 +14,14 @@ export function sameLane(current: Lane | undefined, original: Lane) {
 }
 
 export function impact(view: Queue) {
-	const { active, shutdown, pending } = queueState(view);
+	const { active, shutdown, pending, followups } = queueState(view);
+	// Desktop can change admission without advancing the queue revision.
+	const candidates = !view.queue.running && view.items.filter(i => i.state === "pending")
+		.map(i => [i.id, i.revision, i.laneId, i.draft]);
 	return JSON.stringify([view.queue.revision, view.queue.running, view.queue.error, shutdown, pending,
-		active.map(i => [i.id, i.leadSessionId, i.cancelRequested]), view.lanes.map(l => [l.id, l.paused])]);
+		active.map(i => [i.id, i.leadSessionId, i.cancelRequested]),
+		followups.map(i => [i.id, i.revision, i.leadSessionId, i.cancelRequested, i.error]),
+		candidates, view.lanes.map(l => [l.id, l.paused, l.maxConcurrency])]);
 }
 
 class Changed extends Error {}

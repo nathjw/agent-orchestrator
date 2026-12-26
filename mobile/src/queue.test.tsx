@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { PairedClient } from "./client";
+import { impact } from "./queueActions";
 import type { NativePort } from "./bridge";
 import { Workspace } from "./Workspace";
 import { ProjectHome } from "./ProjectHome";
@@ -218,4 +219,101 @@ it("retries a queue error with the reviewed intent and revision, without startin
 	await reply();
 	expect(screen.queryByRole("button", { name: "Retry queue" })).toBeNull();
 	expect(button("Start queue")).toBeEnabled();
+});
+
+it("requires fresh start confirmation when Desktop moves the only pending item out of a paused lane", async () => {
+	const { snapshot, reply, writes } = fixture();
+	snapshot.queue.running = false;
+	snapshot.lanes[0].paused = true;
+	snapshot.lanes.push({ ...lane, id: "open", name: "Open" });
+	await reply();
+	function confirmStart() {
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start queue" }));
+	}
+	fireEvent.click(button("Start queue"));
+	snapshot.items[0].laneId = "open";
+	snapshot.items[0].revision++;
+	confirmStart();
+	await reply();
+	expect(writes).toEqual([]);
+	await reply();
+	expect(screen.getByText(/queue changed/i)).toBeVisible();
+	fireEvent.click(button("Start queue"));
+	confirmStart();
+	await reply();
+	expect(writes).toEqual([{ running: true, revision: 3 }]);
+});
+
+it("invalidates reviewed starts on capacity or pending identity, revision or assignment changes", () => {
+	const stopped = { ...view, queue: { ...view.queue, running: false } };
+	for (const edit of [{ id: "replacement" }, { revision: 5 }, { laneId: "moved" }]) {
+		expect(impact({ ...stopped, items: [{ ...row, ...edit }] })).not.toEqual(impact(stopped));
+	}
+	expect(impact({ ...stopped, lanes: [{ ...lane, maxConcurrency: 2 }] })).not.toEqual(impact(stopped));
+});
+
+const followup: Summary = { ...active, title: "Released brief", autoMerge: true, canCancelFollowup: true,
+	state: "completed", phase: "completed", outcome: "completed" };
+
+it("reviews follow-up leads separately from lane slots and rejects a stale stop after ownership changes", async () => {
+	const { snapshot, reply, writes } = fixture();
+	snapshot.items = [{ ...followup }];
+	await reply();
+	expect(queueState(snapshot).lanes[0].active).toHaveLength(0);
+	fireEvent.click(button("Stop queue"));
+	const dialog = screen.getByRole("dialog");
+	expect(dialog).toHaveTextContent(/0 active.*1 follow-up/);
+	expect(dialog).toHaveTextContent(/Released brief · lab-1/);
+	snapshot.items[0].canCancelFollowup = false;
+	fireEvent.click(within(dialog).getByRole("button", { name: "Stop queue" }));
+	await reply();
+	expect(writes).toEqual([]);
+});
+
+it("distinguishes unconfirmed follow-up shutdown from a failed stop without occupying a lane", async () => {
+	const { snapshot, reply } = fixture();
+	snapshot.queue.running = false;
+	snapshot.items = [{ ...followup }];
+	await reply();
+	expect(screen.getByText("Stop unconfirmed")).toBeVisible();
+	expect(button("Start queue")).toBeEnabled();
+	fireEvent.click(button("Start queue"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Released brief · lab-1/);
+	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+	snapshot.items[0].error = "Manual intervention required: Follow-up stop failed: timeout";
+	fireEvent.click(button("Refresh queue"));
+	await reply();
+	expect(screen.getByText("Restart blocked")).toBeVisible();
+	expect(button("Start queue")).toBeDisabled();
+	expect(screen.getByText(/Follow-up stop failed/)).toBeVisible();
+	expect(queueState(snapshot).alerts).toEqual(snapshot.items);
+	expect(eligibility(snapshot.items[0]).retry).toBe(false);
+});
+
+it("shows shutdown backoff without offering recovery until the daemon exhausts retries", () => {
+	for (const attempt of [1, 2]) {
+		const stopping: Summary = { ...active, phase: "stopping", error: "Retrying shutdown operation (" + attempt + "/3): timeout" };
+		const status = queueState({ ...view, queue: { ...view.queue, running: false }, items: [stopping] });
+		expect(status.alerts).toEqual([]);
+		expect(status.label).toBe("Stopping");
+		expect(describe(stopping, false)).toMatchObject({ phase: "Stopping", reason: stopping.error });
+		expect(eligibility(stopping).retry).toBe(false);
+		const manual = "Manual intervention required: task request interrupted.";
+		const fenced = { ...stopping, error: manual + "\nStop failed: " + stopping.error };
+		expect(attention(fenced)).toBe(manual);
+		expect(eligibility(fenced).retry).toBe(false);
+		expect(describe(fenced, false).reason).toBe(fenced.error);
+	}
+	const failed: Summary = { ...active, phase: "stopping", error: "Manual intervention required: shutdown operation failed after three attempts. timeout" };
+	const status = queueState({ ...view, queue: { ...view.queue, running: false }, items: [failed] });
+	expect(status.alerts).toEqual([failed]);
+	expect(status.label).toBe("Restart blocked");
+	expect(eligibility(failed).retry).toBe(true);
+});
+
+it("explains a serial wait in a mixed lane even with a free slot", () => {
+	const parallel = { ...active, id: "parallel", parallelisable: true };
+	const group = queueState({ ...view, items: [active, parallel, row], lanes: [{ ...lane, maxConcurrency: 3 }] }).lanes[0];
+	expect(describe(row, true, group).reason).toBe("Waiting for serial work");
+	expect(describe({ ...row, parallelisable: true }, true, group).reason).toBe("Awaiting host admission");
 });
