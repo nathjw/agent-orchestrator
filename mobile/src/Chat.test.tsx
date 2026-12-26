@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
@@ -468,6 +469,23 @@ it.each([{ commandScopeComplete: undefined }, { cwd: "" }, { cwd: "/work/a\tb" }
 	await screen.findByText(/incomplete scope/);
 	expect(screen.queryByText("Allow once")).toBeNull();
 	expect(screen.queryByText("Deny")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps a permission review opened as soon as the request appears", async () => {
+	const { view, connect, calls } = pending(true);
+	let opened = false;
+	// Tap in the commit that first exposes the action, before passive effects run.
+	await act(async () => {
+		render(<Profiler id="request" onRender={() => {
+			if (opened) return;
+			const allow = screen.queryByRole("button", { name: "Allow once" });
+			if (!allow) return;
+			opened = true;
+			allow.click();
+		}}>{view(connect())}</Profiler>);
+	});
+	expect(screen.getByRole("dialog")).toHaveTextContent("/work/trails");
 	expect(calls).toHaveLength(0);
 });
 
