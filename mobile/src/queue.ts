@@ -51,7 +51,7 @@ export function laneState(view: Queue, lane: Lane) {
 export function queueState(view: Queue) {
 	const active = view.items.filter(i => i.state === "in_progress");
 	// An owner can retain its team through a confirmed pause. The queue
-	// snapshot exposes ownership and errors, but no follow-up pause receipt.
+	// snapshot exposes no pause receipt and can omit older owners entirely.
 	const followups = view.items.filter(i => i.state === "completed" && i.canCancelFollowup);
 	const followupFailure = view.queue.running ? undefined :
 		followups.find(i => /Follow-up (stop|delivery|cancel) failed:/.test(i.error ?? ""));
@@ -61,7 +61,7 @@ export function queueState(view: Queue) {
 	return {
 		active, shutdown, stopping, followups, followupFailure,
 		label: view.queue.running ? "Running" : blocked ? "Restart blocked" : stopping ? "Stopping" :
-			followups.length ? "Stop unconfirmed" : "Stopped",
+			followups.length || view.hasMore ? "Stop unconfirmed" : "Stopped",
 		pending: view.items.filter(i => eligibility(i).executable).length,
 		drafts: view.items.filter(i => i.state === "pending" && i.draft).length,
 		alerts: view.items.filter(attention),

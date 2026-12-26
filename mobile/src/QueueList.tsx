@@ -39,7 +39,7 @@ function QueueControl({ view }: { view: Queue }) {
 	const action = view.queue.running ? "Stop queue" : "Start queue";
 	const snapshot = review && queueState(review);
 	const paused = snapshot?.lanes.filter(l => l.lane.paused).length;
-	const changed = review && impact(review) !== impact(view);
+	const changed = review && impact(review, request.retry) !== impact(view, request.retry);
 	return <>
 		<div className="queue-bar">
 			<strong className={"task-status " + (view.queue.running ? "working" : "attention")}>{state?.label}</strong>
@@ -48,6 +48,7 @@ function QueueControl({ view }: { view: Queue }) {
 		{state?.stopping && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
 		{state?.followupFailure ? <p role="alert">{itemTitle(state.followupFailure)} · {state.followupFailure.error}
 			{" "}Review the follow-up on Desktop before restarting.</p> :
+			!view.queue.running && view.hasMore ? <p role="status">History is incomplete. This phone can’t confirm whether unlisted follow-up teams stopped.</p> :
 			!view.queue.running && !!state?.followups.length && <p role="status">This phone can’t confirm whether follow-up teams stopped. Check their leads in History.</p>}
 		{view.queue.error && <>
 			<p role="alert">{view.queue.error}</p>
@@ -59,7 +60,8 @@ function QueueControl({ view }: { view: Queue }) {
 			{snapshot.active.length} active {snapshot.active.length === 1 ? "slot" : "slots"}
 			{!!snapshot.followups.length && " · " + snapshot.followups.length + " follow-up " + (snapshot.followups.length === 1 ? "team" : "teams")}
 			{" · "}{snapshot.pending} pending · {paused} {paused === 1 ? "lane" : "lanes"} paused.
-			{request.retry ? " Ask the host to retry with the queue still " + (review.queue.running ? "running." : "stopped.") :
+			{review.hasMore && <span className="queue-team">Counts cover listed work only. Unlisted follow-up teams may be affected.</span>}
+			{request.retry ? (review.queue.running ? " Clearing the queue error can start eligible work." : " Retry while keeping the queue stopped.") :
 				review.queue.running ? " Ask all active leads, agents and reviewers to stop. Teams keep their slots for restart. Pause a lane to prevent new starts only." :
 				" Resume teams stopped by the queue and allow eligible starts. Held tasks keep their slots. Drafts and paused lanes stay as they are."}
 			{snapshot.active.map(i => <span className="queue-team" key={i.id}>{itemTitle(i)} · {i.leadSessionId || i.phase}</span>)}

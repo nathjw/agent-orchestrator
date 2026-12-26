@@ -21,10 +21,17 @@ export function queueHost() {
 			state: "completed", phase: "completed", outcome: "completed", laneId: "archive", promptPreview: "Trail notes ".repeat(32),
 			...(i === 959 ? { autoMerge: true, canCancelFollowup: true, leadSessionId: "river-199" } : {}),
 		}))];
+	window.fillHistory = () => {
+		queue.error = "Queue needs attention";
+		queue.revision++;
+		items.splice(6, 0, ...Array.from({ length: 35 }, (_, i) => ({
+			...items[6], id: "recent-" + i, title: "New survey " + i,
+		})));
+	};
 	window.queueReply = (op, args, reply) => {
 		let body = { ok: true };
 		const lane = lanes.find(l => l.id === args.laneId);
-		if (op === "getProjectWorkQueue") body = { queue, items, lanes, hasMore: false };
+		if (op === "getProjectWorkQueue") body = { queue, items: items.slice(0, 1000), lanes, hasMore: items.length > 1000 };
 		else if (op === "getWorkQueueItem") {
 			const row = items.find(i => i.id === args.itemId);
 			body = { item: { ...row, settings: { taskType: row.taskType, workflowRef: "field.research@2", autoReview: false, mode: "chat",
@@ -164,6 +171,14 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button("Start queue").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Start queue" }).click();
 	await button("Stop queue").waitFor();
+	await page.evaluate(() => window.fillHistory());
+	await button("Refresh queue").click();
+	await button("Retry queue").click();
+	const retry = page.getByRole("dialog");
+	await retry.getByText(/Unlisted follow-up teams may be affected/).waitFor();
+	assert.match(await retry.innerText(), /can start eligible work/);
+	await capture("queue-retry");
+	await back();
 	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: false }; window.dispatchEvent(new Event("ao-window")); });
 	await page.waitForFunction(() => document.documentElement.style.fontSize === "150%");
 	assert.equal(await page.locator(".master").evaluate(el => el.scrollWidth > el.clientWidth), false);

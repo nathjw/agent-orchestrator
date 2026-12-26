@@ -13,12 +13,17 @@ export function sameLane(current: Lane | undefined, original: Lane) {
 		current.maxConcurrency === original.maxConcurrency && current.paused === original.paused;
 }
 
-export function impact(view: Queue) {
+function requestedRunning(view: Queue, retry = false) {
+	return retry ? view.queue.running : !view.queue.running;
+}
+
+export function impact(view: Queue, retry = false) {
 	const { active, shutdown, pending, followups } = queueState(view);
 	// Desktop can change admission without advancing the queue revision.
-	const candidates = !view.queue.running && view.items.filter(i => i.state === "pending")
+	// Retrying a running queue clears its error and can admit new work.
+	const candidates = requestedRunning(view, retry) && view.items.filter(i => i.state === "pending")
 		.map(i => [i.id, i.revision, i.laneId, i.draft]);
-	return JSON.stringify([view.queue.revision, view.queue.running, view.queue.error, shutdown, pending,
+	return JSON.stringify([view.queue.revision, view.queue.running, view.queue.error, view.hasMore, shutdown, pending,
 		active.map(i => [i.id, i.leadSessionId, i.cancelRequested]),
 		followups.map(i => [i.id, i.revision, i.leadSessionId, i.cancelRequested, i.error]),
 		candidates, view.lanes.map(l => [l.id, l.paused, l.maxConcurrency])]);
@@ -82,9 +87,9 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 		}
 		const view = await readQueue(client, projectId, signal);
 		if (change.kind === "toggle") {
-			if (impact(view) !== impact(change.view) || queueState(view).shutdown) throw new Changed();
+			if (impact(view, change.retry) !== impact(change.view, change.retry) || queueState(view).shutdown) throw new Changed();
 			if (change.retry && !view.queue.error) throw new Changed();
-			const running = change.retry ? view.queue.running : !view.queue.running;
+			const running = requestedRunning(view, change.retry);
 			step = change.retry ? "Queue retry" : running ? "Queue start" : "Queue stop";
 			const { body } = await client.write("setProjectWorkQueueRunning", {
 				projectId, body: { running, revision: view.queue.revision },

@@ -221,25 +221,27 @@ it("retries a queue error with the reviewed intent and revision, without startin
 	expect(button("Start queue")).toBeEnabled();
 });
 
-it("requires fresh start confirmation when Desktop moves the only pending item out of a paused lane", async () => {
+it.each(["Start queue", "Retry queue"])("rechecks %s when Desktop moves the only pending item out of a paused lane", async action => {
 	const { snapshot, reply, writes } = fixture();
-	snapshot.queue.running = false;
+	snapshot.queue.running = action === "Retry queue";
+	if (snapshot.queue.running) snapshot.queue.error = "Admission paused";
 	snapshot.lanes[0].paused = true;
 	snapshot.lanes.push({ ...lane, id: "open", name: "Open" });
 	await reply();
-	function confirmStart() {
-		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start queue" }));
+	function confirmAction() {
+		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: action }));
 	}
-	fireEvent.click(button("Start queue"));
+	fireEvent.click(button(action));
+	if (action === "Retry queue") expect(screen.getByRole("dialog")).toHaveTextContent(/can start eligible work/i);
 	snapshot.items[0].laneId = "open";
 	snapshot.items[0].revision++;
-	confirmStart();
+	confirmAction();
 	await reply();
 	expect(writes).toEqual([]);
 	await reply();
 	expect(screen.getByText(/queue changed/i)).toBeVisible();
-	fireEvent.click(button("Start queue"));
-	confirmStart();
+	fireEvent.click(button(action));
+	confirmAction();
 	await reply();
 	expect(writes).toEqual([{ running: true, revision: 3 }]);
 });
@@ -316,4 +318,42 @@ it("explains a serial wait in a mixed lane even with a free slot", () => {
 	const group = queueState({ ...view, items: [active, parallel, row], lanes: [{ ...lane, maxConcurrency: 3 }] }).lanes[0];
 	expect(describe(row, true, group).reason).toBe("Waiting for serial work");
 	expect(describe({ ...row, parallelisable: true }, true, group).reason).toBe("Awaiting host admission");
+});
+
+it("keeps shutdown unconfirmed when truncated history has no visible follow-up owner", async () => {
+	const { reply, snapshot } = fixture();
+	snapshot.queue.running = false;
+	snapshot.hasMore = true;
+	snapshot.items = [{ ...followup, canCancelFollowup: false }];
+	await reply();
+	expect(screen.getByText("Stop unconfirmed")).toBeVisible();
+	expect(screen.getByText(/can’t confirm whether unlisted follow-up teams stopped/i)).toBeVisible();
+	expect(button("Start queue")).toBeEnabled();
+	fireEvent.click(button("Start queue"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/unlisted follow-up teams may be affected/i);
+});
+
+it.each(["Stop queue", "Retry queue"])("warns and invalidates %s when the host snapshot becomes complete", async action => {
+	const { reply, snapshot, writes } = fixture();
+	snapshot.hasMore = true;
+	if (action === "Retry queue") snapshot.queue.error = "Admission paused";
+	await reply();
+	fireEvent.click(button(action));
+	const dialog = screen.getByRole("dialog");
+	expect(dialog).toHaveTextContent(/unlisted follow-up teams may be affected/i);
+	snapshot.hasMore = false;
+	fireEvent.click(within(dialog).getByRole("button", { name: action }));
+	await reply();
+	expect(writes).toEqual([]);
+});
+
+it("requires a new confirmation if the latest snapshot is truncated", async () => {
+	const { reply, snapshot, writes } = fixture();
+	snapshot.queue.running = false;
+	await reply();
+	fireEvent.click(button("Start queue"));
+	snapshot.hasMore = true;
+	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start queue" }));
+	await reply();
+	expect(writes).toEqual([]);
 });
