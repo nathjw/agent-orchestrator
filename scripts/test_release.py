@@ -13,10 +13,12 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
+import android_release as apk
 from release_feed import COMPONENTS, component_for
 from test_asb_daemon import HERE, fixture, module, packager
 
 release = module("release", HERE / "release.py")
+PIN = "c" * 64
 INFO = {"formatVersion": 1, "tag": "v1.2.3", "version": "1.2.3", "sourceCommit": "a" * 40,
         "sourceDate": "2026-01-01T00:00:00Z", "schemaCompatibility": "ao-sqlite-" + "b" * 40}
 
@@ -38,6 +40,15 @@ def client_license_fixtures(source):
 
 def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     info = {**INFO, **(info or {})}
+    if target == "android":
+        identity = apk.production_identity(info["tag"], 0, info["sourceCommit"])
+        path = directory / apk.filename(identity)
+        path.write_bytes(b"signed fixture")
+        data = dict(**identity, file=path.name,
+                    sha256=release.digest(path), size=path.stat().st_size, certificateSha256=PIN)
+        path.with_suffix(".apk.json").write_bytes((json.dumps(data, indent=2) + "\n").encode())
+        path.with_suffix(".apk.sha256").write_bytes(f"{data['sha256']}  {path.name}\n".encode())
+        return path
     path = directory / release.archive_name(info, target)
     name = ("resources" if target.startswith("daemon-") else release.basename(info, target)) + "/BUILD_INFO.json"
     entries = {name: {**info, "target": target}}
@@ -123,9 +134,9 @@ class ReleaseTests(unittest.TestCase):
         self.directory = Path(self.temp.name)
 
     def test_manifest_verifies_every_supported_archive_format(self):
-        for target in release.TARGETS:
+        for target in release.ARCHIVE_TARGETS:
             artifact(self.directory, target)
-        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 7)
+        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.ARCHIVE_TARGETS)), 7)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
         for target, modify, reason in (
@@ -384,6 +395,12 @@ class FeedGenerationTests(unittest.TestCase):
         self.enterContext(patch.object(release, "remote_release", return_value={"id": 1, "draft": True, "prerelease": False}))
         self.enterContext(patch.object(release, "run"))
         self.source = self.enterContext(patch.object(release, "source_info", return_value=INFO))
+        self.enterContext(patch.dict(os.environ, {apk.PIN: PIN, "ANDROID_HOME": "mock-sdk"}))
+        self.enterContext(patch.object(apk, "run"))
+        self.enterContext(patch.object(apk, "inspect"))
+        self.enterContext(patch.object(apk, "output", return_value=(
+            "Verified using v3 scheme (APK Signature Scheme v3): true\n"
+            f"Signer #1 certificate DN: CN=Fixture\nSigner #1 certificate SHA-256 digest: {PIN}")))
 
     def assert_upload_rejected(self, target, modify, reason):
         with tempfile.TemporaryDirectory(dir=self.directory) as scratch:
@@ -457,7 +474,7 @@ class FeedGenerationTests(unittest.TestCase):
             release.main(["matrix", *selection])
         rows = json.loads(stdout.getvalue())["include"]
         expected = {"client-linux-x64", "client-windows-x64", "daemon-linux-x64",
-                    "daemon-linux-arm64", "daemon-windows-x64"}
+                    "daemon-linux-arm64", "daemon-windows-x64", "android"}
         self.assertEqual({row["target"] for row in rows}, expected)
         for row in rows:
             artifact(self.directory, row["target"])
@@ -475,9 +492,117 @@ class FeedGenerationTests(unittest.TestCase):
 
         assets = [{"name": p.name, "digest": "sha256:" + release.digest(p), "state": "uploaded"}
                   for p in self.directory.iterdir()]
-        release.gh_json.side_effect = [{"sha": INFO["sourceCommit"]}, [assets]]
+        release.gh_json.side_effect = [{"sha": INFO["sourceCommit"]}, [[]], [assets]]
         release.main(["publish", *args])
         self.assertIn("--draft=false", release.run.call_args.args[0])
+
+    @patch.object(release, "tagged_installer", return_value=b"installer")
+    def test_signed_android_release_and_draft_rechecks(self, installer):
+        for group, targets in release.RELEASE_TARGETS.items():
+            for tag in ("v1.2.3", "v1.2.4-rc.1"):
+                with self.subTest(group=group, tag=tag), tempfile.TemporaryDirectory() as tmp:
+                    # Match the publisher's expansion of Windows short paths such as RUNNER~1.
+                    root = Path(tmp).resolve()
+                    info = dict(INFO, tag=tag, version=tag[1:])
+                    self.source.return_value = info
+                    release.remote_release.return_value = dict(id=1, draft=True, prerelease="-" in tag)
+                    args = ["--tag", tag, "--targets", group, "--repo", release.PUBLISHER, "--directory", tmp]
+                    for target in targets:
+                        if target != "android":
+                            artifact(root, target, info)
+                    with self.assertRaisesRegex(ValueError, "Target set"):
+                        release.main(["upload", *args])
+                    path = artifact(root, "android", info)
+                    assets = []
+                    def api(*command):
+                        if "--paginate" not in command:
+                            return {"sha": info["sourceCommit"]}
+                        return [assets] if "/assets?" in command[-1] else [[]]
+                    release.gh_json.side_effect = api
+                    notes = []
+                    def github(cmd):
+                        if cmd[2] == "edit":
+                            notes.append(Path(cmd[-1]).read_text())
+                    release.run.reset_mock()
+                    release.run.side_effect = github
+                    release.main(["upload", *args])
+                    self.assertEqual(list(root.glob("*.apk")), [path])
+                    self.assertEqual({call.args[0][4] for call in release.run.call_args_list}, set(root.iterdir()))
+                    release.run.reset_mock()
+                    self.assertNotIn("android", (root / "ao-client.json").read_text())
+                    self.assertFalse((root / "ao-android.json").exists())
+                    assets.extend(dict(name=p.name, state="uploaded", digest="sha256:" + release.digest(p))
+                                  for p in root.iterdir() if p != path)
+                    with self.assertRaisesRegex(ValueError, "exactly match"):
+                        release.main(["publish", *args])
+                    assets.append(dict(name=path.name, state="uploaded", digest="sha256:" + "0" * 64))
+                    for op in ("upload", "publish"):
+                        with self.assertRaisesRegex(ValueError, "Existing asset differs"):
+                            release.main([op, *args])
+                    assets[-1]["digest"] = "sha256:" + release.digest(path)
+                    with patch.object(release, "published_android_code", side_effect=ValueError("overtaken")):
+                        with self.assertRaisesRegex(ValueError, "overtaken"):
+                            release.main(["publish", *args])
+                    self.assertFalse(notes)
+                    release.run.reset_mock()
+                    release.main(["upload", *args])
+                    release.run.assert_not_called()
+                    release.main(["publish", *args])
+                    self.assertEqual(len(notes), 1)
+                    for value in ("## Android", "## Desktop", "## Daemon", path.name, PIN, release.digest(path)):
+                        self.assertIn(value, notes[0])
+                    self.assertEqual("macos" in notes[0], group == "all")
+
+    def test_apk_requires_same_source_signed_bytes_and_pinned_identity(self):
+        path = artifact(self.directory, "android")
+        artifact(self.directory, info={"sourceCommit": "f" * 40})
+        with self.assertRaisesRegex(ValueError, "one source"):
+            release.verify(self.directory, INFO["tag"])
+        artifact(self.directory)
+        with patch.dict(os.environ, {apk.PIN: ""}), self.assertRaisesRegex(ValueError, apk.PIN):
+            release.verify(self.directory, INFO["tag"])
+        with patch.dict(os.environ, {apk.PIN: "0"*64}), self.assertRaisesRegex(ValueError, "pinned"):
+            release.verify(self.directory, INFO["tag"])
+        with patch.object(apk, "output", return_value=""), self.assertRaisesRegex(ValueError, "Signature"):
+            release.verify(self.directory, INFO["tag"])
+        extra = self.directory / "unsigned.apk"
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, "signed production APK"):
+            release.verify(self.directory, INFO["tag"])
+        extra.unlink()
+        path.write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            release.verify(self.directory, INFO["tag"])
+        artifact(self.directory, "android", {"sourceCommit": "f"*40})
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            release.verify(self.directory, INFO["tag"])
+
+    def test_android_version_history_uses_both_channels_and_immutable_manifest(self):
+        for tag in ("v1.2.2", "v1.2.3-rc.1"):
+            artifact(self.directory, "android", {"tag": tag})
+        def published(tag):
+            return dict(draft=False, tag_name=tag, immutable=True, assets=[
+                dict(name=p.name, state="uploaded", id=123, digest="sha256:" + release.digest(p))
+                for p in self.directory.glob(f"ao-android-{tag}-*")])
+        latest = published("v1.2.3-rc.1")
+        pages = [[dict(draft=True), dict(draft=False, assets=[])]]
+        release.gh_json.side_effect = lambda *args: pages
+        self.assertEqual(release.published_android_code("v1.2.3"), 0)
+        pages.append([latest, published("v1.2.2")])
+        data = next(self.directory.glob("*rc.1*.json")).read_bytes()
+        release.run.return_value.stdout = data
+        self.assertEqual(release.published_android_code("v1.2.3"), 100200361)
+        for tag in ("v1.2.2", "v1.2.3-beta.30", "v1.2.3-rc.1"):
+            with self.assertRaisesRegex(ValueError, "exceed"):
+                release.published_android_code(tag)
+        with patch.dict(os.environ, {apk.PIN: "f"*64}), self.assertRaisesRegex(ValueError, "certificate"):
+            release.published_android_code("v1.2.3")
+        release.run.return_value.stdout = data + b" "
+        with self.assertRaisesRegex(ValueError, "digest"):
+            release.published_android_code("v1.2.3")
+        latest["immutable"] = False
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            release.published_android_code("v1.2.3")
 
     def test_upload_requires_correct_source_and_target_set(self):
         artifact(self.directory)
@@ -503,6 +628,18 @@ class FeedGenerationTests(unittest.TestCase):
         for bad in ("", "main", "v1.2", "v1.2.3\n", "v1.2.3/other", "v1.0.0-rc.01"):
             with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
                 release.main(["matrix", "--tag", bad, "--targets", "all"])
+
+    def test_combined_matrix_requires_android_versions_and_publication_requires_android(self):
+        for group in ("all", "no-macos"):
+            with self.assertRaisesRegex(ValueError, "Android prerelease"):
+                release.main(["matrix", "--tag", "v1.2.3-nightly.1", "--targets", group])
+            with patch("sys.stdout", io.StringIO()) as stdout:
+                release.main(["matrix", "--tag", "v1.2.3-rc.1", "--targets", group])
+            self.assertIn({"target": "android", "os": "ubuntu-24.04"}, json.loads(stdout.getvalue())["include"])
+        for op in ("upload", "publish"):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                release.main([op, "--tag", INFO["tag"], "--targets", ",".join(release.ARCHIVE_TARGETS),
+                              "--repo", release.PUBLISHER, "--directory", str(self.directory)])
 
     def test_macos_builds_are_arm64_only(self):
         mac_targets = {target for target in release.TARGETS if "-macos-" in target}

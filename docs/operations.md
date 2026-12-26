@@ -21,6 +21,7 @@ If switching from a LAN listener, run `~/.ao/local-host/ao remote-host disable` 
 
 - **Same machine** — In **Settings → Remote hosts**, enter a name, the printed address and the code. Select **Add host**.
 - **Another machine** — Keep the [SSH tunnel](../README.md#3-pair-and-start-a-task) open on the desktop. If the host prints a different port, change the last `3011` in the SSH command. Use `http://127.0.0.1:3011` in the app.
+- **Android** — [Install the signed APK](android-release.md) and pair with a fresh code at a secondary address reachable from the phone. Desktop can stay closed.
 - **GitHub access** — Run `gh auth login` on the host or set `AO_GITHUB_TOKEN` in the service environment. Private desktop downloads use the desktop’s own GitHub CLI login.
 
 Forward only the authenticated port. Never expose the primary API.

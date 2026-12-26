@@ -1,4 +1,4 @@
-# Release the client and daemon
+# Release Desktop, daemon and Android
 
 ## Configure GitHub once
 
@@ -8,15 +8,67 @@
 
 Publish a new stable version with the installers before using the README commands or the new Sandbox integration. Existing mutable releases are ineligible. A preview alone will not update GitHub’s latest stable release.
 
+### Android signing identity
+
+Use a trusted offline machine. If you already distribute this app, recover
+the original store and certificate. For a first-ever identity only, generate
+one long-lived PKCS12 private key with JDK 17 in a private directory outside
+any checkout. Use a strong unique password when prompted. The key and store
+use the same password. Record the lowercase SHA-256 of the DER certificate
+independently and make it available to installers over a trusted channel.
+
+```bash
+umask 077
+keytool -genkeypair -storetype PKCS12 -keystore ao.p12 -alias ao -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Agent Orchestrator"
+keytool -exportcert -keystore ao.p12 -alias ao -file ao.der
+sha256sum ao.der
+```
+
+Keep encrypted offline backups in separate locations, store the password
+separately and test recovery by exporting the same certificate from a restored
+copy. On loss or compromise stop publication. Restore and compare the pin
+before resuming. A replacement key cannot upgrade existing installs. Losing
+the key can force uninstall, loss of local drafts and fresh pairing.
+
+In **Settings → Environments → release**, configure these values only there.
+
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `AO_ANDROID_KEYSTORE_BASE64` | Single-line base64 of the PKCS12 file with alias `ao` |
+| Secret | `AO_ANDROID_STORE_PASSWORD` | Common store and private-key password |
+| Variable | `AO_ANDROID_CERTIFICATE_SHA256` | Independently recorded 64 lowercase hex characters without colons |
+
+Use a secure input channel. For example, on a trusted provisioning machine
+with GitHub CLI and OpenSSL, pipe the encoding directly with tracing disabled.
+Use the environment UI for the password and public pin.
+
+```bash
+openssl base64 -A -in ao.p12 | gh secret set AO_ANDROID_KEYSTORE_BASE64 --env release --repo nathjw/agent-orchestrator
+```
+
+Never put the store, encoding or password in source, logs, build caches,
+workflow inputs or artifacts. Review the workflow on the selected commit
+as well as the protected main signing code before granting environment access.
+
 ## From GitHub
 
-1. Open [Tag and release client and daemon](https://github.com/nathjw/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
+### First release checklist
+
+1. Open [Tag and release Desktop, daemon and Android](https://github.com/nathjw/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
 2. Select protected `main` and enter an unused version tag.
    Use `v1.0.0` for a stable release or `v1.0.0-rc.1` for a preview.
-3. To release Windows and Linux without waiting for Apple Silicon runners,
+   Check [Android tag limits and order](android-release.md#identity-and-order).
+   Both channels share a monotonically increasing versionCode.
+3. To release Android, Windows and Linux without waiting for Apple Silicon runners,
    check **Skip macOS ARM64 client and daemon builds**. Leave it unchecked to build all platforms.
-4. Click **Run workflow**. It creates the tag at the selected commit and continues
-   automatically to **Build and test** for each selected platform, then **Publish GitHub release**.
+4. Click **Run workflow** once. Check the selected commit before approving
+   preparation, signing and publication. Preparation checks for both secrets,
+   pin format and version conflicts before creating the tag and draft. A wrong
+   password, alias, debug key or pin mismatch at signing leaves a draft.
+5. Wait for **Verify published release** to pass. Check the single release
+   contains `ao-android-<tag>-universal.apk`, its `.apk.sha256` and `.apk.json`
+   alongside the installers. [Verify, install and pair](android-release.md)
+   on a phone. On the next release check **Update** preserves pairing.
 
 Skipping macOS omits both Mac archives, the Mac entry in `ao-client.json` and
 `ao-daemon-macos.json`. Mac users can still install the latest compatible release.
@@ -33,7 +85,7 @@ git push origin refs/tags/v1.0.0
 
 A `v*` tag push starts the same workflow. It validates the version and builds
 clients and daemons for Windows x64, Linux x64 and macOS on Apple Silicon.
-Linux ARM64 daemons are also available. Both Linux architectures support bare hosts and ASB. The tag sets the version in the build export.
+It includes the universal Android APK and the Linux ARM64 daemon. Both Linux architectures support bare hosts and ASB. The tag sets the version in the build export.
 Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon installers. macOS builds run only for releases.
 
 ## What gets published
@@ -41,6 +93,14 @@ Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon inst
 Platform builds run in parallel. The Windows client runs two Vitest shards on
 its native runner against the same versioned export. Both must pass before packaging.
 Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
+The Android build exports the tagged commit and runs the release test with
+Node 24, Temurin 17, SDK 36 and Build Tools 35.0.0. A separate read-only
+`release` job uses protected main to validate the source and the unsigned
+APK against the build job digest. Only its signing step receives the key
+material. It decodes the store into private temporary storage and removes it
+on exit. No Gradle or tagged scripts run on the signer. The publisher checks
+the signed APK independently. Android stays out of installer feeds.
+
 Once all selected builds pass, the publisher verifies the archives against the tag and adds
 the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
 The publisher uploads up to four missing assets at a time. Only this job can attest
@@ -49,7 +109,7 @@ ref and source commit. Any failure blocks publication. The publisher rechecks th
 draft asset list and digests before publishing the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
 
-Both components ship with the license and upstream acknowledgements. Desktop
+Desktop and daemon ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
 under `licenses/`.
 Each archive has a SHA-256 file and build manifest. `ao-client.json`, `ao-daemon.json` (Linux x64),
@@ -61,7 +121,10 @@ The read-only **Verify published release** job retries for about two minutes if
 GitHub hasn't made the release attestation available yet. Other errors fail
 immediately. If the attestation is still pending, use **Re-run failed jobs**
 on the original run to repeat verification without publishing again.
-For changed code or conflicting assets, use a new tag. Never move an existing tag.
+If upload stops partway, rerun failed jobs with the same artifacts. Existing
+assets must have identical GitHub digests. If configuration was missing before
+tag creation, fix it and retry. For changed code, expired artifacts or
+conflicting assets, use a new higher tag. Never move an existing tag.
 
 ## Verify a public release
 

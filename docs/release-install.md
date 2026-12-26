@@ -5,6 +5,12 @@
 Use matching desktop, daemon and CLI builds. The daemon installer includes the CLI.
 The installers pick the latest compatible immutable stable release. Earlier mutable releases cannot be selected. Public installs check GitHub’s release digests over HTTPS. Private bootstrap commands verify the signed release attestation with GitHub CLI.
 
+## Android
+
+Download `ao-android-<tag>-universal.apk` from the same immutable release.
+[Check its digest and signer, install and pair](https://github.com/nathjw/agent-orchestrator/blob/main/docs/android-release.md).
+For updates, open the higher-version APK and choose **Update** to keep pairing.
+
 ## Update from the app
 
 Save edits and finish uploads first. Select **Check for updates now** in either location.

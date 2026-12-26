@@ -6,7 +6,7 @@ Run AI coding agents like Claude Code and Codex side by side from one desktop ap
 - **Track progress.** One board shows active tasks, questions from agents and pull requests ready for review.
 - **Guide the work.** Reply in chat, open a terminal or [queue tasks](docs/workflows.md#queue-work). You can also [automate reviews and merges](docs/workflows.md#review-and-merge).
 
-[Install on Windows, macOS or Linux](#1-install-the-desktop-app) · [Supported agents](docs/harnesses.md) · [Updates](docs/release-install.md)
+[Install on Windows, macOS or Linux](#1-install-the-desktop-app) · [Install and pair Android](docs/android-release.md) · [Supported agents](docs/harnesses.md) · [Updates](docs/release-install.md)
 
 ![Project board showing active tasks, agents waiting for input and pull requests ready for review or merge](docs/images/project-board.png)
 

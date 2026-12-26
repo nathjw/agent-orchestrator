@@ -1,5 +1,6 @@
 package io.aoagents.android
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.provider.MediaStore
@@ -12,6 +13,7 @@ import android.view.KeyEvent
 import android.view.WindowInsets
 import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
+import android.webkit.WebView
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -66,6 +68,54 @@ class AdaptiveTest {
     private fun resize(size: String) {
         device.executeShellCommand("wm size $size")
         device.waitForIdle()
+    }
+
+    private fun fontScale(activity: Activity, scale: Float) {
+        device.executeShellCommand("settings put system font_scale $scale")
+        // The settings write returns before the activity receives its configuration.
+        check(device.wait(Condition<UiDevice, Boolean> {
+            activity.resources.configuration.fontScale == scale
+        }, 10_000))
+    }
+
+    // Across recreation UiAutomator can keep the destroyed WebView's virtual
+    // tree. Inspect the focused replacement directly, only in the fixture APK.
+    // Return fixed stages so no page or input content crosses into diagnostics.
+    private fun awaitComparison(activity: Activity, cursor: Int) {
+        val probe = """
+            (() => {
+                const title = document.querySelector(".primary .reading h2");
+                const field = document.querySelector(".companion textarea");
+                function visible(node) {
+                    if (!node) return false;
+                    const box = node.getBoundingClientRect();
+                    return box.width > 0 && box.height > 0 &&
+                        node.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+                }
+                if (!visible(title) || title.textContent !== "Offline map coverage") return 1;
+                if (!visible(field) || field.value !== "CheckRoute") return 2;
+                if (document.activeElement !== field) return 3;
+                if (field.selectionStart !== $cursor || field.selectionEnd !== $cursor) return 4;
+                return 5;
+            })()
+        """.trimIndent()
+        var stage = 0
+        device.wait(Condition<UiDevice, Boolean> {
+            val result = LinkedBlockingQueue<String>()
+            test.runOnMainSync {
+                val view = activity.currentFocus as? WebView
+                if (view != null && view.hasWindowFocus()) view.evaluateJavascript(probe) { result.offer(it) }
+                else result.offer("0")
+            }
+            stage = result.poll(2, TimeUnit.SECONDS)?.toIntOrNull() ?: 0
+            stage == 5
+        }, 15_000)
+        // The smoke runner reports only source locations on failure.
+        check(stage > 0) { "Missing focused WebView" }
+        check(stage > 1) { "Missing evidence" }
+        check(stage > 2) { "Missing draft" }
+        check(stage > 3) { "Missing focus" }
+        check(stage == 5) { "Missing cursor" }
     }
 
     @Test fun isolatedFilePreviews() {
@@ -173,23 +223,22 @@ class AdaptiveTest {
         resize("reset")
         node(reply(), "folded reply")
         resize(expanded)
-        device.executeShellCommand("settings put system font_scale 1.5")
+        fontScale(activity, 1.5f)
+        button("Back to evidence")
         check(device.wait(Until.gone(By.text("Offline map coverage")), 10_000))
         node(reply(), "large type reply")
-        device.executeShellCommand("settings put system font_scale 1.0")
+        fontScale(activity, 1.0f)
         text("Offline map coverage")
         awaitReply("CheckRoute", 9, "before recreation")
-        // Destruction can precede the replacement window and its accessibility
-        // tree. Observe that window before asking Android for a fresh selection.
         val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
         test.runOnMainSync { activity.recreate() }
         val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10_000))
         check(replacement !== activity && activity.isDestroyed)
-        device.waitForIdle()
-        text("Offline map coverage")
-        node(reply(), "recreated draft")
-        node(reply().focused(true), "recreated focus")
-        awaitReply("CheckRoute", 9, "after recreation")
+        awaitComparison(replacement, 9)
+        check(device.pressDPadLeft())
+        awaitComparison(replacement, 8)
+        check(device.pressDPadRight())
+        awaitComparison(replacement, 9)
         device.unfreezeRotation()
     }
 

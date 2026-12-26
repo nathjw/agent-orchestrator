@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build from Git, sign separately, and verify Android publisher inputs offline."""
 import argparse
-import hashlib
+import base64
 import json
 import os
 from pathlib import Path
@@ -18,6 +18,8 @@ from release_feed import TAG
 APP = "io.aoagents.android"
 PASSWORD = "AO_ANDROID_STORE_PASSWORD"
 STORE = "AO_ANDROID_KEYSTORE"
+ENCODED_STORE = "AO_ANDROID_KEYSTORE_BASE64"
+PIN = "AO_ANDROID_CERTIFICATE_SHA256"
 TEST_DN = "CN=AO Disposable Candidate"
 
 
@@ -40,12 +42,25 @@ def version_code(tag, previous):
     return code
 
 
+def certificate_pin():
+    pin = os.environ.get(PIN, "")
+    if not re.fullmatch("[a-f0-9]{64}", pin):
+        raise ValueError(f"Set {PIN} to the lowercase SHA-256 of the release certificate")
+    return pin
+
+
 def identity(tag, previous, test):
-    code = version_code(tag, previous)
     commit = (output(["git", "-C", ROOT, "rev-parse", "HEAD"]) if test
               else source_info(tag)["sourceCommit"])
-    return dict(formatVersion=1, tag=tag, version=tag[1:], sourceCommit=commit, versionCode=code,
-                applicationId=APP + (".candidate" if test else ""), testOnly=test)
+    info = production_identity(tag, previous, commit)
+    if test:
+        info.update(applicationId=APP + ".candidate", testOnly=True)
+    return info
+
+
+def production_identity(tag, previous, commit):
+    return dict(formatVersion=1, tag=tag, version=tag[1:], sourceCommit=commit,
+                versionCode=version_code(tag, previous), applicationId=APP, testOnly=False)
 
 
 def sdk(tool):
@@ -145,7 +160,11 @@ def check_signer(report, certificate, test):
         raise ValueError("Expected APK Signature Scheme v3")
     if fingerprints != [certificate] or len(subjects) != 1:
         raise ValueError("Expected one pinned signing certificate")
-    if "debug" in subjects[0].lower() or (subjects[0] == TEST_DN) != test:
+    check_subject(subjects[0], test)
+
+
+def check_subject(subject, test):
+    if "debug" in subject.lower() or (subject == TEST_DN) != test:
         raise ValueError("Debug or wrong signing identity")
 
 
@@ -169,36 +188,68 @@ def verify(directory, info, certificate):
     if ({f.name for f in files} != {name, name + ".sha256", name + ".json"}
             or any(f.is_symlink() or not f.is_file() for f in files)):
         raise ValueError("Expected only the APK, checksum and manifest")
+    data = verify_files(directory, info, certificate)
+    print("Verified", name, data["sha256"])
+
+
+def verify_files(directory, info, certificate):
+    name = filename(info)
     data = metadata(directory / name, info, certificate)
     if (directory / (name + ".sha256")).read_bytes() != f"{data['sha256']}  {name}\n".encode():
         raise ValueError("Incorrect signed APK checksum")
     if (directory / (name + ".json")).read_bytes() != (json.dumps(data, indent=2) + "\n").encode():
         raise ValueError("Incorrect signed APK manifest")
-    print("Verified", name, data["sha256"])
+    return data
 
 
-def sign(args, info, store, password):
-    if not store or not password:
-        raise ValueError("Explicit signing store and password required")
+def check_candidate(path, sha256, info):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular unsigned APK file")
+    if digest(path) != sha256:
+        raise ValueError("Unsigned SHA-256 mismatch")
+    check_unsigned(path, info)
+
+
+def sign(args, info, store, password, encoded=None):
+    if bool(store) == bool(encoded) or not password:
+        raise ValueError(f"Exactly one of {STORE} or {ENCODED_STORE} and {PASSWORD} required")
     with tempfile.TemporaryDirectory() as tmp:
         unsigned = Path(tmp) / "unsigned.apk"
         shutil.copyfile(args.unsigned, unsigned)
-        if digest(unsigned) != args.unsigned_sha256:
-            raise ValueError("Unsigned SHA-256 mismatch")
-        check_unsigned(unsigned, info)
+        check_candidate(unsigned, args.unsigned_sha256, info)
         aligned = Path(tmp) / "aligned.apk"
         run([sdk("zipalign"), "-P", "16", "4", unsigned, aligned])
         name = filename(info)
         signed = Path(tmp) / name
         signing_env = {**os.environ, PASSWORD: password}
-        der = run(["keytool", "-exportcert", "-keystore", store, "-alias", "ao", "-storepass:env", PASSWORD],
-                  env=signing_env, stdin=subprocess.DEVNULL, capture_output=True).stdout
-        if hashlib.sha256(der).hexdigest() != args.certificate:
-            raise ValueError("Keystore does not match the expected certificate")
-        run([sdk("apksigner"), "sign", "--ks", store, "--ks-key-alias", "ao",
-             "--ks-pass", "env:" + PASSWORD, "--key-pass", "env:" + PASSWORD,
-             "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", signed, aligned],
-            env=signing_env, stdin=subprocess.DEVNULL, capture_output=True)
+        if encoded:
+            store = Path(tmp) / "ao.p12"
+            store.touch(mode=0o600)
+            try:
+                store.write_bytes(base64.b64decode(encoded, validate=True))
+            except ValueError:
+                raise ValueError(f"Invalid {ENCODED_STORE}, expected single-line base64") from None
+        try:
+            # Reject a pinned debug key before it signs anything. Never log
+            # keytool output, passwords, or material supplied by the store.
+            listing = output(["keytool", "-J-Duser.language=en", "-list", "-v", "-storetype", "PKCS12",
+                              "-keystore", store, "-alias", "ao", "-storepass:env", PASSWORD],
+                             env=signing_env, stdin=subprocess.DEVNULL)
+            owner = re.search(r"^Owner: (.+)$", listing, re.M)
+            fingerprint = re.search(r"^\s*SHA256: ([A-F0-9:]+)$", listing, re.M)
+            if (not owner or not fingerprint or "Entry type: PrivateKeyEntry" not in listing
+                    or fingerprint[1].replace(":", "").lower() != args.certificate):
+                raise ValueError("Keystore does not match the expected certificate or private key")
+            check_subject(owner[1], info["testOnly"])
+            run([sdk("apksigner"), "sign", "--ks", store, "--ks-key-alias", "ao",
+                 "--ks-pass", "env:" + PASSWORD, "--key-pass", "env:" + PASSWORD,
+                 "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", signed, aligned],
+                env=signing_env, stdin=subprocess.DEVNULL, capture_output=True)
+        except subprocess.CalledProcessError:
+            raise ValueError("Signing failed. Check PKCS12 alias ao, store/key password and Build Tools") from None
+        finally:
+            if encoded:
+                store.unlink(missing_ok=True)
         data = metadata(signed, info, args.certificate)
         shutil.copyfile(signed, args.directory / name)
         (args.directory / (name + ".sha256")).write_bytes(f"{data['sha256']}  {name}\n".encode())
@@ -208,24 +259,29 @@ def sign(args, info, store, password):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True, dest="command")
-    for op in ("build", "sign", "verify"):
+    for op in ("build", "check", "sign", "verify"):
         cmd = commands.add_parser(op)
         cmd.add_argument("--tag", required=True)
         cmd.add_argument("--previous-code", required=True, type=int)
-        cmd.add_argument("--directory", required=True, type=Path)
+        if op != "check":
+            cmd.add_argument("--directory", required=True, type=Path)
         cmd.add_argument("--test-only", action="store_true", help="Use HEAD and the isolated candidate ID")
-        if op != "build":
+        if op in ("sign", "verify"):
             cmd.add_argument("--certificate", required=True, help="Pinned lowercase SHA-256 of signing certificate DER")
-        if op == "sign":
+        if op in ("check", "sign"):
             cmd.add_argument("--unsigned", required=True, type=Path)
             cmd.add_argument("--unsigned-sha256", required=True)
     args = parser.parse_args()
     store, password = os.environ.pop(STORE, None), os.environ.pop(PASSWORD, None)
-    if args.command != "sign" and (store or password):
+    encoded = os.environ.pop(ENCODED_STORE, None)
+    if args.command != "sign" and (store or password or encoded):
         parser.error("Signing material is only permitted for sign")
-    if args.command != "build" and not re.fullmatch("[a-f0-9]{64}", args.certificate):
+    if args.command in ("sign", "verify") and not re.fullmatch("[a-f0-9]{64}", args.certificate):
         parser.error("Invalid signing certificate SHA-256")
     info = identity(args.tag, args.previous_code, args.test_only)
+    if args.command == "check":
+        check_candidate(args.unsigned, args.unsigned_sha256, info)
+        return
     if args.command == "verify":
         verify(args.directory, info, args.certificate)
         return
@@ -235,7 +291,7 @@ def main():
     if args.command == "build":
         build(args.directory, info)
     else:
-        sign(args, info, store, password)
+        sign(args, info, store, password, encoded)
 
 
 if __name__ == "__main__":
