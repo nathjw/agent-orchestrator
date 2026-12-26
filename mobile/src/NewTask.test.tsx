@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler } from "react";
 import { expect, it, vi } from "vitest";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt } from "./taskLaunch";
@@ -81,11 +82,15 @@ function fixture(initial?: string) {
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const brief = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Brief" });
-async function prepare(panel = false) {
+async function openReview(panel: boolean) {
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
 	if (panel) fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
 	fireEvent.click(button("Review & start"));
+}
+
+async function prepare(panel = false) {
+	await openReview(panel);
 	if (panel) fireEvent.click(await screen.findByRole("checkbox"));
 	await waitFor(() => expect(button("Start task").disabled).toBe(false));
 }
@@ -103,6 +108,39 @@ it("checks and starts one default task and opens its exact conversation once", a
 		body: { taskType: "implementation", harness: "codex", expectedLaunchKey: state.defaults.key, prompt: "Compare routes" } });
 	expect(writes()[0].args.body).not.toHaveProperty("workflowPublisher");
 	expect(state.requests.filter(r => r.op === "ensureAgentReadiness")).toHaveLength(2);
+});
+
+it("keeps consent clicked as soon as the reviewed publisher appears", async () => {
+	const { view, writes } = fixture();
+	// Click on the first commit showing the checkbox, before passive effects run.
+	let clicked = false;
+	render(<Profiler id="preview" onRender={() => {
+		if (clicked) return;
+		const input = screen.queryByRole<HTMLInputElement>("checkbox");
+		if (input && !input.disabled) {
+			clicked = true;
+			input.click();
+		}
+	}}>{view}</Profiler>);
+	await openReview(true);
+	await waitFor(() => expect(button("Start task").disabled).toBe(false));
+	expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
+	expect(writes()).toHaveLength(0);
+});
+
+it("requires fresh publisher consent after losing write access", async () => {
+	const { view, client, writes } = fixture();
+	render(view);
+	await prepare(true);
+	act(() => client.invalidate());
+	const consent = screen.getByRole<HTMLInputElement>("checkbox");
+	expect(consent.disabled).toBe(true);
+	expect(consent.checked).toBe(false);
+	act(() => client.reconciled(client.version));
+	expect(consent.disabled).toBe(false);
+	expect(consent.checked).toBe(false);
+	expect(button("Start task").disabled).toBe(true);
+	expect(writes()).toHaveLength(0);
 });
 
 it.each(["publisher", "reviewers", "default", "retired", "missing folder", "reader key"])("fences a changed %s at start", async change => {

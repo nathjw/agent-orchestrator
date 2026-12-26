@@ -96,7 +96,8 @@ export function NewTask({ project, host, client, nav }: Props) {
 		(api, signal) => reviewLaunch(api, address, brief, signal));
 	const result = check.value;
 	const publisher = result?.preview?.panel?.active;
-	const current = result && !check.error && !check.loading && !result.issues.length && !!result.identity;
+	const consentIdentity = reviewing && writable && !check.error ? result?.identity : undefined;
+	const current = result && !!consentIdentity && !check.loading && !result.issues.length;
 	const checked = !!current && consent === result.identity;
 	const disabled = blocked || sending || !current || !!publisher && !checked;
 
@@ -109,8 +110,10 @@ export function NewTask({ project, host, client, nav }: Props) {
 	}, [fileKey, client]);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {
-		if (!reviewing || !writable || check.error || !result || consent !== result.identity) confirm("");
-	}, [reviewing, writable, check.error, result, consent]);
+		// A click can be queued after the preview renders but before this effect.
+		// Compare the latest consent with the reviewed launch before clearing it.
+		confirm(saved => saved === consentIdentity ? saved : "");
+	}, [consentIdentity]);
 
 	function complete(row: Session, clear: boolean) {
 		remember(undefined);
