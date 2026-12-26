@@ -1,3 +1,4 @@
+import { prRepositoryFromUrl } from "./pr-repository";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { sortedPRs, type PRState, type PullRequestFacts, type SessionBranchState, type WorkspaceSession } from "../types/workspace";
 import type {
@@ -1022,19 +1023,7 @@ function pluralize(noun: PRNoun, count: number): string {
 	return count === 1 ? noun : `${noun}s`;
 }
 
-/**
- * owner/name of the repository a pull request URL points at (GitHub
- * /owner/name/pull/N or GitLab /owner/name/-/merge_requests/N), or undefined.
- */
-export function prRepositoryFromUrl(raw: string | undefined): string | undefined {
-	if (!raw) return undefined;
-	try {
-		const match = new URL(raw).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues|-\/merge_requests)\/\d+/);
-		return match?.[1];
-	} catch {
-		return undefined;
-	}
-}
+export { prRepositoryFromUrl } from "./pr-repository";
 
 /**
  * Whether a session's pull requests span more than one repository (a

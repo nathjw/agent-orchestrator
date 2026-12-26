@@ -117,6 +117,9 @@ node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
+export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
+(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow -run '^Test(AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+node mobile/discovery.mjs --run
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
@@ -257,6 +260,25 @@ the guard. Desktop requests that omit it keep their existing behaviour.
 **Cancel work** leaves the team in its slot until the daemon confirms shutdown.
 Run `node mobile/discovery.mjs --management` to exercise these actions with
 isolated data at both widths.
+
+#### Android workflow runs
+
+Open **Tasks → Needs you** to check the selected project's loaded tasks for
+current decisions and receipt checks. **Run** follows the host inspection.
+**Activity** keeps journal order, and **Agents** opens the recorded assignment
+turn. **Follow current work** returns to the live controls. Compare pinned
+files inline or choose **Beside notes** or **Beside chat** on a wide display.
+
+Only the live inspection can offer a decision. Confirmation checks the task
+and command again. A receipt check uses the original command identity with
+`operation: recheck` and no answer. After a missing reply, check the recorded
+decision before explicitly retrying. An identical retry keeps its request ID.
+The host identifies an operator without identifying their device.
+
+The Android checks above generate disposable inspections with the Go tests.
+Use a fresh empty directory each time. The browser journey reads those files
+through a local fixture. The two-device HTTP test uses temporary SQLite and
+two independent secondary credentials. Neither test needs a running daemon.
 
 #### Android Planning results
 

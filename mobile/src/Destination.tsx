@@ -9,7 +9,8 @@ import { ArtifactLinks, useEvidence } from "./Evidence";
 import { Team } from "./Team";
 import { TaskControls, Usage } from "./TaskControls";
 import { Chat } from "./Chat";
-import { Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
+import { WorkflowRun } from "./WorkflowRun";
+import { Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -153,7 +154,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const tabs: TaskTab[] = ["Summary"];
 	if (row.mode === "chat") tabs.push("Chat");
 	if (query.value?.lead.kind === "worker") tabs.push("Team", "Details");
-	if (row.workflowRef) tabs.push("Run");
+	if (row.workflowRef && !row.taskParentId) tabs.push("Run");
 	if (row.prs.length || row.branchState) tabs.push("Changes");
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
 	const heading = target.tab === "Team" || target.tab === "Details" ? query.value!.lead : row;
@@ -161,7 +162,11 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
 			select={tab => (tab === "Team" || tab === "Details" ? nav.open : nav.replace)({ ...target, tab, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
-		{fullView && target.tab === "Chat" ? <>
+		{target.tab === "Run" && tabs.includes("Run") ? <>
+			<QueryState query={query} name="task details" />
+			<WorkflowRun key={key} lead={row} agents={query.value!.agents} nav={nav} host={host} client={client}
+				target={target} refreshTask={query.refresh} stale={!!query.error || !!query.loading} />
+		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={key} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}
 				nav={nav} messageId={target.messageId} turnId={target.turnId} />
@@ -197,10 +202,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 						<Reference host={host} project={project} target={target} reason={row.mode === "chat" ?
 							"Open Chat to see recent messages and files." : "Use Desktop to interact with the terminal."} />
 					</> :
-					target.tab === "Run" ? <>
-						<h2>Workflow</h2><p>{row.workflowRef}</p>
-						<WorkflowFiles row={row} host={host} client={client} />
-					</> : target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav}
+					target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!!query.error || !!query.loading || !!query.value?.unavailable ||
 							!!query.value?.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : <>
 						{row.branchState && <p>{row.branch} · {row.branchState.commits} commits · {row.branchState.behind} behind</p>}
@@ -222,7 +224,7 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;
-		if (target.lane === undefined) return <NewTask {...context} nav={nav} />;
+		if (target.lane === undefined) return <NewTask key={target.origin} {...context} nav={nav} origin={target.origin} />;
 		const draft = target.origin || target.lane || "new";
 		return <QueueEditor key={draft} host={context.host} lane={target.lane} close={nav.back}
 			address={{ handle: context.host.handle, scope: { project, instance: project, kind: "queue", owner: project, draft, version: "1" } }}

@@ -159,10 +159,10 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	bridge := &controllers.BridgeService{HostID: "test-android", Devices: devices, Codes: codes}
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
-	queue, _ := androidQueue(t)
+	queue, store := androidQueue(t)
 	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Workflows: androidRun(t, store), WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())

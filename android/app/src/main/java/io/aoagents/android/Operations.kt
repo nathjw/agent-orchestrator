@@ -249,10 +249,41 @@ internal class Operation private constructor(
                     if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
                     Operation(url.build())
                 }
-                "getTaskWorkflow", "getWorkflowRun" -> {
+                "getTaskWorkflow" -> {
                     fields("sessionId")
-                    val suffix = if (name == "getWorkflowRun") "/run" else ""
-                    Operation(route("sessions/${args.identifier("sessionId")}/workflow$suffix"))
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow"))
+                }
+                "getWorkflowRun" -> {
+                    val url = route("sessions/${args.identifier("sessionId")}/workflow/run").newBuilder()
+                    when {
+                        "beforeRevision" in args -> {
+                            fields("sessionId", "beforeRevision")
+                            url.addQueryParameter("beforeRevision", args.positive("beforeRevision").toString())
+                        }
+                        "draftFor" in args -> {
+                            fields("sessionId", "draftFor")
+                            url.addQueryParameter("draftFor", args.identifier("draftFor"))
+                        }
+                        else -> fields("sessionId")
+                    }
+                    Operation(url.build())
+                }
+                "decideWorkflowGate" -> {
+                    val pins = arrayOf("sessionId", "run", "revision", "key", "evidence", "requestId")
+                    if ("operation" in args) {
+                        fields(*pins, "operation")
+                        require(args.text("operation") == "recheck")
+                    } else {
+                        fields(*pins, "choice", "notes")
+                        require(args.text("choice").isNotBlank() && args.text("choice").length <= 1024)
+                        require(args.text("notes").toByteArray().size <= 16384)
+                    }
+                    args.identifier("run")
+                    require(creationId.matches(args.text("requestId")))
+                    for (key in listOf("key", "evidence")) require(args.text(key).matches(Regex("[0-9a-f]{64}")))
+                    val body = args.filterKeys { it != "sessionId" }.toMutableMap()
+                    body["revision"] = args.positive("revision")
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow/run"), json.toJson(body))
                 }
                 "listTaskGroupCosts", "listReports", "getTaskUsage" -> {
                     fields("projectId")

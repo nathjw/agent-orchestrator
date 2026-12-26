@@ -3,7 +3,8 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
-import { ready, workflow } from "./planning";
+import { decisionReady, permitted } from "./run";
+import { ready, readRun, workflow } from "./planning";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { Sheet } from "./Surface";
@@ -73,25 +74,34 @@ export function TaskList({ project, client, nav }: Props) {
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
 	// Session status and unread activity cannot establish delivery. Inspect
-	// only open Planning leads in Needs you, in bounded batches.
+	// open Planning and published workflow leads in bounded batches.
 	const [limit, increase] = useState(40);
-	const candidates = filters.status === "Needs you" ? rows.filter(row => row.taskType === "planning" &&
+	const candidates = filters.status === "Needs you" ? rows.filter(row => (row.taskType === "planning" || row.workflowRef) &&
 		!presentation(row).closed && matches(row, filters, true)) : [];
 	const batchRows = candidates.slice(0, limit);
-	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(batchRows.map(instance)),
+	// Session readiness can change while the same refresh is scanning the previous rows.
+	const scan = batchRows.map(row => [instance(row), row.taskType, row.workflowRef, decisionReady(row)]);
+	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(scan),
 		async (api, signal) => {
 			const delivered = new Set<string>();
+			const decisions = new Set<string>();
 			let missing = false;
 			for (const row of batchRows) {
 				signal.throwIfAborted();
 				try {
-					if (ready(await workflow(api, row, signal))) delivered.add(instance(row));
+					const task = await workflow(api, row, signal);
+					if (ready(task)) delivered.add(instance(row));
+					if (row.workflowRef && task.workflowRun && task.lifecycle === "open") {
+						const run = await readRun(api, task, signal);
+						if (run.steps.some(s => permitted(row, task, run, s))) decisions.add(instance(row));
+					}
 				} catch { missing = true; }
 			}
-			return { delivered, missing };
+			return { delivered, decisions, missing };
 		});
+	const decision = (row: Session) => !!attention.value?.decisions.has(instance(row));
 	const delivered = (row: Session) => !!attention.value?.delivered.has(instance(row));
-	const visible = rows.filter(row => matches(row, filters, delivered(row)));
+	const visible = rows.filter(row => matches(row, filters, decision(row) || delivered(row)));
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
 	const [batch, setBatch] = useState(0);
@@ -120,7 +130,7 @@ export function TaskList({ project, client, nav }: Props) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		nav.select(taskRoute(row, delivered(row) ? { tab: "Results" } : undefined), trigger);
+		nav.select(taskRoute(row, decision(row) ? { tab: "Run" } : delivered(row) ? { tab: "Results" } : undefined), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
@@ -173,9 +183,9 @@ export function TaskList({ project, client, nav }: Props) {
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
-			{attention.loading && <p role="status">Checking Planning deliveries…</p>}
-			{attention.value?.missing && <p role="alert">Some Planning results couldn’t be checked. Refresh tasks.</p>}
-			{candidates.length > limit && <button className="secondary" onClick={() => increase(limit + 40)}>Check more plans</button>}
+			{attention.loading && <p role="status">Checking decisions and Planning deliveries…</p>}
+			{attention.value?.missing && <p role="alert">Some workflow or Planning results couldn’t be checked. Refresh tasks.</p>}
+			{candidates.length > limit && <button className="secondary" onClick={() => increase(limit + 40)}>Check more tasks</button>}
 			{query.value && !visible.length && !attention.loading && candidates.length <= limit && !query.loading && !query.error &&
 				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
 					project ? "No tasks in this project." : "No general Chat sessions."}</p>}
@@ -187,7 +197,7 @@ export function TaskList({ project, client, nav }: Props) {
 					<span className="task-copy">
 						<strong>{title(row)}</strong>
 						<small>{[row.id, row.taskGroupId && groupLabel(row.taskGroupId), agent(row)].filter(Boolean).join(" · ")}</small>
-						<small>{delivered(row) ? <span className="task-status attention">Review Planning result</span> : <TaskStatus row={row} />} · {row.prs.length ? "PR #" + row.prs[0].number :
+						<small>{decision(row) ? <span className="task-status attention">Review in Run</span> : delivered(row) ? <span className="task-status attention">Review Planning result</span> : <TaskStatus row={row} />} · {row.prs.length ? "PR #" + row.prs[0].number :
 							row.workflowRef || types[row.taskType] || "Chat"}</small>
 					</span>
 					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}

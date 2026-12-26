@@ -1,5 +1,17 @@
 import type { Card, Panel, Run, Step } from "./workflow-run";
-import { prRepositoryFromUrl } from "./pr-display";
+import { prRepositoryFromUrl } from "./pr-repository";
+
+// Android's minimum WebView predates Map.groupBy.
+export function groupBy<T, K>(values: T[], key: (value: T) => K) {
+	const groups = new Map<K, T[]>();
+	for (const value of values) {
+		const id = key(value);
+		const group = groups.get(id);
+		if (group) group.push(value);
+		else groups.set(id, [value]);
+	}
+	return groups;
+}
 
 export function confirmed(step: Step) {
 	return !!step.received && !step.failed && (!step.receipt || step.receipt === "accepted");
@@ -83,12 +95,12 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 	const observations = new Set<string>();
 	const represented = new Set<Card>();
 	const dispatched = new Set<string>();
-	const watches = Map.groupBy([...definitions.values()].filter(c => c.kind === "event"), c => c.node?.name);
-	const batches = Map.groupBy(native, c => c.requestId);
+	const watches = groupBy([...definitions.values()].filter(c => c.kind === "event"), c => c.node?.name);
+	const batches = groupBy(native, c => c.requestId);
 	// A wait or split can recur inside a single handler invocation.
 	const locationKey = (loc: Step["location"]) => JSON.stringify([loc?.node, loc?.occurrence, loc?.iterations]);
 	const settlements = new Map<string, Card>();
-	const joins = Map.groupBy([...panels.values()], p => locationKey(p.join.group?.location));
+	const joins = groupBy([...panels.values()], p => locationKey(p.join.group?.location));
 	for (const card of steps) {
 		const key = card.step?.location?.occurrence ?? card.step?.occurrence;
 		if (key) dispatched.add(key);

@@ -14,10 +14,10 @@ import { ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
 interface Props { project: string; host: Host; client?: PairedClient; nav: Navigation }
-const editor = (project: string) => ({ project, instance: project, agent: project, version: "1", form: "launch/new" });
+export const launchEditor = (project: string, draft = "new") => ({ project, instance: project, agent: project, version: "1", form: "launch/" + draft });
 
-function useSettings(project: string) {
-	const scope = editor(project);
+function useSettings(project: string, draft?: string) {
+	const scope = launchEditor(project, draft);
 	const [previous] = useView(scope, "type", initialSettings.taskType);
 	return useView<WorkSettings>(scope, "settings", { ...initialSettings, taskType: previous });
 }
@@ -60,11 +60,11 @@ function needsReceipt(cause: unknown) {
 		/CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "");
 }
 
-export function NewTask({ project, host, client, nav }: Props) {
-	const scope = editor(project);
+export function NewTask({ project, host, client, nav, origin }: Props & { origin?: string }) {
+	const scope = launchEditor(project, origin);
 	const address: Address = { handle: host.handle,
-		scope: { project, owner: project, instance: project, draft: "new", version: "1", kind: "launch" } };
-	const [settings, change] = useSettings(project);
+		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
+	const [settings, change] = useSettings(project, origin);
 	const [title, rename] = useView(scope, "title", "");
 	const [draft, setDraft] = useDraft(scope);
 	const [files, setFiles] = useView<FileEntry[]>(scope, "files", []);
@@ -234,6 +234,7 @@ export function NewTask({ project, host, client, nav }: Props) {
 		<ReadingPane scope={scope} label="New task">
 			<section className="new-task">
 				<h1>New task</h1>
+				{origin && <p>Unsent research draft. Select supporting files again before starting.</p>}
 				<small>{host.label} · {project} · Chat</small>
 				{attempt && <section className="workflow-info">
 					<p role="status">{missing ? "No receipt yet. Review again to retry the same request. Changing it starts a separate task." :

@@ -1,6 +1,7 @@
 {
 	"extends": "../packages/product-ui/tsconfig.json",
 	"compilerOptions": {
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
 		"types": ["vite/client", "node", "vitest/globals", "@testing-library/jest-dom"],
 		"paths": { "@aoagents/product-ui/UnpairedHostView": ["../packages/product-ui/src/UnpairedHostView.tsx"] }
 	},

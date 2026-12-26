@@ -9,6 +9,7 @@
 	},
 	"dependencies": {
 		"@aoagents/product-ui": "file:../packages/product-ui",
+		"diff": "^9.0.0",
 		"marked": "^16.4.2",
 		"motion": "^14.14.0",
 		"react": "^19.3.1",
