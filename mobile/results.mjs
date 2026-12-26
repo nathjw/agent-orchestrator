@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+
+// Production bundle with isolated data-port replies. No daemon or accounts.
+export function resultsHost() {
+	const projectId = "lab-0", id = "river-200", title = "Compare tile providers";
+	const base = { projectId, laneId: "research", revision: 2, position: 1, createdAt: "2026-01-01T00:00:00Z",
+		state: "pending", phase: "pending", taskType: "planning", prompt: "Check colour contrast on the night map." };
+	const origin = { ...base, id: "tiles", title, leadSessionId: id, state: "in_progress", phase: "running" };
+	const proposal = { ...base, id: "contrast", title: "Tune map contrast", raisedByAgent: { name: "Lead", sessionId: id }, draft: true };
+	const next = { ...base, id: "terms", title: "Validate trail licence terms", dependencies: [{ id: origin.id }] };
+	const defaults = { taskType: "planning", mode: "chat", taskAgents: [], reviewer: { harness: "codex" },
+		lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } };
+	const file = { kind: "artifact", sessionId: "reader", projectId, reference: "coverage.csv", version: 2,
+		artifactId: "saved", fingerprint: "2".repeat(64) };
+	const result = { id: "report-2", taskId: id, epoch: 2, current: true, deliveredAt: "2026-12-23T00:00:00Z",
+		summary: "Trial regional packs first. They work offline and can be updated independently.",
+		references: [{ kind: "response", reference: "m1", projectId, sessionId: id, conversationId: "one", turnId: "t1",
+			supporting: [file] }, { kind: "proposal", reference: proposal.id, projectId, sessionId: id }] };
+	const task = { taskId: id, epoch: 2, revision: 9, lifecycle: "open", outputReady: true, workflowRun: "run",
+		planningResults: [{ ...result, id: "report-1", epoch: 1, current: false, summary: "First survey", references: [file] }, result] };
+	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [] };
+	window.resultsReply = (op, args, tasks, reply) => {
+		const lead = { ...tasks[0], displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
+			status: "idle", artifactFiles: [], workflowRef: "team.research@2" };
+		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
+			taskAgentArchived: true, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
+		let body;
+		switch (op) {
+			case "listSessions": body = { sessions: [lead] }; break;
+			case "getSession":
+				if (args.sessionId === "reader" && lab.missing) { reply({ status: 404, body: { code: "MISSING" } }); return true; }
+				body = { session: args.sessionId === id ? lead : reader }; break;
+			case "listTaskAgents": body = { agents: [reader] }; break;
+			case "getTaskWorkflow": body = { task }; break;
+			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
+			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
+				steps: lab.empty ? [{ name: "Reader", kind: "agent", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
+			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
+				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
+					id: "m1", revision: 1, turnId: "t1", sequence: 1, text: "Regional pack · 42 MB for the trial route." }] }; break;
+			case "getProjectWorkQueue": body = { defaults, queue: { projectId, running: true, revision: 3 },
+				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
+				items: [origin, proposal, next] }; break;
+			case "getWorkQueueItem": body = { item: { ...proposal, settings: defaults } }; break;
+			case "previewVersion":
+				lab.previews.push(args);
+				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes", truncated: false }; break;
+			case "applyTaskCommand":
+				lab.writes.push(args);
+				if (lab.dropBefore) { lab.dropBefore = false; reply({ status: 504, body: {} }); return true; }
+				task.revision++;
+				task.lifecycle = "completed";
+				task.completionReason = "accepted";
+				if (lab.lost) { reply({ status: 504, body: {} }); return true; }
+				body = { task }; break;
+			default: return false;
+		}
+		reply({ status: 200, body });
+		return true;
+	};
+}
+
+export async function checkResults({ page, button, before, capture, back, cover, unfold }) {
+	const accept = button("Accept Planning result");
+	const confirm = button("Accept result");
+	const detail = page.getByRole("region", { name: "Task details" });
+	const evidence = button(/coverage.csv · v2/).first();
+	const proposal = button(/Review proposal in Queue/);
+	await button(/River Atlas/).press("Enter");
+	if (!before) await button("Needs you").click();
+	await button(/Compare tile providers/).press("Enter");
+	if (before) await button("Results").click();
+	await evidence.waitFor();
+	if (before) {
+		await capture("before-results-cover");
+		await unfold();
+		await capture("before-results-expanded");
+		return;
+	}
+	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+	await capture("results-cover");
+	await unfold();
+	await capture("results-overview");
+	await cover();
+	await evidence.press("Enter");
+	await page.getByText(/Cedar Ridge/).waitFor();
+	await unfold();
+	await page.getByRole("region", { name: "Alongside" }).getByText(/Cedar Ridge/).waitFor();
+	await capture("results-expanded");
+	await back();
+	await cover();
+	await button(/Open returned response/).click();
+	await page.getByRole("region", { name: "Conversation" }).getByText(/Regional pack/).waitFor();
+	await back();
+	await button(/Source agent/).click();
+	await page.getByRole("heading", { name: "Coverage researcher" }).waitFor();
+	await back();
+	await proposal.focus();
+	await capture("results-proposal");
+	const top = await detail.evaluate(e => e.scrollTop);
+	await proposal.press("Enter");
+	await page.getByRole("heading", { name: "Tune map contrast" }).waitFor();
+	await button("Edit work item").waitFor();
+	await back();
+	await accept.waitFor();
+	await page.waitForFunction(top => Math.abs(document.querySelector('[aria-label="Task details"]').scrollTop - top) < 2, top);
+	assert.ok(await proposal.evaluate(b => b === document.activeElement));
+	await button("Request changes in Chat").click();
+	const input = page.getByRole("textbox", { name: "Message", exact: true });
+	assert.match(await input.inputValue(), /report-2[\s\S]+Please revise/);
+	await input.fill("Keep this phone draft");
+	await input.press("Home");
+	await input.press("ArrowRight");
+	await input.press("ArrowRight");
+	for (let i = 0; i < 4; i++) await input.press("Shift+ArrowRight");
+	await unfold();
+	await page.reload();
+	await input.waitFor();
+	assert.deepEqual(await input.evaluate(e => [e.value, e.selectionStart, e.selectionEnd, e === document.activeElement]),
+		["Keep this phone draft", 2, 6, true]);
+	await back();
+	await button("Quote in Chat").click();
+	assert.match(await input.inputValue(), /Keep this phone draft[\s\S]+Trial regional/);
+	await back();
+	await accept.click();
+	await page.getByText(/Validate trail licence terms/).waitFor();
+	await capture("results-confirm");
+	assert.ok(await page.getByRole("heading", { name: "Accept this Planning result?" }).evaluate(h => h === document.activeElement));
+	await page.keyboard.press("Tab");
+	assert.ok(await button("Close Accept this Planning result?").evaluate(b => b === document.activeElement));
+	await back();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.5 };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await cover();
+	await accept.click();
+	assert.ok(await confirm.evaluate(e => e.getBoundingClientRect().height >= 48 && e.getBoundingClientRect().right <= innerWidth));
+	await page.keyboard.press("Escape");
+	await page.evaluate(() => { window.resultLab.missing = true; });
+	await button("Refresh results").click();
+	await page.getByText(/Original evidence unavailable/).waitFor();
+	assert.ok(await accept.isDisabled());
+	await page.evaluate(() => { window.resultLab.missing = false; });
+	await button("Refresh results").click();
+	await accept.click();
+	await page.evaluate(() => { window.resultLab.task.revision++; window.resultLab.task.lifecycle = "on_hold"; });
+	await confirm.click();
+	await page.getByText("On hold", { exact: true }).first().waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+	await page.evaluate(() => {
+		const lab = window.resultLab;
+		lab.task.lifecycle = "open";
+		lab.task.revision++;
+		lab.dropBefore = true;
+	});
+	await button("Refresh results").click();
+	await accept.click();
+	await confirm.click();
+	await button("Review acceptance again").waitFor();
+	await button("Review acceptance again").click();
+	await page.evaluate(() => {
+		window.resultLab.lost = true;
+	});
+	await confirm.click();
+	await page.getByText("Accepted", { exact: true }).waitFor();
+	const lab = await page.evaluate(() => window.resultLab);
+	assert.equal(lab.writes.length, 2);
+	assert.deepEqual(lab.writes[0], lab.writes[1]);
+	assert.deepEqual(lab.writes[0], { sessionId: "river-200", command: "complete", reason: "accepted",
+		expectedRevision: 11, requestId: lab.writes[0].requestId });
+	assert.ok(lab.writes[0].requestId);
+	assert.ok(lab.previews.every(p => p.version === 2 && p.sessionId === "reader" && p.fingerprint === "2".repeat(64)));
+	assert.ok(lab.proposal.draft);
+	assert.equal(lab.next.state, "pending");
+	await button(/View queue item.*in progress/).waitFor();
+	await page.evaluate(() => {
+		const lab = window.resultLab;
+		lab.empty = true;
+		Object.assign(lab.task, { lifecycle: "open", completionReason: "", revision: 13, epoch: 3, outputReady: false });
+		lab.task.planningResults[1].current = false;
+	});
+	await button("Refresh results").click();
+	await page.getByText("No current delivery").waitFor();
+	await page.getByText(/Gap · No rural data/).waitFor();
+	await button("Inspect evidence").first().click();
+	await evidence.waitFor();
+	assert.equal(await accept.count(), 0);
+	await page.evaluate(() => {
+		const lab = window.resultLab;
+		lab.empty = false;
+		lab.lost = false;
+		Object.assign(lab.task, { revision: 14, outputReady: true });
+		lab.task.planningResults.push({ ...lab.task.planningResults[1], id: "new", epoch: 3, current: true });
+	});
+	await button("Refresh results").click();
+	await accept.click();
+	await page.evaluate(() => {
+		const lab = window.resultLab;
+		lab.task.revision++;
+		lab.task.planningResults[2].id = "replacement";
+	});
+	await confirm.click();
+	await page.getByText(/evidence or queue changed/).waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
+	await accept.click();
+	await page.getByText("Delivery replacement").waitFor();
+	await confirm.evaluate(button => { button.click(); button.click(); });
+	await page.getByText("Accepted", { exact: true }).waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);
+	await unfold();
+	await page.evaluate(() => { window.aoWindow = { scale: 1 }; window.dispatchEvent(new Event("ao-window")); });
+	await page.getByText("No matching tasks.").waitFor();
+	console.log("Planning history, evidence, proposal, draft, resize, Back, conflict and lost receipts passed");
+}

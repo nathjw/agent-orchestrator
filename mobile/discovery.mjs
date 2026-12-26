@@ -7,6 +7,7 @@ import { launchHost, checkLaunch } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
 import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
+import { checkResults, resultsHost } from "./results.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
@@ -22,11 +23,13 @@ try {
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
+	const results = process.argv.includes("--results");
+	if (results) await page.addInitScript(resultsHost);
 	const management = process.argv.includes("--management");
 	const editor = management || process.argv.includes("--editor");
 	const queue = editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
-	const files = queue || team || chat || launch || process.argv.includes("--files");
+	const files = results || queue || team || chat || launch || process.argv.includes("--files");
 	if (launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
@@ -102,6 +105,7 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (window.resultsReply?.(op, args, tasks, reply)) return;
 			if (window.queueReply?.(op, args, reply)) return;
 			if (window.launchReply?.(op, args, tasks, reply)) return;
 			let body = window.teamReply?.(op, args, tasks[0]);
@@ -146,7 +150,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

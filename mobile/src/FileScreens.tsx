@@ -1,10 +1,11 @@
 import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, type PairedClient, type Session } from "./client";
+import type { PairedClient, Session } from "./client";
 import { instance, useLive } from "./discovery";
 import { DocumentText, sizeLabel, useEvidence, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
+import { PlanningResults } from "./PlanningResults";
 import { Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useView } from "./Workspace";
@@ -21,29 +22,14 @@ function references(refs: Reference[], handle: string, open: (target: Artifact) 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav }: Props & { nav?: Navigation }) {
+export function Results({ row, host, client, nav, refreshTask, stale }: Props & { nav: Navigation; refreshTask: () => void; stale: boolean }) {
 	const project = row.projectId ?? "";
 	const scope = { project, instance: instance(row), form: "results" };
 	const { open, viewer } = useEvidence(scope, client);
-	const results = useLive(row.taskType === "planning" && !row.taskParentId ? client : undefined, project, scope.instance,
-		async (api, signal) => {
-			const { body: { task } } = await api.read("getTaskWorkflow", { sessionId: row.id }, signal);
-			if (task.taskId !== row.id) throw new HostError("getTaskWorkflow", 404);
-			return task.planningResults?.filter(r => r.taskId === row.id) ?? [];
-		});
+	const planning = row.taskType === "planning" && !row.taskParentId;
 	return <>
-		<QueryState query={results} name="deliveries" />
-		{results.value?.map(result => <section data-anchor={result.id} key={result.id}>
-			<small>{result.current ? "Current" : "Previous"} delivery</small>
-			<p>{result.summary}</p>
-			{references(result.references, host.handle, open)}
-			{nav && result.references.flatMap(r => [r, ...r.supporting ?? []]).filter(r =>
-				r.kind === "proposal" && r.projectId === project).map(ref =>
-				<button key={ref.reference} className="secondary"
-					onClick={() => nav.open({ kind: "item", item: ref.reference, revision: "" })}>
-					Review proposal in Queue · {ref.caption || ref.reference}</button>)}
-		</section>)}
-		{!row.artifactFiles?.length && !results.loading && !results.value?.length && <p>No files listed.</p>}
+		{planning && <PlanningResults key={scope.instance} lead={row} {...{ nav, client, refreshTask, stale }} />}
+		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
 		{row.artifactFiles?.map(file => <button key={file.path} data-anchor={file.path} className="secondary result-file"
 			onClick={() => open({ handle: host.handle, project, sessionId: row.id, artifactId: file.id,
 				instance: scope.instance, path: file.path, fingerprint: file.sha256 })}>

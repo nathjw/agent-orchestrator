@@ -309,3 +309,16 @@ export function ReadingPane({ scope, label, children, follow, messageId }: {
 		{follow && away && <button className="latest secondary" onClick={jump}>↓ Latest</button>}
 	</>;
 }
+
+// A result quote belongs to the verified conversation and branch. Append
+// to the latest phone draft without importing a send request or consent.
+export function useAppendDraft() {
+	const store = useStore();
+	return (scope: Scope, addition: string) => {
+		const id = key(scope, "draft");
+		const previous = store.get(id) as Draft | undefined;
+		const text = (previous?.text ? previous.text + "\n\n" : "") + addition;
+		store.set(id, { text, start: text.length, end: text.length, direction: "none", top: 0 } satisfies Draft);
+		store.set("focus", id);
+	};
+}

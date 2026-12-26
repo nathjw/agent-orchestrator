@@ -218,6 +218,9 @@ func (*androidSessions) TaskWorkflow(_ context.Context, id domain.SessionID) (do
 	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 3}, nil
 }
 func (*androidSessions) ApplyTaskCommand(_ context.Context, r taskworkflow.Request) (domain.TaskWorkflow, error) {
+	if r.Command == domain.TaskComplete && r.Reason == "accepted" && r.RequestID == "plan" && r.ExpectedRevision == 3 {
+		return domain.TaskWorkflow{TaskID: r.TaskID, Lifecycle: domain.TaskCompleted, Revision: 4, CompletionReason: "accepted"}, nil
+	}
 	if r.Command != domain.TaskHold || r.ExpectedRevision != 3 {
 		return domain.TaskWorkflow{}, apierr.Conflict("TASK_CHANGED", "Changed", nil)
 	}

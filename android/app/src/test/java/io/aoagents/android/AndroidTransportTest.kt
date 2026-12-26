@@ -250,6 +250,12 @@ class AndroidTransportTest {
                 assertEquals(200.0, next("35")["status"])
                 send("36", "applyTaskCommand", hold + ("expectedRevision" to 2))
                 assertEquals(409.0, next("36")["status"])
+                val accept = hold + mapOf("command" to "complete", "reason" to "accepted", "requestId" to "plan")
+                send("81", "applyTaskCommand", accept)
+                val accepted = (next("81")["body"] as Map<*, *>)["task"] as Map<*, *>
+                assertEquals("accepted", accepted["completionReason"])
+                send("82", "applyTaskCommand", accept + ("expectedRevision" to 1))
+                assertEquals(409.0, next("82")["status"])
                 send("38", "resumeAgent", thread + ("expectedOpenRevision" to 2))
                 assertEquals(409.0, next("38")["status"])
                 send("37", "resumeAgent", thread + ("expectedOpenRevision" to 3))

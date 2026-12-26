@@ -57,6 +57,7 @@ describe("required Android PR checks", () => {
 			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest",
 			expect.stringMatching(/\nnode mobile\/adaptive\.mjs\n/),
 			expect.stringMatching(/\nnode mobile\/discovery\.mjs --launch\n/),
+			expect.stringMatching(/\nnode mobile\/discovery\.mjs --results\n/),
 			expect.stringMatching(/\nbash android\/emulator-smoke\.sh\s*$/),
 		]));
 		expect(frontend.name).toBe("Frontend");
