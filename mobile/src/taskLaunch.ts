@@ -1,4 +1,4 @@
-import { HostError, type GroupCost, type LaunchBody, type PairedClient, type Session } from "./client";
+import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
 import { known, previewIssues, selection, validateWork, workOptions, type Brief, type Preview, type WorkOptions } from "./workSettings";
@@ -34,10 +34,10 @@ export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
 		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.family]);
 }
 
-export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal): Promise<LaunchReview> {
+export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings">): Promise<LaunchReview> {
 	const { settings: s, files, prompt } = brief;
 	const projectId = address.scope.project;
-	if (api.scope.handle !== address.handle || address.scope.kind !== "launch" || !files.every(local))
+	if (api.scope.handle !== address.handle || (queue ? address.scope.kind !== "queue" : address.scope.kind !== "launch" || !files.every(local)))
 		throw new HostError("getTaskLaunch", 409);
 	await validateSelection(address, files);
 	const [{ body: projects }, options] = await Promise.all([
@@ -46,23 +46,35 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (!projects.projects.some(p => p.id === projectId && !p.archivedAt && !p.folderMissing))
 		return { options, issues: ["Restore the project and its folder on the host before starting."], identity: "" };
 	const { defaults } = options;
+	if (queue) {
+		const q = queue.settings;
+		if (q.lead.agent !== defaults.worker) throw new HostError("getTaskLaunch", 409);
+		defaults.config = q.lead.agentConfig ?? {};
+		defaults.autoReview = q.autoReview;
+		defaults.reviewers = [q.reviewer, ...q.additionalReviewers ?? []];
+	}
 	const { worker } = defaults;
 	const { workflow, account } = selection(s, options);
-	const invalid = validateWork(brief, options, "direct");
+	const invalid = validateWork(brief, options, queue ? queue.draft ? "draft" : "queue" : "direct");
 	if (invalid) return { options, issues: [invalid], identity: "" };
 	const active = s.taskType === "implementation" && defaults.autoReview;
 	const preview = workflow ? (await api.read("previewWorkflow", {
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
+		queue: queue && { draft: queue.draft, autoReview: defaults.autoReview, autoMerge: !!queue.settings.autoMerge,
+			reviewers: defaults.reviewers },
 	}, signal)).body : undefined;
-	const issues = previewIssues(preview);
-	if (workflow && !preview?.readerKey)
+	const issues = previewIssues(preview, queue?.draft);
+	if (workflow && !queue?.draft && !preview?.readerKey)
 		issues.push("Cannot verify workflow readers. Check their accounts or update AO on the host and retry.");
 	if (workflow && (!preview?.definition?.published || preview.definition.ref !== workflow.ref ||
 		preview.definition.revision !== workflow.revision || preview.definition.taskType !== s.taskType || !preview.digest))
 		issues.push("The host could not verify this exact version. Refresh published workflows.");
 	if (preview?.panel && preview.panel.active !== active || active && !defaults.reviewers.length)
 		issues.push("The review policy changed. Check the reviewers again.");
+	if (queue?.draft) return { options, preview, issues, identity: "" };
+	// Queue presets are available to the lead on demand. Only check the launch team.
 	const ids = [...new Set([worker, ...(active ? defaults.reviewers.map(r => r.harness) : [])])];
+	if (!ids.every(known)) return { options, preview, issues: ["Check the saved agent and reviewer choices on Desktop."], identity: "" };
 	const [{ body }, costs] = await Promise.all([
 		api.read("ensureAgentReadiness", { agentIds: ids }, signal),
 		s.group ? api.read("listTaskGroupCosts", { projectId }, signal) : undefined,
@@ -83,7 +95,7 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	});
 	// Only stable facts belong in this comparison. A new publication elsewhere,
 	// usage timestamps and other agents' activity do not change a pinned launch.
-	const identity = JSON.stringify([api.scope, address.scope, brief, reviewSettings(s, options), readiness,
+	const identity = JSON.stringify([api.scope, address.scope, brief, queue, reviewSettings(s, options), readiness,
 		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readerKey, preview?.readers, preview?.panel, preview?.workflowPublisher, issues]);
 	return { options, preview, groupCost, issues, identity };
 }

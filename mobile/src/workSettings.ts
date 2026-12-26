@@ -131,12 +131,13 @@ export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" 
 	if (mode !== "direct" && !title.trim()) return "Enter a title.";
 	if (title.length > (mode === "direct" ? 100 : 120)) return "Shorten the title.";
 	if (tooLong(prompt, false, files)) return "Shorten the brief to 100 KiB or less.";
-	if (s.budget && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
-		return "Use a whole USD limit from 1 to 1,000,000,000 or leave it blank.";
+	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
+		return "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank.";
 	if (!options.types.includes(s.taskType)) return "Choose a supported task type.";
 	if (s.workflowRef && !workflow) return "This version is unavailable. Choose another published version or Default.";
 	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return "Choose an available Planning output.";
 	if (s.group && !group) return "Choose an available group.";
+	if (mode === "draft") return !prompt.trim() && !workflow ? "Enter a brief." : undefined;
 	if (!agent || agent.installation.state === "not_installed") return "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses.";
 	if (options.agentError) return options.agentError;
 	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
@@ -148,7 +149,7 @@ export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" 
 		return "Model unavailable. Choose another model or update this harness on Desktop.";
 	if (effort && model && !model.efforts?.includes(effort)) return "Choose an available effort for this model.";
 	if (!prompt.trim()) return "Enter a brief.";
-	if (mode !== "draft" && minimum(workflow) > files.length)
+	if (minimum(workflow) > files.length)
 		return "Attach " + (minimum(workflow) - files.length) + " more " + (minimum(workflow) - files.length === 1 ? "file." : "files.");
 	return undefined;
 }

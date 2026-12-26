@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -23,12 +25,15 @@ func androidQueue(t *testing.T) (*workqueue.Service, *sqlite.Store) {
 	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	return workqueue.New(workqueue.Deps{Store: st, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+	return workqueue.New(workqueue.Deps{Store: st, Attachments: attachmentstore.New(t.TempDir()), Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
 		return domain.WorkQueueSettings{TaskType: domain.TaskImplementation, Mode: domain.SessionModeChat, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeBypassPermissions}}}, nil
 	}}), st
 }
 
-func TestAndroidQueueLifecycle(t *testing.T) {
+type queueDevice func(string, string, string, int) []byte
+
+func queueClients(t *testing.T) (*workqueue.Service, *sqlite.Store, queueDevice, queueDevice) {
+	t.Helper()
 	t.Setenv("AO_DATA_DIR", t.TempDir())
 	service, st := androidQueue(t)
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{HostID: "test-lab", WorkQueue: service}, ControlDeps{})
@@ -57,7 +62,11 @@ func TestAndroidQueueLifecycle(t *testing.T) {
 			return res.Body.Bytes()
 		}
 	}
-	phone, desktop := device("android"), device("windows")
+	return service, st, device("android"), device("windows")
+}
+
+func TestAndroidQueueLifecycle(t *testing.T) {
+	_, st, phone, desktop := queueClients(t)
 	read := func() domain.WorkQueueView {
 		t.Helper()
 		var v domain.WorkQueueView
@@ -109,4 +118,130 @@ func TestAndroidQueueLifecycle(t *testing.T) {
 	phone("GET", "/items/"+item.ID, "", 200)
 	phone("POST", "/items/"+item.ID+"/retry", fmt.Sprintf(`{"revision":%d}`, v.Items[0].Revision), 409)
 	phone("DELETE", "/items/"+item.ID+fmt.Sprintf("?revision=%d", v.Items[0].Revision), "", 409)
+}
+
+func TestAndroidQueueEditor(t *testing.T) {
+	s, st, phone, desktop := queueClients(t)
+	ctx := t.Context()
+	view, err := s.View(ctx, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := view.Lanes[0].ID
+	phone("POST", "/lanes", `{"name":"Checks"}`, 201)
+	view, err = s.View(ctx, "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := view.Lanes[1].ID
+	get := func(id string) domain.WorkQueueItem {
+		t.Helper()
+		var response struct{ Item domain.WorkQueueItem }
+		if err := json.Unmarshal(phone("GET", "/items/"+id, "", 200), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response.Item
+	}
+	actor := domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker, Mode: domain.SessionModeChat,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(), DisplayName: "Project planner"}
+	actor.Metadata.WorkspacePath = t.TempDir()
+	actor, err = st.CreateSession(ctx, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := s.Raise(ctx, "lab", actor.ID, workqueue.AgentDraftInput{
+		ClientRequestID: "proposal", Title: "Check", Description: "Proposed brief", LaneID: lane})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := get(proposal.ID)
+	if !first.Draft || first.RaisedByAgent == nil || first.Revision != proposal.Revision {
+		t.Fatal("proposal changed on open")
+	}
+	edit := func(device queueDevice, row domain.WorkQueueItem, title string, status int) {
+		t.Helper()
+		body := map[string]any{"title": title, "prompt": row.Prompt, "draft": row.Draft, "laneId": row.LaneID,
+			"settings": row.Settings, "revision": row.Revision, "category": row.Category, "parallelisable": row.Parallelisable,
+			"dependencyIds": row.DependencyIDs}
+		var files []map[string]string
+		for _, file := range row.Attachments {
+			files = append(files, map[string]string{"path": file.Path})
+		}
+		if files != nil {
+			body["attachments"] = files
+		}
+		if row.DependencyIDs == nil {
+			body["dependencyIds"] = []string{}
+		}
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		device("PUT", "/items/"+row.ID, string(b), status)
+	}
+	edit(phone, first, "Check access", 200)
+	updated := get(first.ID)
+	if !updated.Draft || !reflect.DeepEqual(updated.RaisedByAgent, first.RaisedByAgent) || updated.Revision != first.Revision+1 {
+		t.Fatal("agent attribution or draft state changed")
+	}
+	create := fmt.Sprintf(`{"title":"Map","prompt":"Line one\nLine two","clientRequestId":"map","laneId":%q,
+		"settings":{"taskType":"implementation","mode":"chat","lead":{"agent":"codex","agentConfig":{"model":"test","permissions":"auto","effort":"high"}},
+		"autoMerge":true,"autoReview":true,"useMemories":true,"maxCostUsd":43,"taskAgents":[],
+		"reviewer":{"harness":"codex","agentConfig":{"useMemories":false}},"additionalReviewers":[{"harness":"claude-code"}]},
+		"draft":true,"parallelisable":true,"category":"bug","dependencyIds":[%q],
+		"attachments":[{"name":"brief.txt","mimeType":"text/plain","data":"YWJj"}]}`, other, first.ID)
+	phone("POST", "/items", create, 201) // Drop the first acknowledgement.
+	phone("POST", "/items", create, 201)
+	row := get("wq-map")
+	view, err = s.View(ctx, "lab")
+	if err != nil || len(view.Items) != 2 || len(row.Attachments) != 1 || !row.Draft || row.LaneID != other ||
+		len(row.DependencyIDs) != 1 || *row.Settings.MaxCostUSD != 43 || !reflect.DeepEqual(row, get(row.ID)) {
+		t.Fatal("failed to preserve create or open")
+	}
+	edit(phone, row, "Revised", 200)
+	next := get(row.ID)
+	if next.Revision != row.Revision+1 || next.Title != "Revised" {
+		t.Fatal("edit not saved")
+	}
+	row.Revision, row.Title, row.UpdatedAt = next.Revision, next.Title, next.UpdatedAt
+	if !reflect.DeepEqual(row, next) {
+		t.Fatal("title edit changed other fields")
+	}
+	updated.DependencyIDs = []string{row.ID}
+	edit(phone, updated, "Cycle", 400)
+	edit(desktop, next, "Desktop", 200)
+	edit(phone, next, "Stale phone", 409)
+	if get(row.ID).Title != "Desktop" {
+		t.Fatal("lost desktop edit")
+	}
+	phone("POST", "/items", fmt.Sprintf(`{"title":"First","prompt":"Start","laneId":%q,"clientRequestId":"run"}`, lane), 201)
+	pending := get("wq-run")
+	edit(phone, pending, "Ready", 200)
+	pending = get(pending.ID)
+	phone("PUT", "", fmt.Sprintf(`{"revision":%d,"running":true}`, view.Queue.Revision), 202)
+	now := time.Now().UTC()
+	active, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "claim", "dispatch", now)
+	if err != nil || !ok || active.ID != pending.ID {
+		t.Fatal("wrong admission", err)
+	}
+	edit(phone, pending, "Too late", 409)
+	if get(pending.ID).Title != "Ready" {
+		t.Fatal("admitted brief changed")
+	}
+	active.State, active.Phase, active.Outcome, active.CompletedAt = "completed", "completed", "cancelled", &now
+	if err = st.UpdateWorkQueueItem(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	row = get(row.ID)
+	row.DependencyIDs = []string{active.ID}
+	edit(phone, row, row.Title, 200)
+	row = get(row.ID)
+	if len(row.Dependencies) != 1 || row.Dependencies[0].Outcome != "cancelled" {
+		t.Fatal("missing cancellation")
+	}
+	row.DependencyIDs = []string{}
+	edit(phone, row, row.Title, 200)
+	if len(get(row.ID).DependencyIDs) != 0 {
+		t.Fatal("link retained")
+	}
 }

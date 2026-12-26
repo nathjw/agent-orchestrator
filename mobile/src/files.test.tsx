@@ -110,7 +110,7 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	expect(sends[2].text).not.toContain("attachment-aa.md");
 });
 
-it("fences queue replacements and prevents unreviewed direct launches", async () => {
+it("keeps queue writes and unreviewed direct launches out of Chat", async () => {
 	picker([]);
 	const { client, calls } = paired(op => {
 		if (op === "listProjects") return { body: { projects: [{ id: "lab" }] } };
@@ -118,14 +118,14 @@ it("fences queue replacements and prevents unreviewed direct launches", async ()
 		return { body: { item: { id: "agent", projectId: "lab", revision: 2, draft: true, state: "pending" } } };
 	});
 	const input: Submission = { handle, scope: { ...scope, kind: "launch", owner: "lab" }, files: [file("chosen")],
-		prompt: "Read", title: "", laneId: "one", edit: false, requestId: "id", retry: false };
+		prompt: "Read", requestId: "id" };
 	const signal = new AbortController().signal;
 	await expect(submitFiles(client, input, vi.fn(), signal)).rejects.toMatchObject({ status: 409 });
 	expect(calls.some(call => call.op === "spawnSession")).toBe(false);
 	await expect(submitFiles(client, { ...input, handle: "other" }, vi.fn(), signal)).rejects.toMatchObject({ status: 409 });
-	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" }, edit: true }, vi.fn(), signal))
+	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" } }, vi.fn(), signal))
 		.rejects.toMatchObject({ status: 409 });
-	expect(calls.some(call => call.op === "editFileDraft")).toBe(false);
+	expect(calls.some(call => call.op === "editWorkQueueItem")).toBe(false);
 });
 
 it.each([

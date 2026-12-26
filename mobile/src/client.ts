@@ -39,7 +39,11 @@ interface Upload {
 	ids: string[];
 	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
 }
-type Brief = Required<Pick<Schema["WorkQueueItemRequest"], "laneId" | "title" | "prompt">>;
+export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
+	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & {
+		category: NonNullable<Schema["WorkQueueItemRequest"]["category"]>; parallelisable: boolean;
+		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
+	};
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
 	Pick<Schema["SpawnSessionRequest"], "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
@@ -51,8 +55,8 @@ interface FileWrites {
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
 		Required<Pick<Schema["SteerConversationRequest"], "text" | "clientMessageId">> & { recoverOnly?: true };
 	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
-	createFileDraft: Upload & { body: Brief & { clientRequestId: string } };
-	editFileDraft: Upload & { body: Brief & { revision: number } };
+	createFileDraft: Upload & { body: QueueBody & { draft: true; clientRequestId: string } };
+	editWorkQueueItem: Upload & { body: QueueBody & { revision: number } };
 }
 export type Assignment = Schema["CoordinationWork"];
 export type Budget = Schema["TaskCostLimitResponse"];
@@ -78,7 +82,8 @@ interface Reads {
 	getAgentModels: Path<"getAgentModels">;
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
 	previewWorkflow: Path<"editWorkflow"> & Required<Pick<Schema["ControllersWorkflowLaunchPreview"], "fileCount" | "promptProvided">> &
-		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string };
+		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string;
+			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: Schema["DomainReviewerConfig"][] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;
 	getTaskUsage: { projectId: string };
@@ -113,7 +118,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
 	Output<K extends "createDraft" | "createFileDraft" ? "createWorkQueueItem" :
-		K extends "editFileDraft" ? "editWorkQueueItem" : K & keyof operations>;
+		K & keyof operations>;
 type Frame = Change | { type: "cursor"; seq: string } | { type: "heartbeat" };
 interface Response<T> { status: number; requestId: string; body: T }
 
@@ -241,7 +246,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
-					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft"].includes(op) ? 140000 : 30000);
+					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {

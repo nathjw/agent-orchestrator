@@ -14,6 +14,33 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun queueEditorChecksNestedSettingsAndKeepsNumbersIntegral() {
+        val review = """{"harness":"codex","agentConfig":{"useMemories":false}}"""
+        val agent = """"lead":{"agent":"codex","agentConfig":{"model":"test","permissions":"auto"}}"""
+        val settings = """{$agent,"taskAgents":[],"reviewer":$review,"mode":"chat","autoReview":true,"maxCostUsd":7}"""
+        val fields = """"prompt":"Try","laneId":"one","title":"Test","category":"bug","dependencyIds":["a"],"parallelisable":true"""
+        val body = """{$fields,"settings":$settings,"draft":false,"revision":2,"taskGroup":{"id":"group","revision":4}}"""
+        val scope = """{"project":"lab","owner":"item","instance":"sample","version":"2","kind":"queue","draft":"edit"}"""
+        val args = """{"scope":$scope,"ids":[],"retained":[],"body":$body}"""
+        val op = operation("editWorkQueueItem", args)
+        val buffer = Buffer()
+        op.upload!!.writeTo(buffer)
+        assertTrue(op.edit)
+        assertFalse(buffer.readUtf8().contains(".0"))
+        for (bad in listOf(args.replace("7", "7.5"), args.replace("test", "x").replace("model", "url"),
+            args.replace("[\"a\"]", "[\"item\"]"), args.replace("version\":\"2", "version\":\"3"),
+            args.replace("codex", "unknown"), args.replace("4", "0"))) {
+            assertThrows(Exception::class.java) { operation("editWorkQueueItem", bad) }
+        }
+        assertThrows(Exception::class.java) {
+            operation("createFileDraft", args.replace("\"revision\":2", "\"clientRequestId\":\"one\""))
+        }
+        val panel = """{"autoReview":true,"autoMerge":true,"draft":false,"reviewers":[$review]}"""
+        val preview = """{"queue":$panel,"projectId":"lab","worker":"codex","workflowRef":"test@1","taskType":"implementation","fileCount":2,"promptProvided":true}"""
+        assertTrue(operation("previewWorkflow", preview).post!!.contains("\"queued\":true"))
+        assertThrows(Exception::class.java) { operation("previewWorkflow", preview.replace("autoMerge", "other")) }
+    }
+
     @Test fun scopedSessionReadsRejectExtraFieldsAndInvalidArguments() {
         val list = """{"project":"lab","kind":"worker","active":false,"limit":40,"cursor":"page_2"}"""
         val url = operation("listSessions", list).url
