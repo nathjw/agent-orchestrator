@@ -12,6 +12,7 @@ declare global {
 export interface Fields { label: string; address: string; trusted: boolean }
 export type Command =
 	| { op: "hosts" }
+	| { op: "commitCheckpoint"; handle: string; workspace: string }
 	| ({ op: "pair" } & Fields)
 	| ({ op: "save"; handle: string } & Fields)
 	| { op: "select" | "reconnect" | "forget"; handle: string };
@@ -37,6 +38,8 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 		if (!port || port.onmessage || signal.aborted) return reject(new Error("Bridge unavailable"));
 		const id = String(++sequence);
 		const payload = typeof command === "string" ? { op: command } : command;
+		if (typeof command !== "string" && command.op === "commitCheckpoint" && command.workspace.length > 131072)
+			return reject(new Error("Workspace full"));
 		function finish(result?: Result) {
 			clearTimeout(timeout);
 			signal.removeEventListener("abort", cancel);
@@ -49,7 +52,7 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 			try { port!.postMessage(JSON.stringify({ v: 1, id, op: "cancel" })); } catch { /* detached */ }
 		}
 		// Pair waits for the native dialog. Each network call has its own deadline.
-		const timeout = payload.op === "pair" ? undefined : setTimeout(cancel, typeof command === "string" ? 5000 : 35000);
+		const timeout = payload.op === "pair" ? undefined : setTimeout(cancel, typeof command === "string" || payload.op === "commitCheckpoint" ? 5000 : 35000);
 		signal.addEventListener("abort", cancel);
 		port.onmessage = ({ data }) => {
 			if (typeof data !== "string" || data.length > 400000) return finish();
@@ -63,6 +66,7 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 				if (typeof command === "string") {
 					return finish(reply.result === (command === "bootstrap" ? "started" : "ready") ? { error: "" } : undefined);
 				}
+				if (payload.op === "commitCheckpoint") return finish(reply.result?.error === "" ? { error: "" } : undefined);
 				const result = parseResult(reply.result);
 				if (typeof reply.generation === "string" && /^[a-f0-9-]{36}$/.test(reply.generation)) result.generation = reply.generation;
 				if (payload.op === "hosts" && typeof reply.view === "string") result.view = reply.view;

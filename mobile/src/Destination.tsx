@@ -1,3 +1,4 @@
+import { NewTask, PublishedWorkflows } from "./NewTask";
 import { useState } from "react";
 import { FileComposer } from "./Attachments";
 import { ArtifactLinks, useEvidence } from "./Evidence";
@@ -212,15 +213,17 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;
-		const kind = target.lane ? "queue" : "launch";
+		if (!target.lane) return <NewTask {...context} nav={nav} />;
+		const kind = "queue";
 		const scope = { project, instance: project, form: kind, version: "1" };
-		return <ReadingPane scope={scope} label={target.lane ? "New draft" : "New task"}>
+		return <ReadingPane scope={scope} label="New draft">
 			{target.lane && <small>Lane · {target.lane}</small>}
 			<FileComposer client={context.client} handle={context.host.handle} lane={target.lane}
 				scope={{ project, instance: project, kind, owner: project, draft: target.lane ?? "new", version: "1" }} />
 		</ReadingPane>;
 	}
 	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
+	if (target.page === "workflows") return <PublishedWorkflows {...context} nav={nav} />;
 	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage" }} label="Usage & limits">
 		<Usage client={context.client} project={context.project} nav={nav} />
 	</ReadingPane>;

@@ -39,6 +39,7 @@ type WorkflowEdit struct {
 
 // WorkflowCatalogueQuery opts in to archived definitions for inspection and exact selections.
 type WorkflowCatalogueQuery struct {
+	LaunchOnly      bool `query:"launchOnly,omitempty" description:"Only active published task entry points, without authoring sources."`
 	IncludeArchived bool `query:"includeArchived,omitempty" description:"Return archived versions separately for inspection and saved references."`
 }
 
@@ -192,6 +193,17 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		} else {
 			active = append(active, d)
 		}
+	}
+	if r.URL.Query().Get("launchOnly") == "true" {
+		entries := make([]flow.Definition, 0, len(active))
+		for _, d := range active {
+			if d.Published && d.TaskType != "" && d.InspectionIssue == "" && !d.NeedsDeliverable {
+				d.Source, d.Document = "", ""
+				entries = append(entries, d)
+			}
+		}
+		workflowControl(w, r, WorkflowCatalogue{LaunchChecks: true, LaunchInputs: true, Definitions: entries, Contracts: []flow.NodeContract{}, Examples: []flow.Definition{}}, err)
+		return
 	}
 	result := WorkflowCatalogue{
 		LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),

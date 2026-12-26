@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
+import { launchHost, checkLaunch } from "./new-task.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
@@ -17,7 +18,9 @@ try {
 	const chat = process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
-	const files = team || chat || process.argv.includes("--files");
+	const launch = process.argv.includes("--launch");
+	const files = team || chat || launch || process.argv.includes("--files");
+	if (launch || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
 	const capture = async name => {
@@ -39,6 +42,11 @@ try {
 		window.aoBootstrap = { postMessage(raw) {
 			const { id, op, workspace } = JSON.parse(raw);
 			if (op === "checkpoint") { sessionStorage.setItem("view", workspace); return; }
+			if (op === "commitCheckpoint") {
+				sessionStorage.setItem("view", workspace);
+				const data = JSON.stringify({ v: 1, id, result: { error: "" } });
+				return queueMicrotask(() => this.onmessage?.({ data }));
+			}
 			if (op === "remember") return;
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
@@ -85,11 +93,12 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (window.launchReply?.(op, args, tasks, reply)) return;
 			let body = window.teamReply?.(op, args, tasks[0]);
 			if (body) return reply({ status: 200, body });
 			if (op === "listProjects") body = { projects };
 			else if (op === "listTaskGroups") body = { groups: ["park", "map"].map((id, i) =>
-				({ id, name: i ? "Maps" : "Parks", projectId: "lab-0" })) };
+				({ id, name: i ? "Maps" : "Parks", revision: 1, projectId: "lab-0" })) };
 			else if (op === "listSessions") {
 				const start = Number(args.cursor), end = start + args.limit;
 				body = args.kind === "orchestrator" ? { sessions: [] } : !args.active ? { sessions: [past] } :
@@ -126,7 +135,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
+		await (launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

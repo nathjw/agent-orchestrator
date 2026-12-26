@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
@@ -62,7 +64,32 @@ func (*androidVersions) ReadVersion(_ domain.SessionRecord, _ domain.SessionArti
 type androidSessions struct {
 	controllers.SessionService
 	controllers.TaskGroupStore
-	files *attachmentstore.Store
+	files   *attachmentstore.Store
+	created atomic.Bool
+}
+
+func (*androidSessions) TaskLaunchDefaults(_ context.Context, p domain.ProjectID, worker domain.AgentHarness) (sessionmanager.TaskLaunchDefaults, error) {
+	return sessionmanager.LaunchDefaults(domain.ProjectRecord{ID: string(p)}, worker), nil
+}
+
+func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id string) (domain.SessionID, error) {
+	if p == "lab" && id == "first-launch" && s.created.Load() {
+		return "lab-1", nil
+	}
+	return "", nil
+}
+
+func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.ProjectID != "lab" || cfg.ClientRequestID != "first-launch" || cfg.ClientRequestHash == "" || cfg.Kind != domain.KindWorker ||
+		cfg.RequestedMode != domain.SessionModeChat || cfg.Harness != "codex" || !cfg.Async || cfg.DisplayName != "Report" || !cfg.DisplayNameExplicit ||
+		!cfg.PinNewSessionAccount || cfg.AgentAccountID != "device" || cfg.WorkflowRef != "team.research@1" || cfg.WorkflowReaderKey != strings.Repeat("b", 64) ||
+		cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey == "" || cfg.RequestedOutput != "artifact" || cfg.TaskType != domain.TaskPlanning ||
+		cfg.TaskGroup == nil || cfg.TaskGroup.Group.ID != "park" || cfg.TaskGroup.Group.Revision != 1 || cfg.MaxCostUSD == nil || *cfg.MaxCostUSD != 12 ||
+		len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" || !s.created.CompareAndSwap(false, true) {
+		return domain.Session{}, 0, 0, apierr.Invalid("UNEXPECTED_LAUNCH", "Incorrect task", nil)
+	}
+	row, err := s.Get(ctx, "lab-1")
+	return row, len(cfg.Prompt), 0, err
 }
 
 func (s *androidSessions) StageAttachments(ctx context.Context, id domain.SessionID, files []ports.SpawnAttachment) ([]string, error) {

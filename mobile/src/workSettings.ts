@@ -1,0 +1,168 @@
+import type { components } from "../../frontend/src/api/schema";
+import { HostError, type Group, type LaunchBody, type PairedClient } from "./client";
+import { tooLong, type FileEntry } from "./files";
+
+type Schema = components["schemas"];
+export type TaskType = LaunchBody["taskType"];
+export type Definition = Schema["WorkflowDefinition"] & { taskType: TaskType };
+export type Preview = Schema["WorkflowPreview"];
+type Output = NonNullable<LaunchBody["requestedOutput"]>;
+type Agent = LaunchBody["harness"];
+const agents: readonly Agent[] = ["claude-code", "codex", "opencode-v2", "deepseek-harness"];
+export const outputs: Record<Output, string> = {
+	plan: "Plan", exploration: "Exploration", artifact: "Artifact", work_proposals: "Work proposals",
+};
+
+export interface WorkSettings {
+	taskType: TaskType;
+	workflowRef: string;
+	output: Output | "";
+	group: string;
+	worker: Agent | "";
+	account: string;
+	model: string;
+	effort: string;
+	budget: string;
+}
+export const initialSettings: WorkSettings = {
+	taskType: "implementation", workflowRef: "", output: "", group: "", worker: "", account: "", model: "", effort: "", budget: "",
+};
+export interface Brief {
+	settings: WorkSettings; title: string; prompt: string; files: FileEntry[];
+}
+export interface WorkOptions {
+	project: string;
+	types: TaskType[];
+	workflows: Definition[];
+	defaults: Schema["SessionManagerTaskLaunchDefaults"];
+	outputs: Output[];
+	groups: Group[];
+	agents: Schema["AgentReadinessSnapshot"][];
+	accounts: Schema["AgentAccountResponse"][];
+	models: Schema["AgentModelInfo"][];
+	customModelEntry: Schema["AgentModelsResponse"]["customModelEntry"];
+	agentError?: string;
+}
+
+export const supported = (type?: string): type is TaskType => type === "planning" || type === "implementation";
+export const known = (agent: string): agent is Agent => agents.some(a => a === agent);
+export function workflowName(d: Definition) {
+	const name = d.ref.split("@")[0].replace(/^(ao|team)\./, "").replace(/[-_.]+/g, " ");
+	return d.initialDetails?.name || d.family?.name || name.charAt(0).toUpperCase() + name.slice(1);
+}
+export const purpose = (d: Definition) => d.family?.description || d.initialDetails?.description ||
+	(d.taskType === "planning" ? "Prepare a Planning result." : "Implement changes and track pull requests.");
+export function minimum(d?: Definition) {
+	return Math.max(0, ...Object.values(d?.requirements ?? {}).filter(r => r.type === "Artifact[]").map(r => r.minItems ?? 0));
+}
+export function requirements(d: Definition) {
+	const count = minimum(d);
+	return [count ? "At least " + count + (count === 1 ? " file" : " files") : "Files optional",
+		...Object.entries(d.requirements ?? {}).filter(([, rule]) => rule.nonBlank).map(([name]) => name + " required"),
+		d.deliverable && "Delivers " + d.deliverable].filter(Boolean).join(" · ");
+}
+
+export async function catalogue(api: PairedClient, projectId: string, signal: AbortSignal) {
+	const [{ body: taskTypes }, { body }] = await Promise.all([
+		api.read("getTaskTypes", {}, signal), api.read("getWorkflowCatalogue", { projectId }, signal),
+	]);
+	if (!body.launchChecks || !body.launchInputs || !Array.isArray(body.definitions) || !Array.isArray(taskTypes.types))
+		throw new HostError("getWorkflowCatalogue", 501);
+	const types = taskTypes.types.map(t => t.type).filter(supported);
+	const workflows = body.definitions.filter((d): d is Definition =>
+		d.published && !d.family?.archived && !d.inspectionIssue && !d.needsDeliverable && supported(d.taskType) &&
+		types.includes(d.taskType) && /^[^\s@]+@[1-9]\d*$/.test(d.ref))
+		.sort((a, b) => workflowName(a).localeCompare(workflowName(b)) || b.ref.localeCompare(a.ref, "en", { numeric: true }));
+	return { types, workflows };
+}
+
+export async function workOptions(api: PairedClient, projectId: string, worker: string, signal: AbortSignal): Promise<WorkOptions> {
+	const [{ body }, { body: ready }, { body: groups }, library] = await Promise.all([
+		api.read("getTaskLaunch", { projectId, worker }, signal), api.read("getAgentReadiness", {}, signal),
+		api.read("listTaskGroups", { projectId }, signal), catalogue(api, projectId, signal),
+	]);
+	const { defaults } = body;
+	if (!defaults?.key || defaults.projectId !== projectId || (worker && defaults.worker !== worker) ||
+		!Array.isArray(body.chatHarnesses) || !Array.isArray(body.outputs) || !Array.isArray(defaults.reviewers))
+		throw new HostError("getTaskLaunch", 501);
+	const agents = ready.agents.filter(a => known(a.id) && body.chatHarnesses.includes(a.id));
+	const agent = defaults.worker;
+	const provider = agent === "codex" ? "codex" : agent === "claude-code" ? "claude" : undefined;
+	const options: WorkOptions = {
+		...library, project: projectId, defaults, agents,
+		outputs: body.outputs.filter((o): o is Output => Object.hasOwn(outputs, o)),
+		groups: groups.groups.filter(g => g.projectId === projectId),
+		accounts: [], models: [], customModelEntry: "none",
+	};
+	if (!agents.some(a => a.id === agent && a.installation.state !== "not_installed")) return options;
+	try {
+		const [models, accounts] = await Promise.all([
+			api.read("getAgentModels", { agent }, signal),
+			provider ? api.read("listAgentAccounts", {}, signal) : undefined,
+		]);
+		if (models.body.agentId !== agent) throw new HostError("getAgentModels");
+		options.accounts = accounts?.body.accounts.filter(a => a.provider === provider) ?? [];
+		options.models = models.body.models;
+		options.customModelEntry = models.body.customModelEntry ?? (models.body.allowCustom ? "direct" : "none");
+	} catch (error) {
+		if (!(error instanceof HostError) || error.unsupported) throw error;
+		// Keep the lead picker available when one provider cannot answer.
+		options.agentError = "Cannot check this lead’s models or accounts. Check sign-in on Desktop and refresh, or choose another lead.";
+	}
+	return options;
+}
+
+export function selection(s: WorkSettings, options: WorkOptions) {
+	const { defaults, models, accounts } = options;
+	const workflow = options.workflows.find(d => d.ref === s.workflowRef && d.taskType === s.taskType);
+	const agent = options.agents.find(a => a.id === defaults.worker);
+	const group = options.groups.find(g => g.id === s.group);
+	const account = accounts.find(a => s.account ? a.id === s.account : a.default);
+	const modelId = s.model || defaults.config.model;
+	const model = models.find(m => modelId ? m.id === modelId : m.isDefault);
+	const inherited = defaults.config.effort;
+	const effort = s.effort || (s.model && model && !model.efforts?.includes(inherited ?? "") ? "" : inherited) || "";
+	return { agent, account, workflow, group, model, modelId, effort };
+}
+
+export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" | "queue" | "draft") {
+	const { settings: s, title, prompt, files } = brief;
+	const { agent, workflow, group, account, model, modelId, effort } = selection(s, options);
+	if (mode !== "direct" && !title.trim()) return "Enter a title.";
+	if (title.length > (mode === "direct" ? 100 : 120)) return "Shorten the title.";
+	if (tooLong(prompt, false, files)) return "Shorten the brief to 100 KiB or less.";
+	if (s.budget && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
+		return "Use a whole USD limit from 1 to 1,000,000,000 or leave it blank.";
+	if (!options.types.includes(s.taskType)) return "Choose a supported task type.";
+	if (s.workflowRef && !workflow) return "This version is unavailable. Choose another published version or Default.";
+	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return "Choose an available Planning output.";
+	if (s.group && !group) return "Choose an available group.";
+	if (!agent || agent.installation.state === "not_installed") return "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses.";
+	if (options.agentError) return options.agentError;
+	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
+	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return "Select a signed-in account or sign in on Desktop under Host settings → Harnesses.";
+	// The harness can resolve a project alias. A saved picker selection must
+	// still be present in the current catalog.
+	const inheritedAlias = !s.model && options.customModelEntry === "direct";
+	if ((modelId && !model && !inheritedAlias) || model?.unavailableReason || model?.requiresVersion)
+		return "Model unavailable. Choose another model or update this harness on Desktop.";
+	if (effort && model && !model.efforts?.includes(effort)) return "Choose an available effort for this model.";
+	if (!prompt.trim()) return "Enter a brief.";
+	if (mode !== "draft" && minimum(workflow) > files.length)
+		return "Attach " + (minimum(workflow) - files.length) + " more " + (minimum(workflow) - files.length === 1 ? "file." : "files.");
+	return undefined;
+}
+
+export function previewIssues(preview?: Preview, draft = false) {
+	if (!preview) return [];
+	const issues = [...preview.issues ?? [], ...(draft ? [] : preview.inputIssues?.map(i => i.message) ?? [])];
+	const { panel, workflowPublisher: publisher } = preview;
+	if (preview.panelRoles?.length && !panel) issues.push("Update AO on the host to verify the review panel.");
+	if (panel?.active) {
+		if (!panel.matches || !panel.key || !panel.reviewers?.length || panel.blocker || panel.currentIssue || panel.rows?.some(r => r.blocker))
+			issues.push("Check the ordered reviewers and account settings on Desktop. Only a matching panel can start here.");
+		if (!draft && (!publisher?.login || !Number.isSafeInteger(publisher.id) || publisher.id <= 0))
+			issues.push("Sign in to GitHub on the host, then retry the preview.");
+	}
+	return issues;
+}

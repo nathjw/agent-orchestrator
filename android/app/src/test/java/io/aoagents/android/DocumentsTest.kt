@@ -39,13 +39,14 @@ class DocumentsTest {
         assertFalse(first.file.channel.isOpen || second.file.channel.isOpen)
     }
 
-    @Test fun configurationHandoffKeepsOnlyTheOriginalChatScope() {
+    @Test fun configurationHandoffPreservesLaunchAndChatScopes() {
         Documents(temp.root).use { files ->
             val reply = files.import(scope, "plan.txt", "text/plain", "reply".byteInputStream(), Work())
             val launch = files.import(scope.copy(kind = "launch"), "plan.txt", "text/plain", "file".byteInputStream(), Work())
-            files.retainChat()
+            files.retainConversationDrafts()
             assertTrue(files.get(scope, reply.id).file.channel.isOpen)
-            assertFalse(launch.file.channel.isOpen)
+            assertTrue(files.get(scope.copy(kind = "launch"), launch.id).file.channel.isOpen)
+            assertThrows(Failure::class.java) { files.get(scope, launch.id) }
             assertThrows(Failure::class.java) { files.get(scope.copy(version = "other"), reply.id) }
             files.retain(null)
             assertFalse(reply.file.channel.isOpen)
@@ -171,7 +172,8 @@ class DocumentsTest {
             "body" to brief + ("clientRequestId" to "abc"))
         val edit = create + ("scope" to scope + ("owner" to "item")) + ("body" to brief + ("revision" to 1.0))
         val launch = create + ("scope" to scope + ("kind" to "launch")) +
-            ("body" to mapOf("prompt" to "Check", "taskType" to "planning", "clientRequestId" to "abc"))
+            ("body" to mapOf("prompt" to "Check", "taskType" to "planning", "clientRequestId" to "abc",
+                "expectedLaunchKey" to "a".repeat(64), "harness" to "codex"))
         for ((name, input) in listOf("createFileDraft" to create, "editFileDraft" to edit, "spawnSession" to launch)) {
             val op = Operation.from(url, name, input)
             assertNotNull(op.upload)

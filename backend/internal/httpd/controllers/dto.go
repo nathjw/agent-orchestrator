@@ -743,8 +743,11 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
-	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
+	ExpectedDefaultAccountID string                    `json:"expectedDefaultAccountId,omitempty" description:"Require this new-session default account, including a CLI login. Exclusive with accountId."`
+	WorkflowReaderKey        string                    `json:"workflowReaderKey,omitempty" description:"Require the workflow reader settings shown in this launch preview."`
+	ExpectedLaunchKey        string                    `json:"expectedLaunchKey,omitempty" description:"Require the reviewed project worker and review defaults at launch."`
+	WorkflowPanelKey         string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
+	WorkflowPublisher        *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
 	WorkflowRef        string                  `json:"workflowRef,omitempty"`
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`

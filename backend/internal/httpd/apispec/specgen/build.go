@@ -4221,6 +4221,8 @@ func taskGroupOperations() []operation {
 
 	base := "/api/v1/projects/{projectId}/task-groups"
 	return []operation{
+		makeOp("GET", "/api/v1/projects/{projectId}/task-launch", "getTaskLaunch", "Preview project worker and ordered reviewer defaults", append(project, controllers.TaskLaunchQuery{}), nil, controllers.TaskLaunchResponse{}, 200),
+		makeOp("GET", "/api/v1/projects/{projectId}/task-receipts/{clientRequestId}", "getTaskReceipt", "Look up a task creation without starting work", append(project, controllers.TaskReceiptParam{}), nil, controllers.TaskReceiptResponse{}, 200),
 		makeOp("GET", base, "listTaskGroups", "List project task groups", project, nil, controllers.TaskGroupsResponse{}, 200),
 		makeOp("GET", base+"/costs", "listTaskGroupCosts", "Reported lifetime USD by project task group", project, nil, controllers.TaskGroupCostsResponse{}, 200),
 		makeOp("GET", base+"/{groupId}/costs", "getTaskGroupCosts", "Reported lifetime USD by member task", group, nil, controllers.TaskGroupCostsResponse{}, 200),

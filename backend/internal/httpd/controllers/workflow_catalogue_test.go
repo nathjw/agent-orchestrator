@@ -949,6 +949,26 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 	require.Equal(t, 2, *validate.Definition.Requirements["notes"].MinItems)
 	published := edit(controllers.WorkflowEdit{Operation: "publish", Definition: d}, 200)
 	require.Equal(t, validate.Definition.Requirements, published.Definition.Requirements)
+	// A phone needs only pinned launch metadata, never the editor sources.
+	compact := httptest.NewRecorder()
+	router.ServeHTTP(compact, httptest.NewRequest("GET", path+"?launchOnly=true", nil))
+	require.Equal(t, 200, compact.Code)
+	var choices controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(compact.Body.Bytes(), &choices))
+	require.Empty(t, choices.Examples)
+	require.Empty(t, choices.Templates)
+	found := false
+	for _, entry := range choices.Definitions {
+		require.True(t, entry.Published)
+		require.NotEmpty(t, entry.TaskType)
+		require.Empty(t, entry.Source)
+		require.Empty(t, entry.Document)
+		if entry.Ref == id {
+			found = true
+			require.Equal(t, 2, *entry.Requirements["notes"].MinItems)
+		}
+	}
+	require.True(t, found)
 	// A previous API v1 client sends only attachment presence.
 	previewPayload := func(launch string, status int) {
 		t.Helper()

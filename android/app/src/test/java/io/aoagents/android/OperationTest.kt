@@ -36,6 +36,42 @@ class OperationTest {
         }
     }
 
+    @Test fun launchChecksAndUploadsStayProjectScoped() {
+        val project = """"projectId":"lab""""
+        val preview = """{$project,"workflowRef":"team.research@2","worker":"codex","taskType":"planning","fileCount":2,"promptProvided":true}"""
+        val check = operation("previewWorkflow", preview)
+        assertEquals("/api/v1/projects/lab/workflows", check.url.encodedPath)
+        assertTrue(check.post!!.contains(""""operation":"preview""""))
+        assertTrue(check.post.contains(""""fileCount":2,"""))
+        for (bad in listOf(preview.replace("lab", ".."), preview.replace(":2,", ":9,"),
+            preview.replace("planning", "pr_review"), preview.replace("@2", ""), preview.replace(project, "$project,\"operation\":\"publish\""))) {
+            assertThrows(Exception::class.java) { operation("previewWorkflow", bad) }
+        }
+        for ((name, args) in mapOf("getTaskTypes" to "{}", "getAgentReadiness" to "{}", "listAgentAccounts" to "{}",
+            "getAgentModels" to """{"agent":"codex"}""", "getWorkflowCatalogue" to "{$project}",
+            "getTaskLaunch" to """{$project,"worker":""}""", "getTaskReceipt" to """{$project,"clientRequestId":"phone"}""",
+            "ensureAgentReadiness" to """{"agentIds":["codex"]}""")) {
+            val op = operation(name, args)
+            if (name == "ensureAgentReadiness") assertTrue(op.post!!.contains("launch")) else assertNull(op.post)
+            assertThrows(Exception::class.java) { operation(name, args.dropLast(1) + (if (args == "{}") "" else ",") + """"extra":1}""") }
+        }
+        val launch = """{"scope":{"project":"lab","owner":"lab","instance":"lab","draft":"new","kind":"launch","version":"1"},
+            "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Check","clientRequestId":"phone","taskType":"implementation",
+            "expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.design@1","workflowReaderKey":"${"b".repeat(64)}","expectedDefaultAccountId":"device","workflowPanelKey":"key",
+            "workflowPublisher":{"id":17,"login":"reviewer"}}}"""
+        val sink = Buffer()
+        operation("spawnSession", launch).upload!!.writeTo(sink)
+        val payload = sink.readUtf8()
+        assertTrue(payload.contains(""""mode":"chat"""") && payload.contains(""""id":17,"""))
+        assertTrue(payload.contains(""""workflowReaderKey":"${"b".repeat(64)}""""))
+        assertTrue(payload.contains(""""expectedDefaultAccountId":"device""""))
+        for (bad in listOf(launch.replace("b".repeat(64), "invalid"), launch.replace(""""device"""", """"device","accountId":"a""""),
+            launch.replace(":17,", ":1.5,"), launch.replace("implementation", "planning"),
+            launch.replace("workflowPanelKey", "approvalMode"), launch.replace("launch", "queue"))) {
+            assertThrows(Exception::class.java) { operation("spawnSession", bad) }
+        }
+    }
+
     @Test fun chatIsPagedAndOnlyPostsReviewedFields() {
         val page = """{"sessionId":"task","beforeSequence":9,"limit":8}"""
         val read = operation("getSessionConversation", page)

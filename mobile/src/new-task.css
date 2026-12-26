@@ -1,0 +1,24 @@
+.new-task, .review-layout { width: min(100%, 44rem); margin-inline: auto; }
+.new-task { gap: .5rem; }
+.work-fields { gap: .875rem; }
+.work-fields .draft { padding: 0; }
+.work-fields textarea { min-height: 6rem; height: clamp(6rem, 16dvh, 14rem); }
+.work-fields h2 { margin-top: .5rem; }
+.work-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.work-grid .wide-choice { grid-column: 1 / -1; }
+.workflow-info, .publisher {
+	background: var(--sidebar); border: 1px solid var(--border); border-radius: var(--radius);
+	padding: .875rem; gap: .375rem;
+}
+.workflow-info code { color: var(--blue); font-size: .875rem; }
+.launch-actions {
+	flex: none; display: grid; gap: .5rem; padding: .625rem var(--pad);
+	background: var(--sidebar); border-top: 1px solid var(--border);
+}
+.launch-actions p { max-height: 15dvh; overflow-y: auto; }
+.launch-brief { white-space: pre-wrap; color: inherit; max-height: 30dvh; overflow: auto; }
+.review-layout, .launch-summary { display: grid; gap: .75rem; }
+.publisher { background: var(--selected); }
+.publisher input { flex: none; width: 1.4rem; height: 1.4rem; min-height: 0; }
+.frame.short .launch-actions { padding-block: .25rem; }
+.frame.short .primary:has(.launch-actions) > .reading { min-height: 3rem; }

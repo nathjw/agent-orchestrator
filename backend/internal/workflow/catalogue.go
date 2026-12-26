@@ -60,6 +60,8 @@ type IssueOwner struct {
 	Agent    string `json:"agent"`
 }
 type Preview struct {
+	ReaderKey   string       `json:"readerKey,omitempty" description:"Checks the effective reader accounts, models and efforts on this published launch."`
+	HumanSteps  []string     `json:"humanSteps,omitempty"`
 	InputIssues []InputIssue `json:"inputIssues,omitempty"`
 
 	IssueOwners       []IssueOwner              `json:"issueOwners,omitempty"`
@@ -219,6 +221,8 @@ func (p Plan) describeFor(automatic bool) Preview {
 					v.ReaderContracts = append(v.ReaderContracts, ReaderContract{Workflow: x.workflow, Template: role.Template, Role: x.name, Inputs: ports, Returns: role.Result, Output: role.OutputContract()})
 					seen[key] = true
 				}
+			case "human":
+				v.HumanSteps = append(v.HumanSteps, x.id)
 			case "action":
 				v.Actions = append(v.Actions, x.name)
 			}
@@ -404,6 +408,7 @@ type ReviewerSelection struct {
 	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
+	ReaderKey                           string
 	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher
 	Draft, Fork                         bool

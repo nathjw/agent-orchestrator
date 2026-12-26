@@ -18,6 +18,8 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
+	ExpectedLaunchKey string
+	WorkflowReaderKey string
 	WorkflowPanelKey  string
 	WorkflowPublisher *domain.WorkflowPublisher
 

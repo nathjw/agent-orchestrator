@@ -1,5 +1,5 @@
 import { QueueFiles } from "./FileScreens";
-import { BotIcon, ChevronIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { BotIcon, ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { Frame, Shell, type Navigation, type Detail } from "./Shell";
 import { Sheet, useBack } from "./Surface";
 import { ReadingPane, useView } from "./Workspace";
@@ -34,6 +34,8 @@ function More({ project, client, nav, switchProject, general }: {
 				{row && <button className="secondary" onClick={() => nav.open(taskRoute(row))}>
 					<BotIcon />Project orchestrator</button>}
 				{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
+				<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "workflows" })}>
+					<FileTextIcon />Published workflows</button>
 				<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "usage" })}>Usage &amp; limits</button>
 				<button className="secondary" onClick={general}><MessageSquareIcon />General Chat</button>
 			</>}

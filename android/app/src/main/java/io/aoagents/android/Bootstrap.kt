@@ -23,6 +23,7 @@ private val validId = Regex("[1-9][0-9]{0,15}")
 private val operations = mapOf(
     "bootstrap" to emptySet(), "ready" to emptySet(), "cancel" to emptySet(), "hosts" to emptySet(),
     "remember" to setOf("view"), "editor" to setOf("handle", "view"), "checkpoint" to setOf("handle", "workspace"),
+    "commitCheckpoint" to setOf("handle", "workspace"),
     "pair" to setOf("label", "address", "trusted"),
     "save" to setOf("handle", "label", "address", "trusted"),
     "select" to setOf("handle"), "reconnect" to setOf("handle"), "forget" to setOf("handle"),
@@ -61,7 +62,7 @@ private fun parse(raw: String): Request? {
         }
         return Request(id, Command(op, handle, editor = view), "")
     }
-    if (op == "checkpoint") {
+    if (op == "checkpoint" || op == "commitCheckpoint") {
         val handle = fields.getValue("handle")
         val workspace = fields.getValue("workspace")
         if (!Regex("[a-f0-9-]{36}").matches(handle) || workspace.length > MAX_WORKSPACE) return null
@@ -112,7 +113,9 @@ internal class Bootstrap(
         // Serialize local checkpoints on the registry worker, independently
         // of the one cancellable network operation. Survive Activity teardown.
         if (request.command.local && mounted) {
-            dispatch(request.command, Work()) {}
+            dispatch(request.command, Work()) { result ->
+                if (!closed && op == "commitCheckpoint") reply("""{"v":1,"id":"$id","result":$result}""")
+            }
             return
         }
         if (op == "remember" && mounted) {

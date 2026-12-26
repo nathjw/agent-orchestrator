@@ -5641,6 +5641,113 @@ paths:
       summary: Reported lifetime USD by project task group
       tags:
       - projects
+  /api/v1/projects/{projectId}/task-launch:
+    get:
+      operationId: getTaskLaunch
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: query
+        name: worker
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskLaunchResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Preview project worker and ordered reviewer defaults
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/task-receipts/{clientRequestId}:
+    get:
+      operationId: getTaskReceipt
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: clientRequestId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskReceiptResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Look up a task creation without starting work
+      tags:
+      - projects
   /api/v1/projects/{projectId}/tasks/{sessionId}/group:
     put:
       operationId: setTaskGroup
@@ -6764,6 +6871,13 @@ paths:
         required: true
         schema:
           type: string
+      - description: Only active published task entry points, without authoring sources.
+        in: query
+        name: launchOnly
+        schema:
+          description: Only active published task entry points, without authoring
+            sources.
+          type: boolean
       - description: Return archived versions separately for inspection and saved
           references.
         in: query
@@ -21746,6 +21860,37 @@ components:
       - command
       - expectedRevision
       type: object
+    ControllersTaskLaunchResponse:
+      properties:
+        chatHarnesses:
+          items:
+            type: string
+          type: array
+        defaults:
+          $ref: '#/components/schemas/SessionManagerTaskLaunchDefaults'
+        outputs:
+          items:
+            type: string
+          type: array
+      required:
+      - chatHarnesses
+      - defaults
+      - outputs
+      type: object
+    ControllersTaskReceiptResponse:
+      properties:
+        clientRequestId:
+          type: string
+        projectId:
+          type: string
+        sessionId:
+          description: Empty if no task has been recorded for this request.
+          type: string
+      required:
+      - projectId
+      - clientRequestId
+      - sessionId
+      type: object
     ControllersTaskTypesResponse:
       properties:
         types:
@@ -27727,6 +27872,36 @@ components:
       - supported
       - targetMode
       type: object
+    SessionManagerTaskLaunchDefaults:
+      properties:
+        autoReview:
+          type: boolean
+        config:
+          $ref: '#/components/schemas/AgentConfig'
+        defaultWorker:
+          type: string
+        key:
+          type: string
+        projectId:
+          type: string
+        reviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
+        worker:
+          type: string
+        workersRequestReview:
+          type: boolean
+      required:
+      - projectId
+      - defaultWorker
+      - worker
+      - config
+      - autoReview
+      - workersRequestReview
+      - reviewers
+      - key
+      type: object
     SessionMemoryContextResponse:
       properties:
         directory:
@@ -29429,6 +29604,14 @@ components:
           type: string
         effortOverride:
           type: boolean
+        expectedDefaultAccountId:
+          description: Require this new-session default account, including a CLI login.
+            Exclusive with accountId.
+          type: string
+        expectedLaunchKey:
+          description: Require the reviewed project worker and review defaults at
+            launch.
+          type: string
         harness:
           enum:
           - claude-code
@@ -29505,6 +29688,9 @@ components:
           type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in this launch preview.
+          type: string
         workflowRef:
           type: string
       type: object
@@ -32567,6 +32753,10 @@ components:
           type: array
         digest:
           type: string
+        humanSteps:
+          items:
+            type: string
+          type: array
         inputIssues:
           items:
             $ref: '#/components/schemas/WorkflowInputIssue'
@@ -32595,6 +32785,10 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowReaderContract'
           type: array
+        readerKey:
+          description: Checks the effective reader accounts, models and efforts on
+            this published launch.
+          type: string
         readers:
           items:
             $ref: '#/components/schemas/WorkflowReader'

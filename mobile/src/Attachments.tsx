@@ -7,7 +7,7 @@ import { activeTurn, recorded } from "./conversation";
 import { Confirmation } from "./Surface";
 import { DraftField, useDraft, useView } from "./Workspace";
 
-function dispose(address: Address, entries: FileEntry[]) {
+export function dispose(address: Address, entries: FileEntry[]) {
 	for (const file of entries.filter(local)) void documents(address, "remove", file.id).catch(() => {});
 }
 
@@ -118,7 +118,7 @@ interface ChatControls {
 	interrupt?: ReactNode;
 	target: string;
 }
-async function digest(payload: string) {
+export async function digest(payload: string) {
 	const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
 	return Array.from(new Uint8Array(bytes)).join("-");
 }
@@ -143,7 +143,8 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 		version: scope.version, form: scope.kind + "/" + scope.draft };
 	const [draft, setDraft] = useDraft(view, item?.prompt);
 	const [title, rename] = useView(view, "title", item?.title ?? "");
-	const [taskType, choose] = useView<"planning" | "implementation">(view, "type", "planning");
+	// Keep the hash compatible with saved Chat and queue upload attempts.
+	const taskType = "planning";
 	const [files, change] = useView<FileEntry[]>(view, "files", item?.attachments ?? []);
 	const [attempt, save] = useView<{ id: string; hash: string; steer?: boolean } | undefined>(view, "intentId", undefined);
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
@@ -172,7 +173,7 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 	const running = controls && activeTurn(controls.snapshot);
 	const steerable = running && controls.snapshot.capabilities?.includes("steer");
 	const busy = running || controls?.snapshot.controller === "busy";
-	const label = chat ? busy ? "Queue message" : "Send message" : queue ? "Save draft" : "Start task";
+	const label = chat ? busy ? "Queue message" : "Send message" : "Save draft";
 	// Capture unchanged fields too. On recovery the host may already be
 	// showing a different revision, so its defaults no longer apply.
 	useLayoutEffect(() => {
@@ -250,7 +251,7 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 			const remember = () => save({ hash, id: requestId, steer });
 			if (!chat) remember();
 			controls?.echo({ ...echo, status: "Sending…" });
-			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt, title, laneId, taskType,
+			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt, title, laneId,
 				chat: controls?.snapshot, quote, steer, beforeDelivery: remember, requestId, retry, edit: !!item }, entries => {
 					if (!controller.signal.aborted) change(entries);
 				}, controller.signal);
@@ -278,15 +279,11 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 	}
 	return <section className={"composer" + (controls ? " reply" : "")}>
 		<fieldset disabled={sending && !controls}>
-			{!controls && <legend>{chat ? "Reply" : queue ? "Queue draft" : "New task"}</legend>}
+			{!controls && <legend>{chat ? "Reply" : "Queue draft"}</legend>}
 			{closed && <p role="status">Chat is closed. Select unsent text to copy it or remove files below.</p>}
 			<small className="recipient">{controls ? controls.target : scope.project || "General Chat"}{chat && " / " + scope.owner}
 				{(item || onDiscard) && " · Revision " + scope.version}</small>
 			{queue && <label>Title<input value={title} readOnly={readOnly} maxLength={120} onChange={e => rename(e.target.value)} /></label>}
-			{scope.kind === "launch" && <label>Task type<select value={taskType}
-				onChange={e => choose(e.target.value === "planning" ? "planning" : "implementation")}>
-				<option value="planning">Planning</option><option value="implementation">Implementation</option>
-			</select><small>Chat with project defaults</small></label>}
 			{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
 				<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
 			<DraftField scope={view} editor={controls?.editor} submit={controls && (() => send())} readOnly={readOnly} original={item?.prompt} label={chat ? "Message" : "Brief"} />

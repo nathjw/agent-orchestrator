@@ -11920,3 +11920,16 @@ func TestSpawnSessionPrefixBranches(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidTaskLaunchDefaultsChanged(t *testing.T) {
+	st := newFakeStore()
+	p := domain.ProjectRecord{ID: "lab", Config: domain.ProjectConfig{AutoReview: true, Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}}
+	settings := LaunchDefaults(p, "")
+	p.Config.AutoReview = false
+	st.projects["lab"] = p
+	m := New(Deps{Store: st, Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}})
+	_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "lab", Harness: settings.Worker, ExpectedLaunchKey: settings.Key})
+	if !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatalf("changed review policy: %v", err)
+	}
+}

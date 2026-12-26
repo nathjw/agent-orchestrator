@@ -106,6 +106,20 @@ class AndroidTransportTest {
                 val staged = next("12")
                 assertEquals(201.0, staged["status"])
                 assertEquals(listOf(".ao/attachments/attachment-0123456789.txt"), (staged["body"] as Map<*, *>)["paths"])
+                send("40", "getTaskLaunch", mapOf("projectId" to "lab", "worker" to "codex"))
+                val config = (next("40")["body"] as Map<*, *>)["defaults"] as Map<*, *>
+                val launchScope = scope + mapOf("owner" to "lab", "instance" to "lab", "kind" to "launch", "draft" to "new")
+                val source = documents.import(FileScope.parse(host.handle, launchScope), "field.txt", "text/plain",
+                    "survey notes".byteInputStream(), Work())
+                val body = mapOf("displayName" to "Report", "prompt" to "Compare", "clientRequestId" to "first-launch",
+                    "taskType" to "planning", "harness" to "codex", "requestedOutput" to "artifact",
+                    "maxCostUsd" to 12, "expectedLaunchKey" to config["key"]!!, "expectedDefaultAccountId" to "device",
+                    "workflowRef" to "team.research@1", "workflowReaderKey" to "b".repeat(64),
+                    "taskGroup" to mapOf("group" to mapOf("id" to "park", "revision" to 1)))
+                send("41", "spawnSession", upload + mapOf("scope" to launchScope, "body" to body, "ids" to listOf(source.id)))
+                assertEquals(201.0, next("41")["status"])
+                send("42", "getTaskReceipt", mapOf("projectId" to "lab", "clientRequestId" to "first-launch"))
+                assertEquals("lab-1", (next("42")["body"] as Map<*, *>)["sessionId"])
                 documents.close()
                 send("13", "stageSessionAttachments", upload)
                 assertEquals("STALE", next("13")["failure"])

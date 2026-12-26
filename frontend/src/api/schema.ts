@@ -2077,6 +2077,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/task-launch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview project worker and ordered reviewer defaults */
+        get: operations["getTaskLaunch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-receipts/{clientRequestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Look up a task creation without starting work */
+        get: operations["getTaskReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/tasks/{sessionId}/group": {
         parameters: {
             query?: never;
@@ -7242,6 +7276,17 @@ export interface components {
             reason?: "accepted" | "prs_settled";
             requestId: string;
         };
+        ControllersTaskLaunchResponse: {
+            chatHarnesses: string[];
+            defaults: components["schemas"]["SessionManagerTaskLaunchDefaults"];
+            outputs: string[];
+        };
+        ControllersTaskReceiptResponse: {
+            clientRequestId: string;
+            projectId: string;
+            /** @description Empty if no task has been recorded for this request. */
+            sessionId: string;
+        };
         ControllersTaskTypesResponse: {
             types: components["schemas"]["DomainTaskTypeOption"][];
         };
@@ -9560,6 +9605,16 @@ export interface components {
             targetMode: "chat" | "tui";
             transition?: components["schemas"]["SessionInterfaceTransition"];
         };
+        SessionManagerTaskLaunchDefaults: {
+            autoReview: boolean;
+            config: components["schemas"]["AgentConfig"];
+            defaultWorker: string;
+            key: string;
+            projectId: string;
+            reviewers: components["schemas"]["DomainReviewerConfig"][];
+            worker: string;
+            workersRequestReview: boolean;
+        };
         SessionMemoryContextResponse: {
             directory: string;
             workspacePath: string;
@@ -10234,6 +10289,10 @@ export interface components {
             displayNameExplicit?: boolean;
             effort?: string;
             effortOverride?: boolean;
+            /** @description Require this new-session default account, including a CLI login. Exclusive with accountId. */
+            expectedDefaultAccountId?: string;
+            /** @description Require the reviewed project worker and review defaults at launch. */
+            expectedLaunchKey?: string;
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "opencode-v2" | "deepseek-harness";
             issueId?: string;
@@ -10262,6 +10321,8 @@ export interface components {
             /** @description Revalidate this panel preview against the host before binding the review team. */
             workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
+            /** @description Require the workflow reader settings shown in this launch preview. */
+            workflowReaderKey?: string;
             workflowRef?: string;
         };
         SpawnSessionResponse: {
@@ -11426,6 +11487,7 @@ export interface components {
             definition: components["schemas"]["WorkflowDefinition"];
             delivery?: string[];
             digest?: string;
+            humanSteps?: string[];
             inputIssues?: components["schemas"]["WorkflowInputIssue"][];
             issueOwners?: components["schemas"]["WorkflowIssueOwner"][];
             issues?: string[];
@@ -11435,6 +11497,8 @@ export interface components {
             panelWorkflow?: string;
             reactive: boolean;
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];
+            /** @description Checks the effective reader accounts, models and efforts on this published launch. */
+            readerKey?: string;
             readers?: components["schemas"]["WorkflowReader"][];
             usesLead?: boolean;
             width: number;
@@ -19415,6 +19479,143 @@ export interface operations {
             };
         };
     };
+    getTaskLaunch: {
+        parameters: {
+            query?: {
+                worker?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskLaunchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                clientRequestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskReceiptResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     setTaskGroup: {
         parameters: {
             query?: never;
@@ -20798,6 +20999,8 @@ export interface operations {
     getWorkflowCatalogue: {
         parameters: {
             query?: {
+                /** @description Only active published task entry points, without authoring sources. */
+                launchOnly?: boolean;
                 /** @description Return archived versions separately for inspection and saved references. */
                 includeArchived?: boolean;
             };

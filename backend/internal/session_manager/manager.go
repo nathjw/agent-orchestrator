@@ -1154,6 +1154,9 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
+	if cfg.ExpectedLaunchKey != "" && (!project.ArchivedAt.IsZero() || LaunchDefaults(project, cfg.Harness).Key != cfg.ExpectedLaunchKey) {
+		return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+	}
 	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
 	defer cancelBudget()
 	budget = ctx
@@ -1356,7 +1359,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			cfg.WorkflowLaunch, err = resolver.ResolveWorkflow(ctx, cfg.ProjectID, flow.Selection{
 				Assign: assign || saved.RequestID != "" || saved.Brief != "",
 				Prompt: prompt, FileCount: ready,
-				PanelKey: cfg.WorkflowPanelKey, Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher, Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride}, Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
+				ReaderKey: cfg.WorkflowReaderKey, PanelKey: cfg.WorkflowPanelKey, Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher, Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride}, Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, err
 			}

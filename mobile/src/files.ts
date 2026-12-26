@@ -83,7 +83,7 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 
 export interface Submission extends Address {
 	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => void;
-	files: FileEntry[]; prompt: string; title: string; laneId: string; taskType: "planning" | "implementation";
+	files: FileEntry[]; prompt: string; title: string; laneId: string;
 	edit: boolean; requestId: string; retry: boolean;
 }
 
@@ -91,7 +91,7 @@ export interface Submission extends Address {
 // selection during submission. Recheck the owner and revision at the host.
 export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal):
 	Promise<{ notice: string; revision?: number; activityId?: string; turnId?: string }> {
-	const { files, scope, handle, prompt, requestId, taskType, title, laneId, edit } = input;
+	const { files, scope, handle, prompt, requestId, title, laneId, edit } = input;
 	const { project: projectId, owner: sessionId } = scope;
 	const checked = api.version;
 	const stale = new HostError("files", 409);
@@ -143,14 +143,8 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
 		return { turnId: body.turnId, notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
 	}
-	if (scope.kind === "launch") {
-		const { body } = await api.read("listProjects", {}, signal);
-		if (!body.projects.some(p => p.id === projectId && !p.archivedAt && !p.folderMissing)) throw stale;
-		const result = await api.write("spawnSession", { scope, ids, retained,
-			body: { prompt, taskType, clientRequestId: requestId } }, checked, signal);
-		if (result.body.session.projectId !== projectId || !result.body.session.id) throw stale;
-		return { notice: "Task created · " + result.body.session.id };
-	}
+	// Direct launches require the separate review and receipt flow.
+	if (scope.kind !== "queue") throw stale;
 	const itemId = edit ? scope.owner : "wq-" + requestId;
 	if (input.retry || edit) {
 		try {
