@@ -6,7 +6,7 @@ import { foreground, type SnapshotData } from "./foreground";
 
 const disconnected = () => () => {};
 
-export function useProjects(host: Host | undefined, busy: string, reconnect: () => void, revoked: () => void) {
+export function useProjects(host: Host | undefined, busy: string, reconnect: () => void, revoked: (storageFailed: boolean) => void) {
 	const [generation, bind] = useState<string>();
 	const [client, setClient] = useState<PairedClient>();
 	const writable = useSyncExternalStore(client?.observeReadiness ?? disconnected, () => client?.writable ?? false);
@@ -50,7 +50,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 			setFailure(error);
 			if (error.body?.code === "DEVICE_REVOKED" || error.failure === "STORAGE") {
 				setData(undefined);
-				callbacks.current.revoked();
+				callbacks.current.revoked(error.failure === "STORAGE");
 			}
 		});
 		current.current = connection;

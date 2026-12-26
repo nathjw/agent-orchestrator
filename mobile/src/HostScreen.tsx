@@ -140,10 +140,10 @@ export function HostScreen({ port, initial, view }: Props) {
 	}
 
 	const feed = useProjects(selected, busy, () => {
-		if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, true);
-	}, () => void run({ op: "hosts" }, true));
+		if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
+	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
 
-	async function run(command: Command, refresh = false) {
+	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
 		if (pending.current && command.op !== "forget") return;
 		feed.pause();
 		pending.current?.abort();
@@ -168,7 +168,9 @@ export function HostScreen({ port, initial, view }: Props) {
 			}
 			if (refresh) {
 				if (!showing) setNotice("");
-				if (!next || result.error === "STORAGE") reportFailure(messages.STORAGE, next);
+				if (refresh === "revocationStorageFailure") {
+					reportFailure("Secure storage couldn’t save the revocation. The old pairing and drafts may return after restart.", next);
+				} else if (!next || result.error === "STORAGE") reportFailure(messages.STORAGE, next);
 				else if (!showing) setFailure(undefined);
 				else if (!result.error) {
 					setFailure(previous => previous?.op === "reconnect" && previous.handle === handle ? undefined : previous);
@@ -212,7 +214,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	useEffect(() => {
 		if (needsRefresh.current && document.visibilityState === "visible") {
 			needsRefresh.current = false;
-			if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, true);
+			if (active && selected?.status !== "REVOKED") void run({ op: "reconnect", handle: active }, "refresh");
 		}
 	}, [active, selected?.status, showing]);
 

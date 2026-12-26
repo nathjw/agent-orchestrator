@@ -9,7 +9,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-it("displays live projects, protects offline edits and rechecks on network change, silence, foreground and revocation", async () => {
+function setup() {
 	vi.useFakeTimers();
 	const host = { handle: "a".repeat(36), label: "Lab", status: "ONLINE" as const, address: "https://lab.invalid" };
 	const initial = { active: host.handle, hosts: [host], workspace: "" };
@@ -34,6 +34,23 @@ it("displays live projects, protects offline edits and rechecks on network chang
 		expect(operations.at(-1)?.op).toBe("listProjects");
 		await respond(api, { ...operations.at(-1), status: 200, body: { projects: [{ name: label, id: "same" }] } });
 	}
+	return { host, initial, port, api, app, probes, respond, connected, operations, control };
+}
+
+it("keeps a revocation storage warning after a successful in-memory host refresh", async () => {
+	const { host, initial, port, api, probes, respond, connected, operations } = setup();
+	await connected("First");
+	await respond(api, { ...operations.at(-2), failure: "STORAGE" });
+	expect(probes().at(-1)?.op).toBe("hosts");
+	await respond(port, { id: probes().at(-1)!.id,
+		result: { ...initial, hosts: [{ ...host, status: "REVOKED" }], error: "" } });
+	expect(screen.getByText(/Selected · Revoked/)).toBeVisible();
+	expect(screen.queryByText("First")).toBeNull();
+	expect(screen.getByRole("alert")).toHaveTextContent(/Secure storage.*drafts may return after restart/);
+});
+
+it("displays live projects, protects offline edits and rechecks on network change, silence, foreground and revocation", async () => {
+	const { host, initial, port, api, app, probes, respond, connected, operations, control } = setup();
 	await connected("First");
 	expect(screen.getByText("First")).toBeVisible();
 	expect(screen.getByText(/Last synced/)).toBeVisible();

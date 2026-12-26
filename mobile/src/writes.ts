@@ -41,7 +41,7 @@ export class WriteAttempt {
 		if (this.outcome !== "ready" && !(retry && this.outcome === "uncertain" && this.intent.operation === "createDraft")) {
 			return Promise.resolve(this.outcome);
 		}
-		this.pending = this.run(client, retry).finally(() => { this.pending = undefined; });
+		this.pending = this.run(client).finally(() => { this.pending = undefined; });
 		return this.pending;
 	}
 
@@ -65,19 +65,21 @@ export class WriteAttempt {
 		}
 	}
 
-	private async run(client: PairedClient, retry: boolean): Promise<State> {
+	private async run(client: PairedClient): Promise<State> {
 		const { operation, args } = this.intent;
 		const version = client.version;
+		// A saved draft may have moved and its original lane may no longer exist.
+		if (operation === "createDraft" && this.outcome === "uncertain") {
+			if (await this.reconcile(client)) return this.outcome;
+		}
 		const { body } = await client.read("getProjectWorkQueue", { projectId: args.projectId });
 		this.check(client);
 		if (!body.lanes.some(lane => lane.id === args.body.laneId && lane.projectId === args.projectId)) {
 			return this.outcome = "conflict";
 		}
-		if (operation === "moveWorkQueueItem" || retry) {
+		if (operation === "moveWorkQueueItem") {
 			const item = await this.reconcile(client);
-			if (operation === "moveWorkQueueItem") {
-				if (!item || item.revision !== args.body.revision) return this.outcome = "conflict";
-			} else if (item) return this.outcome;
+			if (!item || item.revision !== args.body.revision) return this.outcome = "conflict";
 		}
 		this.check(client);
 		if (client.version !== version) throw new HostError(operation, 0, undefined, undefined, "STALE");

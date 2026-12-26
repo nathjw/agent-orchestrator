@@ -100,6 +100,29 @@ it("deduplicates events, reconciles gaps, coalesces bursts and discards late eve
 	expect(vi.getTimerCount()).toBe(0);
 });
 
+it("publishes each active snapshot during sustained change traffic and gates writes until a quiet read", async () => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const update = vi.fn();
+	const client = foreground(f.port, a, update, vi.fn());
+	f.deliver({ event: { type: "cursor", seq: "0" } });
+	for (let n = 1; n <= 3; n++) {
+		await vi.advanceTimersByTimeAsync(500);
+		expect(f.ops().filter(op => op === "listProjects")).toHaveLength(n);
+		f.event(String(n));
+		f.reply(projects("Lab " + n));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Lab " + n)));
+		expect(client.writable).toBe(false);
+	}
+	await vi.advanceTimersByTimeAsync(500);
+	f.reply(projects("Current"));
+	await vi.advanceTimersByTimeAsync(1000);
+	expect(update).toHaveBeenCalledTimes(4);
+	expect(client.writable).toBe(true);
+	client.close();
+});
+
 it("coalesces taps, never replays on reconnect and checks the original receipt before an explicit identical retry", async () => {
 	const f = fixture();
 	const client = new PairedClient(f.port, a, vi.fn());
@@ -120,11 +143,12 @@ it("coalesces taps, never replays on reconnect and checks the original receipt b
 	expect(await attempt.submit(next)).toBe("uncertain");
 	expect(f.ops()).toEqual(["getProjectWorkQueue", "createDraft", "cancel"]);
 	const retry = attempt.submit(next, true);
-	f.reply(queue);
-	await Promise.resolve();
 	expect(f.sent.at(-1)).toMatchObject({ op: "getWorkQueueItem", args: { itemId: "wq-abc" } });
 	f.reply({ code: "WORK_ITEM_NOT_FOUND" }, 404);
 	await Promise.resolve();
+	await Promise.resolve();
+	expect(f.sent.at(-1)?.op).toBe("getProjectWorkQueue");
+	f.reply(queue);
 	await Promise.resolve();
 	expect(f.sent.at(-1)).toMatchObject({ op: "createDraft", args: draft() });
 	f.reply({ item: { id: "wq-abc", projectId: "same" } }, 201);
@@ -163,7 +187,7 @@ it("blocks an invalidated preflight and re-reads a conflicting revision without 
 	client.close();
 });
 
-it("stops at a recorded draft after a lost acknowledgement and refuses cross-host recovery", async () => {
+it("finds a moved draft after the original lane was deleted and refuses cross-host recovery", async () => {
 	const f = fixture();
 	const old = new PairedClient(f.port, a, vi.fn());
 	old.reconciled(0);
@@ -180,10 +204,13 @@ it("stops at a recorded draft after a lost acknowledgement and refuses cross-hos
 	const next = new PairedClient(f.port, { ...a, generation: "3".repeat(36) }, vi.fn());
 	next.reconciled(0);
 	const retry = attempt.submit(next, true);
-	f.reply(queue);
-	await Promise.resolve();
-	f.reply({ item: { projectId: "same", id: "wq-abc", revision: 2 } });
+	// Only the destination lane remains. A lane check before the receipt would report conflict.
+	const moved = { projectId: "same", id: "wq-abc", revision: 2, laneId: "destination" };
+	const remainingQueue = { lanes: [{ id: moved.laneId, projectId: moved.projectId }] };
+	f.reply(f.sent.at(-1)?.op === "getProjectWorkQueue" ? remainingQueue : { item: moved });
 	expect(await retry).toBe("recorded");
+	expect(attempt.current).toEqual(moved);
+	expect(f.ops()).toEqual(["getProjectWorkQueue", "createDraft", "cancel", "getWorkQueueItem"]);
 	expect(await attempt.submit(next, true)).toBe("recorded");
 	expect(f.ops().filter(op => op === "createDraft")).toHaveLength(1);
 	next.close();
