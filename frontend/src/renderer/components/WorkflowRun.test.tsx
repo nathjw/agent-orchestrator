@@ -416,6 +416,7 @@ function reader(data: unknown) {
 	const rendered = render(page());
 	return {
 		user: userEvent.setup(),
+		cache,
 		rerender: () => rendered.rerender(page()),
 		update: (updated: unknown) => act(async () => {
 			host.GET.mockResolvedValue({ data: updated });
@@ -423,6 +424,29 @@ function reader(data: unknown) {
 		}),
 	};
 }
+
+it("refreshes the selected turn estimate when a running assignment settles in place", async () => {
+	const panel = (settled: boolean) => {
+		const run = panelRun("pass", settled);
+		return { ...run, steps: run.steps.map(step => step.location.branch === "security" ? {
+			...step, status: settled ? "settled" : "running", agentSession: "reviewer", agentTurn: "second",
+			conversation: { policy: "reuse", state: "continued", scope: "panel", basis: "subject" },
+		} : step) };
+	};
+	const running = panel(false);
+	const { user, cache } = reader(running);
+	let amount = 0.01;
+	host.GET.mockImplementation(async path => ({ data: path.endsWith("/chat-costs")
+		? { turns: [{ turnId: "first", amount: 1 }, { turnId: "second", amount }] } : running }));
+	const overview = await screen.findByRole("region", { name: "Run overview" });
+	await user.click(within(overview).getByRole("button", { name: /Security.*Reviewing/ }));
+	await user.click(screen.getByRole("button", { name: "Open Run" }));
+	const details = within(screen.getByLabelText("Step details"));
+	await details.findByText("Turn estimate · $0.01");
+	amount = 0.05;
+	act(() => { cache.setQueryData(["workflow-run", "h", "lead"], panel(true)); });
+	await details.findByText("Turn estimate · $0.05");
+});
 
 it("keeps one host observer, chat position, keyboard focus and the chosen pass across expansion and new evidence", async () => {
 	const first = panelRun("first");

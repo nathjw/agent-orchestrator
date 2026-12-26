@@ -150,7 +150,8 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{!view.ended && node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
 		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
 		<AgentDetails card={card} choose={choose} />
-		{step?.agentTurn && step.agentSession && step.conversation && <TurnCost hostId={hostId} sessionId={step.agentSession} turnId={step.agentTurn} />}
+		{step?.agentTurn && step.agentSession && step.conversation && <TurnCost hostId={hostId}
+			sessionId={step.agentSession} turnId={step.agentTurn} settled={step.status === "settled" || !!step.receivedAt} />}
 		{step && <InputEvidence step={step} />}
 		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code>
 			{step?.conversation && <>

@@ -305,6 +305,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		}
 		slices.Sort(out.Blockers)
 		var cmds []gen.WorkflowCommand
+		// The event journal can overflow independently of the command
+		// history. Only missing commands can hide earlier reservations.
+		partialCommands := before > 0
 		if before > 0 {
 			if len(out.Events) == 0 {
 				return nil
@@ -317,7 +320,8 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			n := len(cmds)
 			historical := func(c gen.WorkflowCommand) bool { return c.Status == "settled" || c.Status == "retired" }
 			cmds = recentRows(&out, cmds, historical)
-			if len(cmds) < n {
+			partialCommands = len(cmds) < n
+			if partialCommands {
 				for _, cmd := range cmds {
 					if historical(cmd) {
 						out.OlderBefore = max(out.OlderBefore, cmd.Revision+1)
@@ -357,7 +361,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			return err
 		}
 		heads := prHeads(prs)
-		rounds := newReviewRounds(before > 0 || out.Truncated)
+		rounds := newReviewRounds(partialCommands)
 		versions := map[string]int64{}
 		for _, cmd := range cmds {
 			e, err := request(cmd)

@@ -289,9 +289,12 @@ export function Evidence({ step }: { step: Step }) {
 
 // A task agent can now have many assignments. Only an attributed turn
 // estimate belongs here, never the cumulative conversation total.
-export function TurnCost({ hostId, sessionId, turnId }: { hostId?: string; sessionId: string; turnId: string }) {
+export function TurnCost({ hostId, sessionId, turnId, settled }: {
+	hostId?: string; sessionId: string; turnId: string; settled: boolean;
+}) {
 	const { data } = useQuery({
-		queryKey: ["workflow-turn-costs", hostId, sessionId, turnId],
+		// A live turn can have partial readings. Fetch again when its receipt arrives.
+		queryKey: ["workflow-turn-costs", hostId, sessionId, turnId, settled],
 		retry: false,
 		queryFn: async ({ signal }) => {
 			const response = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/chat-costs", {

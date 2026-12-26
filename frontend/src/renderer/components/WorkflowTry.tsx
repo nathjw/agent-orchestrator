@@ -285,7 +285,7 @@ function SampleRounds({ steps, nodes, selected, choose }: {
 		row.push(index);
 		rows.set(key, row);
 		conversations.add(request.conversation.scope);
-		if (request.attempt === 1) count++;
+		if ((request.attempt ?? 1) === 1) count++;
 	}
 	if (![...rows.values()].some(row => row.length > 1)) return null;
 	return <section aria-label="Simulated conversations" className="space-y-2 rounded-lg border border-border bg-background p-3">
@@ -298,10 +298,10 @@ function SampleRounds({ steps, nodes, selected, choose }: {
 				<div className="grid grid-cols-2 gap-2">{row.map(i => {
 					const request = steps[i].request!;
 					const conv = request.conversation!;
-					const retry = request.attempt && request.attempt > 1;
+					const attempt = request.attempt ?? 1;
 					return <button key={request.key} type="button" aria-pressed={selected === i} onClick={() => choose(i)}
 						className="rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-muted aria-pressed:border-status-working aria-pressed:bg-status-working/10">
-						<span className={subtle}>Round {request.reviewRound ?? steps[i].location.round}{retry ? " · Retry " + (request.attempt! - 1) : <span className="sr-only"> · New assignment</span>}</span>
+						<span className={subtle}>Round {request.reviewRound ?? steps[i].location.round}{attempt > 1 ? " · Retry " + (attempt - 1) : <span className="sr-only"> · New assignment</span>}</span>
 						<span className="block font-medium">{conv.scope} · {label(conv.state)}</span>
 					</button>;
 				})}</div>

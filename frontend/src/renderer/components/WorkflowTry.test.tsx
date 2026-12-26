@@ -218,10 +218,14 @@ it.skipIf(!dir).each([[0, 6], [2, 4], [3, 3]])("engine inspections · pairs turn
 	expect(sample()).toHaveTextContent("lab.context-reviewer@1");
 });
 
-it.skipIf(!dir)("engine inspections · pairs both writer assignments in one simulated conversation", async () => {
+it.skipIf(!dir).each([true, false])("engine inspections · pairs both writer assignments in one simulated conversation (attempts present: %s)", async attempts => {
 	const user = userEvent.setup();
 	const published = JSON.parse(readFileSync(join(dir!, "spec-definition.json"), "utf8"));
-	host.POST.mockResolvedValue(fixture("spec"));
+	const trace = fixture("spec");
+	if (!attempts) {
+		for (const step of trace.data.steps) delete step.request?.attempt;
+	}
+	host.POST.mockResolvedValue(trace);
 	render(<WorkflowTry scope={scope} definition={published} repair={vi.fn()} />);
 	await user.click(trigger());
 	await user.click(await screen.findByRole("button", { name: "Play" }));

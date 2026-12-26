@@ -374,6 +374,24 @@ func panelConversation(t *testing.T, continued int) {
 				require.Equal(t, 2, step.Round)
 			}
 		}
+
+		// Observations can fill the journal without issuing another command.
+		for i := range historyWindow {
+			h.observe(Observation{Source: fmt.Sprintf("refresh-%d", i)})
+		}
+		recent := inspectStable(h)
+		require.True(t, recent.Truncated)
+		require.Len(t, recent.Events, historyWindow)
+		require.Len(t, recent.Steps, len(view.Steps))
+		for i, step := range recent.Steps {
+			require.Equal(t, view.Steps[i].ReviewRound, step.ReviewRound)
+		}
+		older, err := h.InspectHistory(h.ctx, h.id.Root, recent.OlderBefore)
+		must(t, err)
+		require.NotEmpty(t, older.Steps)
+		for _, step := range older.Steps {
+			require.Zero(t, step.ReviewRound)
+		}
 	}
 	h.observe(fact("taskCompleted", "Settlement", 1))
 	require.Equal(t, "success", h.view().State.Outcome)
