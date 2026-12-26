@@ -112,6 +112,11 @@ export function HostScreen({ port, initial, view }: Props) {
 		if (pending.current && command.op !== "forget") return;
 		pending.current?.abort();
 		const handle = "handle" in command ? command.handle : undefined;
+		function reportFailure(message: string, next?: Snapshot) {
+			// Native may commit a switch before replying. Keep unconfirmed switches visible in the picker.
+			const target = command.op === "select" && next?.active !== handle ? undefined : handle;
+			setFailure({ op: command.op, handle: target, message });
+		}
 		const controller = new AbortController();
 		pending.current = controller;
 		setBusy(command.op);
@@ -126,7 +131,7 @@ export function HostScreen({ port, initial, view }: Props) {
 			}
 			if (refresh) {
 				if (!showing) setNotice("");
-				if (!next || result.error === "STORAGE") setFailure({ op: command.op, handle, message: messages.STORAGE });
+				if (!next || result.error === "STORAGE") reportFailure(messages.STORAGE, next);
 				else if (!showing) setFailure(undefined);
 				else if (!result.error) {
 					setFailure(previous => previous?.op === "reconnect" && previous.handle === handle ? undefined : previous);
@@ -147,13 +152,12 @@ export function HostScreen({ port, initial, view }: Props) {
 				setNotice(command.op === "save" ? "Host saved." : command.op === "forget" ? "Forgotten on this phone." : "");
 			}
 			if (result.error && result.error !== "CANCELLED") {
-				// A failed selection write can leave the previous host active.
-				const target = command.op === "select" && next?.active !== handle ? undefined : handle;
-				setFailure({ op: command.op, handle: target, message: messages[result.error] });
+				reportFailure(messages[result.error], next);
 			}
 		} catch {
 			if (!controller.signal.aborted) {
-				setFailure({ op: command.op, handle, message: "Connection interrupted. Reopen AO to check the saved pairing." });
+				reportFailure(command.op === "select" ? "Connection interrupted. Reopen AO to check which host is selected." :
+					"Connection interrupted. Reopen AO to check the saved pairing.");
 			}
 		} finally {
 			if (pending.current === controller) { pending.current = null; setBusy(""); }

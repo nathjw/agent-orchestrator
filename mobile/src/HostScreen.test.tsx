@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { HostScreen } from "./HostScreen";
 import type { NativePort } from "./bridge";
 import { HostScopes, parseResult, type Host, type Snapshot } from "./hosts";
@@ -161,6 +161,31 @@ it("releases pairing when a malformed envelope is rejected without an ID", async
 	await act(async () => { port.onmessage!(new MessageEvent("message", { data: '{"v":1,"error":"invalid"}' })); });
 	expect(button).toBeEnabled();
 	expect(port.onmessage).toBeNull();
+});
+
+it.each(["lost", "malformed"])("warns in the picker when a host switch reply is %s", async failure => {
+	const two = { ...one, hosts: [lab, other] };
+	const { latest, reply, port } = setup(two);
+	await reply(two);
+	const home = screen.getByRole("button", { name: /Home Verified/ });
+	vi.useFakeTimers();
+	try {
+		fireEvent.click(home);
+		expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+		await act(async () => {
+			if (failure === "lost") await vi.advanceTimersByTimeAsync(35000);
+			else port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: {} }) }));
+		});
+	} finally {
+		vi.useRealTimers();
+	}
+	expect(screen.getByRole("alert")).toHaveTextContent("Connection interrupted");
+	expect(screen.getByRole("button", { name: /Lab Selected/ })).toHaveAttribute("aria-pressed", "true");
+	expect(home).toBeEnabled();
+	fireEvent.click(home);
+	await reply({ ...two, active: other.handle });
+	expect(home).toHaveAttribute("aria-pressed", "true");
+	expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("keeps a delayed reconnect error out of another host’s settings", async () => {
