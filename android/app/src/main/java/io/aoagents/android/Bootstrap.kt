@@ -17,6 +17,8 @@ internal fun assetPath(url: String, mainFrame: Boolean, method: String): String?
 private class Request(val id: String, val command: Command, val view: String)
 internal const val MAX_WORKSPACE = 131072
 private val editorFields = setOf("page", "label", "address", "field", "start", "end", "listTop", "detailTop")
+// Same authority characters as destination(), allowing an unfinished host or port.
+private val draftAddress = Regex("""(?i)(?:https?://)?[a-z0-9.\-:\[\]]*/?""")
 private val validId = Regex("[1-9][0-9]{0,15}")
 private val operations = mapOf(
     "bootstrap" to emptySet(), "ready" to emptySet(), "cancel" to emptySet(), "hosts" to emptySet(),
@@ -55,6 +57,7 @@ private fun parse(raw: String): Request? {
             val edit = json.fromJson(view) as? Map<*, *> ?: return null
             if (edit["page"] != handle || edit.keys.any { it !is String || it !in editorFields }) return null
             if (edit.values.any { it !is String && it !is Number }) return null
+            if ("address" in edit && !draftAddress.matches((edit["address"] as? String ?: return null).trim())) return null
         }
         return Request(id, Command(op, handle, editor = view), "")
     }
@@ -107,7 +110,7 @@ internal class Bootstrap(
         }
         // Serialize local checkpoints on the registry worker, independently
         // of the one cancellable network operation. Survive Activity teardown.
-        if ((op == "checkpoint" || op == "editor") && mounted) {
+        if (request.command.local && mounted) {
             dispatch(request.command, Work()) {}
             return
         }

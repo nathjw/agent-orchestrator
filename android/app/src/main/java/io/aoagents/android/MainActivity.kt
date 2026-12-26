@@ -3,6 +3,7 @@ package io.aoagents.android
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -23,7 +24,6 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.IOException
-import java.util.concurrent.Executors
 
 private const val STORAGE_ERROR = """{"error":"STORAGE"}"""
 private const val PORT = "aoBootstrap"
@@ -85,7 +85,7 @@ class MainActivity : Activity() {
     private var lastCheckpoint: Work? = null
 
     private fun dispatch(command: Command, work: Work, reply: (String) -> Unit) {
-        val local = command.op == "checkpoint" || command.op == "editor"
+        val local = command.local
         if (local) {
             if (command.op == lastLocalOp) lastCheckpoint?.cancel()
             lastLocalOp = command.op
@@ -95,11 +95,10 @@ class MainActivity : Activity() {
         }
         fun submit(code: String) {
             val context = applicationContext
-            worker.execute {
+            worker.execute(command) {
                 if (local && work.cancelled) return@execute
                 val result = try {
-                    val registry = hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
-                    registry.run(command, work, code)
+                    registry(context).run(command, work, code)
                 } catch (_: Exception) {
                     // Never serialize an exception, body or request into a diagnostic.
                     STORAGE_ERROR
@@ -126,8 +125,11 @@ class MainActivity : Activity() {
     }
 
     private companion object {
-        val worker = Executors.newSingleThreadExecutor()
+        val worker = RegistryWorker()
         var hosts: HostRegistry? = null
+
+        @Synchronized fun registry(context: Context) =
+            hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
     }
 
     @SuppressLint("SetJavaScriptEnabled") // Only packaged scripts on the app origin.

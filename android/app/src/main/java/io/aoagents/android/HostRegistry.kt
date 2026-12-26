@@ -1,6 +1,7 @@
 package io.aoagents.android
 
 import java.util.UUID
+import java.util.concurrent.Executors
 
 internal class Host(
     val handle: String,
@@ -44,12 +45,29 @@ internal class Command(
     val trusted: Boolean = false,
     val editor: String = "",
     val workspace: String = "",
-)
+) {
+    val local get() = op == "checkpoint" || op == "editor"
+}
 
-// Owned by one application worker, including across Activity replacements.
+// Drain prior checkpoints before dispatching a request (including a replacement
+// Activity's initial read). Later edits need never wait behind a network call.
+internal class RegistryWorker : AutoCloseable {
+    private val local = Executors.newSingleThreadExecutor()
+    private val requests = Executors.newSingleThreadExecutor()
+
+    fun execute(command: Command, block: () -> Unit) = local.execute {
+        if (command.local) block() else requests.execute { block() }
+    }
+
+    override fun close() {
+        local.shutdownNow()
+        requests.shutdownNow()
+    }
+}
+
 // Never key a cache or operation by a project ID or mutable origin alone.
 internal class HostRegistry(private val store: HostStore) {
-    private var state = store.read()
+    @Volatile private var state = store.read()
 
     private fun persist(next: RegistryState) {
         try {
@@ -59,18 +77,23 @@ internal class HostRegistry(private val store: HostStore) {
         }
     }
 
-    private fun commit(hosts: List<Host>, active: String = state.active, editor: HostEditor? = state.editor) {
-        val next = RegistryState(hosts, active, editor)
+    // Only network-free changes hold this lock. Derive every write from the
+    // latest immutable snapshot, including changes made during a probe.
+    @Synchronized private fun commit(change: RegistryState.() -> RegistryState) {
+        val next = state.change()
+        if (next === state) return
         persist(next)
         state = next
     }
 
     private fun host(handle: String) = state.hosts.firstOrNull { it.handle == handle } ?: fail(Status.CANCELLED)
 
-    private fun replace(host: Host, saved: Boolean = false) = commit(
-        state.hosts.map { if (it.handle == host.handle) host else it },
-        editor = state.editor?.takeUnless { saved && it.handle == host.handle },
-    )
+    private fun replace(host: Host, saved: Boolean) = commit {
+        val updated = hosts.map {
+            if (it.handle == host.handle) it.updated(host.label, host.address, host.status) else it
+        }
+        RegistryState(updated, active, editor?.takeUnless { saved && it.handle == host.handle })
+    }
 
     private fun pair(command: Command, code: String, work: Work) {
         if (state.hosts.size >= 32) fail(Status.LIMIT)
@@ -83,7 +106,7 @@ internal class HostRegistry(private val store: HostStore) {
             Host(UUID.randomUUID().toString(), command.label, address, id, daemon.register(code))
         }
         // The code is spent. Commit even if the Activity closed during registration.
-        commit(state.hosts + paired, paired.handle)
+        commit { RegistryState(hosts + paired, paired.handle, editor) }
         reconnect(paired, work)
     }
 
@@ -101,10 +124,12 @@ internal class HostRegistry(private val store: HostStore) {
             // A failed edit keeps the previous address. Revocation applies to
             // the whole device and takes effect even if storage is unavailable.
             if (failure.status == Status.REVOKED || (!changed && failure.status != Status.CANCELLED)) {
-                state = RegistryState(state.hosts.map {
-                    if (it === host) host.updated(status = failure.status) else it
-                }, state.active, state.editor)
-                if (failure.status == Status.REVOKED) persist(state)
+                synchronized(this) {
+                    state = RegistryState(state.hosts.map {
+                        if (it.handle == host.handle) it.updated(status = failure.status) else it
+                    }, state.active, state.editor)
+                    if (failure.status == Status.REVOKED) persist(state)
+                }
             }
             throw failure
         }
@@ -115,23 +140,25 @@ internal class HostRegistry(private val store: HostStore) {
             work.check()
             when (command.op) {
                 "hosts" -> Unit
-                "editor" -> {
+                "editor" -> commit {
                     val target = host(command.handle)
                     if (target.token.isEmpty()) fail(Status.CANCELLED)
-                    val editor = if (command.editor.isEmpty()) state.editor?.takeUnless { it.handle == target.handle }
+                    val draft = if (command.editor.isEmpty()) editor?.takeUnless { it.handle == target.handle }
                         else HostEditor(target.handle, command.editor)
-                    if (editor != state.editor) commit(state.hosts, editor = editor)
+                    if (draft == editor) this else RegistryState(hosts, active, draft)
                 }
-                "checkpoint" -> {
+                "checkpoint" -> commit {
                     val current = host(command.handle)
-                    if (current.handle != state.active || current.token.isEmpty()) fail(Status.CANCELLED)
-                    if (current.workspace != command.workspace) replace(current.updated(workspace = command.workspace))
+                    if (current.handle != active || current.token.isEmpty()) fail(Status.CANCELLED)
+                    if (current.workspace == command.workspace) this else RegistryState(hosts.map {
+                        if (it === current) it.updated(workspace = command.workspace) else it
+                    }, active, editor)
                 }
                 "pair" -> pair(command, code, work)
-                "forget" -> {
+                "forget" -> commit {
                     val forgotten = host(command.handle)
-                    val remaining = state.hosts - forgotten
-                    commit(remaining, if (state.active == forgotten.handle) remaining.firstOrNull()?.handle.orEmpty() else state.active)
+                    val remaining = hosts - forgotten
+                    RegistryState(remaining, if (active == forgotten.handle) remaining.firstOrNull()?.handle.orEmpty() else active, editor)
                 }
                 "save" -> {
                     val old = host(command.handle)
@@ -146,7 +173,7 @@ internal class HostRegistry(private val store: HostStore) {
                 }
                 "select", "reconnect" -> {
                     val selected = host(command.handle)
-                    if (command.op == "select") commit(state.hosts, selected.handle)
+                    if (command.op == "select") commit { RegistryState(hosts, selected.handle, editor) }
                     reconnect(selected, work)
                 }
                 else -> fail(Status.CANCELLED)
@@ -155,12 +182,13 @@ internal class HostRegistry(private val store: HostStore) {
         } catch (failure: Failure) {
             failure.status.name
         }
-        if (command.op == "checkpoint" || command.op == "editor") return json.toJson(mapOf("error" to error))
+        if (command.local) return json.toJson(mapOf("error" to error))
         // Only this projection crosses the bridge. No wire responses or exception text.
-        val result = mutableMapOf<String, Any>("hosts" to state.hosts.map { it.metadata() }, "active" to state.active, "error" to error)
+        val snapshot = state
+        val result = mutableMapOf<String, Any>("hosts" to snapshot.hosts.map { it.metadata() }, "active" to snapshot.active, "error" to error)
         // The caller can learn of a committed switch through any response.
-        result["workspace"] = state.hosts.find { it.handle == state.active }?.workspace.orEmpty()
-        if (command.op == "hosts") state.editor?.let { result["editor"] = it.view }
+        result["workspace"] = snapshot.hosts.find { it.handle == snapshot.active }?.workspace.orEmpty()
+        if (command.op == "hosts") snapshot.editor?.let { result["editor"] = it.view }
         return json.toJson(result)
     }
 }

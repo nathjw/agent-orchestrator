@@ -5,6 +5,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
@@ -225,6 +226,48 @@ class HostRegistryTest {
         assertEquals(first, run(Command("hosts"))["active"])
         assertEquals(second, run(Command("forget", first))["active"])
         run(Command("reconnect", first), "CANCELLED")
+    }
+
+    @Test fun stalledReconnectAllowsDurableEditsAndMergesLatestWorkspace() = stalledReconnect(false)
+
+    @Test fun revocationStillClearsEditsMadeDuringTheProbe() = stalledReconnect(true)
+
+    private fun stalledReconnect(revokeDuringProbe: Boolean) {
+        val handle = run(pair)["active"] as String
+        revoked = revokeDuringProbe
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        barrier = {
+            entered.countDown()
+            release.await(8, TimeUnit.SECONDS)
+        }
+        val draft = Command("editor", handle, editor = """{"page":"$handle","label":"Mid-edit"}""")
+        fun verifyColdStart() {
+            val restored = HostRegistry(store).run(Command("hosts"), Work())
+            val snapshot = json.fromJson(restored) as Map<*, *>
+            assertEquals(draft.editor, snapshot["editor"])
+            assertEquals("Mid-sentence", snapshot["workspace"])
+        }
+        RegistryWorker().use { worker ->
+            fun submit(command: Command, expected: String = "") = FutureTask { run(command, expected) }.also { task ->
+                worker.execute(command) { task.run() }
+            }
+            val reconnect = submit(Command("reconnect", handle), if (revokeDuringProbe) "REVOKED" else "")
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                submit(draft).get(2, TimeUnit.SECONDS)
+                submit(Command("checkpoint", handle, workspace = "Mid-sentence")).get(2, TimeUnit.SECONDS)
+                verifyColdStart()
+            } finally {
+                release.countDown()
+            }
+            reconnect.get(3, TimeUnit.SECONDS)
+            if (revokeDuringProbe) {
+                val state = store.read()
+                assertNull(state.editor)
+                assertEquals("", state.hosts.single().workspace)
+            } else verifyColdStart()
+        }
     }
 
     @Test fun cancellationClosesOutstandingProbe() {

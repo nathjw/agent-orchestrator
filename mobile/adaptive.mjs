@@ -10,13 +10,13 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	page.setDefaultTimeout(4000);
-	let saved, editor, view;
+	let saved, editor, view, finishSave;
 	let production = false;
 	const hosts = Array.from({ length: 18 }, (_, i) => ({
 		handle: i.toString(16).padStart(36, "0"), status: "ONLINE", address: "https://lab" + i + ".invalid", label: "Lab " + i,
 	}));
 	const commands = new Set();
-	await page.exposeFunction("native", raw => {
+	await page.exposeFunction("native", async raw => {
 		const { id, op, workspace, view: nextView } = JSON.parse(raw);
 		commands.add(op);
 		if (op === "checkpoint") {
@@ -28,6 +28,7 @@ try {
 			else editor = nextView;
 			return;
 		}
+		if (op === "save") await new Promise(resolve => { finishSave = resolve; });
 		const handle = production ? hosts[0].handle : "a".repeat(36);
 		const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" : {
 			hosts: production ? hosts : [{ handle, status: "ONLINE", address: "https://lab.invalid", label: "Linux lab" }],
@@ -175,6 +176,20 @@ try {
 	assert.equal(await page.getByLabel("Address").inputValue(), "lab.invalid:1234");
 	assert.equal(await page.getByRole("checkbox").isChecked(), false);
 	assert.ok(!("trusted" in JSON.parse(editor)) && !("confirm" in JSON.parse(editor)));
+	const address = page.getByLabel("Address");
+	for (const paste of ["https://user:example@lab.invalid", "https://lab.invalid/?key=example", "lab.invalid#example"]) {
+		await address.fill(paste);
+		assert.ok(await page.getByRole("button", { name: "Save changes" }).isDisabled());
+		assert.ok(!view.includes("example") && !editor.includes("example"));
+		view = "";
+		await page.reload();
+		assert.equal(await name.inputValue(), "Private edits");
+		assert.equal(await address.inputValue(), "");
+	}
+	await address.fill("https://lab.invalid:");
+	view = "";
+	await page.reload();
+	assert.equal(await address.inputValue(), "https://lab.invalid:");
 	await back();
 	await click("Discard");
 	assert.equal(editor, "");
@@ -183,7 +198,14 @@ try {
 	await page.getByRole("heading", { name: "Paired hosts" }).waitFor();
 	await click("Settings for Lab 0");
 	await name.fill("Renamed");
+	await address.fill("https://new.invalid");
 	await click("Save changes");
+	await page.getByText("Saving host…").waitFor();
+	await name.click({ force: true });
+	await page.keyboard.type("another edit");
+	assert.equal(await name.inputValue(), "Renamed");
+	assert.ok(await name.isDisabled() && await address.isDisabled());
+	finishSave();
 	await page.getByText("Host saved.").waitFor();
 	assert.equal(editor, "");
 	view = "";

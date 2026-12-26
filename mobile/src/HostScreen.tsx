@@ -35,13 +35,20 @@ interface Draft extends Fields { page: string; confirm: boolean }
 interface Position { field?: string; start?: number; end?: number; listTop?: number; detailTop?: number }
 const picker = { ...empty, page: "", confirm: false };
 
+// Accept unfinished host/port input, but never retain userinfo, paths, queries or fragments.
+function recoverableAddress(value: string) {
+	return /^(?:https?:\/\/)?[a-z0-9.:\[\]-]*\/?$/i.test(value.trim()) ? value : "";
+}
+
 function restored(view: string | undefined, initial: Snapshot): Draft & Position {
 	const fallback = initial.hosts.length ? picker : { ...picker, page: "pair" };
 	if (view) {
 		try {
 			const value = JSON.parse(view);
 			if ((value.page === "pair" || (!value.page && initial.hosts.length) || initial.hosts.some(h => h.handle === value.page)) &&
-				typeof value.label === "string" && typeof value.address === "string") return { ...value, trusted: false, confirm: false };
+				typeof value.label === "string" && typeof value.address === "string") {
+				return { ...value, address: recoverableAddress(value.address), trusted: false, confirm: false };
+			}
 		} catch { /* Discard an interrupted view. */ }
 	}
 	return fallback;
@@ -51,20 +58,22 @@ function requiresTrust(address: string, original?: Host) {
 	return !!address && !/^https:\/\//i.test(address) && address !== original?.address;
 }
 
-function HostFields({ draft, original, update }: {
-	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void;
+function HostFields({ draft, original, update, disabled }: {
+	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void; disabled?: boolean;
 }) {
 	const raw = draft.address.trim();
 	const target = raw.includes("://") ? raw : "http://" + raw;
-	const needsTrust = requiresTrust(raw, original);
+	const safe = recoverableAddress(raw);
+	const needsTrust = safe && requiresTrust(raw, original);
 	return <>
-		<label>Host name<input id="label" required maxLength={50} autoComplete="off" value={draft.label}
+		<label>Host name<input id="label" disabled={disabled} required maxLength={50} autoComplete="off" value={draft.label}
 			onChange={e => update({ label: e.target.value })} placeholder="Linux host" /></label>
-		<label>Address<input id="address" required maxLength={300} inputMode="url" autoCapitalize="none"
+		<label>Address<input id="address" disabled={disabled} required maxLength={300} inputMode="url" autoCapitalize="none"
 			spellCheck={false} autoComplete="off" value={draft.address} placeholder="host:port"
 			onChange={e => update({ address: e.target.value, trusted: false })} /></label>
-		{raw && <p className="target">Destination <bdi>{target}</bdi></p>}
-		{needsTrust && <label className="trust"><input id="trust" type="checkbox" required checked={draft.trusted}
+		{raw && (safe ? <p className="target">Destination <bdi>{target}</bdi></p> :
+			<p role="alert">{messages.ADDRESS}</p>)}
+		{needsTrust && <label className="trust"><input id="trust" disabled={disabled} type="checkbox" required checked={draft.trusted}
 			onChange={e => update({ trusted: e.target.checked })} />
 			I trust this network or tunnel. HTTP sends the code and device token without encryption.</label>}
 	</>;
@@ -259,7 +268,7 @@ export function HostScreen({ port, initial, view }: Props) {
 				current.end = input.selectionEnd ?? 0;
 			}
 			// Allowlist the editable fields. Pairing and trust never enter the registry.
-			const view = JSON.stringify({ page: draft.page, label: draft.label, address: draft.address, ...current });
+			const view = JSON.stringify({ page: draft.page, label: draft.label, address: recoverableAddress(draft.address), ...current });
 			remember(port, view);
 			if (editing && editing.status !== "REVOKED") {
 				const next = dirty ? view : "";
@@ -290,7 +299,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	}, [draft, dirty, editing, showing, spansFold, port, active]);
 
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
-	const canSubmit = !!fields.label && !!fields.address && (fields.trusted || !requiresTrust(fields.address, editing));
+	const canSubmit = !!fields.label && !!recoverableAddress(fields.address) && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
 		busy === "forget" ? "Forgetting…" : busy === "save" ? "Saving host…" : "Checking host…";
 	const status = <>
@@ -322,8 +331,8 @@ export function HostScreen({ port, initial, view }: Props) {
 					title: "Pair a host",
 					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
 				}}>
-					<form onSubmit={e => { e.preventDefault(); void run({ op: "pair", ...fields }); }}>
-						<HostFields draft={draft} update={patch => setDraft({ ...draft, ...patch })} />
+					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "pair", ...fields }); }}>
+						<HostFields draft={draft} disabled={busy === "pair"} update={patch => setDraft({ ...draft, ...patch })} />
 						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
 						{status}
 						<button disabled={!!busy || !canSubmit}><Icon name="server" />Continue to pairing code</button>
@@ -337,14 +346,14 @@ export function HostScreen({ port, initial, view }: Props) {
 				</> : <>
 					<h1 tabIndex={-1}>Host settings</h1>
 					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
-					<form onSubmit={e => { e.preventDefault(); void run({ op: "save", handle: editing.handle, ...fields }); }}>
-						<HostFields draft={draft} original={editing} update={patch => setDraft({ ...draft, ...patch })} />
+					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "save", handle: editing.handle, ...fields }); }}>
+						<HostFields draft={draft} original={editing} disabled={busy === "save"} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
 						<button disabled={!!busy || !canSubmit}>Save changes</button>
 					</form>
 					{editing.status !== "REVOKED" && <button className="secondary" disabled={!!busy}
 						onClick={() => run({ op: "reconnect", handle: editing.handle })}>Reconnect to saved address</button>}
-					<button className="danger" onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
+					<button className="danger" disabled={busy === "save"} onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
 				</> : selected && <>
 					<h1 tabIndex={-1}>{selected.label}</h1>
 					<p>{selected.address}</p>

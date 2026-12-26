@@ -86,6 +86,29 @@ it("restores editing position and reacts to Back without sending on recreation o
 	expect(restored.sent.filter(x => !["remember", "editor"].includes(x.op)).map(x => x.op)).toEqual(["reconnect"]);
 });
 
+it("allows edits during reconnect and unlocks the submitted draft after a failed save", async () => {
+	const { latest, reply, sent } = setup(one);
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Lab" }));
+	expect(latest().op).toBe("reconnect");
+	const name = screen.getByLabelText("Host name");
+	expect(name).toBeEnabled();
+	fill("Address", "new.invalid:3011");
+	expect(sent.filter(x => x.op === "editor").at(-1)?.view).toContain("new.invalid:3011");
+	await reply(one);
+	const trust = screen.getByRole("checkbox");
+	fireEvent.click(trust);
+	fireEvent.click(screen.getByText("Save changes"));
+	expect(latest().op).toBe("save");
+	expect(name).toBeDisabled();
+	expect(trust).toBeDisabled();
+	await reply(one, "OFFLINE");
+	expect(screen.getByLabelText("Address")).toHaveValue("new.invalid:3011");
+	expect(name).toBeEnabled();
+	expect(trust).toBeEnabled();
+	fill("Host name", "Retry");
+	expect(sent.filter(x => x.op === "editor").at(-1)?.view).toContain("Retry");
+});
+
 it("switches, renames, handles revoked access and forgets the last host while reconnecting", async () => {
 	const two = { hosts: [lab, other], active: lab.handle };
 	const { latest, reply, sent } = setup(two);

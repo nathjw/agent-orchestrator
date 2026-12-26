@@ -148,6 +148,16 @@ class BootstrapTest {
         edit("""{"page":"pair"}""")
         for (field in listOf("trusted", "confirm", "code")) edit("""{"page":"$handle","$field":"1"}""")
         assertTrue(commands.isEmpty())
+        for (address in listOf("https://user:example@lab.invalid", "lab.invalid/?key=example",
+            "lab.invalid#example", "https://lab.invalid/example", "lab.invalid%40example")) {
+            edit("""{"page":"$handle","address":"$address"}""")
+        }
+        assertTrue(commands.isEmpty())
+        for (address in listOf("lab:", "http://", "https://lab.invalid:9", "[::1]:")) {
+            edit("""{"page":"$handle","address":"$address"}""")
+            assertTrue(commands.single().editor.contains(address))
+            commands.clear()
+        }
         edit("""{"page":"$handle","label":"Draft","start":2,"end":4}""")
         edit("")
         assertEquals(2, commands.size)
