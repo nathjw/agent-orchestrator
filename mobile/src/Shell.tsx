@@ -1,0 +1,163 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronIcon, FileTextIcon, MessageSquareIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import logo from "../../frontend/assets/ao-logo.svg";
+import { Appearance, useBack } from "./Surface";
+import { useView } from "./Workspace";
+import { useWindow } from "./window";
+import type { Host } from "./hosts";
+
+const destinations = ["Inbox", "Tasks", "Queue", "More"] as const;
+type Destination = typeof destinations[number];
+type TaskTab = "Chat" | "Run" | "Changes" | "Results";
+export type Detail =
+	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string }
+	| { kind: "item"; item: string; revision: string }
+	| { kind: "settings"; page: string };
+export type Route = { page: Destination; detail?: Detail; compare?: boolean };
+export interface Navigation {
+	route: Route;
+	open: (detail: Detail) => void;
+	replace: (detail: Detail) => void;
+	compare: () => void;
+	back: () => boolean;
+}
+interface Screen {
+	list: (navigation: Navigation) => ReactNode;
+	detail?: (detail: Detail, navigation: Navigation) => ReactNode;
+	beside?: (detail: Detail, navigation: Navigation) => ReactNode;
+}
+
+interface FrameProps {
+	host?: Host;
+	project?: string;
+	switchContext?: () => void;
+	nav?: ReactNode;
+	children: ReactNode;
+	dual?: boolean;
+}
+
+export function Frame({ host, project, switchContext, nav, children, dual }: FrameProps) {
+	const [appearance, setAppearance] = useView({ project: "" }, "appearance", false);
+	const size = useWindow();
+	const spanning = dual && size.split;
+	const short = size.short || size.ime;
+	const bar = spanning && !size.horizontal ? size.safe : undefined;
+	const context = <>
+		<img src={logo} alt="" width="34" height="34" />
+		<span><strong>{project || "Agent Orchestrator"}</strong>{host && <small>
+			{host.label} · {host.status === "ONLINE" ? "Verified" : host.status === "STALE" ? "Not checked" : "Check connection"}
+		</small>}</span>
+	</>;
+	return <div className={"frame" + (short ? " short" : "") + (size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
+		<header style={bar}>
+			{switchContext ? <button className="context" onClick={switchContext}>{context}<ChevronIcon direction="down" /></button>
+				: <div className="context">{context}</div>}
+			<button className="ghost" aria-label="Appearance" onClick={() => setAppearance(true)}>
+				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+					<circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" />
+				</svg>
+			</button>
+		</header>
+		{children}
+		{nav && <nav style={bar} aria-label="Main">{nav}</nav>}
+		{appearance && <Appearance close={() => setAppearance(false)} />}
+	</div>;
+}
+
+export function Tabs<T extends string>({ tabs, current, select }: {
+	tabs: readonly T[]; current: T; select: (tab: T) => void;
+}) {
+	return <div className="tabs" role="group" aria-label="Task view">
+		{tabs.map(tab => <button key={tab} aria-pressed={current === tab} onClick={() => select(tab)}>{tab}</button>)}
+	</div>;
+}
+
+const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon, More: MoreHorizontalIcon,
+	Queue: () => <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
+		<path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12" /></svg> };
+
+export function Shell({ host, project, screens, switchContext, needsAttention }: {
+	host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+	switchContext?: () => void; needsAttention?: boolean;
+}) {
+	const scope = { project: project.id };
+	const available = destinations.filter(page => screens[page]);
+	// A foreground refresh can change attention counts without navigating.
+	const [home] = useState<Destination>(() => needsAttention && screens.Inbox ? "Inbox" : screens.Tasks ? "Tasks" : available[0]);
+	const [history, save] = useView<Route[]>(scope, "history", [{ page: home }]);
+	const [collapsed, collapse] = useView(scope, "collapsed", false);
+	const route = history.at(-1)!;
+	const screen = screens[route.page] ?? screens[home]!;
+	const detail = route.detail;
+	const compare = !!(route.compare && screen.beside);
+	const size = useWindow();
+	const [editing, setEditing] = useView(scope, "editing", false);
+	const trigger = useRef<HTMLElement | null>(null);
+	const dual = !!detail && (compare || !collapsed) && size.split;
+	const before = history.slice(0, -1);
+	const content = useRef<HTMLDivElement>(null);
+	function back() {
+		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
+		else if (before.length) save(before);
+		else return false;
+		return true;
+	}
+	useBack(back);
+	const navigation: Navigation = {
+		route, back,
+		open: next => {
+			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
+			save([...history, { page: route.page, detail: next }]);
+		},
+		replace: next => save([...before, { ...route, detail: next,
+			compare: next.kind === "task" && next.tab !== "Chat" && compare }]),
+		compare: () => save([...before, { ...route, compare: !compare }]),
+	};
+	const showSide = compare && (dual || editing);
+	const showDetail = !!detail && (!showSide || dual);
+	const showList = !detail || (dual && !compare);
+	const previous = useRef(route);
+	useLayoutEffect(() => {
+		if (previous.current === route) return;
+		const changed = previous.current.page !== route.page || !!previous.current.detail !== !!detail ||
+			previous.current.compare !== route.compare;
+		previous.current = route;
+		if (!changed) return;
+		if (!detail && trigger.current?.isConnected && trigger.current !== document.body) {
+			trigger.current.focus({ preventScroll: true });
+			trigger.current = null;
+		} else {
+			content.current?.querySelector<HTMLElement>(showDetail ? ".primary" : ".master")?.focus({ preventScroll: true });
+		}
+	}, [route, detail, showDetail]);
+
+	return <Frame host={host} project={project.label} switchContext={switchContext} dual={dual}
+		nav={available.map(page => {
+			const Icon = icons[page];
+			return <button key={page} aria-current={route.page === page ? "page" : undefined}
+				onClick={() => { trigger.current = null; save([{ page }]); }}><Icon />{page}</button>;
+		})}>
+		<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
+			style={dual ? size.grid : undefined}>
+			<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
+				{screen.list(navigation)}
+			</div>
+			<div className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
+				onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
+				onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
+				{showSide && !dual && <button className="ghost" onClick={back}>Back to evidence</button>}
+				{compare && detail && screen.beside?.(detail, navigation)}
+			</div>
+			<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
+				{detail && <>
+					<div className="bar">
+						<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
+						{size.split && !compare && <button className="ghost" onClick={() => collapse(!collapsed)}>
+							{collapsed ? "Show list" : "Hide list"}</button>}
+					</div>
+					{screen.detail?.(detail, navigation)}
+				</>}
+			</div>
+		</div>
+	</Frame>;
+}

@@ -5,8 +5,14 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import threading
 from xml.etree import ElementTree
+
+
+adaptive = sys.argv[1:] == ["--adaptive"]
+package = "io.aoagents.android.fixture" if adaptive else "io.aoagents.android.debug"
+component = package + "/io.aoagents.android.MainActivity"
 
 
 def adb(*args):
@@ -19,13 +25,13 @@ def find(description, predicate):
         if "</hierarchy>" not in xml:
             continue
         for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
-            if node.get("package") == "io.aoagents.android.debug" and predicate(node.attrib):
+            if node.get("package") == package and predicate(node.attrib):
                 return node.attrib
     raise RuntimeError("Missing " + description)
 
 
 def text(value):
-    return find(value, lambda node: value.lower() in node["text"].lower())
+    return find(value, lambda node: value.lower() in (node["text"] + node["content-desc"]).lower())
 
 
 def pairing_button(enabled):
@@ -34,8 +40,12 @@ def pairing_button(enabled):
                 n["text"] == "Continue to pairing code" and n["enabled"] == str(enabled).lower())
 
 
+def bounds(node):
+    return list(map(int, re.findall(r"-?\d+", node["bounds"])))
+
+
 def tap(node):
-    left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+    left, top, right, bottom = bounds(node)
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
@@ -100,6 +110,69 @@ class Listener(BaseHTTPRequestHandler):
 if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
     raise RuntimeError("Expected an isolated emulator")
 
+def check_adaptive():
+    # The AVD's physical width is 1080 pixels. Use actual Android configuration
+    # changes and WebView accessibility nodes, without enabling inspection.
+    tap(text("Compare tile providers"))
+    tap(text("Results"))
+    text("Offline map coverage")
+    adb("shell", "wm", "size", "2260x2400")
+    tap(text("Beside chat"))
+    text("Reply to lead")
+    def field(node):
+        return node["class"] == "android.widget.EditText"
+
+    tap(find("reply", field))
+    find("focused reply", lambda n: field(n) and n["focused"] == "true")
+    type_value("CheckRoute")
+    find("edited reply", lambda n: field(n) and n["text"] == "CheckRoute")
+    key("DPAD_LEFT")
+    adb("shell", "wm", "size", "1440x2110")
+    find("split window reply", lambda n: field(n) and n["text"] == "CheckRoute")
+    adb("shell", "wm", "size", "reset")
+    find("folded reply", lambda n: field(n) and n["text"] == "CheckRoute")
+    adb("shell", "wm", "size", "2260x2400")
+    adb("shell", "settings", "put", "system", "font_scale", "1.5")
+    find("large type reply", lambda n: field(n) and n["text"] == "CheckRoute")
+    adb("shell", "settings", "put", "system", "font_scale", "1.0")
+    text("Offline map coverage")
+    adb("shell", "am", "start", "-W", "-S", "-n", component)
+    find("restored draft", lambda n: field(n) and n["text"] == "CheckRoute" and n["focused"] == "true")
+    type_value("X")
+    find("restored cursor", lambda n: field(n) and n["text"] == "CheckRoutXe")
+    # Move focus off the keyboard before testing app navigation.
+    tap(text("Offline map coverage"))
+    key("BACK")
+    text("Beside chat")
+    key("BACK")
+    text("Reply to lead")
+    key("BACK")
+    text("Tune map contrast")
+    tap(text("Queue"))
+    tap(text("Retry interrupted downloads"))
+    tap(text("Edit brief"))
+    adb("shell", "wm", "size", "960x1040")
+    text("Edit work item")
+    key("BACK")
+    text("Edit brief")
+    adb("shell", "wm", "size", "2260x2400")
+    tap(text("More"))
+    tap(text("Test separating fold"))
+    tap(text("Tasks"))
+    tap(text("Compare tile providers"))
+    text("Reply to lead")
+    if bounds(text("Tune map contrast"))[2] > 1090 or bounds(text("Reply to lead"))[0] < 1170:
+        raise RuntimeError("Control under separating hinge")
+    if registrations != 1 or health_checks != 1:
+        raise RuntimeError("Unexpected network action on layout change")
+    print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
+
+
+if adaptive:
+    adb("install", "-r", "app/build/outputs/apk/fixture/app-fixture.apk")
+    adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+    adb("shell", "am", "start", "-W", "-S", "-n", component)
+
 with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = adb("reverse", "tcp:0", "tcp:" + str(server.server_port)).strip()
@@ -129,8 +202,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         type_value(code)
         key("ENTER")
         text("Pairing saved")
-        adb("shell", "am", "start", "-W", "-S", "-n",
-            "io.aoagents.android.debug/io.aoagents.android.MainActivity")
+        adb("shell", "am", "start", "-W", "-S", "-n", component)
+        if adaptive:
+            check_adaptive()
+            sys.exit(0)
         text("Verified")
         if registrations != 1 or health_checks != 2:
             raise RuntimeError("Unexpected registration or health check count")

@@ -1,0 +1,96 @@
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { XIcon } from "../../packages/product-ui/src/icons";
+import { SaveWarning, useAppearance } from "./Workspace";
+import { useWindow } from "./window";
+
+// Native Back and hardware Escape share one path. Modal dialogs own the
+// first step, including confirmation nested inside an editor.
+export function useBack(back: () => boolean) {
+	useLayoutEffect(() => {
+		window.aoBack = () => {
+			const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+			if (!dialog) return back();
+			dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+			return true;
+		};
+		function escape(event: KeyboardEvent) {
+			if (event.key === "Escape" && !event.defaultPrevented && window.aoBack?.()) event.preventDefault();
+		}
+		window.addEventListener("keydown", escape);
+		return () => { delete window.aoBack; window.removeEventListener("keydown", escape); };
+	});
+}
+
+interface SheetProps {
+	title: string;
+	children: ReactNode;
+	actions?: ReactNode;
+	close: () => void;
+	dirty?: boolean;
+	discard?: () => void;
+	small?: boolean;
+}
+
+export function Sheet({ title, children, actions, close, dirty, discard, small }: SheetProps) {
+	const ref = useRef<HTMLDialogElement>(null);
+	const titleId = useId();
+	const [confirm, setConfirm] = useState(false);
+	const { safe } = useWindow();
+	const dismiss = () => dirty ? setConfirm(true) : close();
+	useLayoutEffect(() => {
+		const dialog = ref.current!;
+		const previous = document.activeElement;
+		const focused = dialog.querySelector<HTMLElement>("[data-restore-focus]");
+		dialog.showModal();
+		(focused ?? dialog.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
+		return () => {
+			// Nested dialogs are removed outside-in. Release the inner modal
+			// first so the original opener is no longer inert when focused.
+			for (const nested of dialog.querySelectorAll<HTMLDialogElement>("dialog[open]")) nested.close();
+			dialog.close();
+			if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+		};
+	}, []);
+	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-modal="true" className={small ? "sheet small" : "sheet"}
+		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
+		<div className="sheet-content">
+			<div className="bar">
+				<h2 tabIndex={-1} id={titleId}>{title}</h2>
+				<button className="ghost" aria-label={"Close " + title} onClick={dismiss}><XIcon /></button>
+			</div>
+			<div className="sheet-body"><SaveWarning />{children}</div>
+			{actions && <div className="actions">{actions}</div>}
+			{confirm && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setConfirm(false)}
+				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
+		</div>
+	</dialog>;
+}
+
+export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, children }: {
+	title: string; cancelLabel?: string; cancel: () => void; confirmLabel: string; confirm: () => void; children: ReactNode;
+}) {
+	return <Sheet title={title} close={cancel} small actions={<>
+		<button className="secondary" onClick={cancel}>{cancelLabel}</button>
+		<button onClick={confirm}>{confirmLabel}</button>
+	</>}><p>{children}</p></Sheet>;
+}
+
+export function Feedback({ state, children }: {
+	state: "loading" | "empty" | "stale" | "error" | "success"; children: ReactNode;
+}) {
+	return <p className={"feedback " + state} role={state === "error" ? "alert" : "status"}>{children}</p>;
+}
+
+export function Appearance({ close }: { close: () => void }) {
+	const { theme, setTheme, compact, setCompact } = useAppearance();
+	return <Sheet title="Appearance" close={close}>
+		<fieldset><legend>Theme</legend>
+			{(["light", "dark"] as const).map(value => <label className="choice" key={value}>
+				<input type="radio" name="theme" checked={value === theme} onChange={() => setTheme(value)} />
+				{value === "light" ? "Light" : "Dark"}
+			</label>)}
+		</fieldset>
+		<label className="choice"><input type="checkbox" checked={compact} onChange={() => setCompact(!compact)} />
+			Compact spacing</label>
+	</Sheet>;
+}

@@ -31,3 +31,4 @@ timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot
 timeout 120 adb shell cmd activity wait-for-broadcast-idle
 timeout 120 bash smoke.sh
 timeout 240 python3 pairing-smoke.py
+timeout 300 python3 pairing-smoke.py --adaptive

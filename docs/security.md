@@ -106,3 +106,12 @@ Revocation invalidates access on the phone. Forgetting removes local state
 and cancels work without revoking the device on the host. The device has
 normal paired authority on the daemon. UI restrictions do not create a
 restricted server role.
+
+Android stores private view state and unsent drafts in the same encrypted,
+backup-excluded registry as the pairing. The trusted frame can checkpoint up
+to 131072 UTF-16 code units per active handle. Kotlin returns only the selected
+handle’s workspace and erases its contents on forget or revocation. A storage
+failure leaves edits in memory and warns the user. Keep pairing codes, credentials,
+action requests and transient confirmations out of checkpoints. No draft uses
+WebView storage. Window callbacks expose only font scale, keyboard visibility
+and separating bounds relative to the inset WebView.

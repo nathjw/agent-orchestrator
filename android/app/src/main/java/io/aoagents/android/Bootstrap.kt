@@ -15,17 +15,18 @@ internal fun assetPath(url: String, mainFrame: Boolean, method: String): String?
 }
 
 private class Request(val id: String, val command: Command, val view: String)
+internal const val MAX_WORKSPACE = 131072
 private val validId = Regex("[1-9][0-9]{0,15}")
 private val operations = mapOf(
     "bootstrap" to emptySet(), "ready" to emptySet(), "cancel" to emptySet(), "hosts" to emptySet(),
-    "remember" to setOf("view"),
+    "remember" to setOf("view"), "checkpoint" to setOf("handle", "workspace"),
     "pair" to setOf("label", "address", "trusted"),
     "save" to setOf("handle", "label", "address", "trusted"),
     "select" to setOf("handle"), "reconnect" to setOf("handle"), "forget" to setOf("handle"),
 )
 
 private fun parse(raw: String): Request? {
-    if (raw.length > 4096) return null
+    if (raw.length > MAX_WORKSPACE * 2 + 512) return null
     val reader = JsonReader.of(Buffer().writeUtf8(raw))
     val fields = mutableMapOf<String, String>()
     reader.beginObject()
@@ -35,7 +36,7 @@ private fun parse(raw: String): Request? {
         fields[key] = when (key) {
             "v" -> if (reader.peek() == JsonReader.Token.NUMBER && reader.nextString() == "1") "1" else return null
             "trusted" -> reader.nextBoolean().toString()
-            "id", "op", "label", "address", "handle", "view" ->
+            "id", "op", "label", "address", "handle", "view", "workspace" ->
                 if (reader.peek() == JsonReader.Token.STRING) reader.nextString() else return null
             else -> return null
         }
@@ -44,7 +45,15 @@ private fun parse(raw: String): Request? {
     if (reader.peek() != JsonReader.Token.END_DOCUMENT || fields.remove("v") == null) return null
     val id = fields.remove("id")?.takeIf(validId::matches) ?: return null
     val op = fields.remove("op") ?: return null
-    if (fields.keys != operations[op] || op != "remember" && raw.length > 512) return null
+    if (fields.keys != operations[op]) return null
+    if (op == "checkpoint") {
+        val handle = fields.getValue("handle")
+        val workspace = fields.getValue("workspace")
+        if (!Regex("[a-f0-9-]{36}").matches(handle) || workspace.length > MAX_WORKSPACE) return null
+        return Request(id, Command(op, handle, workspace = workspace), "")
+    }
+    val limit = if (op == "remember") 4096 else 512
+    if (raw.length > limit) return null
     val label = fields["label"]?.trim().orEmpty()
     val address = fields["address"].orEmpty()
     val handle = fields["handle"].orEmpty()
@@ -82,6 +91,12 @@ internal class Bootstrap(
         val op = request.command.op
         if (op == "cancel") {
             if (pendingId == id) cancel()
+            return
+        }
+        // Serialize local checkpoints on the registry worker, independently
+        // of the one cancellable network operation. Survive Activity teardown.
+        if (op == "checkpoint" && mounted) {
+            dispatch(request.command, Work()) {}
             return
         }
         if (op == "remember" && mounted) {

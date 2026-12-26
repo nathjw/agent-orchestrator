@@ -9,9 +9,17 @@ internal class Host(
     val identity: String,
     val token: String,
     val status: Status = if (token.isEmpty()) Status.REVOKED else Status.STALE,
+    val workspace: String = "",
 ) {
-    fun updated(label: String = this.label, address: String = this.address, status: Status = this.status) =
-        Host(handle, label, address, identity, if (status == Status.REVOKED) "" else token, status)
+    fun updated(
+        label: String = this.label,
+        address: String = this.address,
+        status: Status = this.status,
+        workspace: String = this.workspace,
+    ): Host {
+        val revoked = status == Status.REVOKED
+        return Host(handle, label, address, identity, if (revoked) "" else token, status, if (revoked) "" else workspace)
+    }
 
     fun metadata() = mapOf("handle" to handle, "label" to label, "address" to address, "status" to status.name)
 }
@@ -29,6 +37,7 @@ internal class Command(
     val label: String = "",
     val address: String = "",
     val trusted: Boolean = false,
+    val workspace: String = "",
 )
 
 // Owned by one application worker, including across Activity replacements.
@@ -97,6 +106,11 @@ internal class HostRegistry(private val store: HostStore) {
             work.check()
             when (command.op) {
                 "hosts" -> Unit
+                "checkpoint" -> {
+                    val current = host(command.handle)
+                    if (current.handle != state.active || current.token.isEmpty()) fail(Status.CANCELLED)
+                    if (current.workspace != command.workspace) replace(current.updated(workspace = command.workspace))
+                }
                 "pair" -> pair(command, code, work)
                 "forget" -> {
                     val forgotten = host(command.handle)
@@ -125,7 +139,12 @@ internal class HostRegistry(private val store: HostStore) {
         } catch (failure: Failure) {
             failure.status.name
         }
+        if (command.op == "checkpoint") return json.toJson(mapOf("error" to error))
         // Only this projection crosses the bridge. No wire responses or exception text.
-        return json.toJson(mapOf("hosts" to state.hosts.map { it.metadata() }, "active" to state.active, "error" to error))
+        val result = mutableMapOf<String, Any>("hosts" to state.hosts.map { it.metadata() }, "active" to state.active, "error" to error)
+        if (command.op in setOf("hosts", "select", "forget", "pair")) {
+            result["workspace"] = state.hosts.find { it.handle == state.active }?.workspace.orEmpty()
+        }
+        return json.toJson(result)
     }
 }

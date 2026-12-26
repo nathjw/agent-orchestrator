@@ -108,4 +108,30 @@ class BootstrapTest {
         assertTrue(tasks.isEmpty())
         assertEquals(1, replies.size)
     }
+
+    @Test fun checkpointsNeedTrustedMountedFrameAndStayIndependentOfPendingRequests() {
+        val commands = mutableListOf<Command>()
+        val channel = Bootstrap({ it() }, {}, { command, _, _ -> commands.add(command) })
+        fun receive(message: String, main: Boolean = true) {
+            channel.receive(ORIGIN, main, message) { replies.add(it) }
+        }
+        val handle = "a".repeat(36)
+        val message = """{"v":1,"id":"4","op":"checkpoint","handle":"$handle","workspace":"text"}"""
+        receive(message)
+        receive(boot)
+        receive(boot.replace("bootstrap", "ready"))
+        receive(message, false)
+        receive(message.replace(handle, "bad"))
+        receive(message.replace("text", "x".repeat(MAX_WORKSPACE + 1)))
+        receive(message.replace("}", ""","token":"private"}"""))
+        assertTrue(commands.isEmpty())
+        receive(boot.replace("bootstrap", "hosts"))
+        receive(message)
+        assertEquals(listOf("hosts", "checkpoint"), commands.map { it.op })
+        assertEquals("text", commands.last().workspace)
+        assertFalse(replies.any { it.contains("text") || it.contains("private") })
+        channel.close()
+        receive(message)
+        assertEquals(2, commands.size)
+    }
 }

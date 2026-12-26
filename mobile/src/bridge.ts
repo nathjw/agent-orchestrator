@@ -18,6 +18,11 @@ export type Command =
 
 let sequence = 0;
 
+export function checkpoint(port: NativePort, handle: string, workspace: string) {
+	if (workspace.length > 131072) throw new Error("Workspace full");
+	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "checkpoint", handle, workspace }));
+}
+
 export function remember(port: NativePort, view: string) {
 	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "remember", view }));
 }
@@ -43,7 +48,7 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 		const timeout = payload.op === "pair" ? undefined : setTimeout(cancel, typeof command === "string" ? 5000 : 35000);
 		signal.addEventListener("abort", cancel);
 		port.onmessage = ({ data }) => {
-			if (typeof data !== "string" || data.length > 65536) return finish();
+			if (typeof data !== "string" || data.length > 400000) return finish();
 			try {
 				const reply = JSON.parse(data);
 				// A malformed envelope may have no usable ID. Release the sole

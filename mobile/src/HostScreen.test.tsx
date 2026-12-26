@@ -80,6 +80,8 @@ it("restores editing position and reacts to Back without sending on recreation o
 	act(() => { expect(window.aoBack?.()).toBe(true); });
 	expect(screen.getByLabelText("Host name")).toHaveValue("Working copy");
 	fireEvent.keyDown(window, { key: "Escape" });
+	expect(screen.getByRole("dialog")).toHaveAccessibleName("Discard changes?");
+	fireEvent.click(screen.getByText("Discard"));
 	expect(screen.queryByLabelText("Host name")).toBeNull();
 	expect(restored.sent.filter(x => x.op !== "remember").map(x => x.op)).toEqual(["reconnect"]);
 });
@@ -184,7 +186,7 @@ it.each(["lost", "malformed"])("warns in the picker when a host switch reply is 
 	expect(home).toBeEnabled();
 	fireEvent.click(home);
 	await reply({ ...two, active: other.handle });
-	expect(home).toHaveAttribute("aria-pressed", "true");
+	expect(screen.getByRole("button", { name: /Home Selected/ })).toHaveAttribute("aria-pressed", "true");
 	expect(screen.queryByRole("alert")).toBeNull();
 });
 

@@ -25,6 +25,7 @@ import androidx.webkit.WebViewFeature
 import java.io.IOException
 import java.util.concurrent.Executors
 
+private const val STORAGE_ERROR = """{"error":"STORAGE"}"""
 private const val PORT = "aoBootstrap"
 private val headers = mapOf(
     "Content-Security-Policy" to "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
@@ -36,13 +37,15 @@ private val headers = mapOf(
 class MainActivity : Activity() {
     private var dialog: AlertDialog? = null
     private lateinit var root: FrameLayout
+    private lateinit var geometry: WindowGeometry
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
     private val timeout = Runnable { showError() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        root = FrameLayout(this).apply { fitsSystemWindows = true }
+        root = FrameLayout(this)
+        geometry = WindowGeometry(this, root)
         setContentView(root)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
@@ -61,25 +64,50 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        geometry.start()
+    }
+
+    override fun onStop() {
+        geometry.stop()
+        super.onStop()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        browser?.settings?.textZoom = (100 * newConfig.fontScale).toInt()
+        geometry.publish()
     }
 
     override fun onRetainNonConfigurationInstance(): Any? = bridge?.view
 
+    private var lastCheckpoint: Work? = null
+
     private fun dispatch(command: Command, work: Work, reply: (String) -> Unit) {
+        if (command.op == "checkpoint") {
+            lastCheckpoint?.cancel()
+            lastCheckpoint = work
+        } else {
+            lastCheckpoint = null
+        }
         fun submit(code: String) {
             val context = applicationContext
             worker.execute {
+                if (command.op == "checkpoint" && work.cancelled) return@execute
                 val result = try {
                     val registry = hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
                     registry.run(command, work, code)
                 } catch (_: Exception) {
                     // Never serialize an exception, body or request into a diagnostic.
-                    """{"error":"STORAGE"}"""
+                    STORAGE_ERROR
                 }
-                runOnUiThread { reply(result) }
+                runOnUiThread {
+                    if (command.op == "checkpoint") {
+                        if (!work.cancelled && result == STORAGE_ERROR) {
+                            browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
+                        }
+                    } else reply(result)
+                }
             }
         }
         if (command.op != "pair") return submit("")
@@ -113,7 +141,9 @@ class MainActivity : Activity() {
             browser = view
             view.isSaveEnabled = false
             view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            view.settings.textZoom = (100 * resources.configuration.fontScale).toInt()
+            // React applies Android font scale to rem units and pane thresholds together.
+            view.settings.textZoom = 100
+            geometry.attach(view)
             view.setBackgroundColor(Color.rgb(21, 22, 24))
             view.settings.apply {
                 allowFileAccess = false
@@ -135,6 +165,7 @@ class MainActivity : Activity() {
                 }
             }
             root.addView(view)
+            view.requestFocus()
             root.postDelayed(timeout, 15000)
             view.loadUrl(ENTRY)
         } catch (_: RuntimeException) {
@@ -144,6 +175,8 @@ class MainActivity : Activity() {
     }
 
     private inner class LocalClient : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) = geometry.publish()
+
         // Only launch() initiates navigation. Reject even same-origin links and redirects.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
@@ -178,6 +211,7 @@ class MainActivity : Activity() {
         bridge?.close()
         bridge = null
         val view = browser ?: return
+        geometry.detach()
         browser = null
         root.removeView(view)
         view.destroy()

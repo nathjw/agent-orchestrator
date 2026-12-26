@@ -1,5 +1,9 @@
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Frame } from "./Shell";
+import { Workspace } from "./Workspace";
+import { Confirmation, useBack } from "./Surface";
+import { useWindow } from "./window";
 import { remember, request, type Command, type Fields, type NativePort } from "./bridge";
 import { HostScopes, messages, type Host, type Snapshot } from "./hosts";
 
@@ -37,7 +41,7 @@ function restored(view: string | undefined, initial: Snapshot): Draft & Position
 		try {
 			const value = JSON.parse(view);
 			if ((value.page === "pair" || (!value.page && initial.hosts.length) || initial.hosts.some(h => h.handle === value.page)) &&
-				typeof value.label === "string" && typeof value.address === "string") return value;
+				typeof value.label === "string" && typeof value.address === "string") return { ...value, confirm: false };
 		} catch { /* Discard an interrupted view. */ }
 	}
 	return fallback;
@@ -78,6 +82,9 @@ export function useHosts() {
 
 type Props = { port: NativePort; initial: Snapshot; view?: string };
 export function HostScreen({ port, initial, view }: Props) {
+	const size = useWindow();
+	const [discard, setDiscard] = useState(false);
+	const scroll = useRef<HTMLElement>(null);
 	const [snapshot, setSnapshot] = useState(initial);
 	const [start] = useState(() => restored(view, initial));
 	const [draft, setDraft] = useState<Draft>(start);
@@ -98,6 +105,9 @@ export function HostScreen({ port, initial, view }: Props) {
 	const editing = hosts.find(h => h.handle === draft.page);
 	const pairing = draft.page === "pair";
 	const showing = pairing || !!editing;
+	const dirty = draft.label !== (editing?.label ?? "") || draft.address !== (editing?.address ?? "");
+	const wide = size.split && !!hosts.length;
+	const spansFold = wide && size.separated;
 	const visibleHandle = pairing ? undefined : editing?.handle ?? active;
 	const error = failure && (!failure.handle || failure.handle === visibleHandle) ? failure.message : "";
 
@@ -189,35 +199,33 @@ export function HostScreen({ port, initial, view }: Props) {
 	function back() {
 		if (busy === "forget") return true;
 		if (draft.confirm) setDraft({ ...draft, confirm: false });
-		else if (showing && hosts.length && !busy) navigate();
+		else if (showing && !busy && dirty) {
+			setDiscard(true);
+		} else if (showing && hosts.length && !busy) navigate();
 		else return !!busy;
 		return true;
 	}
 
-	useEffect(() => {
-		window.aoBack = back;
-		const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && back()) event.preventDefault(); };
-		window.addEventListener("keydown", escape);
-		return () => { delete window.aoBack; window.removeEventListener("keydown", escape); };
-	});
+	useBack(back);
 
 	// Only non-secret form state lives in the Activity, never WebView storage.
 	useLayoutEffect(() => {
 		const save = () => {
 			const input = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
 			remember(port, JSON.stringify({ ...draft, field: input?.id, start: input?.selectionStart,
-				end: input?.selectionEnd, scroll: window.scrollY }));
+				end: input?.selectionEnd, confirm: false, scroll: scroll.current?.scrollTop }));
 		};
 		save();
 		document.addEventListener("selectionchange", save);
 		document.addEventListener("focusin", save);
-		window.addEventListener("scroll", save);
+		const pane = scroll.current;
+		pane?.addEventListener("scroll", save);
 		return () => {
 			document.removeEventListener("selectionchange", save);
 			document.removeEventListener("focusin", save);
-			window.removeEventListener("scroll", save);
+			pane?.removeEventListener("scroll", save);
 		};
-	}, [draft, port]);
+	}, [draft, port, active]);
 
 	const first = useRef(true);
 	useLayoutEffect(() => {
@@ -228,7 +236,7 @@ export function HostScreen({ port, initial, view }: Props) {
 				input.focus({ preventScroll: true });
 				if (input.type === "text") input.setSelectionRange(start.start ?? 0, start.end ?? 0);
 			}
-			if (start.scroll) window.scrollTo(0, start.scroll);
+			if (start.scroll && scroll.current) scroll.current.scrollTop = start.scroll;
 		} else {
 			const title = (draft.page ? detail : list).current?.querySelector("h1");
 			if (title) {
@@ -246,9 +254,10 @@ export function HostScreen({ port, initial, view }: Props) {
 		<p role="status" className={notice && !busy && !error ? "verified" : ""}>{busy ? progress : notice || (!hosts.length ? "No host paired." : "")}</p>
 		{error && <p role="alert">{error}</p>}
 	</>;
-	return <Connections.Provider value={{ snapshot, scopes }}>
-		<div key={showing ? "editor" : "picker"} className={showing ? "layout open" : "layout"}>
-			<section ref={list} className="list" inert={draft.confirm}>
+	const layout = (
+		<div style={spansFold ? size.grid : undefined}
+			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
+			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
 				<h1 tabIndex={-1}>Paired hosts</h1>
 				{hosts.map(host => <div className="row" key={host.handle}>
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
@@ -304,5 +313,19 @@ export function HostScreen({ port, initial, view }: Props) {
 				</>}
 			</section>
 		</div>
+	);
+
+	return <Connections.Provider value={{ snapshot, scopes }}>
+		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
+			<Frame host={selected} dual={wide}>
+				<main ref={scroll} className={spansFold ? "hosts folded" : "hosts"}>
+					{layout}
+				</main>
+				{discard && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setDiscard(false)}
+					confirmLabel="Discard" confirm={() => { setDiscard(false); navigate(hosts.length ? undefined : "pair"); }}>
+					Your edits to the host name and address will be lost.
+				</Confirmation>}
+			</Frame>
+		</Workspace>
 	</Connections.Provider>;
 }

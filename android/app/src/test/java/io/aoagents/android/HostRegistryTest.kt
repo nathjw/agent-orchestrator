@@ -253,4 +253,34 @@ class HostRegistryTest {
         assertEquals("http://[::1]:3011/", destination("[::1]:3011", true).toString())
         assertEquals("https://vpn.example/", destination("https://vpn.example", false).toString())
     }
+
+    @Test fun workspaceIsEncryptedBoundToPairingAndNotRestoredAfterForgetOrRevocation() {
+        val first = run(pair)["active"] as String
+        val text = "Draft sentence ".repeat(5000)
+        val checkpoint = Command("checkpoint", first, workspace = text)
+        run(checkpoint)
+        assertFalse(String(disk).contains("Draft sentence"))
+        registry = HostRegistry(store)
+        assertTrue(run(Command("hosts"))["workspace"] == text)
+        assertFalse(run(Command("reconnect", first)).containsKey("workspace"))
+        failWrite = true
+        run(Command("checkpoint", first, workspace = "different"), "STORAGE")
+        failWrite = false
+        assertTrue(run(Command("hosts"))["workspace"] == text)
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        assertEquals("", run(Command("hosts"))["workspace"])
+        run(checkpoint, "CANCELLED")
+        run(Command("checkpoint", second, workspace = "other"))
+        revoked = true
+        run(Command("reconnect", second), "REVOKED")
+        assertEquals("", store.read().hosts.last().workspace)
+        run(Command("checkpoint", second, workspace = "late"), "CANCELLED")
+        assertTrue(run(Command("forget", second))["workspace"] == text)
+        run(Command("forget", first))
+        registry = HostRegistry(store)
+        run(checkpoint, "CANCELLED")
+        assertEquals("", run(Command("hosts"))["workspace"])
+    }
 }

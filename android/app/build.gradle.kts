@@ -21,6 +21,12 @@ android {
             versionNameSuffix = "-debug"
             resValue("string", "app_name", "AO Debug")
         }
+        create("fixture") {
+            initWith(getByName("debug"))
+            matchingFallbacks += "debug"
+            applicationIdSuffix = ".fixture"
+            resValue("string", "app_name", "AO Fixture")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -32,6 +38,9 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation("androidx.window:window:1.3.0")
+    implementation("androidx.window:window-java:1.3.0")
+    implementation("androidx.core:core:1.16.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("com.squareup.moshi:moshi:1.15.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -61,3 +70,13 @@ android.sourceSets["main"].apply {
     res.srcDir(layout.buildDirectory.dir("generated/brand"))
 }
 tasks.named("preBuild") { dependsOn(mobileAssets, brandResources) }
+
+// Only the disposable fixture APK overrides the production entry. Keep the
+// alternate assets outside mobile/dist, including after incremental builds.
+val fixtureAssets by tasks.registering(Exec::class) {
+    workingDir(workspace)
+    val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+    commandLine(npm, "--prefix", "mobile", "run", "build", "--", "--mode", "fixture", "--outDir", ".cache/fixture")
+}
+android.sourceSets["fixture"].assets.srcDir(workspace.resolve("mobile/.cache/fixture"))
+tasks.matching { it.name == "mergeFixtureAssets" }.configureEach { dependsOn(fixtureAssets) }
