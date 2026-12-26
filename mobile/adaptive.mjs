@@ -10,14 +10,15 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	page.setDefaultTimeout(4000);
-	let saved, editor, view, finishSave;
+	let saved, editor, view, finishSave, finishSelect;
 	let production = false;
 	const hosts = Array.from({ length: 18 }, (_, i) => ({
 		handle: i.toString(16).padStart(36, "0"), status: "ONLINE", address: "https://lab" + i + ".invalid", label: "Lab " + i,
 	}));
+	let active = hosts[0].handle;
 	const commands = new Set();
 	await page.exposeFunction("native", async raw => {
-		const { id, op, workspace, view: nextView } = JSON.parse(raw);
+		const { id, op, workspace, view: nextView, handle: target } = JSON.parse(raw);
 		commands.add(op);
 		if (op === "checkpoint") {
 			saved = workspace;
@@ -29,7 +30,11 @@ try {
 			return;
 		}
 		if (op === "save") await new Promise(resolve => { finishSave = resolve; });
-		const handle = production ? hosts[0].handle : "a".repeat(36);
+		if (op === "select") {
+			await new Promise(resolve => { finishSelect = resolve; });
+			active = target;
+		}
+		const handle = production ? active : "a".repeat(36);
 		const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" : {
 			hosts: production ? hosts : [{ handle, status: "ONLINE", address: "https://lab.invalid", label: "Linux lab" }],
 			active: handle, error: "", workspace: saved ?? "", editor,
@@ -250,6 +255,21 @@ try {
 	view = "";
 	await page.reload();
 	await page.getByRole("heading", { name: "Paired hosts" }).waitFor();
+	await change(900, 700, 1, hinge);
+	for (const [opener, target] of [["Settings for Lab 0", 1], ["Pair another host", 0]]) {
+		await click(opener);
+		const original = await name.inputValue();
+		await click(new RegExp("^Lab " + target + " Verified"));
+		await page.getByText("Checking host…").waitFor();
+		await name.click({ force: true });
+		await page.keyboard.type("late edit");
+		assert.equal(await name.inputValue(), original);
+		assert.ok(await name.isDisabled() && await address.isDisabled());
+		assert.equal(editor, "");
+		finishSelect();
+		await page.getByRole("heading", { name: "Lab " + target, exact: true }).waitFor();
+		assert.equal(await name.isVisible(), false);
+	}
 	assert.deepEqual(errors, []);
 	console.log("Adaptive browser checks passed");
 } finally {

@@ -109,6 +109,25 @@ it("allows edits during reconnect and unlocks the submitted draft after a failed
 	expect(sent.filter(x => x.op === "editor").at(-1)?.view).toContain("Retry");
 });
 
+it.each(["Settings for Lab", "Pair another host"])("locks %s only until a delayed selection fails", async opener => {
+	const two = { ...one, hosts: [lab, other] };
+	const { latest, reply } = setup(two);
+	await reply(two);
+	fireEvent.click(screen.getByRole("button", { name: opener }));
+	const name = screen.getByLabelText("Host name");
+	const address = screen.getByLabelText("Address");
+	expect(name).toBeEnabled();
+	fireEvent.click(screen.getByRole("button", { name: /Home Verified/ }));
+	expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+	expect(name).toBeDisabled();
+	expect(address).toBeDisabled();
+	await reply(two, "STORAGE");
+	expect(name).toBeEnabled();
+	expect(address).toBeEnabled();
+	fill("Host name", "Still editing");
+	expect(name).toHaveValue("Still editing");
+});
+
 it("switches, renames, handles revoked access and forgets the last host while reconnecting", async () => {
 	const two = { hosts: [lab, other], active: lab.handle };
 	const { latest, reply, sent } = setup(two);

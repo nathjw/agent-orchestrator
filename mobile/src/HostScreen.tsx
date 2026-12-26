@@ -59,7 +59,7 @@ function requiresTrust(address: string, original?: Host) {
 }
 
 function HostFields({ draft, original, update, disabled }: {
-	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void; disabled?: boolean;
+	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void; disabled: boolean;
 }) {
 	const raw = draft.address.trim();
 	const target = raw.includes("://") ? raw : "http://" + raw;
@@ -101,6 +101,8 @@ export function HostScreen({ port, initial, view }: Props) {
 	const savedEditor = useRef(initial.editor ?? "");
 	const [draft, setDraft] = useState<Draft>(start);
 	const [busy, setBusy] = useState("");
+	// Reconnect refreshes the current view. Other operations can close the form.
+	const editingLocked = !!busy && busy !== "reconnect";
 	const [notice, setNotice] = useState("");
 	const [failure, setFailure] = useState<{ op: Command["op"]; message: string; handle?: string }>();
 	const [scopes] = useState(() => {
@@ -317,7 +319,7 @@ export function HostScreen({ port, initial, view }: Props) {
 						<Icon name="server" /><span>{host.label}{" "}
 							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.status)}</small></span>
 					</button>
-					<button className="ghost" disabled={!!busy && busy !== "reconnect"}
+					<button className="ghost" disabled={editingLocked}
 						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
 						<Icon name="settings" />
 					</button>
@@ -332,7 +334,7 @@ export function HostScreen({ port, initial, view }: Props) {
 					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
 				}}>
 					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "pair", ...fields }); }}>
-						<HostFields draft={draft} disabled={busy === "pair"} update={patch => setDraft({ ...draft, ...patch })} />
+						<HostFields draft={draft} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
 						{status}
 						<button disabled={!!busy || !canSubmit}><Icon name="server" />Continue to pairing code</button>
@@ -347,13 +349,13 @@ export function HostScreen({ port, initial, view }: Props) {
 					<h1 tabIndex={-1}>Host settings</h1>
 					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
 					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "save", handle: editing.handle, ...fields }); }}>
-						<HostFields draft={draft} original={editing} disabled={busy === "save"} update={patch => setDraft({ ...draft, ...patch })} />
+						<HostFields draft={draft} original={editing} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
 						<button disabled={!!busy || !canSubmit}>Save changes</button>
 					</form>
 					{editing.status !== "REVOKED" && <button className="secondary" disabled={!!busy}
 						onClick={() => run({ op: "reconnect", handle: editing.handle })}>Reconnect to saved address</button>}
-					<button className="danger" disabled={busy === "save"} onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
+					<button className="danger" disabled={editingLocked} onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
 				</> : selected && <>
 					<h1 tabIndex={-1}>{selected.label}</h1>
 					<p>{selected.address}</p>
