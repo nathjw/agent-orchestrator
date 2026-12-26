@@ -382,7 +382,8 @@ internal class Operation private constructor(
                     val body = args["body"] as Map<*, *>
                     require(body.keys == setOf("revision", "laneId", "title", "prompt", "draft") && body["draft"] == true)
                     body.identifier("laneId")
-                    require(body.text("title").length <= 120 && body.text("prompt").toByteArray().size in 1..102400)
+                    val title = body.text("title")
+                    require(title.codePointCount(0, title.length) <= 120 && body.text("prompt").toByteArray().size in 1..102400)
                     Operation(route(item()), json.toJson(body + ("revision" to body.positive("revision"))), put = true)
                 }
                 "setProjectWorkQueueRunning", "retryWorkQueueItem", "cancelWorkQueueItem" -> {

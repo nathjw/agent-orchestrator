@@ -41,6 +41,14 @@ class OperationTest {
         assertThrows(Exception::class.java) { operation("previewWorkflow", preview.replace("autoMerge", "other")) }
     }
 
+    @Test fun returnToDraftCountsTitleCodePoints() {
+        val title = "a".repeat(119) + "🧭"
+        val args = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one","title":"$title","prompt":"Try","draft":true}}"""
+        val op = operation("returnWorkQueueDraft", args)
+        assertEquals(title, (json.fromJson(op.post!!) as Map<*, *>)["title"])
+        assertThrows(Exception::class.java) { operation("returnWorkQueueDraft", args.replace(title, title + "a")) }
+    }
+
     @Test fun queueManagementOnlyUsesRevisionedProjectItems() {
         val path = "/api/v1/projects/lab/work-queue/items/item"
         val item = """"projectId":"lab","itemId":"item""""
