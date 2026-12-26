@@ -20,5 +20,9 @@ for attempt in {1..12}; do
   fi
   sleep 1
 done
+# Report only fixed accessibility markers. Never dump field contents.
+for marker in 'Pair a host' 'No host paired.' 'Starting…' 'Couldn’t start' 'Try again' 'Agent Orchestrator' 'android.widget.EditText' 'io.aoagents.android.debug' 'com.android.systemui'; do
+  if [[ ${tree:-} == *"$marker"* ]]; then echo "Visible marker: $marker" >&2; fi
+done
 echo 'Offline pairing entry missing' >&2
 exit 1

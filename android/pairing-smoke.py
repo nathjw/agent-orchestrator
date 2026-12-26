@@ -99,7 +99,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
     port = adb("reverse", "tcp:0", "tcp:" + str(server.server_port)).strip()
     try:
         tap(find("Host name", lambda n: n["class"] == "android.widget.EditText"))
-        type_value("Fixture")
+        # Wait for WebView to transfer focus before injecting the first keystroke.
+        find("focused host name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
+        type_value("fixture")
+        find("entered host name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture")
         key("TAB")
         type_value("127.0.0.1:" + port)
         key("TAB")
@@ -120,7 +123,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Pair a host")
         key("BACK")
         text("Pair another host")
-        tap(find("Host settings label", lambda n: "Settings for Fixture" in (n["text"] + n["content-desc"])))
+        tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
         tap(text("Forget host"))
         text("Forget on this phone")
         key("BACK")
