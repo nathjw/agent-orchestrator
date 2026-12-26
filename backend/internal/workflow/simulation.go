@@ -29,6 +29,9 @@ type SampleAnswer struct {
 }
 
 type SimulationTrace struct {
+	Deliverable      string `json:"deliverable,omitempty"`
+	NeedsDeliverable bool   `json:"needsDeliverable,omitempty"`
+
 	Exit         *ExitEvidence               `json:"exit,omitempty"`
 	PromptPort   string                      `json:"promptPort,omitempty"`
 	FilesPort    string                      `json:"filesPort,omitempty"`
@@ -139,6 +142,7 @@ func Simulate(ctx context.Context, project string, docs []Definition, in Simulat
 	for k, t := range p.root.inputs {
 		x.trace.Ports[k] = t.displayType()
 	}
+	x.trace.Deliverable, x.trace.NeedsDeliverable = p.root.deliverable, p.root.needsDeliverable
 	x.trace.Requirements = p.root.requirements
 	x.trace.PromptPort, x.trace.FilesPort, _ = p.root.taskPorts()
 	x.trace.Scenarios = x.scenarios()
@@ -368,21 +372,11 @@ func (x *replay) project(d Decision) {
 }
 
 func (x *replay) request(e Effect) (*SampleRequest, Location) {
-	var step *node
-	loc := x.plan.locate(e.Path, nil, &step)
+	loc := x.plan.Location(e.Path)
 	r := x.plan.EffectRole(e)
-	req := &SampleRequest{Key: digest([]any{x.chain, e.Workflow, e.Path, e.Key, e.Evidence}), Kind: "confirmation", Name: e.Name, Result: "Receipt", Prompt: e.Prompt, Inputs: map[string]string{}, Origins: map[string]string{}}
+	req := &SampleRequest{Key: digest([]any{x.chain, e.Workflow, e.Path, e.Key, e.Evidence}), Kind: "confirmation", Name: e.Name, Result: "Receipt", Prompt: e.Prompt, Inputs: map[string]string{}, Origins: x.plan.InputOrigins(e.Path)}
 	for k, v := range e.Inputs {
 		req.Inputs[k] = sampleJSON(v)
-	}
-	if step != nil {
-		for k, expr := range step.inputs {
-			if expr.op == "ref" {
-				req.Origins[k] = "$" + strings.Join(expr.path, ".")
-			} else {
-				req.Origins[k] = expr.op
-			}
-		}
 	}
 	switch {
 	case e.Kind == "human":

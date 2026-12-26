@@ -1,5 +1,5 @@
 import { producerMatches } from "../lib/workflow-composition";
-import { SourceLink } from "./WorkflowSourceLink";
+import { CallOptions, SourceLink } from "./WorkflowSourceLink";
 import { dataType, mismatch, port } from "../lib/workflow-language";
 import { record } from "../lib/workflow-graph";
 import { fits, sameList, type Source, typeName } from "../lib/workflow-ports";
@@ -72,6 +72,7 @@ export function Expression(props: Props) {
 			<option disabled value="">Get from…</option>
 			{ref && (!source || !options.includes(source)) && <option disabled value={value}>{source ? source.title + " · " + dataType(source.type) : "Unavailable source"}</option>}
 			{options.map(s => <option key={s.ref} value={s.ref}>{s.title} · {dataType(s.type, true)}</option>)}
+			{expected && <CallOptions sources={sources} available={options} expected={expected} current={source || undefined} />}
 			{!required && <optgroup label="Literal">
 				{[["string", "Text"], ["boolean", "Bool"], ["number", "Int"]].map(([kind, type]) => {
 					const permitted = !constrained || expected?.replace(/\?$/, "") === type;

@@ -1,3 +1,4 @@
+import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WorkflowReviewEvidence } from "./WorkflowReviewEvidence";
 import { workflowName } from "../lib/workflow-definitions";
@@ -9,7 +10,7 @@ import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
 import { workflowChoices } from "../lib/workflow-choices";
 import { useShellMaybe } from "../lib/shell-context";
-import { acceptsAssignment, briefingRequirement, questionFirstExample, requirementText, taskRequirements } from "./WorkflowBriefing";
+import { acceptsAssignment, taskInputSummary, questionFirstExample, requirementText, taskRequirements } from "./WorkflowBriefing";
 import { WorkflowPicker } from "./WorkflowPicker";
 import {
 	useCatalogue,
@@ -158,6 +159,7 @@ export function TaskWorkflowFields({
 	const selected = value.taskType ?? "implementation";
 	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
 		if (d.inspectionIssue) return { blocked: "Could not validate · " + d.inspectionIssue };
+		if (selected === "planning" && d.needsDeliverable) return { blocked: "Choose the file to present in a new workflow version." };
 		if (d.taskType !== selected) return { blocked: d.taskType
 			? "For " + (taskTypeLabels[d.taskType as TaskType] ?? d.taskType) + " tasks only"
 			: "Use inside another workflow" };
@@ -232,7 +234,7 @@ export function TaskWorkflowFields({
 	const ready = !panel || (!!panel.key && !panel.blocker && !panel.rows?.some(row => row.blocker) && (panel.matches || applied));
 	const contract = taskRequirements(definition) ?? taskRequirements(preview?.definition);
 	const legacyMinimum = catalogue.data?.launchInputs ? undefined : legacyFileMinimum(definition, preview);
-	const summary = definition && (briefingRequirement(definition) ??
+	const summary = definition && (taskInputSummary(definition) ??
 		(legacyMinimum && requirementText({ type: "Artifact[]", minItems: legacyMinimum })));
 	const fileIssue = preview?.inputIssues?.find(issue => issue.code === "min_items");
 	const minimum = contract?.files.minItems ?? fileIssue?.minimum ?? legacyMinimum;
@@ -389,6 +391,7 @@ export function TaskWorkflowFields({
 							{questionExample?.initialDetails?.name && " · For a question alone, try " + questionExample.initialDetails.name + "."}
 							{" Create and publish a project copy, then return to this draft to select it."}
 						</div>}
+					{definition && presentationText(definition) && <p className="w-full text-foreground">{presentationText(definition)}</p>}
 					{summary && <p className="w-full text-foreground">{summary}{editable && minimum != null && minimum > 0 && " · " + fileCount + " ready"}</p>}
 					{needsPrompt && <p role="status" className="w-full">Enter a question or task prompt.</p>}
 					{preview?.inputIssues?.filter(issue => issue.code !== "min_items" && !(needsPrompt && issue.code === "non_blank")).map(issue =>

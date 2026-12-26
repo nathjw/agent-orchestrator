@@ -11185,10 +11185,12 @@ export interface components {
             notes?: string;
         };
         WorkflowDefinition: {
+            deliverable?: string;
             document?: string;
             family?: components["schemas"]["WorkflowFamily"];
             initialDetails?: components["schemas"]["WorkflowDetails"];
             inspectionIssue?: string;
+            needsDeliverable?: boolean;
             published: boolean;
             ref: string;
             requirements?: {
@@ -11261,6 +11263,12 @@ export interface components {
             minItems?: null | number;
             nonBlank?: boolean;
             type: string;
+        };
+        WorkflowInputVersion: {
+            id: string;
+            input: string;
+            /** Format: int64 */
+            version: number;
         };
         WorkflowInspection: {
             active: boolean;
@@ -11626,10 +11634,12 @@ export interface components {
             title: string;
         };
         WorkflowSimulationTrace: {
+            deliverable?: string;
             exit?: components["schemas"]["WorkflowExitEvidence"];
             filesPort?: string;
             graph: null | components["schemas"]["WorkflowTopology"];
             inputIssues?: components["schemas"]["WorkflowInputIssue"][];
+            needsDeliverable?: boolean;
             pending?: string;
             ports: {
                 [key: string]: string;
@@ -11658,21 +11668,26 @@ export interface components {
             /** @enum {string} */
             control?: "decide" | "recheck";
             decision?: components["schemas"]["WorkflowDecisionView"];
+            deliverable?: string;
             detail?: string;
             draft?: components["schemas"]["WorkflowDraftLoop"];
             effectKey?: string;
             evidence?: string;
             failed?: boolean;
-            fileVersions?: string[];
+            inputVersions?: components["schemas"]["WorkflowInputVersion"][];
             key?: string;
             kind?: string;
             location?: components["schemas"]["WorkflowLocation"];
             mergeOutcome?: string;
             name: string;
             occurrence?: string;
+            origins?: {
+                [key: string]: string;
+            };
             path: string;
             plan?: components["schemas"]["WorkflowDocumentVersion"];
             planApproved?: boolean;
+            presented?: components["schemas"]["DomainPlanningReference"];
             previous?: components["schemas"]["WorkflowDocumentVersion"];
             /** @enum {string} */
             receipt?: "accepted" | "failed" | "unknown" | "checking" | "unapplied";

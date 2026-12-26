@@ -1,3 +1,4 @@
+import { draftOutputs } from "../lib/workflow-outputs";
 import { WorkflowTry } from "./WorkflowTry";
 import { useMemo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBackNavigation } from "../lib/back-navigation";
@@ -30,6 +31,10 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const hostIssue = editor.issue && graph && doc && explain(editor.issue, doc, graph, props.catalogue);
 	const repairs: Repair[] = graph ? [...graph.nodes.values()].flatMap(node =>
 		node.repairs.map(r => ({ ...r, path: node.path }))) : [];
+	if (doc && draftOutputs(doc, props.catalogue, graph).invalid) repairs.unshift({
+		path: "$.inputs", section: "outputs", field: "Present for acceptance",
+		message: "The selected file is unavailable. Check Outputs.",
+	});
 	if (hostIssue) {
 		const index = repairs.findIndex(r => r.path === hostIssue.path && r.field === hostIssue.field && r.section === hostIssue.section);
 		if (index >= 0) repairs.splice(index, 1);
@@ -38,7 +43,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 	const [cursor, setCursor] = useState(0);
 	useLayoutEffect(() => setCursor(0), [graph, failure]);
 	const problem = repairs[cursor] ?? repairs[0];
-	const subject = problem?.path && graph?.nodes.get(problem.path)?.title;
+	const subject = problem?.section === "outputs" ? "Outputs" : problem?.path && graph?.nodes.get(problem.path)?.title;
 	const summary = problem && subject && !problem.message.includes(subject) ? subject + " · " + problem.message : problem?.message;
 	const selected = graph?.nodes.get(session.selection);
 	const prior = useMemo(() => doc && graph && selected && !readOnly ?

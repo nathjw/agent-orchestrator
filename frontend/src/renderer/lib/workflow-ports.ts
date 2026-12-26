@@ -221,7 +221,7 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 			if (origin.call) {
 				const definition = catalogue.definitions.find(d => d.published && d.ref === origin.call);
 				const call = projection(definition?.document ?? definition?.source);
-				if (call) add(ref, title, "Record" + suffix, { owner: call, fields: record(call.outputs) });
+				if (call) add(ref, title, "Record" + suffix, { owner: { types: { ...catalogue.records, ...record(call.types) }, validate: call.validate }, fields: record(call.outputs) });
 			} else if (isRecord(origin.transform)) {
 				const members = inferFields(origin.transform);
 				const fields = Object.fromEntries([...members].map(([key, info]) => [key, info.type]));
@@ -239,6 +239,15 @@ export function availableSources(node: Pick<FlowNode, "available">, doc: Fields,
 				if (result) add(ref, title, typeName(result) + suffix);
 			}
 		}
+	}
+	const seen = new Map<string, Source>();
+	for (const item of items.values()) {
+		const other = seen.get(item.title);
+		if (other) {
+			const title = item.title;
+			other.title = title + " · " + other.ref;
+			item.title = title + " · " + item.ref;
+		} else seen.set(item.title, item);
 	}
 	producing();
 	add("$ctx.assign", "Task · Assign work", "Bool");

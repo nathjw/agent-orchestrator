@@ -1,3 +1,4 @@
+import { presentationText } from "../lib/workflow-outputs";
 import { WorkflowTry } from "./WorkflowTry";
 import { skipToken, useMutationState, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -190,6 +191,7 @@ function Overview({ catalogue, owner, def, map }: { catalogue: Catalogue; owner?
 				{owner.agents.filter(a => !a.template && a.steps.length).map(a => <p key={a.alias}>Independent agent · {a.alias} · {a.steps.map(n => n.title).join(", ")}</p>)}
 			</section>
 			<section className={panel}><h2 className="font-semibold">Can return on success</h2>
+				{presentationText(def) && <p>{presentationText(def)}</p>}
 				{Object.entries(owner.graph.outputs).map(([k,v]) => <p key={k}>{label(k)} · {v === "Artifact" ? "File" : v === "Settlement" ? "Task completion result" : String(v)}</p>)}
 				{!Object.keys(owner.graph.outputs).length && <p>No declared outputs.</p>}
 				{contract && def.taskType && <><strong className="block">Queue delivery</strong>

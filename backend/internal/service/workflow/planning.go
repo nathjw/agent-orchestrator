@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -12,10 +13,47 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-func acceptance(task domain.TaskWorkflow) flow.Fact {
-	proof := flow.Evidence("ao.planAccepted", flow.Check{State: flow.Ready, Reason: "accepted"}, flow.Identity(task.TaskID, task.Epoch, task.CompletedAt), flow.Subject{Scope: "task", Version: task.Revision, Identity: flow.Identity(task.TaskID, task.Epoch)})
+// Resolve only the immutable delivery for this request and source pin.
+// Later session versions and unrelated Planning results have no bearing on it.
+func presentation(ctx context.Context, q *gen.Queries, run Run, epoch int64, key, source string) (*domain.PlanningReference, error) {
+	row, err := q.GetPlanningResultByRequest(ctx, gen.GetPlanningResultByRequestParams{TaskID: string(run.Root), RequestID: key})
+	if err != nil {
+		return nil, err
+	}
+	var refs []domain.PlanningReference
+	if row.Epoch != epoch || row.PresentationOnly || json.Unmarshal([]byte(row.ReferencesJson), &refs) != nil || len(refs) != 1 {
+		return nil, ErrStale
+	}
+	ref := refs[0]
+	pin, err := q.WorkflowPinMetadata(ctx, gen.WorkflowPinMetadataParams{RunID: run.ID, Ref: source})
+	if err != nil || checkPin(source, pin) != nil || ref.SessionID != run.Root || ref.ArtifactID == "" || ref.Version <= 0 ||
+		ref.Kind != "artifact" || ref.Reference != "workflow-"+key+".md" || ref.Fingerprint != pin.Sha {
+		return nil, ErrStale
+	}
+	return &ref, nil
+}
+
+func (a *Implementation) acceptance(ctx context.Context, task domain.TaskWorkflow, state flow.RunState) (flow.Fact, error) {
+	identity := flow.Identity(task.TaskID, task.Epoch, task.CompletedAt)
+	if port := a.Plan.PresentationPort(); port != "" && state.Context["assign"] == true {
+		source, key := a.Plan.PresentationEvidence(state)
+		if source == "" || key == "" {
+			return flow.Fact{}, ErrStale
+		}
+		err := a.Coordinator.Store.WorkflowRead(ctx, func(q *gen.Queries) error {
+			ref, err := presentation(ctx, q, a.Run, task.Epoch, key, source)
+			if err == nil {
+				identity = flow.Identity(identity, port, source, key, ref)
+			}
+			return err
+		})
+		if err != nil {
+			return flow.Fact{}, err
+		}
+	}
+	proof := flow.Evidence("ao.planAccepted", flow.Check{State: flow.Ready, Reason: "accepted"}, identity, flow.Subject{Scope: "task", Version: task.Revision, Identity: flow.Identity(task.TaskID, task.Epoch)})
 	proof.Value = flow.Ref{Kind: "Acceptance", ID: proof.Key()}
-	return proof
+	return proof, nil
 }
 
 // The lifecycle already checked acceptance and confirmed shutdown. The
@@ -40,7 +78,10 @@ func (h *Host) planning(ctx context.Context, a *Implementation, v View, task dom
 			return err
 		}
 	}
-	proof := acceptance(task)
+	proof, err := a.acceptance(ctx, task, v.State)
+	if err != nil {
+		return err
+	}
 	obs := Observation{Source: flow.Identity("acceptance", task.Revision, v.Revision), RefreshQueue: binding, completedDelivery: item.Phase == "running"}
 	obs.add(proof)
 	if changed(v, obs) {
@@ -79,19 +120,19 @@ func (a *Implementation) present(ctx context.Context, c Claim) Result {
 		return result(c.Effect.Key, ErrStale)
 	}
 	key := c.Effect.Key
+	ref, ok := c.Effect.Inputs["file"].(flow.Ref)
+	if !ok || ref.Kind != "Artifact" || a.Plan.PresentationPort() == "" {
+		return result(key, ErrStale)
+	}
 	if c.Reconcile {
-		err = db.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
-			_, err := q.GetPlanningResultByRequest(ctx, gen.GetPlanningResultByRequestParams{TaskID: string(c.Root), RequestID: key})
+		err = db.WorkflowRead(ctx, func(q *gen.Queries) error {
+			_, err := presentation(ctx, q, c.Run, task.Epoch, key, ref.ID)
 			return err
 		})
 		if err != nil {
 			return Result{Unknown: true}
 		}
 		return result(key, nil)
-	}
-	ref, ok := c.Effect.Inputs["file"].(flow.Ref)
-	if !ok || ref.Kind != "Artifact" {
-		return result(key, ErrStale)
 	}
 	data, err := a.Coordinator.Artifact(ctx, c.Run, ref.ID)
 	if err != nil {
@@ -125,7 +166,7 @@ func (a *Implementation) present(ctx context.Context, c Claim) Result {
 	if _, err = a.check(ctx, c); err != nil {
 		return result(key, err)
 	}
-	_, err = db.DeliverPlanningResult(ctx, c.Root, domain.PlanningDelivery{RequestID: key, ExpectedRevision: task.Revision, Summary: "Workflow output", References: []domain.PlanningReference{{Kind: "artifact", Reference: path, Version: versions[0].Version, Fingerprint: hash(data)}}})
+	_, err = db.DeliverPlanningResult(ctx, c.Root, domain.PlanningDelivery{RequestID: key, ExpectedRevision: task.Revision, Summary: "Workflow output · " + a.Plan.PresentationPort(), References: []domain.PlanningReference{{Kind: "artifact", Reference: path, Version: versions[0].Version, Fingerprint: hash(data)}}})
 	if err != nil {
 		return result(key, err)
 	}

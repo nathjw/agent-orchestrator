@@ -17,11 +17,20 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
+type InputVersion struct {
+	Input   string `json:"input"`
+	ID      string `json:"id"`
+	Version int64  `json:"version"`
+}
+
 type StepView struct {
-	Draft             *flow.DraftLoop `json:"draft,omitempty"`
-	AgentSource       string          `json:"agentSource,omitempty" enum:"linked,independent"`
-	RequestedSettings string          `json:"requestedSettings,omitempty"`
-	FileVersions      []string        `json:"fileVersions,omitempty"`
+	Origins           map[string]string         `json:"origins,omitempty"`
+	InputVersions     []InputVersion            `json:"inputVersions,omitempty"`
+	Presented         *domain.PlanningReference `json:"presented,omitempty"`
+	Deliverable       string                    `json:"deliverable,omitempty"`
+	Draft             *flow.DraftLoop           `json:"draft,omitempty"`
+	AgentSource       string                    `json:"agentSource,omitempty" enum:"linked,independent"`
+	RequestedSettings string                    `json:"requestedSettings,omitempty"`
 
 	Workflow       string        `json:"workflow,omitempty"`
 	Template       string        `json:"template,omitempty"`
@@ -346,6 +355,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			return err
 		}
 		heads := prHeads(prs)
+		versions := map[string]int64{}
 		for _, cmd := range cmds {
 			e, err := request(cmd)
 			if err != nil {
@@ -357,6 +367,27 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				Superseded: cmd.Superseded, Location: graph.Location(e.Path), Path: e.Path, Name: e.Name,
 				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,
 			}
+			if e.Session == "fresh" || e.Name == "ao.present" || e.Session == "lead" {
+				step.Origins = graph.InputOrigins(e.Path)
+				for _, k := range slices.Sorted(maps.Keys(e.Inputs)) {
+					refs := flow.Effect{Inputs: flow.Record{k: e.Inputs[k]}}.AssignedArtifacts()
+					for _, ref := range slices.Sorted(maps.Keys(refs)) {
+						if _, ok := versions[ref]; !ok {
+							meta, err := q.WorkflowPinMetadata(ctx, gen.WorkflowPinMetadataParams{RunID: id.ID, Ref: ref})
+							if err == nil && checkPin(ref, meta) == nil {
+								versions[ref] = meta.Version
+							}
+						}
+						step.InputVersions = append(step.InputVersions, InputVersion{Input: k, ID: ref, Version: versions[ref]})
+					}
+				}
+			}
+			if e.Name == "ao.present" {
+				step.Deliverable = graph.PresentationPort()
+				if pin, ok := e.Inputs["file"].(flow.Ref); ok && pin.Kind == "Artifact" {
+					step.Presented, _ = presentation(ctx, q, id, row.Epoch, e.Key, pin.ID)
+				}
+			}
 			if e.Session == "fresh" {
 				r := graph.EffectRole(e)
 				step.Workflow, step.Template = e.Workflow, r.Template
@@ -367,7 +398,6 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 					}
 					step.RequestedSettings = agentLabel(r.Harness, r.Model, r.Effort)
 				}
-				step.FileVersions = slices.Sorted(maps.Keys(e.AssignedArtifacts()))
 				if cmd.AgentRequest != "" {
 					w := agents[cmd.AgentRequest]
 					step.AgentSession, step.AgentTurn = w.TargetSessionID, w.TargetTurnID

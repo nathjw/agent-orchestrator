@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { SourceLink } from "./WorkflowSourceLink";
-import { port, dataType, mismatch } from "../lib/workflow-language";
+import { CallOptions, SourceLink } from "./WorkflowSourceLink";
+import { port, dataType, mismatch, expressionName } from "../lib/workflow-language";
 import { record, type FlowNode } from "../lib/workflow-graph";
 import { availableSources, fits, typeName, type Source } from "../lib/workflow-ports";
 import type { Fields, Value } from "../lib/workflow-session";
@@ -41,7 +41,7 @@ function Binding({ name, type, value, doc, sources, change, readOnly, extra, fix
 	let error = "";
 	if (!type) error = "Undeclared input. Remove it or update the agent.";
 	else if (missing && required) error = matching.length ? "Choose a source." : "No compatible source at this point.";
-	else if (ref && !source) error = "Source unavailable. Check its name and scope.";
+	else if (ref && !source) error = "Source unavailable. Check " + expressionName(value) + " or choose another output.";
 	else if (!missing && !matchesInput(source)) error = "Use the matching workflow input for this assignment.";
 	else if (source && !matching.includes(source)) error = mismatch(source.type, expected, source.title);
 	else if (literal && actualLiteral !== base) error = "Choose a " + expected + " source.";
@@ -63,6 +63,7 @@ function Binding({ name, type, value, doc, sources, change, readOnly, extra, fix
 						base === "Bool" ? false : base === "Int" ? 0 : "" : e.target.value)}>
 					{!matching.some(s => s === source) && <option disabled value={source?.ref ?? ""}>{ref && !source ? "Unavailable source" : description}</option>}
 					{matching.map(option)}
+					<CallOptions sources={sources} available={matching} expected={expected} current={source} />
 					{literalType && <option value="#literal">Set {base} literal</option>}
 
 				</select>

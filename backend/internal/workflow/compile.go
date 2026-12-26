@@ -49,6 +49,9 @@ func (p Plan) GuardedSignal() (name, result string) {
 }
 
 type program struct {
+	deliverable              string
+	needsDeliverable         bool
+	taskEffects              bool
 	requirements             map[string]InputRequirement
 	leadInputs               bindings
 	inputs, outputs, signals scope
@@ -137,6 +140,24 @@ func compile(root string, catalogue map[string]string, r Registry, restore bool)
 		facts[name] = c.contracts.resolve("facts."+name, spec.Result, 0)
 	}
 	fn := c.compile(root, 1, false, false)
+	// Recheck pinned wrappers too. An old sorted-key choice is not consent
+	// to present one of several files.
+	if r.OutputOwner != "" {
+		if r.OutputOwner != root || len(fn.steps) == 0 || fn.steps[0].kind != "if" || !reference(fn.steps[0].expr, "ctx", "assign") {
+			return plan, fmt.Errorf("invalid Planning wrapper")
+		}
+		body := fn.steps[0].body
+		if len(body) != 2 || body[0].kind != "call" || body[0].name != "ao.output@1" ||
+			body[0].child.deliverable == "" || body[1].kind != "action" || body[1].name != "ao.present" ||
+			!reference(body[1].inputs["file"], body[0].id, body[0].child.deliverable) {
+			return plan, fmt.Errorf("$.deliverable: Choose the file to present")
+		}
+		prompt, files, ok := fn.taskPorts()
+		childPrompt, childFiles, childOK := body[0].child.taskPorts()
+		if !ok || !childOK || !reference(body[0].inputs[childPrompt], "in", prompt) || !reference(body[0].inputs[childFiles], "in", files) {
+			return plan, fmt.Errorf("invalid Planning inputs")
+		}
+	}
 	if err := r.checkDelivery(fn, func(name string) bool { return c.actions[name] }); err != nil {
 		return plan, err
 	}
@@ -175,7 +196,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		}
 		panic(Diagnostic{Document: id, Path: "$", Problem: err.Error()})
 	}
-	d.closed("$", d.Fields, "apiVersion id types validate agents inputs outputs signals watch steps")
+	d.closed("$", d.Fields, "apiVersion id types validate agents inputs outputs deliverable signals watch steps")
 	if d.Fields["apiVersion"] != "ao/v1" {
 		d.fail("$.apiVersion", "expected ao/v1")
 	}
@@ -198,6 +219,7 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		c.declareAgents(s, owner)
 	}
 	fn := &program{outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	fn.compileDeliverable(d)
 	s.workflowInputs(fn)
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
@@ -258,7 +280,39 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	if !terminal {
 		d.fail("$.steps", "missing terminal path")
 	}
+	fn.taskEffects = fn.taskEffects || len(fn.handlers) != 0 || fn.signals["planAccepted"] != nil && fn.signals["planAccepted"].kind == "Acceptance"
+	if fn.taskEffects {
+		if _, declared := d.Fields["deliverable"]; declared {
+			d.reject("$.deliverable", "only a finite workflow can present a file", "delivery_contract", "", "")
+		}
+		fn.deliverable, fn.needsDeliverable = "", false
+	}
 	return fn
+}
+
+// A delivery port belongs to this invocation alone. A caller sees the
+// entire output record, including when this program is callable only.
+func (fn *program) compileDeliverable(d Document) {
+	raw, declared := d.Fields["deliverable"]
+	if declared {
+		name, _ := raw.(string)
+		t := fn.outputs[name]
+		if t == nil || t.optional || t.kind != "Artifact" {
+			d.reject("$.deliverable", "choose the exact name of a required Artifact output", "deliverable", "Artifact", name)
+		}
+		fn.deliverable = name
+		return
+	}
+	for name, t := range fn.outputs {
+		if t.kind != "Artifact" || t.optional {
+			continue
+		}
+		if fn.deliverable != "" {
+			fn.deliverable, fn.needsDeliverable = "", true
+			return
+		}
+		fn.deliverable = name
+	}
 }
 
 func (b block) fact(p, name string) FactSpec {
@@ -414,6 +468,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		}
 		n.inputs = b.bind(p+".with", m["with"], env, ports)
 		if n.session == "lead" {
+			b.fn.taskEffects = true
 			b.fn.leadInputs = n.inputs
 		}
 		for _, k := range keys(role.Bindings) {
@@ -422,6 +477,10 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			}
 		}
 	case "action":
+		b.fn.taskEffects = true
+		if n.name == "ao.present" && (b.Registry.OutputOwner == "" || len(b.stack) != 1 || b.Registry.OutputOwner != b.Root || p != "$.steps.0.then.1") {
+			b.fail(path, "only the Planning task wrapper may present a file")
+		}
 		a := b.Registry.Actions[n.name]
 		if a.Version != 1 || a.Authority == "" || a.Admission == "" || a.RetryOwner == "" || a.Cancel == "" || a.Reconcile == "" || a.Event != "" && a.Event != b.event {
 			b.fail(path, "unknown or unauthorised action "+n.name)
@@ -463,6 +522,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			b.reject(path, "recursive, missing or too deep call "+n.name, reason, "", "")
 		}
 		n.child = b.compile(n.name, b.weight, b.parallel, b.underWatch)
+		b.fn.taskEffects = b.fn.taskEffects || n.child.taskEffects
 		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
 		b.checkInputGuarantees(p, n)
 		n.result = record(n.child.outputs)
@@ -547,6 +607,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			b.fail(p+".next", "incomplete state")
 		}
 	case "wait":
+		b.fn.taskEffects = true
 		n.result = b.contracts.resolve(path, b.fact(path, n.name).Result, 0)
 	case "emit":
 		n.expr = b.expr(p+".value", m["value"], env)

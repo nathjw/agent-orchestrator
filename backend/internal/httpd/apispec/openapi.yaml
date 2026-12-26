@@ -31936,6 +31936,8 @@ components:
       type: object
     WorkflowDefinition:
       properties:
+        deliverable:
+          type: string
         document:
           type: string
         family:
@@ -31944,6 +31946,8 @@ components:
           $ref: '#/components/schemas/WorkflowDetails'
         inspectionIssue:
           type: string
+        needsDeliverable:
+          type: boolean
         published:
           type: boolean
         ref:
@@ -32124,6 +32128,20 @@ components:
           type: string
       required:
       - type
+      type: object
+    WorkflowInputVersion:
+      properties:
+        id:
+          type: string
+        input:
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+      - input
+      - id
+      - version
       type: object
     WorkflowInspection:
       properties:
@@ -33055,6 +33073,8 @@ components:
       type: object
     WorkflowSimulationTrace:
       properties:
+        deliverable:
+          type: string
         exit:
           $ref: '#/components/schemas/WorkflowExitEvidence'
         filesPort:
@@ -33068,6 +33088,8 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowInputIssue'
           type: array
+        needsDeliverable:
+          type: boolean
         pending:
           type: string
         ports:
@@ -33141,6 +33163,8 @@ components:
           type: string
         decision:
           $ref: '#/components/schemas/WorkflowDecisionView'
+        deliverable:
+          type: string
         detail:
           type: string
         draft:
@@ -33151,9 +33175,9 @@ components:
           type: string
         failed:
           type: boolean
-        fileVersions:
+        inputVersions:
           items:
-            type: string
+            $ref: '#/components/schemas/WorkflowInputVersion'
           type: array
         key:
           type: string
@@ -33167,12 +33191,18 @@ components:
           type: string
         occurrence:
           type: string
+        origins:
+          additionalProperties:
+            type: string
+          type: object
         path:
           type: string
         plan:
           $ref: '#/components/schemas/WorkflowDocumentVersion'
         planApproved:
           type: boolean
+        presented:
+          $ref: '#/components/schemas/DomainPlanningReference'
         previous:
           $ref: '#/components/schemas/WorkflowDocumentVersion'
         receipt:

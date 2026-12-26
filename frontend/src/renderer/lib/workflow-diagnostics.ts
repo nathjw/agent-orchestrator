@@ -64,6 +64,8 @@ function childRepair(graph: Graph, catalogue: Catalogue, owner: string): Repair 
 export function definitionProblem(d: Diagnostic) {
 	const parts = d.path.split(".");
 	const key = parts.at(-1) ?? "";
+	if (d.reason === "deliverable") return "Choose the exact name of a required file output.";
+	if (d.reason === "delivery_contract") return "Clear the presentation choice. This task has its own delivery rules.";
 	if (d.reason === "yaml") return "Check the YAML syntax and indentation. Your text is still here.";
 	if (d.reason === "duplicate") return "Use a different name. " + key + " appears twice.";
 	if (d.reason === "unsupported") return "Check the unsupported field “" + key + "” in YAML.";
@@ -99,6 +101,7 @@ export function explain(d: Diagnostic, doc: Fields, graph: Graph, catalogue: Cat
 		return { path: "$.agents", agent, field, message: agent + " · " + fallback.message };
 	}
 	const [, area, item] = d.path.split(".");
+	if (area === "deliverable") return { path: "$.inputs", field: "Present for acceptance", section: "outputs", message: fallback.message };
 	if (area === "validate" && item && Object.hasOwn(record(doc.validate), item))
 		return { path: "$.inputs", field: "Bind " + item + " rule", message: fallback.message };
 	if (["inputs", "outputs", "signals"].includes(area) && item && Object.hasOwn(record(doc[area]), item))

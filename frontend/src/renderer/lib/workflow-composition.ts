@@ -1,5 +1,6 @@
+import { draftOutputs, presentationText } from "./workflow-outputs";
 import { fieldFor } from "./workflow-diagnostics";
-import { missingInput, dataType, mismatch, versionName, operation } from "./workflow-language";
+import { expressionName, missingInput, dataType, mismatch, versionName, operation } from "./workflow-language";
 import { workflowChoices } from "./workflow-choices";
 import type { Catalogue, Definition } from "./workflow-definitions";
 import { record, references, workflowGraph, type Graph, type Scope } from "./workflow-graph";
@@ -281,8 +282,10 @@ export function pinCall(step: Fields, def: Definition, scope: Scope, catalogue: 
 }
 
 export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields) {
+	const presentation = presentationText(draftOutputs(doc, catalogue, graph));
 	for (const n of graph.nodes.values()) {
 		const v = n.value;
+		if (presentation && n.kind === "end" && isRecord(v.end)) n.detail = presentation;
 		const problemAt = (message: string, field?: string) => {
 			n.problems.push(message);
 			n.repairs.push({ message, field });
@@ -373,7 +376,11 @@ export function wireIssues(graph: Graph, catalogue: Catalogue, doc: Fields) {
 			}
 			const sources = availableSources(n, doc, catalogue);
 			for (const [name, type] of Object.entries(inputs)) {
-				const source = sources.get(String(values[name]));
+				const ref = values[name];
+				const source = sources.get(String(ref));
+				if (!source && typeof ref === "string" && /^\$[a-zA-Z]/.test(ref) &&
+					n.available.some(step => step.call && ref.startsWith("$" + step.id + ".")))
+					problemAt(expressionName(ref) + " is unavailable. Choose an output for " + name + ".", "Bind " + name);
 				if (!Object.hasOwn(values, name) && !String(type).endsWith("?")) {
 					const message = missingInput(n, name, typeName(type));
 					if (!n.problems.includes(message)) problemAt(message, "Bind " + name);

@@ -56,21 +56,10 @@ func reference(e *expression, path ...string) bool {
 // Planning wraps a finite file-producing workflow in a single call before
 // presentation. Only follow that entry call, never search for a similar guard.
 func (p Plan) entry() (*program, string) {
-	fn := p.root
-	if fn != nil && p.Planning() && len(fn.steps) > 0 {
-		n := fn.steps[0]
-		if n.kind == "if" && reference(n.expr, "ctx", "assign") && len(n.body) == 2 {
-			c := n.body[0]
-			if c.kind == "call" && n.body[1].kind == "action" && n.body[1].name == "ao.present" {
-				_, source, rootOK := fn.taskPorts()
-				_, target, childOK := c.child.taskPorts()
-				if rootOK && childOK && reference(c.inputs[target], "in", source) {
-					return c.child, "$/0/then/0/call"
-				}
-			}
-		}
+	if p.PresentationPort() != "" {
+		return p.root.steps[0].body[0].child, "$/0/then/0/call"
 	}
-	return fn, "$"
+	return p.root, "$"
 }
 
 // Match the compiled data flow, including the caller's continuation. Unknown
