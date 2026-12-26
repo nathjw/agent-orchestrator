@@ -8,7 +8,7 @@ export const chooseFile = "Choose the file to present";
 // Display both names when formatting could hide which exact key was pinned.
 export function outputName(key: string) {
 	const title = label(key);
-	return title === key || title.toLowerCase() === key ? title : title + " (" + key + ")";
+	return title === key || title.toLowerCase() === key ? key : title + " (" + key + ")";
 }
 
 export function presentationText(choice: Pick<Definition, "deliverable" | "needsDeliverable">) {

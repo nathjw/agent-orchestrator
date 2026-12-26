@@ -51,23 +51,21 @@ steps:
   - end: {briefing: $research.briefing, appendix: $research.appendix, checked: $check}`
 
 func TestWorkflowNamedOutputs(t *testing.T) {
-	for _, tc := range []struct{ name, report, sources, want string }{
-		{"unchanged", "briefing", "appendix", "report bytes"},
-		{"renamed", "decisionFile", "citations", "report bytes"},
-		{"other", "briefing", "appendix", "source bytes"},
+	for _, tc := range []struct{ name, report, sources, port, want string }{
+		{"unchanged", "briefing", "appendix", "briefing", "report bytes"},
+		{"renamed", "decisionFile", "citations", "decisionFile", "report bytes"},
+		{"other", "briefing", "appendix", "appendix", "source bytes"},
+		{"lower", "report", "Report", "report", "report bytes"},
+		{"upper", "report", "Report", "Report", "source bytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rename := strings.NewReplacer("briefing", tc.report, "appendix", tc.sources)
 			child := flow.Definition{Ref: "team.evidence@2", Source: rename.Replace(evidenceSource)}
 			parent := flow.Definition{Ref: "team.check@1", Source: rename.Replace(checkSource)}
-			port := tc.report
 			if tc.name == "renamed" {
 				child.Source = strings.Replace(child.Source, "citations: Artifact, decisionFile: Artifact", "decisionFile: Artifact, citations: Artifact", 1)
 			}
-			if tc.name == "other" {
-				parent.Source = strings.Replace(parent.Source, "deliverable: briefing", "deliverable: appendix", 1)
-				port = tc.sources
-			}
+			parent.Source = strings.Replace(parent.Source, "deliverable: "+tc.report, "deliverable: "+tc.port, 1)
 			l := launchQueueWithReviewer(t, false, beforeTick, parent.Ref, domain.TaskPlanning, "", child, parent)
 			h := l.h
 			l.host.Versions = artifactversions.New(h.Store, h.dir, nil)
@@ -161,12 +159,12 @@ func TestWorkflowNamedOutputs(t *testing.T) {
 				switch step.Name {
 				case "ao.present":
 					presentations++
-					require.Equal(t, port, step.Deliverable)
+					require.Equal(t, tc.port, step.Deliverable)
 					require.True(t, step.Received)
 					require.Equal(t, &file, step.Presented)
 					require.Equal(t, tc.want, step.Detail)
 					require.Len(t, step.InputVersions, 1)
-					require.Equal(t, analystPin == step.InputVersions[0].ID, tc.name == "other")
+					require.Equal(t, tc.port == tc.sources, analystPin == step.InputVersions[0].ID)
 				case "analyst":
 					checks++
 					require.Equal(t, "$research."+tc.sources, step.Origins["evidence"])
@@ -198,7 +196,7 @@ func TestWorkflowNamedOutputs(t *testing.T) {
 			require.Len(t, h.view().Signals, 1)
 			require.NotEmpty(t, h.view().Signals[0].Receipt)
 			require.Zero(t, l.lead.sends)
-			t.Logf("analyst ← research.%s v1, Planning ← %s (%s), session v%d accepted, queue settled once", tc.sources, port, body, file.Version)
+			t.Logf("analyst ← research.%s v1, Planning ← %s (%s), session v%d accepted, queue settled once", tc.sources, tc.port, body, file.Version)
 		})
 	}
 }

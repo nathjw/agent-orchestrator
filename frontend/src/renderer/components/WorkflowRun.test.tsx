@@ -2143,7 +2143,7 @@ it.skipIf(!inspections)("engine inspections · separates the assigned appendix, 
 	expect(details).toHaveTextContent(/Evidence ← Research → Appendix · v1/);
 	expect(details).toHaveTextContent("$research.status.count");
 	await user.click(work.getAllByRole("button", { name: /Present/i }).at(-1)!);
-	expect(details).toHaveTextContent("Source file ← Briefing · v1");
+	expect(details).toHaveTextContent("Source file ← briefing · v1");
 	const ref = run.steps!.find(s => s.name === "ao.present")!.presented!;
 	expect(details).toHaveTextContent("Presented for acceptance · " + ref.reference + " · v1");
 	expect(details).toHaveTextContent("Session artifact · " + ref.artifactId);

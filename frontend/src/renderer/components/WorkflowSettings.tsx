@@ -62,7 +62,7 @@ function Presentation({ doc, catalogue, edit, graph }: InspectorProps) {
 				}}>
 				{invalid && <option value="#missing" disabled>{String(doc.deliverable)} · Unavailable</option>}
 				<option value="">{native || !files.length ? "Clear choice" : files.length === 1 ? outputName(files[0]) + " · Automatic" : chooseFile}</option>
-				{!native && files.map(key => <option key={key} value={key}>{files.some(other => other !== key && outputName(other) === outputName(key)) ? key : outputName(key)}</option>)}
+				{!native && files.map(key => <option key={key} value={key}>{outputName(key)}</option>)}
 			</select>
 		</label>
 		{invalid ? <p role="alert" className="text-error">{native ? "Clear the choice for this task workflow." : "Choose a required file output or clear this choice."}</p> :

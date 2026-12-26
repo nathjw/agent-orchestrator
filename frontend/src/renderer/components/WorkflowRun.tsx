@@ -22,6 +22,7 @@ import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./Workflo
 import { WorkflowEnding } from "./WorkflowEnding";
 import { WorkflowRecovery } from "./WorkflowRecovery";
 import { expressionName, label, port } from "../lib/workflow-language";
+import { outputName } from "../lib/workflow-outputs";
 import "./workflow-run.css";
 
 type Props = {
@@ -77,7 +78,7 @@ function InputEvidence({ step }: { step: NonNullable<Card["step"]> }) {
 	return <div className="wr-agent">
 		{[...names].map(name => {
 			const files = versions.filter(v => v.input === name);
-			const source = step.deliverable ? label(step.deliverable) : origins[name] && expressionName(origins[name]);
+			const source = step.deliverable ? outputName(step.deliverable) : origins[name] && expressionName(origins[name]);
 			return <div key={name}>
 				<strong>{step.deliverable ? "Source file" : port(name)}</strong>{source && " ← " + source}
 				{files.length === 1 && files[0].version > 0 && " · v" + files[0].version}
