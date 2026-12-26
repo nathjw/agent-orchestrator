@@ -18,10 +18,10 @@ import { Badge, Definition, Occurrences, RunMap, scopedStatus, Symbol, tones } f
 import { definitionScope, locationOf, scopeOf, type MapScope } from "../lib/workflow-run-map";
 import { confirmed, targetName } from "../lib/workflow-activity";
 import { ReviewComparison } from "./WorkflowRunReviews";
-import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
+import { CopyText, Control, Documents, Evidence, PinnedTargets, TurnCost } from "./WorkflowRunEvidence";
 import { WorkflowEnding } from "./WorkflowEnding";
 import { WorkflowRecovery } from "./WorkflowRecovery";
-import { expressionName, label, port } from "../lib/workflow-language";
+import { conversationPolicy, expressionName, label, port } from "../lib/workflow-language";
 import { outputName } from "../lib/workflow-outputs";
 import "./workflow-run.css";
 
@@ -54,7 +54,7 @@ function Time({ at }: { at?: number }) {
 	</time>;
 }
 
-function AgentDetails({ card }: { card: Card }) {
+function AgentDetails({ card, choose }: { card: Card; choose: (card: Card) => void }) {
 	const { node, step, review } = card;
 	if (step?.name === "task.lead" || node?.session === "lead") return <p>Task lead</p>;
 	if (review && !step && card.requestId) return <p>Native reviewer · {plain(review.harness) ?? "Settings unavailable"}</p>;
@@ -64,7 +64,14 @@ function AgentDetails({ card }: { card: Card }) {
 	return <div className="wr-agent">
 		{(step?.workflow || node?.workflow) && <p>{version(step?.workflow ?? node?.workflow)} · {label(step?.name ?? node?.name ?? "Agent")}</p>}
 		<strong>{ref ? template : step?.agentSource === "independent" ? "Independent agent" : "Agent details weren’t recorded"}</strong>
-		{step?.conversation && <p>Conversation · {label(step.conversation.state)} · {step.conversation.policy}</p>}
+		{step?.conversation ? <>
+			<p>{card.conversation}</p>
+			<p>Step setting · {conversationPolicy(step.conversation.policy)}</p>
+			{card.previous ? <button className="wr-link" type="button" onClick={() => choose(card.previous!)}>
+				Open previous assignment
+			</button> : step.conversation.previous && <p>Earlier evidence unavailable in this history. Check Activity.</p>}
+		</> : step?.kind === "agent" && step.agentRequest ? <p>Conversation history unavailable</p> :
+			!step && node?.session && <p>When this step runs again · {conversationPolicy(node.session)}</p>}
 		{step?.conversation?.reason && <p>{step.conversation.reason}</p>}
 		{step?.requestedSettings && <p>Requested · {step.requestedSettings}</p>}
 		{step?.agentSource && step.agentSession && <p>Assigned · {step.agentSettings || "Settings unavailable"}</p>}
@@ -134,7 +141,7 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{!view.ended && node?.kind === "wait" && <p>Resumes on the recorded event · {card.title}</p>}
 		{review && !step && review.created ? <p>Recorded <Time at={review.created} /></p> : null}
 		{elapsed > 0 && <p>Request to response · {Math.floor(elapsed / 60)}m {elapsed % 60}s</p>}
-		{step && <p>Attempt {step.attempt} {step.receivedAt ? <> · {step.received ? "Receipt" : "Response"} <Time at={step.receivedAt} /></> : null}</p>}
+		{step && <p>{step.reviewRound && "Round " + step.reviewRound + " · "}Attempt {step.attempt} {step.receivedAt ? <> · {step.received ? "Receipt" : "Response"} <Time at={step.receivedAt} /></> : null}</p>}
 		{!view.actions.includes(card) && <PinnedTargets step={step} review={review} />}
 		{!view.ended && node?.kind === "if" && <p>Only the matching branch runs. An evaluated condition does not confirm its actions.</p>}
 		{!view.ended && node?.kind === "watch" && card.tone === "possible" && <p>Runs only when the host observes this event.</p>}
@@ -142,7 +149,10 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{!view.ended && node?.kind === "repeat" && node.limit && <p>The body can run up to {node.limit} times. An earlier return ends the sequence.</p>}
 		{!view.ended && node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
 		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
-		<AgentDetails card={card} />
+		<AgentDetails card={card} choose={choose} />
+		{step?.agentTurn && step.agentSession && step.conversation && <TurnCost hostId={hostId}
+			sessionId={step.agentSession} turnId={step.agentTurn}
+			settled={step.status === "settled" || step.receipt === "accepted" || step.receipt === "failed" || step.receipt === "unapplied"} />}
 		{step && <InputEvidence step={step} />}
 		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code>
 			{step?.conversation && <>
@@ -159,7 +169,7 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		</button>}
 		{step?.plan && <details><summary>{step.planApproved ? "Approved plan" : "Provided plan"}</summary>
 			<pre tabIndex={0}>{step.plan.content}</pre></details>}
-		{step?.failed && <p>This attempt failed. Review the conversation and check for a later attempt in Activity.</p>}
+		{step?.failed && !step.conversation?.reason && <p>This attempt failed. Review the conversation and check for a later attempt in Activity.</p>}
 		{step?.request && !view.actions.includes(card) && <details><summary>Original request</summary><pre tabIndex={0}>{step.request}</pre></details>}
 		{step?.name === "ao.merge" && step.mergeOutcome === "refused" && <p>Check the PR head and branch rules. AO needs fresh evidence before another attempt.</p>}
 		{step?.status === "gate" && !view.actions.includes(card) && <p>This decision is read-only. Open the current version to respond.</p>}
@@ -182,7 +192,8 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{step?.decision && <p className="whitespace-pre-wrap">{step.decision.actor === "daemon-control" ? "Operator" : plain(step.decision.actor) ?? "Human"} decision · {step.decision.choice}{"\n"}{step.decision.notes}</p>}
 		{step?.name === "ao.submitReview" && step.report?.summary && <p>{step.report.summary}</p>}
 		{step && !view.actions.includes(card) && <>
-			<Documents key={card.id} step={step} /><Evidence key={"evidence:" + card.id} step={step} />
+			<Documents key={card.id} step={step} />
+			{(!step.conversation?.reason || step.detail !== step.conversation.reason) && <Evidence key={"evidence:" + card.id} step={step} />}
 		</>}
 		{state.tone === "possible" && <p>Part of the pinned workflow. Execution depends on the path taken.</p>}
 		{caller && <button type="button" className="wr-link" onClick={() => choose(caller)}>

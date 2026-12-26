@@ -26,6 +26,8 @@ export type Card = Status & {
 	group?: Group;
 	review?: Review;
 	requestId?: string;
+	conversation?: string;
+	previous?: Card;
 	revision?: number;
 	location?: Schema["WorkflowLocation"];
 	pin?: [string, string];
@@ -90,6 +92,38 @@ export function nodeTitle(node: Node) {
 	return name(node.binding || node.name || node.kind);
 }
 
+function assignmentHistory(cards: Card[]) {
+	const assignments = new Map(cards.filter(c => c.step?.agentRequest).map(c => [c.step!.agentRequest!, c]));
+	for (const card of cards) {
+		const step = card.step!;
+		const turn = step.conversation;
+		if (!turn) continue;
+		const previous = turn.previous && assignments.get(turn.previous);
+		// Only the host's request link can identify an earlier assignment.
+		// Session or reviewer equality by itself never proves continuation.
+		if (previous && previous.step && previous.step.revision < step.revision && turn.scope &&
+			previous.step.conversation?.scope === turn.scope && previous.step.agentSession &&
+			previous.step.agentSession === step.agentSession && step.location?.node && previous.step.location?.node === step.location?.node &&
+			(!step.reviewPass || card.review?.pr && card.review.pr === previous.review?.pr)) {
+			card.previous = previous;
+		}
+		const prior = card.previous?.step;
+		const round = prior?.reviewRound ?? prior?.location?.round;
+		switch (turn.state) {
+			case "new": card.conversation = "New conversation"; break;
+			case "continued":
+				card.conversation = round ? "Continued from round " + round : "Continued conversation";
+				break;
+			case "blocked": card.conversation = "Conversation blocked"; break;
+			case "not_delivered": card.conversation = "Assignment not delivered"; break;
+			case "unconfirmed": card.conversation = "Delivery unconfirmed"; break;
+			case "waiting": card.conversation = "Waiting for confirmation"; break;
+			case "superseded": card.conversation = "Superseded assignment"; break;
+			default: card.conversation = "Conversation history unavailable";
+		}
+	}
+}
+
 function stepStatus(run: Run, step: Step, ended: boolean, review?: Review): Status {
 	const action = control(run, step);
 	if (action) return status("attention", action === "decide" ? "Decision needed" : "Check original request");
@@ -101,6 +135,8 @@ function stepStatus(run: Run, step: Step, ended: boolean, review?: Review): Stat
 	if (merge) return merge;
 	if (step.received && step.name === "ao.requestCompletion") return status("done", "Requested");
 	if (step.status === "delivered") return status("done", "Delivered to queue");
+	if (step.conversation?.state === "unconfirmed") return status("unknown", "Delivery unconfirmed");
+	if (step.conversation?.state === "blocked") return status("blocked", "Conversation blocked");
 	if (step.failed || step.receipt === "failed") return status("failed", "Failed");
 	if (step.receipt === "unapplied") return status("unknown", "Result not applied");
 	if (step.status === "stale") return status("blocked", "Version changed");
@@ -228,6 +264,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		}
 		return card;
 	});
+	assignmentHistory(steps);
 	for (const [id, { latest }] of byGroup) {
 		const location = latest.values().next().value?.step?.location;
 		if (!groups.has(id) && location?.members?.length) groups.set(id, legacyGroup(id, location, latest));

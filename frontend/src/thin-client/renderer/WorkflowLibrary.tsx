@@ -251,7 +251,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, ex
 					} }}>
 						<div hidden={!!intent} className="min-h-0 flex-1">
 							<div className="flex h-full flex-col">
-								<WorkflowEditor breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}
+								<WorkflowEditor key={scopeKey} breadcrumb={breadcrumb} destination={project.name + " on " + (host?.label ?? hostId)}
 									connection={host?.revision} hostId={hostId} projectId={project.id} catalogue={query.data} document={editor} />
 							</div>
 						</div>

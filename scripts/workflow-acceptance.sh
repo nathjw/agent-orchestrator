@@ -22,9 +22,9 @@ case "${1:-controlled}" in
     export AO_WORKFLOW_TEST_INSPECTIONS="$scratch"
     (cd backend && go test -count=1 ./internal/workflow -run '^Test(StandaloneResearchSimulation|OpenResearchSimulation|EditorRepairs|WorkflowSimulation|WorkflowSimulationAgents)$')
     (cd backend && go test -count=1 ./internal/service/workflow \
-      -run '^Test(RunEvidenceAutomation|RunEvidencePlanningLead|WorkflowOpenResearch|WorkflowResearchReaders|WorkflowPinnedEndings|WorkflowQueueDocument|WorkflowNamedOutputs|RunEvidenceEndings|RunEvidenceDraftLimit|RunEvidenceFinalDesign|WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
-    (cd backend && go test -count=1 ./internal/cli -run ^TestWorkflowRunEndings$)
-    npm --prefix frontend test -- src/renderer/components/{WorkflowRun,WorkflowTry,WorkflowRepair,TaskWorkflowFields,TaskComposer}.test.tsx -t 'engine inspections'
+      -run '^Test(WorkflowPanelConversation|WorkflowPanelConversationSuperseded|WorkflowConversationQueue|WorkflowWriterConversation|WorkflowFollowupFences|RunEvidenceAutomation|RunEvidencePlanningLead|WorkflowOpenResearch|WorkflowResearchReaders|WorkflowPinnedEndings|WorkflowQueueDocument|WorkflowNamedOutputs|RunEvidenceEndings|RunEvidenceDraftLimit|RunEvidenceFinalDesign|WorkflowNestedDesign|RunEvidenceParallelPRs|RunEvidenceRetarget|RunEvidenceRetargetedDraft|WorkflowDesignPanel|WorkflowQueuePanelSetup|ImplementationPilotReview|WorkflowRecheckLostReply|LiveImplementationArchiveAfterBusyMerge|RunEvidenceRetry|RunEvidencePinnedHistory)$')
+    (cd backend && go test -count=1 ./internal/cli -run ^TestWorkflowRunEvidence$)
+    npm --prefix frontend test -- src/renderer/components/{WorkflowAgentInspector,WorkflowComposition,WorkflowRun,WorkflowTry,WorkflowRepair,TaskWorkflowFields,TaskComposer}.test.tsx -t 'engine inspections'
     ;;
   renderer)
     npm --prefix frontend test -- \

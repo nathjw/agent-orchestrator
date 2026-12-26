@@ -7,7 +7,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { provenance, templateDocument, titleOf } from "../lib/agent-templates";
 import { draftKey, versionOf, workflowName, type WorkflowDocument } from "../lib/workflow-definitions";
 import { history, propose, title, type Change, type Owner } from "../lib/workflow-detail";
-import { dataType, expressionName, label } from "../lib/workflow-language";
+import { conversationPolicy, dataType, expressionName, label } from "../lib/workflow-language";
 import { diagnostic, explain, technical } from "../lib/workflow-diagnostics";
 import { workflowGraph, type FlowNode } from "../lib/workflow-graph";
 import { callChoices } from "../lib/workflow-composition";
@@ -125,7 +125,7 @@ export function WorkflowUpdate({ scope, owner, change, taken, edit, close }: {
 		</select></label>}
 		{shared && choice && choice !== "all" && <p>This step gets a separate workflow agent. Other steps keep {change.alias}.</p>}
 		{affected.map(n => <div key={n.path}>
-			<strong title={n.path}>{n.title}</strong>
+			<strong title={n.path}>{n.title}</strong>{linked && " · " + conversationPolicy(n.value.session)}
 			{Object.entries(record(after?.inputs)).map(([k, type]) => {
 				const value = record(n.value.with)[k];
 				return <p key={k}>{k} · {dataType(type)} ← {value !== undefined ? expressionName(value) :

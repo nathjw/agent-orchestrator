@@ -113,7 +113,7 @@ export function WorkflowEditor(props: EditorProps & { breadcrumb?: ReactNode; de
 				}
 				if (readOnly || writing || event.defaultPrevented || event.nativeEvent.isComposing ||
 					!(event.ctrlKey || event.metaKey) || event.altKey ||
-					(event.target as HTMLElement).closest("input,textarea,select,[contenteditable]")) return;
+					(event.target as HTMLElement).closest("input:not([type=radio]),textarea,select,[contenteditable]")) return;
 				const key = event.key.toLowerCase();
 				if (key !== "z" && key !== "y") return;
 				event.preventDefault();

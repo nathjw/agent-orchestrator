@@ -1,3 +1,4 @@
+import { inspect as inspectDefinition } from "../lib/workflow-detail";
 import { presentationText } from "../lib/workflow-outputs";
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -8,7 +9,7 @@ import { useState } from "react";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { callChoices, callDocument, panelChoices, pinCall, published, reviewSources, signalProblem, suggest } from "../lib/workflow-composition";
 import { record, type Graph, type Scope } from "../lib/workflow-graph";
-import { dataType, port, updateName, versionName } from "../lib/workflow-language";
+import { conversationPolicy, dataType, port, updateName, versionName } from "../lib/workflow-language";
 import { projection, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { WorkflowPicker } from "./WorkflowPicker";
 import { button } from "./WorkflowField";
@@ -43,6 +44,8 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 		!String(type).endsWith("?") && !Object.hasOwn(record(step.with), key) && !proposed?.[key]).map(([key]) => key);
 	const forwarded = Array.isArray(step.forward) ? step.forward.map(String) : [];
 	const meta = target && catalogue.calls?.[target.ref];
+	const policies = (def: Definition) => scope.event === "ao.reviewTarget" && inspectDefinition(def)?.nodes
+		.filter(n => n.kind === "agent").map(n => <p key={n.path}>{n.title} · {conversationPolicy(n.value.session)}</p>);
 	const signals = new Set([...Object.keys(record(current?.signals)), ...forwarded]);
 	return <>
 		{step.call && <section>
@@ -57,6 +60,7 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 			{!candidate && <p>This step keeps the version you choose.</p>}
 			{selected && next && <>
 				<p>Receives {signature(next.inputs)}</p>
+				{policies(selected)}
 				<p>Returns {signature(next.outputs)}</p>
 				{presentationText(selected) && <p>As a Planning task · {presentationText(selected)}. This call returns all outputs.</p>}
 				{choice?.manual && <p role="status">{choice.manual}</p>}
@@ -78,6 +82,7 @@ export function WorkflowCalls({ catalogue, graph, scope, step, change, inspect, 
 			{scope.event === "ao.reviewTarget" && meta?.reviewers && <section>
 				<strong>Reviewers in order</strong>
 				<span>{meta.reviewers.join(" → ")}</span>
+				{target && policies(target)}
 				<p>AO can offer these reviewers when you start the task.</p>
 			</section>}
 			{!!signals.size && <section><strong>Pass updates to the parent workflow</strong>

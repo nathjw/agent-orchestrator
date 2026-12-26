@@ -91,3 +91,12 @@ export function missingInput(node: { kind: string; title: string }, key: string,
 	const subject = name.charAt(0).toLowerCase() + name.slice(1);
 	return node.title + (type === "Artifact" ? " needs " + (subject === "file" ? "a file." : "a " + subject + " file.") : " needs " + subject + " · " + dataType(type) + ".");
 }
+
+export function conversationPolicy(session: unknown) {
+	switch (session) {
+		case "fresh": return "Start fresh";
+		case "reuse": return "Continue";
+		case "lead": return "Task lead";
+		default: return "Check conversation setting";
+	}
+}

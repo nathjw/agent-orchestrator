@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { duplicateWorkflow, pickWorkflow } from "./workflow-picker.test-support";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -552,4 +554,41 @@ it.each(["$state.items", "$in.local"])("checks Next iteration against the child 
 	await user.click(button("YAML"));
 	expect(source()).toHaveProperty("steps.1.next.items", "$state.items");
 	expect(source()).toHaveProperty("steps.1.initial.items", { flatten: "$child.items" });
+});
+
+const inspections = process.env.AO_WORKFLOW_TEST_INSPECTIONS;
+it.skipIf(!inspections)("engine inspections · saves and publishes the checked Implementation replacement at the exact mixed revision", async () => {
+	const read = (name: string) => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const parent = read("panel-parent");
+	const replacement = read("panel-replacement");
+	const selected = { ...read("panel-draft"), published: true };
+	const user = open({ ...parent, document: parent.source }, {
+		definitions: [implementation, selected],
+		calls: { [selected.ref]: { reviewers: replacement.panelRoles } },
+	});
+	host.POST.mockResolvedValueOnce({ data: replacement });
+	await user.click(button("While running"));
+	await pickWorkflow(user, field("Review workflow"), selected.ref);
+	await screen.findByText(/Intent · Continue/);
+	expect(screen.getByText(/Security · Start fresh/)).toBeVisible();
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ operation: "replaceReview", base: selected.ref });
+	await user.click(button("Use this panel"));
+	await user.click(button("Undo"));
+	await user.click(button("Redo"));
+	await user.click(button("YAML"));
+	expect(source()).toEqual(JSON.parse(replacement.definition.document));
+	host.POST.mockResolvedValueOnce({ data: read("panel-saved") });
+	await user.click(button("Save draft"));
+	await screen.findByText("Draft saved");
+	host.POST.mockResolvedValueOnce({ data: read("panel-saved") });
+	await user.click(button("Validate and preview"));
+	await screen.findByText("Validation passed");
+	host.POST.mockResolvedValueOnce({ data: read("panel-published") });
+	await user.click(button("Publish"));
+	await user.click(button("Publish version"));
+	await screen.findByText("Published · Read-only");
+	const request = host.POST.mock.calls.at(-1)![1].body;
+	expect(request.operation).toBe("publish");
+	expect(load(request.definition.source)).toEqual(JSON.parse(replacement.definition.document));
+	expect(request).not.toHaveProperty("review");
 });

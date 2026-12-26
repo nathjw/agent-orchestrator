@@ -33019,6 +33019,8 @@ components:
       type: object
     WorkflowSampleRequest:
       properties:
+        attempt:
+          type: integer
         choices:
           items:
             type: string
@@ -33053,6 +33055,8 @@ components:
           type: array
         result:
           type: string
+        reviewRound:
+          type: integer
         suggestion:
           type: string
       required:
@@ -33272,6 +33276,8 @@ components:
           type: string
         reviewPass:
           type: string
+        reviewRound:
+          type: integer
         revision:
           format: int64
           type: integer

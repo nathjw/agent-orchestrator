@@ -1,3 +1,4 @@
+import { conversationPolicy } from "../lib/workflow-language";
 import { draftOutputs } from "../lib/workflow-outputs";
 import { identityOf, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import type { Catalogue } from "../lib/workflow-definitions";
@@ -35,6 +36,10 @@ export function WorkflowComparison({ before, after, catalogue }: { catalogue?: C
 	const summary = (a: Fields, b: Fields, prefix = "") => {
 		for (const change of differences(a, b)) {
 			const [field, ...keys] = change.path.slice(1).split("/");
+			if (prefix && field === "session" && !keys.length && a.agent && b.agent) {
+				rows.push({ path: prefix + " · When this step runs again", before: conversationPolicy(change.before), after: conversationPolicy(change.after) });
+				continue;
+			}
 			rows.push({ ...change, path: [prefix, name(field), ...keys.map(k => Object.hasOwn(fieldNames, k) ? name(k) : k)].filter(Boolean).join(" · ") });
 		}
 	};

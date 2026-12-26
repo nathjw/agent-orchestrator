@@ -63,6 +63,7 @@ it.skipIf(!dir)("engine inspections · replay changed notes from a dirty draft a
 	expect(sample()).toHaveTextContent("Sample reply");
 	await user.click(button("Play"));
 	expect(sample()).toHaveTextContent("Completed this example");
+	expect(screen.getByLabelText("Simulated conversations")).toHaveTextContent("2 conversations · 2 assignments");
 	const trail = within(screen.getByRole("navigation", { name: "Sample trace" }));
 	await user.click(trail.getByRole("button", { name: /Is this specification ready.*Round 1/ }));
 	expect(host.POST).toHaveBeenCalledTimes(1);
@@ -198,4 +199,39 @@ it.each([
 	expect(screen.queryByLabelText("Sample prompt")).toBeNull();
 	expect(screen.queryByLabelText(/Mock files/)).toBeNull();
 	expect(screen.getByLabelText(/Other inputs/)).toBeVisible();
+});
+
+it.skipIf(!dir).each([[0, 6], [2, 4], [3, 3]])("engine inspections · pairs turns for %i continued reviewers", async (continued, total) => {
+	const user = userEvent.setup();
+	host.POST.mockResolvedValue(fixture("panel-" + continued));
+	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByRole("button", { name: "Play" }));
+	const rounds = screen.getByRole("region", { name: "Simulated conversations" });
+	expect(rounds).toHaveTextContent(total + " conversations · 6 assignments");
+	expect(within(rounds).queryAllByText(/· Continued$/)).toHaveLength(continued);
+	const turns = within(rounds).getAllByRole("button");
+	expect(turns).toHaveLength(6);
+	await user.click(turns[3]);
+	expect(sample()).toHaveTextContent("corrected-B");
+	expect(sample()).toHaveTextContent("New assignment");
+	expect(sample()).toHaveTextContent("lab.context-reviewer@1");
+});
+
+it.skipIf(!dir).each([true, false])("engine inspections · pairs both writer assignments in one simulated conversation (attempts present: %s)", async attempts => {
+	const user = userEvent.setup();
+	const published = JSON.parse(readFileSync(join(dir!, "spec-definition.json"), "utf8"));
+	const trace = fixture("spec");
+	if (!attempts) {
+		for (const step of trace.data.steps) delete step.request?.attempt;
+	}
+	host.POST.mockResolvedValue(trace);
+	render(<WorkflowTry scope={scope} definition={published} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByRole("button", { name: "Play" }));
+	const rounds = screen.getByRole("region", { name: "Simulated conversations" });
+	expect(rounds).toHaveTextContent("1 conversation · 2 assignments");
+	await user.click(within(rounds).getByRole("button", { name: /Round 2.*Continued/ }));
+	expect(sample()).toHaveTextContent("New assignment");
+	expect(sample()).toHaveTextContent(/Changes.*Previous/i);
 });

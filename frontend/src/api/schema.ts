@@ -11607,6 +11607,7 @@ export interface components {
             value: string;
         };
         WorkflowSampleRequest: {
+            attempt?: number;
             choices?: string[];
             contract?: string;
             conversation?: components["schemas"]["WorkflowConversation"];
@@ -11624,6 +11625,7 @@ export interface components {
             reader?: components["schemas"]["WorkflowReader"];
             required?: string[];
             result: string;
+            reviewRound?: number;
             suggestion?: string;
         };
         WorkflowSimulationRequest: {
@@ -11714,6 +11716,7 @@ export interface components {
             requireNotes?: string[];
             reviewBatch?: string;
             reviewPass?: string;
+            reviewRound?: number;
             /** Format: int64 */
             revision: number;
             sourceEvidence?: string;

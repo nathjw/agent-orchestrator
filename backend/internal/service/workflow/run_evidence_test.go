@@ -116,6 +116,7 @@ func TestRunEvidenceRetry(t *testing.T) {
 	require.Len(t, v.Steps, 3)
 	failed, retry, gate := v.Steps[0], v.Steps[1], v.Steps[2]
 	require.True(t, failed.Failed)
+	require.Equal(t, "not_delivered", failed.Conversation.State)
 	require.False(t, failed.Received)
 	require.True(t, retry.Received)
 	require.Equal(t, 2, retry.Attempt)

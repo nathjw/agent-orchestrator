@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 func livePlanning(h *harness, ref string) *Host {
@@ -241,7 +242,19 @@ func nestedDesign(t *testing.T, final bool) {
 		}
 		return `{"content":"private analysis"}`
 	})
+	writerRef := "team.specification@1"
+	if !final {
+		writerRef = "lab.revisions@1"
+	}
 	for _, d := range flow.ExampleDefinitions() {
+		if !final && d.Ref == "team.specification@1" {
+			d.Ref, d.Document = writerRef, ""
+			d.Source = strings.NewReplacer("team.specification@1", writerRef, "session: fresh", "session: reuse").Replace(d.Source)
+		}
+		if !final && d.Ref == design {
+			d.Document = ""
+			d.Source = strings.Replace(d.Source, "team.specification@1", writerRef, 1)
+		}
 		// The caller and child intentionally use the same local alias.
 		if final && d.Ref == design {
 			d.Source = strings.ReplaceAll(d.Source, "impact-reader:", "specification-writer:")
@@ -280,7 +293,7 @@ func nestedDesign(t *testing.T, final bool) {
 	}
 	// Retiring a dependency mid-run must leave inspection, recovery and
 	// future exact resolutions of this published caller untouched.
-	spec := flow.LibraryRequest{Ref: "team.specification@1", Generation: 1, Revision: 1, Action: "archive"}
+	spec := flow.LibraryRequest{Ref: writerRef, Generation: 1, Revision: 1, Action: "archive"}
 	_, err = h.Store.ManageWorkflow(h.ctx, "project", spec)
 	must(t, err)
 	if !final {
@@ -330,6 +343,15 @@ func nestedDesign(t *testing.T, final bool) {
 	second := inspectStable(h)
 	if !final {
 		recordInspection(t, "draft-two", second)
+		var writers []StepView
+		for _, step := range second.Steps {
+			if step.Workflow == writerRef && step.Conversation != nil {
+				writers = append(writers, step)
+			}
+		}
+		require.Len(t, writers, 2)
+		require.Equal(t, writers[0].AgentRequest, writers[1].Conversation.Previous)
+		require.Equal(t, "continued", writers[1].Conversation.State)
 	}
 	if s := second.Steps[len(second.Steps)-1]; s.Draft == nil || s.Draft.Continuation != "implement" {
 		t.Fatalf("missing implementation consequence %#v", s.Draft)

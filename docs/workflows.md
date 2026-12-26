@@ -44,7 +44,11 @@ run with `ao workflows run SESSION`. Decisions and rechecks stay with you.
 
 #### Continue an agent across revisions
 
-New agent steps use `session: fresh`. To continue a conversation, set `session: reuse` on that step in **YAML**. Each round of a revision loop sends a new assignment to the same task agent. In a review panel, each PR has its own conversations across commits. Other steps using the same template keep their own settings. The task lead requires `session: lead`.
+Select an agent step in **Canvas** or **Focus** and look for **When this step runs again**. **Start fresh** (`session: fresh`) opens a separate conversation for every assignment and is the default for new steps. **Continue** (`session: reuse`) keeps the conversation for that step within a revision cycle. Both share the task worktree. Other steps using the same template keep their own settings. The task lead stays on `session: lead`.
+
+For example, set correctness and intent to **Continue** and leave security on **Start fresh**. Publish the panel, then select that exact version in your Implementation copy. In **Try workflow**, choose **Request changes, then approve corrections** and **Play**. Two rounds need six answers across four conversations. Another PR starts separate conversations, even in the same task. For Specification, set the draft step to **Continue** and try **Revise once, then approve**. Keep the previous file and human notes connected explicitly.
+
+In **Run**, use **Compare rounds** or **Activity** to check the revision and confirmed conversation. **Open previous assignment** shows the earlier evidence. **Open agent conversation** takes you to the recorded turn when available. A retry belongs to the same round.
 
 Every assignment needs a new result and grants access only to the files assigned to that turn. Normal harness context limits apply. If AO cannot verify the earlier turn or resume its context, inspect the original agent in **Run** before starting other work. AO never silently replaces a missing conversation.
 

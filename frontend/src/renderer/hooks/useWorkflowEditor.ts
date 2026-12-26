@@ -190,6 +190,9 @@ export function useWorkflowEditor({ hostId, projectId, catalogue, connection, do
 						}
 						return;
 					}
+					// Parsing raw YAML is a separate request. Don't start a write
+					// after the editor has left this host, connection or project.
+					if (!mounted.current || latest.current.localId !== snapshot.localId) return;
 				}
 				const { definition } = await request(operation, target);
 				if (definition.ref !== target.definition.ref || definition.published !== (operation === "publish") ||

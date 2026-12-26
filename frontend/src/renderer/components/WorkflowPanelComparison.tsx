@@ -1,3 +1,4 @@
+import { conversationPolicy } from "../lib/workflow-language";
 import { useState } from "react";
 import type { components } from "../../api/schema";
 import { agentAccountLabel, useAgentAccounts } from "../hooks/useAgentAccounts";
@@ -40,6 +41,7 @@ function AgentChoice({ agent, label, empty }: { agent?: Agent; label: string; em
 
 export function WorkflowPanelComparison({
 	panel,
+	preview,
 	hostId,
 	applied,
 	queued,
@@ -48,6 +50,7 @@ export function WorkflowPanelComparison({
 	undo,
 }: {
 	panel: Panel;
+	preview?: components["schemas"]["WorkflowPreview"];
 	hostId?: string;
 	applied: boolean;
 	queued: boolean;
@@ -65,6 +68,8 @@ export function WorkflowPanelComparison({
 		const account = agent?.account && accounts.find((a) => a.id === agent.account);
 		return account && agent ? { ...agent, account: agentAccountLabel(account, accounts) } : agent;
 	};
+	const policies = new Map(preview?.assignments?.filter(a => a.workflow === preview.panelWorkflow)
+		.map(a => [a.agent, a.session]));
 	const count = rows.filter((row) => row.role).length;
 	const matched = rows.filter((row) => row.action === "Keep").length;
 	const blocked = rows.filter((row) => row.blocker).length;
@@ -120,6 +125,9 @@ export function WorkflowPanelComparison({
 					{panel.blocker}
 				</p>
 			)}
+			{[...policies.values()].includes("reuse") && <p className="px-3 pb-2 text-muted-foreground">
+				Continue applies to later revisions of the same PR. Other PRs start separately.
+			</p>}
 			{(!ready || expanded) && (
 				<>
 					<div
@@ -138,6 +146,7 @@ export function WorkflowPanelComparison({
 								<div className="min-w-0">
 									<div className="font-medium">{roleName(row.role)}</div>
 									<div className="text-xs text-muted-foreground">
+										{row.role && policies.has(row.role) && <p>{conversationPolicy(policies.get(row.role))}</p>}
 										{position(row.action === "Remove" && row.from ? row.from - 1 : i)}
 									</div>
 								</div>

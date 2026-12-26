@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { replaceNode, changeRoleResult } from "../lib/workflow-edits";
 import { Uses } from "./WorkflowSourceLink";
-import { dataType, versionName } from "../lib/workflow-language";
+import { conversationPolicy, dataType, versionName } from "../lib/workflow-language";
 import { versionOf } from "../lib/workflow-definitions";
 import { record, type FlowNode } from "../lib/workflow-graph";
 import { consumers, agentFor, agentNames, safeTypes, usedRoles } from "../lib/workflow-ports";
@@ -13,6 +13,36 @@ import { AgentComparison, WorkflowAgentChoice } from "./WorkflowAgentChoice";
 import type { InspectorProps } from "./WorkflowSettings";
 
 type Props = InspectorProps & { node: FlowNode; fresh?: boolean; picker?: object };
+
+function ConversationChoice({ node, panel, readOnly, change }: {
+	node: FlowNode; panel: boolean; readOnly?: boolean; change: (session: string) => void;
+}) {
+	const id = useId();
+	const session = node.value.session;
+	let repeated = false;
+	for (let parent = node.scope.parent; parent; parent = parent.scope.parent)
+		if (parent.kind === "repeat") repeated = true;
+	const scope = panel ? "Continue with this reviewer for later revisions of the same PR. Each PR starts separately." :
+		repeated && node.value.returns === "Artifact" ? "Continue the same conversation for the next draft in this revision cycle." :
+		repeated ? "Continue this step’s conversation in the next round of this cycle." :
+		"Continue only for this step and the same subject in this run. This step may run just once.";
+	return <fieldset className="min-w-0 space-y-1.5" disabled={readOnly} aria-describedby={id + "-scope"}>
+		<legend className="font-medium">When this step runs again</legend>
+		<div className="flex rounded-lg border border-border bg-muted p-0.5">
+			{["fresh", "reuse"].map(value => <label key={value} className="flex-1">
+				<input className="peer sr-only" type="radio" name={id} value={value} checked={session === value}
+					aria-label={conversationPolicy(value)} onChange={() => change(value)} />
+				<span className="block rounded-md px-2 py-1 text-center text-muted-foreground peer-enabled:cursor-pointer peer-checked:bg-background peer-checked:font-medium peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+					{conversationPolicy(value)}
+				</span>
+			</label>)}
+		</div>
+		<p id={id + "-scope"}>{session === "reuse" ? scope : session === "fresh" ?
+			"Start a new conversation for each assignment. The task worktree stays shared." :
+			"Choose Start fresh or Continue for this step."}</p>
+		{session === "reuse" && <p>Earlier messages may remain visible. Each turn receives current inputs and needs a new answer in the shared task worktree.</p>}
+	</fieldset>;
+}
 
 export function WorkflowAgentInspector(props: Props) {
 	const { node, graph, catalogue, doc, edit, readOnly, hostId, previousLink } = props;
@@ -42,7 +72,7 @@ export function WorkflowAgentInspector(props: Props) {
 		if (local && settings) edit({ ...doc, agents: { ...agents, [name]: { ...settings, ...fields } } }, target);
 	}
 	function assign(next: string) {
-		const value: Fields = { agent: next, session: next === "task.lead" ? "lead" : step.session === "reuse" ? "reuse" : "fresh" };
+		const value: Fields = { agent: next, session: next === "task.lead" ? "lead" : step.session };
 		if (lead || next === "task.lead") value.returns = agentFor(next, doc, catalogue, step.returns).result ?? resultType;
 		change(value);
 		setPorts(false);
@@ -62,7 +92,7 @@ export function WorkflowAgentInspector(props: Props) {
 					readOnly={readOnly || (!group && downstream.length > 0)} onChange={e => change({ id: e.target.value })} />
 			</label>
 			<label className="min-w-0 flex-[1.45]">Agent
-				<select aria-label="Agent" className={input + " w-full"} value={name} disabled={readOnly}
+				<select aria-label="Agent" className={input + " w-full"} value={name} disabled={readOnly || lead}
 					onChange={e => assign(e.target.value)}>
 					{!names.includes(name) && <option disabled>{name}</option>}
 					{names.map(n => <option key={n} value={n} disabled={(n === "task.lead" && !canLead) || (!!record(agents[n]).template && !catalogue.templates?.some(t => t.published && !t.archived && t.ref === record(agents[n]).template))}>
@@ -72,8 +102,11 @@ export function WorkflowAgentInspector(props: Props) {
 			</label>
 		</div>
 		{!group && <Uses nodes={downstream} />}
-		{(lead ? step.session !== "lead" : step.session !== "fresh" && step.session !== "reuse") && <button className={button} disabled={readOnly}
-			onClick={() => assign(name)}>{lead ? "Use the task lead" : "Start a separate agent conversation"}</button>}
+		{lead ? step.session !== "lead" && <button type="button" className={button} disabled={readOnly}
+			onClick={() => assign(name)}>Use the task lead</button> :
+			<ConversationChoice node={node} readOnly={readOnly}
+				panel={!!group && step.returns === "ReviewResult" && record(step.with).pr === "$in.pr"}
+				change={session => change({ session })} />}
 		{!lead && <WorkflowAgentChoice {...props} name={name} detached={() => setPorts(true)} />}
 		{lead ? <p>The task lead uses its saved harness, model and permissions.</p> : settings ? <section>
 			{shared.length > 1 && <p>Agent edits affect {shared.map(n => n.title).join(", ")}.</p>}

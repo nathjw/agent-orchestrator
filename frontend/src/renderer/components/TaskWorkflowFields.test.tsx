@@ -209,11 +209,11 @@ it("retains an exact built-in when the project catalogue fails and recovers", as
 });
 
 const panelRef = "team.design-first@2";
-function panelCatalogue() {
+function panelCatalogue(ref = panelRef) {
 	api.get.mockResolvedValue({
 		data: {
-			types: [{ type: "implementation", workflowRefs: [panelRef] }],
-			definitions: [{ ref: panelRef, taskType: "implementation", published: true, source: "{}", revision: 1 }],
+			types: [{ type: "implementation", workflowRefs: [ref] }],
+			definitions: [{ ref, taskType: "implementation", published: true, source: "{}", revision: 1 }],
 		},
 	});
 }
@@ -236,15 +236,17 @@ const example = {
 	workflowPublisher: { id: 7, login: "owner" },
 };
 function PanelForm({
+	workflowRef = panelRef,
 	host = "lab",
 	compact = false,
 	worker = "codex",
 }: {
+	workflowRef?: string;
 	host?: string;
 	compact?: boolean;
 	worker?: string;
 }) {
-	const [value, onChange] = useState<WorkflowDraft>({ workflowRef: panelRef });
+	const [value, onChange] = useState<WorkflowDraft>({ workflowRef });
 	return (
 		<>
 			<TaskWorkflowFields
@@ -709,4 +711,24 @@ it.each(["catalogue", "preview", "issue"])("honors the older API v1 %s file flag
 	view.rerender(form([], true));
 	await screen.findByText(/before approval/);
 	await waitFor(() => expect(ready()).toBe(true));
+});
+
+it.skipIf(!inspections)("engine inspections · shows mixed policies without introducing a launch override", async () => {
+	const preview = JSON.parse(readFileSync(join(inspections!, "panel-setup-mixed.json"), "utf8"));
+	const workflowRef = preview.definition.ref;
+	panelCatalogue(workflowRef);
+	api.post.mockResolvedValue({ data: preview });
+	const user = userEvent.setup();
+	render(<QueryClientProvider client={new QueryClient()}><PanelForm workflowRef={workflowRef} compact /></QueryClientProvider>);
+	const rows = await screen.findAllByRole("listitem");
+	expect(rows).toHaveLength(3);
+	expect(rows[0]).toHaveTextContent(/Correctness.*Continue/);
+	expect(rows[1]).toHaveTextContent(/Intent.*Continue/);
+	expect(rows[2]).toHaveTextContent(/Security.*Start fresh/);
+	expect(screen.queryByRole("radio", { name: "Continue" })).toBeNull();
+	await user.click(screen.getByText("Use these reviewers"));
+	const request = () => JSON.parse(screen.getByLabelText("Request").textContent!);
+	expect(request()).toEqual({ workflowRef, workflowPanelKey: preview.panel.key });
+	await user.click(await screen.findByText(/Use @owner/));
+	expect(request()).toEqual({ workflowRef, workflowPanelKey: preview.panel.key, workflowPublisher: preview.workflowPublisher });
 });

@@ -271,6 +271,7 @@
 .wr-inspect > div:not(:empty) { margin-bottom: 10px; }
 .wr-inspect, .wr-columns, .wr-main > *, .wr-box, .wr-inspect > * { min-width: 0; }
 .wr-box header .wr-badge { max-width: 50%; }
+.wr-comparison .wr-report header .wr-badge { max-width: 100%; }
 .wr-inspect > .wr-link { padding-block: 8px; }
 .wr-map > .wr-node { margin-top: 8px; }
 .wr-map > .wr-node:first-child { margin-top: 0; }

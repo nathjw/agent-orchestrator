@@ -5,7 +5,7 @@ import { type Catalogue, type Definition } from "../lib/workflow-definitions";
 import { modelIdLabel } from "../lib/model-labels";
 import { label, workflowGraph, type FlowNode, type Graph, type Scope } from "../lib/workflow-graph";
 import { setupRepair, technical } from "../lib/workflow-diagnostics";
-import { dataType, operation, versionName } from "../lib/workflow-language";
+import { conversationPolicy, dataType, operation, versionName } from "../lib/workflow-language";
 import { formatSource, identityOf, projection } from "../lib/workflow-session";
 
 // Paths locate the current selection, but indices shift after an edit.
@@ -76,6 +76,7 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 		if (!old && !before && !["call", "event", "human", "parallel", "repeat"].includes(n.kind)) return [];
 		return <button className="block text-left hover:underline" key={n.path} onClick={() => locate?.(n.path)}>
 			{moved && "Moved · "}{old && old.title !== n.title && old.title + " → "}{n.title} · {n.detail}
+			{n.kind === "agent" && <> · {old && old.value.session !== n.value.session && conversationPolicy(old.value.session) + " → "}{conversationPolicy(n.value.session)}</>}
 		</button>;
 	});
 	return <div className="wf-agent mt-2 text-[13px]">
@@ -124,6 +125,8 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 			{!!preview.readers?.length && <strong>Agents on this host</strong>}
 			{preview.readers?.map(r => <details key={JSON.stringify([r.workflow,r.role])}>
 				<summary>{r.workflow && versionName(r.workflow, catalogue)} · {r.role} · {r.template ? versionName(r.template, catalogue, true) : "Independent agent"} · {r.harness} · {modelIdLabel(r.model)} · {r.effort}</summary>
+				{preview.assignments?.filter(a => a.workflow === r.workflow && a.agent === r.role).map(a =>
+					<p key={a.path}>{label(a.step)} · {conversationPolicy(a.session)}</p>)}
 				<p className="whitespace-pre-wrap">{r.instructions}</p>
 				{preview.readerContracts?.filter(c => c.workflow === r.workflow && c.role === r.role).map(c => <div key={c.role}>
 					<p>{Object.entries(c.inputs ?? {}).map(([k, t]) => k + " · " + dataType(t)).join(", ")} → {dataType(c.returns)}</p>
