@@ -50,7 +50,10 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	// A list selection follows the same item instance as its phase changes.
 	// A pinned revision link still requires the exact requested revision.
 	const live = !target.revision || !!target.createdAt && target.createdAt === latest?.createdAt;
-	const item = !replaced && (live || revision === target.revision || conflict) ? latest : undefined;
+	const current = live || revision === target.revision;
+	const item = !replaced && (current || conflict) ? latest : undefined;
+	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
+	const stale = !!query.error || !!query.loading || !current || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, viewer } = useEvidence(scope, client);
@@ -67,7 +70,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			{(editable && item || editing) && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>
 				{editing ? "Continue phone edits" : "Edit work item"}</button>}
 			{item && <>
-				<ItemInfo item={item} nav={nav} stale={!!query.error || !!query.loading || !!conflict} showBrief
+				<ItemInfo item={item} nav={nav} stale={stale} showBrief
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
 				{viewer}
