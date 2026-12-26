@@ -7248,6 +7248,8 @@ export interface components {
             examples: components["schemas"]["WorkflowDefinition"][];
             /** @description Accepts launch metadata on a workflow preview and checks the selected published task. */
             launchChecks?: boolean;
+            /** @description Accepts fileCount and promptProvided together instead of hasFiles on launch previews. */
+            launchInputs?: boolean;
             management?: boolean;
             maxDepth?: number;
             maxExpanded?: number;
@@ -7264,11 +7266,21 @@ export interface components {
         ControllersWorkflowEdit: {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
-            launch?: components["schemas"]["WorkflowLaunchCheck"];
+            launch?: components["schemas"]["ControllersWorkflowLaunchPreview"];
             moveFrom?: components["schemas"]["WorkflowDraftOrigin"];
             /** @enum {string} */
             operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse" | "replaceReview";
             review?: components["schemas"]["WorkflowReviewerSelection"];
+        };
+        ControllersWorkflowLaunchPreview: {
+            autoMerge: boolean;
+            draft: boolean;
+            fileCount?: null | number;
+            /** @description Previous API v1 preview only. Omit when sending fileCount and promptProvided. */
+            hasFiles?: null | boolean;
+            promptProvided?: null | boolean;
+            queued: boolean;
+            taskType: string;
         };
         ControllersWorkspaceRepoCandidatesResponse: {
             names: string[];
@@ -11258,6 +11270,7 @@ export interface components {
             /** Format: int64 */
             cycle?: number;
             draftQuestion?: string;
+            draftQuestionProvided?: boolean;
             /** Format: int64 */
             epoch: number;
             events?: components["schemas"]["WorkflowRunEvent"][];
@@ -11298,14 +11311,6 @@ export interface components {
             /** @enum {string} */
             reason?: "model" | "account" | "availability";
             workflow: string;
-        };
-        WorkflowLaunchCheck: {
-            autoMerge: boolean;
-            draft: boolean;
-            fileCount: number;
-            promptProvided: boolean;
-            queued: boolean;
-            taskType: string;
         };
         WorkflowLibraryRequest: {
             /** @enum {string} */

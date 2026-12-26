@@ -63,7 +63,7 @@ func TestWorkflowOpenResearch(t *testing.T) {
 			require.Len(t, published.Readers, 4)
 			require.Equal(t, 3, published.Width)
 			if tc.name == "question" {
-				recordInspection(t, "research-catalogue", flow.Record{"launchChecks": true, "examples": flow.ExampleDefinitions(), "definitions": []flow.Definition{doc.Definition, published.Definition}, "previews": map[string]flow.Preview{doc.Definition.Ref: doc, ref: published}})
+				recordInspection(t, "research-catalogue", flow.Record{"launchChecks": true, "launchInputs": true, "examples": flow.ExampleDefinitions(), "definitions": []flow.Definition{doc.Definition, published.Definition}, "previews": map[string]flow.Preview{doc.Definition.Ref: doc, ref: published}})
 			}
 			again, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
 			must(t, err)

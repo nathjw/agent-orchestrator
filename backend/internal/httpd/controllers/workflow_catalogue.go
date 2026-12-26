@@ -21,8 +21,15 @@ type WorkflowRunQuery struct {
 	KnownSnapshot  string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
 }
 
+// WorkflowLaunchPreview accepts either generation of the API v1 wire format.
+// Presence alone supplies no count or question guarantee to the engine.
+type WorkflowLaunchPreview struct {
+	flow.LaunchCheck
+	LegacyPresence *bool `json:"hasFiles,omitempty" description:"Previous API v1 preview only. Omit when sending fileCount and promptProvided."`
+}
+
 type WorkflowEdit struct {
-	Launch     *flow.LaunchCheck       `json:"launch,omitempty"`
+	Launch     *WorkflowLaunchPreview  `json:"launch,omitempty"`
 	MoveFrom   *flow.DraftOrigin       `json:"moveFrom,omitempty"`
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
 	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse,replaceReview"`
@@ -36,6 +43,7 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
+	LaunchInputs  bool                         `json:"launchInputs,omitempty" description:"Accepts fileCount and promptProvided together instead of hasFiles on launch previews."`
 	LaunchChecks  bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
 	Reserved      []string                     `json:"reserved,omitempty"`
 	Retired       []string                     `json:"retired,omitempty"`
@@ -139,10 +147,17 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		if in.Launch != nil && in.Operation == "preview" {
+			launch := in.Launch
+			counted := launch.LegacyPresence == nil && launch.FileCount != nil && launch.PromptProvided != nil
+			legacy := launch.LegacyPresence != nil && launch.FileCount == nil && launch.PromptProvided == nil
+			if !counted && !legacy {
+				envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Send fileCount and promptProvided together or use the previous hasFiles preview.", nil)
+				return
+			}
 			if in.Review == nil {
 				in.Review = &flow.ReviewerSelection{}
 			}
-			in.Review.Launch = in.Launch
+			in.Review.Launch = &launch.LaunchCheck
 		}
 		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
 		workflowControl(w, r, v, err)
@@ -179,7 +194,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	result := WorkflowCatalogue{
-		LaunchChecks: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
 	}
 	templates := flow.PublishedTemplates(docs)

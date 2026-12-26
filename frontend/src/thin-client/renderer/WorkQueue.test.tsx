@@ -1096,7 +1096,7 @@ it("checks retained and new files when a person approves a planning draft", asyn
 	const definition = { ref, published: true, taskType: "planning", source: "{}", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } };
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "planning", eligibility: {} }] } };
-		if (path.endsWith("/workflows")) return { data: { launchChecks: true, definitions: [definition] } };
+		if (path.endsWith("/workflows")) return { data: { launchChecks: true, launchInputs: true, definitions: [definition] } };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
 	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, maxTurns: 2, width: 1, inputIssues: body.launch.fileCount ? [] : [{code:"min_items",minimum:1,actual:0,path:"$.inputs.files"}] } }));

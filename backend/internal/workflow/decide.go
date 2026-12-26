@@ -207,7 +207,8 @@ type candidate struct {
 	waits    []Subject
 }
 type round struct {
-	traceBranches bool
+	unassignedInputError error
+	traceBranches        bool
 	Decision
 	plan            Plan
 	queue           []candidate
@@ -338,6 +339,11 @@ func decide(p Plan, state RunState, in RecordedInput, traceBranches bool) Decisi
 		if !r.waitFacts[obs.Name].Check.OK() {
 			r.waitFacts[obs.Name] = obs
 		}
+	}
+	// An interactive opening may just wait for task events. It can also
+	// reach work without a lead assignment, including through a nested call.
+	if s.Context["assign"] == false {
+		r.unassignedInputError = p.root.checkConstraints("$.inputs", s.Inputs)
 	}
 	frame := invocation{round: &r, path: "$", root: true, passive: true}
 	out := frame.run(p.root, s.Inputs)

@@ -94,7 +94,7 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 	var launch *flow.LaunchCheck
 	if op == "preview" && review != nil && review.Launch != nil {
 		launch = review.Launch
-		if launch.FileCount < 0 || launch.FileCount > attachmentstore.MaxFiles {
+		if launch.FileCount != nil && (*launch.FileCount < 0 || *launch.FileCount > attachmentstore.MaxFiles) {
 			return flow.Preview{}, errors.New("invalid launch input size or attachment count")
 		}
 		i := slices.IndexFunc(docs, func(candidate flow.Definition) bool { return candidate.Published && candidate.Ref == d.Ref })
@@ -195,8 +195,8 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 			}
 			v, err := flow.InspectWithChecks(d, docs, base, check)
 			v.Panel = setup
-			if launch != nil && err == nil {
-				v.InputIssues = plan.AssignmentIssues(launch.PromptProvided, launch.FileCount)
+			if launch != nil && err == nil && launch.FileCount != nil && launch.PromptProvided != nil {
+				v.InputIssues = plan.AssignmentIssues(*launch.PromptProvided, *launch.FileCount)
 			}
 			if err == nil {
 				if authoring {

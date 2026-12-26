@@ -35,7 +35,7 @@ function DraftActions({ run, hostId, projectId, id }: {
 		available.includes(d.ref) && !d.inspectionIssue ? {} : undefined);
 	const requiresFiles = !!taskRequirements(choices.byRef.get(run.workflowRef ?? "")?.definition)?.files.minItems;
 	const alternatives = choices.families.map(f => f.best).filter(row => catalogue.data?.launchChecks && row.ref !== run.workflowRef &&
-		acceptsAssignment(row.definition, !!run.draftQuestion?.trim(), 0));
+		acceptsAssignment(row.definition, run.draftQuestionProvided === true, 0));
 	const scope = JSON.stringify(available);
 	const examples = catalogue.data?.examples?.some(d => !!taskRequirements(d));
 	useEffect(() => {
@@ -64,7 +64,8 @@ function DraftActions({ run, hostId, projectId, id }: {
 			// Staged attachments belong to the original workspace, even when
 			// the host received no workflow input files for that launch.
 			const { body: question } = stagedAttachmentParts(data.draftQuestion ?? "");
-			const recovery = { draftId, ref, missing: !question };
+			const missing = !question.trim();
+			const recovery = { draftId, ref: missing && ref !== run.workflowRef ? undefined : ref, missing };
 			if (!saveRunDraft(hostId, projectId, recovery) || (question && !writeChatComposerText(scope, question).ok)) {
 				setError("Couldn’t save the new draft. Check local storage.");
 				return;

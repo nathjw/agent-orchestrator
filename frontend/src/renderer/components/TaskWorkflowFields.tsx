@@ -169,7 +169,10 @@ export function TaskWorkflowFields({
 	// API v1 hosts without this capability strictly reject unknown edit fields.
 	const launchChecks = catalogue.data?.launchChecks === true;
 	const questionExample = questionFirstExample(catalogue.data, promptProvided);
-	const launch = { taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft, fileCount, promptProvided };
+	const launch = {
+		taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft,
+		...(catalogue.data?.launchInputs ? { fileCount, promptProvided } : { hasFiles: fileCount > 0 }),
+	};
 	const scope = JSON.stringify([
 		formId,
 		hostId,

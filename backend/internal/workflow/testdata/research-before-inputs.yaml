@@ -1,0 +1,50 @@
+apiVersion: ao/v1
+id: team.research@1
+types:
+  Claim:
+    statement: Text
+    source: Artifact
+    locator: Text
+    stance: {enum: [supports, challenges, uncertain]}
+  Evidence:
+    claims: "Claim[]"
+    gaps: "Text[]"
+agents:
+  evidence-reader: {template: ao.evidence-reader@1}
+  critical-reader: {template: ao.critical-reader@1}
+  research-writer: {template: ao.research-writer@1}
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {briefing: Artifact, evidence: Evidence}
+steps:
+  - if: {empty: $in.files}
+    then:
+      - end: insufficient
+  - id: readings
+    parallel:
+      - id: support
+        agent: evidence-reader
+        session: fresh
+        prompt: "Extract claims supporting an answer. Cite the supplied file and page or section for each. List missing evidence. Leave the checkout unchanged."
+        with: {question: $in.prompt, sources: $in.files}
+        returns: Evidence
+      - id: challenge
+        agent: critical-reader
+        session: fresh
+        prompt: "Look for contradictions, selection effects and uncertainty. Cite each claim. List missing evidence. Leave the checkout unchanged."
+        with: {question: $in.prompt, sources: $in.files}
+        returns: Evidence
+    join: all
+  - id: material
+    transform:
+      claims: {flatten: "$readings[].claims"}
+      gaps: {flatten: "$readings[].gaps"}
+  - if: {empty: $material.claims}
+    then:
+      - end: insufficient
+  - id: report
+    agent: research-writer
+    session: fresh
+    prompt: "Write a concise briefing. Answer the question, cite file versions and locations, explain conflicts and list limitations. Do not invent evidence. Leave the checkout unchanged."
+    with: {question: $in.prompt, evidence: $material, sources: $in.files}
+    returns: Artifact
+  - end: {briefing: $report, evidence: $material}

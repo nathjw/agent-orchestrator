@@ -21752,6 +21752,10 @@ components:
           description: Accepts launch metadata on a workflow preview and checks the
             selected published task.
           type: boolean
+        launchInputs:
+          description: Accepts fileCount and promptProvided together instead of hasFiles
+            on launch previews.
+          type: boolean
         management:
           type: boolean
         maxDepth:
@@ -21791,7 +21795,7 @@ components:
         definition:
           $ref: '#/components/schemas/WorkflowDefinition'
         launch:
-          $ref: '#/components/schemas/WorkflowLaunchCheck'
+          $ref: '#/components/schemas/ControllersWorkflowLaunchPreview'
         moveFrom:
           $ref: '#/components/schemas/WorkflowDraftOrigin'
         operation:
@@ -21809,6 +21813,36 @@ components:
       required:
       - operation
       - definition
+      type: object
+    ControllersWorkflowLaunchPreview:
+      properties:
+        autoMerge:
+          type: boolean
+        draft:
+          type: boolean
+        fileCount:
+          type:
+          - "null"
+          - integer
+        hasFiles:
+          description: Previous API v1 preview only. Omit when sending fileCount and
+            promptProvided.
+          type:
+          - "null"
+          - boolean
+        promptProvided:
+          type:
+          - "null"
+          - boolean
+        queued:
+          type: boolean
+        taskType:
+          type: string
+      required:
+      - taskType
+      - queued
+      - autoMerge
+      - draft
       type: object
     ControllersWorkspaceRepoCandidatesResponse:
       properties:
@@ -32112,6 +32146,8 @@ components:
           type: integer
         draftQuestion:
           type: string
+        draftQuestionProvided:
+          type: boolean
         epoch:
           format: int64
           type: integer
@@ -32230,28 +32266,6 @@ components:
       - index
       - workflow
       - agent
-      type: object
-    WorkflowLaunchCheck:
-      properties:
-        autoMerge:
-          type: boolean
-        draft:
-          type: boolean
-        fileCount:
-          type: integer
-        promptProvided:
-          type: boolean
-        queued:
-          type: boolean
-        taskType:
-          type: string
-      required:
-      - taskType
-      - queued
-      - autoMerge
-      - fileCount
-      - promptProvided
-      - draft
       type: object
     WorkflowLibraryRequest:
       properties:

@@ -66,8 +66,12 @@ func (p Plan) entry() (*program, string) {
 		n := fn.steps[0]
 		if n.kind == "if" && reference(n.expr, "ctx", "assign") && len(n.body) == 2 {
 			c := n.body[0]
-			if c.kind == "call" && reference(c.inputs["files"], "in", "files") && n.body[1].kind == "action" && n.body[1].name == "ao.present" {
-				return c.child, "$/0/then/0/call"
+			if c.kind == "call" && n.body[1].kind == "action" && n.body[1].name == "ao.present" {
+				_, source, rootOK := fn.taskPorts()
+				_, target, childOK := c.child.taskPorts()
+				if rootOK && childOK && reference(c.inputs[target], "in", source) {
+					return c.child, "$/0/then/0/call"
+				}
 			}
 		}
 	}
@@ -93,11 +97,16 @@ func sourceNotes(t *schema) bool {
 
 func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 	fn, prefix := p.entry()
-	if fn == nil || s.Plan != p.hash || s.Outcome != "insufficient" || len(fn.steps) != 5 {
+	if fn == nil || s.Plan != p.hash || s.Outcome != "insufficient" || len(fn.steps) < 5 {
 		return nil
 	}
+	// Only the completed reader sequence and its terminal guard explain
+	// this outcome. Earlier steps have no bearing on the input contract.
+	first := len(fn.steps) - 5
+	steps := fn.steps[first:]
+	_, files, _ := fn.taskPorts()
 	field := "findings"
-	if fn.steps[1].inputs["claims"] != nil {
+	if steps[1].inputs["claims"] != nil {
 		field = "claims"
 	}
 	if p.Planning() && prefix != "$" && s.Context["assign"] != true {
@@ -112,12 +121,11 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 	}
 	// Prove the actual join and flattened result before attributing the stop
 	// to a lack of evidence. An outcome alone cannot identify this branch.
-	for i := 0; i < 2; i++ {
+	for i := first; i < first+2; i++ {
 		if _, ok := s.Results[prefix+"/"+strconv.Itoa(i)]; !ok {
 			return nil
 		}
 	}
-	steps := fn.steps
 	group, combine, guard, writer, end := steps[0], steps[1], steps[2], steps[3], steps[4]
 	flat := combine.inputs[field]
 	if group.kind != "parallel" || combine.kind != "transform" || flat == nil || flat.op != "flatten" ||
@@ -132,18 +140,18 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 		if field == "findings" && !sourceNotes(reader.result) {
 			return nil
 		}
-		if field == "claims" && (!reference(reader.inputs["sources"], "in", "files") || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
+		if field == "claims" && (files == "" || !reference(reader.inputs["sources"], "in", files) || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
 			return nil
 		}
 	}
-	material, _ := s.Results[prefix+"/1"].(Record)
+	material, _ := s.Results[prefix+"/"+strconv.Itoa(first+1)].(Record)
 	if items, ok := material[field].([]any); !ok || len(items) != 0 {
 		return nil
 	}
 	if field == "findings" {
-		return evidence(2, "empty_findings", "The researchers returned no supported findings. No briefing was written. Check their results for gaps and source access limits.")
+		return evidence(first+2, "empty_findings", "The researchers returned no supported findings. No briefing was written. Check their results for gaps and source access limits.")
 	}
-	return evidence(2, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
+	return evidence(first+2, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
 }
 
 // Match the compiled data flow, including the caller's continuation. Unknown

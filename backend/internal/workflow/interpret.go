@@ -516,6 +516,11 @@ func (f invocation) external(n *node, path string, env Record) result {
 	if f.event != nil && !f.event.Check.OK() {
 		return waiting
 	}
+	// Drain any prior reservations above, but never request new work on
+	// incomplete root inputs. Passive waits and subscriptions stay armed.
+	if f.unassignedInputError != nil {
+		return f.block(path, f.unassignedInputError.Error())
+	}
 	inputs := n.inputs.eval(env)
 	if err := checked(record(n.inputs.shape()), path+".with", inputs); err != nil {
 		return f.block(path, err.Error())

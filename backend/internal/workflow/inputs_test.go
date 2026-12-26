@@ -162,3 +162,26 @@ steps:
 		require.NoError(t, err)
 	}
 }
+
+func TestWorkflowUnassignedInputBoundaries(t *testing.T) {
+	src := catalogue(t)
+	src[design] = strings.Replace(src[design], `inputs: {prompt: Text, files: "Artifact[]"}`, `inputs: {prompt: {type: Text, nonBlank: true}, files: {type: "Artifact[]", minItems: 1}}`, 1)
+	p := compileFixture(t, design, src)
+	for _, in := range []Record{p.TaskInputs("", []any{}), p.TaskInputs("question", []any{}), p.TaskInputs("   ", []any{file})} {
+		x := start(t, p, in, false)
+		for range 2 {
+			d := x.send()
+			x.expect(d)
+			require.Empty(t, d.State.Pending)
+			require.Contains(t, fmt.Sprint(d.State.Failures), "$.inputs.")
+		}
+	}
+	wrapped, err := build(Definition{Ref: research, Source: src[research]}, Builtins(), Role{Harness: "task"}, false, false, "planning")
+	require.NoError(t, err)
+	x := start(t, wrapped, wrapped.TaskInputs("", []any{}), false)
+	d := x.send()
+	x.expect(d)
+	require.Empty(t, d.State.Failures)
+	require.Contains(t, fmt.Sprint(d.Waits), "ao.taskCompleted")
+	require.False(t, d.Obligations)
+}

@@ -2060,12 +2060,12 @@ it.skipIf(!inspections)("engine inspections · recovers the question with a publ
 	const choices = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
 	const open = choices.definitions[1];
 	const draftQuestion = "What about foldables?";
-	host.GET.mockReset().mockImplementation(async path => {
+	host.GET.mockReset().mockImplementation(async (path, options) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: { ...choices, archived: [
 			{ ...open, ref: "other@8", family: { ...open.family, archived: true } },
 		] } };
-		return { data: { ...run, draftQuestion } };
+		return { data: options.params.query?.draftFor === run.run ? { ...run, draftQuestion } : run };
 	});
 	render(<QueryClientProvider client={new QueryClient()}><WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" /></QueryClientProvider>);
 	const action = await screen.findByRole("button", { name: /Use Device study/ });

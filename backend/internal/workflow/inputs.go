@@ -153,9 +153,13 @@ func (fn *program) checkInputs(path string, inputs Record, assigned bool) error 
 		}
 		return err
 	}
-	if !assigned {
-		return nil
+	if assigned {
+		return fn.checkConstraints(path, inputs)
 	}
+	return nil
+}
+
+func (fn *program) checkConstraints(path string, inputs Record) error {
 	var issues InputIssues
 	for _, name := range keys(fn.requirements) {
 		text, _ := inputs[name].(string)

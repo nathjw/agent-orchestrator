@@ -625,7 +625,7 @@ it("uses the published minimum for renamed inputs and offers only known compatib
  const definitions=[2,0,undefined,1].map((minItems,index)=>({ref:[ref,"lab.survey@1","lab.unknown@1","lab.single@1"][index],published:true,taskType:"planning",requirements:{
   request:{type:"Text",nonBlank:true},receipts:{type:"Artifact[]",minItems},
  }}));
- api.get.mockResolvedValue({data:{types:[{type:"planning"}],launchChecks:true,definitions}});
+ api.get.mockResolvedValue({data:{types:[{type:"planning"}],launchChecks:true,launchInputs:true,definitions}});
  api.post.mockResolvedValue({data:{definition:definitions[0],width:1,maxTurns:1}});
  const cache=new QueryClient();
  const changed=vi.fn();
@@ -650,8 +650,33 @@ it("uses the published minimum for renamed inputs and offers only known compatib
  view.rerender(form(["a","b"]));
  await waitFor(()=>expect(valid()).toBe(true));
  expect(api.post.mock.calls.at(-1)?.[1].body.launch).toMatchObject({fileCount:2,promptProvided:true});
+ expect(api.post.mock.calls.at(-1)?.[1].body.launch).not.toHaveProperty("hasFiles");
  view.rerender(form(["a"]));
  expect(valid()).toBe(false);
  view.rerender(form([]));
  expect(screen.getByText("Add 2 more files")).toBeVisible();
+});
+
+it("previews with the preceding API v1 host without sending count fields", async () => {
+	const ref = "lab.legacy@1";
+	const definition = { ref, published: true, taskType: "planning" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => {
+		if (Object.keys(body.launch).some(k => !["taskType", "queued", "autoMerge", "draft", "hasFiles"].includes(k))) {
+			return { error: { message: "Invalid definition request" } };
+		}
+		return { data: { definition, width: 1, maxTurns: 1 } };
+	});
+	const valid = vi.fn();
+	const cache = new QueryClient();
+	const form = (ids: string[]) => <QueryClientProvider client={cache}>
+		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
+			onChange={vi.fn()} onValidityChange={valid} files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
+	</QueryClientProvider>;
+	const view = render(form([]));
+	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
+	expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(false);
+	view.rerender(form(["one"]));
+	await waitFor(() => expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(true));
+	expect(screen.queryByText(/Files optional/)).toBeNull();
 });
