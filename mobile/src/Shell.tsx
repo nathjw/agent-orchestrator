@@ -8,10 +8,10 @@ import type { Host } from "./hosts";
 
 const destinations = ["Inbox", "Tasks", "Queue", "More"] as const;
 type Destination = typeof destinations[number];
-export type TaskTab = "Summary" | "Chat" | "Run" | "Changes" | "Results";
+export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
-		sessionId: string; agentInstance?: string; messageId?: string; runId?: string; stepId?: string }
+		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string }
 	| { kind: "brief"; lane?: string }
 	| { kind: "settings"; page: string };

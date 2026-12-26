@@ -111,6 +111,8 @@ node mobile/adaptive.mjs
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --team
+(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver -run '^TestAndroid(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope)$')
 (cd backend && go test ./internal/httpd -run ^TestAndroidChatTwoClients$)
 ```
 

@@ -161,10 +161,11 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 	border: 0;
 }
 .sheet::backdrop { background: #0008; }
-.sheet.small { background: transparent; display: grid; place-items: safe center; padding: var(--pad); }
+.sheet.small { background: transparent; display: grid; grid-template-rows: minmax(0, 1fr); place-items: safe center; padding: var(--pad); }
 .sheet-content { height: 100%; display: flex; flex-direction: column; background: var(--background); }
-.small .sheet-content { width: min(100%, 28rem); height: auto; border-radius: var(--radius); padding: .5rem; }
+.small .sheet-content { width: min(100%, 28rem); height: auto; max-height: 100%; border-radius: var(--radius); padding: .5rem; }
 .sheet-body { display: grid; gap: var(--pad); align-content: start; overflow: auto; flex: 1 0 5rem; }
+.small .sheet-body { flex: 1 1 auto; min-height: 0; }
 .sheet-body .draft { padding: 0; }
 .sheet-body textarea { height: 40dvh; }
 .sheet .bar { border-bottom: 1px solid var(--border); }

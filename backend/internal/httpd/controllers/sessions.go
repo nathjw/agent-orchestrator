@@ -2220,6 +2220,8 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	s.TaskType = s.TaskType.WithDefault()
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
+		InteractionState:    s.InteractionState,
+		QueueOwned:          s.WorkQueueOwned,
 		HasActiveTaskAgent:  s.HasActiveTaskAgent,
 		ForkSourceSessionID: s.ForkSourceSessionID,
 		TaskEligibility:     s.TaskType.Eligibility(),

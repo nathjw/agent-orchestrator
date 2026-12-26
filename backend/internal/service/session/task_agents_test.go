@@ -152,3 +152,47 @@ func BenchmarkTaskAgentRoster(b *testing.B) {
 		})
 	}
 }
+
+func TestAndroidInteractionStateOnDetailAndRoster(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "park", Path: dir, RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	create := func(parent domain.SessionID) domain.SessionID {
+		kind := domain.KindWorker
+		if parent != "" {
+			kind = domain.KindTaskAgent
+		}
+		row, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "park", Kind: kind, Mode: domain.SessionModeChat,
+			TaskParentID: parent, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{WorkspacePath: dir},
+			Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	lead := create("")
+	child := create(lead)
+	svc := NewWithDeps(Deps{Store: st, DataDir: dir})
+	check := func(want string) {
+		t.Helper()
+		for _, id := range []domain.SessionID{lead, child} {
+			row, err := svc.Get(t.Context(), id)
+			if err != nil || row.InteractionState != want {
+				t.Fatalf("%s: state %q want %s, %v", id, row.InteractionState, want, err)
+			}
+		}
+		agents, err := svc.TaskAgents(t.Context(), lead)
+		if err != nil || len(agents) != 1 || agents[0].InteractionState != want {
+			t.Fatalf("roster: want %s, %v", want, err)
+		}
+	}
+	check("available")
+	_, err := st.ReserveCooperativePause(t.Context(), domain.CooperativePause{ID: "pause", CallerSessionID: create(""), TargetSessionID: lead, Checkpoint: "ready", CreatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("checkpoint")
+}

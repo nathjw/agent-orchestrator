@@ -32,7 +32,7 @@ export function presentation(row: Session) {
 }
 
 export type Task = Extract<Detail, { kind: "task" }>;
-export function taskRoute(row: Session, target?: Partial<Pick<Task, "tab" | "messageId" | "runId" | "stepId" | "version">>, child?: Session): Task {
+export function taskRoute(row: Session, target?: Partial<Pick<Task, "tab" | "turnId" | "messageId" | "runId" | "stepId" | "version">>, child?: Session): Task {
 	return { kind: "task", sessionId: row.id, instance: instance(row), agent: child?.id ?? row.id,
 		agentInstance: child && instance(child), tab: "Summary", ...target };
 }

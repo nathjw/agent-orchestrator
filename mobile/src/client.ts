@@ -46,7 +46,26 @@ interface FileWrites {
 	createFileDraft: Upload & { body: Brief & { clientRequestId: string } };
 	editFileDraft: Upload & { body: Brief & { revision: number } };
 }
+export type Assignment = Schema["CoordinationWork"];
+export type Budget = Schema["TaskCostLimitResponse"];
+export type GroupCost = Schema["TaskGroupCost"];
+export type Workflow = Schema["DomainTaskWorkflow"];
+export type Report = Schema["ReportResponse"];
+type Interaction = { expected: Schema["ChatInteractionReference"] };
+interface TaskWrites {
+	resolveSessionConversationInput: Path<"resolveSessionConversationInput"> & Interaction &
+		Required<Pick<Schema["ControllersSessionInputRequest"], "content">>;
+	resolveSessionConversationApproval: Path<"resolveSessionConversationApproval"> & Interaction &
+		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
+	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] & { command: "hold" | "release_hold" };
+	resumeAgent: Path<"resumeAgent">;
+}
 interface Reads {
+	getTaskCostLimit: Path<"getTaskCostLimit">;
+	listTaskGroupCosts: Path<"listTaskGroupCosts">;
+	getTaskUsage: { projectId: string };
+	listReports: operations["listReports"]["parameters"]["query"];
+	listCoordinationWork: { callerSessionId: string };
 	getTaskWorkflow: Path<"getTaskWorkflow">;
 	getWorkflowRun: Path<"getWorkflowRun">;
 	getSessionConversation: Path<"getSessionConversation"> &
@@ -68,10 +87,10 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Args = Reads & Writes & FileWrites & { events: Record<string, never> };
+type Args = Reads & Writes & FileWrites & TaskWrites & { events: Record<string, never> };
 type Reply<K extends keyof Args> = K extends "events" ? never :
 	K extends "previewVersion" | "previewLocal" ? Preview :
-	K extends "interruptSessionConversationTurn" ? Record<string, never> :
+	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
 	Output<K extends "createDraft" | "createFileDraft" ? "createWorkQueueItem" :
@@ -162,7 +181,7 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);
 	}
-	write<K extends keyof (Writes & FileWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
+	write<K extends keyof (Writes & FileWrites & TaskWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
 		if (!this.writable || checked !== this.version) throw new HostError(op, 0, undefined, undefined, "STALE");
 		return this.call(op, args, signal, undefined, checked);
 	}

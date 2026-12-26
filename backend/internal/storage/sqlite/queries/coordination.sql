@@ -192,3 +192,13 @@ SELECT EXISTS (
       AND t.promotion_started_at IS NULL AND t.provider_input_text='' AND t.provider_turn_id=''
       AND w.phase='running' AND w.wake_suppressed AND w.target_mode='chat'
 );
+
+-- name: WorkflowConversationOwned :one
+-- A workflow can reuse an agent after a turn ends. Its recorded assignment
+-- remains workflow history even while no provider call is in flight.
+SELECT EXISTS (
+    SELECT 1 FROM coordination_work_requests w
+    JOIN workflow_commands c ON c.agent_request = w.id
+    WHERE w.target_session_id = sqlc.arg(target_session_id)
+      AND w.caller_session_id = sqlc.arg(caller_session_id) AND w.wake_suppressed
+);

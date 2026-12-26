@@ -8,7 +8,7 @@ import { mergeHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
 import { Workspace } from "./Workspace";
 
-const row = { id: "one", projectId: "park", createdAt: "now", status: "idle", statusReadiness: "ready", mode: "chat",
+const row = { id: "one", projectId: "park", createdAt: "now", status: "idle", interactionState: "available", statusReadiness: "ready", mode: "chat",
 	activity: { state: "idle" }, harness: "codex", prs: [] } as unknown as Session;
 function message(sequence: number, text: string, clientMessageId?: string): Message {
 	return { kind: "message", id: String(sequence), role: clientMessageId ? "user" : "assistant",
@@ -358,5 +358,122 @@ it("offers an earlier task draft for manual copying without adopting its deliver
 	expect(screen.getByLabelText("Message")).toHaveValue("");
 	expect(button("Send message")).toBeDisabled();
 	expect(screen.queryByText(/Previous attempt/)).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+const form = {
+	inputMode: "form", message: "Which routes?",
+	schema: { type: "object", required: ["path", "tracks", "note"], properties: {
+		path: { type: "string", title: "Direction", oneOf: [{ const: "N", title: "North" }, { const: "S", title: "South" }] },
+		tracks: { type: "array", title: "Routes", items: { anyOf: [{ const: "Coast" }, { const: "Ridge" }] } },
+		note: { type: "string", title: "Instructions" },
+	} },
+};
+const permission = { commandScopeComplete: true, method: "item/commandExecution/requestApproval", rawCommand: "sh -c 'make check'", cwd: "/work/trails",
+	decisions: [{ id: "decline", kind: "reject_once" }, { id: "acceptForSession", kind: "allow_always" },
+		{ id: "accept", kind: "allow_once" }] };
+function pending(approval = false) {
+	const f = fixture();
+	f.state.chat.turns = [running];
+	f.state.chat.controller = "busy";
+	f.state.chat.activities = [{ id: "first", requestId: "req", revision: 3, turnId: "live", kind: "activity", status: "pending",
+		activityKind: approval ? "approval" : "user_input", sequence: 2, summary: "Request", createdAt: "",
+		detail: approval ? permission : form }];
+	f.state.chat.latestSequence = 2;
+	return f;
+}
+async function answer() {
+	fireEvent.click(await screen.findByLabelText("North"));
+	fireEvent.click(screen.getByLabelText("Coast"));
+	fireEvent.click(screen.getByLabelText("Ridge"));
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Save both" } });
+}
+
+it("validates structured answers, guards duplicate submission and retains lost receipts across recreation", async () => {
+	const { view, calls, state, connect } = pending();
+	const first = connect();
+	const app = render(view(first));
+	fireEvent.click(await screen.findByText("Send answer"));
+	expect(screen.getByRole("alert")).toHaveTextContent("Instructions is required");
+	await answer();
+	const submit = button("Send answer");
+	act(() => { fireEvent.click(submit); fireEvent.click(submit); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toEqual({ sessionId: "one", requestId: "req", expected: {
+		activityId: "first", revision: 3, conversationId: "main" }, content: { path: "N", tracks: ["Coast", "Ridge"], note: "Save both" } });
+	act(() => first.close());
+	app.unmount();
+	const next = connect();
+	const restored = render(view(next));
+	await screen.findByText(/Receipt unconfirmed/);
+	expect(button("Send answer")).toBeDisabled();
+	expect(screen.getByLabelText("Instructions")).toHaveValue("Save both");
+	state.chat.activities[0].status = "resolved";
+	state.chat.activities[0].detail = { ...form, resolvedBy: "provider" };
+	restored.rerender(view());
+	restored.rerender(view(next));
+	await screen.findByText(/resolved · provider/);
+	expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
+	expect(calls).toHaveLength(1);
+});
+
+it("isolates a replacement request, even when Desktop wins during preflight", async () => {
+	const { view, calls, state, connect } = pending();
+	const client = connect();
+	const app = render(view(client));
+	await answer();
+	state.chat.activities[0] = { ...state.chat.activities[0], id: "second", requestId: "next" };
+	fireEvent.click(button("Send answer"));
+	await screen.findByText(/Request changed or refused/);
+	await screen.findByText(/Earlier answer/);
+	expect(screen.getByLabelText("Instructions")).toHaveValue("");
+	expect(screen.getByLabelText("North")).not.toBeChecked();
+	app.rerender(view());
+	expect(button("Send answer")).toBeDisabled();
+	expect(calls).toHaveLength(0);
+});
+
+it.each([["Allow once", "accept"], ["Deny", "decline"]])("reviews the exact scope before %s and retains capability errors", async (label, decisionId) => {
+	const { view, connect, calls } = pending(true);
+	render(view(connect()));
+	await screen.findByText(permission.rawCommand);
+	expect(screen.queryByText("acceptForSession")).toBeNull();
+	fireEvent.click(button(label));
+	expect(screen.getByRole("dialog")).toHaveTextContent("/work/trails");
+	expect(calls).toHaveLength(0);
+	fireEvent.click(screen.getAllByRole("button", { name: label }).at(-1)!);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("resolveSessionConversationApproval");
+	expect(calls[0].args).toMatchObject({ decisionId, requestId: "req" });
+	await act(async () => calls[0].respond(501, {}));
+	await screen.findByText(/Host can’t resolve/);
+});
+
+it.each([{ commandScopeComplete: undefined }, { cwd: "" }, { method: "item/fileChange/requestApproval" }, { truncated: true },
+	{ decisions: [{ id: "accept", kind: "allow_always" }] }])("leaves ambiguous approvals pending", async patch => {
+	const { view, state, connect, calls } = pending(true);
+	state.chat.activities[0].detail = { ...permission, ...patch };
+	render(view(connect()));
+	await screen.findByText(/incomplete scope/);
+	expect(screen.queryByText("Allow once")).toBeNull();
+	expect(screen.queryByText("Deny")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("cancels permission review on disconnect and does not submit offline", async () => {
+	const { view, connect, calls } = pending(true);
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByText("Allow once"));
+	expect(screen.getByRole("dialog")).toBeVisible();
+	act(() => client.close());
+	app.rerender(view());
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(button("Deny")).toBeDisabled();
+	fireEvent.click(button("Deny"));
+	expect(calls).toHaveLength(0);
+	app.rerender(view(connect()));
+	await waitFor(() => expect(button("Deny")).toBeEnabled());
+	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(calls).toHaveLength(0);
 });

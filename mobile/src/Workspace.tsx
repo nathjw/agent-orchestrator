@@ -56,11 +56,20 @@ function useStore() {
 	return store;
 }
 
+// Share a single focus owner with the composer. Restoring one editor must
+// never steal a selection from another request in the same transcript.
+export function useFieldFocus(scope: Scope, name: string) {
+	const store = useStore();
+	const id = key(scope, name);
+	return { restore: () => store.get("focus") === id, capture: () => store.set("focus", id) };
+}
+
 export function useView<T>(scope: Scope, name: string, fallback: T) {
 	const store = useStore();
 	const id = key(scope, name);
 	const saved = useSyncExternalStore(store.subscribe, () => store.get(id));
-	return [saved === undefined ? fallback : saved as T, (value: T | undefined) => store.set(id, value)] as const;
+	return [saved === undefined ? fallback : saved as T, (value: T | undefined) => store.set(id, value),
+		() => (store.get(id) as T | undefined) ?? fallback] as const;
 }
 
 const device = { project: "" };

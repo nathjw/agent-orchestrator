@@ -1170,7 +1170,7 @@ func (c *ConversationsController) resolve(w http.ResponseWriter, r *http.Request
 			"/api/v1/sessions/{sessionId}/conversation/approvals/{requestId}/resolve")
 		return
 	}
-	var req ResolveConversationApprovalRequest
+	var req SessionApprovalRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
@@ -1182,6 +1182,10 @@ func (c *ConversationsController) resolve(w http.ResponseWriter, r *http.Request
 
 	requestID, ok := conversationRequestID(w, r)
 	if !ok {
+		return
+	}
+	if req.Expected != nil {
+		c.resolveReviewed(w, r, requestID, *req.Expected, req.DecisionID, nil)
 		return
 	}
 	err := c.Svc.Resolve(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
@@ -1199,7 +1203,7 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 			"/api/v1/sessions/{sessionId}/conversation/inputs/{requestId}/resolve")
 		return
 	}
-	var req ResolveConversationInputRequest
+	var req SessionInputRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
@@ -1218,11 +1222,30 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
+	if req.Expected != nil {
+		c.resolveReviewed(w, r, requestID, *req.Expected, "", &ports.ChatInputResponse{Action: action, Content: req.Content})
+		return
+	}
 	if err := c.Svc.ResolveInput(
 		r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")),
 		requestID,
 		ports.ChatInputResponse{Action: action, Content: req.Content},
 	); err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) resolveReviewed(w http.ResponseWriter, r *http.Request, request string, expected chatsvc.InteractionReference, decision string, input *ports.ChatInputResponse) {
+	svc, ok := c.Svc.(interface {
+		ResolveReviewed(context.Context, domain.SessionID, string, chatsvc.InteractionReference, string, *ports.ChatInputResponse) error
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "unsupported", "CHAT_REVIEW_UNAVAILABLE", "Reviewed answers unavailable", nil)
+		return
+	}
+	if err := svc.ResolveReviewed(r.Context(), sessionID(r), request, expected, decision, input); err != nil {
 		writeConversationError(w, r, err)
 		return
 	}

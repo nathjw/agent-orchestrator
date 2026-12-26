@@ -1193,6 +1193,35 @@ type approvalPayload struct {
 	AvailableDecisions []json.RawMessage `json:"availableDecisions"`
 }
 
+// A command and cwd alone do not describe network access, additional
+// permissions or a provider extension. Only mark the simple form reviewable.
+// Desktop still receives the original offered options, including amendments.
+func plainCommandScope(params json.RawMessage, options []ports.ChatDecisionOption) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(params, &keys) != nil {
+		return false
+	}
+	for key, value := range keys {
+		switch key {
+		case "threadId", "turnId", "itemId", "command", "cwd", "reason", "commandActions",
+			"startedAtMs", "availableDecisions", "proposedExecpolicyAmendment", "proposedNetworkPolicyAmendments":
+		default:
+			if string(value) != "null" {
+				return false
+			}
+		}
+	}
+	for _, option := range options {
+		if option.Kind == ports.ChatDecisionAllowOnce || option.Kind == ports.ChatDecisionRejectOnce {
+			var plain string
+			if json.Unmarshal(option.Raw, &plain) != nil || option.ID != plain {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // parseApproval extracts the decisions, label, and neutral detail for a request.
 func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionOption, string, []byte, string) {
 	var p approvalPayload
@@ -1218,6 +1247,9 @@ func parseApproval(method string, params json.RawMessage) ([]ports.ChatDecisionO
 	}
 
 	detail := map[string]any{"method": method}
+	if method == "item/commandExecution/requestApproval" && p.Command != "" && p.Cwd != "" && plainCommandScope(params, options) {
+		detail["commandScopeComplete"] = true
+	}
 	if p.Command != "" {
 		detail["command"] = commanddetail.UnwrapShell(p.Command)
 		detail["rawCommand"] = p.Command

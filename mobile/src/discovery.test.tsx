@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
 import { ProjectHome } from "./ProjectHome";
+import { TaskControls } from "./TaskControls";
+import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
 import { presentation, taskRoute } from "./discovery";
 import { Destination } from "./Destination";
@@ -11,7 +13,7 @@ import { Shell, type Detail } from "./Shell";
 const button = (name: RegExp | string) => screen.getByRole("button", { name });
 const back = () => act(() => { expect(window.aoBack?.()).toBe(true); });
 const task: Session = { id: "same-1", projectId: "same", kind: "worker", mode: "chat", status: "idle", taskType: "planning",
-	statusReadiness: "ready", displayName: "Site plan", harness: "codex", prs: [],
+	interactionState: "available", statusReadiness: "ready", displayName: "Site plan", harness: "codex", prs: [],
 	createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
 	activity: { state: "idle", lastActivityAt: "" }, autoInjectCI: false, autoInjectReview: false, autoReviewEnabled: false,
 	chatProviderPreserved: false, displayStatus: "Idle", isPinned: false, isTerminated: false, kanbanColumn: "building",
@@ -522,4 +524,58 @@ it("limits delayed reads on live invalidation with a saved preview open in proje
 	expect(calls.slice(start).map(c => c.op).sort()).toEqual([...Object.keys(replies), "getSession", "getSession"].sort());
 	expect(screen.getByText("Pinned evidence")).toBeVisible();
 	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("requires positive host input eligibility for an ordinary agent reply", () => {
+	const child = { ...task, id: "field", taskParentId: task.id };
+	expect(canReply(child)).toBe(true);
+	for (const patch of [
+		{ taskAgentArchived: true }, { taskAgentLocked: true }, { taskAgentStopPending: true },
+		{ taskCostLimitReached: true }, { taskLifecycle: "on_hold" }, { taskOperationId: "stopping" },
+		{ interactionState: "checkpoint" }, { interactionState: "workflow" },
+		{ interactionState: "transition" }, { interactionState: "queue_hold" }, { interactionState: undefined },
+	] as Partial<Session>[]) expect(canReply({ ...child, ...patch })).toBe(false);
+});
+
+it("rechecks the task revision, prevents offline holds and keeps incompatible host errors visible", async () => {
+	const { client, port, calls, respond } = paired();
+	const lead: Session = { ...task, taskLifecycle: "open" };
+	const view = (online: boolean) => <Workspace port={port} handle="Home">
+		<TaskControls client={online ? client : undefined} lead={lead} stale={false} />
+	</Workspace>;
+	const read = async (revision: number, reached = false) => {
+		await respond("getSession", { session: lead });
+		await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", revision } });
+		await respond("getTaskCostLimit", { taskId: lead.id, reached, stopPending: false });
+	};
+	client.reconciled(0);
+	const app = render(view(true));
+	await read(1, true);
+	expect(screen.getByText(/Task budget stop/)).toBeVisible();
+	expect(screen.queryByText("Put on hold")).toBeNull();
+	fireEvent.click(button("Check task state"));
+	await read(1);
+	const hold = () => fireEvent.click(screen.getAllByRole("button", { name: "Put on hold" }).at(-1)!);
+	hold();
+	expect(screen.getByRole("dialog")).toHaveTextContent("lane slot");
+	app.rerender(view(false));
+	expect(button("Put on hold")).toBeDisabled();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	hold();
+	app.rerender(view(true));
+	await read(1);
+	hold();
+	hold();
+	await read(2);
+	expect(screen.getByRole("alert")).toHaveTextContent("latest task state");
+	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(0);
+	await read(2);
+	act(() => client.reconciled(client.version));
+	hold();
+	hold();
+	await read(2);
+	await respond("applyTaskCommand", {}, 501);
+	await read(2);
+	expect(screen.getByRole("alert")).toHaveTextContent("Put on hold unavailable");
+	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(1);
 });

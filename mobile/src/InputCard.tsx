@@ -1,0 +1,204 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
+import { activeTurn, checkDestination, identity, type Activity } from "./conversation";
+import { agent, instance, title } from "./discovery";
+import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
+import { Sheet } from "./Surface";
+import { useFieldFocus, useView, type Scope } from "./Workspace";
+
+interface Draft {
+	values: Answers;
+	focus?: string;
+	selection?: [number, number];
+}
+type Drafts = Record<string, Draft>;
+
+export function requestKey(chat: Conversation, item: Activity) {
+	return JSON.stringify([identity(chat), item.turnId, item.activityKind, item.id, item.requestId, item.revision]);
+}
+
+export function useAnswers(lead: Session, row: Session, chat: Conversation) {
+	const scope = { project: lead.projectId ?? "", instance: instance(lead), agent: instance(row), form: "questions" };
+	const [drafts, save, latest] = useView<Drafts>(scope, "answers", {});
+	const pending = new Set(chat.activities.filter(a => a.status === "pending").map(a => requestKey(chat, a)));
+	function update(key: string, draft?: Draft) {
+		const next = { ...latest() };
+		if (draft) next[key] = draft;
+		else delete next[key];
+		save(Object.keys(next).length ? next : undefined);
+	}
+	const previous = Object.entries(drafts).map(([key, draft]) => {
+		if (pending.has(key)) return null;
+		const text = Object.entries(draft.values).map(([name, value]) => name + " · " + value).join("\n");
+		return text && <section className="request" key={key}>
+			<strong>Earlier answer · Request changed or closed</strong>
+			<label>Select to copy<textarea readOnly value={text} onFocus={e => e.currentTarget.select()} /></label>
+			<button className="secondary" onClick={() => update(key)}>Discard earlier answer</button>
+		</section>;
+	});
+	return { drafts, update, previous, scope };
+}
+
+function AnswerField({ field, draft, edit, prompt, scope }: {
+	scope: Scope;
+	field: Field; draft: Draft; edit: (next: Draft) => void; prompt: string;
+}) {
+	const id = useId();
+	const ref = useRef<HTMLTextAreaElement>(null);
+	const { name, label, boolean, multiple, hint } = field;
+	const focus = useFieldFocus(scope, name);
+	const value = draft.values[name];
+	useLayoutEffect(() => {
+		if (ref.current && focus.restore() && draft.focus === name && draft.selection) {
+			ref.current.focus({ preventScroll: true });
+			ref.current.setSelectionRange(...draft.selection);
+		}
+	}, []);
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		const capture = () => {
+			if (document.activeElement === el && (draft.selection?.[0] !== el.selectionStart || draft.selection[1] !== el.selectionEnd))
+				change(el.value, [el.selectionStart, el.selectionEnd]);
+		};
+		el.addEventListener("select", capture);
+		return () => el.removeEventListener("select", capture);
+	});
+	function change(answer: Answer, selection?: [number, number]) {
+		edit({ values: { ...draft.values, [name]: answer }, focus: name, selection });
+	}
+	const options = boolean ? [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }] : field.options;
+	const selected = Array.isArray(value) ? value : [];
+	return <fieldset>
+		<legend>{label}{field.required && " · Required"}</legend>
+		{hint && hint !== label && hint !== prompt && <p>{hint}</p>}
+		{options ? options.map(o => {
+			const option = boolean ? o.value === "yes" : o.value;
+			const checked = multiple ? selected.includes(o.value) : option === value;
+			return <label className="choice" key={o.value}>
+				<input type={multiple ? "checkbox" : "radio"} name={id} checked={checked}
+					onChange={() => change(!multiple ? option : checked ? selected.filter(v => v !== o.value) : [...selected, o.value])} />
+				<span>{o.label}<small>{o.hint}</small></span>
+			</label>;
+		}) : <textarea ref={ref} onFocus={focus.capture} aria-label={label} aria-required={field.required} autoComplete="off"
+			maxLength={Math.min(65536, field.max)} value={typeof value === "string" ? value : ""}
+			onChange={({ currentTarget: el }) => change(el.value, [el.selectionStart, el.selectionEnd])}
+			onSelect={({ currentTarget: el }) => change(el.value, [el.selectionStart, el.selectionEnd])} />}
+		{options && !multiple && (!field.required || field.other) && value !== undefined &&
+			<button className="ghost" onClick={() => {
+				const values = { ...draft.values };
+				delete values[name];
+				edit({ values });
+			}}>Clear {label}</button>}
+	</fieldset>;
+}
+
+interface Props {
+	item: Activity; chat: Conversation; lead: Session; row: Session; client?: PairedClient;
+	scope: FileScope; enabled: boolean; answers: ReturnType<typeof useAnswers>;
+}
+
+export function InputCard({ item, chat, lead, row, client, scope, enabled, answers }: Props) {
+	const key = requestKey(chat, item);
+	const detail = item.detail;
+	const prompt = string(detail?.message) ?? item.summary;
+	const approval = item.activityKind === "approval";
+	const fields = approval ? undefined : question(detail);
+	const access = approval ? permission(detail) : undefined;
+	const draft = answers.drafts[key] ?? { values: {} };
+	const [review, setReview] = useState<string>();
+	const [error, report] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [saved, saveReceipt] = useView<{ key: string; text: string } | undefined>({ project: scope.project, instance: instance(lead),
+		agent: scope.instance, form: "receipt", version: item.id }, "status", undefined);
+	const receipt = saved?.key === key ? saved.text : undefined;
+	const setReceipt = (text?: string) => saveReceipt(text ? { key, text } : undefined);
+	const attempt = useRef<AbortController | undefined>(undefined);
+	useEffect(() => () => attempt.current?.abort(), []);
+	const pending = item.status === "pending";
+	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
+		item.turnId === activeTurn(chat)?.id && Number.isSafeInteger(item.revision);
+	const allowed = enabled && current && !busy && !receipt;
+	useEffect(() => {
+		if (!allowed) setReview(undefined);
+		if (!pending && saved) setReceipt(undefined);
+	}, [allowed, pending, saved]);
+	const context = <small>{title(lead)} · {lead.id}<br />{agent(row)} · {row.id}{row.taskParentId && " · " + title(row)}</small>;
+	const action = access && <>
+		<strong>{access.tool}</strong>
+		<pre tabIndex={0}>{access.command}</pre>
+		<small>Working directory</small><code>{access.cwd}</code>
+		{access.reason && <p>{access.reason}</p>}
+		{access.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>}
+	</>;
+	const decision = access?.decisions.find(d => d.id === review);
+	async function submit() {
+		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!fields && !decision)) return;
+		const result = fields && validate(fields, draft.values);
+		if (result?.errors.length) { report(result.errors.join(" ")); return; }
+		const version = client.version;
+		const controller = new AbortController();
+		attempt.current = controller;
+		setBusy(true);
+		setReview(undefined);
+		report("");
+		try {
+			const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
+			const actual = fresh.activities.find(a => requestKey(fresh, a) === key);
+			if (!actual || fresh.controller !== "busy" || actual.status !== "pending" ||
+				actual.turnId !== activeTurn(fresh)?.id || JSON.stringify(actual.detail) !== JSON.stringify(detail))
+				throw new HostError("request", 409);
+			const target = { sessionId: row.id, requestId: item.requestId, expected: {
+				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
+			setReceipt("Receipt unconfirmed. Check the current request before trying again.");
+			if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, version, controller.signal);
+			else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, version, controller.signal);
+			setReceipt("Host accepted your response. Refreshing…");
+			if (result) answers.update(key);
+		} catch (cause) {
+			if (cause instanceof HostError && (cause.unsupported || cause.status >= 400 && cause.status < 500 || cause.failure === "STALE")) {
+				setReceipt(undefined);
+				report(cause.unsupported ? "Host can’t resolve this request. Update AO or use Desktop." :
+					cause.status === 403 ? "Permission denied by host." : "Request changed or refused. Check the current conversation.");
+			} else report("Couldn’t verify this request. Reconnect and check the host.");
+		} finally {
+			attempt.current = undefined;
+			setBusy(false);
+			if (!client.signal.aborted) client.invalidate();
+		}
+	}
+	const by = string(detail?.resolvedBy) ?? string(detail?.decisionSource);
+	if (!pending) return <section className="request">
+		<strong>{prompt}</strong>
+		<small>{string(detail?.decision) ?? string(detail?.action) ?? item.status}{by && " · " + by}</small>
+		{!!detail?.content && <pre>{JSON.stringify(detail.content, null, 2)}</pre>}
+	</section>;
+	return <section className="request pending" aria-label={approval ? "Permission request" : "Agent question"}>
+		{context}
+		<strong>{prompt}</strong>
+		{!current ? <p>This request can’t be verified. Check Desktop.</p> :
+			!fields && !access ? <p>{approval ? "Unsupported permission or incomplete scope." :
+				"Unsupported question format."} Review on Desktop. This request stays pending.</p> : <>
+				{fields && <>
+					<fieldset className="answer-fields" disabled={busy || !!receipt}>
+						{fields.map(field => <AnswerField key={field.name} field={field} draft={draft} prompt={prompt} scope={{ ...answers.scope, version: key }}
+							edit={next => { answers.update(key, next); report(""); }} />)}
+					</fieldset>
+					<button disabled={!allowed} onClick={submit}>Send answer</button>
+				</>}
+				{action}
+				{access && <div className="actions">{access.decisions.map(option =>
+					<button key={option.id} className={option.allow ? "" : "danger"} disabled={!allowed}
+						onClick={() => setReview(option.id)}>{option.label}</button>)}</div>}
+				{decision && <Sheet title={decision.label + "?"} close={() => setReview(undefined)} small>
+					{context}{action}<p>This applies only to the displayed request.</p>
+					<button disabled={!allowed} onClick={submit}>{decision.label}</button>
+				</Sheet>}
+			</>}
+		{receipt && <p role="status">{receipt}</p>}
+		{receipt && !busy && <button className="secondary" disabled={!enabled} onClick={() => {
+			setReceipt(undefined); client?.invalidate();
+		}}>Check request again</button>}
+		{error && <p role="alert">{error}</p>}
+	</section>;
+}

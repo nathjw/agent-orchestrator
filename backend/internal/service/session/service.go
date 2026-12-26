@@ -2074,6 +2074,13 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	if err != nil {
 		return domain.Session{}, fmt.Errorf("list fork sources: %w", err)
 	}
+	if reader, ok := s.store.(interface {
+		InteractionState(context.Context, domain.SessionRecord) (string, error)
+	}); ok {
+		if state, readErr := reader.InteractionState(ctx, rec); readErr == nil {
+			sess.InteractionState = state
+		}
+	}
 	sess.ForkSourceSessionID = forkSources[rec.ID]
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	return sess, nil

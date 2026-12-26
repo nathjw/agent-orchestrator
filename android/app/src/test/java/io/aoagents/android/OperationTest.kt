@@ -56,6 +56,36 @@ class OperationTest {
         assertTrue(operation("interruptSessionConversationTurn", """{"sessionId":"task"}""").noContent)
     }
 
+    @Test fun taskOperationsStayNarrow() {
+        val id = """{"sessionId":"task"}"""
+        val hold = """{"sessionId":"task","command":"hold","requestId":"one","expectedRevision":2}"""
+        assertTrue(operation("applyTaskCommand", hold).url.encodedPath.endsWith("/workflow"))
+        assertTrue(operation("applyTaskCommand", hold.replace("hold", "release_hold")).post!!.contains("release_hold"))
+        for (bad in listOf(hold.replace("hold", "archive"), hold.replace(":2", ":-1"), hold.replace("task", ".."))) {
+            assertThrows(Exception::class.java) { operation("applyTaskCommand", bad) }
+        }
+        val scope = """"sessionId":"task","requestId":"acp:1","expected":{"conversationId":"c","activityId":"a","revision":1}"""
+        val answer = """{$scope,"content":{"routes":["one","two"],"note":"north"}}"""
+        val approval = """{$scope,"decisionId":"opaque"}"""
+        val input = "resolveSessionConversationInput"
+        val decision = "resolveSessionConversationApproval"
+        assertTrue(operation(input, answer).post!!.contains("accept"))
+        assertTrue(operation(decision, approval).noContent)
+        assertThrows(Exception::class.java) { operation(input, approval) }
+        assertThrows(Exception::class.java) { operation(decision, answer) }
+        assertThrows(Exception::class.java) { operation(input, answer.replace("acp:1", "..")) }
+        assertThrows(Exception::class.java) { operation(decision, approval.replace("revision", "other")) }
+        for (op in listOf("resumeAgent", "getTaskCostLimit")) {
+            assertEquals(op == "resumeAgent", operation(op, id).post != null)
+            assertThrows(Exception::class.java) { operation(op, hold) }
+        }
+        for (op in listOf("listCoordinationWork", "listReports", "listTaskGroupCosts", "getTaskUsage")) {
+            val key = if (op == "listCoordinationWork") "callerSessionId" else "projectId"
+            assertNull(operation(op, id.replace("sessionId", key)).post)
+            assertThrows(Exception::class.java) { operation(op, id) }
+        }
+    }
+
     @Test fun fixedRoutesBodiesAndBoundedFiles() {
         assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
         assertTrue(operation("createDraft", draft).post!!.contains(file))

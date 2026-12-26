@@ -82,7 +82,7 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	picker([file("one"), file("two")]);
 	const { client, calls } = paired(op => {
 		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
-			status: "idle", activity: { state: "idle" }, prs: [], statusReadiness: "ready" } } };
+			status: "idle", activity: { state: "idle" }, prs: [], interactionState: "available", statusReadiness: "ready" } } };
 		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [], mode: "chat", conversationId: "one", turns: [], activities: [] } };
 		if (op === "stageSessionAttachments") return { body: { sessionId: "agent",
 			paths: [".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"] } };
@@ -191,7 +191,7 @@ it("accounts for UTF-8 Chat references before staging and checks the exact stage
 	const path = ".ao/attachments/attachment-aa.md";
 	const { client, calls } = paired(op => {
 		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
-			status: "idle", activity: { state: "idle" }, prs: [], statusReadiness: "ready" } } };
+			status: "idle", activity: { state: "idle" }, prs: [], interactionState: "available", statusReadiness: "ready" } } };
 		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [], mode: "chat", conversationId: "one", turns: [], activities: [] } };
 		if (op === "stageSessionAttachments") return { body: { sessionId: "agent", paths: [path] } };
 		return { status: 503, body: {} };

@@ -639,6 +639,8 @@ type WorkspaceTreeEntry struct {
 // prs is a list. The embedded domain.Session.Metadata and domain.Session.PRs
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
+	InteractionState string `json:"interactionState,omitempty" enum:"available,blocked,queue_hold,checkpoint,transition,workflow" description:"Additional input fences on session detail and task agent reads. Absence means unknown. Check lifecycle and controller readiness separately."`
+	QueueOwned       bool   `json:"queueOwned,omitempty"`
 	// HasActiveTaskAgent is a list-only summary of verified task-agent activity.
 	HasActiveTaskAgent bool `json:"hasActiveTaskAgent,omitempty"`
 	// ForkSourceSessionID is visual ancestry only; forks remain independent sessions.
@@ -3489,6 +3491,18 @@ type ResolveConversationApprovalRequest struct {
 type ResolveConversationInputRequest struct {
 	Action  string         `json:"action" enum:"accept,decline,cancel"`
 	Content map[string]any `json:"content,omitempty"`
+}
+
+// Expected pins an optional session resolution to the reviewed activity.
+// Other owners and older clients keep their existing request contracts.
+type SessionApprovalRequest struct {
+	ResolveConversationApprovalRequest
+	Expected *chatsvc.InteractionReference `json:"expected,omitempty"`
+}
+
+type SessionInputRequest struct {
+	ResolveConversationInputRequest
+	Expected *chatsvc.InteractionReference `json:"expected,omitempty"`
 }
 
 // CompactConversationResponse reports a compaction the provider accepted.

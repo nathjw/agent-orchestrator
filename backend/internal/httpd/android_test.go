@@ -21,6 +21,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 type androidProjects struct {
@@ -96,7 +98,7 @@ func (*androidSessions) Get(_ context.Context, id domain.SessionID) (domain.Sess
 		DisplayName: "Survey creek crossings", Harness: domain.HarnessCodex, TaskGroupID: "park",
 		CreatedAt: at, UpdatedAt: at, TaskType: "planning",
 	}, ArtifactFiles: []domain.SessionArtifactFile{{Path: androidPath, Name: androidPath, Kind: "markdown", Size: int64(len(androidText))}},
-		Status: domain.StatusIdle, StatusReadiness: "ready", DisplayStatus: "Idle", KanbanColumn: "building"}, nil
+		InteractionState: "available", Status: domain.StatusIdle, StatusReadiness: "ready", DisplayStatus: "Idle", KanbanColumn: "building"}, nil
 }
 
 func (s *androidSessions) TaskAgents(ctx context.Context, id domain.SessionID) ([]domain.Session, error) {
@@ -132,7 +134,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	live := &fakeEventSubscriber{}
 	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())
@@ -174,4 +176,29 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		}
 		fmt.Println("ok")
 	}
+}
+
+type androidBudget struct{ taskbudget.Store }
+
+func (androidBudget) TaskCostLimit(_ context.Context, id domain.SessionID) (domain.TaskCostLimit, error) {
+	return domain.TaskCostLimit{TaskID: id, ReportedCostUSD: 1.25}, nil
+}
+func (*androidSessions) TaskGroupCosts(context.Context, domain.ProjectID, string) ([]domain.TaskGroupCost, error) {
+	return []domain.TaskGroupCost{{GroupID: "park", TaskCount: 1}}, nil
+}
+func (*androidSessions) TaskWorkflow(_ context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 3}, nil
+}
+func (*androidSessions) ApplyTaskCommand(_ context.Context, r taskworkflow.Request) (domain.TaskWorkflow, error) {
+	if r.Command != domain.TaskHold || r.ExpectedRevision != 3 {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_CHANGED", "Changed", nil)
+	}
+	return domain.TaskWorkflow{TaskID: r.TaskID, Lifecycle: domain.TaskOnHold, Revision: 4}, nil
+}
+func (*androidSessions) RecoverTaskOperation(context.Context, domain.SessionID, string) (domain.TaskWorkflow, error) {
+	panic("unexpected recovery")
+}
+func (s *androidSessions) ResumeAgent(ctx context.Context, id domain.SessionID) (session.ResumeAgentOutcome, error) {
+	row, err := s.Get(ctx, id)
+	return session.ResumeAgentOutcome{Session: row, Mode: "native"}, err
 }

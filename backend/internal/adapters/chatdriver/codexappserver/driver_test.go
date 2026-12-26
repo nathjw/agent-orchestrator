@@ -1948,3 +1948,23 @@ func TestCodexResumedThreadKeepsTheUsersConfiguredServiceTier(t *testing.T) {
 		t.Fatalf("serviceTier = %s, want it left to the user's config", tier)
 	}
 }
+
+func TestAndroidCommandScope(t *testing.T) {
+	for _, tc := range []struct {
+		fields   string
+		complete bool
+	}{
+		{`"availableDecisions":["accept","acceptForSession","decline"]`, true},
+		{`"availableDecisions":[{"accept":{"extended":true}}]`, false},
+		{`"networkApprovalContext":{"host":"example.invalid"}`, false},
+		{`"additionalPermissions":{"network":true}`, false},
+		{`"newProviderScope":true`, false},
+	} {
+		params := json.RawMessage(`{"command":"pwd","cwd":"/work",` + tc.fields + `}`)
+		_, _, raw, _ := parseApproval("item/commandExecution/requestApproval", params)
+		var detail map[string]any
+		if err := json.Unmarshal(raw, &detail); err != nil || (detail["commandScopeComplete"] == true) != tc.complete {
+			t.Fatalf("%s: %s", tc.fields, raw)
+		}
+	}
+}

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chatHost, checkChat } from "./chat.mjs";
+import { checkTeam, teamHost } from "./team.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
@@ -14,7 +15,9 @@ try {
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	const origin = "https://appassets.androidplatform.net";
 	const chat = process.argv.includes("--chat");
-	const files = chat || process.argv.includes("--files");
+	const team = process.argv.includes("--team");
+	if (team) await page.addInitScript(teamHost);
+	const files = team || chat || process.argv.includes("--files");
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
 	const capture = async name => {
@@ -48,7 +51,7 @@ try {
 		const tasks = Array.from({ length: 163 }, (_, i) => ({
 			id: "river-" + (200 - i), projectId: "lab-0", kind: "worker", mode: "chat", taskGroupId: i % 2 ? "map" : "park",
 			taskType: i % 2 ? "implementation" : "planning", harness: i % 3 ? "claude-code" : "codex",
-			statusReadiness: "ready", status: i === 0 ? "needs_input" : i % 3 === 1 ? "working" : "idle",
+			interactionState: "available", statusReadiness: "ready", status: i === 0 ? "needs_input" : i % 3 === 1 ? "working" : "idle",
 			activity: { state: i % 3 === 1 ? "active" : "idle" },
 			createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T10:30:00Z",
 			displayName: titles[i] ?? "Survey route " + i, prs: i === 1 ? [{ number: 34, state: "open", review: "none", ci: "passing" }] : [],
@@ -82,7 +85,8 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
-			let body;
+			let body = window.teamReply?.(op, args, tasks[0]);
+			if (body) return reply({ status: 200, body });
 			if (op === "listProjects") body = { projects };
 			else if (op === "listTaskGroups") body = { groups: ["park", "map"].map((id, i) =>
 				({ id, name: i ? "Maps" : "Parks", projectId: "lab-0" })) };
@@ -122,7 +126,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
+		await (team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");
