@@ -32,7 +32,7 @@ export default defineConfig({
 				if (/^(mobile\/(src\/|index\.html$)|packages\/product-ui\/src\/)/.test(path)) continue;
 				if (["frontend/src/renderer/components/chat/messageAttachments.ts", "frontend/src/renderer/lib/file-media.ts",
 					"packages/shared/files/file-formats.ts", "packages/shared/artifacts/links.ts", "packages/shared/artifacts/deliverables.ts", "frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css", "frontend/src/renderer/lib/sse-backoff.ts"].includes(path)) continue;
-				if (/^node_modules\/(react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
+				if (/^node_modules\/(marked|react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
 				this.error("Unexpected mobile dependency: " + path);
 			}
 		},

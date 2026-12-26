@@ -1,8 +1,8 @@
 import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { NativePort } from "./bridge";
-import { HostError, type FileScope, type PairedClient, type Session } from "./client";
-import { instance, presentation } from "./discovery";
+import { HostError, type FileScope, type PairedClient, type Conversation, type Excerpt } from "./client";
+import { acceptsMessages, activeTurn, checkDestination, checkQuote, recorded } from "./conversation";
 
 declare global {
 	interface Window { aoDocuments?: NativePort }
@@ -14,15 +14,6 @@ export type FileEntry = Selected | Saved;
 export type QueueItem = components["schemas"]["WorkQueueItem"];
 export type Address = { handle: string; scope: FileScope };
 export const local = (file: FileEntry): file is Selected => "id" in file;
-
-export function canReply(session: Session) {
-	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
-		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached;
-}
-
-export function acceptsMessages(controller: string) {
-	return ["ready", "busy", "hibernated"].includes(controller);
-}
 
 // The host chooses the extension. Reserve the attachment store's maximum
 // basename until staging returns the exact path, including on retries.
@@ -91,6 +82,7 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
+	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => void;
 	files: FileEntry[]; prompt: string; title: string; laneId: string; taskType: "planning" | "implementation";
 	edit: boolean; requestId: string; retry: boolean;
 }
@@ -98,7 +90,7 @@ export interface Submission extends Address {
 // No operation starts from render or reconnect. Callers lock the reviewed
 // selection during submission. Recheck the owner and revision at the host.
 export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal):
-	Promise<{ notice: string; revision?: number }> {
+	Promise<{ notice: string; revision?: number; activityId?: string; turnId?: string }> {
 	const { files, scope, handle, prompt, requestId, taskType, title, laneId, edit } = input;
 	const { project: projectId, owner: sessionId } = scope;
 	const checked = api.version;
@@ -111,12 +103,14 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	const retained = files.flatMap(f => "path" in f ? [{ path: f.path, bytes: f.bytes }] : []);
 	if (retained.length && (!edit || scope.kind !== "queue")) throw stale;
 	if (scope.kind === "chat") {
-		const { body: { session } } = await api.read("getSession", { sessionId }, signal);
-		if (instance(session) !== scope.instance || (session.projectId ?? "") !== projectId || !canReply(session)) throw stale;
-		const { body: conversation } = await api.read("getSessionConversation", { sessionId }, signal);
-		if (conversation.sessionId !== sessionId) throw stale;
-		if (conversation.messages.some(m => m.clientMessageId === requestId)) return { notice: "Message recorded" };
-		if (!acceptsMessages(conversation.controller)) throw stale;
+		const current = await checkDestination(api, scope, signal, input.chat);
+		if (recorded(current, requestId)) return { notice: "Message recorded" };
+		if (!acceptsMessages(current)) throw stale;
+		checkQuote(current, input.quote);
+		if (input.steer) {
+			if (input.quote || !input.chat || !current.capabilities?.includes("steer") ||
+				!activeTurn(current) || activeTurn(input.chat)?.id !== activeTurn(current)?.id) throw stale;
+		}
 		const fresh = selected.filter(f => !f.staged);
 		if (fresh.length) {
 			const { body } = await api.write("stageSessionAttachments",
@@ -129,9 +123,25 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		}
 		const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
 		if (overLimit(text)) throw new Error("LENGTH");
-		const { body } = await api.write("sendSessionConversationMessage", { sessionId, text, clientMessageId: requestId }, checked, signal);
-		if (typeof body.duplicate !== "boolean") throw stale;
-		return { notice: "Message recorded" };
+		// Staging can take minutes. Recheck the target after the transfer.
+		if (fresh.length && input.chat) {
+			const latest = await checkDestination(api, scope, signal, input.chat);
+			checkQuote(latest, input.quote);
+			if (!acceptsMessages(latest) || input.steer && (!latest.capabilities?.includes("steer") ||
+				activeTurn(latest)?.id !== activeTurn(current)?.id)) throw stale;
+		}
+		const args = { sessionId, text, clientMessageId: requestId };
+		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+		input.beforeDelivery?.();
+		if (input.steer) {
+			const { body } = await api.write("steerSessionConversationTurn", args, checked, signal);
+			if (!body.providerTurnId) throw new Error("UNCERTAIN");
+			return { notice: "Guidance accepted", activityId: body.activityId };
+		}
+		const { body } = await api.write("sendSessionConversationMessage",
+			{ ...args, excerpts: input.quote ? [input.quote] : undefined }, checked, signal);
+		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
+		return { turnId: body.turnId, notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
 	}
 	if (scope.kind === "launch") {
 		const { body } = await api.read("listProjects", {}, signal);

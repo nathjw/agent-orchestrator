@@ -1,0 +1,47 @@
+.chat, .thread { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.chat { min-height: 14rem; }
+.thread { position: relative; }
+.thread .reading { min-height: 0; overscroll-behavior: contain; }
+.thread .reading > div { display: flex; flex-direction: column; gap: 1rem; max-width: 50rem; margin: auto; }
+.thread .reading > div > * { flex: none; }
+.thread article { line-height: 1.55; user-select: text; }
+.thread .human { background: var(--selected); align-self: flex-end; border-radius: 1rem 1rem .25rem 1rem; padding: .65rem .85rem; max-width: 92%; }
+.byline { display: flex; align-items: center; gap: .5rem; font-size: .875rem; }
+.byline svg, .chat summary { color: var(--blue); }
+.byline button { margin-left: auto; }
+.thread p { color: inherit; font-size: inherit; white-space: pre-wrap; }
+.thread article p + p { margin-top: .75rem; }
+.thread article small { display: block; }
+.thread article small svg { width: 1em; height: 1em; }
+.thread ul, .thread ol { padding-left: 1.35rem; }
+.thread h3, .thread pre, .thread ul, .thread ol { margin-block: .5rem; }
+.thread pre, .thread .table-scroll { overflow-x: auto; border-radius: .5rem; background: var(--card); padding: .75rem; }
+.thread pre { white-space: pre; font-size: .9em; }
+.thread table { border-collapse: collapse; }
+.thread td, .thread th { border: 1px solid var(--border); padding: .4em; }
+.chat blockquote { margin: .35rem 0; padding-left: .75rem; border-left: 3px solid var(--blue); color: var(--muted-foreground); }
+.chat .chat-link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; max-width: 100%; }
+.thread summary { font-size: .875rem; min-height: 48px; padding-block: .75rem; }
+.thread details { border-block: 1px solid var(--border); }
+.thread .latest { position: absolute; bottom: .5rem; right: 1rem; width: auto; border-radius: 2rem; }
+.earlier { align-self: center; }
+.chat > :is(p,small) { padding: .4rem var(--pad); }
+.reply { margin: .4rem .7rem; padding: .5rem; gap: .375rem; max-height: 54%; overflow: auto; display: grid;
+	grid-template-columns: auto minmax(0,1fr); border: 1px solid var(--border); border-radius: 1rem; background: var(--card); }
+.reply :is(fieldset,.attachments) { display: contents; }
+.reply > *, .reply fieldset > *, .reply .attachments > * { grid-column: 1 / -1; }
+.reply .recipient { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply .draft { font-size: 0; }
+.reply .draft textarea { font: 1rem/1.4 var(--font-family-base); min-height: 48px; max-height: 17dvh; margin: 0; padding: .55rem; resize: none; }
+.reply .quoted blockquote { max-height: 3em; overflow: auto; flex: 1; white-space: pre-wrap; }
+.reply .attachments > .secondary { grid-column: 1; order: 2; width: 48px; padding: .5rem; font-size: 0; gap: 0; }
+.send-actions { display: flex; gap: .35rem; }
+.reply .send-actions { grid-column: 2; order: 2; justify-content: flex-end; flex-wrap: wrap; }
+.reply .send-actions > button { width: auto; padding: .5rem .65rem; font-size: .875rem; flex: 0 0 auto; max-width: 100%; }
+.reply .file-chip small { display: inline; margin-left: .4em; }
+.beside-reader { display: flex; flex-direction: column; height: 100%; }
+.beside-reader .reader { display: flex; height: auto; min-height: 0; flex: 1; }
+.beside-reader .reader > .reading { border-top: 1px solid var(--border); border-left: none; min-height: 5rem; }
+.ime .primary:has(.chat) > :is(.tabs,.bar) { display: none; }
+.ime .chat { min-height: 11rem; }
+.ime .reply { max-height: 65%; }

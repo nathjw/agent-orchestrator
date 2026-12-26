@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
+import { parseSessionLink } from "../../packages/shared/artifacts/links";
+import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import { FileComposer, type Echo } from "./Attachments";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
+import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, useConversation, type Activity, type Message, type Turn } from "./conversation";
+import { agent, instance, presentation, taskRoute, title, valid } from "./discovery";
+import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
+import type { FileEntry } from "./files";
+import type { Navigation } from "./Shell";
+import { Confirmation, Sheet } from "./Surface";
+import { QueryState } from "./TaskList";
+import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
+import "./chat.css";
+
+interface Props {
+	client?: PairedClient;
+	handle: string;
+	row: Session;
+	lead: Session;
+	messageId?: string;
+	nav: Navigation;
+	stale: boolean;
+	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
+}
+
+function Diagnostics({ rows }: { rows: Activity[] }) {
+	return <details data-anchor={rows[0].id} data-sequence={rows[0].sequence}>
+		<summary>{rows.length === 1 ? rows[0].activityKind.replace("_", " ") : rows.length + " steps"}
+			{" · "}{rows.at(-1)?.status}</summary>
+		{rows.map(row => <div key={row.id}>
+			<strong>{row.summary}</strong>
+			{[row.detail?.command, row.detail?.text, row.detail?.output].map((s, i) =>
+				typeof s === "string" && s !== row.summary && <pre key={i} tabIndex={0}>{s}</pre>)}
+			{!!row.detail?.outputBytes && <small>Partial output · {String(row.detail.outputBytes)} bytes on host</small>}
+		</div>)}
+	</details>;
+}
+
+function timeline(chat: Conversation) {
+	const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
+	const rows: (Message | Activity | Activity[])[] = [];
+	const seen = new Set<string>();
+	for (const item of items) {
+		if (seen.has(item.id)) continue;
+		seen.add(item.id);
+		if (item.kind === "activity" && !item.presentation && item.detail?.event !== "steer" &&
+			!["user_input", "approval", "error"].includes(item.activityKind)) {
+			const last = rows.at(-1);
+			if (Array.isArray(last)) last.push(item);
+			else rows.push([item]);
+		} else rows.push(item);
+	}
+	return rows;
+}
+
+function Bubble({ message, turn, name, quote, open, handle, preview }: {
+	message: Message; turn?: Turn; name: string; quote?: (value: string) => void; open: (href: string) => void;
+	handle: string; preview: ReturnType<typeof useEvidence>["open"];
+}) {
+	const content = useRef<HTMLDivElement>(null);
+	const picked = useRef("");
+	const human = message.origin === "human" || message.authoredByUser;
+	const assistant = message.role === "assistant";
+	const { body, attachments } = stagedAttachmentParts(message.text);
+	function selected() {
+		const selection = window.getSelection();
+		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer))
+			return selection.toString().trim();
+		return "";
+	}
+	return <article className={human ? "human" : ""} data-anchor={message.id} data-sequence={message.sequence}>
+		<div className="byline">
+			{assistant && <BotIcon />}<strong>{human ? "You" : message.senderDisplayName || (assistant ? name : message.origin)}</strong>
+			{message.streaming && <small>Writing…</small>}
+			{human && turn?.state === "queued" && <small>Queued</small>}
+			{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
+				onClick={e => {
+					// The host matches visible words. innerText preserves boundaries between rendered blocks.
+					const node = content.current;
+					const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
+					picked.current = "";
+					if (text) quote(text);
+				}}>Quote</button>}
+		</div>
+		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
+			<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>)}
+		<div ref={content}><ChatMarkdown text={body} open={open} /></div>
+		{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
+		{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
+			handle={handle} open={preview} />}
+	</article>;
+}
+
+// Earlier installs saved one draft per task instance without a conversation
+// or branch ID. Never reuse its file grants or delivery ID in a new thread.
+function EarlierDraft({ scope }: { scope: Scope }) {
+	const [draft] = useDraft(scope);
+	const [files] = useView<FileEntry[]>(scope, "files", []);
+	const [show, setShow] = useState(false);
+	if (!draft.text && !files.length) return null;
+	return <>
+		<button className="ghost" onClick={() => setShow(true)}>View earlier phone draft</button>
+		{show && <Sheet title="Earlier phone draft" close={() => setShow(false)} small>
+			<p>This draft may belong to a different conversation. Check the host before copying it.</p>
+			{draft.text && <label>Select to copy<textarea readOnly value={draft.text} onFocus={e => e.currentTarget.select()} /></label>}
+			{!!files.length && <p>Attach files again if needed. {files.map(f => f.name).join(", ")}</p>}
+		</Sheet>}
+	</>;
+}
+
+function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation; scope: FileScope; earlier?: ReactNode }) {
+	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
+	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
+		form: "chat/" + scope.draft, version: scope.version };
+	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
+	const [echo, show] = useState<Echo>();
+	const [link, inspect] = useState("");
+	const [problem, report] = useState("");
+	const [confirm, ask] = useState<string>();
+	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
+	const editor = useRef<HTMLTextAreaElement>(null);
+	const { open, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
+	const turn = activeTurn(chat);
+	const turns = new Map(chat.turns.map(t => [t.id, t]));
+	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => !!client?.writable);
+	const closed = !canReply(row) || presentation(lead).closed || lead.taskCostLimitReached || !acceptsMessages(chat);
+	const enabled = !closed && !stale && writable;
+	const [posting, setPosting] = useState(false);
+	const [acknowledged, acknowledge] = useState<string>();
+	const locked = !!stopping && turn?.id === stopping;
+	const waiting = posting || locked && acknowledged === stopping;
+	const retry = locked && !waiting;
+	const sent = echo && (recorded(chat, echo.id) ||
+		!!echo.turnId && chat.messages.some(m => m.turnId === echo.turnId && m.role === "user") ||
+		!!echo.activityId && chat.activities.some(a => a.id === echo.activityId));
+	useEffect(() => { if (sent) show(undefined); }, [sent]);
+	useEffect(() => {
+		if (stopping && !locked && !stale) stop(undefined);
+	}, [locked, stopping, stale]);
+	const visit = useCallback((href: string) => {
+		const target = artifactReference(handle, href);
+		if (target) open(target);
+		else inspect(href);
+	}, [handle, scope.version]);
+	const session = parseSessionLink(link);
+	const navigation = useRef<AbortController | undefined>(undefined);
+	useEffect(() => () => navigation.current?.abort(), [link]);
+	async function follow() {
+		if (!session || !client) return;
+		navigation.current?.abort();
+		const controller = new AbortController();
+		navigation.current = controller;
+		try {
+			const { body: { session: target } } = await client.read("getSession", { sessionId: session.sessionId }, controller.signal);
+			if (!valid(target) || target.id !== session.sessionId || (target.projectId ?? "") !== scope.project) throw new Error();
+			const parent = target.taskParentId && (await client.read("getSession", { sessionId: target.taskParentId }, controller.signal)).body.session;
+			if (parent && (!valid(parent) || parent.id !== target.taskParentId || (parent.projectId ?? "") !== scope.project)) throw new Error();
+			if (client.signal.aborted || controller.signal.aborted) return;
+			inspect("");
+			nav.open(taskRoute(parent || target, { tab: target.mode === "chat" ? "Chat" : "Summary" }, parent ? target : undefined));
+		} catch { if (!controller.signal.aborted) report("This conversation isn’t available here."); }
+	}
+	const interrupting = useRef<AbortController | undefined>(undefined);
+	useEffect(() => () => interrupting.current?.abort(), []);
+	async function interrupt() {
+		if (!client || !confirm || !enabled || interrupting.current || waiting) return;
+		const controller = new AbortController();
+		interrupting.current = controller;
+		setPosting(true);
+		const version = client.version;
+		ask(undefined);
+		report("");
+		try {
+			const latest = await checkDestination(client, scope, controller.signal, chat);
+			if (activeTurn(latest)?.id !== confirm || !acceptsMessages(latest)) {
+				report("The active turn changed. Review the latest reply.");
+				return;
+			}
+			stop(confirm);
+			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, version, controller.signal);
+			acknowledge(confirm);
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			if (error instanceof HostError && (error.status >= 400 && error.status < 500 || error.failure === "STALE" || error.unsupported))
+				stop(undefined);
+			report("Interrupt unconfirmed. Check the latest turn before trying again.");
+		} finally {
+			interrupting.current = undefined;
+			setPosting(false);
+			if (!client.signal.aborted) client.invalidate();
+		}
+	}
+	const rows = useMemo(() => timeline(chat), [chat]);
+	const ended = chat.turns.at(-1);
+	const name = agent(row);
+	const canInterrupt = turn && !closed;
+	return <>
+		<div className="thread">
+			<ReadingPane scope={readingScope(scope)} label="Conversation" follow messageId={messageId}>
+				{earlier}
+				{!rows.length && <p>No messages yet.</p>}
+				{rows.map(item => {
+					if (Array.isArray(item)) return <Diagnostics key={item[0].id} rows={item} />;
+					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
+						turn={turns.get(item.turnId ?? "")} open={visit} preview={open} handle={handle}
+						quote={closed ? undefined : text => {
+							if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
+							report("");
+							setQuote({ text, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
+							editor.current?.focus({ preventScroll: true });
+						}} />;
+					const steer = item.detail?.event === "steer";
+					const decision = ["user_input", "approval"].includes(item.activityKind);
+					const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
+					return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>
+						<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
+							item.activityKind.replace("_", " ") + " · " + item.status}</small>
+						{decision && inputCard?.(item, chat) || <>
+							<ChatMarkdown text={text} open={visit} />
+							{decision && item.status === "pending" && <p>Review this request on Desktop.</p>}
+						</>}
+					</article>;
+				})}
+				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state} · {ended.errorMessage}</p>}
+				{echo && !sent && <article className="human" data-anchor={echo.id}>
+					<small>You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
+				</article>}
+			</ReadingPane>
+		</div>
+		{closed && <small>{title(row)} · Read-only · {row.taskAgentLocked ? "Agent locked" : row.taskAgentStopPending ?
+			"Stopping" : row.needsResume ? "Resume on Desktop" : presentation(lead).closed ?
+				presentation(lead).label : presentation(row).label + " · " + chat.controller}. Check task details on Desktop.</small>}
+		{waiting && <p role="status">Waiting for the turn to stop…</p>}
+		{problem && <p role="alert">{problem}</p>}
+		<EarlierDraft scope={{ ...view, version: "1" }} />
+		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || locked || posting} closed={closed}
+			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
+				target: name + " · " + title(row), interrupt: canInterrupt && <button className="danger"
+					disabled={!enabled || waiting} onClick={() => ask(turn.id)}>
+					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
+		{viewer}
+		{confirm && <Confirmation title="Interrupt this turn?" cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
+			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.
+			Work already done stays on the host. Send a new message to continue.
+		</Confirmation>}
+		{link && <Sheet title="Link destination" close={() => inspect("")} small>
+			<label>Select to copy<textarea readOnly value={link} onFocus={e => e.currentTarget.select()} /></label>
+			{session && (session.projectId === "__standalone__" ? "" : session.projectId) === scope.project ?
+				<button disabled={!client} onClick={follow}>Open conversation</button> : <p>Open this link outside AO.</p>}
+		</Sheet>}
+	</>;
+}
+
+const offline = () => () => {};
+const readingScope = (scope: FileScope): Scope => ({ project: scope.project, instance: scope.instance, form: "conversation" });
+
+export function Chat(props: Props) {
+	const { row, client, messageId } = props;
+	const scope: FileScope = { project: row.projectId ?? "", owner: row.id, instance: instance(row),
+		kind: "chat", draft: "reply", version: "1" };
+	const anchor = useReadingAnchor(readingScope(scope));
+	const query = useConversation(client, scope, messageId || anchor?.item, messageId ? undefined : anchor?.sequence);
+	const chat = query.value;
+	return <div className="chat">
+		<QueryState query={query} name="conversation" />
+		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}
+		{chat && <>
+			{messageId && !chat.messages.some(m => m.id === messageId) && <p>Message {messageId} isn’t in this page.</p>}
+			<Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
+				onClick={query.earlier}>Earlier messages</button>} {...props} key={identity(chat)} chat={chat} stale={props.stale || !!query.error}
+				scope={{ ...scope, version: identity(chat) }} />
+		</>}
+	</div>;
+}

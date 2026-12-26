@@ -110,6 +110,8 @@ npx playwright install --with-deps --only-shell chromium
 node mobile/adaptive.mjs
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
+node mobile/discovery.mjs --chat
+(cd backend && go test ./internal/httpd -run ^TestAndroidChatTwoClients$)
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -201,6 +203,25 @@ up to five pages at a time. Use **Load more** to continue. General Chat uses
 the unscoped worker query and retains only projectless Chat sessions. The
 production browser check uses an isolated native port fixture with 60 projects,
 163 tasks, live reordering, an archived PR and a cold reload.
+
+#### Android chat
+
+Open Chat from a task, agent or existing project orchestrator, or choose
+General Chat in More. Select settled response text and tap **Quote** to attach a
+structured excerpt. Enter inserts a newline. Ctrl+Enter or Command+Enter
+submits an ordinary message, which can queue behind a running turn. **Steer**
+delivers guidance and eligible queued messages to the running agent now.
+Quotes require ordinary send. **Interrupt** cancels the turn and messages
+queued behind it. Both actions affect messages queued on other devices.
+If an interrupt is unconfirmed, **Retry interrupt** rechecks the active turn
+before submitting. A missing acknowledgement never triggers a background retry.
+Earlier phone drafts saved without a conversation ID are available to copy
+within the same task instance. Reattach files manually.
+
+The production browser check with `--chat` uses synthetic messages, simulated
+live revisions, file selections and an isolated preview. The Android JVM
+transport test exercises the authenticated chat routes against the Go fixture.
+The two-client handler test substitutes the provider and its receipt store.
 
 #### Android files
 

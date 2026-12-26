@@ -114,7 +114,7 @@ func (*androidSessions) TaskAgentTerminalHistory(context.Context, domain.Session
 }
 
 // Run from AndroidTransportTest with private pipes and a temporary directory.
-// Only project, group, session, artifact and CDC sources are substituted. No public bind,
+// Only project, group, session, chat, artifact and CDC sources are substituted. No public bind,
 // primary listener, real profiles, queue service or executor.
 func TestAndroidSecondaryFixture(t *testing.T) {
 	dir := os.Getenv("AO_ANDROID_TEST_DIR")
@@ -132,7 +132,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	live := &fakeEventSubscriber{}
 	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		HostID: bridge.HostID, Projects: projects, Sessions: tasks, TaskGroups: tasks, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())

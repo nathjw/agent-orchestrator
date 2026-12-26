@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { checkpoint, type NativePort } from "./bridge";
 
 export interface Scope {
@@ -119,11 +119,31 @@ export function useDraft(scope: Scope, original = "") {
 	return useView<Draft>(scope, "draft", { text: original, start: 0, end: 0, direction: "none", top: 0 });
 }
 
-export function DraftField({ scope, label, original = "", readOnly = false }: {
+export function DraftField({ scope, label, original = "", readOnly = false, editor, submit }: {
+	editor?: RefObject<HTMLTextAreaElement | null>; submit?: () => void;
 	scope: Scope; label: string; original?: string; readOnly?: boolean;
 }) {
 	const [draft, setDraft] = useDraft(scope, original);
-	const ref = useRef<HTMLTextAreaElement>(null);
+	const internal = useRef<HTMLTextAreaElement>(null);
+	const ref = editor ?? internal;
+	const composing = useRef(false);
+	useLayoutEffect(() => {
+		if (!editor) return;
+		const input = ref.current!;
+		const grow = () => {
+			const top = input.scrollTop;
+			input.style.height = "auto";
+			input.style.height = input.scrollHeight + 2 + "px";
+			input.scrollTop = top;
+		};
+		grow();
+		window.addEventListener("resize", grow);
+		window.addEventListener("ao-window", grow);
+		return () => {
+			window.removeEventListener("resize", grow);
+			window.removeEventListener("ao-window", grow);
+		};
+	}, [draft.text, editor]);
 	const id = key(scope, "draft");
 	const store = useStore();
 	useLayoutEffect(() => {
@@ -151,38 +171,93 @@ export function DraftField({ scope, label, original = "", readOnly = false }: {
 		if (JSON.stringify(next) !== JSON.stringify(store.get(id))) setDraft(next);
 	}
 	return <label className="draft">{label}
-		<textarea ref={ref} readOnly={readOnly} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture}
+		<textarea ref={ref} rows={editor ? 1 : undefined} readOnly={readOnly}
+			onCompositionStart={() => { composing.current = true; }}
+			onCompositionEnd={() => { composing.current = false; }}
+			onKeyDown={e => {
+				if (submit && (e.ctrlKey || e.metaKey) && e.key === "Enter" && !e.shiftKey && !e.altKey &&
+					!composing.current && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+					e.preventDefault();
+					if (!e.repeat) submit();
+				}
+			}} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture}
 			onScroll={capture} onFocus={() => store.set("focus", id)} />
 	</label>;
 }
 
-interface Anchor { item?: string; offset: number; top: number }
+interface Anchor { item?: string; sequence?: number; offset: number; top: number }
 
 // Mark stable message/file/row identities with data-anchor. Restore relative
 // to that content after reflow or a prepend, even when rows changed height.
-export function ReadingPane({ scope, label, children }: { scope: Scope; label: string; children: ReactNode }) {
+export function useReadingAnchor(scope: Scope) {
+	const store = useStore();
+	return store.get(key(scope, "anchor")) as Anchor | undefined;
+}
+
+export function ReadingPane({ scope, label, children, follow, messageId }: {
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string;
+}) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
 	const id = key(scope, "anchor");
+	const [away, setAway] = useState(false);
+	function jump() {
+		const pane = ref.current!;
+		store.set(id, undefined);
+		pane.scrollTop = pane.scrollHeight;
+		setAway(false);
+	}
 	useLayoutEffect(() => {
 		const pane = ref.current!;
 		const rows = () => Array.from(pane.querySelectorAll<HTMLElement>("[data-anchor]"));
 		const top = () => pane.getBoundingClientRect().top;
 		let restored: number | undefined;
+		let width = 0;
+		let height = 0;
+		let target = messageId;
 		if (!store.get(id)) pane.scrollTop = 0;
 		function restore() {
+			if (!pane.clientHeight) return;
+			width = pane.clientWidth;
+			height = pane.clientHeight;
+			if (target && rows().some(row => row.dataset.anchor === target)) {
+				store.set(id, { item: target, offset: 0, top: 0 });
+				target = undefined;
+			}
 			const saved = store.get(id) as Anchor | undefined;
-			if (!saved || !pane.clientHeight) return;
+			if (follow) {
+				setAway(!!saved);
+				if (!saved) {
+					pane.scrollTop = pane.scrollHeight;
+					restored = pane.scrollTop;
+					return;
+				}
+			}
+			if (!saved) return;
 			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
 			pane.scrollTop = row ? pane.scrollTop + row.getBoundingClientRect().top - top() - saved.offset : saved.top;
 			restored = pane.scrollTop;
 		}
 		function save() {
 			if (!pane.clientHeight || pane.scrollTop === restored) return;
+			// Chromium can clamp scrollTop before ResizeObserver runs while
+			// the grid switches between one and two panes. Keep the old anchor.
+			if (follow && restored !== undefined && pane.scrollTop < restored &&
+				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 &&
+				(width !== pane.clientWidth || height !== pane.clientHeight)) {
+				restore();
+				return;
+			}
 			restored = undefined;
+			if (follow) {
+				const bottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 22;
+				setAway(!bottom);
+				if (bottom) { store.set(id, undefined); return; }
+			}
 			const y = top();
 			const row = rows().find(node => node.getBoundingClientRect().bottom > y);
-			const next = { item: row?.dataset.anchor, offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
+			const next = { item: row?.dataset.anchor, sequence: Number(row?.dataset.sequence) || undefined,
+				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
 		}
 		restore();
@@ -197,6 +272,9 @@ export function ReadingPane({ scope, label, children }: { scope: Scope; label: s
 			mutations.disconnect();
 			pane.removeEventListener("scroll", save);
 		};
-	}, [store, id]);
-	return <div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0}><div>{children}</div></div>;
+	}, [store, id, follow, messageId]);
+	return <>
+		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0}><div>{children}</div></div>
+		{follow && away && <button className="latest secondary" onClick={jump}>↓ Latest</button>}
+	</>;
 }

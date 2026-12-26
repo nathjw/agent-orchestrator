@@ -36,6 +36,26 @@ class OperationTest {
         }
     }
 
+    @Test fun chatIsPagedAndOnlyPostsReviewedFields() {
+        val page = """{"sessionId":"task","beforeSequence":9,"limit":8}"""
+        val read = operation("getSessionConversation", page)
+        assertEquals("9", read.url.queryParameter("beforeSequence"))
+        assertEquals("8", read.url.queryParameter("limit"))
+        for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
+            page.replace("limit", "url"))) {
+            assertThrows(Exception::class.java) { operation("getSessionConversation", bad) }
+        }
+        val send = """{"sessionId":"task","text":"Check","clientMessageId":"key"}"""
+        val quote = """{"conversationId":"task:1","messageId":"m1","revision":3,"text":"North"}"""
+        val withQuote = send.dropLast(1) + ""","excerpts":[$quote]}"""
+        assertTrue(operation("sendSessionConversationMessage", withQuote).post!!.contains(quote))
+        assertThrows(Exception::class.java) { operation("sendSessionConversationMessage", withQuote.replace("3", "-1")) }
+        assertThrows(Exception::class.java) { operation("steerSessionConversationTurn", withQuote) }
+        assertTrue(operation("steerSessionConversationTurn", send).url.encodedPath.endsWith("/steer"))
+        assertThrows(Exception::class.java) { operation("interruptSessionConversationTurn", send) }
+        assertTrue(operation("interruptSessionConversationTurn", """{"sessionId":"task"}""").noContent)
+    }
+
     @Test fun fixedRoutesBodiesAndBoundedFiles() {
         assertEquals("/api/v1/projects/lab/work-queue/items", operation("createDraft", draft).url.encodedPath)
         assertTrue(operation("createDraft", draft).post!!.contains(file))

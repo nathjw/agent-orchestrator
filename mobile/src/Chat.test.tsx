@@ -1,0 +1,362 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { NativePort } from "./bridge";
+import { Chat } from "./Chat";
+import { PairedClient, type Conversation, type Session } from "./client";
+import { mergeHistory, type Message } from "./conversation";
+import type { Navigation } from "./Shell";
+import { Workspace } from "./Workspace";
+
+const row = { id: "one", projectId: "park", createdAt: "now", status: "idle", statusReadiness: "ready", mode: "chat",
+	activity: { state: "idle" }, harness: "codex", prs: [] } as unknown as Session;
+function message(sequence: number, text: string, clientMessageId?: string): Message {
+	return { kind: "message", id: String(sequence), role: clientMessageId ? "user" : "assistant",
+		origin: clientMessageId ? "human" : "provider", revision: 1, sequence, text, clientMessageId,
+		streaming: false, createdAt: "", editAvailable: false };
+}
+function snapshot(id = "main"): Conversation {
+	return { conversationId: id, sessionId: row.id, latestSequence: 1, oldestSequence: 1, hasMoreBefore: false,
+		controller: "ready", mode: "chat", messages: [message(1, "First reply")], activities: [], turns: [],
+		settings: {}, branchedFromEarlierMessage: false, nativeForkAvailableAfterSequence: 0, continueTurnId: "" };
+}
+
+function fixture() {
+	const state = { chat: snapshot(), saved: "" };
+	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
+		respond: (status: number, body: object) => void }[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		if (request.op === "checkpoint") { state.saved = request.workspace; return; }
+		const respond = (status: number, body: object) => {
+			const data = JSON.stringify({ ...request, status, body });
+			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
+		};
+		if (request.op === "getSession") respond(200, { session: row });
+		else if (request.op === "getSessionConversation") respond(200, state.chat);
+		else if (request.op !== "cancel") calls.push({ ...request, respond });
+	} };
+	let generation = 0;
+	const connect = () => {
+		const client = new PairedClient(port, { handle: "test", generation: String(++generation) }, vi.fn());
+		client.reconciled(0);
+		return client;
+	};
+	const view = (client?: PairedClient) => <Workspace handle="test" port={port} initial={state.saved}>
+		<Chat nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
+	</Workspace>;
+	return { state, calls, view, connect };
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+const running = { id: "live", state: "running" as const, requestedAt: "" };
+
+it("coalesces taps and IME submit, preserves edits through a late acknowledgement and reconciles the desktop copy", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	state.chat.turns = [running];
+	state.chat.controller = "busy";
+	const app = render(view(client));
+	const field = await screen.findByLabelText("Message");
+	expect(screen.queryByText("Steer")).toBeNull();
+	text("First line\nSecond line");
+	const submit = () => fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+	fireEvent.compositionStart(field);
+	submit();
+	fireEvent.compositionEnd(field);
+	fireEvent.keyDown(field, { key: "Enter" });
+	fireEvent.keyDown(field, { key: "Enter", ctrlKey: true, repeat: true });
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
+	expect(calls).toHaveLength(0);
+	const queue = button("Queue message");
+	act(() => { submit(); fireEvent.click(queue); submit(); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("sendSessionConversationMessage");
+	const { clientMessageId, text: sent } = calls[0].args;
+	expect(sent).toBe("First line\nSecond line");
+	text("Keep this draft");
+	await act(async () => calls[0].respond(202, { duplicate: false, state: "queued", turnId: "queued" }));
+	expect(field).toHaveValue("Keep this draft");
+	expect(screen.getByRole("status")).toHaveTextContent("Queued");
+	state.chat.messages.push(message(2, "From Desktop", "desktop"), message(3, sent, clientMessageId));
+	state.chat.latestSequence = 3;
+	await screen.findByText("From Desktop");
+	expect(screen.getAllByText(/First line/)).toHaveLength(1);
+	expect(field).toHaveValue("Keep this draft");
+	app.unmount();
+});
+
+it("restores the quote and unsent text on recreation and never replays a lost receipt on reconnect", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	fireEvent.click(button("Quote"));
+	text("North");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	act(() => client.close());
+	app.unmount();
+	const restored = connect();
+	const next = render(view(restored));
+	expect(await screen.findByLabelText("Message")).toHaveValue("North");
+	expect(button("Remove quote")).toBeEnabled();
+	expect(calls).toHaveLength(1);
+	next.rerender(view());
+	expect(button("Send message")).toBeDisabled();
+	state.chat.messages.push(message(2, "North", calls[0].args.clientMessageId));
+	state.chat.latestSequence = 2;
+	next.rerender(view(restored));
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(screen.queryByRole("button", { name: "Remove quote" })).toBeNull();
+	expect(screen.getAllByText("North")).toHaveLength(1);
+	expect(calls).toHaveLength(1);
+});
+
+it("sends the rendered excerpt when tapping Quote without selecting text", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [{ ...running, state: "completed" }];
+	state.chat.messages = [{ ...message(1, "Use **bold** text"), turnId: running.id }];
+	render(view(connect()));
+	await screen.findByText("bold");
+	window.getSelection()?.removeAllRanges();
+	fireEvent.click(button("Quote"));
+	text("How?");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({
+		excerpts: [{ conversationId: "main", messageId: "1", revision: 1, text: "Use bold text" }],
+	});
+	await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
+});
+
+const guardRefusals = [
+	{ status: 409, code: "TASK_AGENT_READ_ONLY" },
+	{ status: 503, code: "UPDATE_IN_PROGRESS" },
+];
+
+it.each([
+	...guardRefusals, { status: 503, code: "CHAT_CONTROLLER_NOT_READY" },
+])("keeps uncertain guidance receipt-only when lookup returns $code", async ({ status, code }) => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.capabilities = ["steer"];
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	text("Go north");
+	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
+	fireEvent.click(button("Steer current turn"));
+	fireEvent.click(button("Send guidance"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(409, { code: "CHAT_STEER_UNCERTAIN" }));
+	act(() => client.reconciled(client.version));
+	expect(button("Queue message")).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent(/uncertain/);
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls.map(c => c.op)).toEqual(["steerSessionConversationTurn", "steerSessionConversationTurn"]);
+	expect(calls[1].args).toEqual({ sessionId: row.id, clientMessageId: calls[0].args.clientMessageId, text: "", recoverOnly: true });
+	await act(async () => calls[1].respond(status, { code }));
+	act(() => client.reconciled(client.version));
+	expect(button("Queue message")).toBeDisabled();
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	expect(calls[2].args).toEqual(calls[1].args);
+	await act(async () => calls[2].respond(202, { providerTurnId: "live" }));
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+});
+
+it("refuses a replaced turn between interrupt confirmation and dispatch", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("Interrupt"));
+	state.chat.turns = [{ ...running, id: "replacement" }];
+	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
+	await screen.findByText(/active turn changed/);
+	expect(calls).toHaveLength(0);
+});
+
+it("merges revisions by sequence and discards the prior branch on a desktop switch", () => {
+	const older = snapshot();
+	older.messages.push(message(2, "Old"));
+	const next = { ...snapshot(), hasMoreBefore: true, oldestSequence: 2, latestSequence: 2,
+		messages: [{ ...message(2, "Updated"), revision: 3 }] };
+	expect(mergeHistory(older, next).messages.map(m => m.text)).toEqual(["First reply", "Updated"]);
+	expect(mergeHistory(older, { ...next, activeBranchId: "new" }).messages).toHaveLength(1);
+});
+
+it("keeps diagnostics collapsed, never executes markup and isolates drafts by conversation", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = [{ kind: "activity", id: "a", activityKind: "command", revision: 1, createdAt: "", summary: "Check",
+		sequence: 2, status: "completed", detail: { output: "One result" } }];
+	state.chat.messages.push(message(3, '<img src="https://invalid" /> [link](javascript:bad)'));
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	expect(screen.getByText("One result").closest("details")?.open).toBe(false);
+	expect(document.querySelector("img, a")).toBeNull();
+	text("Private");
+	app.rerender(view());
+	state.chat = snapshot("other");
+	app.rerender(view(client));
+	await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue(""));
+	app.rerender(view());
+	state.chat = snapshot();
+	app.rerender(view(client));
+	await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Private"));
+});
+
+it("shows queued sources and their guidance once each after a steer batch", async () => {
+	const { state, view, connect } = fixture();
+	const queued = { ...message(2, "Queued A\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a.md", "desk"), turnId: "a" };
+	state.chat.messages.push(queued, queued);
+	state.chat.activities = [{ id: "b", kind: "activity", activityKind: "command", status: "completed",
+		sequence: 3, revision: 1, createdAt: "", summary: "Steered", detail: { event: "steer", text: "Guidance B" } }];
+	state.chat.batchedDeliveries = [{ turnId: "a", deliveredWithTurnId: "live", steerActivityId: "b" }];
+	render(view(connect()));
+	await screen.findByText("Guidance B");
+	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
+	expect(screen.getByText("Queued A")).toBeVisible();
+	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
+});
+
+it("warns about queued messages from other clients even when none are visible", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.capabilities = ["steer"];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	text("Change direction");
+	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
+	fireEvent.click(button("Steer current turn"));
+	expect.soft(screen.getByRole("dialog")).toHaveTextContent(/send.*queued messages.*Desktop.*now/i);
+	fireEvent.click(button("Cancel"));
+	fireEvent.click(button("Interrupt"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/cancel.*queued.*Desktop/i);
+});
+
+it("only quotes settled responses from completed, retained turns or outside a turn", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.turns = [running, { ...running, id: "done", state: "completed" },
+		{ ...running, id: "stopped", state: "interrupted" }, { ...running, id: "gone", state: "completed", rolledBack: true }];
+	for (const turnId of ["live", "done", "stopped", "gone", "missing"])
+		state.chat.messages.push({ ...message(state.chat.messages.length + 1, turnId), turnId });
+	state.chat.messages.push({ ...message(7, "Partial"), streaming: true });
+	render(view(connect()));
+	await screen.findByText("Partial");
+	expect(screen.getAllByText("Quote").map(el => el.closest("article")?.dataset.anchor)).toEqual(["1", "3"]);
+});
+
+it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", async stage => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	fireEvent.click(button("Quote"));
+	text("With quote");
+	if (stage === "preflight") state.chat.messages[0].revision++;
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	if (stage === "host") {
+		await waitFor(() => expect(calls).toHaveLength(1));
+		await act(async () => calls[0].respond(409, { code: "CHAT_EXCERPT_STALE" }));
+	}
+	await screen.findByText(/Remove the quote/);
+	expect(calls).toHaveLength(stage === "host" ? 1 : 0);
+	expect(screen.getByLabelText("Message")).toHaveValue("With quote");
+	act(() => client.reconciled(client.version));
+	fireEvent.click(button("Remove quote"));
+	expect(button("Retry · Send message")).toBeEnabled();
+});
+
+it.each([
+	...guardRefusals, { status: 400, code: "CHAT_RESET_COMMAND_BLOCKED" },
+])("unlocks guidance after $code on initial dispatch", async ({ status, code }) => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.capabilities = ["steer"];
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	const draft = code === "CHAT_RESET_COMMAND_BLOCKED" ? "/clear" : "Go west";
+	text(draft);
+	const steer = async () => {
+		await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
+		fireEvent.click(button("Steer current turn"));
+		fireEvent.click(button("Send guidance"));
+	};
+	await steer();
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(status, { code }));
+	act(() => client.reconciled(client.version));
+	expect(screen.getByLabelText("Message")).toHaveValue(draft);
+	expect(screen.queryByText("Check guidance receipt")).toBeNull();
+	text("Go west");
+	await steer();
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args.text).toBe("Go west");
+	expect(calls[1].args.recoverOnly).toBeUndefined();
+	expect(calls[1].args.clientMessageId).not.toBe(calls[0].args.clientMessageId);
+	await act(async () => calls[1].respond(202, { providerTurnId: "live" }));
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+});
+
+it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconnect without replay after %s", async outcome => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Continue");
+	fireEvent.click(button("Interrupt"));
+	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	if (outcome !== "disconnect") await act(async () => calls[0].respond(500, {}));
+	act(() => client.close());
+	app.unmount();
+	const restored = connect();
+	render(view(restored));
+	await screen.findByText("First reply");
+	expect(calls).toHaveLength(1);
+	fireEvent.click(button("Retry interrupt"));
+	if (outcome === "successor") state.chat.turns = [{ ...running, id: "replacement" }];
+	fireEvent.click(button("Interrupt"));
+	if (outcome === "successor") {
+		await screen.findByText(/active turn changed/);
+		expect(calls).toHaveLength(1);
+		return;
+	}
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls.map(c => c.op)).toEqual(Array(2).fill("interruptSessionConversationTurn"));
+	state.chat.turns = [{ ...running, state: "interrupted" }];
+	await act(async () => calls[1].respond(204, {}));
+	act(() => restored.reconciled(restored.version));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(screen.getByLabelText("Message")).toHaveValue("Continue");
+});
+
+it("offers an earlier task draft for manual copying without adopting its delivery or files", async () => {
+	const { state, view, connect, calls } = fixture();
+	const key = (field: string) => JSON.stringify([row.projectId, JSON.stringify([row.id, row.createdAt]), row.id, "chat/reply", "1", field]);
+	state.saved = JSON.stringify({ v: 1, handle: "test", entries: [
+		[key("draft"), { text: "Earlier notes" }], [key("files"), [{ name: "survey.txt", id: "file" }]],
+		[key("intentId"), { id: "old", hash: "old" }],
+	] });
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("View earlier phone draft"));
+	expect(screen.getByLabelText("Select to copy")).toHaveValue("Earlier notes");
+	expect(screen.getByLabelText("Select to copy")).toHaveAttribute("readonly");
+	expect(screen.getByText(/survey.txt/)).toBeVisible();
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(button("Send message")).toBeDisabled();
+	expect(screen.queryByText(/Previous attempt/)).toBeNull();
+	expect(calls).toHaveLength(0);
+});

@@ -20,6 +20,7 @@ internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
     val stream: Boolean = false,
+    val noContent: Boolean = false,
     val upload: Upload? = null,
     val edit: Boolean = false,
     val preview: Preview? = null,
@@ -60,9 +61,13 @@ internal class Operation private constructor(
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow$suffix"))
                 }
                 "getSessionConversation" -> {
-                    fields("sessionId")
-                    Operation(route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
-                        .addQueryParameter("limit", "12").addQueryParameter("outputLimit", "1024").build())
+                    require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })
+                    val limit = if ("limit" in args) args.positive("limit") else 12L
+                    require(limit <= 24)
+                    val url = route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
+                        .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
+                    if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
+                    Operation(url.build())
                 }
                 "getSession", "listTaskAgents" -> {
                     fields("sessionId")
@@ -159,11 +164,30 @@ internal class Operation private constructor(
                     Operation(route("projects/${scope.project}/work-queue/items$suffix"),
                         upload = Upload(payload, selected, retained, true), edit = edit)
                 }
-                "sendSessionConversationMessage" -> {
-                    fields("sessionId", "text", "clientMessageId")
-                    require(args.text("text").toByteArray().size in 1..102400 && creationId.matches(args.text("clientMessageId")))
-                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/messages"),
-                        json.toJson(args.filterKeys { it != "sessionId" }))
+                "interruptSessionConversationTurn" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/interrupt"), "", noContent = true)
+                }
+                "steerSessionConversationTurn", "sendSessionConversationMessage" -> {
+                    val steer = name == "steerSessionConversationTurn"
+                    val extra = if (steer) "recoverOnly" else "excerpts"
+                    if (extra in args) fields("sessionId", "text", "clientMessageId", extra)
+                    else fields("sessionId", "text", "clientMessageId")
+                    require(creationId.matches(args.text("clientMessageId")))
+                    val recovery = "recoverOnly" in args
+                    if (recovery) require(args["recoverOnly"] == true && args.text("text").isEmpty())
+                    else require(args.text("text").toByteArray().size in 1..102400)
+                    val body = args.filterKeys { it != "sessionId" }.toMutableMap()
+                    if ("excerpts" in args) {
+                        val quote = (args["excerpts"] as List<*>).single() as Map<*, *>
+                        require(quote.keys == setOf("conversationId", "messageId", "revision", "text"))
+                        for (key in listOf("conversationId", "messageId")) require(quote.text(key).length in 1..512)
+                        require(quote.text("text").toByteArray().size in 1..24576)
+                        val revision = if (quote["revision"] == 0.0) 0L else quote.positive("revision")
+                        body["excerpts"] = listOf(quote + ("revision" to revision))
+                    }
+                    val action = if (steer) "steer" else "messages"
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/$action"), json.toJson(body))
                 }
                 "listSessionArtifactVersions", "previewVersion" -> {
                     val path = args.text("path")
