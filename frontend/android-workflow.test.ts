@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
@@ -11,6 +13,22 @@ const workflow = load(source) as { on: string; permissions: unknown; jobs: Recor
 const { frontend, android } = workflow.jobs;
 
 describe("required Android PR checks", () => {
+	it.runIf(process.platform === "linux")("uses the SDK adb and stops if device discovery fails", () => {
+		const sdk = mkdtempSync(join(tmpdir(), "ao sdk-"));
+		try {
+			mkdirSync(join(sdk, "platform-tools"));
+			writeFileSync(join(sdk, "platform-tools/adb"), '#!/bin/sh\n[ "$1" = devices ] && exit 42\n', { mode: 0o755 });
+			const result = spawnSync("bash", ["android/emulator-smoke.sh"], {
+				cwd: join(import.meta.dirname, ".."),
+				env: { ANDROID_HOME: sdk, PATH: "/usr/bin:/bin" },
+				encoding: "utf8",
+			});
+			expect(result.status, result.stderr).toBe(42);
+		} finally {
+			rmSync(sdk, { recursive: true, force: true });
+		}
+	});
+
 	it("runs for every PR with read-only access and no release credentials", () => {
 		expect(workflow.on).toBe("pull_request");
 		expect(workflow.permissions).toEqual({ contents: "read" });
@@ -44,7 +62,7 @@ describe("required Android PR checks", () => {
 		expect(frontend.if).toBe("always()");
 	});
 
-	it.each(["success", "failure", "skipped", "cancelled"])("runs the aggregate with Android %s", result => {
+	it.runIf(process.platform === "linux").each(["success", "failure", "skipped", "cancelled"])("runs the aggregate with Android %s", result => {
 		const gate = frontend.steps[0].run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g,
 			(_, job) => job === "android" ? result : "success");
 		const check = spawnSync("bash", ["-e", "-c", gate]);

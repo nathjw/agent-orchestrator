@@ -2,8 +2,11 @@
 # Run on a Linux x86_64 host with KVM and the API 35 Google APIs image.
 set -euo pipefail
 cd "$(dirname "$0")"
+# sdkmanager installs adb here, but the runner may omit it from PATH.
+export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
-if adb devices | grep -q "^$ANDROID_SERIAL[[:space:]]"; then
+devices=$(adb devices)
+if grep -q "^$ANDROID_SERIAL[[:space:]]" <<< "$devices"; then
   echo "$ANDROID_SERIAL already in use" >&2
   exit 1
 fi
