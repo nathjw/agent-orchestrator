@@ -132,8 +132,12 @@ try {
 	await page.getByText("Maps · Draft").waitFor();
 	assert.equal(await queue.isVisible(), false);
 	await change(861, 834);
+	await tap("Hide list");
+	await page.getByRole("button", { name: "Show list" }).waitFor();
+	assert.equal(await queue.isVisible(), false);
+	await tap("Show list");
 	await queue.waitFor();
-	const listBox = await queue.boundingBox();
+	const listBox = await page.getByRole("button", { name: "Retry interrupted downloads", exact: true }).boundingBox();
 	assert.ok((await page.getByRole("button", { name: "Edit brief" }).boundingBox()).x > listBox.x + listBox.width);
 	await tap("Edit brief");
 	const sheet = page.getByRole("dialog", { name: "Edit work item" });

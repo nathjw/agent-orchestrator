@@ -30,7 +30,7 @@ def find(description, predicate):
     # Fixed accessibility markers only. Never print the tree or form values.
     for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Tune map contrast", "Reply to lead", "Maps · 1 draft", "Maps · Draft",
-                   "Edit brief", "Edit work item", "Test separating fold"):
+                   "Hide list", "Show list", "Edit brief", "Edit work item", "Test separating fold"):
         if marker in xml:
             print("Visible screen marker:", marker)
     raise RuntimeError("Missing " + description)
@@ -169,8 +169,12 @@ def check_adaptive():
     text("Maps · 1 draft")
     tap(button("Retry interrupted downloads"))
     text("Maps · Draft")
+    # Wait for the detail pane's wide-layout control, then exercise both
+    # states. The list caption alone does not establish which layout is active.
     adb("shell", "wm", "size", "2260x2400")
-    queue = text("Maps · 1 draft")
+    tap(button("Hide list"))
+    tap(button("Show list"))
+    queue = button("Retry interrupted downloads")
     edit = button("Edit brief")
     if bounds(edit)[0] <= bounds(queue)[2]:
         raise RuntimeError("Expected queue detail beside the draft list")
