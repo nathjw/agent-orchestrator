@@ -57,13 +57,16 @@ class OperationTest {
         }
         val launch = """{"scope":{"project":"lab","owner":"lab","instance":"lab","draft":"new","kind":"launch","version":"1"},
             "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Check","clientRequestId":"phone","taskType":"implementation",
-            "expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.design@1","workflowPanelKey":"key",
+            "expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.design@1","workflowReaderKey":"${"b".repeat(64)}","expectedDefaultAccountId":"device","workflowPanelKey":"key",
             "workflowPublisher":{"id":17,"login":"reviewer"}}}"""
         val sink = Buffer()
         operation("spawnSession", launch).upload!!.writeTo(sink)
         val payload = sink.readUtf8()
         assertTrue(payload.contains(""""mode":"chat"""") && payload.contains(""""id":17,"""))
-        for (bad in listOf(launch.replace(":17,", ":1.5,"), launch.replace("implementation", "planning"),
+        assertTrue(payload.contains(""""workflowReaderKey":"${"b".repeat(64)}""""))
+        assertTrue(payload.contains(""""expectedDefaultAccountId":"device""""))
+        for (bad in listOf(launch.replace("b".repeat(64), "invalid"), launch.replace(""""device"""", """"device","accountId":"a""""),
+            launch.replace(":17,", ":1.5,"), launch.replace("implementation", "planning"),
             launch.replace("workflowPanelKey", "approvalMode"), launch.replace("launch", "queue"))) {
             assertThrows(Exception::class.java) { operation("spawnSession", bad) }
         }

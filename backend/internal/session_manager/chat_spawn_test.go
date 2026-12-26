@@ -12,10 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 type recordingBrowserAuthority struct {
@@ -2181,6 +2185,61 @@ func TestWorkflowPanelSeedPrecedesProvision(t *testing.T) {
 	if store.id != rec.ID || seed.ReviewerHarness != domain.ReviewerClaudeCode || seed.ReviewerConfig.Model != "chosen" || !reflect.DeepEqual(seed.WorkflowLaunch.Reviewers, &store.roster) || len(launcher.turns) != 0 {
 		t.Fatal("workflow provisioned without the complete initial roster")
 	}
+}
+
+type researchStore struct {
+	*workflowStore
+	db *sqlite.Store
+}
+
+func (s *researchStore) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
+	return s.db.ResolveWorkflow(ctx, id, selection)
+}
+
+func TestAndroidPlanningReaderBindingsAtLaunch(t *testing.T) {
+	ctx := t.Context()
+	db := sqlitetest.MustOpen(t)
+	require.NoError(t, db.UpsertProject(ctx, domain.ProjectRecord{ID: string(chatTestProject), Path: t.TempDir(), RegisteredAt: time.Now()}))
+	reader := flow.TaskAgentSettings{Model: "survey", Effort: "low", AccountID: "reviewed"}
+	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
+		return reader, nil
+	})
+	const ref = "lab.research@1"
+	for _, example := range flow.ExampleDefinitions() {
+		if example.Ref == "team.research@1" {
+			_, err := db.EditWorkflow(ctx, chatTestProject, "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(example.Source, example.Ref, ref)})
+			require.NoError(t, err)
+		}
+	}
+	count, provided := 1, true
+	preview, err := db.EditWorkflowFor(ctx, chatTestProject, "preview", "", flow.Definition{Ref: ref},
+		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, FileCount: &count, PromptProvided: &provided}})
+	require.NoError(t, err)
+	require.NotEmpty(t, preview.Readers)
+	require.Equal(t, "reviewed", preview.Readers[0].Account)
+	require.Nil(t, preview.Panel)
+	require.NotEmpty(t, preview.ReaderKey)
+	launcher := &recordingLauncher{}
+	m, st, _ := newChatManager(launcher)
+	m.dataDir = t.TempDir()
+	m.attachments = attachmentstore.New(m.dataDir)
+	m.workspace = &fakeWorkspace{path: t.TempDir()}
+	m.store = &researchStore{&workflowStore{fakeStore: st}, db}
+	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat,
+		TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowReaderKey: preview.ReaderKey, Prompt: "Compare", ClientRequestID: "phone",
+		ClientRequestHash: "original", Attachments: []ports.SpawnAttachment{{Ext: ".txt", Data: []byte("evidence")}}}
+	for _, field := range []*string{&reader.AccountID, &reader.Model, &reader.Effort} {
+		old := *field
+		*field = "changed during upload"
+		_, _, _, err = m.Spawn(ctx, cfg)
+		require.ErrorIs(t, err, domain.ErrTaskChanged)
+		require.Empty(t, st.sessions)
+		require.Empty(t, launcher.started)
+		*field = old
+	}
+	_, _, _, err = m.Spawn(ctx, cfg)
+	require.NoError(t, err)
+	require.Len(t, st.sessions, 1)
 }
 
 type fileWorkflowStore struct{ *workflowStore }

@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { checkpoint, type NativePort } from "./bridge";
+import { checkpoint, request, type NativePort } from "./bridge";
 
 export interface Scope {
 	project: string;
@@ -34,14 +34,31 @@ class ViewStore {
 
 	get = (name: string) => this.values.get(name);
 
-	set = (name: string, value: unknown) => {
+	private snapshot() {
+		return JSON.stringify({ v: 1, handle: this.handle, entries: [...this.values] });
+	}
+
+	// Include the new value in any concurrent view checkpoints while waiting
+	// for the registry to acknowledge the write. Revert on a failed save.
+	async commit(name: string, value: unknown, signal: AbortSignal) {
+		const previous = this.get(name);
+		this.set(name, value, false);
+		try {
+			await request(this.port, { op: "commitCheckpoint", handle: this.handle, workspace: this.snapshot() }, signal);
+		} catch (error) {
+			if (this.get(name) === value) this.set(name, previous);
+			throw error;
+		}
+	}
+
+	set = (name: string, value: unknown, save = true) => {
 		if (Object.is(value, this.get(name))) return;
 		if (value === undefined) this.values.delete(name);
 		else this.values.set(name, value);
 		for (const listener of this.listeners) listener();
-		if (!this.handle) return;
+		if (!save || !this.handle) return;
 		try {
-			checkpoint(this.port, this.handle, JSON.stringify({ v: 1, handle: this.handle, entries: [...this.values] }));
+			checkpoint(this.port, this.handle, this.snapshot());
 		} catch {
 			window.dispatchEvent(new Event("ao-storage-error"));
 		}
@@ -70,6 +87,11 @@ export function useView<T>(scope: Scope, name: string, fallback: T) {
 	const saved = useSyncExternalStore(store.subscribe, () => store.get(id));
 	return [saved === undefined ? fallback : saved as T, (value: T | undefined) => store.set(id, value),
 		() => (store.get(id) as T | undefined) ?? fallback] as const;
+}
+
+export function useCommitView<T>(scope: Scope, name: string) {
+	const store = useStore();
+	return (value: T, signal: AbortSignal) => store.commit(key(scope, name), value, signal);
 }
 
 const device = { project: "" };

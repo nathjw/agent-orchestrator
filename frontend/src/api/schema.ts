@@ -10289,6 +10289,8 @@ export interface components {
             displayNameExplicit?: boolean;
             effort?: string;
             effortOverride?: boolean;
+            /** @description Require this new-session default account, including a CLI login. Exclusive with accountId. */
+            expectedDefaultAccountId?: string;
             /** @description Require the reviewed project worker and review defaults at launch. */
             expectedLaunchKey?: string;
             /** @enum {string} */
@@ -10319,6 +10321,8 @@ export interface components {
             /** @description Revalidate this panel preview against the host before binding the review team. */
             workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
+            /** @description Require the workflow reader settings shown in this launch preview. */
+            workflowReaderKey?: string;
             workflowRef?: string;
         };
         SpawnSessionResponse: {
@@ -11493,6 +11497,8 @@ export interface components {
             panelWorkflow?: string;
             reactive: boolean;
             readerContracts?: components["schemas"]["WorkflowReaderContract"][];
+            /** @description Checks the effective reader accounts, models and efforts on this published launch. */
+            readerKey?: string;
             readers?: components["schemas"]["WorkflowReader"][];
             usesLead?: boolean;
             width: number;

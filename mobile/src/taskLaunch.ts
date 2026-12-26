@@ -15,7 +15,7 @@ export function problem(error: unknown) {
 	if (error instanceof HostError) {
 		if (error.unsupported || error.status === 404) return "Update AO on the host to support task launches, then reconnect.";
 		if (error.failure === "LIMIT" || error.status === 413) return "The selection is too large. Reduce the files or brief, or use Desktop.";
-		if (error.body?.code === "CLIENT_REQUEST_INCOMPLETE") return "The host is still starting this task. Check the receipt again or inspect Tasks on Desktop.";
+		if (error.body?.code === "CLIENT_REQUEST_INCOMPLETE") return "The original launch is incomplete. Check the receipt again or inspect Tasks on the host before setting it aside.";
 		if (error.body?.code === "CLIENT_REQUEST_CONFLICT") return "That request already belongs to another task. Check Tasks on Desktop.";
 		if (error.body?.code === "TASK_GROUP_BUDGET") return "Check the group cost limit and release any stop on Desktop.";
 		if (error.body?.code === "WORKFLOW_PANEL_CHANGED") return "Refresh the review panel and GitHub publisher. Check sign-in on the host.";
@@ -30,7 +30,7 @@ export function problem(error: unknown) {
 
 export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
 	const { account, model, workflow, group, effort } = selection(s, options);
-	return JSON.stringify([options.defaults, account?.id, account?.email, account?.orgId, account?.signedIn,
+	return JSON.stringify([options.defaults, account?.id, account?.email, account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
 		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.family]);
 }
 
@@ -55,6 +55,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
 	}, signal)).body : undefined;
 	const issues = previewIssues(preview);
+	if (workflow && !preview?.readerKey)
+		issues.push("Cannot verify workflow readers. Check their accounts or update AO on the host and retry.");
 	if (workflow && (!preview?.definition?.published || preview.definition.ref !== workflow.ref ||
 		preview.definition.revision !== workflow.revision || preview.definition.taskType !== s.taskType || !preview.digest))
 		issues.push("The host could not verify this exact version. Refresh published workflows.");
@@ -82,7 +84,7 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	// Only stable facts belong in this comparison. A new publication elsewhere,
 	// usage timestamps and other agents' activity do not change a pinned launch.
 	const identity = JSON.stringify([api.scope, address.scope, brief, reviewSettings(s, options), readiness,
-		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readers, preview?.panel, preview?.workflowPublisher, issues]);
+		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readerKey, preview?.readers, preview?.panel, preview?.workflowPublisher, issues]);
 	return { options, preview, groupCost, issues, identity };
 }
 
@@ -96,10 +98,13 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string):
 	return {
 		prompt, taskType: s.taskType, expectedLaunchKey: key, harness: worker,
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,
-		model: s.model || undefined, effort: s.effort || undefined, accountId: account?.id,
+		model: s.model || undefined, effort: s.effort || undefined,
+		// Explicit account picks require a subscription. A CLI device login
+		// goes through the host’s default binding with its reviewed ID pinned.
+		...(account && (!s.account && !account.signedIn ? { expectedDefaultAccountId: account.id } : { accountId: account.id })),
 		maxCostUsd: s.budget ? Number(s.budget) : undefined,
 		taskGroup: group ? { group: { id: group.id, revision: group.revision } } : undefined,
-		workflowRef: s.workflowRef || undefined,
+		workflowRef: s.workflowRef || undefined, workflowReaderKey: preview?.readerKey,
 		...(preview?.panel?.active && { workflowPanelKey: preview.panel.key, workflowPublisher: preview.workflowPublisher }),
 	};
 }

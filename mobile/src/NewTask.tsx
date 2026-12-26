@@ -6,11 +6,11 @@ import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
-import { Sheet } from "./Surface";
+import { Confirmation, Sheet } from "./Surface";
 import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { WorkFields, WorkReadiness, WorkSummary, WorkflowInfo } from "./WorkFields";
 import { catalogue, initialSettings, validateWork, workOptions, type WorkSettings } from "./workSettings";
-import { ReadingPane, useDraft, useView } from "./Workspace";
+import { ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
 interface Props { project: string; host: Host; client?: PairedClient; nav: Navigation }
@@ -52,6 +52,14 @@ export function PublishedWorkflows({ project, client, nav, host }: Props) {
 
 interface Attempt { id: string; hash: string; draft?: string }
 
+function needsReceipt(cause: unknown) {
+	// Native decoding can fail after the host committed a successful response.
+	if (!(cause instanceof HostError) || cause.failure === "INCOMPATIBLE") return true;
+	if (cause.unsupported || cause.failure === "STALE" || cause.failure === "CANCELLED") return false;
+	return !cause.status || cause.status >= 500 || cause.status === 408 ||
+		/CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "");
+}
+
 export function NewTask({ project, host, client, nav }: Props) {
 	const scope = editor(project);
 	const address: Address = { handle: host.handle,
@@ -61,6 +69,8 @@ export function NewTask({ project, host, client, nav }: Props) {
 	const [draft, setDraft] = useDraft(scope);
 	const [files, setFiles] = useView<FileEntry[]>(scope, "files", []);
 	const [attempt, remember] = useView<Attempt | undefined>(scope, "intentId", undefined);
+	const commitAttempt = useCommitView<Attempt | undefined>(scope, "intentId");
+	const [settingAside, setAside] = useState(false);
 	const [picking, pick] = useState(false);
 	const [access, setAccess] = useState<"checking" | "expired" | "ready">("checking");
 	const [error, report] = useState("");
@@ -132,6 +142,25 @@ export function NewTask({ project, host, client, nav }: Props) {
 	const missing = lookup.value === null && !lookup.error && !lookup.loading;
 	const waiting = !!attempt && !missing;
 
+	const incomplete = lookup.error?.body?.code === "CLIENT_REQUEST_INCOMPLETE";
+
+	async function separate() {
+		if (!incomplete || !attempt || active.current || !writable) return;
+		const controller = new AbortController();
+		active.current = controller;
+		send(true);
+		setAside(false);
+		try {
+			await commitAttempt(undefined, controller.signal);
+			report("");
+		} catch {
+			report("Couldn’t set aside the launch. Check device storage and try again.");
+		} finally {
+			active.current = null;
+			send(false);
+		}
+	}
+
 	function close() {
 		if (sending) return;
 		active.current?.abort();
@@ -172,16 +201,22 @@ export function NewTask({ project, host, client, nav }: Props) {
 			const id = hash === attempt?.hash ? attempt.id : crypto.randomUUID();
 			const original = await digest(draftKey);
 			if (signal.aborted || client.signal.aborted) return;
-			remember({ id, hash, draft: original });
+			try {
+				await commitAttempt({ id, hash, draft: original }, signal);
+			} catch {
+				confirm("");
+				review(false);
+				report("Couldn’t save the launch ID. Free device storage or shorten saved drafts, then review again.");
+				return;
+			}
+			if (signal.aborted || client.signal.aborted) return;
 			submitted = true;
 			const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, version, signal);
 			const row = checkTask(response.body.session, project);
 			if (!signal.aborted && !client.signal.aborted) complete(row, true);
 		} catch (cause) {
 			if (signal.aborted) return;
-			const uncertain = submitted && (!(cause instanceof HostError) || (!cause.status || cause.status >= 500 ||
-				cause.status === 408 || /CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "")) &&
-				!cause.unsupported && cause.failure !== "STALE" && cause.failure !== "CANCELLED");
+			const uncertain = submitted && needsReceipt(cause);
 			if (submitted && !uncertain) remember(undefined);
 			confirm("");
 			review(false);
@@ -201,6 +236,9 @@ export function NewTask({ project, host, client, nav }: Props) {
 					<p role="status">{missing ? "No receipt yet. Review again to retry the same request. Changing it starts a separate task." :
 						lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
 					<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
+					{incomplete && <button className="secondary" disabled={!writable || sending} onClick={() => setAside(true)}>
+						Set aside launch
+					</button>}
 				</section>}
 				<WorkFields mode="direct" scope={scope} settings={settings} title={title} rename={rename} options={options}
 					change={next => { change(next); report(""); }}>
@@ -222,6 +260,11 @@ export function NewTask({ project, host, client, nav }: Props) {
 			</button>
 		</div>
 		{viewer}
+		{settingAside && incomplete && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
+			confirmLabel="Set aside" disabled={!writable || sending} confirm={() => void separate()}>
+			Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
+			draft. Nothing is sent until you review and start a separate task.
+		</Confirmation>}
 		{reviewing && <Sheet title="Start this task?" close={close} actions={<>
 			<button className="secondary" onClick={close} disabled={sending}>Edit</button>
 			<button disabled={disabled || waiting} onClick={() => void start()}>{sending ? "Checking & starting…" : "Start task"}</button>

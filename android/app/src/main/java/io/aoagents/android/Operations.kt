@@ -24,10 +24,10 @@ private fun Map<*, *>.workflowRef() = text("workflowRef").also {
 // Construct nested integer fields explicitly. Moshi decodes generic JSON
 // numbers as Double, while the daemon requires integer revisions and IDs.
 private fun launchFields(body: Map<*, *>): Map<*, *> {
-    val strings = mapOf("displayName" to 100, "accountId" to 128, "model" to 256, "effort" to 32)
+    val strings = mapOf("displayName" to 100, "accountId" to 128, "expectedDefaultAccountId" to 128, "model" to 256, "effort" to 32)
     require(body.keys.all { it in strings.keys || it in setOf("prompt", "taskType", "clientRequestId",
         "expectedLaunchKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
-        "workflowRef", "workflowPublisher", "workflowPanelKey") })
+        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey") })
     require(body.text("taskType") in taskKinds && body.text("harness") in chatAgents)
     require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
     for ((key, max) in strings) if (key in body) require(body.text(key).length in 1..max)
@@ -42,7 +42,12 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
     }
     if ("requestedOutput" in body) require(body.text("taskType") == "planning" &&
         body.text("requestedOutput") in setOf("plan", "artifact", "exploration", "work_proposals"))
-    if ("workflowRef" in body) body.workflowRef()
+    require("accountId" !in body || "expectedDefaultAccountId" !in body)
+    require(("workflowRef" in body) == ("workflowReaderKey" in body))
+    if ("workflowRef" in body) {
+        body.workflowRef()
+        require(body.text("workflowReaderKey").matches(Regex("[0-9a-f]{64}")))
+    }
     if ("workflowPublisher" in body || "workflowPanelKey" in body) {
         require("workflowRef" in body && body.text("taskType") == "implementation")
         require(body.text("workflowPanelKey").length in 1..256)

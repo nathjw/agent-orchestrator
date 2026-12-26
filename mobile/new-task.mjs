@@ -34,12 +34,17 @@ export function launchHost() {
 		if (op === "previewWorkflow") {
 			lab.checks.push(args);
 			const definition = workflows.find(w => w.ref === args.workflowRef);
-			return finish({ definition, digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
+			return finish({ definition, readerKey: "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
 				maxTurns: 4, ...(args.taskType === "implementation" && { panel: { active: true, matches: true, key: "panel", reviewers },
 					workflowPublisher: { id: 14, login: lab.login }, humanSteps: ["approve-design"] }) });
 		}
 		if (op === "spawnSession") {
 			lab.writes.push(args);
+			if (lab.fail === "incomplete") {
+				sessionStorage.setItem("incomplete", args.body.clientRequestId);
+				reply({ status: 409, body: { code: "CLIENT_REQUEST_INCOMPLETE" } });
+				return true;
+			}
 			const row = { ...tasks[0], id: "lab-task", displayName: args.body.displayName || "Plan survey",
 				taskType: args.body.taskType, workflowRef: args.body.workflowRef, status: "working" };
 			if (lab.fail !== "upload") {
@@ -51,6 +56,10 @@ export function launchHost() {
 			return true;
 		}
 		if (op === "getTaskReceipt") {
+			if (sessionStorage.getItem("incomplete") === args.clientRequestId) {
+				reply({ status: 409, body: { code: "CLIENT_REQUEST_INCOMPLETE" } });
+				return true;
+			}
 			if (lab.fail === "receipt") { reply({ status: 503, body: {} }); return true; }
 			const saved = JSON.parse(sessionStorage.getItem("created"));
 			if (saved?.id === args.clientRequestId && tasks[0].id !== saved.row.id) tasks.unshift(saved.row);
@@ -71,6 +80,23 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await button("New task").click();
 	await brief.fill(question);
 	if (!before) {
+		await page.evaluate(() => { window.launchLab.fail = "incomplete"; });
+		await submit.click();
+		await start.click();
+		await button("Set aside launch").waitFor();
+		assert.equal((await writes()).length, 1);
+		await page.reload();
+		await button("Set aside launch").click();
+		await capture("incomplete-cover");
+		await back();
+		assert.ok(await button("Review retry").isDisabled());
+		await button("Set aside launch").click();
+		await button("Set aside").click();
+		await submit.waitFor();
+		assert.deepEqual(await writes(), []);
+		await page.reload();
+		await submit.waitFor();
+		assert.equal(await brief.inputValue(), question);
 		await field("Title · optional").fill("Compare creek crossings");
 		await field("Task type").selectOption("planning");
 		await field("Workflow").selectOption("field.open@1");
@@ -151,7 +177,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.deepEqual(first.body, { prompt: question, taskType: "planning", expectedLaunchKey: "claude-code".repeat(8),
 		harness: "codex", displayName: "Compare creek crossings", requestedOutput: "artifact", model: "stream",
 		effort: "medium", accountId: "survey", maxCostUsd: 24, taskGroup: { group: { id: "map", revision: 1 } },
-		workflowRef: "field.documents@2", clientRequestId: first.body.clientRequestId });
+		workflowRef: "field.documents@2", workflowReaderKey: "b".repeat(64), clientRequestId: first.body.clientRequestId });
 	await cover();
 	await button("More").click();
 	await button("Published workflows").click();

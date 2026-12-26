@@ -143,7 +143,8 @@ class MainActivity : Activity() {
             picker?.cancel()
             files?.retain(null)
         }
-        if (local) {
+        // A launch waits for this exact write. Never coalesce it with later view changes.
+        if (local && command.op != "commitCheckpoint") {
             if (command.op == lastLocalOp) lastCheckpoint?.cancel()
             lastLocalOp = command.op
             lastCheckpoint = work
@@ -162,6 +163,7 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread {
                     if (local) {
+                        if (command.op == "commitCheckpoint") reply(result)
                         if (!work.cancelled && result == STORAGE_ERROR) {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }

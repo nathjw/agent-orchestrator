@@ -37,7 +37,7 @@ interface Upload {
 type Brief = Required<Pick<Schema["WorkQueueItemRequest"], "laneId" | "title" | "prompt">>;
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
 	Pick<Schema["SpawnSessionRequest"], "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
-		"requestedOutput" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
+		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
 interface FileWrites {
 	stageSessionAttachments: Upload & { body: Record<string, never> };
 	spawnSession: Upload & { body: LaunchBody };

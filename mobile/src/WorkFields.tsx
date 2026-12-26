@@ -87,7 +87,8 @@ export function WorkFields({ mode, scope, settings: s, title, rename, change, op
 				change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
 			<Choice label="Account" wide value={s.account}
 				rows={[["", account ? "Default · " + (account.email || account.id) : "Host default"],
-					...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName, !a.signedIn && "Sign in on Desktop"]
+					...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName,
+						!a.signedIn && (a.device && a.loggedIn ? "Default only" : "Sign in on Desktop")]
 						.filter(Boolean).join(" · "), !a.signedIn] as [string, string, boolean])]}
 				change={account => patch({ account })} />
 			<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaults?.config.model ||

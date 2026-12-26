@@ -60,6 +60,7 @@ type IssueOwner struct {
 	Agent    string `json:"agent"`
 }
 type Preview struct {
+	ReaderKey   string       `json:"readerKey,omitempty" description:"Checks the effective reader accounts, models and efforts on this published launch."`
 	HumanSteps  []string     `json:"humanSteps,omitempty"`
 	InputIssues []InputIssue `json:"inputIssues,omitempty"`
 
@@ -407,6 +408,7 @@ type ReviewerSelection struct {
 	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
+	ReaderKey                           string
 	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher
 	Draft, Fork                         bool

@@ -46,7 +46,7 @@ internal class Command(
     val editor: String = "",
     val workspace: String = "",
 ) {
-    val local get() = op == "checkpoint" || op == "editor"
+    val local get() = op == "checkpoint" || op == "commitCheckpoint" || op == "editor"
 }
 
 // Drain prior checkpoints before dispatching a request (including a replacement
@@ -155,7 +155,7 @@ internal class HostRegistry(private val store: HostStore) {
                         else HostEditor(target.handle, command.editor)
                     if (draft == editor) this else RegistryState(hosts, active, draft)
                 }
-                "checkpoint" -> commit {
+                "checkpoint", "commitCheckpoint" -> commit {
                     val current = host(command.handle)
                     if (current.handle != active || current.token.isEmpty()) fail(Status.CANCELLED)
                     if (current.workspace == command.workspace) this else RegistryState(hosts.map {

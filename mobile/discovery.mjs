@@ -42,6 +42,11 @@ try {
 		window.aoBootstrap = { postMessage(raw) {
 			const { id, op, workspace } = JSON.parse(raw);
 			if (op === "checkpoint") { sessionStorage.setItem("view", workspace); return; }
+			if (op === "commitCheckpoint") {
+				sessionStorage.setItem("view", workspace);
+				const data = JSON.stringify({ v: 1, id, result: { error: "" } });
+				return queueMicrotask(() => this.onmessage?.({ data }));
+			}
 			if (op === "remember") return;
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };

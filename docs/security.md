@@ -117,6 +117,8 @@ process death. Both the renderer and the native bridge restrict saved addresses
 to partial host and port input with an optional HTTP or HTTPS scheme. Userinfo,
 paths, queries and fragments stay out of the draft. Local writes continue during
 network probes. Registry commits preserve newer checkpoints when probes finish.
+Direct Android launches wait for a correlated acknowledgement of the saved
+recovery ID and hashes. An oversized workspace or failed write prevents launch.
 Saving or discarding clears the draft. Forget and revocation
 erase the corresponding workspace and editor together. A storage
 failure leaves edits in memory and warns the user. Keep pairing codes, credentials,

@@ -29604,6 +29604,10 @@ components:
           type: string
         effortOverride:
           type: boolean
+        expectedDefaultAccountId:
+          description: Require this new-session default account, including a CLI login.
+            Exclusive with accountId.
+          type: string
         expectedLaunchKey:
           description: Require the reviewed project worker and review defaults at
             launch.
@@ -29684,6 +29688,9 @@ components:
           type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in this launch preview.
+          type: string
         workflowRef:
           type: string
       type: object
@@ -32778,6 +32785,10 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowReaderContract'
           type: array
+        readerKey:
+          description: Checks the effective reader accounts, models and efforts on
+            this published launch.
+          type: string
         readers:
           items:
             $ref: '#/components/schemas/WorkflowReader'

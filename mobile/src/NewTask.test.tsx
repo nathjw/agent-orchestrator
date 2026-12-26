@@ -8,13 +8,16 @@ import type { NativePort } from "./bridge";
 import type { Navigation } from "./Shell";
 import { initialSettings, previewIssues, validateWork, workOptions, type Preview } from "./workSettings";
 
-function fixture() {
+function fixture(initial?: string) {
 	const agent = { id: "codex", installation: { state: "installed" }, authentication: { state: "authorized" }, effectiveReadiness: "ready" };
 	const defaults = { projectId: "lab", defaultWorker: "codex", worker: "codex", config: { model: "survey" },
 		key: "1".repeat(64), reviewers: [{ harness: "codex" }], autoReview: true };
 	const definition = { ref: "lab.design@2", revision: 9, taskType: "implementation", published: true };
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
-	const state = { agent, defaults, panel, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
+	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
+	const state = { agent, defaults, panel, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
+		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const req = JSON.parse(raw);
@@ -35,17 +38,38 @@ function fixture() {
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent] });
 		if (op === "listTaskGroups") return reply({ groups: [] });
 		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply({ agentId: agent.id, models: [{ id: "survey", label: "Survey", efforts: ["low"] }] });
-		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", signedIn: state.signedIn }] });
-		if (op === "previewWorkflow") return reply({ panel, workflowPublisher: state.publisher, definition, digest: "pin" });
-		if (op === "spawnSession") return state.rejected ? reply({ code: "CHAT_AUTH_REQUIRED" }, 409) :
-			reply({ session: { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" } }, 201);
+		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
+		if (op === "previewWorkflow") return reply({ panel, workflowPublisher: state.publisher, definition, readerKey: state.readerKey, digest: "pin" });
+		if (op === "spawnSession") {
+			if (state.incompatible) return queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ ...req, failure: "INCOMPATIBLE" }),
+			})));
+			if (state.incomplete) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
+			return state.rejected ? reply({ code: "CHAT_AUTH_REQUIRED" }, 409) : reply({ session }, 201);
+		}
+		if (op === "getTaskReceipt") return state.incomplete ? reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409) :
+			reply({ ...req.args, sessionId: session.id });
+		if (op === "getSession") return reply({ session });
 		throw new Error("Unexpected operation");
 	} };
 	const client = new PairedClient(port, { handle: "home", generation: "1" }, vi.fn());
 	client.reconciled(0);
 	const replace = vi.fn();
 	const nav = { replace } as unknown as Navigation;
-	const view = <Workspace handle="home" port={{ postMessage: vi.fn(), onmessage: null }}>
+	const storage: NativePort = { onmessage: null, postMessage(raw) {
+		const { id, op, workspace } = JSON.parse(raw);
+		if (op === "checkpoint" && !state.storageFailure) state.saved = workspace;
+		if (op !== "commitCheckpoint") return;
+		const acknowledge = () => {
+			if (!state.storageFailure) state.saved = workspace;
+			storage.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ v: 1, id, result: { error: state.storageFailure ? "STORAGE" : "" } }),
+			}));
+		};
+		if (state.holdSave) state.acknowledge = acknowledge;
+		else queueMicrotask(acknowledge);
+	} };
+	const view = <Workspace initial={initial} handle="home" port={storage}>
 		<NewTask client={client} host={{ handle: "home", label: "Lab", status: "ONLINE", address: "https://lab.invalid" }}
 			project="lab" nav={nav} />
 	</Workspace>;
@@ -78,10 +102,11 @@ it("checks and starts one default task and opens its exact conversation once", a
 	expect(state.requests.filter(r => r.op === "ensureAgentReadiness")).toHaveLength(2);
 });
 
-it.each(["publisher", "reviewers", "default", "retired", "missing folder"])("fences a changed %s at start", async change => {
+it.each(["publisher", "reviewers", "default", "retired", "missing folder", "reader key"])("fences a changed %s at start", async change => {
 	const { view, state, writes } = fixture();
 	render(view);
 	await prepare(true);
+	if (change === "reader key") state.readerKey = "";
 	if (change === "publisher") state.publisher.id++;
 	if (change === "reviewers") state.panel.matches = false;
 	if (change === "default") state.defaults.key = "2".repeat(64);
@@ -147,4 +172,84 @@ it("keeps the lead picker and draft available when a provider lookup fails", asy
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
 	expect(brief().value).toBe("Compare routes");
 	expect(writes()).toHaveLength(0);
+});
+
+it("uses the host default login for an API key while rejecting explicit non-subscription picks", async () => {
+	const { view, state, replace, writes, client } = fixture();
+	state.apiKey = true;
+	state.signedIn = false;
+	const options = await workOptions(client, "lab", "", client.signal);
+	expect(validateWork({ settings: { ...initialSettings, account: "a" }, prompt: "Test", title: "", files: [] },
+		options, "direct")).toMatch(/signed-in/);
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).not.toHaveProperty("accountId");
+	expect(writes()[0].args.body).toMatchObject({ expectedDefaultAccountId: "a" });
+});
+
+it("waits for acknowledgement before sending the recorded request", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.holdSave = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.acknowledge).toBeDefined());
+	expect(writes()).toHaveLength(0);
+	state.acknowledge!();
+	const saved = JSON.parse(state.saved!).entries.find(([key]: [string]) => key.includes("intentId"))[1];
+	expect(saved).toEqual({ id: expect.any(String), hash: expect.any(String), draft: expect.any(String) });
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ clientRequestId: saved.id });
+});
+
+it.each(["full", "failed"])("blocks dispatch when recovery storage is %s", async failure => {
+	const initial = failure === "full" ? JSON.stringify({ v: 1, handle: "home", entries: [["other", "x".repeat(130800)]] }) : undefined;
+	const { view, state, writes } = fixture(initial);
+	render(view);
+	await prepare();
+	expect(state.saved!.length).toBeLessThanOrEqual(131072);
+	state.storageFailure = failure === "failed";
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/Couldn’t save the launch ID/);
+	expect(writes()).toHaveLength(0);
+	expect(brief().value).toBe("Compare routes");
+});
+
+it("looks up the committed task after an undecodable success", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.incompatible = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(state.requests.find(r => r.op === "getTaskReceipt")?.args.clientRequestId)
+		.toBe((writes()[0].args.body as { clientRequestId: string }).clientRequestId);
+});
+
+it("allows setting aside a persistently incomplete receipt across reload only after confirmation", async () => {
+	const first = fixture();
+	first.state.incomplete = true;
+	const { unmount } = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/inspect Tasks/);
+	unmount();
+	const second = fixture(first.state.saved);
+	second.state.incomplete = true;
+	render(second.view);
+	await screen.findByText(/inspect Tasks/);
+	fireEvent.change(brief(), { target: { value: "Separate work" } });
+	expect(button("Review retry").disabled).toBe(true);
+	fireEvent.click(button("Set aside launch"));
+	fireEvent.click(button("Cancel"));
+	expect(button("Review retry").disabled).toBe(true);
+	fireEvent.click(button("Set aside launch"));
+	fireEvent.click(button("Set aside"));
+	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
+	expect(second.writes()).toHaveLength(0);
+	expect(brief().value).toBe("Separate work");
+	expect(second.state.saved).not.toContain("intentId");
 });

@@ -113,7 +113,7 @@ node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
-(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume)$')
 ```
 
@@ -211,11 +211,15 @@ production browser check uses an isolated native port fixture with 60 projects,
 
 Start from a project or choose a published version under **More**. Review checks
 the project, lead, files and ordered reviewers again before sending. A changed
-publisher requires fresh consent. The host checks the project defaults key after
-upload and owns workflow, account and review policy. Only the request ID and
-comparison hashes are saved with the draft for recovery. Opening an interrupted
+publisher requires fresh consent. The host rechecks project defaults and workflow
+reader bindings after upload. A device API-key login uses the reviewed host
+default. Explicit account choices still require a subscription. Before sending,
+Android confirms that it saved the request ID and comparison hashes with the
+draft in the encrypted registry. Opening an interrupted
 draft looks up its receipt without sending anything. Retry an unchanged launch
-with the same ID. Inspect Tasks before starting a different request.
+with the same ID. If a receipt stays incomplete, inspect Tasks on the host
+before choosing **Set aside launch**. This keeps the draft and permits a
+separate task. The original request may still complete.
 
 Run `node mobile/discovery.mjs --launch` after building the mobile app to exercise
 the two research modes, design approval, publisher changes and lost replies.

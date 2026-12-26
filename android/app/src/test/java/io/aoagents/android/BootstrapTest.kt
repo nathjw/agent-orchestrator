@@ -135,6 +135,28 @@ class BootstrapTest {
         assertEquals(2, commands.size)
     }
 
+    @Test fun launchCheckpointRepliesOnlyAfterRegistryCompletion() {
+        var complete: ((String) -> Unit)? = null
+        val channel = Bootstrap({ it() }, {}, { command, _, done ->
+            assertTrue(command.local)
+            assertEquals("commitCheckpoint", command.op)
+            complete = done
+        })
+        fun receive(message: String) = channel.receive(ORIGIN, true, message) { replies.add(it) }
+        receive(boot)
+        receive(boot.replace("bootstrap", "ready"))
+        replies.clear()
+        val request = """{"v":1,"id":"5","op":"commitCheckpoint","handle":"${"a".repeat(36)}","workspace":"brief"}"""
+        receive(request)
+        assertTrue(replies.isEmpty())
+        complete!!("""{"error":"STORAGE"}""")
+        assertEquals("""{"v":1,"id":"5","result":{"error":"STORAGE"}}""", replies.single())
+        receive(request)
+        complete!!("""{"error":""}""")
+        assertEquals("""{"v":1,"id":"5","result":{"error":""}}""", replies.last())
+        assertEquals(2, replies.size)
+    }
+
     @Test fun onlyBoundHostEditsWithoutConsentCanReachStorage() {
         val commands = mutableListOf<Command>()
         val channel = Bootstrap({ it() }, {}, { command, _, _ -> commands.add(command) })

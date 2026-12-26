@@ -325,13 +325,15 @@ class HostRegistryTest {
         val first = run(pair)["active"] as String
         val text = "Draft sentence ".repeat(5000)
         val checkpoint = Command("checkpoint", first, workspace = text)
-        run(checkpoint)
+        run(Command("commitCheckpoint", first, workspace = text))
         assertFalse(String(disk).contains("Draft sentence"))
         registry = HostRegistry(store)
         assertTrue(run(Command("hosts"))["workspace"] == text)
         assertTrue(run(Command("reconnect", first))["workspace"] == text)
         failWrite = true
         run(Command("checkpoint", first, workspace = "different"), "STORAGE")
+        run(Command("commitCheckpoint", first, workspace = "launch"), "STORAGE")
+        registry = HostRegistry(store)
         failWrite = false
         assertTrue(run(Command("hosts"))["workspace"] == text)
         identity = "h_other"

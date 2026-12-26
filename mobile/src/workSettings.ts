@@ -137,7 +137,8 @@ export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" 
 	if (s.group && !group) return "Choose an available group.";
 	if (!agent || agent.installation.state === "not_installed") return "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses.";
 	if (options.agentError) return options.agentError;
-	if ((s.account && !account) || (account && !account.signedIn)) return "Select a signed-in account or sign in on Desktop under Host settings → Harnesses.";
+	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
+	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return "Select a signed-in account or sign in on Desktop under Host settings → Harnesses.";
 	if ((modelId && !model) || model?.unavailableReason)
 		return "Model unavailable. Choose another model or update this harness on Desktop.";
 	if (effort && model && !model.efforts?.includes(effort)) return "Choose an available effort for this model.";

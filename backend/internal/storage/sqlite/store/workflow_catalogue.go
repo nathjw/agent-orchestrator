@@ -236,6 +236,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 					}
 					v.Bindings = append(v.Bindings, agent.Role+" · Shares the task worktree · "+cfg.AccountID)
 				}
+				if launch != nil && len(agents) == len(v.Readers) {
+					v.ReaderKey = readerKey(id, d.Ref, agents)
+				}
 				if setup != nil && setup.Active {
 					if setup.Blocker == "" && len(agents) == len(v.Readers) {
 						// A queue save submits the filled fields. A direct launch
@@ -464,6 +467,12 @@ type workflowSelectionError struct{ error }
 
 func (e workflowSelectionError) Unwrap() error { return e.error }
 
+// Bind the exact settings that WithAgents will persist. Unlike a panel key
+// this also covers Planning workflows and manual review.
+func readerKey(id domain.ProjectID, ref string, agents map[string]flow.TaskAgentSettings) string {
+	return flow.Identity(id, ref, agents)
+}
+
 func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
 	docs, err := workflowDefinitions(ctx, s.qr, id)
 	if err != nil {
@@ -534,6 +543,9 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, fmt.Errorf("%s: %w", reader.Role, err)
 		}
 		agents[reader.Key()] = cfg
+	}
+	if selection.ReaderKey != "" && selection.ReaderKey != readerKey(id, selection.Ref, agents) {
+		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrTaskChanged}
 	}
 	if selection.PanelKey != "" && selection.PanelKey != plan.PanelKey(id, selection.Harness, before, after, agents) {
 		return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}

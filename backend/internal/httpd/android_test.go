@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -81,6 +82,7 @@ func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id 
 func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	if cfg.ProjectID != "lab" || cfg.ClientRequestID != "first-launch" || cfg.ClientRequestHash == "" || cfg.Kind != domain.KindWorker ||
 		cfg.RequestedMode != domain.SessionModeChat || cfg.Harness != "codex" || !cfg.Async || cfg.DisplayName != "Report" || !cfg.DisplayNameExplicit ||
+		!cfg.PinNewSessionAccount || cfg.AgentAccountID != "device" || cfg.WorkflowRef != "team.research@1" || cfg.WorkflowReaderKey != strings.Repeat("b", 64) ||
 		cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey == "" || cfg.RequestedOutput != "artifact" || cfg.TaskType != domain.TaskPlanning ||
 		cfg.TaskGroup == nil || cfg.TaskGroup.Group.ID != "park" || cfg.TaskGroup.Group.Revision != 1 || cfg.MaxCostUSD == nil || *cfg.MaxCostUSD != 12 ||
 		len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" || !s.created.CompareAndSwap(false, true) {
