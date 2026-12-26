@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -451,8 +452,23 @@ func (m *uncertainAgentMessenger) Submit(context.Context, domain.SessionID, stri
 	return coordination.ErrDeliveryUncertain
 }
 
+func refusedConversation(t *testing.T, h *harness, request string) *flow.Conversation {
+	t.Helper()
+	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+	must(t, err)
+	for _, step := range view.Steps {
+		if step.AgentRequest == request {
+			require.NotNil(t, step.Conversation)
+			require.Equal(t, "blocked", step.Conversation.State)
+			return step.Conversation
+		}
+	}
+	t.Fatal("missing refused assignment")
+	return nil
+}
+
 func TestWorkflowFollowupFences(t *testing.T) {
-	for _, scenario := range []string{"unknown", "cancel", "locked", "archived", "context", "hibernated", "stopping", "paused", "queued", "queued cancel", "queued superseded", "queued effort", "effort", "rollback", "branch", "branch after", "approximate replay", "truncated replay", "reset", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
+	for _, scenario := range []string{"unknown", "cancel", "cancel then lock", "locked", "archived", "context", "hibernated", "stopping", "paused", "queued", "queued cancel", "queued superseded", "queued effort", "queued locked", "queued locked after claim", "effort", "rollback", "branch", "branch after", "approximate replay", "truncated replay", "reset", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, first := claimedWriter(t, "reuse")
 			testReaders(t, func(string, assignment) string { return `{"content":"draft"}` })
@@ -481,12 +497,16 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				deps.Messenger = uncertain
 			case "cancel":
 				h.observe(Observation{Source: "cancel", Stop: "cancelled"})
+			case "cancel then lock":
+				deps.AdmitWorkflowAgent = func(context.Context, domain.CoordinationWork) error {
+					return errors.Join(coordination.ErrAssignmentRevoked, errors.New("private diagnostic"))
+				}
 			case "paused":
 				_, err := h.Store.ReserveCooperativePause(h.ctx, domain.CooperativePause{ID: "hold", CallerSessionID: h.id.Root, TargetSessionID: id, Checkpoint: "before turn", Reason: "wait", CreatedAt: h.now})
 				must(t, err)
 			case "stopping":
 				must(t, h.Store.SetTaskAgentStopPending(h.ctx, id, true))
-			case "queued", "queued cancel", "queued superseded", "queued effort":
+			case "queued", "queued cancel", "queued superseded", "queued effort", "queued locked", "queued locked after claim":
 				agents.queueOnly = true
 			case "effort", "rollback", "branch", "branch after", "approximate replay", "truncated replay", "reset":
 				conv, err := h.Store.ConversationForSession(h.ctx, id)
@@ -578,6 +598,18 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				conv, err := h.Store.ConversationForSession(h.ctx, id)
 				must(t, err)
 				switch scenario {
+				case "queued locked":
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+				case "queued locked after claim":
+					batch, err := h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+					must(t, err)
+					require.Len(t, batch, 1)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					msg := ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID,
+						Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
+					err = h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg)
+					require.ErrorIs(t, err, domain.ErrWorkflowTurnRevoked)
+					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, got.TargetTurnID, err, h.now))
 				case "queued cancel":
 					h.observe(Observation{Source: "cancel", Stop: "cancelled"})
 				case "queued superseded":
@@ -597,12 +629,22 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				require.Equal(t, domain.TurnStateCancelled, turn.State)
 				require.Empty(t, turn.ProviderInputText)
 				require.Empty(t, turn.ProviderTurnID)
+				locked := strings.HasPrefix(scenario, "queued locked")
+				if locked {
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+					h.restart()
+				}
 				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, got.ID))
 				require.Equal(t, "cancelled", h.delivery(second).Outcome)
-				if scenario == "queued superseded" {
+				if scenario == "queued superseded" || locked {
 					a.Coordinator = h.Coordinator
 					h.now = h.now.Add(lease + time.Second)
 					must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+					if locked {
+						require.Contains(t, turn.ErrorMessage, "locked")
+						require.Equal(t, turn.ErrorMessage, refusedConversation(t, h, got.ID).Reason)
+						return
+					}
 					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
 						cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
 						require.Equal(t, "retired", cmd.Status)
@@ -645,24 +687,20 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				require.NotEmpty(t, got.TargetTurnID)
 				return
 			}
-			if scenario == "locked" || scenario == "context" || scenario == "archived" || scenario == "stopping" || scenario == "reset" || strings.HasSuffix(scenario, " replay") {
-				a.Coordinator = h.Coordinator
-				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
-				if scenario == "locked" {
-					// Inspection must retain the original reason after unlock.
-					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+			if scenario == "locked" || scenario == "cancel then lock" || scenario == "context" || scenario == "archived" || scenario == "stopping" || scenario == "reset" || strings.HasSuffix(scenario, " replay") {
+				if scenario == "locked" || scenario == "cancel then lock" {
+					// Reverse the lock state before recovering the refusal from disk.
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, scenario == "cancel then lock", false, h.now))
 					h.restart()
 				}
-				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
-				must(t, err)
-				var problem *flow.Conversation
-				for _, step := range view.Steps {
-					if step.AgentRequest == w.ID {
-						problem = step.Conversation
-					}
+				a.Coordinator = h.Coordinator
+				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+				problem := refusedConversation(t, h, w.ID)
+				require.Equal(t, got.ErrorMessage, problem.Reason)
+				if scenario == "cancel then lock" {
+					require.Equal(t, "Workflow assignment revoked before delivery", got.ErrorMessage)
+					return
 				}
-				require.NotNil(t, problem)
-				require.Equal(t, "blocked", problem.State)
 				reason := map[string]string{"locked": "locked", "archived": "archived", "stopping": "stopped"}[scenario]
 				if reason == "" {
 					reason = "chat context"
@@ -670,6 +708,8 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				require.Contains(t, problem.Reason, reason)
 				t.Log(problem.Reason)
 				if scenario == "locked" {
+					view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+					must(t, err)
 					recordInspection(t, "spec-locked", view)
 				}
 			}
@@ -841,6 +881,7 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 					cancelled := h.delivery(second)
 					require.Equal(t, "cancelled", cancelled.Outcome)
 					require.Empty(t, cancelled.TargetTurnID)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
 					h.now = h.now.Add(lease + time.Second)
 					must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
 					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
@@ -859,8 +900,8 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 					_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, second.Effect.Key))
 					must(t, err)
 					require.False(t, found)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
 				}
-				must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
 				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 				must(t, err)
 				var reason string
@@ -891,14 +932,14 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 				case "revoked after claim":
 					err = h.Store.RecordProviderInput(h.ctx, w.TargetTurnID, msg)
 					require.ErrorIs(t, err, domain.ErrWorkflowTurnRevoked)
-					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, h.now))
+					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, err, h.now))
 				case "uncertain claim":
 					must(t, h.Store.SettleTurnByID(h.ctx, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
 				case "queued superseded":
 					_, err = h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
 					require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
 				case "cancelled after input":
-					require.Error(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, h.now))
+					require.Error(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, domain.ErrWorkflowTurnRevoked, h.now))
 					must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
 				}
 				turn, err := h.Store.TurnByID(h.ctx, w.TargetTurnID)

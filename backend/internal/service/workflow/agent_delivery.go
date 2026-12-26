@@ -28,15 +28,34 @@ func agentProofError(err error) error {
 
 type conversationProblem string
 
-func (p conversationProblem) Error() string { return string(p) }
-func (p conversationProblem) Unwrap() error { return errRevoked }
+const (
+	agentArchived        conversationProblem = "Agent is archived. Restore the original task agent before continuing."
+	agentLocked          conversationProblem = "Agent is locked. Check the lock on the original task agent before continuing."
+	agentStopped         conversationProblem = "Agent stopped. Inspect the original task agent and restore it if available."
+	agentContextLost     conversationProblem = "Cannot restore the original chat context. Check the agent’s active conversation before starting a new run."
+	agentSettingsChanged conversationProblem = "Agent settings changed. Check the original harness, model and effort."
+	agentAccountChanged  conversationProblem = "Agent account changed. Check the original agent against the approved account."
+	chatSettingsChanged  conversationProblem = "Chat settings changed. Check the original model and effort."
+	agentHistoryLost     conversationProblem = "Cannot verify the earlier turn in the active chat context. Inspect the original conversation before starting a new run."
+)
+
+func (p conversationProblem) Error() string                 { return string(p) }
+func (p conversationProblem) Unwrap() error                 { return errRevoked }
+func (p conversationProblem) WorkflowRefusalReason() string { return string(p) }
+
+// A cancelled Chat turn can also carry arbitrary provider text. Only
+// promote known admission diagnoses to conversation blockers.
+func isConversationProblem(message string) bool {
+	switch conversationProblem(message) {
+	case agentArchived, agentLocked, agentStopped, agentContextLost,
+		agentSettingsChanged, agentAccountChanged, chatSettingsChanged, agentHistoryLost:
+		return true
+	}
+	return false
+}
 
 func conversationReason(err error) string {
-	var reason conversationProblem
-	if errors.As(err, &reason) {
-		return reason.Error()
-	}
-	return "Cannot verify the original conversation. Inspect the task agent and its earlier turn before starting a new run."
+	return domain.WorkflowRefusalReason(err, "Cannot verify the original conversation. Inspect the task agent and its earlier turn before starting a new run.")
 }
 
 // Continuity requires a proven, completed Chat turn. Its output may have
@@ -68,11 +87,11 @@ func priorAgent(ctx context.Context, q *gen.Queries, run Run, p flow.Plan, e flo
 	id := domain.SessionID(w.TargetSessionID)
 	switch {
 	case row.TaskAgentArchived:
-		return id, conversationProblem("Agent is archived. Restore the original task agent before continuing.")
+		return id, agentArchived
 	case row.TaskAgentLocked:
-		return id, conversationProblem("Agent is locked. Check the lock on the original task agent before continuing.")
+		return id, agentLocked
 	case row.IsTerminated || row.TaskAgentStopPending || row.ActivityState == domain.ActivityExited && !row.HibernatedAt.Valid:
-		return id, conversationProblem("Agent stopped. Inspect the original task agent and restore it if available.")
+		return id, agentStopped
 	}
 	// A durable AO transcript alone cannot prove that the next provider
 	// input will resume the same context, especially after hibernation.
@@ -85,7 +104,7 @@ func priorAgent(ctx context.Context, q *gen.Queries, run Run, p flow.Plan, e flo
 		return id, agentProofError(err)
 	}
 	if row.ProviderConversationID == "" || row.ProviderConversationID != branch.ProviderConversationID || !branch.Active {
-		return id, conversationProblem("Cannot restore the original chat context. Check the agent’s active conversation before starting a new run.")
+		return id, agentContextLost
 	}
 	role := p.EffectRole(e)
 	if err = checkAgentSettings(ctx, q, id, role); err != nil {
@@ -182,7 +201,7 @@ func checkAgentSettings(ctx context.Context, q *gen.Queries, id domain.SessionID
 		return agentProofError(err)
 	}
 	if string(row.Harness) != role.Harness || row.Model != role.Agent.Model || row.Effort != role.Agent.Effort {
-		return conversationProblem("Agent settings changed. Check the original harness, model and effort.")
+		return agentSettingsChanged
 	}
 	if provider, ok := domain.AgentAccountProviderFor(row.Harness); ok {
 		account, err := q.GetSessionAgentAccount(ctx, gen.GetSessionAgentAccountParams{SessionID: string(id), Provider: string(provider)})
@@ -190,7 +209,7 @@ func checkAgentSettings(ctx context.Context, q *gen.Queries, id domain.SessionID
 			return err
 		}
 		if account != role.Agent.AccountID {
-			return conversationProblem("Agent account changed. Check the original agent against the approved account.")
+			return agentAccountChanged
 		}
 	}
 	return nil
@@ -204,13 +223,13 @@ func checkAgentConversation(ctx context.Context, q *gen.Queries, id domain.Sessi
 		return agentProofError(err)
 	}
 	if conv.Model.String != role.Agent.Model || conv.ReasoningEffort.String != role.Agent.Effort {
-		return conversationProblem("Chat settings changed. Check the original model and effort.")
+		return chatSettingsChanged
 	}
 	visible, err := q.WorkflowTurnInHistory(ctx, gen.WorkflowTurnInHistoryParams{
 		ConversationID: conv.ID, TurnID: turn, ResetItemID: domain.ConversationContextResetProviderItemID(id),
 	})
 	if err == nil && !visible {
-		return conversationProblem("Cannot verify the earlier turn in the active chat context. Inspect the original conversation before starting a new run.")
+		return agentHistoryLost
 	}
 	if err != nil {
 		return agentProofError(err)
@@ -242,6 +261,10 @@ func checkAgentTarget(ctx context.Context, q *gen.Queries, run Run, cmd gen.Work
 // revocation consumes the queued turn. Lookup failures leave it unclaimed.
 func (c *Coordinator) AdmitAgentTurn(ctx context.Context, q *gen.Queries, requestID, turn string, settings *ports.ChatTurnSettings) (bool, error) {
 	err := c.checkAgentTurn(ctx, q, requestID, turn, settings)
+	var problem conversationProblem
+	if errors.As(err, &problem) {
+		return false, errors.Join(domain.ErrWorkflowTurnRevoked, problem)
+	}
 	if errors.Is(err, coordination.ErrAssignmentRevoked) || errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

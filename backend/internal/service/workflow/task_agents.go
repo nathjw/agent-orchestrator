@@ -376,7 +376,6 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass string) Result {
 	var cmd gen.WorkflowCommand
 	var w gen.CoordinationWorkRequest
-	var blocked string
 	err := a.Coordinator.Store.WorkflowWrite(ctx, a.Run.Root, func(q *gen.Queries) error {
 		var err error
 		cmd, err = q.WorkflowCommand(ctx, e.Key)
@@ -384,13 +383,6 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 			return ErrStale
 		}
 		w, err = q.GetCoordinationWork(ctx, cmd.AgentRequest)
-		if err == nil && cmd.AgentPrevious != "" && w.Phase == "finished" && w.Outcome == "cancelled" {
-			// Record the reason while reconciling the delivery. Later
-			// inspection must not depend on mutable session settings.
-			if _, problem := priorAgent(ctx, q, a.Run, a.Plan, e, cmd.AgentPrevious); errors.Is(problem, coordination.ErrAssignmentRevoked) {
-				blocked = conversationReason(problem)
-			}
-		}
 		if err != nil || w.Outcome != "completed" {
 			return err
 		}
@@ -408,8 +400,11 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 	if w.Phase != "finished" {
 		return Result{Unknown: true, Failure: "Waiting for the assigned task agent turn"}
 	}
-	if blocked != "" {
-		return Result{Failure: blocked, conversationBlocked: true}
+	// Only admission-time evidence can explain a refusal. The agent may
+	// have been locked or unlocked again before receipt recovery.
+	if cmd.AgentPrevious != "" && w.Operation == "send" && w.Outcome == "cancelled" &&
+		(w.TargetTurnID == "" && w.ErrorMessage != "" || isConversationProblem(w.ErrorMessage)) {
+		return Result{Failure: w.ErrorMessage, conversationBlocked: true}
 	}
 	if w.Outcome != "completed" {
 		return Result{Failure: "task agent " + w.Outcome + " " + w.ErrorMessage}

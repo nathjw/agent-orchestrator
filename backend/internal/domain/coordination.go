@@ -112,6 +112,16 @@ var (
 	ErrWorkflowTurnRevoked  = errors.New("workflow assignment revoked before provider dispatch")
 )
 
+// WorkflowRefusalReason extracts only an explicitly user-facing diagnosis.
+// Storage and provider errors may include private details.
+func WorkflowRefusalReason(err error, fallback string) string {
+	var refusal interface{ WorkflowRefusalReason() string }
+	if errors.As(err, &refusal) {
+		return refusal.WorkflowRefusalReason()
+	}
+	return fallback
+}
+
 // WorkflowAgentRequest identifies the reserved request namespace. The ID is
 // a selector, never a credential.
 func WorkflowAgentRequest(id string) bool {

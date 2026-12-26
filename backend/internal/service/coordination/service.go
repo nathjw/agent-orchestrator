@@ -604,7 +604,8 @@ func (s *Service) admitAgent(ctx context.Context, w domain.CoordinationWork) (bo
 		if w.Phase == "dispatching" && w.TargetMode != domain.SessionModeChat {
 			return false, s.finish(ctx, w, "delivery_unknown", "", "Assignment revoked after an uncertain delivery")
 		}
-		return false, s.finish(ctx, w, "cancelled", "", "Workflow assignment revoked before delivery")
+		message := domain.WorkflowRefusalReason(err, "Workflow assignment revoked before delivery")
+		return false, s.finish(ctx, w, "cancelled", "", message)
 	case errors.Is(err, ErrDeliveryDeferred):
 		return false, nil
 	default:
