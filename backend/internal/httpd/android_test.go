@@ -240,3 +240,31 @@ func (s *androidSessions) ResumeAgent(ctx context.Context, id domain.SessionID) 
 	row, err := s.Get(ctx, id)
 	return session.ResumeAgentOutcome{Session: row, Mode: "native"}, err
 }
+
+const androidPR = "https://github.com/example/river/pull/34"
+
+func (*androidSessions) ListPRListing(_ context.Context, id domain.SessionID) (session.PRListing, error) {
+	return session.PRListing{Tracked: []session.PRSummary{{URL: androidPR, Number: 34, HeadSHA: strings.Repeat("b", 40), State: "open"}}}, nil
+}
+
+func (*androidSessions) GetWorkspaceManifest(_ context.Context, id domain.SessionID) (session.WorkspaceManifest, error) {
+	return session.WorkspaceManifest{SessionID: id, WorkspaceVersion: "workspace"}, nil
+}
+
+func (*androidSessions) GetWorkspaceCommitSelection(_ context.Context, id domain.SessionID, view session.WorkspaceView, commits []string, version string) (session.WorkspaceCommitSelection, error) {
+	if view.PRNumber != 34 || view.SourceURL != androidPR || len(commits) != 0 || version != "" {
+		return session.WorkspaceCommitSelection{}, apierr.NotFound("PR_NOT_FOUND", "Wrong source")
+	}
+	return session.WorkspaceCommitSelection{SessionID: id, Combinable: true, View: session.WorkspaceViewInfo{
+		BaseSHA: strings.Repeat("a", 40), TipSHA: strings.Repeat("b", 40)},
+		Files: []session.WorkspaceFileSummary{{Path: "src/a & b.ts", Status: "added"}}}, nil
+}
+
+func (*androidSessions) GetWorkspaceSnapshotFile(_ context.Context, id domain.SessionID, input session.WorkspaceSelectionRevisionInput) (session.WorkspaceFileDetail, error) {
+	if input.Path != "src/a & b.ts" || input.View.PRNumber != 34 || input.View.SourceURL != androidPR ||
+		input.View.ExpectedTipSHA != strings.Repeat("b", 40) || input.View.ExpectedBaseSHA != strings.Repeat("a", 40) {
+		return session.WorkspaceFileDetail{}, apierr.Conflict("WORKSPACE_REF_MOVED", "Reload", nil)
+	}
+	return session.WorkspaceFileDetail{SessionID: id, Historical: true, Status: "added", Path: input.Path,
+		CompareBaseSHA: input.View.ExpectedBaseSHA, FileFingerprint: "demo", Diff: strings.Repeat("+abc\n", 110000)}, nil
+}

@@ -152,7 +152,7 @@ internal class Operation private constructor(
     val post: String? = null,
     val put: Boolean = false,
     val delete: Boolean = false,
-    val queueView: Boolean = false,
+    val largeRead: Boolean = false,
     val stream: Boolean = false,
     val taskLifecycle: Boolean = false,
     val noContent: Boolean = false,
@@ -361,6 +361,48 @@ internal class Operation private constructor(
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     Operation(url.build())
                 }
+                "listSessionPRs", "listReviews", "getSessionWorkspaceManifest" -> {
+                    fields("sessionId")
+                    val suffix = when (name) {
+                        "listSessionPRs" -> "pr"
+                        "listReviews" -> "reviews"
+                        else -> "workspace/manifest"
+                    }
+                    Operation(route("sessions/${args.identifier("sessionId")}/$suffix"), largeRead = true)
+                }
+                "getPRStack" -> {
+                    fields("id", "prUrl")
+                    val id = args.text("id").also { require(Regex("[1-9][0-9]{0,14}").matches(it)) }
+                    val url = args.text("prUrl").also { require(it.length in 1..2048) }
+                    Operation(route("prs/$id/stack").newBuilder().addQueryParameter("prUrl", url).build())
+                }
+                "getSessionWorkspaceCommitSelection" -> {
+                    fields("sessionId", "prNumber", "sourceUrl")
+                    // Read the entire PR range, never a client-supplied set of commits.
+                    val body = mapOf("commitShas" to emptyList<String>(), "prNumber" to args.positive("prNumber"),
+                        "sourceUrl" to args.text("sourceUrl").also { require(it.length in 1..2048) })
+                    Operation(route("sessions/${args.identifier("sessionId")}/workspace/history/selection"),
+                        post = json.toJson(body), largeRead = true)
+                }
+                "getSessionWorkspaceFile" -> {
+                    val path = args.text("path")
+                    require(path.length in 1..4096 && !path.contains('\\') && path.none { it.isISOControl() } &&
+                        path.split('/').none { it in setOf("", ".", "..") } && !path.startsWith("/") && ':' !in path)
+                    val url = route("sessions/${args.identifier("sessionId")}/workspace/file").newBuilder()
+                        .addQueryParameter("path", path)
+                    if ("prNumber" in args) {
+                        fields("sessionId", "path", "prNumber", "sourceUrl", "expectedTipSha", "expectedBaseSha")
+                        url.addQueryParameter("snapshot", "true")
+                            .addQueryParameter("prNumber", args.positive("prNumber").toString())
+                            .addQueryParameter("sourceUrl", args.text("sourceUrl").also { require(it.length in 1..2048) })
+                        for (key in listOf("expectedTipSha", "expectedBaseSha")) {
+                            val sha = args.text(key)
+                            require(Regex("[0-9a-f]{40}([0-9a-f]{24})?").matches(sha))
+                            url.addQueryParameter(key, sha)
+                        }
+                    } else fields("sessionId", "path")
+                    Operation(url.build(), largeRead = true)
+                }
                 "getSession", "listTaskAgents" -> {
                     fields("sessionId")
                     val suffix = if (name == "listTaskAgents") "/task-agents" else ""
@@ -376,7 +418,7 @@ internal class Operation private constructor(
                 }
                 "getProjectWorkQueue" -> {
                     fields("projectId")
-                    Operation(route(queue()), queueView = true)
+                    Operation(route(queue()), largeRead = true)
                 }
                 "deleteWorkQueueLane" -> {
                     fields("projectId", "laneId")

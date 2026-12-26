@@ -1,6 +1,7 @@
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { changesHost, checkChanges } from "./changes.mjs";
 import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
@@ -20,6 +21,8 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	const origin = "https://appassets.androidplatform.net";
+	const changes = process.argv.includes("--changes");
+	if (changes) await page.addInitScript(changesHost);
 	const chat = process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
@@ -32,7 +35,7 @@ try {
 	const editor = management || process.argv.includes("--editor");
 	const queue = editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
-	const files = run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const files = changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
@@ -108,6 +111,7 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (window.changesReply?.(op, args, tasks, reply)) return;
 			if (window.runReply?.(op, args, tasks, reply)) return;
 			if (window.resultsReply?.(op, args, tasks, reply)) return;
 			if (window.queueReply?.(op, args, reply)) return;
@@ -154,7 +158,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

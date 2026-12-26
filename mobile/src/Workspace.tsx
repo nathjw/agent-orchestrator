@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { checkpoint, request, type NativePort } from "./bridge";
+import { workspaceLimit } from "./hosts";
 
 export interface Scope {
 	project: string;
@@ -13,17 +14,29 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
+// Only versioned reading state is expendable. Keep comparison pins, the
+// selected file, drafts and other screens outside this cache.
+function readingPosition(name: string) {
+	if (!name.startsWith("[")) return false;
+	const [, , , form, version] = JSON.parse(name);
+	return version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form);
+}
+
 // The native handle is bound to a verified identity for its entire lifetime.
 // Only view values belong here. Never store commands, consent or submissions.
 class ViewStore {
 	private values = new Map<string, unknown>();
+	private recent = new Map<string, number>();
+	private recentSize = 0;
 	private listeners = new Set<() => void>();
 
 	constructor(private handle: string, initial: string | undefined, private port: NativePort) {
 		if (!initial) return;
 		try {
 			const parsed = JSON.parse(initial);
-			if (parsed.v === 1 && parsed.handle === handle) this.values = new Map(parsed.entries);
+			if (parsed.v === 1 && parsed.handle === handle) {
+				for (const [name, value] of new Map<string, unknown>(parsed.entries)) this.write(name, value);
+			}
 		} catch { /* Ignore unreadable or obsolete snapshots. */ }
 	}
 
@@ -34,8 +47,38 @@ class ViewStore {
 
 	get = (name: string) => this.values.get(name);
 
+	private write(name: string, value: unknown) {
+		this.values.delete(name);
+		if (value !== undefined) this.values.set(name, value);
+		if (!readingPosition(name)) return;
+		this.recentSize -= this.recent.get(name) ?? 0;
+		this.recent.delete(name);
+		if (value === undefined) return;
+		const size = JSON.stringify([name, value]).length + 1;
+		this.recent.set(name, size);
+		this.recentSize += size;
+		for (const [id, length] of this.recent) {
+			if (this.recentSize <= workspaceLimit / 4) break;
+			this.recentSize -= length;
+			this.recent.delete(id);
+			this.values.delete(id);
+		}
+	}
+
 	private snapshot() {
-		return JSON.stringify({ v: 1, handle: this.handle, entries: [...this.values] });
+		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
+		const full = encode([...this.values]);
+		if (full.length <= workspaceLimit || !this.recent.size) return full;
+		// A large draft can temporarily need the cache's space. Omit the
+		// oldest positions on disk without disturbing the active reader.
+		let length = full.length;
+		const saved = new Map(this.values);
+		for (const [id, size] of this.recent) {
+			saved.delete(id);
+			length -= size;
+			if (length <= workspaceLimit) break;
+		}
+		return encode([...saved]);
 	}
 
 	// Include the new value in any concurrent view checkpoints while waiting
@@ -53,8 +96,7 @@ class ViewStore {
 
 	set = (name: string, value: unknown, save = true) => {
 		if (Object.is(value, this.get(name))) return;
-		if (value === undefined) this.values.delete(name);
-		else this.values.set(name, value);
+		this.write(name, value);
 		for (const listener of this.listeners) listener();
 		if (!save || !this.handle) return;
 		try {

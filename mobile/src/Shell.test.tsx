@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Fixture, lab } from "./test/Fixture";
-import { DraftField, Workspace, type Scope } from "./Workspace";
+import { DraftField, ReadingPane, useView, Workspace, type Scope } from "./Workspace";
 import { measure } from "./window";
 import type { NativePort } from "./bridge";
 
@@ -150,4 +150,51 @@ it("pops evidence when returning to Chat so a single Back opens the list after r
 	back();
 	expect(screen.queryByLabelText("Reply to lead")).toBeNull();
 	back(false);
+});
+
+it("restores the lead draft and recent diff position after scrolling hundreds of files", () => {
+	const { port, saved } = device();
+	const task = { project: "atlas", instance: "river-199" };
+	const url = "https://github.com/example/atlas/pull/34";
+	const revision = JSON.stringify([url, "a".repeat(40), "b".repeat(40)]);
+	function File({ index }: { index: number }) {
+		const fingerprint = String(index).padStart(64, "0");
+		const version = JSON.stringify([revision, "src/routes/area-" + index + ".ts"]);
+		const [, pin] = useView({ ...task, form: "changes/" + url, version }, "fingerprint", "");
+		return <>
+			<button onClick={() => pin(fingerprint)}>Visit</button>
+			<ReadingPane label="Patch" scope={{ ...task, form: "diff/0", version: JSON.stringify([version, fingerprint]) }}>
+				<div>Patch</div>
+			</ReadingPane>
+		</>;
+	}
+	const view = (index: number) => <Workspace port={port} handle={lab.handle} initial={saved()}>
+		<File index={index} />
+		<DraftField label="Message" scope={{ ...task, form: "chat/reply" }} />
+	</Workspace>;
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+	const app = render(view(0));
+	const pane = screen.getByRole("region", { name: "Patch" });
+	const visit = button("Visit");
+	for (let i = 0; i < 300; i++) {
+		app.rerender(view(i));
+		fireEvent.click(visit);
+		pane.scrollTop = 100 + i;
+		fireEvent.scroll(pane);
+	}
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Please recheck this." } });
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(saved()!.length).toBeLessThan(40000);
+	app.unmount();
+	const restored = render(view(299));
+	expect(screen.getByLabelText("Message")).toHaveValue("Please recheck this.");
+	expect(screen.getByRole("region", { name: "Patch" }).scrollTop).toBe(399);
+	// A draft can reclaim space even after restoring a full reading cache.
+	const long = "x".repeat(110000);
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: long } });
+	expect(screen.queryByRole("alert")).toBeNull();
+	restored.unmount();
+	render(view(299));
+	expect(screen.getByLabelText("Message")).toHaveValue(long);
+	expect(screen.getByRole("region", { name: "Patch" }).scrollTop).toBe(399);
 });

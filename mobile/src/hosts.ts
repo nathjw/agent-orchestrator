@@ -1,3 +1,5 @@
+export const workspaceLimit = 131072;
+
 export const messages = {
 	STALE: "Last known host. Reconnect to verify access.",
 	ONLINE: "Verified",
@@ -41,7 +43,7 @@ export function parseResult(value: unknown): Result {
 	if (hosts.length ? !handles.has(active) : active !== "") throw invalid;
 	// Every native snapshot with an active host must include its workspace,
 	// even if a previous select committed without delivering its reply.
-	if ((active || workspace !== undefined) && (typeof workspace !== "string" || workspace.length > 131072)) throw invalid;
+	if ((active || workspace !== undefined) && (typeof workspace !== "string" || workspace.length > workspaceLimit)) throw invalid;
 	if (editor !== undefined && (typeof editor !== "string" || editor.length > 4096)) throw invalid;
 	return { snapshot: { hosts, active, workspace, editor }, error };
 }

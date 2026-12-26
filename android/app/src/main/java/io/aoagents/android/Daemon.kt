@@ -165,8 +165,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Bound decompressed bytes, including chunked responses without Content-Length.
-            // The unpaged queue includes up to 1,000 summaries, even for a one-lane view.
-            val limit = if (operation.queueView && response.isSuccessful) 3L * 1024 * 1024 else 524288L
+            // Queue lists, review evidence and single-file snapshots have a larger bounded reply.
+            val limit = if (operation.largeRead && response.isSuccessful) 3L * 1024 * 1024 else 524288L
             if (source.request(limit + 1)) fail(Status.LIMIT)
             val raw = source.readUtf8()
             if (raw.contains(host.token)) fail(Status.IDENTITY)

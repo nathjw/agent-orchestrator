@@ -241,7 +241,16 @@ class MainActivity : Activity() {
             val operations = DataChannel({ root.post(it) }, {
                 docs.retain(null)
                 registry(applicationContext).revoke(it)
-            }, docs, previews)
+            }, docs, previews) { url ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    true
+                } catch (_: android.content.ActivityNotFoundException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                }
+            }
             data = operations
             WebViewCompat.addWebMessageListener(view, "aoData", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && foreground && message.type == WebMessageCompat.TYPE_STRING) {

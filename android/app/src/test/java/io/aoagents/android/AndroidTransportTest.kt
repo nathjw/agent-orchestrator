@@ -67,6 +67,20 @@ class AndroidTransportTest {
                 send("1", "events")
                 assertEquals("0", (next("1")["event"] as Map<*, *>)["seq"])
                 projects("2", "Lab 0")
+                val changeSession = mapOf("sessionId" to "lab-1")
+                val pr = changeSession + mapOf("prNumber" to 34, "sourceUrl" to "https://github.com/example/river/pull/34")
+                send("701", "listSessionPRs", changeSession)
+                assertEquals(200.0, next("701")["status"])
+                send("702", "getSessionWorkspaceManifest", changeSession)
+                assertEquals("workspace", (next("702")["body"] as Map<*, *>)["workspaceVersion"])
+                send("703", "getSessionWorkspaceCommitSelection", pr)
+                assertEquals("b".repeat(40), (next("703")["body"] as Map<*, *>)["tipSha"])
+                val pinned = pr + mapOf("path" to "src/a & b.ts", "expectedTipSha" to "b".repeat(40),
+                    "expectedBaseSha" to "a".repeat(40))
+                send("704", "getSessionWorkspaceFile", pinned)
+                assertTrue((next("704")["body"] as Map<*, *>)["historical"] == true)
+                send("705", "getSessionWorkspaceFile", pinned + ("expectedBaseSha" to "c".repeat(40)))
+                assertEquals(409.0, next("705")["status"])
                 var queueID = 100
                 fun queue(op: String, args: Map<String, Any>, status: Int = 200): Map<*, *> {
                     val id = (++queueID).toString()
