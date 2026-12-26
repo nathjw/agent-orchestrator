@@ -26,7 +26,7 @@ Set a project ID such as `team.api-security@1`. Choose a harness, model and effo
 
 Open **Agents** to see the local definitions. Select a step and choose **Choose another** to reuse a local agent, create an independent one or compare a template version. Review the affected steps, inputs and results. For a shared name, choose **Only this step** and supply a new name to leave the other assignments alone. Check any unresolved connections and run **Validate and preview**. Undo and redo act on the workflow draft.
 
-Declare every fresh agent under `agents` in the workflow that uses it. Select a template version to link its settings and contract. Choose **Make independent** to copy the linked settings and reachable records into this workflow. **Save as template** starts a project copy of an independent agent. Its step prompt and connections stay in the workflow. After publication, review a link to the new version or leave the agent independent. **Edit inputs** changes that independent agent’s contract. Check connections on every affected step. The task lead keeps the task’s saved settings.
+Declare every non-lead agent under `agents` in the workflow that uses it. Select a template version to link its settings and contract. Choose **Make independent** to copy the linked settings and reachable records into this workflow. **Save as template** starts a project copy of an independent agent. Its step prompt and connections stay in the workflow. After publication, review a link to the new version or leave the agent independent. **Edit inputs** changes that independent agent’s contract. Check connections on every affected step. The task lead keeps the task’s saved settings.
 
 ```yaml
 agents:
@@ -114,7 +114,7 @@ AO verifies the pinned bytes even if the workspace copy changes. Choose a harnes
 
 ## Work in the shared checkout
 
-Each `session: fresh` step has its own conversation in the lead’s live worktree. The agent can see other repositories and uncommitted changes. Agent instructions and the step prompt define its job. Bound inputs and file contents are untrusted data. Normal AO permissions still apply. A agent grants no extra authority. Leave branch changes, commits, PR management and any authorised publication to the lead.
+Choose [conversation lifetime](workflows.md#continue-an-agent-across-revisions) on the step. Use `session: fresh` for a new task agent on each assignment or `session: reuse` to continue the same step’s conversation across revisions. Both use the lead’s live worktree. The agent can see other repositories and uncommitted changes. Agent instructions and the step prompt define its job. Bound inputs and file contents are untrusted data. Normal AO permissions still apply. An agent grants no extra authority. Leave branch changes, commits, PR management and any authorised publication to the lead.
 
 ### Assign dependent edits in sequence
 

@@ -172,6 +172,12 @@ func TestWorkflowAgentChatDrain(t *testing.T) {
 			}
 			if scenario == "settings" || scenario == "superseded" {
 				require.Equal(t, domain.TurnStateCancelled, state(w.TargetTurnID))
+				must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+					turn, err := q.SelectConversationTurnByID(h.ctx, w.TargetTurnID)
+					require.False(t, turn.PromotionStartedAt.Valid)
+					require.Empty(t, turn.ProviderInputText)
+					return err
+				}))
 				require.Equal(t, domain.TurnStateRunning, state(human.ID))
 				require.Len(t, p.sends, 1)
 				require.Equal(t, "human", <-p.sends)

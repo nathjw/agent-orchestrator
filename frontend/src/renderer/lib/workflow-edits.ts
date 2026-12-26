@@ -206,7 +206,7 @@ export function removeNode(doc: Fields, node: FlowNode): GraphEdit | undefined {
 // A reviewer shortcut is available only on a panel with a declared PR
 // comparison and review result. Reuse its assignment and ordered join.
 export function performanceBranch(doc: Fields, graph: Graph, scope: Scope, catalogue: Catalogue) {
-	const source = scope.nodes.find(n => n.value.session === "fresh" && n.value.returns === "ReviewResult" &&
+	const source = scope.nodes.find(n => (n.value.session === "fresh" || n.value.session === "reuse") && n.value.returns === "ReviewResult" &&
 		record(n.value.with).pr === "$in.pr");
 	const role = "performance-reviewer";
 	if (!source || !canDuplicate(source) || !isRecord(record(doc.types).ReviewResult) ||

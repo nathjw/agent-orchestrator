@@ -15,7 +15,7 @@ export function WorkflowAgents(props: InspectorProps) {
 	const save = (name: string, role: Fields) => edit({ ...doc, agents: { ...agents, [name]: role } });
 	return (
 		<div className="space-y-3 py-2">
-			<p>Each agent has a new conversation in the shared worktree. Changes here apply to every step using the same agent.</p>
+			<p>Agents share the task worktree. Each step controls its conversation. Changes here apply to every step using the same agent.</p>
 			<NamedEntry
 				name="agent"
 				taken={taken}

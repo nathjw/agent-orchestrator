@@ -85,24 +85,30 @@ func (q *Queries) BindQueueWorkflow(ctx context.Context, arg BindQueueWorkflowPa
 }
 
 const bindWorkflowAgent = `-- name: BindWorkflowAgent :execrows
-UPDATE workflow_commands SET agent_request=?1,review_pass=?2,agent_generation=generation,agent_previous=?3
- WHERE effect_key=?4 AND generation=?5 AND status='claimed' AND superseded=0 AND agent_request=''
- AND (agent_previous='' OR agent_previous=?3)
+UPDATE workflow_commands SET agent_request=?1,review_pass=?2,agent_generation=generation,
+ agent_previous=coalesce((
+    SELECT c.agent_request FROM workflow_commands c
+    WHERE workflow_commands.resource<>'' AND c.resource=workflow_commands.resource
+     AND c.run_id=workflow_commands.run_id AND c.effect_key<>workflow_commands.effect_key
+     AND c.agent_request<>'' AND c.agent_generation>0 AND c.status<>'retired'
+    ORDER BY c.revision DESC,c.rowid DESC LIMIT 1
+ ),'')
+ WHERE workflow_commands.effect_key=?3 AND workflow_commands.generation=?4 AND workflow_commands.status='claimed' AND workflow_commands.superseded=0 AND workflow_commands.agent_request=''
 `
 
 type BindWorkflowAgentParams struct {
 	AgentRequest string
 	ReviewPass   string
-	Previous     string
 	EffectKey    string
 	Generation   int64
 }
 
+// The claimed resource excludes other senders through settlement. Pin
+// the previous owner here, never from a caller-provided child or request.
 func (q *Queries) BindWorkflowAgent(ctx context.Context, arg BindWorkflowAgentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, bindWorkflowAgent,
 		arg.AgentRequest,
 		arg.ReviewPass,
-		arg.Previous,
 		arg.EffectKey,
 		arg.Generation,
 	)
@@ -934,6 +940,50 @@ func (q *Queries) RecordWorkflowStep(ctx context.Context, arg RecordWorkflowStep
 	return err
 }
 
+const releaseUndeliveredAgent = `-- name: ReleaseUndeliveredAgent :execrows
+UPDATE workflow_commands SET agent_generation=0,agent_previous='',
+ status=CASE WHEN superseded THEN 'retired' ELSE status END
+ WHERE effect_key=?1 AND generation=?2
+ AND status='settled' AND result_turn='' AND resource<>''
+ AND EXISTS (
+    SELECT 1 FROM coordination_work_requests w
+    WHERE w.id=workflow_commands.agent_request AND w.wake_suppressed AND w.blocked_reason=''
+      AND w.phase='finished' AND (
+        (w.outcome='cancelled' AND w.target_turn_id='' AND w.accepted_at IS NULL AND (w.operation='send' OR w.target_session_id=''))
+        -- Lock interrupts queued Chat turns. Require the exact same outcome
+        -- on the linked turn and proof that dispatch never started.
+        OR (w.operation='send' AND w.target_mode='chat' AND w.outcome IN ('cancelled','interrupted') AND EXISTS (
+            SELECT 1 FROM conversation_turns t
+            JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id
+            JOIN coordination_work_requests prev ON prev.id=workflow_commands.agent_previous
+            WHERE t.id=w.target_turn_id AND t.handled_by_session_id=w.target_session_id
+              AND prev.target_session_id=w.target_session_id AND prev.caller_session_id=w.caller_session_id
+              AND m.client_message_id=?3 AND m.sender_session_id=w.caller_session_id
+              AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user
+              AND t.state=w.outcome AND t.started_at IS NULL AND t.promotion_started_at IS NULL
+              AND t.promoted_to_turn_id IS NULL AND NOT t.batched_input
+              AND t.provider_input_text='' AND t.provider_turn_id=''
+        ))
+      )
+ )
+`
+
+type ReleaseUndeliveredAgentParams struct {
+	EffectKey       string
+	Generation      int64
+	ClientMessageID string
+}
+
+// Keep the request and failure receipt for inspection. Release both sides
+// of the binding even if the next head arrives after this settlement.
+func (q *Queries) ReleaseUndeliveredAgent(ctx context.Context, arg ReleaseUndeliveredAgentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseUndeliveredAgent, arg.EffectKey, arg.Generation, arg.ClientMessageID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const releaseWorkflowCycle = `-- name: ReleaseWorkflowCycle :execrows
 UPDATE workflow_owners SET run_id='',assign=0
 WHERE root=? AND run_id=? AND executor='engine' AND item<>''
@@ -1113,7 +1163,7 @@ func (q *Queries) ResetPlanningOwner(ctx context.Context, root string) error {
 }
 
 const resolveUnreservedAgent = `-- name: ResolveUnreservedAgent :execrows
-UPDATE workflow_commands SET status=?1,expires=0,agent_request='',agent_generation=0,review_pass=''
+UPDATE workflow_commands SET status=?1,expires=0,agent_request='',agent_generation=0,review_pass='',agent_previous=''
  WHERE effect_key=?2 AND generation=?3 AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request)
 `
@@ -1842,8 +1892,10 @@ func (q *Queries) WorkflowInputs(ctx context.Context, root string) ([]WorkflowIn
 }
 
 const workflowInspectionAgents = `-- name: WorkflowInspectionAgents :many
-SELECT w.id,w.phase,w.target_session_id,w.target_turn_id
+SELECT w.id,w.phase,w.target_session_id,w.target_turn_id,w.outcome,w.operation,
+ CAST(coalesce(t.state,'') AS TEXT) AS turn_state
 FROM coordination_work_requests w JOIN sessions s ON s.id=w.target_session_id
+LEFT JOIN conversation_turns t ON t.id=w.target_turn_id AND t.handled_by_session_id=s.id
 WHERE s.task_parent_id=?1 AND w.caller_session_id=?1
 AND w.id IN (SELECT value FROM json_each(?2))
 `
@@ -1858,6 +1910,9 @@ type WorkflowInspectionAgentsRow struct {
 	Phase           string
 	TargetSessionID string
 	TargetTurnID    string
+	Outcome         string
+	Operation       string
+	TurnState       string
 }
 
 func (q *Queries) WorkflowInspectionAgents(ctx context.Context, arg WorkflowInspectionAgentsParams) ([]WorkflowInspectionAgentsRow, error) {
@@ -1874,6 +1929,9 @@ func (q *Queries) WorkflowInspectionAgents(ctx context.Context, arg WorkflowInsp
 			&i.Phase,
 			&i.TargetSessionID,
 			&i.TargetTurnID,
+			&i.Outcome,
+			&i.Operation,
+			&i.TurnState,
 		); err != nil {
 			return nil, err
 		}

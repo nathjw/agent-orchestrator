@@ -61,7 +61,7 @@ func allowed(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunS
 	if err := checkAdmission(ctx, q, r, s, e, now); err != nil {
 		return err
 	}
-	if e.Session == "fresh" {
+	if e.TaskAgent() {
 		_, err := assignmentFiles(ctx, q, r.ID, e)
 		return err
 	}
@@ -80,7 +80,7 @@ func checkAdmission(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s fl
 	}
 	// A persisted close can precede the host observation. Apply this
 	// fence both at claim and at the final exchange reservation.
-	if r.Executor == "engine" && e.Session == "fresh" {
+	if r.Executor == "engine" && e.TaskAgent() {
 		binding := s.OpenedBindings[e.Path]
 		var heads []flow.Subject
 		if binding.BoundWait {
@@ -121,8 +121,6 @@ func stillCurrent(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow
 }
 
 type Claim struct {
-	// Private predecessor request. Empty for all new production assignments.
-	previousAgent string
 	Run
 	Version
 	Effect     flow.Effect
@@ -130,13 +128,14 @@ type Claim struct {
 	Reconcile  bool
 }
 type Result struct {
-	merge       *flow.MergeAttempt
-	Value       any
-	Issued      *flow.Ref
-	Pins        []Pin
-	Failure     string
-	NotAccepted bool
-	Unknown     bool
+	conversationBlocked bool
+	merge               *flow.MergeAttempt
+	Value               any
+	Issued              *flow.Ref
+	Pins                []Pin
+	Failure             string
+	NotAccepted         bool
+	Unknown             bool
 	// A completed inspection returned no output. Allow the reducer's
 	// bounded correction without claiming the launch was refused.
 	retryInspection bool
@@ -199,12 +198,12 @@ func (c *Coordinator) claim(ctx context.Context, id Run, adapter Adapter) (Claim
 			if check && cmd.AgentRequest != "" {
 				continue
 			}
-			if check && e.Session == "fresh" && (e.Deadline == 0 || now < e.Deadline) {
+			if check && e.TaskAgent() && (e.Deadline == 0 || now < e.Deadline) {
 				if _, active := c.readers.Load(e.Key); active {
 					continue
 				}
 			}
-			candidate := Claim{previousAgent: cmd.AgentPrevious, Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
+			candidate := Claim{Run: id, Version: version(r), Effect: e, Generation: cmd.Generation + 1, Reconcile: check}
 			status := "checking"
 			if !check {
 				status = "claimed"
@@ -264,7 +263,7 @@ func (c *Coordinator) perform(ctx context.Context, claim Claim, a Adapter) error
 	if claim.Reconcile {
 		result = a.Inspect(ctx, claim)
 	} else {
-		if claim.Effect.Session == "fresh" {
+		if claim.Effect.TaskAgent() {
 			c.readers.Store(claim.Effect.Key, true)
 			defer c.readers.Delete(claim.Effect.Key)
 		}
@@ -309,7 +308,7 @@ func (c *Coordinator) Reconcile(ctx context.Context, id Run, key string, a Adapt
 			if err != nil {
 				return err
 			}
-			if r.Executor == "engine" && e.Session == "fresh" && cmd.Status == "claimed" {
+			if r.Executor == "engine" && e.TaskAgent() && cmd.Status == "claimed" {
 				status := "retired"
 				if r.Active && !cmd.Superseded {
 					if _, err := current(ctx, q, id); err == nil {
@@ -372,7 +371,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if r.Root != string(claim.Root) {
 			return ErrStale
 		}
-		if r.Executor == "engine" && claim.Effect.Session == "fresh" && !result.Unknown && result.Failure == "" {
+		if r.Executor == "engine" && claim.Effect.TaskAgent() && !result.Unknown && result.Failure == "" {
 			w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
 			if err != nil || w.Phase != "finished" || w.Outcome != "completed" || cmd.ResultTurn != w.TargetTurnID {
 				return ErrStale
@@ -410,7 +409,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 				return err
 			}
 		}
-		reply := flow.Response{Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted || result.retryInspection}
+		reply := flow.Response{ConversationBlocked: result.conversationBlocked, Key: cmd.EffectKey, Received: c.now(), Result: result.Value, Issued: result.Issued, Failure: result.Failure, Retryable: result.NotAccepted || result.retryInspection}
 		if claim.Effect.Name == "ao.merge" && r.Executor == "engine" {
 			if result.Unknown && cmd.Status == "inspection" {
 				// No new evidence. Leave the original receipt and generation intact.
@@ -449,6 +448,15 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if err = settle(ctx, q, cmd, "settled", "", reply); err != nil {
 			return err
 		}
+		if claim.Effect.Session == "reuse" && result.Failure != "" && cmd.AgentRequest != "" {
+			n, err := q.ReleaseUndeliveredAgent(ctx, gen.ReleaseUndeliveredAgentParams{
+				EffectKey: cmd.EffectKey, Generation: cmd.Generation,
+				ClientMessageID: domain.CoordinationWorkDeliveryID(cmd.AgentRequest),
+			})
+			if err != nil || n == 1 && cmd.Superseded {
+				return err
+			}
+		}
 		_, err = current(ctx, q, claim.Run)
 		if errors.Is(err, ErrStale) || !r.Active {
 			return nil
@@ -472,7 +480,7 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 // retire a reader whose PR binding began draining during the claim.
 // Record this in the same transaction, even if no more SCM facts arrive.
 func (c *Coordinator) observeUnsentReader(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, e flow.Effect) error {
-	if e.Session != "fresh" {
+	if !e.TaskAgent() {
 		return nil
 	}
 	s, err := checkpoint(r)

@@ -27,12 +27,14 @@ type AgentRun struct {
 }
 
 type AgentStep struct {
-	Node    string `json:"node,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Kind    string `json:"kind,omitempty"`
-	Round   int    `json:"round,omitempty"`
-	Status  string `json:"status"`
-	Attempt int    `json:"attempt,omitempty"`
+	Session      string `json:"session,omitempty"`
+	Conversation string `json:"conversation,omitempty"`
+	Node         string `json:"node,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Round        int    `json:"round,omitempty"`
+	Status       string `json:"status"`
+	Attempt      int    `json:"attempt,omitempty"`
 }
 
 // Use only pinned structural names and recorded statuses. Neither raw wait
@@ -102,6 +104,10 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 			}
 			return AgentStep{Node: n.ID, Kind: n.Kind, Name: name, Round: loc.Round}
 		}
+		agents, err := inspectionAgents(ctx, q, row.Root, cmds)
+		if err != nil {
+			return err
+		}
 		for _, cmd := range cmds {
 			e, err := request(cmd)
 			if err != nil {
@@ -109,6 +115,10 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 				continue
 			}
 			step := stepAt(e.Path)
+			step.Session = e.Session
+			if e.TaskAgent() {
+				step.Conversation = inspectConversation(Run{Root: root, ID: row.ID}, e, cmd, agents[cmd.AgentRequest]).State
+			}
 			step.Status, step.Attempt = cmd.Status, e.Attempt
 			switch {
 			// A superseded request may already have been accepted. The

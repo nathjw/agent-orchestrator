@@ -429,7 +429,10 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		role := b.Registry.Roles[key]
 		n.session, _ = m["session"].(string)
 		n.prompt, _ = m["prompt"].(string)
-		if role.Version != 1 || role.Model == "" || role.Harness == "" || n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
+		if role.TaskAgent() && !taskAgentSession(n.session) {
+			b.reject(p+".session", "choose fresh or reuse for a task agent", "session", "", "")
+		}
+		if role.Version != 1 || role.Model == "" || role.Harness == "" || !role.TaskAgent() && n.session != role.Session || strings.TrimSpace(n.prompt) == "" {
 			reason := "session"
 			if strings.TrimSpace(n.prompt) == "" {
 				reason = "prompt"
@@ -446,18 +449,13 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			b.reject(p+".returns", "agent contract mismatch", "result", role.Result, n.result.displayType())
 		}
 
-		switch n.session {
-		case "fresh":
-			// Structural aliases share the host review constraint. A local
-			// record name alone does not opt into review validation.
-			role.review = role.output.same(b.contracts.known["ReviewResult"])
-			role.reviewPR = role.review && ports["pr"].accepts(b.contracts.known["PullRequest"])
+		switch {
+		case role.TaskAgent():
 			n.review = role.review
-			b.Registry.Roles[key] = role
 			if !modelSafe(n.result) {
 				b.fail(path, "unsafe reader or result")
 			}
-		case "lead":
+		case n.session == "lead":
 			b.writers++
 			if b.parallel || b.weight > 1 || b.writers > 1 || b.underWatch || n.result.kind != "Receipt" {
 				b.fail(path, "conflicting writer or invalid acknowledgement")

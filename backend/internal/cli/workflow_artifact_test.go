@@ -48,6 +48,7 @@ func (a *workflowChat) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain
 		return domain.Session{}, 0, 0, err
 	}
 	meta := parent.Metadata
+	meta.ProviderConversationID = "thread-" + cfg.ClientRequestID
 	meta.Model, meta.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
 	child, _, err := a.db.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: parent.ProjectID, TaskParentID: parent.ID, Metadata: meta, Kind: domain.KindTaskAgent, Mode: cfg.RequestedMode, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
@@ -129,7 +130,7 @@ steps:
   - repeat: 2
     initial: {evidence: $research.appendix}
     steps:
-      - {id: draft, agent: writer, session: fresh, prompt: Write, with: {brief: $in.prompt, files: $in.files, evidence: $state.evidence}, returns: Artifact}
+      - {id: draft, agent: writer, session: reuse, prompt: Write, with: {brief: $in.prompt, files: $in.files, evidence: $state.evidence}, returns: Artifact}
       - human: Approve?
         id: decision
         with: {candidate: $draft}
@@ -337,7 +338,7 @@ func TestWorkflowSaveScoped(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: next.EffectKey, Generation: claimed.Generation, AgentRequest: "wf-agent-" + flow.Identity(run, next.EffectKey), Previous: first.request})
+		_, err = q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: next.EffectKey, Generation: claimed.Generation, AgentRequest: "wf-agent-" + flow.Identity(run, next.EffectKey)})
 		return err
 	}))
 	require.NoError(t, c.Reconcile(ctx, run, next.EffectKey, impl))

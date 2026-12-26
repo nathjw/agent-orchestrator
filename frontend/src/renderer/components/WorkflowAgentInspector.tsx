@@ -42,7 +42,7 @@ export function WorkflowAgentInspector(props: Props) {
 		if (local && settings) edit({ ...doc, agents: { ...agents, [name]: { ...settings, ...fields } } }, target);
 	}
 	function assign(next: string) {
-		const value: Fields = { agent: next, session: next === "task.lead" ? "lead" : "fresh" };
+		const value: Fields = { agent: next, session: next === "task.lead" ? "lead" : step.session === "reuse" ? "reuse" : "fresh" };
 		if (lead || next === "task.lead") value.returns = agentFor(next, doc, catalogue, step.returns).result ?? resultType;
 		change(value);
 		setPorts(false);
@@ -72,7 +72,7 @@ export function WorkflowAgentInspector(props: Props) {
 			</label>
 		</div>
 		{!group && <Uses nodes={downstream} />}
-		{step.session !== (lead ? "lead" : "fresh") && <button className={button} disabled={readOnly}
+		{(lead ? step.session !== "lead" : step.session !== "fresh" && step.session !== "reuse") && <button className={button} disabled={readOnly}
 			onClick={() => assign(name)}>{lead ? "Use the task lead" : "Start a separate agent conversation"}</button>}
 		{!lead && <WorkflowAgentChoice {...props} name={name} detached={() => setPorts(true)} />}
 		{lead ? <p>The task lead uses its saved harness, model and permissions.</p> : settings ? <section>

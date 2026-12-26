@@ -1307,6 +1307,15 @@ UPDATE conversation_turns
 SET state = 'interrupted', completed_at = ?
 WHERE conversation_id = ? AND state = 'queued';
 
+-- Only a definitive workflow refusal at provider admission can cancel
+-- an already claimed queue entry and clear its reversible reservation.
+-- name: CancelRevokedWorkflowTurn :execrows
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = ?, error_message = ?, promotion_started_at = NULL
+WHERE id = ? AND conversation_id = ? AND state = 'queued'
+  AND started_at IS NULL AND provider_input_text = '' AND provider_turn_id = ''
+  AND promoted_to_turn_id IS NULL AND NOT batched_input;
+
 -- Remove one queued turn without disturbing the running turn or later queue items.
 -- name: CancelQueuedConversationTurnByID :execrows
 UPDATE conversation_turns

@@ -119,6 +119,10 @@ func (c *compiler) declareAgents(s *schemas, id string) {
 			s.closed(path, m, agentFields)
 			r = readAgent(s, path, m)
 		}
+		// Structural aliases share the host review constraint. A local
+		// record name or a step's session policy cannot opt out of it.
+		r.review = r.output.same(c.contracts.known["ReviewResult"])
+		r.reviewPR = r.review && r.ports["pr"].accepts(c.contracts.known["PullRequest"])
 		r.Owner = id
 		key := AgentKey(id, name)
 		r.Agent = c.Registry.Roles[key].Agent
@@ -262,7 +266,7 @@ func agentCopy(s *schemas, r Role, local scope) (copy AgentCopy) {
 
 func (p Plan) PanelMember(e Effect) bool {
 	loc := p.Location(e.Path)
-	if e.Workflow != p.panelOwner || e.Session != "fresh" || loc.Event != "ao.reviewTarget" || loc.Branch == "" || loc.Occurrence == "" {
+	if e.Workflow != p.panelOwner || !e.TaskAgent() || loc.Event != "ao.reviewTarget" || loc.Branch == "" || loc.Occurrence == "" {
 		return false
 	}
 	for i, name := range p.panel {
@@ -274,6 +278,7 @@ func (p Plan) PanelMember(e Effect) bool {
 }
 
 type Assignment struct {
+	Session  string `json:"session"`
 	With     Record `json:"with"`
 	Returns  string `json:"returns"`
 	Path     string `json:"path"`

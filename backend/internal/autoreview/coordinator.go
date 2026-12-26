@@ -178,7 +178,11 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 				revision = workflow.Identity(pass, target.State, s.PRs[i].BaseSHA)
 			}
 			eligibility := workflow.Revision(prev, "review-eligibility/"+t.URL, revision)
-			out = append(out, workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility))
+			fact := workflow.Evidence("ao.reviewTarget", target, pass, head, eligibility)
+			// The tracked provider URL includes the repository. Neither a
+			// model result nor a new comparison can redirect this identity.
+			fact.ConversationSubject = head.Scope
+			out = append(out, fact)
 		}
 	}
 	if custom {

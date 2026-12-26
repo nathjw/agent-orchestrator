@@ -45,7 +45,7 @@ func TestFreshAgentContracts(t *testing.T) {
 		{"source: Artifact", "source: Receipt", "agents.architect.returns"},
 		{"documents: $in.files", "documents: $in.prompt", "with.documents"},
 		{"returns: Assessment", "returns: Risk", "steps.0.returns"},
-		{"session: fresh", "session: lead", "steps.0.agent"},
+		{"session: fresh", "session: lead", "steps.0.session"},
 		{"architect:", "security-reviewer:", "steps.0.agent"},
 	} {
 		src := strings.Replace(docs[0].Source, tc.from, tc.to, 1)

@@ -6,6 +6,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// Session on a pinned role is the registry default. Lifetime belongs to
+// each invocation, even when two steps bind the same declaration.
+func taskAgentSession(session string) bool { return session == "fresh" || session == "reuse" }
+func (e Effect) TaskAgent() bool           { return taskAgentSession(e.Session) }
+func (r Role) TaskAgent() bool             { return r.Owner != "" && taskAgentSession(r.Session) }
+
 func readAgent(s *schemas, path string, m Record) Role {
 	field := func(key string, limit int) string {
 		v, _ := m[key].(string)

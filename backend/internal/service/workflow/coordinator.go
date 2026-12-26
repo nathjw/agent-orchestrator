@@ -342,7 +342,7 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 	// known unsent, including claims explicitly returned by preflight.
 	for _, cmd := range open {
 		e := s.Pending[cmd.Path]
-		if cmd.Status == "pending" && e.Session == "fresh" && e.Key == cmd.EffectKey {
+		if cmd.Status == "pending" && e.TaskAgent() && e.Key == cmd.EffectKey {
 			if in.UnsentReaders == nil {
 				in.UnsentReaders = map[string]bool{}
 			}
@@ -379,6 +379,9 @@ func reduce(ctx context.Context, q *gen.Queries, r gen.WorkflowRun, s flow.RunSt
 		resource := ""
 		if e.Resource != "" {
 			resource = e.Resource + "/" + r.Root
+			if e.Session == "reuse" {
+				resource = flow.Identity(r.Root, r.Epoch, r.ID, r.Snapshot, e.Resource)
+			}
 			if e.Resource == "lead" && r.Checkout != "" {
 				resource = "checkout/" + r.Checkout
 			}

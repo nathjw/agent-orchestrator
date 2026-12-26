@@ -53,6 +53,7 @@ function insertion(kind: StepKind) {
 function inspectorSummary(node: FlowNode) {
 	const lane = node.scope.lane === "parallel" ? "Branch" : node.scope.lane === "watch" ? "Handler" : "Step";
 	const session = node.value.session === "fresh" ? "New conversation · Shared worktree" :
+		node.value.session === "reuse" ? "Continue conversation · Shared worktree" :
 		node.value.session === "lead" ? "Task lead" : "Check session";
 	return lane + " " + (node.index + 1) + " of " + node.scope.rows.length + " · " +
 		(node.kind === "agent" ? session : node.detail);

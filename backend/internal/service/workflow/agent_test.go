@@ -31,8 +31,26 @@ func (h *harness) agentScope(ctx context.Context, id domain.SessionID) context.C
 // far the receiver got before losing the scheduler's acknowledgement.
 func claimedReader(t *testing.T) (*harness, *Implementation, Claim) {
 	t.Helper()
+	return claimedWriter(t, "fresh")
+}
+
+func claimedWriter(t *testing.T, policy string) (*harness, *Implementation, Claim) {
+	t.Helper()
 	h := fixture(t, implementation, false)
-	host := livePlanning(h, "team.specification@1")
+	ref := "team.specification@1"
+	if policy == "reuse" {
+		for _, d := range flow.ExampleDefinitions() {
+			if d.Ref == ref {
+				ref = "lab.specification@1"
+				d.Source = strings.ReplaceAll(strings.Replace(d.Source, d.Ref, ref, 1), "session: fresh", "session: reuse")
+				d.Document, d.Ref = "", ref
+				_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+				must(t, err)
+				break
+			}
+		}
+	}
+	host := livePlanning(h, ref)
 	host.scheduleReader = func(func() error) {}
 	advanceLive(h, host)
 	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
@@ -94,7 +112,7 @@ func (a *controlledAgents) Spawn(ctx context.Context, cfg ports.SpawnConfig) (do
 	if err != nil || !ok || root.ID != cfg.ParentSessionID || !cfg.PinNewSessionAccount {
 		return domain.Session{}, 0, 0, ErrStale
 	}
-	rec, _, err := a.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: root.ProjectID, TaskParentID: root.ID, Mode: cfg.RequestedMode, Kind: domain.KindTaskAgent, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, Metadata: domain.SessionMetadata{WorkspacePath: root.Metadata.WorkspacePath, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: a.now}, CreatedAt: a.now, UpdatedAt: a.now})
+	rec, _, err := a.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: root.ProjectID, TaskParentID: root.ID, Mode: cfg.RequestedMode, Kind: domain.KindTaskAgent, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, Metadata: domain.SessionMetadata{ProviderConversationID: "thread-" + cfg.ClientRequestID, WorkspacePath: root.Metadata.WorkspacePath, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: a.now}, CreatedAt: a.now, UpdatedAt: a.now})
 	if err != nil {
 		return domain.Session{}, 0, 0, err
 	}

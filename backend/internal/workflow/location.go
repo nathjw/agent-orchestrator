@@ -21,7 +21,7 @@ type Location struct {
 }
 
 func (p Plan) Location(path string) Location {
-	return p.locate(path, nil, nil)
+	return p.locate(path, nil, nil, nil)
 }
 
 // Invocation identifies one dynamic call including its enclosing rounds,
@@ -32,14 +32,14 @@ type Invocation struct {
 
 func (p Plan) Invocations(path string) []Invocation {
 	var calls []Invocation
-	loc := p.locate(path, func(call Invocation) { calls = append(calls, call) }, nil)
+	loc := p.locate(path, func(call Invocation) { calls = append(calls, call) }, nil, nil)
 	if loc.Node == "" {
 		return nil
 	}
 	return calls
 }
 
-func (p Plan) locate(path string, visit func(Invocation), resolved **node) (loc Location) {
+func (p Plan) locate(path string, visit func(Invocation), resolved **node, parents *conversationParents) (loc Location) {
 	if p.root == nil || !strings.HasPrefix(path, "$/") {
 		return
 	}
@@ -65,6 +65,12 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node) (loc 
 			if len(parts) == 2 {
 				loc.Node = prefix
 				return
+			}
+			if parents != nil {
+				if loc.Occurrence != "" {
+					parents.events = append(parents.events, loc.Occurrence)
+				}
+				parents.rounds = len(loc.Iterations)
 			}
 			loc.Occurrence = parts[2]
 			parts = parts[3:]
@@ -146,7 +152,7 @@ func (e Effect) MatchesEvidence() bool { return e.Evidence == digest(e.Inputs) }
 // Never return literal values or infer a source by matching file contents.
 func (p Plan) InputOrigins(path string) map[string]string {
 	var step *node
-	p.locate(path, nil, &step)
+	p.locate(path, nil, &step, nil)
 	if step == nil {
 		return nil
 	}
@@ -159,4 +165,44 @@ func (p Plan) InputOrigins(path string) map[string]string {
 		}
 	}
 	return origins
+}
+
+// A watch entered inside another invocation owns its own subscription.
+// Preserve all enclosing watch occurrences and rounds before that boundary.
+type conversationParents struct {
+	events []string
+	rounds int
+}
+
+func (p Plan) conversationScope(s RunState, e Effect, waits []Subject) (string, string) {
+	var parents conversationParents
+	loc := p.locate(e.Path, nil, nil, &parents)
+	rounds := loc.Iterations
+	basis, subject := "step", ""
+	if len(rounds) > parents.rounds {
+		// Only the innermost revision loop varies within one conversation.
+		rounds = rounds[:len(rounds)-1]
+		basis = "revision"
+	}
+	if loc.Occurrence != "" {
+		basis, subject = "subject", s.Facts[loc.Occurrence].ConversationSubject
+		if subject == "" {
+			basis, subject = "occurrence", loc.Occurrence
+		}
+	}
+	if len(waits) > 0 {
+		// A handler can also inherit or select a wait. Include both
+		// identities without mixing event eligibility or head revisions
+		// from the combined effect subjects into the conversation.
+		scopes := make([]string, len(waits))
+		for i, sub := range waits {
+			scopes[i] = sub.Scope
+		}
+		if loc.Occurrence == "" {
+			basis, subject = "wait", Identity(scopes)
+		} else {
+			basis, subject = basis+"+wait", Identity(subject, scopes)
+		}
+	}
+	return "conversation/" + Identity(s.Run, s.Plan, e.Workflow, loc.Node, parents.events, rounds, basis, subject), basis
 }

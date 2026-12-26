@@ -76,7 +76,7 @@ func (step *StepView) review(e flow.Effect, s flow.RunState) {
 	case "ao.submitReview":
 		value = e.Inputs["report"]
 	default:
-		if e.Session == "fresh" && step.ReviewPass != "" && step.Received {
+		if e.TaskAgent() && step.ReviewPass != "" && step.Received {
 			value = s.Replies[e.Key].Result
 		}
 	}

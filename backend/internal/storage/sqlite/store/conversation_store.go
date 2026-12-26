@@ -2863,6 +2863,7 @@ func workflowBatch(rows []gen.SelectQueuedConversationBatchRow, dispatch bool) [
 
 // WorkflowTurnAdmission checks a reserved workflow message under Chat's
 // writer lock. Settings are available at the final provider input boundary.
+// A definitive refusal may wrap ErrWorkflowTurnRevoked with a safe reason.
 type WorkflowTurnAdmission func(context.Context, *gen.Queries, string, string, *ports.ChatTurnSettings) (bool, error)
 
 func (s *Store) SetWorkflowTurnAdmission(admit WorkflowTurnAdmission) {
@@ -2906,15 +2907,15 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				break
 			}
 			admitted, err := s.admitWorkflowTurn(ctx, q, request, rows[0].ID, nil)
-			if err != nil {
+			if err != nil && !errors.Is(err, domain.ErrWorkflowTurnRevoked) {
 				return err
 			}
-			if admitted {
+			if admitted && err == nil {
 				break
 			}
 			if err := q.SettleConversationTurn(ctx, gen.SettleConversationTurnParams{
 				ID: rows[0].ID, State: domain.TurnStateCancelled, CompletedAt: timeToNullTime(now),
-				ErrorMessage: "Workflow assignment revoked before dispatch",
+				ErrorMessage: domain.WorkflowRefusalReason(err, "Workflow assignment revoked before dispatch"),
 			}); err != nil {
 				return err
 			}
@@ -3262,6 +3263,18 @@ func (s *Store) CancelAllQueuedTurns(
 		return fmt.Errorf("cancel all queued turns for %s: %w", conversationID, err)
 	}
 	return nil
+}
+
+// CancelRevokedWorkflowTurn records a final admission refusal before provider I/O.
+// Generic cancellation must leave a pending promotion's delivery uncertain.
+func (s *Store) CancelRevokedWorkflowTurn(ctx context.Context, conversationID, turnID string, cause error, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.CancelRevokedWorkflowTurn(ctx, gen.CancelRevokedWorkflowTurnParams{
+		ConversationID: conversationID, ID: turnID, CompletedAt: timeToNullTime(now),
+		ErrorMessage: domain.WorkflowRefusalReason(cause, domain.ErrWorkflowTurnRevoked.Error()),
+	})
+	return expectBatchRow("cancel revoked workflow turn", turnID, rows, err)
 }
 
 // CancelQueuedTurnByID removes one undispatched queue item without disturbing

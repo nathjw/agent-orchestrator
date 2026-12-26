@@ -566,6 +566,36 @@ func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQ
 	return err
 }
 
+const cancelRevokedWorkflowTurn = `-- name: CancelRevokedWorkflowTurn :execrows
+UPDATE conversation_turns
+SET state = 'cancelled', completed_at = ?, error_message = ?, promotion_started_at = NULL
+WHERE id = ? AND conversation_id = ? AND state = 'queued'
+  AND started_at IS NULL AND provider_input_text = '' AND provider_turn_id = ''
+  AND promoted_to_turn_id IS NULL AND NOT batched_input
+`
+
+type CancelRevokedWorkflowTurnParams struct {
+	CompletedAt    sql.NullTime
+	ErrorMessage   string
+	ID             string
+	ConversationID string
+}
+
+// Only a definitive workflow refusal at provider admission can cancel
+// an already claimed queue entry and clear its reversible reservation.
+func (q *Queries) CancelRevokedWorkflowTurn(ctx context.Context, arg CancelRevokedWorkflowTurnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, cancelRevokedWorkflowTurn,
+		arg.CompletedAt,
+		arg.ErrorMessage,
+		arg.ID,
+		arg.ConversationID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const completeQueuedConversationBatchMember = `-- name: CompleteQueuedConversationBatchMember :execrows
 UPDATE conversation_turns
 SET state = 'completed',

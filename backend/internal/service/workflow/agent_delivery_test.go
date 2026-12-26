@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,52 +30,97 @@ func (h *harness) delivery(c Claim) domain.CoordinationWork {
 }
 
 // Reproduce the two review targets using the three project templates, panel
-// and caller. The compiler still only accepts fresh. Only this test supplies
-// predecessors, after the replacement comparison has its own reservation.
+// and caller. Only the authored step policies select continuations.
 func TestWorkflowPanelConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		continued int
+	}{{"fresh", 0}, {"mixed", 2}, {"reuse", 3}} {
+		t.Run(tc.name, func(t *testing.T) { panelConversation(t, tc.continued) })
+	}
+}
+func conversationPanel(t *testing.T, continued int) (*harness, *Implementation, domain.PullRequest, *publication, Pin, *reviewWorkspace) {
 	h := fixture(t, implementation, false)
+	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now, Config: domain.ProjectConfig{AutoReview: true, Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}))
 	raw, err := os.ReadFile("testdata/development.yaml")
 	must(t, err)
 	docs := strings.Split(string(raw), "---\n")
 	require.Len(t, docs, 5)
-	reg := flow.SimulationRegistry()
-	reg.Templates = map[string]string{"lab.general-reviewer@1": docs[0], "lab.context-reviewer@1": docs[1], "lab.security-reviewer@1": docs[2]}
-	plan, err := flow.Compile("lab.general-development@2", map[string]string{"lab.development-review@2": docs[3], "lab.general-development@2": docs[4]}, reg)
-	must(t, err)
-	settings := map[string]flow.TaskAgentSettings{}
-	for _, name := range plan.PanelRoles() {
-		r := plan.PanelRole(name)
-		settings[plan.PanelAgentKey(name)] = flow.TaskAgentSettings{Model: r.Model, Effort: r.Effort}
+	docs[3] = strings.Replace(docs[3], "session: fresh", "session: reuse", continued)
+	for i, ref := range []string{"lab.general-reviewer@1", "lab.context-reviewer@1", "lab.security-reviewer@1"} {
+		_, err = h.Store.AgentTemplates(h.ctx, "project", flow.TemplateRequest{Operation: "publish", Ref: ref, Source: docs[i]})
+		must(t, err)
 	}
-	h.launch.Plan, err = plan.WithAgents(settings, testPublisher)
+	const ref = "lab.general-development@2"
+	caller := flow.Definition{Ref: ref, Source: docs[4]}
+	for _, d := range []flow.Definition{{Ref: "lab.development-review@2", Source: docs[3]}, caller} {
+		_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
+		must(t, err)
+	}
+	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { return testPublisher, nil })
+	review := &flow.ReviewerSelection{Worker: "codex"}
+	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", caller, review)
 	must(t, err)
+	require.NotNil(t, preview.Panel)
+	require.NotEmpty(t, preview.Panel.Key, preview.Panel.Blocker)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex", Review: review, PanelKey: preview.Panel.Key, Publisher: preview.WorkflowPublisher})
+	must(t, err)
+	rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{
+		ClientRequestID: "conversation-panel", ClientRequestHash: "launch", WorkflowRef: ref, WorkflowLaunch: launch,
+		ProjectID: "project", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+		AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerCodex,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now,
+	})
+	must(t, err)
+	must(t, h.Store.CommitClientRequestSession(h.ctx, rec.ID))
+	h.id.Root = rec.ID
+	h.launch.Run, h.launch.Live = h.id, true
+	must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "test", false))
+	ws := workspaceFixture(h)
+	plan, err := flow.PinnedImplementation(launch.Graph, launch.Snapshot, ref, false, false)
+	must(t, err)
+	h.launch.Plan = plan
 	h.launch.Timeout = time.Hour
 	file := h.pin("brief")
 	h.launch.Pins = []Pin{file}
 	h.launch.Inputs["files"] = []any{file.Ref()}
 	h.now = h.now.Add(2 * time.Minute)
-	_, err = h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
-	must(t, err)
-	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/repo/pull/1", BaseSHA: "base", Author: "owner"}
+	pr := domain.PullRequest{SessionID: h.id.Root, Number: 1, URL: "https://github.com/org/alpha/pull/1", BaseSHA: ws.base["alpha"], Author: "owner"}
 	pub := &publication{}
-	panel := &Panel{Roles: plan.PanelRoles(), Publish: pub.Publish, Lookup: pub.Lookup, Comparison: func(_ context.Context, c flow.Check) (flow.Record, error) {
-		return flow.Record{"url": c.PRURL, "head": c.HeadSHA, "repository": "org/repo", "base": "base"}, nil
-	}}
+	panel := &Panel{Roles: plan.PanelRoles(), Publish: pub.Publish, Lookup: pub.Lookup}
 	a := bindPanel(h, panel)
+	target := publicationTarget{ws.provider, testPublisher, a}
+	panel.Comparison, panel.checkAgent = target.comparison, target.checkAgent
+	h.Reviewers, h.ReviewProvider = a.Review.TaskReviewerSettings, ws.provider
+	panel.Roster, err = h.Reviewers(h.ctx, h.id.Root)
+	must(t, err)
+	require.NotNil(t, launch.Reviewers)
+	require.Equal(t, *launch.Reviewers, panel.Roster)
+	require.NoError(t, plan.CheckReviewers(panel.Roster.Reviewers))
+	require.True(t, panel.valid(a.Plan))
+	return h, a, pr, pub, file, ws
+}
+
+func correctionHead(t *testing.T, ws *reviewWorkspace) string {
+	dir := filepath.Join(ws.root, "alpha")
+	must(t, os.WriteFile(filepath.Join(dir, "file"), []byte("corrected\n"), 0600))
+	sourceGit(t, dir, "commit", "-qam", "correction")
+	ws.head["alpha"] = sourceGit(t, dir, "rev-parse", "HEAD")
+	return ws.head["alpha"]
+}
+
+func panelConversation(t *testing.T, continued int) {
+	h, a, pr, pub, file, ws := conversationPanel(t, continued)
+	panel := a.Panel
 	reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
 		require.Equal(t, pr.HeadSHA, run.TargetSHA)
 		return nil
 	})(a.Review)
-	panel.Roster, err = a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
-	must(t, err)
-	primary := panel.Roster.Reviewers[0].ID
-	panel.Roster.Reviewers = []domain.TaskReviewer{{ID: primary, Harness: domain.ReviewerCodex}, {ID: "intent", Harness: domain.ReviewerCodex}, {ID: "security", Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "gpt-6.3-astra", Effort: "high"}}}
-	_, err = a.Review.SaveTaskReviewerSettings(h.ctx, h.id.Root, panel.Roster)
-	must(t, err)
-	require.True(t, panel.valid(a.Plan))
+
+	firstHead := ws.head["alpha"]
 	testReaders(t, func(prompt string, data assignment) string {
 		require.Equal(t, pr.HeadSHA, data.Inputs["pr"].(flow.Record)["head"])
-		if pr.HeadSHA == "A" && strings.Contains(prompt, "Compare the implementation") {
+		if pr.HeadSHA == firstHead && strings.Contains(prompt, "Compare the implementation") {
 			return `{"approved":false,"summary":"fix","requiredChanges":[{"file":"main.go","line":1,"severity":"high","description":"bug","recommendation":"fix"}],"suggestions":[]}`
 		}
 		return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
@@ -83,8 +129,11 @@ func TestWorkflowPanelConversation(t *testing.T) {
 	sink := &feedbackSink{}
 	h.start()
 	for i, head := range []string{"A", "B"} {
+		if i == 1 {
+			correctionHead(t, ws)
+		}
 		h.now = h.now.Add(time.Minute)
-		pr.HeadSHA, pr.ReviewObservedAt, pr.UpdatedAt = head, h.now, h.now
+		pr.HeadSHA, pr.ReviewObservedAt, pr.UpdatedAt = ws.head["alpha"], h.now, h.now
 		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
 		obs, err := a.Candidates(h.ctx, h.view(), "head-"+head)
 		must(t, err)
@@ -97,44 +146,52 @@ func TestWorkflowPanelConversation(t *testing.T) {
 			require.True(t, ok)
 			claims[c.Effect.Name] = c
 		}
-		for _, role := range []string{"intent", "security", "correctness"} {
+		order := []string{"intent", "security", "correctness"}
+		if i == 1 {
+			order = []string{"correctness", "intent", "security"}
+		}
+		for _, role := range order {
 			c := claims[role]
 			require.Contains(t, panel.Roles, role)
-			if i == 1 && role != "security" {
-				if role == "intent" {
-					wrong := c
-					wrong.previousAgent = prior["correctness"].ID
-					out := a.Execute(h.ctx, wrong)
-					require.Contains(t, out.Failure, "previous workflow assignment")
-					_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(c.Run, c.Effect.Key))
-					must(t, err)
-					require.False(t, found)
-				}
-				c.previousAgent = prior[role].ID
-			}
+			reuse := c.Effect.Session == "reuse"
+			require.Equal(t, 1, c.Effect.Attempt)
+			require.Empty(t, h.view().State.Replies[c.Effect.Key].Key)
 			if i == 1 {
 				previous := prior[role]
 				h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, key string, data assignment) {
+					pin, err := h.AgentArtifact(ctx, id, key, file.Ref().ID, 0)
+					if role == "intent" {
+						must(t, err)
+						require.Equal(t, "brief", string(pin))
+					} else {
+						require.ErrorContains(t, err, "not assigned")
+					}
 					conv, err := h.Store.ConversationForSession(ctx, id)
 					must(t, err)
 					msg, found, err := h.Store.ConversationMessageByClientID(ctx, conv.ID, domain.CoordinationWorkDeliveryID(previous.ID))
 					must(t, err)
-					require.Equal(t, role != "security", found)
+					require.Equal(t, reuse, found)
 					if found {
-						require.Contains(t, msg.Text, `"head":"A"`)
+						require.Contains(t, msg.Text, firstHead)
 						_, err = h.AgentIO(ctx, id, previous.ID, nil)
 						require.Error(t, err)
+						_, err = h.AgentArtifact(ctx, id, previous.ID, file.Ref().ID, 0)
+						require.Error(t, err)
 					}
+					t.Logf("B %s prior chat=%t assigned pins=%d", role, found, len(data.Files))
 				}
 			}
 			must(t, h.perform(h.ctx, c, a))
 			w := h.delivery(c)
 			require.Equal(t, "completed", w.Outcome, w.ErrorMessage)
 			require.Equal(t, "unavailable", w.WakeState)
+			require.Equal(t, i, pub.writes)
+			require.NotEmpty(t, h.view().State.Replies[c.Effect.Key].Result)
+			require.Equal(t, role == "intent", c.Effect.AssignedArtifacts()[file.Ref().ID])
 			if i == 1 {
 				require.NotEqual(t, prior[role].TargetTurnID, w.TargetTurnID)
 				require.NotEqual(t, prior[role].ID, w.ID)
-				require.Equal(t, role != "security", prior[role].TargetSessionID == w.TargetSessionID)
+				require.Equal(t, reuse, prior[role].TargetSessionID == w.TargetSessionID)
 			}
 			prior[role] = w
 			t.Logf("head=%s role=%s operation=%s child=%s work=%s turn=%s outcome=%s", head, role, w.Operation, w.TargetSessionID, w.ID[:18], w.TargetTurnID[:28], w.Outcome)
@@ -142,6 +199,10 @@ func TestWorkflowPanelConversation(t *testing.T) {
 		h.dispatch(a)
 		h.now = h.now.Add(lease + time.Second)
 		h.dispatch(a)
+		require.Equal(t, pr.HeadSHA, pub.saved.PR["head"])
+		require.Equal(t, pr.BaseSHA, pub.saved.PR["base"])
+		require.Len(t, pub.saved.Required, 1-i)
+		t.Logf("pass=%s head=%s base=%s required changes=%d", head, pr.HeadSHA, pr.BaseSHA, len(pub.saved.Required))
 		require.Equal(t, i+1, pub.writes)
 		require.Empty(t, h.view().Commands)
 		if i == 0 {
@@ -165,14 +226,21 @@ func TestWorkflowPanelConversation(t *testing.T) {
 	}
 	children, err := h.Store.ListTaskAgentSessions(h.ctx, h.id.Root)
 	must(t, err)
-	require.Len(t, children, 4)
+	require.Len(t, children, 6-continued)
+	t.Logf("children=%d submissions=%d feedback=%d", len(children), pub.writes, len(sink.inputs))
 	require.Len(t, sink.inputs, 1)
 	_, err = h.Replay(h.ctx, h.id)
 	must(t, err)
 }
 
 func TestWorkflowWriterConversation(t *testing.T) {
-	h, a, first := claimedReader(t)
+	for _, policy := range []string{"fresh", "reuse"} {
+		t.Run(policy, func(t *testing.T) { writerConversation(t, policy) })
+	}
+}
+func writerConversation(t *testing.T, policy string) {
+	reuse := policy == "reuse"
+	h, a, first := claimedWriter(t, policy)
 	const result = `{"content":"first draft"}`
 	testReaders(t, func(string, assignment) string { return result })
 	must(t, h.perform(h.ctx, first, a))
@@ -181,13 +249,17 @@ func TestWorkflowWriterConversation(t *testing.T) {
 	revise := h.gate("revise")
 	must(t, h.Decide(h.ctx, h.id, revise))
 	second := h.claim("specification-writer")
-	second.previousAgent = before.ID
+
 	h.Agents.(*controlledAgents).pauseBeforeSpawn = true
 	must(t, h.perform(h.ctx, second, a))
 	pending := h.delivery(second)
 	require.Equal(t, "pending", pending.Phase)
-	require.Equal(t, "send", pending.Operation)
-	require.Equal(t, before.TargetSessionID, pending.TargetSessionID)
+	if reuse {
+		require.Equal(t, "send", pending.Operation)
+		require.Equal(t, before.TargetSessionID, pending.TargetSessionID)
+	} else {
+		require.Equal(t, "spawn", pending.Operation)
+	}
 	h.restart()
 	agents := h.Agents.(*controlledAgents)
 	agents.pauseAfterDelivery = true
@@ -205,15 +277,22 @@ func TestWorkflowWriterConversation(t *testing.T) {
 	raw, err := h.AgentIO(scoped, id, after.ID, nil)
 	must(t, err)
 	require.Contains(t, raw, revise.Notes)
+	require.Contains(t, raw, "result-"+first.Effect.Key)
+	pin := second.Effect.Inputs["previous"].(flow.Ref)
+	draft, err := h.AgentArtifact(scoped, id, after.ID, pin.ID, 0)
+	must(t, err)
+	require.Equal(t, "first draft", string(draft))
 	conv, err := h.Store.ConversationForSession(h.ctx, id)
 	must(t, err)
 	for _, w := range []domain.CoordinationWork{before, after} {
 		msg, ok, err := h.Store.ConversationMessageByClientID(h.ctx, conv.ID, domain.CoordinationWorkDeliveryID(w.ID))
 		must(t, err)
-		require.True(t, ok)
-		require.Contains(t, msg.Text, "--assignment "+w.ID)
+		require.Equal(t, reuse || w.ID == after.ID, ok)
+		if ok {
+			require.Contains(t, msg.Text, "--assignment "+w.ID)
+		}
 	}
-	payload := result
+	payload := `{"content":"revised draft"}`
 	_, err = h.AgentIO(scoped, id, before.ID, &payload)
 	require.Error(t, err)
 	_, err = h.AgentIO(scoped, id, after.ID, &payload)
@@ -230,8 +309,35 @@ func TestWorkflowWriterConversation(t *testing.T) {
 	require.Equal(t, before.ID, h.delivery(first).ID)
 	children, err := h.Store.ListTaskAgentSessions(h.ctx, h.id.Root)
 	must(t, err)
-	require.Len(t, children, 1)
-	require.Equal(t, domain.CoordinationWorkDeliveryID(before.ID), children[0].ClientRequestID)
+	require.Equal(t, reuse, before.TargetSessionID == after.TargetSessionID)
+	require.Len(t, children, map[bool]int{true: 1, false: 2}[reuse])
+	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+	must(t, err)
+	var recorded []*flow.Conversation
+	for _, step := range view.Steps {
+		if step.Conversation != nil {
+			recorded = append(recorded, step.Conversation)
+		}
+	}
+	recordInspection(t, "spec-"+policy, view)
+	require.Len(t, recorded, 2)
+	require.Equal(t, "new", recorded[0].State)
+	require.Equal(t, reuse, recorded[0].Scope == recorded[1].Scope)
+	require.Equal(t, reuse, before.ID == recorded[1].Previous)
+	require.Equal(t, reuse, recorded[1].State == "continued")
+	approve := h.gate("approve")
+	candidate := h.view().State.Pending[h.view().Commands[0].Path].Inputs["candidate"]
+	require.Equal(t, h.view().State.Results[second.Effect.Path], candidate)
+	must(t, h.Decide(h.ctx, h.id, approve))
+	require.Equal(t, candidate, h.view().State.Pending[h.view().Commands[0].Path].Inputs["file"])
+	seq, err := h.Store.LatestSeq(h.ctx)
+	must(t, err)
+	_, err = h.Replay(h.ctx, h.id)
+	must(t, err)
+	unchanged, err := h.Store.LatestSeq(h.ctx)
+	must(t, err)
+	require.Equal(t, seq, unchanged)
+	t.Logf("notes=%q previous=%q approved=%q children=%d second=%s replay writes=0", revise.Notes, draft, "revised draft", len(children), recorded[1].State)
 	must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
 		for _, w := range []domain.CoordinationWork{before, after} {
 			cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
@@ -240,7 +346,11 @@ func TestWorkflowWriterConversation(t *testing.T) {
 			}
 			require.Equal(t, "settled", cmd.Status)
 			require.Equal(t, w.TargetTurnID, cmd.ResultTurn)
-			require.Equal(t, result, cmd.ResultJson)
+			if w.ID == before.ID {
+				require.Equal(t, result, cmd.ResultJson)
+			} else {
+				require.Equal(t, payload, cmd.ResultJson)
+			}
 			t.Logf("writer child=%s work=%s turn=%s receipt=%s wake=%s", id, w.ID[:18], w.TargetTurnID[:28], cmd.Status, w.WakeState)
 		}
 		return nil
@@ -249,6 +359,11 @@ func TestWorkflowWriterConversation(t *testing.T) {
 
 // Both versions exist throughout both turns. The binding alone grants access.
 func TestWorkflowConversationPins(t *testing.T) {
+	t.Run("current", func(t *testing.T) { conversationPins(t, false) })
+	t.Run("changed account", func(t *testing.T) { conversationPins(t, true) })
+}
+
+func conversationPins(t *testing.T, changeAccount bool) {
 	h := fixture(t, implementation, false)
 	old, current := h.pin("original"), h.pin("\x00\xffreplacement")
 	const ref = "lab.drafts@1"
@@ -268,7 +383,7 @@ steps:
   - repeat: 2
     initial: {source: $in.first}
     steps:
-      - {id: write, agent: writer, session: fresh, prompt: Draft, with: {source: $state.source}, returns: Artifact}
+      - {id: write, agent: writer, session: reuse, prompt: Draft, with: {source: $state.source}, returns: Artifact}
       - {id: decision, human: Approve, with: {candidate: $write}, choices: [approve, revise]}
       - if: {eq: [$decision.choice, approve]}
         then:
@@ -286,7 +401,19 @@ steps:
 	var previous string
 	for _, pin := range []Pin{old, current} {
 		c := h.claim("writer")
-		c.previousAgent = previous
+		if changeAccount && previous != "" {
+			prior, _, err := h.Store.GetCoordinationWork(h.ctx, previous)
+			must(t, err)
+			must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+				return q.BindSessionAgentAccount(h.ctx, gen.BindSessionAgentAccountParams{SessionID: string(prior.TargetSessionID), Provider: "codex", AccountID: "different", BoundAt: h.now})
+			}))
+			must(t, h.perform(h.ctx, c, a))
+			require.Contains(t, h.view().State.Replies[c.Effect.Key].Failure, "account changed")
+			_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(c.Run, c.Effect.Key))
+			must(t, err)
+			require.False(t, found)
+			return
+		}
 		h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, key string, data assignment) {
 			require.Len(t, data.Files, 1)
 			require.Equal(t, "plan.md", data.Files[pin.Ref().ID].Name)
@@ -325,16 +452,31 @@ func (m *uncertainAgentMessenger) Submit(context.Context, domain.SessionID, stri
 	return coordination.ErrDeliveryUncertain
 }
 
+func refusedConversation(t *testing.T, h *harness, request string) *flow.Conversation {
+	t.Helper()
+	view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+	must(t, err)
+	for _, step := range view.Steps {
+		if step.AgentRequest == request {
+			require.NotNil(t, step.Conversation)
+			require.Equal(t, "blocked", step.Conversation.State)
+			return step.Conversation
+		}
+	}
+	t.Fatal("missing refused assignment")
+	return nil
+}
+
 func TestWorkflowFollowupFences(t *testing.T) {
-	for _, scenario := range []string{"unknown", "cancel", "locked", "stopping", "paused", "queued", "queued cancel", "queued superseded", "queued effort", "effort", "rollback", "branch", "branch after", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
+	for _, scenario := range []string{"unknown", "cancel", "cancel then lock", "locked", "archived", "context", "hibernated", "stopping", "paused", "queued", "queued cancel", "queued superseded", "queued effort", "queued locked", "queued locked after claim", "effort", "rollback", "branch", "branch after", "approximate replay", "truncated replay", "reset", "target changed", "ordinary", "wrong parent", "claim changed", "dispatch restart"} {
 		t.Run(scenario, func(t *testing.T) {
-			h, a, first := claimedReader(t)
+			h, a, first := claimedWriter(t, "reuse")
 			testReaders(t, func(string, assignment) string { return `{"content":"draft"}` })
 			must(t, h.perform(h.ctx, first, a))
 			before := h.delivery(first)
 			must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
 			second := h.claim("specification-writer")
-			second.previousAgent = before.ID
+
 			h.Agents.(*controlledAgents).pauseBeforeSpawn = true
 			must(t, h.perform(h.ctx, second, a))
 			w := h.delivery(second)
@@ -355,14 +497,18 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				deps.Messenger = uncertain
 			case "cancel":
 				h.observe(Observation{Source: "cancel", Stop: "cancelled"})
+			case "cancel then lock":
+				deps.AdmitWorkflowAgent = func(context.Context, domain.CoordinationWork) error {
+					return errors.Join(coordination.ErrAssignmentRevoked, errors.New("private diagnostic"))
+				}
 			case "paused":
 				_, err := h.Store.ReserveCooperativePause(h.ctx, domain.CooperativePause{ID: "hold", CallerSessionID: h.id.Root, TargetSessionID: id, Checkpoint: "before turn", Reason: "wait", CreatedAt: h.now})
 				must(t, err)
 			case "stopping":
 				must(t, h.Store.SetTaskAgentStopPending(h.ctx, id, true))
-			case "queued", "queued cancel", "queued superseded", "queued effort":
+			case "queued", "queued cancel", "queued superseded", "queued effort", "queued locked", "queued locked after claim":
 				agents.queueOnly = true
-			case "effort", "rollback", "branch", "branch after":
+			case "effort", "rollback", "branch", "branch after", "approximate replay", "truncated replay", "reset":
 				conv, err := h.Store.ConversationForSession(h.ctx, id)
 				must(t, err)
 				switch scenario {
@@ -373,16 +519,43 @@ func TestWorkflowFollowupFences(t *testing.T) {
 					n, err := h.Store.RollbackTurns(h.ctx, conv.ID, before.TargetTurnID, h.now)
 					must(t, err)
 					require.Equal(t, 1, n)
-				case "branch", "branch after":
+				case "reset":
+					must(t, h.Store.UpsertActivity(h.ctx, conv.ID, "", domain.ConversationActivity{
+						ID: "reset", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted,
+						ProviderItemID: domain.ConversationContextResetProviderItemID(id), Summary: "Agent context reset.",
+					}, h.now))
+				case "branch", "branch after", "approximate replay", "truncated replay":
 					branch := domain.ConversationBranch{ID: "fork", ConversationID: conv.ID, ParentBranchID: conv.ActiveBranchID, ProviderConversationID: "new-thread"}
-					if scenario == "branch after" {
+					if scenario == "truncated replay" || scenario == "approximate replay" {
+						branch.Strategy = domain.ConversationBranchStrategyApproximateContext
+						branch.ReplayTruncated = scenario == "truncated replay"
+						branch.ReplayCutoffSequence = conv.LatestSequence
+					}
+					if scenario != "branch" {
 						branch.ForkAfterTurnID, branch.ForkAfterSequence = before.TargetTurnID, conv.LatestSequence
 					} else {
 						branch.ReplacedTurnID = before.TargetTurnID
 					}
 					must(t, h.Store.CreateAndActivateConversationBranch(h.ctx, id, branch, "fork-gen", h.now))
+					if scenario == "truncated replay" {
+						// A subsequent exact fork cannot restore an omitted ancestor.
+						branch = domain.ConversationBranch{ID: "native", ConversationID: conv.ID, ParentBranchID: branch.ID, ProviderConversationID: "after-replay", ForkAfterTurnID: before.TargetTurnID, ForkAfterSequence: conv.LatestSequence}
+						must(t, h.Store.CreateAndActivateConversationBranch(h.ctx, id, branch, "native-gen", h.now))
+					}
 				}
 				require.Equal(t, "completed", h.delivery(first).Outcome)
+			case "hibernated":
+				rec, ok, err := h.Store.GetSession(h.ctx, id)
+				must(t, err)
+				require.True(t, ok)
+				ok, err = h.Store.SetSessionHibernated(h.ctx, id, rec.Revision, &h.now)
+				must(t, err)
+				require.True(t, ok)
+			case "context":
+				_, err := h.Store.MutateSessionRecord(h.ctx, id, func(r *domain.SessionRecord) (bool, error) { r.Metadata.ProviderConversationID = ""; return true, nil })
+				must(t, err)
+			case "archived":
+				must(t, h.Store.SetTaskAgentState(h.ctx, id, true, true, h.now))
 			case "locked":
 				must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
 			case "ordinary":
@@ -425,6 +598,18 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				conv, err := h.Store.ConversationForSession(h.ctx, id)
 				must(t, err)
 				switch scenario {
+				case "queued locked":
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+				case "queued locked after claim":
+					batch, err := h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+					must(t, err)
+					require.Len(t, batch, 1)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					msg := ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID,
+						Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
+					err = h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg)
+					require.ErrorIs(t, err, domain.ErrWorkflowTurnRevoked)
+					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, got.TargetTurnID, err, h.now))
 				case "queued cancel":
 					h.observe(Observation{Source: "cancel", Stop: "cancelled"})
 				case "queued superseded":
@@ -444,8 +629,29 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				require.Equal(t, domain.TurnStateCancelled, turn.State)
 				require.Empty(t, turn.ProviderInputText)
 				require.Empty(t, turn.ProviderTurnID)
+				locked := strings.HasPrefix(scenario, "queued locked")
+				if locked {
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+					h.restart()
+				}
 				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, got.ID))
 				require.Equal(t, "cancelled", h.delivery(second).Outcome)
+				if scenario == "queued superseded" || locked {
+					a.Coordinator = h.Coordinator
+					h.now = h.now.Add(lease + time.Second)
+					must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+					if locked {
+						require.Contains(t, turn.ErrorMessage, "locked")
+						require.Equal(t, turn.ErrorMessage, refusedConversation(t, h, got.ID).Reason)
+						return
+					}
+					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+						cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
+						require.Equal(t, "retired", cmd.Status)
+						require.Empty(t, cmd.AgentPrevious)
+						return err
+					}))
+				}
 				return
 			}
 			if scenario == "queued" {
@@ -476,10 +682,36 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				must(t, h.Store.RecordProviderInput(h.ctx, got.TargetTurnID, msg))
 				return
 			}
-			if scenario == "dispatch restart" || scenario == "branch after" {
+			if scenario == "dispatch restart" || scenario == "branch after" || scenario == "hibernated" {
 				require.Equal(t, "running", got.Phase)
 				require.NotEmpty(t, got.TargetTurnID)
 				return
+			}
+			if scenario == "locked" || scenario == "cancel then lock" || scenario == "context" || scenario == "archived" || scenario == "stopping" || scenario == "reset" || strings.HasSuffix(scenario, " replay") {
+				if scenario == "locked" || scenario == "cancel then lock" {
+					// Reverse the lock state before recovering the refusal from disk.
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, scenario == "cancel then lock", false, h.now))
+					h.restart()
+				}
+				a.Coordinator = h.Coordinator
+				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+				problem := refusedConversation(t, h, w.ID)
+				require.Equal(t, got.ErrorMessage, problem.Reason)
+				if scenario == "cancel then lock" {
+					require.Equal(t, "Workflow assignment revoked before delivery", got.ErrorMessage)
+					return
+				}
+				reason := map[string]string{"locked": "locked", "archived": "archived", "stopping": "stopped"}[scenario]
+				if reason == "" {
+					reason = "chat context"
+				}
+				require.Contains(t, problem.Reason, reason)
+				t.Log(problem.Reason)
+				if scenario == "locked" {
+					view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+					must(t, err)
+					recordInspection(t, "spec-locked", view)
+				}
 			}
 			require.Empty(t, got.TargetTurnID)
 			scoped := h.agentScope(h.ctx, id)
@@ -501,4 +733,320 @@ func TestWorkflowFollowupFences(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Hold one real chat turn open while its review target is superseded.
+// The later pass may continue the conversation only after reconciliation.
+func TestWorkflowPanelConversationSuperseded(t *testing.T) {
+	h, a, pr, pub, _, ws := conversationPanel(t, 3)
+	reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
+		require.Equal(t, ws.head["alpha"], run.TargetSHA)
+		return nil
+	})(a.Review)
+	h.start()
+	observe := func(head string) {
+		h.now = h.now.Add(time.Minute)
+		pr.HeadSHA, pr.ReviewObservedAt, pr.UpdatedAt = head, h.now, h.now
+		must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
+		obs, err := a.Candidates(h.ctx, h.view(), "target-"+head)
+		must(t, err)
+		h.observe(obs)
+		h.dispatch(a)
+	}
+	observe(ws.head["alpha"])
+	old, ok, err := h.claimOne()
+	must(t, err)
+	require.True(t, ok)
+	agents := h.Agents.(*controlledAgents)
+	agents.pauseAfterDelivery = true
+	must(t, h.perform(h.ctx, old, a))
+	w := h.delivery(old)
+	require.Equal(t, "running", w.Phase)
+	pr.HeadSHA = correctionHead(t, ws)
+	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
+	h.observe(Observation{Source: "replace", Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, pr.HeadSHA)}})
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	must(t, a.Review.RetireWorkflowPass(h.ctx, h.id.Root, runs[0].ID))
+	payload := `{"approved":true,"summary":"old","requiredChanges":[],"suggestions":[]}`
+	_, err = h.AgentIO(h.agentScope(h.ctx, w.TargetSessionID), w.TargetSessionID, w.ID, &payload)
+	require.Error(t, err)
+	observe(pr.HeadSHA)
+	agents.pauseAfterDelivery = false
+	testReaders(t, func(_ string, data assignment) string {
+		require.Equal(t, pr.HeadSHA, data.Inputs["pr"].(flow.Record)["head"])
+		return strings.Replace(payload, "old", "current", 1)
+	})
+	for range 2 {
+		h.dispatch(a)
+	}
+	_, ok, err = h.claimOne()
+	must(t, err)
+	require.False(t, ok)
+	require.Zero(t, pub.writes)
+	conv, err := h.Store.ConversationForSession(h.ctx, w.TargetSessionID)
+	must(t, err)
+	must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, domain.TurnStateCompleted, "", h.now))
+	must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, w.ID))
+	must(t, h.Reconcile(h.ctx, h.id, old.Effect.Key, a))
+	next := h.claim(old.Effect.Name)
+	must(t, h.perform(h.ctx, next, a))
+	second := h.delivery(next)
+	require.Equal(t, w.TargetSessionID, second.TargetSessionID)
+	require.NotEqual(t, w.TargetTurnID, second.TargetTurnID)
+	require.Equal(t, 1, next.Effect.Attempt)
+	require.Equal(t, "completed", second.Outcome)
+	h.dispatch(a)
+	require.Equal(t, 1, pub.writes)
+	require.NotContains(t, pub.saved.Body, "old")
+	h.now = h.now.Add(lease + time.Second)
+	h.dispatch(a)
+	t.Log("A submission revoked, B siblings progressed, same child resumed after settlement, only B submitted")
+	pr.URL = "https://github.com/org/beta/pull/1"
+	pr.BaseSHA = ws.base["beta"]
+	observe(ws.head["beta"])
+	testReaders(t, func(_ string, data assignment) string {
+		require.Equal(t, "org/beta", data.Inputs["pr"].(flow.Record)["repository"])
+		return payload
+	})
+	for range 3 {
+		c, ok, err := h.claimOne()
+		must(t, err)
+		require.True(t, ok)
+		must(t, h.perform(h.ctx, c, a))
+		require.Equal(t, "spawn", h.delivery(c).Operation)
+	}
+	children, err := h.Store.ListTaskAgentSessions(h.ctx, h.id.Root)
+	must(t, err)
+	require.Len(t, children, 6)
+	t.Log("same PR number in another repository started three distinct conversations")
+}
+
+// Head C must be able to resume the last completed turn when B was
+// definitively never dispatched, even if Chat acknowledged its queue entry.
+func TestWorkflowPanelUnsent(t *testing.T) {
+	for _, scenario := range []string{"queued superseded", "locked before launch", "locked after reservation", "revoked after claim", "uncertain claim", "cancelled after input",
+		"interrupted before claim", "interrupted after claim", "interrupted after input"} {
+		t.Run(scenario, func(t *testing.T) {
+			h, a, pr, _, _, ws := conversationPanel(t, 3)
+			testReaders(t, func(string, assignment) string {
+				return `{"approved":true,"summary":"clean","requiredChanges":[],"suggestions":[]}`
+			})
+			h.start()
+			observe := func(label string) {
+				t.Helper()
+				h.now = h.now.Add(time.Minute)
+				if label != "A" {
+					dir := filepath.Join(ws.root, "alpha")
+					sourceGit(t, dir, "commit", "--allow-empty", "-qm", label)
+					ws.head["alpha"] = sourceGit(t, dir, "rev-parse", "HEAD")
+				}
+				pr.HeadSHA, pr.ReviewObservedAt, pr.UpdatedAt = ws.head["alpha"], h.now, h.now
+				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWriteReplace))
+				if label != "A" {
+					h.observe(Observation{Source: "replace-" + label, Subjects: []flow.Subject{flow.HeadSubject(h.view().State.Subjects, pr.URL, pr.HeadSHA)}})
+					must(t, a.retireObsolete(h.ctx))
+				}
+				obs, err := a.Candidates(h.ctx, h.view(), "target-"+label)
+				must(t, err)
+				h.observe(obs)
+				h.dispatch(a)
+			}
+			observe("A")
+			first, ok, err := h.claimOne()
+			must(t, err)
+			require.True(t, ok)
+			must(t, h.perform(h.ctx, first, a))
+			before := h.delivery(first)
+			require.Equal(t, "completed", before.Outcome)
+			id := before.TargetSessionID
+			observe("B")
+			second := h.claim(first.Effect.Name)
+			agents := h.Agents.(*controlledAgents)
+			interrupted := strings.HasPrefix(scenario, "interrupted")
+			afterInput := strings.HasSuffix(scenario, "after input")
+			claimed := scenario == "revoked after claim" || scenario == "uncertain claim" || scenario == "interrupted after claim"
+			agents.queueOnly = scenario == "queued superseded" || scenario == "interrupted before claim" || claimed
+			agents.pauseBeforeSpawn = scenario == "locked after reservation"
+			agents.pauseAfterDelivery = true
+			if scenario == "locked before launch" {
+				must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+			}
+			must(t, h.perform(h.ctx, second, a))
+			agents.queueOnly, agents.pauseAfterDelivery, agents.pauseBeforeSpawn = false, false, false
+			if strings.HasPrefix(scenario, "locked") {
+				if scenario == "locked after reservation" {
+					w := h.delivery(second)
+					require.Equal(t, "pending", w.Phase)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent, Messenger: agents})
+					must(t, svc.Process(h.ctx, w.ID))
+					cancelled := h.delivery(second)
+					require.Equal(t, "cancelled", cancelled.Outcome)
+					require.Empty(t, cancelled.TargetTurnID)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+					h.now = h.now.Add(lease + time.Second)
+					must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+						cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
+						if err != nil {
+							return err
+						}
+						require.False(t, cmd.Superseded)
+						require.Equal(t, "settled", cmd.Status)
+						require.NotEmpty(t, cmd.Receipt)
+						require.Empty(t, cmd.AgentPrevious)
+						require.Zero(t, cmd.AgentGeneration)
+						return nil
+					}))
+				} else {
+					_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, second.Effect.Key))
+					must(t, err)
+					require.False(t, found)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+				}
+				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+				must(t, err)
+				var reason string
+				for _, step := range view.Steps {
+					if step.Conversation != nil && step.Conversation.State == "blocked" {
+						reason = step.Conversation.Reason
+					}
+				}
+				require.Contains(t, reason, "locked")
+				observe("C")
+			} else {
+				w := h.delivery(second)
+				require.Equal(t, "running", w.Phase)
+				require.NotEmpty(t, w.TargetTurnID)
+				require.NotNil(t, w.AcceptedAt)
+				conv, err := h.Store.ConversationForSession(h.ctx, id)
+				must(t, err)
+				var msg ports.ChatUserMessage
+				if claimed {
+					batch, err := h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+					must(t, err)
+					require.Len(t, batch, 1)
+					require.Equal(t, w.TargetTurnID, batch[0].TurnID)
+					msg = ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID, Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
+				}
+				state := domain.TurnStateCancelled
+				if interrupted {
+					// Lock shuts down the controller and interrupts its queued turns.
+					state = domain.TurnStateInterrupted
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					if afterInput {
+						must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, state, "stop", h.now))
+					}
+					must(t, h.Store.CancelQueuedTurns(h.ctx, conv.ID, h.now, h.now))
+					h.now = h.now.Add(lease + time.Second)
+				} else {
+					observe("C")
+				}
+				switch scenario {
+				case "revoked after claim":
+					err = h.Store.RecordProviderInput(h.ctx, w.TargetTurnID, msg)
+					require.ErrorIs(t, err, domain.ErrWorkflowTurnRevoked)
+					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, err, h.now))
+				case "uncertain claim":
+					must(t, h.Store.SettleTurnByID(h.ctx, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
+				case "queued superseded":
+					_, err = h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+					require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
+				case "cancelled after input":
+					require.Error(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, domain.ErrWorkflowTurnRevoked, h.now))
+					must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
+				}
+				turn, err := h.Store.TurnByID(h.ctx, w.TargetTurnID)
+				must(t, err)
+				require.Equal(t, state, turn.State)
+				require.Equal(t, afterInput, turn.ProviderInputText != "")
+				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, w.ID))
+				require.Equal(t, string(state), h.delivery(second).Outcome)
+				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+				if interrupted {
+					resumeInterruptedReviewer(t, h, w, conv.ID, before.ID, claimed || afterInput)
+					observe("C")
+				}
+			}
+			for range 3 {
+				c, ok, err := h.claimOne()
+				must(t, err)
+				require.True(t, ok)
+				if c.Effect.Name != first.Effect.Name {
+					must(t, h.perform(h.ctx, c, a))
+					continue
+				}
+				must(t, h.perform(h.ctx, c, a))
+				work, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, c.Effect.Key))
+				must(t, err)
+				if afterInput || scenario == "uncertain claim" || scenario == "interrupted after claim" {
+					require.False(t, found)
+					t.Log("C blocked from reusing an uncertain or dispatched turn")
+					return
+				}
+				require.True(t, found, "C should resume A")
+				if interrupted {
+					b := h.delivery(second)
+					require.Equal(t, "interrupted", b.Outcome)
+					require.NotEqual(t, b.TargetTurnID, work.TargetTurnID)
+					turn, err := h.Store.TurnByID(h.ctx, b.TargetTurnID)
+					must(t, err)
+					require.Empty(t, turn.ProviderInputText)
+					require.Empty(t, turn.ProviderTurnID)
+				}
+				require.Equal(t, "completed", work.Outcome)
+				require.Equal(t, "send", work.Operation)
+				require.Equal(t, id, work.TargetSessionID)
+				require.NotEqual(t, before.TargetTurnID, work.TargetTurnID)
+				must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+					cmd, err := q.WorkflowAgentCommand(h.ctx, work.ID)
+					require.Equal(t, before.ID, cmd.AgentPrevious)
+					return err
+				}))
+				t.Log("C completed on A’s agent with A as predecessor and a distinct turn")
+				return
+			}
+			t.Fatal("missing reviewer on C")
+		})
+	}
+}
+
+func resumeInterruptedReviewer(t *testing.T, h *harness, w domain.CoordinationWork, conversation, previous string, keepBinding bool) {
+	t.Helper()
+	id := w.TargetSessionID
+	must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+		cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, "settled", cmd.Status)
+		var receipt flow.Response
+		must(t, decode(cmd.Receipt, &receipt))
+		require.Contains(t, receipt.Failure, "interrupted")
+		if keepBinding {
+			require.Equal(t, previous, cmd.AgentPrevious)
+			require.NotZero(t, cmd.AgentGeneration)
+		} else {
+			require.Empty(t, cmd.AgentPrevious)
+			require.Zero(t, cmd.AgentGeneration)
+		}
+		return nil
+	}))
+	must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+	_, err := h.Store.ClaimQueuedBatch(h.ctx, conversation, true, 0, h.now)
+	require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
+	// Unlock alone must not clear the stop. Resume with a human turn.
+	held, err := h.Store.WorkflowLeadHeld(h.ctx, id)
+	must(t, err)
+	require.True(t, held)
+	resume := domain.ConversationMessage{ID: "resume", Origin: domain.MessageOriginHuman, Text: "Continue", ClientMessageID: "resume"}
+	_, err = h.Store.AppendUserMessage(h.ctx, conversation, id, domain.CoordinationWorkDeliveryID(w.ID), resume, "resume", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "resume", "resume", h.now))
+	must(t, h.Store.SettleTurn(h.ctx, conversation, "resume", domain.TurnStateCompleted, "", h.now))
+	held, err = h.Store.WorkflowLeadHeld(h.ctx, id)
+	must(t, err)
+	require.False(t, held)
+	t.Logf("B receipt retained, binding retained=%t, queue empty after unlock, stop cleared by human turn", keepBinding)
 }

@@ -202,11 +202,11 @@ func (p Plan) describeFor(automatic bool) Preview {
 						paths = map[*node]string{}
 						p.topology(paths)
 					}
-					v.Assignments = append(v.Assignments, Assignment{Path: paths[x], Workflow: x.workflow, Agent: x.name, Template: role.Template, Step: x.id, Prompt: x.prompt, With: x.with, Returns: x.returns})
+					v.Assignments = append(v.Assignments, Assignment{Session: x.session, Path: paths[x], Workflow: x.workflow, Agent: x.name, Template: role.Template, Step: x.id, Prompt: x.prompt, With: x.with, Returns: x.returns})
 				}
 				v.UsesLead = v.UsesLead || role.Session == "lead"
-				v.Bindings = append(v.Bindings, fmt.Sprintf("%s · %s · %s → %s", x.name, role.Session, strings.Join(keys(x.inputs), ", "), role.Result))
-				if role.Session == "fresh" && !seen[key] {
+				v.Bindings = append(v.Bindings, fmt.Sprintf("%s · %s · %s → %s", x.name, x.session, strings.Join(keys(x.inputs), ", "), role.Result))
+				if role.TaskAgent() && !seen[key] {
 					v.Readers = append(v.Readers, Reader{Workflow: x.workflow, Template: role.Template, Role: x.name, Harness: role.Harness, Model: role.Model, Effort: role.Effort, Instructions: role.Instructions})
 					ports := map[string]string{}
 					for k, t := range role.Inputs {
@@ -445,7 +445,7 @@ func (p Plan) WithAgents(agents map[string]TaskAgentSettings, publisher domain.W
 	r.Roles = maps.Clone(r.Roles)
 	for name, id := range agents {
 		role := r.Roles[name]
-		if role.Session != "fresh" || role.Owner == "" {
+		if !role.TaskAgent() {
 			return Plan{}, fmt.Errorf("unknown workflow agent binding")
 		}
 		role.Agent = &id

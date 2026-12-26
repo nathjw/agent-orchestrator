@@ -50,6 +50,7 @@ it("renames conflicts throughout nested records, reuses equivalent declarations 
 		validate: { ReviewResultAgent: (original.validate as Fields).ReviewResult } });
 	expect(materialize(copy.document, settings).added).toEqual([]);
 	const node = workflowGraph(doc)!.main.nodes[0].children[0].nodes[3];
+	node.value.session = "reuse";
 	const next = assignAgent(copy.document, node, "audit", copy.agent);
 	const before = openSession({ definition: { ...definition, document: JSON.stringify(doc) } });
 	const after = editFields(before, next, false, node.path);

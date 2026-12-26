@@ -274,7 +274,7 @@ func (c *Coordinator) currentAssignment(ctx context.Context, q *gen.Queries, roo
 	if cmd.Superseded || cmd.AgentGeneration <= 0 || cmd.Generation != cmd.AgentGeneration || key != agentRequest(Run{Root: root, ID: cmd.RunID}, cmd.EffectKey) {
 		return cmd, e, errRevoked
 	}
-	if err != nil || e.Session != "fresh" || cmd.Status != "claimed" {
+	if err != nil || !e.TaskAgent() || cmd.Status != "claimed" {
 		return cmd, e, ErrStale
 	}
 	r, err := current(ctx, q, Run{Root: root, ID: cmd.RunID})
@@ -333,8 +333,9 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 		return Result{Failure: err.Error(), retryUnsent: true}
 	}
 	var target domain.SessionID
+	var blocked string
 	err = a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
-		n, err := q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: e.Key, Generation: c.Generation, AgentRequest: key, ReviewPass: pass, Previous: c.previousAgent})
+		n, err := q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: e.Key, Generation: c.Generation, AgentRequest: key, ReviewPass: pass})
 		if err != nil || n != 1 {
 			return errors.Join(err, ErrStale)
 		}
@@ -344,15 +345,17 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 		}
 		if cmd.AgentPrevious != "" {
 			target, err = priorAgent(ctx, q, c.Run, a.Plan, e, cmd.AgentPrevious)
-			if err != nil {
-				return err
+			if errors.Is(err, coordination.ErrAssignmentRevoked) {
+				// Reject the binding transaction. This occurrence gets a
+				// failure receipt, but never reserved coordination work.
+				blocked = conversationReason(err)
 			}
-			return checkAgentSettings(ctx, q, target, r)
+			return err
 		}
 		return nil
 	})
-	if c.previousAgent != "" && errors.Is(err, coordination.ErrAssignmentRevoked) {
-		return Result{Failure: "the previous workflow assignment is no longer eligible for this turn"}
+	if blocked != "" && errors.Is(err, coordination.ErrAssignmentRevoked) {
+		return Result{Failure: blocked, conversationBlocked: true}
 	}
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
@@ -396,6 +399,12 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 	}
 	if w.Phase != "finished" {
 		return Result{Unknown: true, Failure: "Waiting for the assigned task agent turn"}
+	}
+	// Only admission-time evidence can explain a refusal. The agent may
+	// have been locked or unlocked again before receipt recovery.
+	if cmd.AgentPrevious != "" && w.Operation == "send" && w.Outcome == "cancelled" &&
+		(w.TargetTurnID == "" && w.ErrorMessage != "" || isConversationProblem(w.ErrorMessage)) {
+		return Result{Failure: w.ErrorMessage, conversationBlocked: true}
 	}
 	if w.Outcome != "completed" {
 		return Result{Failure: "task agent " + w.Outcome + " " + w.ErrorMessage}
