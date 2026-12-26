@@ -1,6 +1,6 @@
 # Development
 
-Use Go 1.27.4 (see `backend/go.mod`), Node.js 24, npm, and Git. Install the frontend and product-UI workspace together from the repository root; do not symlink `node_modules` between checkouts. The daemon ACP runtime in `runtime/acp` has its own deployment lockfile.
+Use Go 1.27.4 (see `backend/go.mod`), Node.js 24, npm, and Git. Install the frontend, mobile and product-UI workspaces together from the repository root; do not symlink `node_modules` between checkouts. The daemon ACP runtime in `runtime/acp` has its own deployment lockfile.
 
 ```sh
 npm ci
@@ -82,7 +82,49 @@ on Linux. Each runner checks the partition against Vitest discovery and compares
 its JSON report with the expected files. The separate
 `scripts/workflow-acceptance.sh journeys` job generates the Go inspection fixtures
 for the renderer tests that skip without them. The required `Frontend` check
-depends on all three jobs (build, test matrix and journeys).
+depends on the build, test matrix, journeys and Android jobs. A skipped, cancelled or failed job fails the aggregate.
+
+### Android debug client
+
+The first Android build opens **Pair a host** offline. It cannot accept codes or
+connect yet. Use Android 9 (API 28) or later with an up-to-date Android System
+WebView (Chromium 115 minimum for the bundled JS and CSS). Kotlin checks for
+the origin-scoped message listener at launch. If startup fails, update the
+system provider and tap **Try again**.
+
+Use Node 24, JDK 17 (CI uses Temurin 17.0.16+8), Android SDK command-line tools
+and a writable SDK. Set `JAVA_HOME` and `ANDROID_HOME`, and put
+`$ANDROID_HOME/cmdline-tools/latest/bin` and `$ANDROID_HOME/platform-tools` on PATH.
+Use the Gradle 8.13 wrapper with Android Gradle Plugin 8.11.1 and Kotlin 2.2.21.
+The app compiles and targets API 36 with Build Tools 35.0.0. From a clean
+repository root, run the Android job locally with the following commands.
+
+```sh
+npm ci --ignore-scripts
+npm --prefix mobile run typecheck
+npm --prefix mobile test
+sdkmanager "platforms;android-36" "build-tools;35.0.0" platform-tools
+android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
+```
+
+Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
+root `npm ci` so Electron installation scripts also run. The Gradle pre-build
+runs `npm --prefix mobile run build` every time and syncs a clean production
+bundle into generated assets. No product-ui prebuild or development server is
+required. To install on a selected test device, run
+`adb -s SERIAL install -r android/app/build/outputs/apk/debug/app-debug.apk`.
+**AO Debug** (`io.aoagents.android.debug`) uses the SDK's local debug key and
+can coexist with the reserved `io.aoagents.android` app ID. These APKs are for
+testing only. An APK built with a different debug key requires a fresh install.
+
+For the PR launch test, use Linux x86_64 with access to KVM and a free emulator
+port 5554. The script creates a temporary Pixel 6 emulator, disables radios,
+cold-starts the APK, checks the WebView accessibility tree and removes the AVD.
+
+```sh
+sdkmanager emulator "system-images;android-35;google_apis;x86_64"
+bash android/emulator-smoke.sh
+```
 
 ### Backend race tests
 

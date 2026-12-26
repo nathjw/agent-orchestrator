@@ -64,3 +64,20 @@ message's host qualifies their resolution, including archived children; switchin
 hosts must not adopt cached bytes or credentials from the previous host. Saved
 versions never silently fall back to live bytes. Keep transient capability URLs
 out of agent-authored prose. Visibility does not prove completion or acceptance.
+
+## Android startup
+
+The Android bootstrap APK has no Internet permission. Kotlin serves only the
+bundled entry document and hashed JS, CSS and AO logo from
+`https://appassets.androidplatform.net`. The WebView blocks network loads,
+file and content access, navigation and new windows. CSP denies connections,
+frames, forms and inline code. Only debug builds enable WebView inspection.
+
+The AndroidX message listener accepts version 1 string requests from the main
+app frame only. A single numeric string ID correlates each bounded startup
+request. `bootstrap` reports the unpaired state, `ready` acknowledges the mounted
+screen and `cancel` discards pending work. Destroying the view closes the channel.
+The bridge carries no credentials, host addresses, paths or arbitrary requests.
+Future pairing belongs in Kotlin and must use a separate device pairing on the
+reachable authenticated secondary listener. Desktop loopback forwards are
+local to the desktop.

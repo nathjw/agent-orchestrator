@@ -1,0 +1,8 @@
+{
+	"extends": "../packages/product-ui/tsconfig.json",
+	"compilerOptions": {
+		"types": ["vite/client", "node", "vitest/globals", "@testing-library/jest-dom"],
+		"paths": { "@aoagents/product-ui/UnpairedHostView": ["../packages/product-ui/src/UnpairedHostView.tsx"] }
+	},
+	"include": ["src", "vite.config.ts"]
+}
