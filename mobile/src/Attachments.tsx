@@ -13,7 +13,22 @@ function dispose(address: Address, entries: FileEntry[]) {
 
 const chatLengthError = "Shorten the message to 100 KiB or less, including file references.";
 
+function steerRefused(error: HostError, recovery: boolean) {
+	const code = error.body?.code ?? "";
+	// Receipt lookup can prove a stored rejection. A failure to perform
+	// the lookup itself says nothing about the original dispatch.
+	if (["CHAT_NO_ACTIVE_TURN", "CHAT_INTERFACE_TRANSITION", "CHAT_TURN_NOT_STEERABLE",
+		"CHAT_STEER_UNSUPPORTED", "CHAT_UNSUPPORTED_STEER_CONTENT", "CHAT_PROVIDER_REFUSED"].includes(code)) return true;
+	return !recovery && (error.failure === "STALE" || ["CHAT_RESET_COMMAND_BLOCKED", "CHAT_STEER_TEXT_REQUIRED",
+		"SESSION_MODE_MISMATCH", "CHAT_CONTROLLER_NOT_READY", "CHAT_AUTH_REQUIRED"].includes(code));
+}
+
 function failure(error: unknown) {
+	if (error instanceof Error && error.message === "STALE_QUOTE" ||
+		error instanceof HostError && error.body?.code === "CHAT_EXCERPT_STALE")
+		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
+	if (error instanceof HostError && error.body?.code === "CHAT_RESET_COMMAND_BLOCKED")
+		return "Reset commands can’t be sent in chat. Edit your draft and try again.";
 	if (error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN")
 		return "Delivery uncertain. Check the guidance receipt before sending again.";
 	if (error instanceof HostError && ["CHAT_NO_ACTIVE_TURN", "CHAT_STEER_UNSUPPORTED", "CHAT_TURN_NOT_STEERABLE"].includes(error.body?.code ?? ""))
@@ -246,11 +261,8 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 				report(failure(error));
 				return;
 			}
-			if (steer && error instanceof HostError && (error.failure === "STALE" && !recovery ||
-				["CHAT_NO_ACTIVE_TURN", "CHAT_INTERFACE_TRANSITION", "CHAT_TURN_NOT_STEERABLE", "CHAT_STEER_UNSUPPORTED",
-					"CHAT_STEER_TEXT_REQUIRED", "CHAT_UNSUPPORTED_STEER_CONTENT", "CHAT_PROVIDER_REFUSED",
-					"SESSION_MODE_MISMATCH", "CHAT_CONTROLLER_NOT_READY", "CHAT_AUTH_REQUIRED"].includes(error.body?.code ?? "")))
-				save(undefined);
+			if (error instanceof HostError && (steer ? steerRefused(error, recovery) :
+				error.body?.code === "CHAT_EXCERPT_STALE")) save(undefined);
 			controls?.echo();
 			report(failure(error));
 		} finally {
@@ -283,7 +295,7 @@ function Composer({ controls, client, handle, scope, item, lane, disabled, close
 				if (!steerable || running.id !== guiding || quote || blocked) report("The turn changed. Review your draft.");
 				else void send(true);
 			}}>
-			Send this draft into the current turn while the agent keeps working. Queue message waits for a new turn.
+			Send this draft and any eligible queued messages, including those from Desktop or other devices, to the running agent now.
 		</Confirmation>}
 		{oversized && <p role="alert">{chat ? chatLengthError : "Shorten the text to 100 KiB or less."}</p>}
 		{(readOnly || attempt?.steer) && <>

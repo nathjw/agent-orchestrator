@@ -136,7 +136,13 @@ it("checks uncertain steering with the original receipt only and never falls thr
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls.map(c => c.op)).toEqual(["steerSessionConversationTurn", "steerSessionConversationTurn"]);
 	expect(calls[1].args).toEqual({ sessionId: row.id, clientMessageId: calls[0].args.clientMessageId, text: "", recoverOnly: true });
-	await act(async () => calls[1].respond(202, { providerTurnId: "live" }));
+	await act(async () => calls[1].respond(503, { code: "CHAT_CONTROLLER_NOT_READY" }));
+	act(() => client.reconciled(client.version));
+	expect(button("Queue message")).toBeDisabled();
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	expect(calls[2].args).toEqual(calls[1].args);
+	await act(async () => calls[2].respond(202, { providerTurnId: "live" }));
 	expect(screen.getByLabelText("Message")).toHaveValue("");
 });
 
@@ -180,4 +186,149 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	state.chat = snapshot();
 	app.rerender(view(client));
 	await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Private"));
+});
+
+it("shows queued sources and their guidance once each after a steer batch", async () => {
+	const { state, view, connect } = fixture();
+	const queued = { ...message(2, "Queued A\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a.md", "desk"), turnId: "a" };
+	state.chat.messages.push(queued, queued);
+	state.chat.activities = [{ id: "b", kind: "activity", activityKind: "command", status: "completed",
+		sequence: 3, revision: 1, createdAt: "", summary: "Steered", detail: { event: "steer", text: "Guidance B" } }];
+	state.chat.batchedDeliveries = [{ turnId: "a", deliveredWithTurnId: "live", steerActivityId: "b" }];
+	render(view(connect()));
+	await screen.findByText("Guidance B");
+	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
+	expect(screen.getByText("Queued A")).toBeVisible();
+	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
+});
+
+it("warns about queued messages from other clients even when none are visible", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.capabilities = ["steer"];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	text("Change direction");
+	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
+	fireEvent.click(button("Steer current turn"));
+	expect.soft(screen.getByRole("dialog")).toHaveTextContent(/send.*queued messages.*Desktop.*now/i);
+	fireEvent.click(button("Cancel"));
+	fireEvent.click(button("Interrupt"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/cancel.*queued.*Desktop/i);
+});
+
+it("only quotes settled responses from completed, retained turns or outside a turn", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.turns = [running, { ...running, id: "done", state: "completed" },
+		{ ...running, id: "stopped", state: "interrupted" }, { ...running, id: "gone", state: "completed", rolledBack: true }];
+	for (const turnId of ["live", "done", "stopped", "gone", "missing"])
+		state.chat.messages.push({ ...message(state.chat.messages.length + 1, turnId), turnId });
+	state.chat.messages.push({ ...message(7, "Partial"), streaming: true });
+	render(view(connect()));
+	await screen.findByText("Partial");
+	expect(screen.getAllByText("Quote").map(el => el.closest("article")?.dataset.anchor)).toEqual(["1", "3"]);
+});
+
+it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", async stage => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	fireEvent.click(button("Quote"));
+	text("With quote");
+	if (stage === "preflight") state.chat.messages[0].revision++;
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	if (stage === "host") {
+		await waitFor(() => expect(calls).toHaveLength(1));
+		await act(async () => calls[0].respond(409, { code: "CHAT_EXCERPT_STALE" }));
+	}
+	await screen.findByText(/Remove the quote/);
+	expect(calls).toHaveLength(stage === "host" ? 1 : 0);
+	expect(screen.getByLabelText("Message")).toHaveValue("With quote");
+	act(() => client.reconciled(client.version));
+	fireEvent.click(button("Remove quote"));
+	expect(button("Retry · Send message")).toBeEnabled();
+});
+
+it("unlocks corrected guidance after a definitive reset command refusal", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	state.chat.capabilities = ["steer"];
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	text("/clear");
+	const steer = async () => {
+		await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
+		fireEvent.click(button("Steer current turn"));
+		fireEvent.click(button("Send guidance"));
+	};
+	await steer();
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(400, { code: "CHAT_RESET_COMMAND_BLOCKED" }));
+	act(() => client.reconciled(client.version));
+	expect(screen.getByLabelText("Message")).toHaveValue("/clear");
+	expect(screen.queryByText("Check guidance receipt")).toBeNull();
+	text("Go west");
+	await steer();
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args.text).toBe("Go west");
+	expect(calls[1].args.recoverOnly).toBeUndefined();
+	expect(calls[1].args.clientMessageId).not.toBe(calls[0].args.clientMessageId);
+	await act(async () => calls[1].respond(202, { providerTurnId: "live" }));
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+});
+
+it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconnect without replay after %s", async outcome => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.turns = [running];
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Continue");
+	fireEvent.click(button("Interrupt"));
+	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	if (outcome !== "disconnect") await act(async () => calls[0].respond(500, {}));
+	act(() => client.close());
+	app.unmount();
+	const restored = connect();
+	render(view(restored));
+	await screen.findByText("First reply");
+	expect(calls).toHaveLength(1);
+	fireEvent.click(button("Retry interrupt"));
+	if (outcome === "successor") state.chat.turns = [{ ...running, id: "replacement" }];
+	fireEvent.click(button("Interrupt"));
+	if (outcome === "successor") {
+		await screen.findByText(/active turn changed/);
+		expect(calls).toHaveLength(1);
+		return;
+	}
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls.map(c => c.op)).toEqual(Array(2).fill("interruptSessionConversationTurn"));
+	state.chat.turns = [{ ...running, state: "interrupted" }];
+	await act(async () => calls[1].respond(204, {}));
+	act(() => restored.reconciled(restored.version));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(screen.getByLabelText("Message")).toHaveValue("Continue");
+});
+
+it("offers an earlier task draft for manual copying without adopting its delivery or files", async () => {
+	const { state, view, connect, calls } = fixture();
+	const key = (field: string) => JSON.stringify([row.projectId, JSON.stringify([row.id, row.createdAt]), row.id, "chat/reply", "1", field]);
+	state.saved = JSON.stringify({ v: 1, handle: "test", entries: [
+		[key("draft"), { text: "Earlier notes" }], [key("files"), [{ name: "survey.txt", id: "file" }]],
+		[key("intentId"), { id: "old", hash: "old" }],
+	] });
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("View earlier phone draft"));
+	expect(screen.getByLabelText("Select to copy")).toHaveValue("Earlier notes");
+	expect(screen.getByLabelText("Select to copy")).toHaveAttribute("readonly");
+	expect(screen.getByText(/survey.txt/)).toBeVisible();
+	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(button("Send message")).toBeDisabled();
+	expect(screen.queryByText(/Previous attempt/)).toBeNull();
+	expect(calls).toHaveLength(0);
 });

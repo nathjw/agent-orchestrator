@@ -2,7 +2,7 @@ import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { NativePort } from "./bridge";
 import { HostError, type FileScope, type PairedClient, type Conversation, type Excerpt } from "./client";
-import { acceptsMessages, activeTurn, checkDestination, recorded } from "./conversation";
+import { acceptsMessages, activeTurn, checkDestination, checkQuote, recorded } from "./conversation";
 
 declare global {
 	interface Window { aoDocuments?: NativePort }
@@ -105,7 +105,8 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	if (scope.kind === "chat") {
 		const current = await checkDestination(api, scope, signal, input.chat);
 		if (recorded(current, requestId)) return { notice: "Message recorded" };
-		if (!acceptsMessages(current) || input.quote && input.quote.conversationId !== current.conversationId) throw stale;
+		if (!acceptsMessages(current)) throw stale;
+		checkQuote(current, input.quote);
 		if (input.steer) {
 			if (input.quote || !input.chat || !current.capabilities?.includes("steer") ||
 				!activeTurn(current) || activeTurn(input.chat)?.id !== activeTurn(current)?.id) throw stale;
@@ -125,6 +126,7 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		// Staging can take minutes. Recheck the target after the transfer.
 		if (fresh.length && input.chat) {
 			const latest = await checkDestination(api, scope, signal, input.chat);
+			checkQuote(latest, input.quote);
 			if (!acceptsMessages(latest) || input.steer && (!latest.capabilities?.includes("steer") ||
 				activeTurn(latest)?.id !== activeTurn(current)?.id)) throw stale;
 		}

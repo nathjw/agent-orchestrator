@@ -8,12 +8,16 @@ export function chatHost() {
 			"Waypoint **" + i + "** follows the ridgeline. Keep the original track and verify the next footbridge." :
 			"Please review section " + i + " of the track.", revision: 1,
 	}));
-	messages.at(-2).text = "Which crossing is safest after rain?";
-	messages.at(-1).text = "The **northern footbridge** is open. The lower ford is still underwater.\n\n" +
+	const settled = { id: "crossing", state: "completed", requestedAt: "2026-01-01T10:00:00Z" };
+	messages.at(-4).text = "Which crossing is safest after rain?";
+	messages.at(-3).turnId = settled.id;
+	messages.at(-2).text = "Is the detour marked?";
+	Object.assign(messages.at(-1), { turnId: "active", streaming: true, text: "Checking the signs…" });
+	messages.at(-3).text = "The **northern footbridge** is open. The lower ford is still underwater.\n\n" +
 		"```ts\nconst route = crossings.filter(point => point.status === 'open');\n```\n" +
 		"[Read the field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)";
 	const writes = [];
-	let turn = { id: "active", state: "running" };
+	let turn = { id: "active", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
 	window.chatWrites = writes;
 	window.burst = () => {
 		const last = messages.at(-1);
@@ -27,7 +31,7 @@ export function chatHost() {
 		if (op === "getSessionConversation") {
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
-			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [turn],
+			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn],
 				capabilities: ["steer"], controller: turn.state === "running" ? "busy" : "ready",
 				messages: page, activities: [], oldestSequence: page[0].sequence, latestSequence: messages.length,
 				hasMoreBefore: page[0].sequence > 1 };
@@ -36,12 +40,20 @@ export function chatHost() {
 			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md") };
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
+			const quote = args.excerpts[0];
+			const source = messages.find(m => m.id === quote.messageId);
+			if (source.streaming || source.turnId !== settled.id || source.revision !== quote.revision ||
+				!source.text.includes(quote.text)) throw new Error("Stale excerpt");
 			if (messages.some(m => m.clientMessageId === args.clientMessageId)) return { duplicate: true };
 			messages.push({ kind: "message", id: "accepted", role: "user", origin: "human", revision: 1,
 				sequence: messages.length + 1, ...args });
 			return { duplicate: false, state: "running" };
 		}
-		if (op === "interruptSessionConversationTurn") { turn = { ...turn, state: "interrupted" }; return {}; }
+		if (op === "interruptSessionConversationTurn") {
+			messages.at(-1).streaming = false;
+			turn = { ...turn, state: "interrupted" };
+			return {};
+		}
 		throw new Error("Unexpected write");
 	};
 }
@@ -108,7 +120,9 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		window.getSelection().removeAllRanges();
 		window.getSelection().addRange(range);
 	});
-	await button("Quote").last().click();
+	const activeQuote = pane.locator('[data-anchor="m179"]').getByText("Quote");
+	assert.equal(await activeQuote.count(), 0);
+	await pane.locator('[data-anchor="m177"]').getByText("Quote").click();
 	assert.equal(await page.locator(".quoted blockquote").textContent(), "northern footbridge");
 	await button("Attach files").click();
 	await button(/Preview Field report/).waitFor();
@@ -129,11 +143,12 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Interrupt").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Interrupt", exact: true }).click();
 	await button("Send message").waitFor();
+	assert.equal(await activeQuote.count(), 0);
 	await button("Send message").click();
 	await pane.locator('[data-anchor="accepted"]').waitFor();
 	const writes = await page.evaluate(() => window.chatWrites);
 	assert.deepEqual(writes.map(x => x.op), ["interruptSessionConversationTurn", "sendSessionConversationMessage"]);
-	assert.equal(writes[1].args.excerpts[0].text, "northern footbridge");
+	assert.deepEqual(writes[1].args.excerpts, [{ conversationId: "field", messageId: "m177", revision: 1, text: "northern footbridge" }]);
 	assert.match(writes[1].args.text, /attachment-one.md/);
 	assert.equal(await editor.inputValue(), "");
 	console.log("Paged chat, live revisions, anchor, fold, selection, evidence, interrupt, quote and attached send passed");

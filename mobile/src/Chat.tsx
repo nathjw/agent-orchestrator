@@ -5,13 +5,14 @@ import { attachmentName, stagedAttachmentParts } from "../../frontend/src/render
 import { FileComposer, type Echo } from "./Attachments";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
-import { acceptsMessages, activeTurn, canReply, checkDestination, identity, recorded, useConversation, type Activity, type Message, type Turn } from "./conversation";
+import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, useConversation, type Activity, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
+import type { FileEntry } from "./files";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
-import { ReadingPane, useReadingAnchor, useView, type Scope } from "./Workspace";
+import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import "./chat.css";
 
 interface Props {
@@ -42,13 +43,9 @@ function timeline(chat: Conversation) {
 	const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
 	const rows: (Message | Activity | Activity[])[] = [];
 	const seen = new Set<string>();
-	const steers = new Set(chat.activities.filter(a => a.detail?.event === "steer").map(a => a.id));
-	const delivered = new Set(chat.batchedDeliveries?.flatMap(d =>
-		d.steerActivityId && steers.has(d.steerActivityId) ? [d.turnId] : []));
 	for (const item of items) {
 		if (seen.has(item.id)) continue;
 		seen.add(item.id);
-		if (item.kind === "message" && item.turnId && delivered.has(item.turnId) && item.role === "user") continue;
 		if (item.kind === "activity" && !item.presentation && item.detail?.event !== "steer" &&
 			!["user_input", "approval", "error"].includes(item.activityKind)) {
 			const last = rows.at(-1);
@@ -74,13 +71,12 @@ function Bubble({ message, turn, name, quote, open, handle, preview }: {
 			return selection.toString().trim();
 		return "";
 	}
-	const canQuote = assistant && quote && !!body;
 	return <article className={human ? "human" : ""} data-anchor={message.id} data-sequence={message.sequence}>
 		<div className="byline">
 			{assistant && <BotIcon />}<strong>{human ? "You" : message.senderDisplayName || (assistant ? name : message.origin)}</strong>
 			{message.streaming && <small>Writing…</small>}
 			{human && turn?.state === "queued" && <small>Queued</small>}
-			{canQuote && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
+			{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 				onClick={e => { quote(selected() || (e.detail && picked.current) || body); picked.current = ""; }}>Quote</button>}
 		</div>
 		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
@@ -90,6 +86,23 @@ function Bubble({ message, turn, name, quote, open, handle, preview }: {
 		{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
 			handle={handle} open={preview} />}
 	</article>;
+}
+
+// Earlier installs saved one draft per task instance without a conversation
+// or branch ID. Never reuse its file grants or delivery ID in a new thread.
+function EarlierDraft({ scope }: { scope: Scope }) {
+	const [draft] = useDraft(scope);
+	const [files] = useView<FileEntry[]>(scope, "files", []);
+	const [show, setShow] = useState(false);
+	if (!draft.text && !files.length) return null;
+	return <>
+		<button className="ghost" onClick={() => setShow(true)}>View earlier phone draft</button>
+		{show && <Sheet title="Earlier phone draft" close={() => setShow(false)} small>
+			<p>This draft may belong to a different conversation. Check the host before copying it.</p>
+			{draft.text && <label>Select to copy<textarea readOnly value={draft.text} onFocus={e => e.currentTarget.select()} /></label>}
+			{!!files.length && <p>Attach files again if needed. {files.map(f => f.name).join(", ")}</p>}
+		</Sheet>}
+	</>;
 }
 
 function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation; scope: FileScope; earlier?: ReactNode }) {
@@ -109,14 +122,18 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => !!client?.writable);
 	const closed = !canReply(row) || presentation(lead).closed || lead.taskCostLimitReached || !acceptsMessages(chat);
 	const enabled = !closed && !stale && writable;
-	const locked = !!stopping && turns.get(stopping)?.state === "running";
+	const [posting, setPosting] = useState(false);
+	const [acknowledged, acknowledge] = useState<string>();
+	const locked = !!stopping && turn?.id === stopping;
+	const waiting = posting || locked && acknowledged === stopping;
+	const retry = locked && !waiting;
 	const sent = echo && (recorded(chat, echo.id) ||
 		!!echo.turnId && chat.messages.some(m => m.turnId === echo.turnId && m.role === "user") ||
 		!!echo.activityId && chat.activities.some(a => a.id === echo.activityId));
 	useEffect(() => { if (sent) show(undefined); }, [sent]);
 	useEffect(() => {
-		if (stopping && turns.has(stopping) && !locked) stop(undefined);
-	}, [locked, stopping, chat]);
+		if (stopping && !locked && !stale) stop(undefined);
+	}, [locked, stopping, stale]);
 	const visit = useCallback((href: string) => {
 		const target = artifactReference(handle, href);
 		if (target) open(target);
@@ -143,9 +160,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const interrupting = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => interrupting.current?.abort(), []);
 	async function interrupt() {
-		if (!client || !confirm || !enabled || interrupting.current || locked) return;
+		if (!client || !confirm || !enabled || interrupting.current || waiting) return;
 		const controller = new AbortController();
 		interrupting.current = controller;
+		setPosting(true);
 		const version = client.version;
 		ask(undefined);
 		report("");
@@ -157,6 +175,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			}
 			stop(confirm);
 			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, version, controller.signal);
+			acknowledge(confirm);
 		} catch (error) {
 			if (controller.signal.aborted) return;
 			if (error instanceof HostError && (error.status >= 400 && error.status < 500 || error.failure === "STALE" || error.unsupported))
@@ -164,6 +183,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			report("Interrupt unconfirmed. Check the latest turn before trying again.");
 		} finally {
 			interrupting.current = undefined;
+			setPosting(false);
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
@@ -207,15 +227,18 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		{closed && <small>{title(row)} · Read-only · {row.taskAgentLocked ? "Agent locked" : row.taskAgentStopPending ?
 			"Stopping" : row.needsResume ? "Resume on Desktop" : presentation(lead).closed ?
 				presentation(lead).label : presentation(row).label + " · " + chat.controller}. Check task details on Desktop.</small>}
-		{locked && <p role="status">Waiting for the turn to stop…</p>}
+		{waiting && <p role="status">Waiting for the turn to stop…</p>}
 		{problem && <p role="alert">{problem}</p>}
-		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || locked} closed={closed}
+		<EarlierDraft scope={{ ...view, version: "1" }} />
+		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || locked || posting} closed={closed}
 			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				target: name + " · " + title(row), interrupt: canInterrupt && <button className="danger"
-					disabled={!enabled || locked} onClick={() => ask(turn.id)}>Interrupt</button> }} />
+					disabled={!enabled || waiting} onClick={() => ask(turn.id)}>
+					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
 		{viewer}
 		{confirm && <Confirmation title="Interrupt this turn?" cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
-			Stop the current response. Work already done stays on the host. Send a new message to continue.
+			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.
+			Work already done stays on the host. Send a new message to continue.
 		</Confirmation>}
 		{link && <Sheet title="Link destination" close={() => inspect("")} small>
 			<label>Select to copy<textarea readOnly value={link} onFocus={e => e.currentTarget.select()} /></label>

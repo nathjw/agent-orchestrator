@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
+import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { instance, presentation, useLive } from "./discovery";
 
 export type Message = Conversation["messages"][number];
@@ -9,6 +9,20 @@ export const activeTurn = (chat: Conversation) => chat.turns.find(t => t.state =
 export const identity = (chat: Conversation) => JSON.stringify([chat.conversationId, chat.activeBranchId]);
 export const recorded = (chat: Conversation, id: string) => chat.messages.some(m => m.clientMessageId === id) ||
 	chat.activities.some(a => a.detail?.event === "steer" && a.detail.clientMessageId === id);
+
+export function canQuote(message: Message, turn?: Turn) {
+	return message.role === "assistant" && !message.streaming && message.revision >= 0 &&
+		(!message.turnId || turn?.state === "completed" && !turn.rolledBack);
+}
+
+export function checkQuote(chat: Conversation, quote?: Excerpt) {
+	if (!quote) return;
+	const source = chat.messages.find(m => m.id === quote.messageId);
+	// Sources outside this page are validated by the host on send.
+	if (chat.conversationId !== quote.conversationId || (source ?
+		source.revision !== quote.revision || !canQuote(source, chat.turns.find(t => t.id === source.turnId)) :
+		!chat.hasMoreBefore)) throw new Error("STALE_QUOTE");
+}
 
 export async function readPage(api: PairedClient, sessionId: string, signal: AbortSignal, beforeSequence?: number) {
 	for (const limit of [12, 4, 1]) {
