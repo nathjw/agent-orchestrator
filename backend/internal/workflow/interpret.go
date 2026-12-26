@@ -569,7 +569,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 	}
 	e.Subjects = unionSubjects(e.Subjects, f.waits)
 	if e.Session == "reuse" {
-		e.Resource, e.ConversationBasis = f.plan.conversationScope(*s, e)
+		e.Resource, e.ConversationBasis = f.plan.conversationScope(*s, e, f.waits)
 	}
 	if f.openedReader(n) {
 		if cached, found := f.readerReceipt(n, &e); found {

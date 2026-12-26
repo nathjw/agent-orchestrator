@@ -174,7 +174,7 @@ type conversationParents struct {
 	rounds int
 }
 
-func (p Plan) conversationScope(s RunState, e Effect) (string, string) {
+func (p Plan) conversationScope(s RunState, e Effect, waits []Subject) (string, string) {
 	var parents conversationParents
 	loc := p.locate(e.Path, nil, nil, &parents)
 	rounds := loc.Iterations
@@ -184,19 +184,24 @@ func (p Plan) conversationScope(s RunState, e Effect) (string, string) {
 		rounds = rounds[:len(rounds)-1]
 		basis = "revision"
 	}
-	if loc.Occurrence == "" && len(e.Subjects) > 0 {
-		// Waits carry adapter-owned scopes rather than handler paths.
-		// In particular a reselected wait can refer to a different subject.
-		scopes := make([]string, len(e.Subjects))
-		for i, sub := range e.Subjects {
-			scopes[i] = sub.Scope
-		}
-		basis, subject = "wait", Identity(scopes)
-	}
 	if loc.Occurrence != "" {
 		basis, subject = "subject", s.Facts[loc.Occurrence].ConversationSubject
 		if subject == "" {
 			basis, subject = "occurrence", loc.Occurrence
+		}
+	}
+	if len(waits) > 0 {
+		// A handler can also inherit or select a wait. Include both
+		// identities without mixing event eligibility or head revisions
+		// from the combined effect subjects into the conversation.
+		scopes := make([]string, len(waits))
+		for i, sub := range waits {
+			scopes[i] = sub.Scope
+		}
+		if loc.Occurrence == "" {
+			basis, subject = "wait", Identity(scopes)
+		} else {
+			basis, subject = basis+"+wait", Identity(subject, scopes)
 		}
 	}
 	return "conversation/" + Identity(s.Run, s.Plan, e.Workflow, loc.Node, parents.events, rounds, basis, subject), basis

@@ -90,7 +90,7 @@ steps:
 	scope := func(path string) string {
 		e := Effect{Path: path, Workflow: spec}
 		require.NotEmpty(t, p.Location(path).Node)
-		key, _ := p.conversationScope(RunState{Run: "first", Plan: p.Digest()}, e)
+		key, _ := p.conversationScope(RunState{Run: "first", Plan: p.Digest()}, e, nil)
 		return key
 	}
 	a := scope("$/0/round/1/0/call/0/round/1/0")
@@ -102,10 +102,60 @@ steps:
 		path := "$/watch/review/" + occurrence + "/1/call/0/general"
 		require.NotEmpty(t, p.Location(path).Node)
 		s := RunState{Run: "first", Plan: p.Digest(), Facts: map[string]observation{occurrence: {Fact: Fact{ConversationSubject: subject}}}}
-		key, _ := p.conversationScope(s, Effect{Path: path, Workflow: panel})
+		key, _ := p.conversationScope(s, Effect{Path: path, Workflow: panel}, nil)
 		return key
 	}
 	require.Equal(t, scopeFor("A", "repo/1"), scopeFor("B", "repo/1"))
 	require.NotEqual(t, scopeFor("A", "repo/1"), scopeFor("A", "sibling/1"))
 	require.NotEqual(t, scopeFor("A", ""), scopeFor("B", ""))
+}
+
+func TestConversationWatchWaitReselection(t *testing.T) {
+	for _, name := range []string{"local", "inherited"} {
+		t.Run(name, func(t *testing.T) {
+			src := catalogue(t)
+			src[spec] = strings.Replace(src[spec], "session: fresh", "session: reuse", 1)
+			const call = "{id: draft, call: team.specification@1, with: {prompt: $opened.head, files: $in.files}}"
+			attention := func(steps string) string {
+				return strings.Replace(watching(steps), "event: ao.prOpened", "event: ao.queueAttention", 1)
+			}
+			if name == "inherited" {
+				src[watcher] = `apiVersion: ao/v1
+id: watcher@1
+inputs: {prompt: Text, files: "Artifact[]"}
+outputs: {}
+steps:
+  - {id: opened, wait: ao.prOpened}
+  - {id: watch, call: handler@1, with: {prompt: $opened.head, files: $in.files}}
+  - end: {}
+`
+				handler := attention(strings.Replace(call, "$opened.head", "$in.prompt", 1))
+				src["handler@1"] = strings.Replace(handler, "watcher@1", "handler@1", 1)
+			} else {
+				src[watcher] = attention("{id: opened, wait: ao.prOpened}\n      - " + call)
+			}
+			x := start(t, compileFixture(t, watcher, src), brief(), false)
+			x.expect(x.step(facts(Subject{"queue", 1, "request"}, "queueAttention")))
+			cycle := Revision(nil, "cycle", "run")
+			step := func(url, sha string, prev Effect) Effect {
+				in := RecordedInput{Subjects: []Subject{cycle, HeadSubject(x.s.Subjects, url, sha)}, Facts: []Fact{Opened(cycle, url, sha, "base")}}
+				if prev.Key != "" {
+					in.UnsentReaders = map[string]bool{prev.Key: true}
+				}
+				if url == "second" {
+					in.Subjects = append(in.Subjects, Revision(x.s.Subjects, "pr/first", "closed/B"))
+				}
+				got := x.expect(x.step(in), "specification-writer")[0]
+				require.Equal(t, sha, got.Inputs["brief"])
+				return got
+			}
+			a := step("first", "A", Effect{})
+			b := step("first", "B", a)
+			c := step("second", "C", b)
+			require.Equal(t, a.Occurrence, c.Occurrence)
+			require.NotEmpty(t, a.Resource)
+			require.Equal(t, a.Resource, b.Resource)
+			require.NotEqual(t, b.Resource, c.Resource)
+		})
+	}
 }
