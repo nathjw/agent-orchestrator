@@ -1,0 +1,123 @@
+package httpd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+)
+
+// A disposable provider behind the real HTTP handlers. Replaying a client ID
+// acknowledges the existing turn, including when its first response was lost.
+type androidChat struct {
+	controllers.ConversationService
+	mu       sync.Mutex
+	turns    []domain.ConversationTurn
+	messages []domain.ConversationMessage
+}
+
+func (a *androidChat) Snapshot(_ context.Context, id domain.SessionID) (chat.Snapshot, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := chat.Snapshot{SessionID: id, Mode: domain.SessionModeChat, Controller: ports.ChatControllerReady,
+		Conversation: domain.ConversationRecord{ID: "thread", LatestSequence: int64(len(a.messages))},
+		Messages:     append([]domain.ConversationMessage(nil), a.messages...), Turns: append([]domain.ConversationTurn(nil), a.turns...)}
+	if a.running() {
+		s.Controller = ports.ChatControllerBusy
+		s.Capabilities = ports.ChatCapabilities{ports.ChatCapabilitySteer: true}
+	}
+	return s, nil
+}
+
+func (a *androidChat) running() bool {
+	return len(a.turns) > 0 && a.turns[len(a.turns)-1].State == domain.TurnStateRunning
+}
+
+func (a *androidChat) Send(_ context.Context, id domain.SessionID, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if id != "lab-1" || msg.ClientMessageID == "" {
+		return domain.ConversationTurn{}, fmt.Errorf("missing task or client id")
+	}
+	for _, m := range a.messages {
+		if m.ClientMessageID == msg.ClientMessageID {
+			return domain.ConversationTurn{}, nil
+		}
+	}
+	n := len(a.turns) + 1
+	t := domain.ConversationTurn{ID: fmt.Sprint(n), State: domain.TurnStateRunning, ProviderTurnID: fmt.Sprint(n)}
+	a.turns = append(a.turns, t)
+	a.messages = append(a.messages, domain.ConversationMessage{ID: "m" + t.ID, TurnID: t.ID, Role: domain.MessageRoleUser, Origin: msg.Origin, Sequence: int64(n), ClientMessageID: msg.ClientMessageID, Text: msg.Text})
+	return t, nil
+}
+
+func (a *androidChat) Steer(_ context.Context, _ domain.SessionID, _ ports.ChatUserMessage) (chat.SteerResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.running() {
+		return chat.SteerResult{}, chat.ErrNoActiveTurn
+	}
+	return chat.SteerResult{ProviderTurnID: a.turns[len(a.turns)-1].ProviderTurnID}, nil
+}
+
+func (a *androidChat) Interrupt(context.Context, domain.SessionID) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.running() {
+		return chat.ErrNoActiveTurn
+	}
+	a.turns[len(a.turns)-1].State = domain.TurnStateInterrupted
+	return nil
+}
+
+func TestAndroidChatTwoClients(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: &androidChat{}}, ControlDeps{})
+	client := func(name string) func(string, string, int) *httptest.ResponseRecorder {
+		return func(path, body string, status int) *httptest.ResponseRecorder {
+			verb := http.MethodGet
+			if path != "" {
+				verb = http.MethodPost
+			}
+			req := httptest.NewRequest(verb, "/api/v1/sessions/lab-1/conversation"+path, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("User-Agent", name)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != status {
+				t.Fatalf("%s %s returned %d", name, path, rec.Code)
+			}
+			return rec
+		}
+	}
+	phone, desktop := client("phone"), client("desktop")
+	const reply = `{"text":"Check both","clientMessageId":"one"}`
+	const steer = `{"text":"North first","clientMessageId":"two"}`
+	phone("/steer", steer, 409)
+	phone("/messages", reply, 202)
+	phone("/messages", reply, 202)
+	for _, read := range []func(string, string, int) *httptest.ResponseRecorder{phone, desktop} {
+		var snapshot controllers.ConversationSnapshotResponse
+		if json.Unmarshal(read("", "", 200).Body.Bytes(), &snapshot) != nil || len(snapshot.Messages) != 1 || snapshot.Messages[0].ClientMessageID != "one" || len(snapshot.Capabilities) != 1 {
+			t.Fatal("missing shared message or capability")
+		}
+	}
+	phone("/steer", steer, 202)
+	desktop("/interrupt", "", 204)
+	phone("/steer", steer, 409)
+	phone("/messages", `{"text":"Continue","clientMessageId":"three"}`, 202)
+	var snapshot controllers.ConversationSnapshotResponse
+	if json.Unmarshal(desktop("", "", 200).Body.Bytes(), &snapshot) != nil || len(snapshot.Turns) != 2 || snapshot.Turns[0].State != "interrupted" || snapshot.Turns[1].State != "running" {
+		t.Fatal("expected interrupted turn and follow-up")
+	}
+}

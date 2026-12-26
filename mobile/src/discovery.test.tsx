@@ -154,8 +154,10 @@ it("resolves an agent and a source message from another screen, and refuses a di
 	fireEvent.click(button("task"));
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
-	expect(screen.getByText("Researcher")).toBeVisible();
-	expect(screen.getByLabelText(/Reference/)).toHaveValue("Home / https://example.invalid / same / same-1 / child / Chat / msg-5");
+	await respond("getSessionConversation", { sessionId: "child", mode: "chat", conversationId: "child-chat", controller: "ready",
+		turns: [], activities: [], messages: [{ kind: "message", id: "msg-5", text: "Findings", role: "assistant" }] });
+	expect(screen.getByText(/Researcher/)).toBeVisible();
+	expect(screen.getByText("Findings").closest("article")).toHaveAttribute("data-anchor", "msg-5");
 	back();
 	fireEvent.click(button("item"));
 	await respond("getWorkQueueItem", { item: { projectId: "same", id: "abc", revision: 8, title: "Replacement" } });
@@ -436,7 +438,7 @@ async function openChat() {
 
 it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable files when Chat becomes %s", async taskLifecycle => {
 	const { respond, calls, client } = await openChat();
-	const chat = { sessionId: task.id, controller: "ready", messages: [] };
+	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "ready", messages: [] };
 	await respond("getSessionConversation", chat);
 	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Unsent reply" } });
 	const port = attach();
@@ -469,7 +471,7 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 
 it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
 	const { respond, calls, client } = await openChat();
-	const chat = { sessionId: task.id, controller: "hibernated", messages: [] };
+	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "hibernated", messages: [] };
 	await respond("getSessionConversation", chat);
 	attach();
 	await screen.findByText("plan.md");
@@ -484,15 +486,17 @@ it("sends an attachment to a hibernated controller while preserving the task loc
 	await respond("getSession", { session: task });
 	await respond("getSessionConversation", chat);
 	await respond("stageSessionAttachments", { sessionId: task.id, paths: [".ao/attachments/attachment-ab.md"] });
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
 	expect(calls.at(-1)?.args.text).toContain(".ao/attachments/attachment-ab.md");
 	await respond("sendSessionConversationMessage", { duplicate: false });
-	expect(screen.getByText("Message recorded")).toBeVisible();
+	expect(screen.getByRole("status")).toHaveTextContent("Message accepted");
 });
 
 it("limits delayed reads on live invalidation with a saved preview open in project Chat", async () => {
 	const { respond, calls, client } = await openChat();
-	const chat = { sessionId: task.id, controller: "ready", messages: [
-		{ id: "1", text: "ao://sessions/same/archived/artifacts/a.md" }] };
+	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "ready", messages: [
+		{ kind: "message", id: "1", text: "ao://sessions/same/archived/artifacts/a.md" }] };
 	await respond("getSessionConversation", chat);
 	fireEvent.click(button(/archived · a.md/));
 	const owner = { projectId: "same", id: "archived", createdAt: "one", artifactFiles: [{ path: "a.md" }] };

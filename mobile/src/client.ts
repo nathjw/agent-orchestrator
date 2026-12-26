@@ -13,6 +13,8 @@ type Output<K extends keyof operations> = operations[K]["responses"] extends
 	{ 200: { content: { "application/json": infer T } } } ? T :
 	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T : never;
 
+export type Conversation = Schema["ConversationSnapshotResponse"];
+export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type Session = Schema["ControllersSessionView"];
 export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
@@ -37,14 +39,18 @@ interface FileWrites {
 	stageSessionAttachments: Upload & { body: Record<string, never> };
 	spawnSession: Upload & { body: Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "taskType">> };
 	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
-		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">>;
+		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> & { excerpts?: [Excerpt] };
+	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
+		Required<Pick<Schema["SteerConversationRequest"], "text" | "clientMessageId">> & { recoverOnly?: true };
+	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
 	createFileDraft: Upload & { body: Brief & { clientRequestId: string } };
 	editFileDraft: Upload & { body: Brief & { revision: number } };
 }
 interface Reads {
 	getTaskWorkflow: Path<"getTaskWorkflow">;
 	getWorkflowRun: Path<"getWorkflowRun">;
-	getSessionConversation: Path<"getSessionConversation">;
+	getSessionConversation: Path<"getSessionConversation"> &
+		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	previewLocal: { scope: FileScope; file: string; page: number };
@@ -65,6 +71,8 @@ export interface Writes {
 type Args = Reads & Writes & FileWrites & { events: Record<string, never> };
 type Reply<K extends keyof Args> = K extends "events" ? never :
 	K extends "previewVersion" | "previewLocal" ? Preview :
+	K extends "interruptSessionConversationTurn" ? Record<string, never> :
+	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
 	Output<K extends "createDraft" | "createFileDraft" ? "createWorkQueueItem" :
 		K extends "editFileDraft" ? "editWorkQueueItem" : K & keyof operations>;

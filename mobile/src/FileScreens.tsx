@@ -1,10 +1,8 @@
 import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
-import { acceptsMessages, canReply } from "./files";
-import { FileComposer } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
-import { instance, presentation, useLive } from "./discovery";
-import { ArtifactLinks, DocumentText, sizeLabel, useEvidence, type Artifact } from "./Evidence";
+import { instance, useLive } from "./discovery";
+import { DocumentText, sizeLabel, useEvidence, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Sheet } from "./Surface";
@@ -47,34 +45,6 @@ export function Results({ row, host, client }: Props) {
 			<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · Saved versions</small></span>
 		</button>)}
 		{viewer}
-	</>;
-}
-
-export function ChatFiles({ row, host, client }: Props) {
-	const project = row.projectId ?? "";
-	const scope = { project, instance: instance(row), form: "conversation" };
-	const { open, viewer } = useEvidence(scope, client);
-	const query = useLive(client, project, scope.instance, async (api, signal) => {
-		const { body } = await api.read("getSessionConversation", { sessionId: row.id }, signal);
-		if (body.sessionId !== row.id) throw new HostError("getSessionConversation", 404);
-		return body;
-	});
-	const chat = query.value;
-	const closed = presentation(row).closed;
-	const available = chat && !query.error && canReply(row) && acceptsMessages(chat.controller);
-	return <>
-		<QueryState query={query} name="recent messages" />
-		{chat?.hasMoreBefore && <small>Recent messages only · Earlier history on Desktop</small>}
-		{chat && !chat.messages.length && <p>No messages yet.</p>}
-		{chat?.messages.map(message => <article key={message.id} data-anchor={message.id}>
-			<small>{message.role === "assistant" ? "Agent" : message.authoredByUser ? "You" : message.origin}</small>
-			<div className="prose"><DocumentText text={message.text} markdown /></div>
-			<ArtifactLinks text={message.text} handle={host.handle} open={open} />
-		</article>)}
-		{viewer}
-		{!available && !closed && <p>Sending unavailable. Check the current task and Chat status.</p>}
-		<FileComposer handle={host.handle} client={client} disabled={!available} closed={closed}
-			scope={{ project, instance: scope.instance, owner: row.id, kind: "chat", draft: "reply", version: "1" }} />
 	</>;
 }
 

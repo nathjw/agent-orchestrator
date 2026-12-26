@@ -121,7 +121,16 @@ class MainActivity : Activity() {
         geometry.publish()
     }
 
-    override fun onRetainNonConfigurationInstance(): Any? = bridge?.view
+    private data class Retained(val view: String, var documents: Documents?)
+
+    override fun onRetainNonConfigurationInstance(): Any {
+        picker?.detach()
+        picker = null
+        val retained = Retained(bridge?.view.orEmpty(), files)
+        files?.retainChat()
+        files = null
+        return retained
+    }
 
     private var lastLocalOp = ""
     private var lastCheckpoint: Work? = null
@@ -212,7 +221,9 @@ class MainActivity : Activity() {
                 setSupportMultipleWindows(true)
                 javaScriptEnabled = true
             }
-            val docs = Documents(cacheDir)
+            val retained = lastNonConfigurationInstance as? Retained
+            val docs = retained?.documents ?: Documents(cacheDir)
+            retained?.documents = null
             files = docs
             val previews = Previews(docs, IsolatedRenderer(applicationContext)::raster)
             val documents = DocumentPicker(applicationContext, docs, current = {
@@ -237,7 +248,7 @@ class MainActivity : Activity() {
                 }
             }
             val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
-                lastNonConfigurationInstance as? String ?: "") { operations.generation }
+                retained?.view.orEmpty()) { operations.generation }
             bridge = channel
             WebViewCompat.addWebMessageListener(view, PORT, setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && message.type == WebMessageCompat.TYPE_STRING) {
@@ -293,9 +304,14 @@ class MainActivity : Activity() {
         dialog = null
         data?.close()
         data = null
-        picker?.close()
+        picker?.detach()
         picker = null
+        files?.close()
         files = null
+        (lastNonConfigurationInstance as? Retained)?.let {
+            it.documents?.close()
+            it.documents = null
+        }
         bridge?.close()
         bridge = null
         val view = browser ?: return

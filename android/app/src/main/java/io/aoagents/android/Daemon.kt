@@ -146,6 +146,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         call.execute().use { response ->
             val status = response.code
             if (status in 300..399) fail(Status.IDENTITY)
+            if (status == 204 && operation.noContent)
+                return mapOf("status" to status, "body" to emptyMap<String, Any>(), "requestId" to requestId)
             val source = response.body?.source() ?: fail(Status.OFFLINE)
             if (operation.stream && response.isSuccessful) {
                 if (response.header("Content-Type")?.substringBefore(';') != "text/event-stream") fail(Status.INCOMPATIBLE)

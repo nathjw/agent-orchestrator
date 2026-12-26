@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, MessageSquareIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { Appearance, useBack } from "./Surface";
@@ -81,6 +81,10 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon, More: MoreHorizon
 	Queue: () => <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 		<path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12" /></svg> };
 
+export const Companion = createContext<{
+	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
+} | undefined>(undefined);
+
 export function Shell({ host, project, screens, switchContext, needsAttention, onExit, banner }: {
 	host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
@@ -98,10 +102,13 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const size = useWindow();
 	const [editing, setEditing] = useView(scope, "editing", false);
 	const trigger = useRef<HTMLElement | null>(null);
-	const dual = !!detail && (compare || !collapsed) && size.split;
+	const [pane, setPane] = useState<HTMLDivElement | null>(null);
+	const [preview, showPreview] = useState<() => void>();
+	const dual = !!detail && (compare || !!preview || !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
 	function back() {
+		if (preview) { preview(); return true; }
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) save(before);
 		else return onExit?.() ?? false;
@@ -134,9 +141,9 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	const showSide = compare && (dual || editing);
+	const showSide = !!preview && dual || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
-	const showList = !detail || (dual && !compare);
+	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
 	useLayoutEffect(() => {
 		if (previous.current === route) return;
@@ -169,7 +176,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
 					{screen.list(navigation)}
 				</div>
-				<div className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
+				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
 					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
 					onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
 					{showSide && !dual && <button className="ghost" onClick={back}>Back to evidence</button>}
@@ -180,10 +187,12 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 					{detail && <>
 						<div className="bar">
 							<button className="ghost" onClick={back}><ChevronIcon direction="right" />Back</button>
-							{size.split && !compare && <button className="ghost" onClick={() => collapse(!collapsed)}>
+							{size.split && !compare && !preview && <button className="ghost" onClick={() => collapse(!collapsed)}>
 								{collapsed ? "Show list" : "Hide list"}</button>}
 						</div>
-						{screen.detail?.(detail, navigation)}
+						<Companion.Provider value={size.split ? { pane, show: showPreview } : undefined}>
+							{screen.detail?.(detail, navigation)}
+						</Companion.Provider>
 					</>}
 				</div>
 			</div>

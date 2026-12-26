@@ -1,4 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Companion } from "./Shell";
+import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath } from "../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink } from "../../packages/shared/artifacts/links";
@@ -200,17 +202,35 @@ function SavedFile({ api, target, select }: { api: PairedClient; target: Artifac
 	</>;
 }
 
-export function Evidence({ client, target, select }: { client?: PairedClient; target: Target; select: (next?: Target) => void }) {
-	return <Sheet title="File preview" close={() => select(undefined)}>
-		<div className="reader">
+export function Evidence({ client, target, select, alongside }: {
+	client?: PairedClient; target: Target; select: (next?: Target) => void; alongside?: boolean;
+}) {
+	const slot = useContext(Companion);
+	const pane = alongside && slot?.pane;
+	const close = () => select(undefined);
+	const latest = useRef(close);
+	latest.current = close;
+	useLayoutEffect(() => {
+		if (!pane || !slot) return;
+		const previous = document.activeElement;
+		slot.show(() => () => latest.current());
+		return () => {
+			slot.show(undefined);
+			if (pane.contains(document.activeElement) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+		};
+	}, [pane]);
+	const content = <div className="reader">
 			{!client || client.scope.handle !== target.handle ? <p role="status">Reconnect to the original host to view this file.</p> :
 				"file" in target ? <><strong>{target.name}</strong><Reader key={JSON.stringify(client.key(target.file))} api={client} target={target} /></> :
 					<SavedFile api={client} target={target} select={select} />}
-		</div>
-	</Sheet>;
+		</div>;
+	return pane ? createPortal(<div className="beside-reader">
+		<div className="bar"><strong>File preview</strong><button className="ghost" onClick={close}>Close</button></div>
+		{content}
+	</div>, pane) : <Sheet title="File preview" close={close}>{content}</Sheet>;
 }
 
-export function useEvidence(scope: Scope, client?: PairedClient) {
+export function useEvidence(scope: Scope, client?: PairedClient, alongside = false) {
 	const [target, open] = useView<Target | undefined>(scope, "evidence", undefined);
-	return { open, viewer: target && <Evidence client={client} target={target} select={open} /> };
+	return { open, viewer: target && <Evidence alongside={alongside} client={client} target={target} select={open} /> };
 }

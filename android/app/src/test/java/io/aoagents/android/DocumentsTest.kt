@@ -39,7 +39,20 @@ class DocumentsTest {
         assertFalse(first.file.channel.isOpen || second.file.channel.isOpen)
     }
 
-    @Test fun repeatedNamesAreNotHandlesAndCannotSurviveRecreationOrRebinding() {
+    @Test fun configurationHandoffKeepsOnlyTheOriginalChatScope() {
+        Documents(temp.root).use { files ->
+            val reply = files.import(scope, "plan.txt", "text/plain", "reply".byteInputStream(), Work())
+            val launch = files.import(scope.copy(kind = "launch"), "plan.txt", "text/plain", "file".byteInputStream(), Work())
+            files.retainChat()
+            assertTrue(files.get(scope, reply.id).file.channel.isOpen)
+            assertFalse(launch.file.channel.isOpen)
+            assertThrows(Failure::class.java) { files.get(scope.copy(version = "other"), reply.id) }
+            files.retain(null)
+            assertFalse(reply.file.channel.isOpen)
+        }
+    }
+
+    @Test fun repeatedNamesAreNotHandlesAndCannotSurviveProcessDeathOrRebinding() {
         val files = Documents(temp.root)
         val first = files.import(scope, "../folder/a.txt", "text/plain", "first".byteInputStream(), Work())
         val next = files.import(scope, "a.txt", "text/plain", "next".byteInputStream(), Work())

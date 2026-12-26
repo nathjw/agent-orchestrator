@@ -1,6 +1,7 @@
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { chatHost, checkChat } from "./chat.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
 
@@ -12,7 +13,9 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	const origin = "https://appassets.androidplatform.net";
-	const files = process.argv.includes("--files");
+	const chat = process.argv.includes("--chat");
+	const files = chat || process.argv.includes("--files");
+	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
 	const capture = async name => {
 		if (process.env.AO_CAPTURE) await page.screenshot({ path: process.env.AO_CAPTURE + "/" + name + ".png" });
@@ -90,8 +93,10 @@ try {
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
+			else if (window.chatReply && (op.includes("Conversation") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
 			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
-				messages: [{ id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
+				mode: "chat", conversationId: "one", activities: [], turns: [],
+				messages: [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
 			else if (op === "getProjectWorkQueue") body = { lanes: [{ id: "survey", projectId: "lab-0", name: "Survey" }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
@@ -117,7 +122,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await checkFiles({ page, button, before, capture, back, cover, unfold });
+		await (chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

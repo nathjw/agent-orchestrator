@@ -143,8 +143,10 @@ OPEN_DOCUMENT content URIs are read. No persistable grant or storage permission
 is used. Kotlin snapshots up to eight files (50 MiB each, 100 MiB total) in
 private descriptors unlinked before writing. At most 32 files and 200 MiB
 can be held across drafts. Removal, successful submission, pairing changes
-and activity destruction release those descriptors. After recreation, saved
-metadata requires a fresh selection. Only handles cross into upload requests.
+and final activity destruction release those descriptors. A configuration
+recreation in the same process transfers chat descriptors to the replacement
+Activity with the same scope checks. After process death, saved metadata
+requires a fresh selection. Only handles cross into upload requests.
 Kotlin streams the endpoint-specific JSON body to the verified connection.
 
 Saved previews verify the exact version, size and SHA-256. Downloads stop at

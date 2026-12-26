@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { FileComposer } from "./Attachments";
 import { ArtifactLinks, useEvidence } from "./Evidence";
-import { ChatFiles, Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
+import { Chat } from "./Chat";
+import { Results, useQueueEdits, WorkflowFiles } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -112,7 +113,7 @@ async function readTask(api: PairedClient, signal: AbortSignal, project: string,
 	const row = target.agent === sessionId ? session :
 		agents.find(a => a.id === target.agent && instance(a) === target.agentInstance);
 	if (!row) throw missing;
-	return { row, agents, unavailable };
+	return { row, lead: session, agents, unavailable };
 }
 
 function Summary({ row }: { row: Session }) {
@@ -150,11 +151,15 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	if (row.workflowRef) tabs.push("Run");
 	if (row.prs.length || row.branchState) tabs.push("Changes");
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
-	const fullView = !target.messageId && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
+	const fullView = (!target.messageId || target.tab === "Chat") && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
 			select={tab => nav.replace({ ...target, tab, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
-		<ReadingPane scope={scope} label="Task details">
+		{fullView && target.tab === "Chat" ? <>
+			<QueryState query={query} name="task details" />
+			<Chat key={key} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}
+				nav={nav} messageId={target.messageId} />
+		</> : <ReadingPane scope={scope} label="Task details">
 			<section className="summary">
 				<QueryState query={query} name="task details" />
 				<div data-anchor="title">
@@ -174,7 +179,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 						{query.value?.unavailable && <p>Task agents unavailable.</p>}
 						<Reference host={host} project={project} target={target} reason={row.mode === "chat" ?
 							"Open Chat to see recent messages and files." : "Use Desktop to interact with the terminal."} />
-					</> : target.tab === "Chat" ? <ChatFiles row={row} host={host} client={client} /> :
+					</> :
 					target.tab === "Run" ? <>
 						<h2>Workflow</h2><p>{row.workflowRef}</p>
 						<WorkflowFiles row={row} host={host} client={client} />
@@ -187,7 +192,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					</>}
 				<button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>
 			</section>
-		</ReadingPane>
+		</ReadingPane>}
 	</>;
 }
 

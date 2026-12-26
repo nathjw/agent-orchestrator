@@ -133,10 +133,14 @@ internal class DocumentPicker(private val context: Context, private val files: D
         pending?.let { it.cancel(); finish(it, "CANCELLED") }
     }
 
-    override fun close() {
+    fun detach() {
         pending?.cancel()
         pending = null
         worker.shutdownNow()
+    }
+
+    override fun close() {
+        detach()
         files.close()
     }
 }
