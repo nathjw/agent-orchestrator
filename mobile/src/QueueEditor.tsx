@@ -37,23 +37,48 @@ export function QueueEditor(props: Props) {
 	const scope = { project, instance, agent, version, form: "queue/" + draft };
 	const { view, query, refresh } = useQueue(true)!;
 	const [stored, store] = useView<QueueForm | undefined>(scope, "form", undefined);
-	if (!stored && latest === null) return <LegacyPhoneCopy address={address} scope={scope} close={close} />;
 	const initial = stored ?? (view && latest !== null && formFor(view, lane ?? "", latest));
+	if (!initial && (view || latest === null)) return <PhoneCopy address={address} scope={scope} close={close} lane={lane} deleted={latest === null} />;
 	if (!view || !initial) return <Sheet title="Work item" close={close}>
 		<QueryState query={query} name="queue settings" />
-		{view && <p role="alert">Can’t safely edit these settings on this phone. Check the task type, Chat lead and queue defaults on Desktop.</p>}
 		<button className="secondary" onClick={refresh}>Refresh</button>
 	</Sheet>;
 	return <Editor {...props} scope={scope} form={initial} store={store} view={view} />;
 }
 
-// FileComposer saved text and file references without queue settings. After a
-// confirmed deletion we can recover those fields, but cannot reconstruct a save.
-function LegacyPhoneCopy({ address, scope, close }: Pick<Props, "address" | "close"> & { scope: Scope }) {
+// Keep the recovery link tied to the original scope even when an edit is
+// being prepared as a separate draft.
+function usePhoneIndex(address: Address, lane?: string) {
+	const { project, owner, instance, version, draft } = address.scope;
+	const [edits, index, readEdits] = useQueueEdits(project);
+	const [creations, list, readCreations] = useCreations(project);
+	const listed = lane === undefined ? edits.some(e => e.item === owner) : creations.some(c => c.draft === draft);
+	function register() {
+		if (listed) return;
+		if (lane === undefined) index([...edits, { item: owner, instance, revision: version }]);
+		else list([...creations, { draft, lane }]);
+	}
+	function unlist() {
+		if (lane === undefined) {
+			const remaining = readEdits().filter(e => e.item !== owner);
+			index(remaining.length ? remaining : undefined);
+		} else {
+			const remaining = readCreations().filter(c => c.draft !== draft);
+			list(remaining.length ? remaining : undefined);
+		}
+	}
+	return { listed, register, unlist };
+}
+
+// FileComposer edits and Chat captures can have content without a settings
+// snapshot. Never infer a writable form from an incompatible or deleted item.
+function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "address" | "close" | "lane"> & {
+	scope: Scope; deleted: boolean;
+}) {
 	const { project, owner, version } = address.scope;
-	const { client } = useQueue()!;
-	const [, index, edits] = useQueueEdits(project);
-	const [, setDraft] = useDraft(scope);
+	const { client, refresh } = useQueue()!;
+	const { listed, unlist } = usePhoneIndex(address, lane);
+	const [draft, setDraft] = useDraft(scope);
 	const [title, rename] = useView(scope, "title", "");
 	const [files, select] = useView<FileEntry[]>(scope, "files", []);
 	const [, remember] = useView<Attempt | undefined>(scope, "intentId", undefined);
@@ -65,22 +90,27 @@ function LegacyPhoneCopy({ address, scope, close }: Pick<Props, "address" | "clo
 		rename(undefined);
 		setDraft(undefined);
 		remember(undefined);
-		const remaining = edits().filter(e => e.item !== owner);
-		index(remaining.length ? remaining : undefined);
+		unlist();
 		close();
 	}
+	if (!listed && !title && !draft.text && !files.length) return <Sheet title="Work item" close={close}>
+		<p role="alert">Can’t safely edit these settings on this phone. Check the task type, Chat lead and queue defaults on Desktop.</p>
+		<button className="secondary" onClick={refresh}>Refresh</button>
+	</Sheet>;
 	return <Sheet title="Phone copy" close={close} actions={
 		<button className="secondary" onClick={() => ask(true)}>Discard</button>}>
 		<section className="work-fields">
-			<small>{project} · {owner} · Revision {version}</small>
-			<p>The host item was deleted. This older phone copy has no saved settings. Select the text to copy it.</p>
-			<label>Title<input readOnly value={title} /></label>
+			<small>{project} · {lane === undefined ? owner + " · Revision " + version : "Phone only"}</small>
+			<p>{deleted ? "The host item was deleted. This older phone copy has no saved settings." :
+				"This phone can’t edit the host’s work settings. Check them on Desktop."} Select the text to copy it.</p>
+			{title && <label>Title<input readOnly value={title} /></label>}
 			<DraftField label="Brief" scope={scope} readOnly />
 			{files.map(file => local(file) ?
 				<button key={file.id} className="secondary" onClick={() => open({ ...address, file: file.id, name: file.name })}>
 					Preview {file.name} · {sizeLabel(file.bytes)}</button> :
-				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · Original host file unavailable</small>)}
+				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · {deleted ? "Original host file unavailable" : "Host file · Check on Desktop"}</small>)}
 		</section>
+		{!deleted && <button className="secondary" onClick={refresh}>Refresh settings</button>}
 		{viewer}
 		{confirm && <Confirmation title="Discard phone copy?" cancel={() => ask(false)} confirmLabel="Discard" confirm={discard}>
 			Unsaved text and file selections will be lost.
@@ -91,9 +121,9 @@ function LegacyPhoneCopy({ address, scope, close }: Pick<Props, "address" | "clo
 function Editor({ host, address, latest, lane, stale, close, saved, reload, scope, form, store, view }: Props & {
 	scope: Scope; form: QueueForm; store: (form?: QueueForm) => void; view: Queue;
 }) {
-	const { project, version, owner, instance } = address.scope;
+	const { project, version, instance } = address.scope;
 	const { client, ready, refresh, query, epoch } = useQueue()!;
-	const [edits, index, readEdits] = useQueueEdits(project);
+	const { register, unlist } = usePhoneIndex(address, lane);
 	const [draft, setDraft] = useDraft(scope, latest?.prompt);
 	const [title, rename] = useView(scope, "title", latest?.title ?? "");
 	const [files, select] = useView<FileEntry[]>(scope, "files", latest?.attachments ?? []);
@@ -136,16 +166,6 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 	const current = useRef(key);
 	current.current = key;
 	const isEdit = lane === undefined;
-	const [creations, list] = useCreations(project);
-	function unlist() {
-		if (!isEdit) {
-			const remaining = creations.filter(c => c.draft !== address.scope.draft);
-			list(remaining.length ? remaining : undefined);
-			return;
-		}
-		const rest = readEdits().filter(e => e.item !== owner);
-		index(rest.length ? rest : undefined);
-	}
 	// Pin the complete phone copy once, before background reads can advance
 	// its source. The host sees only read operations until an explicit save.
 	useLayoutEffect(() => {
@@ -153,9 +173,7 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		rename(title);
 		setDraft(draft);
 		select(files);
-		if (!isEdit && !creations.some(c => c.draft === address.scope.draft))
-			list([...creations, { draft: address.scope.draft, lane }]);
-		if (isEdit && !edits.some(e => e.item === owner)) index([...edits, { item: owner, instance, revision: version }]);
+		register();
 	}, []);
 	useEffect(() => () => active.current?.abort(), []);
 	useEffect(() => {

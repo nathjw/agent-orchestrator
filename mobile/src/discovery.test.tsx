@@ -315,7 +315,7 @@ it("keeps a FileComposer text edit and its pointer across Back after upgrade", a
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
-it("recovers a legacy edit read-only after a first-open 404 and discards only on confirmation", async () => {
+it.each(["deleted", "tui"])("recovers a %s legacy edit read-only and discards only on confirmation", async mode => {
 	const selected = { id: "one", name: "plan.md", mimeType: "text/markdown", bytes: 12 };
 	const remote = { path: "attachment-host", name: "host.md", mimeType: "text/markdown", bytes: 82 };
 	const { view, respond, calls, saved } = paired("Home", true, legacyEdit([selected, remote]));
@@ -326,11 +326,21 @@ it("recovers a legacy edit read-only after a first-open 404 and discards only on
 	render(view());
 	fireEvent.click(button(/Atlas/));
 	fireEvent.click(button("Queue"));
-	await respond("getProjectWorkQueue", queue);
+	const live = { ...draft, settings: { ...draft.settings, mode: "tui" } };
+	await respond("getProjectWorkQueue", mode === "deleted" ? queue : { ...queue, items: [live] });
+	if (mode === "tui") {
+		fireEvent.click(button(/Plan.*Revision 7/));
+		await respond("getWorkQueueItem", { item: live });
+	}
 	async function reopen() {
-		fireEvent.click(button(/Open phone copy.*brief/));
-		expect(screen.queryByLabelText("Brief")).toBeNull();
-		await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+		if (mode === "deleted") {
+			fireEvent.click(button(/Open phone copy.*brief/));
+			expect(screen.queryByLabelText("Brief")).toBeNull();
+			await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+		} else {
+			fireEvent.click(button("Continue phone edits"));
+			expect(screen.queryByText(/host item was deleted/)).toBeNull();
+		}
 		expect(screen.getByLabelText("Brief")).toHaveValue("Earlier phone notes");
 		expect(screen.getByLabelText("Brief")).toHaveAttribute("readonly");
 		expect(screen.getByLabelText("Title")).toHaveValue(draft.title);
@@ -354,6 +364,13 @@ it("recovers a legacy edit read-only after a first-open 404 and discards only on
 	expect(postMessage).toHaveBeenCalledTimes(1);
 	expect(JSON.parse(postMessage.mock.calls[0][0])).toMatchObject({ handle: "Home", op: "remove", file: "one", scope });
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
+	if (mode === "tui") {
+		expect(screen.queryByRole("button", { name: "Continue phone edits" })).toBeNull();
+		fireEvent.click(button("Edit work item"));
+		expect(screen.getByText(/Can’t safely edit/)).toBeVisible();
+		expect(screen.queryByLabelText("Brief")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+	}
 	expect(saved()).not.toContain("Earlier phone notes");
 	expect(saved()).not.toContain("attachment-host");
 	expect(calls.every(c => /^(get|list|previewLocal)/.test(c.op))).toBe(true);
@@ -414,8 +431,9 @@ it("keeps an offline queue edit private while reconnecting", async () => {
 	expect(api.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
-it.each([false, true])("captures a private orchestrator brief with early Back = %s", async earlyBack => {
-	const { view, client, respond, calls } = paired("Home", true);
+async function captureOrchestrator(initial = "") {
+	const api = paired("Home", true, initial);
+	const { view, client, respond } = api;
 	client.reconciled(0);
 	render(view());
 	fireEvent.click(button(/Atlas/));
@@ -428,6 +446,34 @@ it.each([false, true])("captures a private orchestrator brief with early Back = 
 	await respond("getSessionConversation", { sessionId: task.id, mode: "chat", conversationId: "one",
 		turns: [], activities: [], controller: "ready", messages: [{ id: "m", kind: "message", role: "assistant", text: "Check access" }] });
 	fireEvent.click(button("Work item"));
+	return api;
+}
+
+it("recovers an orchestrator capture under TUI defaults without disturbing other phone copies", async () => {
+	const { respond, calls, saved } = await captureOrchestrator(legacyEdit());
+	const unsupported = { ...queue, defaults: { ...draft.settings, mode: "tui" } };
+	await respond("getProjectWorkQueue", unsupported);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Check access");
+	expect(screen.getByLabelText("Brief")).toHaveAttribute("readonly");
+	expect(screen.queryByRole("button", { name: /Save|Attach files/ })).toBeNull();
+	fireEvent.click(button("Discard"));
+	back();
+	back();
+	fireEvent.click(button("Queue"));
+	await respond("getProjectWorkQueue", unsupported);
+	fireEvent.click(button("Continue phone draft · Orchestrator"));
+	expect(screen.getByLabelText("Brief")).toHaveValue("Check access");
+	fireEvent.click(button("Discard"));
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Discard phone copy?" })).getByText("Discard"));
+	expect(screen.queryByRole("button", { name: /Continue phone draft/ })).toBeNull();
+	expect(button(/Open phone copy.*brief/)).toBeVisible();
+	expect(saved()).not.toContain("Check access");
+	expect(saved()).toContain("Earlier phone notes");
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it.each([false, true])("captures a private orchestrator brief with early Back = %s", async earlyBack => {
+	const { respond, calls } = await captureOrchestrator();
 	if (earlyBack) {
 		back();
 		fireEvent.click(button("Queue"));

@@ -19,6 +19,12 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 			[field("draft"), { text: "Check each crossing against the latest field report.", start: 0, end: 0, direction: "none", top: 0 }],
 			[field("files"), [{ id: "one", name: "Field report.md", mimeType: "text/markdown", bytes: 1842 }]],
 		);
+		// Chat can checkpoint a brief before the first queue settings read.
+		const capture = key => JSON.stringify([project, project, project, "queue/orchestrator", "1", key]);
+		workspace.entries.push(
+			[JSON.stringify([project, null, null, "queue-edit", null, "new"]), [{ draft: "orchestrator", lane: "" }]],
+			[capture("draft"), { text: "Check which crossings need a new survey.", start: 0, end: 0, direction: "none", top: 0 }],
+		);
 		sessionStorage.view = JSON.stringify(workspace);
 	});
 	await page.reload();
@@ -28,6 +34,21 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert(await brief.evaluate(el => el.readOnly));
 	await capture(before ? "editor-before-recovery" : "editor-recovery");
 	await back();
+	if (!before) {
+		await page.evaluate(() => { window.editorLab.defaults.mode = "tui"; });
+		await button("Refresh queue").click();
+		await button("Continue phone draft · Orchestrator").click();
+		await button("Refresh settings").waitFor();
+		assert(await brief.evaluate(el => el.readOnly));
+		assert.equal(await brief.inputValue(), "Check which crossings need a new survey.");
+		await capture("editor-unsupported");
+		await button("Discard").click();
+		await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
+		await button("Continue phone draft · Orchestrator").waitFor({ state: "detached" });
+		assert(await button(/Open phone copy.*survey/).isVisible());
+		assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+		await page.reload();
+	}
 	await proposal.click();
 	if (before) {
 		await brief.scrollIntoViewIfNeeded();
