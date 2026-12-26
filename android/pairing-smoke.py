@@ -19,13 +19,19 @@ def find(description, predicate):
         if "</hierarchy>" not in xml:
             continue
         for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
-            if predicate(node.attrib):
+            if node.get("package") == "io.aoagents.android.debug" and predicate(node.attrib):
                 return node.attrib
     raise RuntimeError("Missing " + description)
 
 
 def text(value):
     return find(value, lambda node: value.lower() in node["text"].lower())
+
+
+def pairing_button(enabled):
+    state = "enabled" if enabled else "disabled"
+    return find(state + " pairing button", lambda n: n["class"] == "android.widget.Button" and
+                n["text"] == "Continue to pairing code" and n["enabled"] == str(enabled).lower())
 
 
 def tap(node):
@@ -104,12 +110,22 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         type_value("fixture")
         find("entered host name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture")
         key("TAB")
-        type_value("127.0.0.1:" + port)
+        find("focused address", lambda n: n["class"] == "android.widget.EditText" and
+             n["focused"] == "true" and not n["text"])
+        address = "127.0.0.1:" + port
+        type_value(address)
+        find("entered fixture address", lambda n: n["class"] == "android.widget.EditText" and n["text"] == address)
+
+        # WebView inserts the trust checkbox only after React processes the address.
+        # Use accessibility bounds instead of racing that render with Tab/Space/Enter.
         key("TAB")
-        key("SPACE")
-        key("TAB")
-        key("ENTER")
-        find("native password field", lambda n: n["class"] == "android.widget.EditText" and n["password"] == "true")
+        # WebView 124 can report checked=false even after checking the box.
+        # Observe the form's consent gate instead of relying on that flag.
+        pairing_button(False)
+        tap(find("HTTP consent", lambda n: n["class"] == "android.widget.CheckBox"))
+        tap(pairing_button(True))
+        find("focused native password field", lambda n: n["class"] == "android.widget.EditText" and
+             n["password"] == "true" and n["focused"] == "true")
         type_value(code)
         key("ENTER")
         text("Pairing saved")

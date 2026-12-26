@@ -31,11 +31,14 @@ it("shows the destination, requires fresh HTTP consent and leaves all code entry
 	fill("Address", "lab.invalid:3011");
 	expect(screen.getByText("http://lab.invalid:3011")).toBeVisible();
 	const button = screen.getByRole("button", { name: /Continue/ });
+	expect(button).toBeDisabled();
 	fireEvent.click(button);
 	expect(latest()).toBeUndefined();
 	fireEvent.click(screen.getByRole("checkbox"));
+	expect(button).toBeEnabled();
 	fill("Address", "lab.invalid:3012");
 	expect(screen.getByRole("checkbox")).not.toBeChecked();
+	expect(button).toBeDisabled();
 	fireEvent.click(screen.getByRole("checkbox"));
 	fireEvent.click(button);
 	expect(latest()).toEqual({ v: 1, id: expect.any(String), op: "pair", label: "Lab", address: "lab.invalid:3012", trusted: true });

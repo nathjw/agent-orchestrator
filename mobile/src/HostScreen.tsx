@@ -43,12 +43,16 @@ function restored(view: string | undefined, initial: Snapshot): Draft & Position
 	return fallback;
 }
 
+function requiresTrust(address: string, original?: Host) {
+	return !!address && !/^https:\/\//i.test(address) && address !== original?.address;
+}
+
 function HostFields({ draft, original, update }: {
 	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void;
 }) {
 	const raw = draft.address.trim();
 	const target = raw.includes("://") ? raw : "http://" + raw;
-	const needsTrust = raw && !/^https:\/\//i.test(target) && raw !== original?.address;
+	const needsTrust = requiresTrust(raw, original);
 	return <>
 		<label>Host name<input id="label" required maxLength={50} autoComplete="off" value={draft.label}
 			onChange={e => update({ label: e.target.value })} placeholder="Linux host" /></label>
@@ -231,6 +235,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	}, [draft.page, draft.confirm, start]);
 
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
+	const canSubmit = !!fields.label && !!fields.address && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
 		busy === "forget" ? "Forgetting…" : busy === "save" ? "Saving host…" : "Checking host…";
 	const status = <>
@@ -265,7 +270,7 @@ export function HostScreen({ port, initial, view }: Props) {
 						<HostFields draft={draft} update={patch => setDraft({ ...draft, ...patch })} />
 						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
 						{status}
-						<button disabled={!!busy || !fields.label || !fields.address}><Icon name="server" />Continue to pairing code</button>
+						<button disabled={!!busy || !canSubmit}><Icon name="server" />Continue to pairing code</button>
 					</form>
 				</UnpairedHostView> : editing ? draft.confirm ? <>
 					<h1 tabIndex={-1}>Forget {editing.label}?</h1>
@@ -279,7 +284,7 @@ export function HostScreen({ port, initial, view }: Props) {
 					<form onSubmit={e => { e.preventDefault(); void run({ op: "save", handle: editing.handle, ...fields }); }}>
 						<HostFields draft={draft} original={editing} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
-						<button disabled={!!busy || !fields.label || !fields.address}>Save changes</button>
+						<button disabled={!!busy || !canSubmit}>Save changes</button>
 					</form>
 					{editing.status !== "REVOKED" && <button className="secondary" disabled={!!busy}
 						onClick={() => run({ op: "reconnect", handle: editing.handle })}>Reconnect to saved address</button>}

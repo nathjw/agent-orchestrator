@@ -27,5 +27,7 @@ echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
   -no-boot-anim -gpu off -feature -Vulkan -cores 2 -no-metrics &
 pid=$!
 timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed) == 1 ]]; do sleep 2; done'
+# sys.boot_completed can precede the launcher's boot receivers on a cold AVD.
+timeout 120 adb shell cmd activity wait-for-broadcast-idle
 timeout 120 bash smoke.sh
-timeout 150 python3 pairing-smoke.py
+timeout 240 python3 pairing-smoke.py
