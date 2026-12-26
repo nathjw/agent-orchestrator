@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
@@ -382,8 +382,8 @@ function pending(approval = false) {
 	f.state.chat.latestSequence = 2;
 	return f;
 }
-async function answer() {
-	fireEvent.click(await screen.findByLabelText("North"));
+function answer() {
+	fireEvent.click(screen.getByLabelText("North"));
 	fireEvent.click(screen.getByLabelText("Coast"));
 	fireEvent.click(screen.getByLabelText("Ridge"));
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Save both" } });
@@ -395,7 +395,7 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	const app = render(view(first));
 	fireEvent.click(await screen.findByText("Send answer"));
 	expect(screen.getByRole("alert")).toHaveTextContent("Instructions is required");
-	await answer();
+	answer();
 	const submit = button("Send answer");
 	act(() => { fireEvent.click(submit); fireEvent.click(submit); });
 	await waitFor(() => expect(calls).toHaveLength(1));
@@ -417,15 +417,26 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	expect(calls).toHaveLength(1);
 });
 
+// A refreshed revision remounts the question and clears its transient
+// rejection. Observe the preflight and the scheduled refresh separately.
+function controlConversationRefresh() {
+	vi.useFakeTimers();
+	onTestFinished(() => { vi.useRealTimers(); });
+	return () => act(() => vi.advanceTimersByTimeAsync(600));
+}
+
 it("isolates a replacement request, even when Desktop wins during preflight", async () => {
+	const refresh = controlConversationRefresh();
 	const { view, calls, state, connect } = pending();
 	const client = connect();
 	const app = render(view(client));
-	await answer();
+	await act(() => vi.advanceTimersByTimeAsync(0));
+	answer();
 	state.chat.activities[0] = { ...state.chat.activities[0], id: "second", requestId: "next" };
-	fireEvent.click(button("Send answer"));
-	await screen.findByText(/Request changed or refused/);
-	await screen.findByText(/Earlier answer/);
+	await act(async () => { fireEvent.click(button("Send answer")); });
+	expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
+	await refresh();
+	expect(screen.getByText(/Earlier answer/)).toBeVisible();
 	expect(screen.getByLabelText("Instructions")).toHaveValue("");
 	expect(screen.getByLabelText("North")).not.toBeChecked();
 	app.rerender(view());
@@ -481,25 +492,32 @@ it("cancels permission review on disconnect and does not submit offline", async 
 });
 
 it.each([true, false])("rechecks a paged-out question at its sequence and compares the revision (unchanged %s)", async same => {
+	const refresh = controlConversationRefresh();
 	const { view, calls, state, connect } = pending();
 	state.page = structuredClone(state.chat);
 	state.chat.messages.push(message(3, "First queued", "q3"));
 	state.chat.latestSequence = 3;
-	render(view(connect()));
-	await answer();
+	await act(async () => { render(view(connect())); });
+	answer();
 	if (!same) state.page.activities[0].revision++;
 	state.chat = { ...state.chat, activities: [], latestSequence: 15, oldestSequence: 4, hasMoreBefore: true,
 		messages: Array.from({ length: 12 }, (_, i) => message(i + 4, "Queued " + i, "q" + i)) };
-	fireEvent.click(button("Send answer"));
+	await act(async () => { fireEvent.click(button("Send answer")); });
 	if (same) {
-		await waitFor(() => expect(calls[0]?.op).toBe("resolveSessionConversationInput"));
+		expect(calls).toHaveLength(1);
+		expect(calls[0].op).toBe("resolveSessionConversationInput");
 		state.page.activities[0].status = "resolved";
 		state.page.activities[0].revision++;
 		await act(async () => calls[0].respond(204, {}));
-		await screen.findByText(/user input · resolved/);
+		await refresh();
+		expect(screen.getByText(/user input · resolved/)).toBeVisible();
 		expect(screen.queryByText("Send answer")).toBeNull();
 	} else {
-		await screen.findByText(/Request changed or refused/);
+		expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
+		await refresh();
+		expect(screen.getByText(/Earlier answer/)).toBeVisible();
+		expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
+		expect(screen.getByLabelText("Instructions")).toHaveValue("");
 		expect(calls).toHaveLength(0);
 	}
 });
