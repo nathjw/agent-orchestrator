@@ -7,12 +7,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/stretchr/testify/require"
 )
 
-func TestInboxPRs(t *testing.T) {
+func inboxPRFixture(t *testing.T, now time.Time) (*store.Store, *domain.PullRequest, func(...domain.PullRequestComment), func(...string)) {
+	t.Helper()
 	ctx := t.Context()
-	now := time.Now().UTC().Truncate(time.Second)
 	st := sqlitetest.MustOpen(t)
 	c := &Coordinator{Store: st}
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: now}))
@@ -26,7 +27,7 @@ func TestInboxPRs(t *testing.T) {
 		pr.UpdatedAt = pr.UpdatedAt.Add(time.Second)
 		require.NoError(t, st.WriteSCMObservation(ctx, pr, nil, nil, nil, comments, ports.ReviewWriteMerge))
 	}
-	check := func(t *testing.T, expected ...string) {
+	check := func(expected ...string) {
 		t.Helper()
 		rows, more, err := c.Inbox(ctx, false, "", 1)
 		require.NoError(t, err)
@@ -38,19 +39,72 @@ func TestInboxPRs(t *testing.T) {
 		}
 		require.Equal(t, expected, kinds)
 	}
-	t.Run("manual merge returns while the first notification stays unread", func(t *testing.T) {
+	return st, &pr, write, check
+}
+
+func TestInboxPRs(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	t.Run("external COMMENT and author replies", func(t *testing.T) {
+		st, pr, write, check := inboxPRFixture(t, now)
+		ctx := t.Context()
+		pr.Author = "Lead"
+		comment := domain.PullRequestComment{ID: "outside", ThreadID: "thread", ReviewID: "external", Author: "Ada",
+			File: "route.go", Line: 12, CreatedAt: now, Body: "Please check", AutoInjectReview: false}
+		write(comment)
+		check("review")
+		pr.Review, pr.Mergeability = domain.ReviewApproved, domain.MergeBlocked
+		write(comment)
+		check("review")
+		require.NoError(t, st.MarkPRReviewThreadResolved(ctx, pr.URL, comment.ThreadID))
+		check()
+		pr.Mergeability = domain.MergeMergeable
 		write()
-		notice := domain.NotificationRecord{ID: "first", SessionID: task.ID, ProjectID: "lab", PRURL: pr.URL, Type: domain.NotificationReadyToMerge,
+		check("merge")
+		// Retain the original thread order even when its first comment is resolved.
+		reply := comment
+		reply.ID, reply.Author, reply.CreatedAt = "reply", "@LEAD", now.Add(time.Second)
+		comment.Resolved = true
+		write(comment, reply)
+		check()
+		require.NoError(t, st.MarkPRReviewThreadResolved(ctx, pr.URL, comment.ThreadID))
+	})
+	t.Run("manual verdict survives another reviewer's automatic feedback", func(t *testing.T) {
+		st, pr, _, check := inboxPRFixture(t, now)
+		ctx := t.Context()
+		pr.Review = domain.ReviewChangesRequest
+		a := domain.PullRequestReview{ID: "a", Author: "Ada", State: domain.ReviewChangesRequest, SubmittedAt: now, TargetSHA: pr.HeadSHA}
+		b := domain.PullRequestReview{ID: "b", Author: "Bea", State: domain.ReviewChangesRequest, SubmittedAt: now.Add(time.Second), TargetSHA: pr.HeadSHA, AutoInjectReview: true}
+		observe := func(reviews ...domain.PullRequestReview) {
+			t.Helper()
+			require.NoError(t, st.WriteSCMObservation(ctx, *pr, nil, reviews, nil, nil, ports.ReviewWriteMerge))
+		}
+		observe(a)
+		check("review")
+		ok, err := st.SetSessionAutoInjectReview(ctx, pr.SessionID, true, now.Add(time.Second))
+		require.NoError(t, err)
+		require.True(t, ok)
+		a.AutoInjectReview = true
+		observe(a, b)
+		check("review")
+		a.ID, a.State, a.SubmittedAt = "c", domain.ReviewApproved, now.Add(2*time.Second)
+		observe(a)
+		check()
+	})
+	t.Run("manual merge returns while the first notification stays unread", func(t *testing.T) {
+		st, pr, write, check := inboxPRFixture(t, now)
+		ctx := t.Context()
+		write()
+		notice := domain.NotificationRecord{ID: "first", SessionID: pr.SessionID, ProjectID: "lab", PRURL: pr.URL, Type: domain.NotificationReadyToMerge,
 			Title: "Ready", Status: domain.NotificationUnread, CreatedAt: now}
 		_, created, err := st.CreateNotification(ctx, notice)
 		require.NoError(t, err)
 		require.True(t, created)
-		check(t, "merge")
+		check("merge")
 		pr.CI = domain.CIFailing
 		write()
 		_, err = st.ResolvePRNotifications(ctx, pr.URL, notice.Type, pr.UpdatedAt)
 		require.NoError(t, err)
-		check(t)
+		check()
 		pr.CI = domain.CIPassing
 		write()
 		notice.ID = "second"
@@ -59,51 +113,53 @@ func TestInboxPRs(t *testing.T) {
 		require.False(t, created)
 		require.Equal(t, "first", existing.ID)
 		require.NotNil(t, existing.ResolvedAt)
-		check(t, "merge")
-		comment := domain.PullRequestComment{ID: "one", Body: "check", CreatedAt: now, IsBot: true}
+		check("merge")
+		comment := domain.PullRequestComment{ID: "one", Body: "check", CreatedAt: now, IsBot: true, AutoInjectReview: true}
 		write(comment)
-		check(t, "merge")
+		check("merge")
 		comment.File, comment.Line = "route.go", 12
 		write(comment)
-		check(t)
+		check()
 		comment.Resolved = true
 		write(comment)
-		check(t, "merge")
-		_, err = st.SetTaskAutoMerge(ctx, task.ID, true, 0)
+		check("merge")
+		_, err = st.SetTaskAutoMerge(ctx, pr.SessionID, true, 0)
 		require.NoError(t, err)
-		check(t)
+		check()
 		unread, err := st.CountUnreadNotifications(ctx)
 		require.NoError(t, err)
 		require.EqualValues(t, 1, unread)
 	})
 	t.Run("COMMENT review keeps its saved manual policy", func(t *testing.T) {
+		st, pr, write, check := inboxPRFixture(t, now)
+		ctx := t.Context()
 		pr.Mergeability = domain.MergeBlocked
 		write()
-		require.NoError(t, st.UpsertReview(ctx, domain.Review{ID: "review", SessionID: task.ID, ProjectID: "lab", Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}))
-		run := domain.ReviewRun{ID: "manual", ReviewID: "review", SessionID: task.ID, Harness: domain.ReviewerCodex, PRURL: pr.URL, TargetSHA: pr.HeadSHA,
+		require.NoError(t, st.UpsertReview(ctx, domain.Review{ID: "review", SessionID: pr.SessionID, ProjectID: "lab", Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}))
+		run := domain.ReviewRun{ID: "manual", ReviewID: "review", SessionID: pr.SessionID, Harness: domain.ReviewerCodex, PRURL: pr.URL, TargetSHA: pr.HeadSHA,
 			Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested, GithubReviewID: "comment", AutoInjectReview: false, CreatedAt: now}
 		require.NoError(t, st.InsertReviewRun(ctx, run))
-		ok, err := st.SetSessionAutoInjectReview(ctx, task.ID, true, now.Add(time.Second))
+		ok, err := st.SetSessionAutoInjectReview(ctx, pr.SessionID, true, now.Add(time.Second))
 		require.NoError(t, err)
 		require.True(t, ok)
-		check(t, "review")
+		check("review")
 		// A matching provider decision must not double-count the same PR.
-		ok, err = st.SetSessionAutoInjectReview(ctx, task.ID, false, now.Add(2*time.Second))
+		ok, err = st.SetSessionAutoInjectReview(ctx, pr.SessionID, false, now.Add(2*time.Second))
 		require.NoError(t, err)
 		require.True(t, ok)
 		pr.Review = domain.ReviewChangesRequest
 		write()
-		check(t, "review")
+		check("review")
 		pr.Review, pr.HeadSHA = domain.ReviewNone, "next"
 		write()
-		check(t)
-		ok, err = st.SetSessionAutoInjectReview(ctx, task.ID, true, now.Add(3*time.Second))
+		check()
+		ok, err = st.SetSessionAutoInjectReview(ctx, pr.SessionID, true, now.Add(3*time.Second))
 		require.NoError(t, err)
 		require.True(t, ok)
 		run.ID, run.TargetSHA, run.AutoInjectReview, run.GithubReviewID = "automatic", "next", true, "another"
 		require.NoError(t, st.InsertReviewRun(ctx, run))
-		check(t)
+		check()
 		write(domain.PullRequestComment{ID: "manual", ReviewID: run.GithubReviewID, CreatedAt: now, Body: "feedback", AutoInjectReview: false})
-		check(t, "review")
+		check("review")
 	})
 }

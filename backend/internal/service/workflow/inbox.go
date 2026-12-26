@@ -111,14 +111,15 @@ func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, 
 					continue
 				}
 				entry.Evidence = evidence
-			case "merge":
-				ready, err := inboxMergeReady(ctx, q, a.Reference)
+			case "merge", "comment":
+				kind, err := inboxPRAction(ctx, q, a.Reference, a.Category == "merge")
 				if err != nil {
 					return err
 				}
-				if !ready {
+				if kind == "" {
 					continue
 				}
+				entry.Kind = kind
 				fallthrough
 			case "review":
 				entry.PRURL, entry.Number, entry.Revision = a.Reference, a.Revision, 0
@@ -182,27 +183,37 @@ func (c *Coordinator) inboxEvidence(ctx context.Context, q *gen.Queries, a gen.I
 	return effect.Evidence, err
 }
 
-func inboxMergeReady(ctx context.Context, q *gen.Queries, url string) (bool, error) {
+// A manual finding takes precedence over a possible merge. Use the same
+// ordered thread history and per-comment policy as feedback delivery.
+func inboxPRAction(ctx context.Context, q *gen.Queries, url string, manualMerge bool) (string, error) {
 	pr, err := q.GetPR(ctx, url)
 	if err != nil {
-		return false, err
+		return "", err
+	}
+	rows, err := q.InboxReviewComments(ctx, url)
+	if err != nil {
+		return "", err
 	}
 	ready := domain.MergeReadiness{
 		Draft: pr.IsDraft != 0, Merged: pr.IsMerged != 0, Closed: pr.IsClosed != 0,
 		CI: pr.CIState, Review: pr.ReviewDecision, Mergeability: pr.Mergeability,
 	}
-	if !ready.ReadyToMerge() {
-		return false, nil
-	}
-	comments, err := q.InboxOpenComments(ctx, url)
-	if err != nil {
-		return false, err
-	}
-	for _, comment := range comments {
-		if domain.IsActionableReviewComment(false, comment.IsBot != 0, comment.File, int(comment.Line)) {
+	comments := make([]domain.PullRequestComment, 0, len(rows))
+	for _, row := range rows {
+		comment := domain.PullRequestComment{
+			ID: row.CommentID, ThreadID: row.ThreadID, Author: row.Author, IsBot: row.IsBot != 0,
+			File: row.File, Line: int(row.Line), Resolved: row.Resolved, AutoInjectReview: row.AutoInjectReview,
+		}
+		comments = append(comments, comment)
+		if domain.IsActionableReviewComment(comment.Resolved, comment.IsBot, comment.File, comment.Line) {
 			ready.UnresolvedComments = true
-			break
 		}
 	}
-	return ready.ReadyToMerge(), nil
+	if _, manual := domain.StoredReviewFeedback(pr.Author, pr.ReviewDecision, comments, nil); manual {
+		return "review", nil
+	}
+	if manualMerge && ready.ReadyToMerge() {
+		return "merge", nil
+	}
+	return "", nil
 }

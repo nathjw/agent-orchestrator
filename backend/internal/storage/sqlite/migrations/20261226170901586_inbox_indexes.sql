@@ -15,11 +15,18 @@ CREATE INDEX inbox_automation ON conversation_messages(created_at DESC,id)
 CREATE INDEX inbox_reviews ON pr(session_id) WHERE pr_state='open' AND review_decision='changes_requested';
 CREATE INDEX inbox_limits ON task_cost_limits(task_id) WHERE reached=1;
 CREATE INDEX inbox_merge ON pr(session_id) WHERE pr_state='open' AND mergeability='mergeable';
+CREATE INDEX inbox_manual_comments ON pr_comment(pr_url) WHERE resolved=FALSE AND auto_inject_review=FALSE;
+CREATE INDEX inbox_verdicts ON pr_reviews(pr_url,author,submitted_at DESC,review_id DESC)
+ WHERE is_bot=0 AND state IN ('approved','changes_requested');
+CREATE INDEX inbox_provider_run ON review_run(session_id,github_review_id) WHERE github_review_id<>'';
 CREATE INDEX inbox_manual_runs ON review_run(pr_url,session_id,target_sha)
  WHERE parent_run_id='' AND verdict='changes_requested' AND status IN ('complete','delivered');
 
 -- +goose Down
 DROP INDEX inbox_manual_runs;
+DROP INDEX inbox_provider_run;
+DROP INDEX inbox_verdicts;
+DROP INDEX inbox_manual_comments;
 DROP INDEX inbox_merge;
 DROP INDEX inbox_limits;
 DROP INDEX inbox_reviews;

@@ -132,6 +132,16 @@ WITH interactions AS (
  AND (a.turn_id IS NULL OR EXISTS (SELECT 1 FROM conversation_turns turn WHERE turn.id=a.turn_id
  AND turn.state='running' AND turn.rolled_back_at IS NULL AND turn.handled_by_session_id=c.current_session_id))
  AND (a.branch_id='' OR a.branch_id=c.active_branch_id)
+), external_verdicts AS (
+ -- As in pr.sql, only another verdict from the same reviewer supersedes
+ -- their feedback. Native results use their own saved policy below.
+ SELECT v.pr_url,v.state,v.auto_inject_review,
+  row_number() OVER (PARTITION BY v.pr_url,v.author ORDER BY v.submitted_at DESC,v.review_id DESC) AS position
+ FROM pr_reviews v JOIN pr p ON p.url=v.pr_url
+ WHERE p.pr_state='open' AND v.is_bot=0 AND v.state IN ('approved','changes_requested')
+ AND (v.target_sha='' OR v.target_sha=p.head_sha)
+ AND NOT EXISTS(SELECT 1 FROM review_run r WHERE r.session_id=p.session_id
+  AND r.github_review_id<>'' AND r.github_review_id=v.review_id)
 ), manual_reviews AS (
  -- A native COMMENT can request changes without changing the provider decision.
  -- Mirror GetNotificationReviewAutoInject even when there is no notification.
@@ -149,11 +159,23 @@ WITH interactions AS (
   AND newer.status IN ('complete','delivered')
   AND (newer.created_at>r.created_at OR (newer.created_at=r.created_at AND newer.id>r.id)))
  UNION
+ SELECT pr_url FROM external_verdicts WHERE position=1 AND state='changes_requested' AND auto_inject_review=FALSE
+ UNION
+ -- Legacy observations may have only the aggregate decision.
  SELECT p.url FROM pr p JOIN sessions s ON s.id=p.session_id
- WHERE p.pr_state='open' AND p.review_decision='changes_requested'
- AND COALESCE((SELECT v.auto_inject_review FROM pr_reviews v WHERE v.pr_url=p.url
-  AND v.state='changes_requested' AND (v.target_sha='' OR v.target_sha=p.head_sha)
-  ORDER BY v.submitted_at DESC,v.review_id DESC LIMIT 1),s.auto_inject_review)=FALSE
+ WHERE p.pr_state='open' AND p.review_decision='changes_requested' AND s.auto_inject_review=FALSE
+ AND NOT EXISTS(SELECT 1 FROM pr_reviews v WHERE v.pr_url=p.url AND v.state='changes_requested')
+), manual_merges AS (
+ -- A resolved unread notice can suppress a second ready notification. Use
+ -- current PR facts and the owning queue or task policy in this snapshot.
+ SELECT p.url FROM pr p JOIN sessions s ON s.id=p.session_id
+ JOIN sessions lead ON lead.id=COALESCE(s.task_parent_id,s.id)
+ LEFT JOIN task_auto_merge m ON m.task_id=lead.id
+ WHERE p.pr_state='open' AND p.mergeability='mergeable' AND p.url NOT IN (SELECT url FROM manual_reviews)
+ AND COALESCE((SELECT COALESCE(json_extract(w.settings_json,'$.autoMerge'),0) FROM work_queue_items w
+  WHERE (w.lead_session_id<>'' AND w.lead_session_id=lead.id)
+    OR (lead.client_request_id GLOB 'work:queue-lead-*' AND w.id=substr(lead.client_request_id,length('work:queue-lead-')+1))
+  ORDER BY w.created_at DESC LIMIT 1),m.enabled,0)=0
 ), candidates AS (
  SELECT r.root AS agent, c.status AS kind, c.effect_key AS ref, r.id AS run, c.revision AS revision
  FROM workflow_commands c JOIN workflow_runs r ON r.id=c.run_id
@@ -181,16 +203,12 @@ WITH interactions AS (
  UNION ALL
  SELECT p.session_id,'review',p.url,'',p.number FROM manual_reviews r JOIN pr p ON p.url=r.url
  UNION ALL
- -- A resolved unread notice can suppress a second ready notification. Use
- -- current PR facts and the owning queue or task policy in this snapshot.
- SELECT p.session_id,'merge',p.url,'',p.number FROM pr p JOIN sessions s ON s.id=p.session_id
- JOIN sessions lead ON lead.id=COALESCE(s.task_parent_id,s.id)
- LEFT JOIN task_auto_merge m ON m.task_id=lead.id
- WHERE p.pr_state='open' AND p.mergeability='mergeable' AND p.url NOT IN (SELECT url FROM manual_reviews)
- AND COALESCE((SELECT COALESCE(json_extract(w.settings_json,'$.autoMerge'),0) FROM work_queue_items w
-  WHERE (w.lead_session_id<>'' AND w.lead_session_id=lead.id)
-    OR (lead.client_request_id GLOB 'work:queue-lead-*' AND w.id=substr(lead.client_request_id,length('work:queue-lead-')+1))
-  ORDER BY w.created_at DESC LIMIT 1),m.enabled,0)=0
+ SELECT p.session_id,'merge',p.url,'',p.number FROM manual_merges m JOIN pr p ON p.url=m.url
+ UNION ALL
+ -- Merge candidates already check the same comments. Keep one candidate per PR.
+ SELECT p.session_id,'comment',p.url,'',p.number FROM pr p
+ WHERE p.pr_state='open' AND p.url IN (SELECT pr_url FROM pr_comment WHERE resolved=FALSE AND auto_inject_review=FALSE)
+ AND p.url NOT IN (SELECT url FROM manual_reviews) AND p.url NOT IN (SELECT url FROM manual_merges)
 )
 SELECT CAST(COALESCE(s.project_id,'') AS TEXT) AS project,root.id AS task,root.created_at AS created,
  s.id AS agent_id,s.created_at AS agent_created,s.session_mode,
@@ -347,26 +365,44 @@ func (q *Queries) InboxBlockers(ctx context.Context, arg InboxBlockersParams) ([
 	return items, nil
 }
 
-const inboxOpenComments = `-- name: InboxOpenComments :many
-SELECT is_bot,file,line FROM pr_comment WHERE pr_url=? AND resolved=FALSE
+const inboxReviewComments = `-- name: InboxReviewComments :many
+SELECT c.comment_id,c.thread_id,c.author,c.is_bot,c.file,c.line,c.resolved,c.auto_inject_review
+FROM pr_comment c WHERE c.pr_url=?1 AND (c.resolved=FALSE OR (c.thread_id<>'' AND c.thread_id IN (
+ SELECT pending.thread_id FROM pr_comment pending WHERE pending.pr_url=?1 AND pending.resolved=FALSE AND pending.auto_inject_review=FALSE
+))) ORDER BY c.created_at,c.comment_id
 `
 
-type InboxOpenCommentsRow struct {
-	IsBot int64
-	File  string
-	Line  int64
+type InboxReviewCommentsRow struct {
+	CommentID        string
+	ThreadID         string
+	Author           string
+	IsBot            int64
+	File             string
+	Line             int64
+	Resolved         bool
+	AutoInjectReview bool
 }
 
-func (q *Queries) InboxOpenComments(ctx context.Context, prUrl string) ([]InboxOpenCommentsRow, error) {
-	rows, err := q.db.QueryContext(ctx, inboxOpenComments, prUrl)
+// Keep the original thread order, including resolved parents, for author reply detection.
+func (q *Queries) InboxReviewComments(ctx context.Context, url string) ([]InboxReviewCommentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, inboxReviewComments, url)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []InboxOpenCommentsRow{}
+	items := []InboxReviewCommentsRow{}
 	for rows.Next() {
-		var i InboxOpenCommentsRow
-		if err := rows.Scan(&i.IsBot, &i.File, &i.Line); err != nil {
+		var i InboxReviewCommentsRow
+		if err := rows.Scan(
+			&i.CommentID,
+			&i.ThreadID,
+			&i.Author,
+			&i.IsBot,
+			&i.File,
+			&i.Line,
+			&i.Resolved,
+			&i.AutoInjectReview,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
