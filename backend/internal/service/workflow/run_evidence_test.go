@@ -523,13 +523,13 @@ func TestRunEvidenceEndings(t *testing.T) {
 				}
 			}
 			var readers atomic.Int32
-			h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+			h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 				readers.Add(1)
 				if len(data.Files) != 1 {
 					t.Errorf("expected one pinned source, got %d", len(data.Files))
 				}
 				for ref, file := range data.Files {
-					got, err := h.AgentArtifact(ctx, id, ref, 0)
+					got, err := h.AgentArtifact(ctx, id, request, ref, 0)
 					if err != nil || file.Name != filepath.Base(path) || string(got) != document {
 						t.Errorf("reader did not receive the launch attachment: %s, %v", file.Name, err)
 					}

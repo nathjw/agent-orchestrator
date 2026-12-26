@@ -32,18 +32,18 @@ func TestWorkflowAgentArtifact(t *testing.T) {
 			must(t, err)
 			require.True(t, found)
 			id := w.TargetSessionID
-			ctx := caller.WithAgentScope(h.ctx, string(id), "project")
+			ctx := h.agentScope(h.ctx, id)
 			// Use the actual assignment, without inventing a second file format.
-			raw, err := h.AgentIO(ctx, id, nil)
+			raw, err := h.AgentIO(ctx, id, w.ID, nil)
 			must(t, err)
 			ref := "input/notes/" + hash([]byte("source"))
 			require.Contains(t, raw, ref)
-			got, err := h.AgentArtifact(ctx, id, ref, 0)
+			got, err := h.AgentArtifact(ctx, id, w.ID, ref, 0)
 			must(t, err)
 			require.Equal(t, "source", string(got))
 			deny := func(ctx context.Context, ref string, offset int) {
 				t.Helper()
-				data, err := h.AgentArtifact(ctx, id, ref, offset)
+				data, err := h.AgentArtifact(ctx, id, w.ID, ref, offset)
 				require.Error(t, err)
 				require.Nil(t, data)
 			}
@@ -94,13 +94,13 @@ func TestWorkflowAgentArtifact(t *testing.T) {
 				_, err = db.ExecContext(h.ctx, query, h.id.ID, ref)
 				must(t, err)
 				if scenario != "damaged" {
-					data, err := h.AgentIO(ctx, id, nil)
+					data, err := h.AgentIO(ctx, id, w.ID, nil)
 					require.Empty(t, data)
 					require.ErrorContains(t, err, "pinned artifact")
 					require.ErrorContains(t, err, ref)
 				}
 				payload := `{"content":"draft"}`
-				_, err = h.AgentIO(ctx, id, &payload)
+				_, err = h.AgentIO(ctx, id, w.ID, &payload)
 				require.ErrorContains(t, err, "artifact")
 			}
 			deny(ctx, ref, 1)
@@ -146,8 +146,8 @@ func TestWorkflowFileAssignment(t *testing.T) {
 			require.True(t, found)
 			require.Contains(t, msg.Text, "ao workflows save --ref")
 			require.LessOrEqual(t, len(msg.Text), coordination.MaxSpawnPromptBytes)
-			ctx := caller.WithAgentScope(h.ctx, string(w.TargetSessionID), "project")
-			raw, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+			ctx := h.agentScope(h.ctx, w.TargetSessionID)
+			raw, err := h.AgentIO(ctx, w.TargetSessionID, w.ID, nil)
 			must(t, err)
 			require.Less(t, len(raw), len(brief)+2048)
 			if mode == "inline" {
@@ -181,11 +181,11 @@ func TestWorkflowFileAssignment(t *testing.T) {
 				if attempt == 1 {
 					h.restart()
 				}
-				again, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+				again, err := h.AgentIO(ctx, w.TargetSessionID, w.ID, nil)
 				must(t, err)
 				require.Equal(t, raw, again)
 				for i := range 3 {
-					got, err := h.AgentArtifact(ctx, w.TargetSessionID, bound[i].(flow.Record)["ID"].(string), 0)
+					got, err := h.AgentArtifact(ctx, w.TargetSessionID, w.ID, bound[i].(flow.Record)["ID"].(string), 0)
 					must(t, err)
 					require.True(t, bytes.Equal(files[i].Content, got))
 				}
@@ -259,8 +259,8 @@ func TestWorkflowFileAssignmentUpgradeAtDecision(t *testing.T) {
 	msg, found, err := h.Store.ConversationMessageByClientID(h.ctx, key, key)
 	must(t, err)
 	require.True(t, found)
-	ctx := caller.WithAgentScope(h.ctx, string(w.TargetSessionID), "project")
-	raw, err := h.AgentIO(ctx, w.TargetSessionID, nil)
+	ctx := h.agentScope(h.ctx, w.TargetSessionID)
+	raw, err := h.AgentIO(ctx, w.TargetSessionID, w.ID, nil)
 	must(t, err)
 	require.True(t, strings.HasSuffix(msg.Text, "\nAssignment data (JSON):\n"+raw))
 	var data assignment
@@ -268,7 +268,7 @@ func TestWorkflowFileAssignmentUpgradeAtDecision(t *testing.T) {
 	require.Equal(t, brief, data.Inputs["brief"])
 	require.Equal(t, revise.Notes, data.Inputs["changes"])
 	require.Contains(t, data.Files, ref)
-	got, err := h.AgentArtifact(ctx, w.TargetSessionID, ref, 0)
+	got, err := h.AgentArtifact(ctx, w.TargetSessionID, w.ID, ref, 0)
 	must(t, err)
 	require.Equal(t, content, got)
 	owner, err = h.Store.WorkflowOwner(h.ctx, h.id.Root)

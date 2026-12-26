@@ -13,9 +13,9 @@ Each agent owns its directory. Read another agent's registered result with
 Registration does not mark a task done or submit an Orchestrator report. Planning
 has an explicit delivery step: read `ao guide planning` for that workflow.
 
-During a running workflow assignment, copy the exact `ID` of an `Artifact`
+Use the current prompt’s `--assignment` value for `assignment`. Copy the exact `ID` of an `Artifact`
 from the assigned inputs. Save that version, including binary data, with
-`ao workflows save --ref "$id" --output "$new_file"`. Choose a new local
+`ao workflows save --assignment "$assignment" --ref "$id" --output "$new_file"`. Choose a new local
 filename in a writable directory. The command never replaces a file or
 prints its contents. Use the ID again for any required citation.
 

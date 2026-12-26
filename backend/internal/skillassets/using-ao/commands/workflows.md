@@ -15,5 +15,7 @@ Use `--project "$AO_PROJECT_ID"` on each catalogue command.
   Only an operator can publish, delete, approve execution, consent to reviewers
   or a publisher, decide or recheck.
 - `ao workflows run SESSION` reads pinned evidence without starting a run.
-  Assigned nodes use `inputs`, `save --ref ARTIFACT_ID --output NEW_FILE`
-  and `submit --file result.json` for their own assignment.
+  On the assigned task agent, copy `--assignment REQUEST` from the current
+  prompt into each command. Use `inputs --assignment REQUEST`,
+  `save --assignment REQUEST --ref ARTIFACT_ID --output NEW_FILE` and
+  `submit --assignment REQUEST --file result.json` during that turn.

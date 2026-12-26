@@ -125,3 +125,30 @@ ORDER BY delivered_turn.depth DESC LIMIT 1;
 
 -- name: SetCoordinationMessageMetadata :exec
 UPDATE coordination_work_requests SET message_metadata_json = ? WHERE id = ?;
+
+-- name: AcceptWorkflowChatTurn :execrows
+-- Commit the exact turn alongside its message, before provider dispatch.
+UPDATE coordination_work_requests SET phase='running',target_turn_id=sqlc.arg(turn_id),
+ accepted_at=sqlc.arg(now),updated_at=sqlc.arg(now)
+WHERE coordination_work_requests.id=sqlc.arg(id) AND target_session_id=sqlc.arg(target_session_id)
+ AND caller_session_id=sqlc.arg(caller_session_id) AND target_mode='chat'
+ AND phase='dispatching' AND target_turn_id='' AND wake_suppressed=1 AND blocked_reason=''
+ AND EXISTS (SELECT 1 FROM workflow_commands c JOIN workflow_runs r ON r.id=c.run_id
+ WHERE c.agent_request=coordination_work_requests.id AND c.generation=c.agent_generation
+ AND c.status='claimed' AND NOT c.superseded AND r.active AND r.root=coordination_work_requests.caller_session_id);
+
+-- name: WorkflowChatTurn :one
+-- Unlike ordinary coordination, never follow a promotion to another turn.
+SELECT t.state FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
+ JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id
+WHERE t.id=sqlc.arg(turn_id) AND t.handled_by_session_id=sqlc.arg(session_id)
+ AND c.session_id=sqlc.arg(session_id) AND c.current_session_id=sqlc.arg(session_id)
+ AND NOT t.batched_input AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user
+ AND m.client_message_id=sqlc.arg(client_message_id) AND m.sender_session_id=sqlc.arg(sender_session_id);
+
+-- name: WorkflowConversationBusy :one
+SELECT EXISTS (SELECT 1 FROM coordination_work_requests
+ WHERE target_session_id=sqlc.arg(target_session_id) AND coordination_work_requests.id<>sqlc.arg(request_id)
+ AND (phase<>'finished' OR outcome='delivery_unknown'))
+ OR EXISTS (SELECT 1 FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
+ WHERE c.current_session_id=sqlc.arg(target_session_id) AND t.state IN ('queued','running'));

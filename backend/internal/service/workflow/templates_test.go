@@ -109,9 +109,9 @@ func TestWorkflowTemplatePinnedDelivery(t *testing.T) {
 	require.True(t, ok)
 	host = liveHost(h, &observedSessions{current: domain.Session{SessionRecord: rec}}, &feedbackSink{}, &nativeLauncher{})
 	host.Versions = artifactversions.New(h.Store, h.dir, nil)
-	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, data assignment) {
+	h.Agents.(*controlledAgents).onAssignment = func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 		for key := range data.Files {
-			b, e := h.AgentArtifact(ctx, id, key, 0)
+			b, e := h.AgentArtifact(ctx, id, request, key, 0)
 			if e != nil || string(b) != "v2 report" {
 				t.Error(e, string(b))
 			}

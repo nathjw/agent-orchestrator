@@ -1415,24 +1415,26 @@ type WorkflowChatOpening struct {
 }
 
 type WorkflowCommand struct {
-	EffectKey    string
-	RunID        string
-	Revision     int64
-	Superseded   bool
-	Path         string
-	Request      []byte
-	RequestHash  string
-	Resource     string
-	Final        bool
-	Status       string
-	Generation   int64
-	Expires      int64
-	DecisionID   sql.NullString
-	Receipt      []byte
-	AgentRequest string
-	ReviewPass   string
-	ResultTurn   string
-	ResultJson   string
+	EffectKey       string
+	RunID           string
+	Revision        int64
+	Superseded      bool
+	Path            string
+	Request         []byte
+	RequestHash     string
+	Resource        string
+	Final           bool
+	Status          string
+	Generation      int64
+	Expires         int64
+	DecisionID      sql.NullString
+	Receipt         []byte
+	AgentRequest    string
+	ReviewPass      string
+	ResultTurn      string
+	ResultJson      string
+	AgentGeneration int64
+	AgentPrevious   string
 }
 
 type WorkflowFamily struct {

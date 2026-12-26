@@ -135,9 +135,9 @@ func TestWorkflowOpenResearch(t *testing.T) {
 				t.Fatalf("unrecognised assignment %s", prompt)
 				return ""
 			})
-			checkFile := func(ctx context.Context, id domain.SessionID, data assignment) {
+			checkFile := func(ctx context.Context, id domain.SessionID, request string, data assignment) {
 				for key := range data.Files {
-					got, err := h.AgentArtifact(ctx, id, key, 0)
+					got, err := h.AgentArtifact(ctx, id, request, key, 0)
 					must(t, err)
 					require.Equal(t, "private context", string(got))
 				}

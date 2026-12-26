@@ -1539,6 +1539,15 @@ func (s *Store) appendUserMessage(
 		}); err != nil {
 			return err
 		}
+		if request, ok := domain.CoordinationWorkID(msg.ClientMessageID); ok && domain.WorkflowAgentRequest(request) {
+			if msg.Origin != domain.MessageOriginAutomation || msg.AuthoredByUser || msg.SenderSessionID == "" || msg.MessageMetadata == nil || msg.MessageMetadata.RequestID != request || reviewID != "" || retryOfTurnID != "" {
+				return domain.ErrCoordinationRequestConflict
+			}
+			n, err := q.AcceptWorkflowChatTurn(ctx, gen.AcceptWorkflowChatTurnParams{ID: request, TurnID: turnID, TargetSessionID: string(session), CallerSessionID: msg.SenderSessionID, Now: timeToNullTime(now)})
+			if err != nil || n != 1 {
+				return errors.Join(err, domain.ErrCoordinationRequestConflict)
+			}
+		}
 		interactionAt := msg.InteractionAt
 		if interactionAt.IsZero() {
 			interactionAt = now
@@ -2796,6 +2805,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 	if err != nil {
 		return nil, fmt.Errorf("list queued batch: %w", err)
 	}
+	rows = workflowBatch(rows, true)
 	if limit > 0 && len(rows) > limit {
 		rows = rows[:limit]
 	}
@@ -2813,6 +2823,20 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 		})
 	}
 	return batch, nil
+}
+
+// A workflow assignment must start its own turn. Do not batch it with
+// queued human input, or promote it into an unrelated running turn.
+func workflowBatch(rows []gen.SelectQueuedConversationBatchRow, dispatch bool) []gen.SelectQueuedConversationBatchRow {
+	for i, row := range rows {
+		if id, ok := domain.CoordinationWorkID(row.ClientMessageID); ok && domain.WorkflowAgentRequest(id) {
+			if i == 0 && dispatch {
+				return rows[:1]
+			}
+			return rows[:i]
+		}
+	}
+	return rows
 }
 
 // ClaimQueuedBatch fixes one delivery boundary before provider I/O. The first
@@ -2833,6 +2857,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 			return err
 		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+		rows = workflowBatch(rows, dispatch)
 		if err != nil {
 			return err
 		}
@@ -2971,6 +2996,7 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 			return err
 		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
+		rows = workflowBatch(rows, false)
 		if err != nil {
 			return err
 		}

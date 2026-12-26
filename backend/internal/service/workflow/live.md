@@ -226,7 +226,13 @@ as instructions to a trusted collaborator. Only use trusted definitions.
 Run shows the assigned session and turn. The coordination request suppresses
 the normal completion message to the lead.
 
-`ao workflows inputs` returns the same JSON as the inline assignment.
+Set `assignment` to the exact `--assignment` value in this turn’s prompt.
+This request ID selects one assignment. The host checks the authenticated
+agent, workflow claim, parent task and running chat turn on each operation.
+An earlier prompt or result cannot supply the current assignment. Repeating
+an identical submission during the turn is safe.
+
+`ao workflows inputs --assignment "$assignment"` returns the same JSON as the inline assignment.
 The `inputs` object preserves the step's bound names, records and ordered
 lists. Each `Artifact` has an immutable `ID`. The `files` object maps
 each distinct ID to its `name`, `version` and `size` in bytes. A repeated
@@ -235,7 +241,7 @@ Only files bound to this step appear, including citations inside records.
 [Save selected files](#save-an-assigned-file) during the running turn.
 
 Pipe a JSON object matching the output contract to
-`ao workflows submit --file -`. Correct validation errors
+`ao workflows submit --file - --assignment "$assignment"`. Correct validation errors
 in the same turn. Completion alone cannot satisfy a step. Recovery inspects
 the reserved request and accepted result before advancing the join.
 A lead checkpoint pause or interrupted Chat turn defers new delivery,
@@ -254,11 +260,11 @@ Default and omitted selections continue to use the existing executor.
 ### Save an assigned file
 
 During a fresh step, take the exact `ID` from an object with `Kind` set to
-`Artifact` in the assignment or `ao workflows inputs`. With that value in
+`Artifact` in the assignment or `ao workflows inputs --assignment "$assignment"`. With that value in
 `id` and a new local path in `new_file`, run
 
 ```sh
-ao workflows save --ref "$id" --output "$new_file"
+ao workflows save --assignment "$assignment" --ref "$id" --output "$new_file"
 ```
 
 Choose a writable directory that supports hard links. AO stages a private
@@ -266,7 +272,7 @@ file there, checks the complete SHA-256 digest and creates the new name
 without replacing any existing file or symlink. The ID never supplies a
 local filename. Success is silent. Use the original ID in citations.
 
-The scoped CLI posts `{"ref":"<assigned ID>","offset":0}` to
+The scoped CLI posts `{"assignment":"<request>","ref":"<assigned ID>","offset":0}` to
 `/api/v1/sessions/{sessionId}/workflow/agent/artifact`. Each reply contains
 up to 8 MiB of raw bytes. Advance the offset by the number received until
 a short reply (possibly empty). Each request checks the authenticated
@@ -286,7 +292,7 @@ keeps the ordinary attachment instructions for the shared checkout.
 The 4 MiB assignment limit covers encoded structured inputs and file
 metadata. File bytes stay in the pins. If the JSON would exceed the
 100 KiB launch prompt budget, the agent gets instructions to run
-`ao workflows inputs`. The instructions must still fit the prompt.
+`ao workflows inputs --assignment "$assignment"`. The instructions must still fit the prompt.
 Typed submissions are limited to 256 KiB. The document decoder also
 applies its own smaller limit. [Task agents](../../../../docs/workflow-agents.md#work-in-the-shared-checkout)
 share the lead’s worktree with normal AO permissions. Assign dependent

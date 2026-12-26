@@ -235,19 +235,17 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 // Verify the durable AO delivery and rebind the submitted JSON. A settled
 // graph projection alone cannot establish who produced a vote.
 func (a *Implementation) verifyAgentVote(ctx context.Context, q *gen.Queries, c Claim, e flow.Effect, cmd gen.WorkflowCommand, v any) error {
-	if cmd.AgentRequest != "wf-agent-"+flow.Identity(c.Run, e.Key) || cmd.ResultTurn == "" {
+	if cmd.AgentRequest != agentRequest(c.Run, e.Key) || cmd.ResultTurn == "" {
 		return ErrStale
 	}
 	w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
 	if err != nil || !w.WakeSuppressed || w.CallerSessionID != string(c.Root) || w.TargetTurnID != cmd.ResultTurn || w.Phase != "finished" || w.Outcome != "completed" {
 		return ErrStale
 	}
-	agent, err := q.GetSession(ctx, domain.SessionID(w.TargetSessionID))
-	if err != nil || agent.TaskParentID.String != string(c.Root) {
-		return ErrStale
+	if _, err = ownedAgent(ctx, q, c.Run, cmd, w); err != nil {
+		return err
 	}
-	key, ok := domain.CoordinationWorkID(agent.ClientRequestID)
-	if !ok || key != cmd.AgentRequest {
+	if state, err := agentTurn(ctx, q, w); err != nil || state != domain.TurnStateCompleted {
 		return ErrStale
 	}
 	result := submission(c.Run, e, a.Plan.EffectRole(e), cmd.ResultJson)

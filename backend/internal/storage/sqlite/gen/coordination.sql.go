@@ -85,6 +85,40 @@ func (q *Queries) AcceptCoordinationNativeWake(ctx context.Context, arg AcceptCo
 	return result.RowsAffected()
 }
 
+const acceptWorkflowChatTurn = `-- name: AcceptWorkflowChatTurn :execrows
+UPDATE coordination_work_requests SET phase='running',target_turn_id=?1,
+ accepted_at=?2,updated_at=?2
+WHERE coordination_work_requests.id=?3 AND target_session_id=?4
+ AND caller_session_id=?5 AND target_mode='chat'
+ AND phase='dispatching' AND target_turn_id='' AND wake_suppressed=1 AND blocked_reason=''
+ AND EXISTS (SELECT 1 FROM workflow_commands c JOIN workflow_runs r ON r.id=c.run_id
+ WHERE c.agent_request=coordination_work_requests.id AND c.generation=c.agent_generation
+ AND c.status='claimed' AND NOT c.superseded AND r.active AND r.root=coordination_work_requests.caller_session_id)
+`
+
+type AcceptWorkflowChatTurnParams struct {
+	TurnID          string
+	Now             sql.NullTime
+	ID              string
+	TargetSessionID string
+	CallerSessionID string
+}
+
+// Commit the exact turn alongside its message, before provider dispatch.
+func (q *Queries) AcceptWorkflowChatTurn(ctx context.Context, arg AcceptWorkflowChatTurnParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, acceptWorkflowChatTurn,
+		arg.TurnID,
+		arg.Now,
+		arg.ID,
+		arg.TargetSessionID,
+		arg.CallerSessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const beginCoordinationDispatch = `-- name: BeginCoordinationDispatch :execrows
 UPDATE coordination_work_requests SET phase = 'dispatching', target_mode = ?1, target_launch_id = ?2,
     dispatch_started_at = ?3, updated_at = ?3
@@ -595,4 +629,53 @@ type TouchCoordinationWorkParams struct {
 func (q *Queries) TouchCoordinationWork(ctx context.Context, arg TouchCoordinationWorkParams) error {
 	_, err := q.db.ExecContext(ctx, touchCoordinationWork, arg.UpdatedAt, arg.ID)
 	return err
+}
+
+const workflowChatTurn = `-- name: WorkflowChatTurn :one
+SELECT t.state FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
+ JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id
+WHERE t.id=?1 AND t.handled_by_session_id=?2
+ AND c.session_id=?2 AND c.current_session_id=?2
+ AND NOT t.batched_input AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user
+ AND m.client_message_id=?3 AND m.sender_session_id=?4
+`
+
+type WorkflowChatTurnParams struct {
+	TurnID          string
+	SessionID       domain.SessionID
+	ClientMessageID string
+	SenderSessionID string
+}
+
+// Unlike ordinary coordination, never follow a promotion to another turn.
+func (q *Queries) WorkflowChatTurn(ctx context.Context, arg WorkflowChatTurnParams) (domain.TurnState, error) {
+	row := q.db.QueryRowContext(ctx, workflowChatTurn,
+		arg.TurnID,
+		arg.SessionID,
+		arg.ClientMessageID,
+		arg.SenderSessionID,
+	)
+	var state domain.TurnState
+	err := row.Scan(&state)
+	return state, err
+}
+
+const workflowConversationBusy = `-- name: WorkflowConversationBusy :one
+SELECT EXISTS (SELECT 1 FROM coordination_work_requests
+ WHERE target_session_id=?1 AND coordination_work_requests.id<>?2
+ AND (phase<>'finished' OR outcome='delivery_unknown'))
+ OR EXISTS (SELECT 1 FROM conversation_turns t JOIN conversations c ON c.id=t.conversation_id
+ WHERE c.current_session_id=?1 AND t.state IN ('queued','running'))
+`
+
+type WorkflowConversationBusyParams struct {
+	TargetSessionID string
+	RequestID       string
+}
+
+func (q *Queries) WorkflowConversationBusy(ctx context.Context, arg WorkflowConversationBusyParams) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, workflowConversationBusy, arg.TargetSessionID, arg.RequestID)
+	var column_1 sql.NullBool
+	err := row.Scan(&column_1)
+	return column_1, err
 }

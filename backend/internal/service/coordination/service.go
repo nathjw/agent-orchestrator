@@ -38,7 +38,8 @@ const MaxSpawnPromptBytes = 100 << 10
 
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
-	workflowAgent bool
+	workflowAgent      bool
+	WorkflowGeneration int64 `json:"-"`
 	// ProducerMetadata is internal-only; public DTOs cannot supply provenance.
 	ProducerMetadata   *domain.MessageMetadata `json:"-"`
 	Purpose            domain.MessagePurpose   `json:"purpose,omitzero"`
@@ -218,7 +219,9 @@ func New(d Deps) *Service {
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
 func (s *Service) SubmitWorkflowAgent(ctx context.Context, input Input) (domain.CoordinationWork, error) {
-	if input.Spawn == nil || input.Spawn.TaskParentID != input.CallerSessionID || !strings.HasPrefix(input.RequestID, "wf-agent-") {
+	spawn := input.Operation == "spawn" && input.Spawn != nil && input.Spawn.TaskParentID == input.CallerSessionID && input.Spawn.Mode == domain.SessionModeChat && !input.Spawn.DeferInitialPrompt
+	follow := input.Operation == "send" && input.Spawn == nil && input.TargetSessionID != ""
+	if (!spawn && !follow) || input.WorkflowGeneration <= 0 || !domain.WorkflowAgentRequest(input.RequestID) || len(input.AfterRequests) > 0 || input.PauseID != "" || input.ProducerMetadata != nil {
 		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
 	}
 	input.workflowAgent = true
@@ -226,9 +229,6 @@ func (s *Service) SubmitWorkflowAgent(ctx context.Context, input Input) (domain.
 }
 
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
-	if strings.HasPrefix(input.RequestID, "wf-agent-") {
-		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
-	}
 	if input.Operation == "spawn" && input.Spawn != nil && input.Spawn.WorkflowRef != "" {
 		spec := *input.Spawn
 		spec.DeferInitialPrompt = true
@@ -264,6 +264,9 @@ func (s *Service) Provision(ctx context.Context, input Input) (domain.Coordinati
 }
 
 func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domain.CoordinationWork, error) {
+	if domain.WorkflowAgentRequest(input.RequestID) != input.workflowAgent {
+		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+	}
 	if err := input.Purpose.Validate(); err != nil {
 		return domain.CoordinationWork{}, apierr.Invalid("INVALID_MESSAGE_PURPOSE", err.Error(), nil)
 	}
@@ -306,7 +309,7 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Choose spawn, send or steer and its target", nil)
 	}
 	limit := 4096
-	if input.Operation == "spawn" {
+	if input.Operation == "spawn" || input.workflowAgent {
 		limit = MaxSpawnPromptBytes
 		// The queue accepts a 100 KiB human brief, then adds its saved workflow
 		// and attachment references. Reserve bounded space for that daemon-owned
@@ -329,7 +332,7 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		}
 		seen := map[string]bool{}
 		for _, id := range input.AfterRequests {
-			if !domain.ValidCoordinationRequestID(id) || id == input.RequestID || seen[id] {
+			if !domain.ValidCoordinationRequestID(id) || domain.WorkflowAgentRequest(id) || id == input.RequestID || seen[id] {
 				return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_JOIN", "Join member IDs must be safe, distinct, and different from the join ID", nil)
 			}
 			seen[id] = true
@@ -420,7 +423,7 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 	if input.workflowAgent {
 		wake = "unavailable"
 	}
-	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{WakeState: wake, MessageMetadata: metadata, ID: input.RequestID,
+	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{WorkflowGeneration: input.WorkflowGeneration, WakeState: wake, MessageMetadata: metadata, ID: input.RequestID,
 		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
 		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
 	if err != nil {
@@ -576,7 +579,7 @@ func (s *Service) RunOnce(ctx context.Context) error {
 }
 
 func workflowAgent(w domain.CoordinationWork) bool {
-	return w.WakeState == "unavailable" && strings.HasPrefix(w.ID, "wf-agent-")
+	return domain.WorkflowAgentRequest(w.ID)
 }
 
 // Admission gates new delivery, never receipt recovery. Chat commits the
@@ -883,6 +886,9 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		return s.finish(ctx, w, "failed", "", "Target session could not finish starting")
 	}
 	mode := domain.NormalizeSessionMode(target.Mode)
+	if workflowAgent(w) && (mode != domain.SessionModeChat || target.TaskParentID != w.CallerSessionID || target.Kind != domain.KindTaskAgent) {
+		return s.finish(ctx, w, "cancelled", "", "Workflow task agent changed before delivery")
+	}
 	recovering := w.Phase == "dispatching"
 	if recovering {
 		if found, err := s.observeChat(ctx, w); err != nil || found {
@@ -966,6 +972,9 @@ func (s *Service) dispatchError(ctx context.Context, w domain.CoordinationWork, 
 		return s.d.Store.DeferCoordinationDispatch(ctx, w.ID, s.d.Now().UTC())
 	}
 	if errors.Is(err, ErrDeliveryUncertain) {
+		if workflowAgent(w) {
+			return s.finish(ctx, w, "delivery_unknown", "", "Workflow delivery unconfirmed. Inspect the original conversation.")
+		}
 		if mode == domain.SessionModeChat && w.Operation != "steer" {
 			return err
 		}

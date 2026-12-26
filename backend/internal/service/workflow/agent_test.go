@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -17,6 +18,14 @@ import (
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
 )
+
+func (h *harness) agentScope(ctx context.Context, id domain.SessionID) context.Context {
+	h.Helper()
+	rec, found, err := h.Store.GetSession(ctx, id)
+	must(h.T, err)
+	require.True(h.T, found)
+	return caller.WithAgentIdentity(ctx, string(id), string(rec.ProjectID), rec.CreatedAt.UTC().Format(time.RFC3339Nano))
+}
 
 // Interrupt after the host claimed a real published role. Tests choose how
 // far the receiver got before losing the scheduler's acknowledgement.
@@ -62,8 +71,9 @@ func testReaders(t *testing.T, fn func(string, assignment) string) {
 // conversation tables, caller scope, validation and turn-end observation.
 type controlledAgents struct {
 	onDelivery         func()
-	onAssignment       func(context.Context, domain.SessionID, assignment)
+	onAssignment       func(context.Context, domain.SessionID, string, assignment)
 	correctSubmission  func(string, assignment) string
+	queueOnly          bool
 	pauseAfterDelivery bool
 	pauseBeforeSpawn   bool
 	beforeAcceptance   context.CancelFunc
@@ -84,13 +94,13 @@ func (a *controlledAgents) Spawn(ctx context.Context, cfg ports.SpawnConfig) (do
 	if err != nil || !ok || root.ID != cfg.ParentSessionID || !cfg.PinNewSessionAccount {
 		return domain.Session{}, 0, 0, ErrStale
 	}
-	rec, _, err := a.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: root.ProjectID, TaskParentID: root.ID, Mode: cfg.RequestedMode, Kind: domain.KindTaskAgent, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, Metadata: domain.SessionMetadata{WorkspacePath: root.Metadata.WorkspacePath}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: a.now}, CreatedAt: a.now, UpdatedAt: a.now})
+	rec, _, err := a.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ProjectID: root.ProjectID, TaskParentID: root.ID, Mode: cfg.RequestedMode, Kind: domain.KindTaskAgent, Harness: cfg.Harness, ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, Metadata: domain.SessionMetadata{WorkspacePath: root.Metadata.WorkspacePath, Model: cfg.AgentConfig.Model, Effort: cfg.AgentConfig.Effort}, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: a.now}, CreatedAt: a.now, UpdatedAt: a.now})
 	if err != nil {
 		return domain.Session{}, 0, 0, err
 	}
 	return domain.Session{SessionRecord: rec}, 0, 0, a.Store.CommitClientRequestSession(ctx, rec.ID)
 }
-func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prompt, key string, _ domain.SessionID, _ *domain.MessageMetadata) error {
+func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prompt, key string, sender domain.SessionID, meta *domain.MessageMetadata) error {
 	if a.onDelivery != nil {
 		a.onDelivery()
 	}
@@ -105,9 +115,12 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 		return err
 	}
 	turn := "turn-" + key
-	_, err = a.Store.AppendUserMessage(ctx, conv.ID, id, key, domain.ConversationMessage{ID: "msg-" + key, Origin: domain.MessageOriginAutomation, Text: prompt, ClientMessageID: key}, turn, a.now)
+	_, err = a.Store.AppendUserMessage(ctx, conv.ID, id, key, domain.ConversationMessage{ID: "msg-" + key, Origin: domain.MessageOriginAutomation, Text: prompt, ClientMessageID: key, SenderSessionID: string(sender), MessageMetadata: meta}, turn, a.now)
 	if err != nil {
 		return err
+	}
+	if a.queueOnly {
+		return nil
 	}
 	if err = a.Store.BindTurnToProvider(ctx, turn, turn, a.now); err != nil {
 		return err
@@ -117,8 +130,8 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 		return ctx.Err()
 	}
 	request, _ := domain.CoordinationWorkID(key)
-	if err = a.Store.AcceptCoordinationChatTurn(ctx, request, turn, a.now); err != nil {
-		return err
+	if !strings.Contains(prompt, "ao workflows submit --file - --assignment "+request) {
+		return errors.New("missing assignment selector")
 	}
 	if a.pauseAfterDelivery {
 		return nil
@@ -132,18 +145,18 @@ func (a *controlledAgents) Submit(ctx context.Context, id domain.SessionID, prom
 	if !ok {
 		return errors.New("missing test agent")
 	}
-	scoped := caller.WithAgentScope(ctx, string(id), "project")
+	scoped := a.agentScope(ctx, id)
 	if a.onAssignment != nil {
-		a.onAssignment(scoped, id, data)
+		a.onAssignment(scoped, id, request, data)
 	}
 	result := fn.(func(string, assignment) string)(system, data)
-	_, err = a.AgentIO(scoped, id, &result)
+	_, err = a.AgentIO(scoped, id, request, &result)
 	if err != nil && a.correctSubmission != nil {
 		result = a.correctSubmission(system, data)
-		_, err = a.AgentIO(scoped, id, &result)
+		_, err = a.AgentIO(scoped, id, request, &result)
 	}
 	if err == nil {
-		if _, err = a.AgentIO(scoped, id, &result); err != nil {
+		if _, err = a.AgentIO(scoped, id, request, &result); err != nil {
 			return err
 		}
 	}
@@ -174,15 +187,15 @@ func TestWorkflowAgentTurnRecovery(t *testing.T) {
 				t.Fatal("reclaimed paid turn", err)
 			}
 			child := w.TargetSessionID
-			scoped := caller.WithAgentScope(h.ctx, string(child), "project")
+			scoped := h.agentScope(h.ctx, child)
 			payload := `{"content":"approved bytes"}`
-			for _, ctx := range []context.Context{h.ctx, caller.With(h.ctx, string(child)), caller.WithAgentScope(h.ctx, string(h.id.Root), "project"), caller.WithAgentScope(h.ctx, string(child), "other")} {
-				if _, err := h.AgentIO(ctx, child, &payload); err == nil {
+			for _, ctx := range []context.Context{h.ctx, caller.With(h.ctx, string(child)), caller.WithAgentScope(h.ctx, string(h.id.Root), "project"), caller.WithAgentScope(h.ctx, string(child), "other"), caller.WithAgentIdentity(h.ctx, string(child), "project", "replaced")} {
+				if _, err := h.AgentIO(ctx, child, w.ID, &payload); err == nil {
 					t.Fatal("wrong caller accepted")
 				}
 			}
 			bad := `{"content":" "}`
-			if _, err = h.AgentIO(scoped, child, &bad); err == nil || !strings.Contains(err.Error(), "nonblank") {
+			if _, err = h.AgentIO(scoped, child, w.ID, &bad); err == nil || !strings.Contains(err.Error(), "nonblank") {
 				t.Fatal(err)
 			}
 			key := domain.CoordinationWorkDeliveryID(w.ID)
@@ -192,19 +205,19 @@ func TestWorkflowAgentTurnRecovery(t *testing.T) {
 			}
 			if scenario == "cancelled" {
 				must(t, h.Observe(h.ctx, h.id, h.view().Version, Observation{Source: "cancel", Stop: "cancelled"}))
-				if _, err = h.AgentIO(scoped, child, &payload); err == nil {
+				if _, err = h.AgentIO(scoped, child, w.ID, &payload); err == nil {
 					t.Fatal("late result accepted")
 				}
 				return
 			}
 			if scenario == "submitted" {
-				_, err = h.AgentIO(scoped, child, &payload)
+				_, err = h.AgentIO(scoped, child, w.ID, &payload)
 				must(t, err)
 				h.restart()
 				a.Coordinator = h.Coordinator
-				_, err = h.AgentIO(scoped, child, &payload)
+				_, err = h.AgentIO(scoped, child, w.ID, &payload)
 				must(t, err)
-				if _, err = h.AgentIO(scoped, child, &bad); err == nil {
+				if _, err = h.AgentIO(scoped, child, w.ID, &bad); err == nil {
 					t.Fatal("conflicting result accepted")
 				}
 			}
@@ -213,7 +226,7 @@ func TestWorkflowAgentTurnRecovery(t *testing.T) {
 			for range 2 {
 				must(t, svc.RunOnce(h.ctx))
 			}
-			if _, err = h.AgentIO(scoped, child, &bad); err == nil {
+			if _, err = h.AgentIO(scoped, child, w.ID, &bad); err == nil {
 				t.Fatal("accepted after completed turn")
 			}
 			host := Host{Coordinator: h.Coordinator}
@@ -347,7 +360,7 @@ func TestWorkflowAgentBeforeReservationStopped(t *testing.T) {
 }
 
 func TestWorkflowAgentClosureAfterReservation(t *testing.T) {
-	for _, phase := range []string{"pending", "dispatching"} {
+	for _, phase := range []string{"pending", "running"} {
 		t.Run(phase, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			host, pr := publishedHandlerReader(h)
@@ -362,7 +375,7 @@ func TestWorkflowAgentClosureAfterReservation(t *testing.T) {
 			agents := h.Agents.(*controlledAgents)
 			ctx, cancel := context.WithCancel(h.ctx)
 			defer cancel()
-			if phase == "dispatching" {
+			if phase == "running" {
 				agents.beforeAcceptance = cancel
 			} else {
 				agents.pauseBeforeSpawn = true
@@ -389,7 +402,7 @@ func TestWorkflowAgentClosureAfterReservation(t *testing.T) {
 			svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent})
 			must(t, svc.Process(h.ctx, id))
 			w := work()
-			if phase == "dispatching" {
+			if phase == "running" {
 				if w.Phase != "running" || w.TargetTurnID == "" {
 					t.Fatal("missed accepted turn", w.Phase)
 				}
@@ -479,7 +492,7 @@ func TestWorkflowAgentHeldReservation(t *testing.T) {
 			must(t, svc.Process(h.ctx, id))
 			if accepted {
 				require.Equal(t, 1, deliveries)
-				require.Equal(t, "dispatching", before.Phase)
+				require.Equal(t, "running", before.Phase)
 				require.Equal(t, "running", work().Phase)
 				require.Equal(t, before.TargetSessionID, work().TargetSessionID)
 				require.Equal(t, "turn-"+domain.CoordinationWorkDeliveryID(id), work().TargetTurnID)
