@@ -179,10 +179,17 @@ class AdaptiveTest {
         device.executeShellCommand("settings put system font_scale 1.0")
         text("Offline map coverage")
         awaitReply("CheckRoute", 9, "before recreation")
+        // Destruction can precede the replacement window and its accessibility
+        // tree. Observe that window before asking Android for a fresh selection.
+        val monitor = test.addMonitor(MainActivity::class.java.name, null, false)
         test.runOnMainSync { activity.recreate() }
-        check(device.wait(Condition<UiDevice, Boolean> { activity.isDestroyed }, 10_000))
-        awaitReply("CheckRoute", 9, "after recreation")
+        val replacement = checkNotNull(test.waitForMonitorWithTimeout(monitor, 10_000))
+        check(replacement !== activity && activity.isDestroyed)
+        device.waitForIdle()
         text("Offline map coverage")
+        node(reply(), "recreated draft")
+        node(reply().focused(true), "recreated focus")
+        awaitReply("CheckRoute", 9, "after recreation")
         device.unfreezeRotation()
     }
 
