@@ -1232,24 +1232,27 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Only you and people you invite can see this repo")).toBeInTheDocument();
 	});
 
-	it("toasts and shakes the agent sheet when project creation fails", async () => {
+	it("toasts and shakes on creation failure and cancels the shake on unmount", async () => {
 		const user = userEvent.setup();
 		directoryState.path = "/repo/project";
 		apiMocks.POST.mockResolvedValueOnce({ data: projectValidation("/repo/project") });
 		const onCreateProject = vi.fn().mockRejectedValue(new Error("rpc failed: request_id=secret INTERNAL_FAILURE"));
 
-		render(
-			<TestCreateProjectFlow {...noop} onCreateProject={onCreateProject} />,
-		);
-
+		const { unmount } = renderChooseFlow({ onCreateProject });
 		await openSource(user, "Open a local folder");
-		await user.click(await screen.findByRole("button", { name: "Submit agents" }));
+		const submit = await screen.findByRole("button", { name: "Submit agents" });
+		vi.useFakeTimers();
+		onTestFinished(() => { vi.useRealTimers(); });
+		await act(async () => { fireEvent.click(submit); });
+		act(() => { vi.advanceTimersToNextFrame(); });
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create this project. Try again."));
+		expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create this project. Try again.");
 		const sheet = screen.getByTestId("agent-sheet");
 		expect(sheet).toHaveTextContent("Orchestrator could not create this project. Try again.");
 		expect(sheet).not.toHaveTextContent("request_id");
-		await waitFor(() => expect(sheet).toHaveClass("modal-shake"));
+		expect(sheet).toHaveClass("modal-shake");
+		unmount();
+		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("submits single_repo imports without a blocking branch lookup", async () => {
