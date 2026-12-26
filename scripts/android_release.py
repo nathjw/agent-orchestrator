@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build from Git, sign separately, and verify Android publisher inputs offline."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,6 +139,8 @@ def build(directory, info):
 def check_signer(report, certificate, test):
     fingerprints = re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\w+)$", report, re.M)
     subjects = re.findall(r"^Signer #\d+ certificate DN: (.+)$", report, re.M)
+    if "Verified using v3 scheme (APK Signature Scheme v3): true" not in report:
+        raise ValueError("Expected APK Signature Scheme v3")
     if fingerprints != [certificate] or len(subjects) != 1:
         raise ValueError("Expected one pinned signing certificate")
     if "debug" in subjects[0].lower() or (subjects[0] == TEST_DN) != test:
@@ -145,10 +148,10 @@ def check_signer(report, certificate, test):
 
 
 def metadata(path, info, certificate):
-    inspect(path, info)
-    run([sdk("zipalign"), "-c", "-P", "16", "4", path])
-    report = output([sdk("apksigner"), "verify", "--print-certs", path])
+    report = output([sdk("apksigner"), "verify", "--verbose", "--print-certs", path])
     check_signer(report, certificate, info["testOnly"])
+    run([sdk("zipalign"), "-c", "-P", "16", "4", path])
+    inspect(path, info)
     return dict(**info, file=path.name, sha256=digest(path), size=path.stat().st_size,
                 certificateSha256=certificate)
 
@@ -185,10 +188,15 @@ def sign(args, info, store, password):
         run([sdk("zipalign"), "-P", "16", "4", unsigned, aligned])
         name = filename(info)
         signed = Path(tmp) / name
+        signing_env = {**os.environ, PASSWORD: password}
+        der = run(["keytool", "-exportcert", "-keystore", store, "-alias", "ao", "-storepass:env", PASSWORD],
+                  env=signing_env, stdin=subprocess.DEVNULL, capture_output=True).stdout
+        if hashlib.sha256(der).hexdigest() != args.certificate:
+            raise ValueError("Keystore does not match the expected certificate")
         run([sdk("apksigner"), "sign", "--ks", store, "--ks-key-alias", "ao",
              "--ks-pass", "env:" + PASSWORD, "--key-pass", "env:" + PASSWORD,
-             "--v4-signing-enabled", "false", "--out", signed, aligned],
-            env={**os.environ, PASSWORD: password}, stdin=subprocess.DEVNULL, capture_output=True)
+             "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", signed, aligned],
+            env=signing_env, stdin=subprocess.DEVNULL, capture_output=True)
         data = metadata(signed, info, args.certificate)
         shutil.copyfile(signed, args.directory / name)
         (args.directory / (name + ".sha256")).write_bytes(f"{data['sha256']}  {name}\n".encode())

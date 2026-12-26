@@ -1,7 +1,8 @@
-"""Exercise the installed debug APK and Keystore on the disposable offline AVD."""
+"""Exercise the installed APK and Keystore on the disposable offline AVD."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import subprocess
@@ -11,7 +12,9 @@ from xml.etree import ElementTree
 
 
 adaptive = sys.argv[1:] == ["--adaptive"]
-package = "io.aoagents.android.fixture" if adaptive else "io.aoagents.android.debug"
+upgrade = len(sys.argv) == 3 and sys.argv[1] == "--upgrade"
+variant = "candidate" if upgrade else "fixture" if adaptive else "debug"
+package = "io.aoagents.android." + variant
 component = package + "/io.aoagents.android.MainActivity"
 
 
@@ -167,8 +170,78 @@ def check_adaptive():
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 
 
+def candidate(name):
+    apk, = (Path(sys.argv[2]) / name).glob("*.apk")
+    return str(apk)
+
+
+def launch_candidate(name):
+    subprocess.run(["adb", "install", *(["-r"] if name == "new" else []), candidate(name)], check=True, timeout=60)
+    version = "1.2.3" if name == "new" else "1.2.3-rc.1"
+    if "versionName=" + version not in adb("shell", "dumpsys", "package", package).split():
+        raise RuntimeError("Unexpected installed candidate version")
+    adb("shell", "am", "start", "-W", "-S", "-n", component)
+
+
+def settings_spacing():
+    # WebView 124 can report unchecked even for selected checkboxes. Compare
+    # the actual layout of the same controls at the same screen size.
+    return bounds(text("Manage hosts"))[1] - bounds(text("Appearance and spacing"))[1]
+
+
+def check_upgrade():
+    tap(text("Tasks"))
+    text("Survey creek crossings")
+    tap(find("task search", lambda n: n["class"] == "android.widget.EditText"))
+    find("focused search", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
+    type_value("creek")
+
+    def saved(n):
+        return n["class"] == "android.widget.EditText" and n["text"] == "creek"
+
+    find("project search filter before upgrade", saved)
+    tap(text("More"))
+    tap(text("Settings"))
+    text("Android 1.2.3-rc.1")
+    regular = settings_spacing()
+    tap(text("Appearance and spacing"))
+    tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
+    key("BACK")
+    compact = settings_spacing()
+    if compact >= regular:
+        raise RuntimeError("Compact spacing did not take effect")
+    adb("shell", "am", "force-stop", package)
+    before = health_checks
+    wrong = subprocess.run(["adb", "install", "-r", candidate("wrong")], timeout=45,
+                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if not wrong.returncode or "INSTALL_FAILED_UPDATE_INCOMPATIBLE" not in wrong.stdout:
+        raise RuntimeError("Expected Android to reject the foreign certificate")
+    print("Android rejected the wrong signer")
+    launch_candidate("new")
+    text("Verified")
+    text("Changed project")
+    tap(text("Tasks"))
+    find("restored project search filter", saved)
+    text("Survey creek crossings")
+    tap(text("More"))
+    tap(text("Settings"))
+    text("Android 1.2.3")
+    if abs(settings_spacing() - compact) > 2:
+        raise RuntimeError("Compact spacing was lost on update")
+    if registrations != 1 or health_checks <= before:
+        raise RuntimeError("Upgrade did not reuse the original pairing")
+    print("Release upgrade retained authenticated pairing, compact spacing and project filter")
+
+
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+if upgrade:
+    if package in adb("shell", "pm", "list", "packages", package):
+        raise RuntimeError("Cold install requires an empty AVD")
+    launch_candidate("old")
+    text("Pair a host")
+    text("No host paired.")
+    print("Cold release install rendered offline React pairing")
 if adaptive:
     adb("install", "-r", "app/build/outputs/apk/fixture/app-fixture.apk")
     adb("shell", "am", "start", "-W", "-S", "-n", component)
@@ -216,6 +289,9 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
         text("Needs you · 1")
+        if upgrade:
+            check_upgrade()
+            sys.exit(0)
         text("Review Planning result")
         tap(text("Tasks"))
         tap(text("Survey creek crossings"))

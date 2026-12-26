@@ -84,6 +84,8 @@ its JSON report with the expected files. The separate
 for the renderer tests that skip without them. The required `Frontend` check
 depends on the build, test matrix, journeys and Android jobs. A skipped, cancelled or failed job fails the aggregate.
 
+For direct APK installation, signing and upgrade checks, see [Android APK candidates](android-release.md).
+
 ### Android debug client
 
 The Android app opens **Pair a host** offline. Use Android 9 (API 28) or later with an up-to-date Android System

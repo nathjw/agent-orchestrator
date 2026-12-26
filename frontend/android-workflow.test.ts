@@ -41,6 +41,17 @@ describe("required Android PR checks", () => {
 		expect(android.steps[0].with?.["persist-credentials"]).toBe(false);
 	});
 
+	it("keeps signing disposable and exercises upgrades on the offline emulator", () => {
+		const read = (name: string) => readFileSync(new URL("../android/" + name, import.meta.url), "utf8");
+		const candidates = read("candidates.sh");
+		expect(candidates).toContain("keytool -genkeypair");
+		expect(candidates).toContain("--test-only");
+		expect(candidates).toContain("cmp ");
+		expect(candidates).not.toMatch(/gh release|git tag|--ks-pass pass:/);
+		expect(read("emulator-smoke.sh")).toContain('pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"');
+		expect(android.steps.some(step => step.uses?.includes("upload-artifact"))).toBe(false);
+	});
+
 	it("requires the mobile checks, Android build and emulator", () => {
 		for (const job of [android, frontend]) {
 			expect(job).not.toHaveProperty("continue-on-error");
@@ -58,7 +69,9 @@ describe("required Android PR checks", () => {
 			expect.stringMatching(/\nnode mobile\/adaptive\.mjs\n/),
 			expect.stringMatching(/\nnode mobile\/discovery\.mjs --launch\n/),
 			expect.stringMatching(/\nnode mobile\/discovery\.mjs --results\n/),
-			expect.stringMatching(/\nbash android\/emulator-smoke\.sh\s*$/),
+			expect.stringContaining("test_android_release.py"),
+			expect.stringContaining('bash android/candidates.sh "$RUNNER_TEMP/candidates"'),
+			expect.stringMatching(/export AO_ANDROID_CANDIDATES="\$RUNNER_TEMP\/candidates"\nbash android\/emulator-smoke\.sh\s*$/),
 		]));
 		expect(frontend.name).toBe("Frontend");
 		expect(frontend.needs).toEqual(["frontend-build", "frontend-tests", "journeys", "android"]);
