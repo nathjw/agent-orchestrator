@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 
 const browser = await chromium.launch();
 try {
-	const page = await browser.newPage({ viewport: { width: 932, height: 780 }, reducedMotion: "reduce" });
+	const page = await browser.newPage({ viewport: { width: 932, height: 780 }, reducedMotion: "reduce", hasTouch: true });
 	const errors = [];
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
@@ -107,10 +107,38 @@ try {
 	await back();
 	await back();
 	await field.waitFor();
+	// Match the emulator's navigation sequence. Tap visible button centres
+	// without Playwright scrolling a clipped control into view for us.
+	const tap = async name => {
+		const button = page.getByRole("button", { name, exact: true });
+		await button.waitFor();
+		const { x, y, width, height } = await button.boundingBox();
+		await page.touchscreen.tap(x + width / 2, y + height / 2);
+	};
+	await change(412, 834);
+	assert.equal(await field.inputValue(), "Check the inland route");
+	assert.equal(await page.getByText("Tune map contrast").isVisible(), false);
 	await back();
-	await click("Queue");
-	await click(/Retry interrupted/);
-	await click("Edit brief");
+	await page.getByText("Tune map contrast").waitFor();
+	await tap("Queue");
+	const queue = page.getByText("Maps · 1 draft");
+	await queue.waitFor();
+	await tap("Retry interrupted downloads");
+	await page.getByText("Maps · Draft").waitFor();
+	assert.equal(await queue.isVisible(), false);
+	await change(861, 834);
+	await queue.waitFor();
+	const listBox = await queue.boundingBox();
+	assert.ok((await page.getByRole("button", { name: "Edit brief" }).boundingBox()).x > listBox.x + listBox.width);
+	await tap("Edit brief");
+	const sheet = page.getByRole("dialog", { name: "Edit work item" });
+	await sheet.waitFor();
+	await change(366, 320);
+	assert.ok(await sheet.isVisible());
+	await back();
+	await change(412, 834);
+	await tap("Edit brief");
+	await change(920, 760);
 	const brief = page.getByRole("textbox", { name: "Brief" });
 	await brief.fill("Check offline");
 	await brief.press("Escape");
@@ -124,6 +152,17 @@ try {
 	await back();
 	await click("Discard");
 	assert.equal(await page.evaluate(() => document.activeElement.textContent), "Edit brief");
+	await change(412, 834);
+	await tap("More");
+	await change(861, 834);
+	await tap("Test separating fold");
+	await tap("Tasks");
+	await tap(/Compare tile providers/);
+	await field.waitFor();
+	const taskList = await page.getByRole("region", { name: "Task list" }).boundingBox();
+	assert.ok(taskList.x + taskList.width <= 861 / 2 - 40);
+	assert.ok((await field.boundingBox()).x >= 861 / 2 + 40);
+	await change(920, 760);
 	await click("Appearance");
 	await page.getByLabel("Light").check();
 	await page.getByLabel("Compact spacing").check();

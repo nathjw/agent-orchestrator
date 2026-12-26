@@ -28,7 +28,9 @@ def find(description, predicate):
             if node.get("package") == package and predicate(node.attrib):
                 return node.attrib
     # Fixed accessibility markers only. Never print the tree or form values.
-    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…"):
+    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
+                   "Tune map contrast", "Reply to lead", "Maps · 1 draft", "Maps · Draft",
+                   "Edit brief", "Edit work item", "Test separating fold"):
         if marker in xml:
             print("Visible screen marker:", marker)
     raise RuntimeError("Missing " + description)
@@ -36,6 +38,12 @@ def find(description, predicate):
 
 def text(value):
     return find(value, lambda node: value.lower() in (node["text"] + node["content-desc"]).lower())
+
+
+def button(label):
+    # A task title may also be a heading or part of another button's name.
+    return find(label + " button", lambda n: n["class"] == "android.widget.Button" and
+                label in (n["text"], n["content-desc"]) and n["enabled"] == "true")
 
 
 def pairing_button(enabled):
@@ -149,20 +157,36 @@ def check_adaptive():
     key("BACK")
     text("Beside chat")
     key("BACK")
-    text("Reply to lead")
+    # In two panes the list is already visible beside the task. Fold first
+    # so that seeing the list proves Back actually left the conversation.
+    adb("shell", "wm", "size", "reset")
+    find("compact chat", lambda n: field(n) and n["text"] == "CheckRoutXe" and bounds(n)[2] <= 1080)
     key("BACK")
     text("Tune map contrast")
-    tap(text("Queue"))
-    tap(text("Retry interrupted downloads"))
-    tap(text("Edit brief"))
+    tap(button("Queue"))
+    # Tasks also contains "Retry interrupted downloads". Wait for Queue's
+    # own content before looking up the row in the WebView accessibility tree.
+    text("Maps · 1 draft")
+    tap(button("Retry interrupted downloads"))
+    text("Maps · Draft")
+    adb("shell", "wm", "size", "2260x2400")
+    queue = text("Maps · 1 draft")
+    edit = button("Edit brief")
+    if bounds(edit)[0] <= bounds(queue)[2]:
+        raise RuntimeError("Expected queue detail beside the draft list")
+    tap(edit)
+    text("Edit work item")
     adb("shell", "wm", "size", "960x1040")
     text("Edit work item")
     key("BACK")
-    text("Edit brief")
+    # The Edit button can be below the fold in a short detail pane.
+    adb("shell", "wm", "size", "reset")
+    button("Edit brief")
+    tap(button("More"))
     adb("shell", "wm", "size", "2260x2400")
-    tap(text("More"))
-    tap(text("Test separating fold"))
-    tap(text("Tasks"))
+    find("expanded navigation", lambda n: "Queue" in (n["text"], n["content-desc"]) and bounds(n)[2] > 1400)
+    tap(button("Test separating fold"))
+    tap(button("Tasks"))
     tap(text("Compare tile providers"))
     text("Reply to lead")
     if bounds(text("Tune map contrast"))[2] > 1090 or bounds(text("Reply to lead"))[0] < 1170:
