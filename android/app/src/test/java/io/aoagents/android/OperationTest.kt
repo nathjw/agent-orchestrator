@@ -14,6 +14,52 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun changesAreReadOnlyAndPrFileRequiresBothPins() {
+        val session = """"sessionId":"lab-1""""
+        val source = """"prNumber":34,"sourceUrl":"https://github.com/example/river/pull/34""""
+        val target = """{$session,$source,"path":"src/a & b.ts","expectedTipSha":"${"a".repeat(40)}","expectedBaseSha":"${"b".repeat(40)}"}"""
+        val file = operation("getSessionWorkspaceFile", target)
+        assertNull(file.post)
+        assertEquals("true", file.url.queryParameter("snapshot"))
+        assertEquals("src/a & b.ts", file.url.queryParameter("path"))
+        assertNull(operation("getSessionWorkspaceFile", """{$session,"path":"src/a.ts"}""").url.queryParameter("snapshot"))
+        val range = operation("getSessionWorkspaceCommitSelection", "{$session,$source}")
+        assertEquals("/api/v1/sessions/lab-1/workspace/history/selection", range.url.encodedPath)
+        assertTrue(range.post!!.contains("[]"))
+        for (name in listOf("listReviews", "listSessionPRs", "getSessionWorkspaceManifest")) {
+            assertNull(operation(name, "{$session}").post)
+            assertThrows(Exception::class.java) { operation(name, """{$session,"resolve":true}""") }
+        }
+        val stack = """{"id":"34","prUrl":"https://github.com/example/river/pull/34"}"""
+        assertEquals("/api/v1/prs/34/stack", operation("getPRStack", stack).url.encodedPath)
+        assertThrows(Exception::class.java) { operation("getPRStack", stack.replace("34", "../34")) }
+        assertThrows(Exception::class.java) { operation("getSessionWorkspaceCommitSelection", target) }
+        for (bad in listOf(target.replace("src/", "../"), target.replace("lab-1", "bad/path"),
+            target.replace("expectedBaseSha", "branch"), target.replace("a".repeat(40), "main"),
+            target.replace("34,", "0,"), target.replace("}", ""","editable":true}"""))) {
+            assertThrows(Exception::class.java) { operation("getSessionWorkspaceFile", bad) }
+        }
+    }
+
+    @Test fun externalProviderReceivesOnlyTheValidatedPage() {
+        val host = Host("a".repeat(36), "Lab", "https://example.invalid", "id", "private-token", Status.ONLINE)
+        val pages = mutableListOf<String>()
+        DataChannel({ it() }, {}, browse = { pages.add(it) }).use { channel ->
+            channel.bind(host)
+            val url = "https://github.com/example/river/pull/34"
+            fun open(page: String, main: Boolean = true) {
+                val msg = """{"v":1,"id":"1","handle":"${host.handle}","generation":"${channel.generation}","op":"openPullRequest","args":{"url":"$page"}}"""
+                channel.receive(ORIGIN, main, msg) { assertFalse(it.contains(host.token)) }
+            }
+            open(url, false)
+            for (bad in listOf("$url?access=abc", "$url#note", url.replace("example", host.token),
+                url.replace("example", ".."), url.replace("https", "http"), url.replace("github", "user@github"),
+                url.replace("github", "github.com.bad"), url.replace("river", "%2f"), "intent:foo", "javascript:alert(1)")) open(bad)
+            open(url)
+            assertEquals(listOf(url), pages)
+        }
+    }
+
     @Test fun workflowOperationsBindOriginalEvidenceAndIsolateReceiptChecks() {
         val hash = "a".repeat(64)
         val pins = """"sessionId":"lead","run":"run-1","revision":4,"key":"$hash","evidence":"$hash","requestId":"once""""

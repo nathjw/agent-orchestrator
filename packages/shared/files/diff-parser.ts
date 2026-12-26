@@ -45,15 +45,22 @@ const hunkHeaderPattern = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 // classic-Mac \r as well as Unix \n) so numbering and marker detection are
 // identical across operating systems.
 export function parseUnifiedDiff(raw: string): DiffRow[] {
-	if (!raw) return [];
-	const lines = raw.replace(/\r\n?/g, "\n").split("\n");
-	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-	const rows: DiffRow[] = [];
+	const rows = [...unifiedRows(raw)];
+	annotateIntraLine(rows);
+	return rows;
+}
+
+// A phone only needs numbered rows for the visible page. Stream the lines
+// without constructing a second copy of the patch or computing word diffs.
+export function* unifiedRows(raw: string): Generator<DiffRow> {
 	let oldNo = 0;
 	let newNo = 0;
 	let inHunk = false;
-	for (const line of lines) {
-		if (gitHeaderPrefixes.some((prefix) => line.startsWith(prefix))) continue;
+	for (const match of raw.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
+		if (!match[0]) break;
+		const line = match[1];
+		if (line.startsWith("diff --git ")) inHunk = false;
+		if (!inHunk && gitHeaderPrefixes.some((prefix) => line.startsWith(prefix))) continue;
 		if (line.startsWith("@@")) {
 			const hunk = hunkHeaderPattern.exec(line);
 			oldNo = hunk ? Number(hunk[1]) : 1;
@@ -62,7 +69,7 @@ export function parseUnifiedDiff(raw: string): DiffRow[] {
 			const sectionStart = line.indexOf("@@", 2);
 			const range = sectionStart >= 0 ? line.slice(0, sectionStart + 2) : line;
 			const section = sectionStart >= 0 ? line.slice(sectionStart + 2).trim() : "";
-			rows.push({ kind: "hunk", oldNo: null, newNo: null, text: range, section: section || undefined });
+			yield { kind: "hunk", oldNo: null, newNo: null, text: range, section: section || undefined };
 			continue;
 		}
 		if (!inHunk) continue;
@@ -70,19 +77,17 @@ export function parseUnifiedDiff(raw: string): DiffRow[] {
 		const marker = line[0];
 		const text = line.slice(1);
 		if (marker === "+") {
-			rows.push({ kind: "add", oldNo: null, newNo, text });
+			yield { kind: "add", oldNo: null, newNo, text };
 			newNo += 1;
 		} else if (marker === "-") {
-			rows.push({ kind: "del", oldNo, newNo: null, text });
+			yield { kind: "del", oldNo, newNo: null, text };
 			oldNo += 1;
 		} else {
-			rows.push({ kind: "context", oldNo, newNo, text });
+			yield { kind: "context", oldNo, newNo, text };
 			oldNo += 1;
 			newNo += 1;
 		}
 	}
-	annotateIntraLine(rows);
-	return rows;
 }
 
 // Longest line length still worth an intra-line (word-level) diff. The LCS is

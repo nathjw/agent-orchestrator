@@ -138,7 +138,16 @@ network transitions retire the binding. ACCESS_NETWORK_STATE observes
 default network changes. The WebView still cannot open connections.
 
 Messages are limited to 262144 UTF-16 units, decompressed JSON responses
-to 512 KiB and change frames to 64 KiB. Only a successful project queue list can use up to 3 MiB (1,000 summaries, no paging). The document picker is a separate trusted-frame listener so a system selection
+to 512 KiB and change frames to 64 KiB. Successful queue lists, PR and review lists, workspace manifests,
+PR range selections and single-file comparisons can use up to 3 MiB.
+Changes requests the entire PR range through a read-only selection POST
+and pins file reads to the associated PR URL, number, base and head.
+The workspace uses a separate per-file fingerprint for mutable content.
+External PR navigation accepts only plain HTTPS pull or merge request
+pages on github.com and gitlab.com. A separate Android viewing intent
+carries the URL alone. The WebView stays on the bundled origin.
+
+The document picker is a separate trusted-frame listener so a system selection
 can complete across foreground recovery. It accepts the selected pairing
 and a project, owner, instance, draft and revision scope. Only explicit
 OPEN_DOCUMENT content URIs are read. No persistable grant or storage permission
@@ -156,6 +165,6 @@ Saved previews verify the exact version, size and SHA-256. Downloads stop at
 a text-only Markdown subset. HTML stays source. Raster and PDF decoders run
 in an isolated service with no app permissions. Only a bounded rasterized PNG
 is served once to an image element from a random same-origin path. No document
-can supply a WebView URL or run script. No external open or export is enabled.
+can supply a WebView URL or run script. Document previews cannot open externally or export files.
 No filesystem path on the device, arbitrary host path, token or request
 header is accepted. The daemon enforces queue policy and revision checks.

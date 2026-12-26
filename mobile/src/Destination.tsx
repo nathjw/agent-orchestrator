@@ -8,6 +8,7 @@ import { QueueEditor } from "./QueueEditor";
 import { ArtifactLinks, useEvidence } from "./Evidence";
 import { Team } from "./Team";
 import { TaskControls, Usage } from "./TaskControls";
+import { Changes } from "./Changes";
 import { Chat } from "./Chat";
 import { WorkflowRun } from "./WorkflowRun";
 import { Results, useQueueEdits } from "./FileScreens";
@@ -155,14 +156,17 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	if (row.mode === "chat") tabs.push("Chat");
 	if (query.value?.lead.kind === "worker") tabs.push("Team", "Details");
 	if (row.workflowRef && !row.taskParentId) tabs.push("Run");
-	if (row.prs.length || row.branchState) tabs.push("Changes");
+	if (!row.taskParentId && (row.prs.length || row.branchState || row.kind === "worker" && row.taskType === "implementation")) tabs.push("Changes");
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
 	const heading = target.tab === "Team" || target.tab === "Details" ? query.value!.lead : row;
 	const fullView = (!target.messageId || target.tab === "Chat") && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
 	return <>
 		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
-			select={tab => (tab === "Team" || tab === "Details" ? nav.open : nav.replace)({ ...target, tab, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
-		{target.tab === "Run" && tabs.includes("Run") ? <>
+			select={tab => (tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace)({ ...target, tab, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
+		{fullView && target.tab === "Changes" ? <>
+			<QueryState query={query} name="task details" />
+			<Changes key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!!query.error} refreshTask={query.refresh} />
+		</> : target.tab === "Run" && tabs.includes("Run") ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={query.value!.agents} nav={nav} host={host} client={client}
 				target={target} refreshTask={query.refresh} stale={!!query.error || !!query.loading} />
@@ -204,13 +208,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					</> :
 					target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!!query.error || !!query.loading || !!query.value?.unavailable ||
-							!!query.value?.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : <>
-						{row.branchState && <p>{row.branch} · {row.branchState.commits} commits · {row.branchState.behind} behind</p>}
-						{row.prs.map(pr => <div key={pr.url} data-anchor={pr.url}>
-							<strong className={pr.state === "merged" ? "merged" : ""}>PR #{pr.number} · {pr.state}</strong>
-							<p>CI {pr.ci} · Review {pr.review.replaceAll("_", " ")}</p>
-						</div>)}
-					</>}
+							!!query.value?.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
 				{!planning && <button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>}
 			</section>
 		</ReadingPane>}

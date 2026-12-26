@@ -7,6 +7,16 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+private val largeReplies = setOf("getProjectWorkQueue", "listSessionPRs", "listReviews",
+    "getSessionWorkspaceManifest", "getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile")
+
+// Exact public provider pages only. Reject user info, escapes, ports, queries and fragments.
+internal fun providerPage(url: String): Boolean {
+    if (url.length > 2048) return false
+    val part = "[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"
+    return Regex("https://(github[.]com/$part/$part/pull|gitlab[.]com/$part(/$part)+/-/merge_requests)/[1-9][0-9]*").matches(url)
+}
+
 // The trusted frame has one foreground subscription and four short operations.
 // All ownership changes and deliveries happen on the Activity thread.
 internal class DataChannel(
@@ -14,6 +24,7 @@ internal class DataChannel(
     private val revoke: (Host) -> Unit,
     private val files: Documents? = null,
     private val previews: Previews? = null,
+    private val browse: (String) -> Boolean = { false },
 ) : AutoCloseable {
     private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
     private val jobs = mutableMapOf<String, Work>()
@@ -49,6 +60,12 @@ internal class DataChannel(
             return
         }
         if (id in jobs) return
+        if (name == "openPullRequest") {
+            val url = args["url"] as? String ?: return reject()
+            if (args.size != 1 || !providerPage(url) || url.contains(host.token) || !browse(url)) return reject()
+            reply(json.toJson(envelope + mapOf("status" to 200, "body" to emptyMap<String, Any>())))
+            return
+        }
         val events = name == "events"
         val activeRequests = jobs.size - if (stream == null) 0 else 1
         if (events && stream != null || !events && activeRequests >= 4) return reject()
@@ -60,7 +77,7 @@ internal class DataChannel(
             val encoded = json.toJson(envelope + message)
             val safe = when {
                 encoded.contains(host.token) -> json.toJson(envelope + ("failure" to "IDENTITY"))
-                encoded.length > (if (name == "getProjectWorkQueue") 3500000 else 1100000) ->
+                encoded.length > (if (name in largeReplies) 3500000 else 1100000) ->
                     json.toJson(envelope + ("failure" to "LIMIT"))
                 else -> encoded
             }

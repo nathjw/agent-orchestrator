@@ -81,7 +81,15 @@ interface TaskWrites {
 		({ command: "hold" | "release_hold"; reason?: never } | { command: "complete"; reason: "accepted" });
 	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
 }
+type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
+	listSessionPRs: Path<"listSessionPRs">;
+	listReviews: Path<"listReviews">;
+	getPRStack: Path<"getPRStack"> & operations["getPRStack"]["parameters"]["query"];
+	getSessionWorkspaceManifest: Path<"getSessionWorkspaceManifest">;
+	getSessionWorkspaceCommitSelection: Path<"getSessionWorkspaceCommitSelection"> & PullRequest;
+	getSessionWorkspaceFile: Path<"getSessionWorkspaceFile"> & { path: string } &
+		({ prNumber?: never } | PullRequest & Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "expectedTipSha" | "expectedBaseSha">>);
 	getTaskLaunch: Path<"getTaskLaunch"> & { worker: string };
 	getTaskReceipt: Path<"getTaskReceipt">;
 	getTaskTypes: Record<string, never>;
@@ -119,8 +127,8 @@ export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never> };
-type Reply<K extends keyof Args> = K extends "events" ? never :
+type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
+type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
@@ -212,6 +220,9 @@ export class PairedClient {
 
 	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal) {
 		return this.call(op, args, signal);
+	}
+	openPullRequest(url: string) {
+		return this.call("openPullRequest", { url });
 	}
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);

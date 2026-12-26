@@ -111,6 +111,7 @@ node mobile/adaptive.mjs
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --queue
@@ -330,6 +331,25 @@ The production browser check with `--chat` uses synthetic messages, simulated
 live revisions, file selections and an isolated preview. The Android JVM
 transport test exercises the authenticated chat routes against the Go fixture.
 The two-client handler test substitutes the provider and its receipt store.
+
+#### Android Changes
+
+Open **Changes** on an implementation task. The comparison selector switches
+between the workspace and tracked PRs and shows the stack in merge order.
+The file selector searches both sides of renames. File lists and unified
+patches page locally within the host response limits. **Full screen** uses
+the same reading anchor. **Beside chat** replaces the task list on wide
+windows. Select text in a patch to quote it, or quote the visible page.
+Review the resulting lead draft in Chat before sending it.
+
+**Refresh** checks the host. Loading a different revision takes a separate
+tap. The phone checkpoints identifiers, offsets and drafts, then asks the
+host for the pinned comparison again after recreation. If a revision is
+unreachable, load the newer comparison. Provider actions stay on Desktop.
+
+Run `node mobile/discovery.mjs --changes` against the production build for
+the isolated fold, review, stale revision and quote scenarios. The JVM
+transport test also checks the snapshot pins with the Go secondary fixture.
 
 #### Android files
 
