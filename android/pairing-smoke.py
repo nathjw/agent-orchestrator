@@ -1,5 +1,7 @@
 """Exercise the installed APK and Keystore on the disposable offline AVD."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.client import HTTPConnection, RemoteDisconnected
+from tempfile import TemporaryDirectory
 import json
 import os
 from pathlib import Path
@@ -31,7 +33,9 @@ def find(description, predicate):
             if node.get("package") == package and predicate(node.attrib):
                 return node.attrib
     # Fixed accessibility markers only. Never print the tree or form values.
-    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…"):
+    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
+                   "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
+                   "Lab 0", "Manage hosts", "Offline", "Verified", "Refresh Inbox", "Tasks", "Queue"):
         if marker in xml:
             print("Visible screen marker:", marker)
     raise RuntimeError("Missing " + description)
@@ -147,24 +151,170 @@ class Listener(BaseHTTPRequestHandler):
         self.reply(200, hostId="isolated", deviceId="test", token=token, credential="pairing-code")
 
 
+def pair(port, code):
+    if not re.fullmatch(r"[A-Za-z0-9]{8}", code) or not port.isdecimal():
+        raise RuntimeError("Unexpected fixture parameters")
+    tap(find("Host name", lambda n: n["class"] == "android.widget.EditText"))
+    # Wait for WebView to transfer focus before injecting the first keystroke.
+    find("focused host name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
+    type_value("fixture")
+    find("entered host name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture")
+    key("TAB")
+    find("focused address", lambda n: n["class"] == "android.widget.EditText" and
+         n["focused"] == "true" and not n["text"])
+    address = "127.0.0.1:" + port
+    type_value(address)
+    find("entered fixture address", lambda n: n["class"] == "android.widget.EditText" and n["text"] == address)
+
+    # WebView inserts the trust checkbox only after React processes the address.
+    # Use accessibility bounds instead of racing that render with Tab/Space/Enter.
+    key("TAB")
+    # WebView 124 can report checked=false even after checking the box.
+    # Observe the form's consent gate instead of relying on that flag.
+    pairing_button(False)
+    tap(find("HTTP consent", lambda n: n["class"] == "android.widget.CheckBox"))
+    tap(pairing_button(True))
+    find("focused native password field", lambda n: n["class"] == "android.widget.EditText" and
+         n["password"] == "true" and n["focused"] == "true")
+    type_value(code)
+    key("ENTER")
+
+
+def secondary(emulator):
+    # The test binary binds only an ephemeral loopback secondary. No local
+    # daemon discovery, proxy, user profile, shared token or provider process.
+    with TemporaryDirectory() as scratch, subprocess.Popen(
+        [os.environ["AO_ANDROID_FIXTURE"], "-test.run=^TestAndroidSecondaryFixture$", "-test.timeout=210s"],
+        env={**os.environ, "AO_ANDROID_TEST_DIR": scratch, "AO_DATA_DIR": scratch},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    ) as daemon:
+        port = int(daemon.stdout.readline())
+
+        def command(name, expected="ok"):
+            print(name, file=daemon.stdin, flush=True)
+            if daemon.stdout.readline().strip() != expected:
+                raise RuntimeError("Secondary check failed at " + name)
+
+        def api(auth, path, payload=None, expected=200, method="POST"):
+            conn = HTTPConnection("127.0.0.1", port, timeout=6)
+            try:
+                conn.request(method if payload else "GET", "/api/v1/" + path,
+                             json.dumps(payload) if payload else None, {
+                                 "Authorization": "Bearer " + auth, "X-AO-Expected-Host-ID": "test-android",
+                                 "Content-Type": "application/json"})
+                response = conn.getresponse()
+                if response.status != expected:
+                    raise RuntimeError("Secondary status " + str(response.status))
+                return json.loads(response.read())
+            finally:
+                conn.close()
+
+        def register(name, platform):
+            return api((Path(scratch) / name).read_text(), "remote-host/devices",
+                       {"platform": platform, "name": platform})["token"]
+
+        command("second")
+        desktop = register("second", "windows")
+        reverse = None
+        queue = "projects/lab/work-queue"
+        inbox = "inbox?view=attention&page=1"
+        try:
+            if emulator:
+                reverse = adb("reverse", "tcp:0", "tcp:" + str(port)).strip()
+                adb("shell", "am", "start", "-W", "-S", "-n", component)
+                text("Pair a host")
+                pair(reverse, (Path(scratch) / "pairing").read_text())
+                tap(text("Lab 0"))
+                tap(text("Inbox"))
+                text("Needs you · 1")
+                text("Workflow decision")
+                key("HOME")
+                find_launcher = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+                if 'package="' + package + '"' in find_launcher:
+                    raise RuntimeError("App still foreground")
+            else:
+                phone = register("pairing", "android")
+                if phone == desktop or len(api(phone, inbox)["entries"]) != 1:
+                    raise RuntimeError("Independent device expected")
+            command("count", "0")
+            gate, = api(desktop, inbox)["entries"]
+            api(desktop, "sessions/lab-1/workflow/run", dict(run=gate["run"], key=gate["ref"],
+                evidence=gate["evidence"], revision=gate["revision"], requestId="desktop", choice="north"))
+            command("change")
+            if emulator:
+                adb("shell", "am", "start", "-W", "-n", component)
+                # Assert the fresh count exactly. A partial or stale count
+                # ("0+" or "0?") cannot satisfy this check.
+                find("fresh empty Inbox", lambda n: "Needs you · 0" in (n["text"], n["content-desc"]))
+                tap(text("Queue"))
+            elif api(phone, inbox)["entries"]:
+                raise RuntimeError("Stale attention")
+            for count, running in enumerate((True, False), 1):
+                if emulator:
+                    adb("shell", "wm", "size", "reset" if running else "2260x2400")
+                    action = "Start queue" if running else "Stop queue"
+                    def button():
+                        return find(action, lambda n: n["text"] == action and n["enabled"] == "true")
+                    tap(button())
+                    text("Start the queue?" if running else "Stop the queue?")
+                    tap(button())
+                    text("Queue start requested." if running else "Queue stop requested.")
+                else:
+                    revision = api(phone, queue)["queue"]["revision"]
+                    if running:
+                        command("lose-queue-reply")
+                    try:
+                        api(phone, queue, dict(running=running, revision=revision), 202, "PUT")
+                    except RemoteDisconnected:
+                        if not running or not api(phone, queue)["queue"]["running"]:
+                            raise
+                    else:
+                        if running:
+                            raise RuntimeError("Expected a lost queue receipt")
+                if api(desktop, queue)["queue"]["running"] != running:
+                    raise RuntimeError("Queue did not converge")
+                command("count", str(count + 1))
+            print("Authenticated two-device attention, start and stop converged with exactly three mutations")
+        finally:
+            if reverse:
+                adb("shell", "wm", "size", "reset")
+                adb("shell", "am", "force-stop", package)
+                adb("reverse", "--remove", "tcp:" + reverse)
+            daemon.stdin.close()
+            if daemon.wait(timeout=12):
+                raise RuntimeError("Secondary fixture failed")
+
+
+if sys.argv[1:] == ["--contracts"]:
+    secondary(False)
+    sys.exit(0)
+
+
 if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
     raise RuntimeError("Expected an isolated emulator")
 
 def check_adaptive():
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
-    for phase in ("editAcrossFolds", "restoreAndNavigate", "isolatedFilePreviews"):
+    for phase in ("AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
+                  "WorkdayTest#cover", "WorkdayTest#expanded"):
         adb("shell", "am", "force-stop", package)
         result = subprocess.check_output([
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
-            "io.aoagents.android.AdaptiveTest#" + phase,
+            "io.aoagents.android." + phase,
             package + ".test/androidx.test.runner.AndroidJUnitRunner",
         ], text=True, timeout=110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
-            for location in re.findall(r"AdaptiveTest[.]kt:[0-9]+", result):
+            for location in re.findall(r"(?:Adaptive|Workday)Test[.]kt:[0-9]+", result):
                 print(phase, location)
+            if phase.startswith("WorkdayTest#") and os.getenv("AO_CAPTURE"):
+                image = subprocess.run(["adb", "exec-out", "run-as", package, "cat", "cache/workday.png"],
+                                       capture_output=True, timeout=10).stdout
+                if image.startswith(b"\x89PNG\r\n\x1a\n"):
+                    (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
+        print(phase, "passed")
     if registrations != 1 or health_checks != 1:
         raise RuntimeError("Unexpected network action on layout change")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
@@ -247,6 +397,9 @@ def check_upgrade():
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+if sys.argv[1:] == ["--live"]:
+    secondary(True)
+    sys.exit(0)
 if upgrade:
     if package in adb("shell", "pm", "list", "packages", package):
         raise RuntimeError("Cold install requires an empty AVD")
@@ -262,30 +415,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = adb("reverse", "tcp:0", "tcp:" + str(server.server_port)).strip()
     try:
-        tap(find("Host name", lambda n: n["class"] == "android.widget.EditText"))
-        # Wait for WebView to transfer focus before injecting the first keystroke.
-        find("focused host name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
-        type_value("fixture")
-        find("entered host name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture")
-        key("TAB")
-        find("focused address", lambda n: n["class"] == "android.widget.EditText" and
-             n["focused"] == "true" and not n["text"])
-        address = "127.0.0.1:" + port
-        type_value(address)
-        find("entered fixture address", lambda n: n["class"] == "android.widget.EditText" and n["text"] == address)
-
-        # WebView inserts the trust checkbox only after React processes the address.
-        # Use accessibility bounds instead of racing that render with Tab/Space/Enter.
-        key("TAB")
-        # WebView 124 can report checked=false even after checking the box.
-        # Observe the form's consent gate instead of relying on that flag.
-        pairing_button(False)
-        tap(find("HTTP consent", lambda n: n["class"] == "android.widget.CheckBox"))
-        tap(pairing_button(True))
-        find("focused native password field", lambda n: n["class"] == "android.widget.EditText" and
-             n["password"] == "true" and n["focused"] == "true")
-        type_value(code)
-        key("ENTER")
+        pair(port, code)
         text("Pairing saved")
         if adaptive:
             check_adaptive()

@@ -16,8 +16,8 @@ import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
 
 const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
 try {
-	const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
 	page.setDefaultTimeout(4500);
 	const errors = [];
 	page.on("pageerror", () => errors.push("Script error"));
@@ -282,6 +282,12 @@ try {
 		assert.deepEqual(errors, []);
 		console.log("Production discovery, paging, live anchors and fold recovery passed");
 	}
+} catch (error) {
+	if (process.env.AO_CAPTURE) {
+		const phase = process.argv.slice(2).find(arg => /^--[a-z]+$/.test(arg)) ?? "--discovery";
+		await page.screenshot({ path: process.env.AO_CAPTURE + "/failure" + phase + ".png", timeout: 3000 }).catch(() => {});
+	}
+	throw error;
 } finally {
 	await browser.close();
 }

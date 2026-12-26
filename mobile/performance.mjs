@@ -5,7 +5,7 @@ import { join } from "node:path";
 // Record variable costs for comparison. Gate the amount of work, independently of CPU speed.
 export async function checkBudget({ page, button, capture, before, cover, unfold }) {
 	const metrics = await page.context().newCDPSession(page);
-	
+
 	const report = await page.evaluate(() => ({ startupMs: Math.round(performance.now()), startup: [...window.calls] }));
 	const measure = async (label, region) => {
 		const pane = page.getByRole("region", { name: region, exact: true });
@@ -58,6 +58,16 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		if (!before) {
 			assert.ok(field.y >= 0 && send.y + send.height <= height && send.height >= 48);
 			assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 0, 1]);
+		}
+	}
+	if (!before) {
+		// Query by accessible name, then walk the actual keyboard order.
+		for (const name of ["Attach files", "Interrupt", "Steer current turn", "Queue message"]) {
+			await page.keyboard.press("Tab");
+			const action = button(name);
+			assert.ok(await action.evaluate(el => el === document.activeElement), name);
+			const box = await action.boundingBox();
+			assert.ok(box.width >= 48 && box.height >= 48, name);
 		}
 	}
 	await cover();

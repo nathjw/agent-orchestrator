@@ -539,7 +539,8 @@ it("keeps the same permission review through an unrelated change but drops it on
 	const { view, calls, state, connect } = pending(true);
 	const client = connect();
 	render(view(client));
-	fireEvent.click(await screen.findByText("Allow once"));
+	await waitFor(() => expect(button("Allow once")).toBeEnabled());
+	fireEvent.click(button("Allow once"));
 	const dialog = screen.getByRole("dialog");
 	const confirm = within(dialog).getByRole("button", { name: "Allow once" });
 	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));

@@ -114,3 +114,6 @@ val fixtureAssets by tasks.registering(Exec::class) {
 }
 android.sourceSets["fixture"].assets.srcDir(workspace.resolve("mobile/.cache/fixture"))
 tasks.matching { it.name == "mergeFixtureAssets" }.configureEach { dependsOn(fixtureAssets) }
+
+// The continuous journey and its synthetic providers belong to the test APK only.
+android.sourceSets["androidTest"].assets.srcDir(workspace.resolve("mobile/.cache/workday"))

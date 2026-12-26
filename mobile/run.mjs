@@ -154,6 +154,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await cover();
 	await page.waitForFunction(() => !document.querySelector(".dual"));
 	await page.locator(".primary .reply textarea").waitFor();
+	await capture("folded-reply");
 	assert.deepEqual(await reply.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
 		[true, "Preserve this reply", 18, 19]);
 	await back();

@@ -33,9 +33,21 @@ pid=$!
 timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed) == 1 ]]; do sleep 2; done'
 # sys.boot_completed can precede the launcher's boot receivers on a cold AVD.
 timeout 120 adb shell cmd activity wait-for-broadcast-idle
-timeout 120 bash smoke.sh
-timeout 240 python3 pairing-smoke.py
+# Emit only fixed stage names, elapsed seconds and exit codes, including timeouts.
+phase() {
+  local stage=$1 start=$SECONDS result=0
+  shift
+  timeout "$@" || result=$?
+  if [[ -n ${AO_CAPTURE:-} ]]; then
+    printf '{"stage":"%s","seconds":%d,"exit":%d}\n' "$stage" "$((SECONDS-start))" "$result" \
+      > "$AO_CAPTURE/avd-$stage.json"
+  fi
+  return "$result"
+}
+phase install 120 bash smoke.sh
+phase pairing 240 python3 pairing-smoke.py
+phase secondary 240 python3 -u pairing-smoke.py --live
 if [[ -n ${AO_ANDROID_CANDIDATES:-} ]]; then
-  timeout 300 python3 -u pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"
+  phase upgrade 300 python3 -u pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"
 fi
-timeout 300 python3 pairing-smoke.py --adaptive
+phase adaptive 420 python3 -u pairing-smoke.py --adaptive

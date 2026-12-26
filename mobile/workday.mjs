@@ -1,0 +1,225 @@
+// The same journey runs in Chromium and the instrumentation APK's offline WebView.
+// No native bindings, network, accounts, or test hooks in the shipped entry.
+import { readFile, writeFile, mkdir, cp } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "playwright";
+import { launchHost } from "./new-task.mjs";
+import { teamHost } from "./team.mjs";
+import { runHost } from "./run.mjs";
+import { changesHost } from "./changes.mjs";
+import { queueHost } from "./queue.mjs";
+
+function install(run) {
+	const hosts = ["Linux", "Lab"].map((label, i) => ({
+		label, handle: String(i).repeat(36), address: "https://lab" + i + ".invalid", status: "ONLINE",
+	}));
+	let active = hosts[0].handle;
+	const workspaces = new Map();
+	const writes = window.writes = [];
+	window.aoBootstrap = { postMessage(raw) {
+		const { id, op, handle, workspace } = JSON.parse(raw);
+		if (op === "select") active = handle;
+		if (workspace) workspaces.set(handle, workspace);
+		if (["checkpoint", "remember", "editor"].includes(op)) return;
+		const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
+			{ hosts, active, error: "", workspace: workspaces.get(active) ?? "" };
+		queueMicrotask(() => this.onmessage({ data: JSON.stringify({ v: 1, id, result, generation: "b".repeat(36) }) }));
+	} };
+	const file = { id: "one", name: "Survey.md", bytes: 12, mimeType: "text/markdown" };
+	window.aoDocuments = { postMessage(raw) {
+		const request = JSON.parse(raw);
+		if (request.op === "remove") return;
+		const result = request.op === "pick" ? [file] : file;
+		queueMicrotask(() => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
+	} };
+	const tasks = [{ id: "river-200", projectId: "lab-0", kind: "worker", mode: "chat", taskType: "implementation",
+		displayName: "Trail search filters", taskLifecycle: "open", interactionState: "available", statusReadiness: "ready",
+		harness: "codex", status: "idle", prs: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-01T08:00:00Z" }];
+	const definition = window.launchLab.workflows.find(w => w.taskType === "implementation");
+	definition.ref = run.workflowRef;
+	const sent = [];
+	window.aoData = { postMessage(raw) {
+		const request = JSON.parse(raw);
+		const { op, args } = request;
+		if (op === "cancel") return;
+		const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
+		const ok = body => reply({ status: 200, body });
+		if (op === "events") return reply({ event: { type: "cursor", seq: "0" } });
+		if (!/^(list|get|preview|ensure)/.test(op)) writes.push(op);
+		if (op === "listProjects") return ok({ projects: [{ id: "lab-1", name: "Hills" }, { id: "lab-0", name: "River Atlas" }] });
+		if (op === "listTaskGroups") return ok({ groups: [] });
+		if (op === "listSessions") return ok({ sessions: args.project === "lab-0" && args.kind === "worker" ? tasks : [] });
+		if (window.queueReply(op, args, reply)) return;
+		if (window.launchReply(op, args, tasks, reply)) return;
+		const lead = tasks[0];
+		if (op === "stageSessionAttachments") return ok({ sessionId: lead.id, paths: [".ao/attachments/attachment-one.md"] });
+		if (op === "sendSessionConversationMessage") {
+			if (args.sessionId !== lead.id || !args.text.includes("attachment-one.md") || !args.clientMessageId)
+				throw new Error("Wrong chat delivery");
+			sent.push({ ...args, id: "accepted", sequence: 3, kind: "message", role: "user", origin: "human" });
+			// Host committed the message, but the phone never received its acknowledgement.
+			return reply({ status: 504, body: {} });
+		}
+		if (op === "getSessionConversation") {
+			if (active === hosts[1].handle) return ok({ sessionId: lead.id, mode: "chat", controller: "ready",
+				conversationId: lead.id + "-chat", messages: [], activities: [], turns: [] });
+			const chat = window.teamReply(op, args, lead);
+			chat.messages.push(...sent);
+			chat.latestSequence += sent.length;
+			if (!sent.length) { chat.turns = []; chat.controller = "ready"; chat.activities = []; }
+			return ok(chat);
+		}
+		if (op === "resolveSessionConversationInput") return ok(window.teamReply(op, args, lead));
+		if (op === "getSession") return ok({ session: lead });
+		if (op === "getInbox" && !window.teamWrites.length) return ok({ entries: [], hasMore: false });
+		if (window.runReply(op, args, tasks, reply)) return;
+		if (window.changesReply(op, args, tasks, reply)) return;
+		throw new Error("Unexpected operation " + op);
+	} };
+}
+
+async function journey(ref) {
+	const frame = () => new Promise(done => requestAnimationFrame(done));
+	async function wait(step, predicate) {
+		window.phase = step;
+		for (;;) {
+			await frame();
+			const result = predicate();
+			if (result) return result;
+		}
+	}
+	const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
+	async function click(name, selector = "button") {
+		const el = await wait(name, () => visible(selector).find(e => !e.disabled &&
+			[e.innerText.trim().replace(/\s+/g, " "), e.getAttribute("aria-label")].some(s => s === name || s?.startsWith(name + " ") || s?.endsWith(" · " + name))));
+		el.scrollIntoView({ block: "center" });
+		el.focus();
+		el.click();
+	}
+	async function fill(selector, text) {
+		const el = await wait(selector, () => visible(selector).find(e => !e.disabled));
+		el.focus();
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, text);
+		el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+		await frame();
+		return el;
+	}
+	const content = text => wait(text, () => document.body.innerText.includes(text));
+	const editor = ".reply textarea";
+	const expanded = innerWidth >= 660;
+	await click("Hills", ".projects button");
+	await click("Switch project or host");
+	await click("River Atlas", ".projects button");
+	await click("More");
+	await click("Published workflows");
+	await click("Use " + ref);
+	await fill(".draft textarea", "Review the route filter");
+	await click("Review & start");
+	const consent = await wait("consent", () => document.querySelector("dialog input[type=checkbox]"));
+	consent.click();
+	await click("Start task");
+	await fill(editor, "Use the survey");
+	await click("Attach files");
+	await content("Survey.md");
+	if (window.launchLab.writes[0].body.workflowRef !== ref) throw new Error("Wrong version");
+	await click("Send message");
+	await wait("receipt", () => visible(editor).some(e => !e.value) && document.querySelector('[data-anchor="accepted"]'));
+	await click("Footbridge", "label");
+	await click("Send answer");
+	await content("user input · resolved");
+	await click("Run");
+	await wait("one gate", () => document.querySelector('nav button[aria-label^="Inbox · 1 open"]'));
+	if (expanded) await click("Beside notes");
+	await click("Previous");
+	await content("first version");
+	await click("Changes", '[aria-label="Compare pinned drafts"] button');
+	await click("approve", ".run-choices button");
+	await click("Review · approve");
+	await click("Confirm · approve");
+	await wait("resolved", () => document.querySelector('nav button[aria-label^="Inbox · 0 open"]'));
+	await content("Decision recorded");
+	await click("Changes", '[aria-label="Task view"] button');
+	await content("maxDistance");
+	if (expanded) await click("Beside chat");
+	await click("Quote diff in Chat");
+	await wait("quoted revision", () => visible(editor).some(e => e.value.includes("4a7cd623") && e.value.includes("maxDistance")));
+	await click("Queue", "nav button");
+	await click("Improve contour contrast", '[data-anchor="contrast"] strong');
+	await click("Move");
+	await fill("dialog select", "lane-1");
+	await click("Move item");
+	await content("Moved to Research");
+	await click("Review & approve");
+	await click("Mark pending");
+	await content("Pending item saved");
+	await click("Back to lanes");
+	await click("New lane");
+	await fill("dialog input", "Field");
+	await click("Create lane");
+	await click("Field lane options");
+	await click("Pause lane");
+	await content("Lane paused");
+	await click("Stop queue");
+	await click("Stop queue", "dialog button");
+	await content("Stopping");
+	await click("Switch project or host");
+	await click("Manage hosts");
+	await click("Lab", ".host");
+	await click("River Atlas", ".projects button");
+	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
+	await click("Chat");
+	await wait("isolated draft", () => visible(editor).some(e => !e.value));
+	await click("Switch project or host");
+	await click("Manage hosts");
+	await click("Linux", ".host");
+	await click("Tasks", "nav button");
+	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
+	await click("Chat");
+	await wait("original draft", () => visible(editor).some(e => e.value.includes("4a7cd623")));
+	const expected = ["spawnSession", "stageSessionAttachments", "sendSessionConversationMessage",
+		"resolveSessionConversationInput", "decideWorkflowGate", "moveWorkQueueItem", "editWorkQueueItem",
+		"createWorkQueueLane", "setWorkQueueLanePaused", "setProjectWorkQueueRunning"];
+	if (String(window.writes) !== String(expected)) throw new Error("Unexpected commands");
+	window.phase = "passed";
+}
+
+const out = new URL("./.cache/workday/", import.meta.url);
+const run = JSON.parse(await readFile(join(process.env.AO_WORKFLOW_TEST_INSPECTIONS, "draft-two.json")));
+await mkdir(out, { recursive: true });
+await cp(new URL("./dist/", import.meta.url), out, { recursive: true });
+const index = new URL("index.html", out);
+await writeFile(index, (await readFile(index, "utf8")).replace("<head>", '<head><script src="/workday.js"></script>'));
+await writeFile(new URL("workday.js", out), `
+window.addEventListener("error", () => window.failed = true);
+const run = ${JSON.stringify(run)};
+(${launchHost})();
+(${teamHost})();
+(${runHost})({"draft-two":run},"lab-task");
+(${changesHost})("lab-task");
+(${queueHost})({editor:true,management:true});
+(${install})(run);
+window.addEventListener("load", () => (${journey})(run.workflowRef).catch(() => window.failed = true));`);
+
+const browser = await chromium.launch();
+try {
+	for (const width of [390, 920]) {
+		const page = await browser.newPage({ viewport: { width, height: 800 }, hasTouch: true, reducedMotion: "reduce" });
+		const origin = "https://appassets.androidplatform.net";
+		await page.route("**/*", route => {
+			const url = new URL(route.request().url());
+			return url.origin === origin ? route.fulfill({ path: new URL("." + url.pathname, out).pathname,
+				headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" } }) : route.abort();
+		});
+		try {
+			await page.goto(origin + "/index.html");
+			await page.waitForFunction(() => window.failed || window.phase === "passed", null, { timeout: 35000 });
+			if (await page.evaluate(() => window.failed)) throw new Error("Script failure");
+			console.log("Workday passed at", width);
+		} catch (error) {
+			console.log(await page.evaluate(() => [window.phase, window.writes]));
+			if (process.env.AO_CAPTURE) await page.screenshot({ path: join(process.env.AO_CAPTURE, "workday-" + width + ".png") });
+			throw error;
+		}
+		await page.close();
+	}
+} finally { await browser.close(); }

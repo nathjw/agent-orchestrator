@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,7 +167,21 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		Workflows: androidRun(t, store), WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
-	lan := NewMobileLAN(router, bridge.HostID, 0, discardLogger())
+	var mutations atomic.Int64
+	var loseQueueReply atomic.Bool
+	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.URL.Path != devicePairPath {
+			mutations.Add(1)
+		}
+		// Let the real queue commit, then close the HTTP connection before
+		// the client can observe the receipt. Never drop a read or registration.
+		if r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) {
+			router.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
+		router.ServeHTTP(w, r)
+	})
+	lan := NewMobileLAN(observed, bridge.HostID, 0, discardLogger())
 	bridge.LAN = lan
 	lan.UseDeviceCredentials(devices, codes)
 	port, err := lan.StartLoopback(0)
@@ -181,6 +197,16 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		switch scanner.Text() {
+		case "second":
+			other, _, err := codes.Issue()
+			if err != nil || os.WriteFile(filepath.Join(dir, "second"), []byte(other), 0600) != nil {
+				t.Fatal("cannot prepare second device")
+			}
+		case "lose-queue-reply":
+			loseQueueReply.Store(true)
+		case "count":
+			fmt.Println(mutations.Load())
+			continue
 		case "change":
 			live.publish(cdc.Event{Seq: projects.seq.Add(1), Type: cdc.EventSessionUpdated, ProjectID: "lab"})
 		case "revoked":

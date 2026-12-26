@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
 import java.io.ByteArrayOutputStream
 import android.view.KeyEvent
+import android.view.WindowInsets
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -136,19 +138,36 @@ class AdaptiveTest {
     }
 
     @Test fun editAcrossFolds() {
-        launch()
+        val context = test.targetContext
+        check(context.packageName == "io.aoagents.android.fixture")
+        val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         text("Compare tile providers").click()
         text("Results").click()
         text("Offline map coverage")
         resize(expanded)
         button("Beside chat").click()
         text("Reply to lead")
+        device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 1")
         node(By.clazz("android.widget.EditText"), "reply").click()
+        if (Build.VERSION.SDK_INT >= 30) {
+            val ime = Condition<UiDevice, Boolean> {
+                var visible = false
+                test.runOnMainSync {
+                    visible = activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+                }
+                visible
+            }
+            check(device.wait(ime, 10_000)) { "IME did not open" }
+        }
         node(By.clazz("android.widget.EditText").focused(true), "focused reply")
         device.executeShellCommand("input text CheckRoute")
         awaitReply("CheckRoute", 10, "after typing")
         check(device.pressDPadLeft())
         awaitReply("CheckRoute", 9, "before resize")
+        device.setOrientationLeft()
+        awaitReply("CheckRoute", 9, "in landscape")
+        device.setOrientationNatural()
+        device.executeShellCommand("settings put secure show_ime_with_hard_keyboard 0")
         resize("1440x2110")
         node(reply(), "split window reply")
         resize("reset")
@@ -159,7 +178,12 @@ class AdaptiveTest {
         node(reply(), "large type reply")
         device.executeShellCommand("settings put system font_scale 1.0")
         text("Offline map coverage")
-        awaitReply("CheckRoute", 9, "before restart")
+        awaitReply("CheckRoute", 9, "before recreation")
+        test.runOnMainSync { activity.recreate() }
+        check(device.wait(Condition<UiDevice, Boolean> { activity.isDestroyed }, 10_000))
+        awaitReply("CheckRoute", 9, "after recreation")
+        text("Offline map coverage")
+        device.unfreezeRotation()
     }
 
     @Test fun restoreAndNavigate() {

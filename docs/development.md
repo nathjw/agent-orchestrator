@@ -107,8 +107,11 @@ npm --prefix mobile test
 export AO_ANDROID_FIXTURE="$(mktemp -d)/android-secondary"
 (cd backend && go test -c -o "$AO_ANDROID_FIXTURE" ./internal/httpd)
 sdkmanager "platforms;android-36" "build-tools;35.0.0" platform-tools
-android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
+android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture
 npx playwright install --with-deps --only-shell chromium
+export AO_CAPTURE="$(mktemp -d)"
+timeout 45 python3 android/pairing-smoke.py --contracts
+timeout 60 node mobile/discovery.mjs --budget
 node mobile/adaptive.mjs
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
@@ -122,6 +125,8 @@ node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
 export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
 (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+timeout 90 node mobile/workday.mjs
+android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
@@ -150,6 +155,9 @@ and uses Android Back to return to the list. Use only disposable AVDs.
 
 ```sh
 sdkmanager emulator "system-images;android-35;google_apis;x86_64"
+export AO_ANDROID_CANDIDATES="$(mktemp -d)/candidates"
+bash android/candidates.sh "$AO_ANDROID_CANDIDATES"
+python3 -m unittest discover -s scripts -p 'test_android_release.py'
 bash android/emulator-smoke.sh
 ```
 
@@ -163,6 +171,54 @@ The Pixel AVD uses injected separating bounds. Check physical posture changes
 and TalkBack on hardware too. For a browser-only run, build the same entry with
 `npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture`
 before running the Playwright commands above.
+
+#### Android workday coverage
+
+Use the same shell for the commands above. The Go tests write synthetic
+versioned inspections to `AO_WORKFLOW_TEST_INSPECTIONS`. The workday script
+copies the production bundle into `mobile/.cache/workday`, adds offline
+ports there and drives both sizes before the test APK packages that copy.
+Keep this directory out of the application APKs.
+
+| Layer | Checks | Boundary |
+| --- | --- | --- |
+| Native API 35 | Fresh pairing, Keystore restart, wrong signer refusal, upgrade with the same credential, project filter and spacing, document URI, real IME, rotation, Activity recreation, Back, font scale, selection and pane bounds | Pixel AVD, simulated size and hinge changes |
+| Production WebView with authenticated Linux secondary | Pair over adb reverse, background while a separately registered client decides, resume to zero requests, start and stop the queue at two widths, verify state and exactly three writes | Scratch SQLite and Go HTTP router with local providers, second client uses the API |
+| Offline Android WebView and Chromium | Switch projects, launch a published task, attach a file, recover a lost send receipt, answer, compare versions and decide, quote a pinned diff, move and approve a draft, pause a lane, stop, switch hosts with repeated IDs | Test-only ports and synthetic sessions, same journey and command assertions at both widths |
+| Focused Chromium and Go tests | Lane and item CRUD, dependencies across lanes, approval and Planning release, stale revisions, competing answers, unsupported hosts, reconnect, reading anchors, reduced motion and keyboard focus | Browser interactions and service transitions are checked separately |
+
+The API-only `--contracts` variant cuts the connection after the queue
+commits a start. Both consumers must see the new state on readback without
+another write. The emulator variant uses the normal acknowledgement.
+
+The required Frontend aggregate includes Android. Run
+`node --test scripts/ci-sharding.test.mjs` to exercise failed, skipped and
+cancelled results against its shell checks. The seven-day `android-journeys`
+artifact contains synthetic PNGs and numeric JSON reports only. A failing
+installed-client check reports fixed markers. Never upload logcat, pairing
+screens, accessibility dumps, device data or candidate keys.
+
+**Repeatable scroll check.** One Linux headless Chromium run against the
+base and updated bundles gave the following observations. For a comparison,
+build the base mobile bundle into `mobile/.cache/base` and run
+`node mobile/discovery.mjs --budget --baseline` with the current test scripts,
+then repeat without `--baseline` for the current bundle.
+
+| Observation | Base | Updated |
+| --- | ---: | ---: |
+| Startup to project picker (ms) | 961 | 882 |
+| Chat row rectangle reads over 24 scroll steps (180 entries) | 2,069 | 207 |
+| Queue reads over the same steps (150 of 961 entries plus search) | 1,834 | 208 |
+| Chat / queue scroll duration (ms) | 415 / 406 | 423 / 416 |
+| Chat / queue JS heap after GC (MB) | 7.56 / 8.13 | 7.50 / 8.11 |
+| Bridge reads while scrolling / after 100 events | 0 / 3 | 0 / 3 |
+| Bottom of Queue message in 275 px of usable height at 140% (px) | 326 | 263 |
+
+Time and heap vary with V8, frame rate and host load. Gate row counts,
+logarithmic rectangle reads per step, DOM growth, initial subscriptions and
+refresh fan-out instead. The burst must trigger one catalog, one Inbox and
+one queue read. Inspect the recorded JSON for time and heap trends. These
+measurements describe the browser fixture only.
 
 #### Mobile requests and foreground recovery
 
@@ -432,6 +488,32 @@ codes, headers or response bodies.
    Android Back, folding and rotation while editing. Check name, address,
    cursor, scroll and the active host survive. A closed code prompt requires
    fresh input. Check that Back cancels confirmation before leaving settings.
+
+#### Find N6 handoff check
+
+Run on physical hardware with the isolated pairing above before revocation.
+Record OS and WebView versions, display, keyboard, network and pass/fail
+without identifiable data. Repeat compact steps on an ordinary phone.
+
+1. With Windows Desktop closed, test LAN permission refusal and grant where
+   offered. Check VPN or local routing after locking the phone and suspending
+   Wi-Fi. Confirm stale data is labelled and unlock refreshes once.
+2. Switch projects, start a published task, send a scratch file and answer a
+   question. Compare an older draft, open Chat beside it, select text and fold
+   mid-reply. Unfold, rotate and use real split screen with the keyboard up.
+   Check the hinge, caret, scroll anchor, adjacent pane and Back to the same
+   version. Check the quoted diff identifies its revision.
+3. Try dark and light, large text, reduced motion and one-handed reach with
+   the shortest landscape keyboard space. With TalkBack and Tab, check names,
+   focus order, dialog return, visible focus and 48 dp action targets.
+4. Move a draft across lanes, approve it separately, verify prerequisites
+   and compare pausing a lane with stopping admission. Accept a Planning
+   result and check its dependent starts once. Reopen Windows Desktop and
+   compare state. Answer a second request there while the phone sleeps.
+   Resume and confirm the count clears without a replay or lost draft.
+5. Repeat with the phone offline during a send, then switch between two test
+   hosts with matching task IDs. Verify one delivery and isolated local drafts.
+   Check OEM battery restrictions after a longer suspend.
 
 ### Backend race tests
 
