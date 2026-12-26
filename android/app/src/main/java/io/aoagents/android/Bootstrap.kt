@@ -48,9 +48,7 @@ private fun parse(raw: String): Request? {
     val label = fields["label"]?.trim().orEmpty()
     val address = fields["address"].orEmpty()
     val handle = fields["handle"].orEmpty()
-    if (address.length > 300 || handle.length > 36 || label.length > 50 ||
-        label.any { it.isISOControl() } || "label" in fields && label.isBlank()
-    ) return null
+    if (address.length > 300 || handle.length > 36) return null
     return Request(id, Command(op, handle, label, address, fields["trusted"] == "true"), fields["view"].orEmpty())
 }
 
@@ -92,6 +90,15 @@ internal class Bootstrap(
         }
         if (pending != null || !mounted && op != "bootstrap" && !(started && op == "ready")) {
             reply("""{"v":1,"id":"$id","error":"unavailable"}""")
+            return
+        }
+        // The envelope is valid. Correlate field errors so the form can retry
+        // without opening a code prompt or waiting for a network deadline.
+        val label = request.command.label
+        if ((op == "pair" || op == "save") &&
+            (label.isBlank() || label.length > 50 || label.any { it.isISOControl() })
+        ) {
+            reply("""{"v":1,"id":"$id","result":{"error":"LABEL"}}""")
             return
         }
         val work = Work()

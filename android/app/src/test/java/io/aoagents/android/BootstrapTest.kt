@@ -66,6 +66,19 @@ class BootstrapTest {
         assertTrue(tasks.isEmpty())
     }
 
+    @Test fun invalidHostLabelGetsACorrelatedReplyAndCanBeCorrected() {
+        send(boot)
+        tasks.removeAt(0)()
+        send(boot.replace("bootstrap", "ready"))
+        tasks.removeAt(0)()
+        val pair = """{"v":1,"id":"3","op":"pair","label":"Home\tLab","address":"host","trusted":true}"""
+        send(pair)
+        assertEquals("""{"v":1,"id":"3","result":{"error":"LABEL"}}""", replies.last())
+        assertTrue(tasks.isEmpty())
+        send(pair.replace("\\t", " ").replace("3", "4"))
+        assertEquals(1, tasks.size)
+    }
+
     @Test fun rejectsCredentialsAndArbitraryRoutesEvenAfterStartup() {
         send(boot)
         tasks.removeAt(0)()

@@ -79,7 +79,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	const [draft, setDraft] = useState<Draft>(start);
 	const [busy, setBusy] = useState("");
 	const [notice, setNotice] = useState("");
-	const [error, setError] = useState("");
+	const [failure, setFailure] = useState<{ message: string; handle?: string }>();
 	const [scopes] = useState(() => {
 		const value = new HostScopes();
 		value.sync(initial);
@@ -94,21 +94,24 @@ export function HostScreen({ port, initial, view }: Props) {
 	const editing = hosts.find(h => h.handle === draft.page);
 	const pairing = draft.page === "pair";
 	const showing = pairing || !!editing;
+	const visibleHandle = pairing ? undefined : editing?.handle ?? active;
+	const error = failure && (!failure.handle || failure.handle === visibleHandle) ? failure.message : "";
 
 	function navigate(host?: Host | "pair") {
 		setDraft(host === "pair" ? { ...picker, page: "pair" } : host ?
 			{ ...picker, page: host.handle, label: host.label, address: host.address } : picker);
-		setError("");
+		setFailure(undefined);
 		setNotice("");
 	}
 
 	async function run(command: Command, refresh = false) {
 		if (pending.current && command.op !== "forget") return;
 		pending.current?.abort();
+		const handle = "handle" in command ? command.handle : undefined;
 		const controller = new AbortController();
 		pending.current = controller;
 		setBusy(command.op);
-		if (!refresh) { setNotice(""); setError(""); }
+		if (!refresh) { setNotice(""); setFailure(undefined); }
 		try {
 			const result = await request(port, command, controller.signal);
 			if (controller.signal.aborted) return;
@@ -118,10 +121,9 @@ export function HostScreen({ port, initial, view }: Props) {
 				setSnapshot(next);
 			}
 			if (refresh) {
-				if (!showing) {
-					setNotice("");
-					setError(next ? "" : messages.STORAGE);
-				}
+				if (!showing) setNotice("");
+				if (!next || result.error === "STORAGE") setFailure({ handle, message: messages.STORAGE });
+				else if (!showing) setFailure(undefined);
 				return;
 			}
 			const paired = command.op === "pair" && next && next.hosts.length > hosts.length;
@@ -137,9 +139,15 @@ export function HostScreen({ port, initial, view }: Props) {
 				if (command.op === "save" || command.op === "select") navigate();
 				setNotice(command.op === "save" ? "Host saved." : command.op === "forget" ? "Forgotten on this phone." : "");
 			}
-			if (result.error && result.error !== "CANCELLED") setError(messages[result.error]);
+			if (result.error && result.error !== "CANCELLED") {
+				// A failed selection write can leave the previous host active.
+				const target = command.op === "select" && next?.active !== handle ? undefined : handle;
+				setFailure({ handle: target, message: messages[result.error] });
+			}
 		} catch {
-			if (!controller.signal.aborted) setError("Connection interrupted. Reopen AO to check the saved pairing.");
+			if (!controller.signal.aborted) {
+				setFailure({ message: "Connection interrupted. Reopen AO to check the saved pairing." });
+			}
 		} finally {
 			if (pending.current === controller) { pending.current = null; setBusy(""); }
 		}

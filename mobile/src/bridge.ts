@@ -46,6 +46,9 @@ export function request(port: NativePort | undefined, command: Command | "bootst
 			if (typeof data !== "string" || data.length > 65536) return finish();
 			try {
 				const reply = JSON.parse(data);
+				// A malformed envelope may have no usable ID. Release the sole
+				// pending request even when pairing is waiting for native input.
+				if (reply.v === 1 && reply.id === undefined && reply.error === "invalid") return finish();
 				if (reply.id !== id) return;
 				if (reply.v !== 1) return finish();
 				if (typeof command === "string") {

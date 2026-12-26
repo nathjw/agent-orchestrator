@@ -18,7 +18,7 @@ function setup(initial: Snapshot = empty, view?: string) {
 	const reply = async (snapshot: Snapshot, error = "") => act(async () => {
 		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: { ...snapshot, error } }) }));
 	});
-	return { app, latest, reply, sent };
+	return { app, latest, reply, sent, port };
 }
 
 function fill(name: string, value: string) {
@@ -131,4 +131,54 @@ it("rejects unexpected metadata and status strings", () => {
 	for (const extra of [{ token: "fixture" }, { status: "unexpected" }]) {
 		expect(() => parseResult({ ...one, error: "", hosts: [{ ...lab, ...extra }] })).toThrow();
 	}
+});
+
+it("accepts a corrected host label after native validation without restarting", async () => {
+	const { latest, reply } = setup();
+	fill("Host name", "Home\tLab");
+	fill("Address", lab.address);
+	const button = screen.getByRole("button", { name: /Continue/ });
+	fireEvent.click(button);
+	await reply(empty, "LABEL");
+	expect(screen.getByRole("alert")).toHaveTextContent("host name");
+	expect(button).toBeEnabled();
+	fill("Host name", "Lab");
+	fireEvent.click(button);
+	expect(latest()).toMatchObject({ op: "pair", label: "Lab" });
+	await reply(one);
+	expect(screen.getByText("Phone paired and verified.")).toBeVisible();
+});
+
+it("releases pairing when a malformed envelope is rejected without an ID", async () => {
+	const { port } = setup();
+	fill("Host name", "Lab");
+	fill("Address", lab.address);
+	const button = screen.getByRole("button", { name: /Continue/ });
+	fireEvent.click(button);
+	await act(async () => { port.onmessage!(new MessageEvent("message", { data: '{"v":1,"error":"invalid"}' })); });
+	expect(button).toBeEnabled();
+	expect(port.onmessage).toBeNull();
+});
+
+it("keeps a delayed reconnect error out of another host’s settings", async () => {
+	const two = { ...one, hosts: [lab, other] };
+	const { reply, latest } = setup(two);
+	await reply(two);
+	fireEvent.click(screen.getByText("Reconnect"));
+	expect(latest()).toMatchObject({ op: "reconnect", handle: lab.handle });
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Home" }));
+	await reply({ ...two, hosts: [{ ...lab, status: "REVOKED" }, other] }, "REVOKED");
+	expect(screen.getByLabelText("Host name")).toHaveValue("Home");
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.queryByText(/This phone was revoked/)).toBeNull();
+	fireEvent.click(screen.getByRole("button", { name: "Paired hosts" }));
+	expect(screen.getByText(/This phone was revoked/)).toBeVisible();
+});
+
+it("surfaces a storage failure on a refresh that also revoked the device", async () => {
+	const { reply } = setup(one);
+	await reply({ ...one, hosts: [{ ...lab, status: "REVOKED" }] }, "STORAGE");
+	expect(screen.getByRole("alert")).toHaveTextContent("Secure storage");
+	expect(screen.getByText(/Selected · Revoked/)).toBeVisible();
+	expect(screen.queryByText("Reconnect")).toBeNull();
 });

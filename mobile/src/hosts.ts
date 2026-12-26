@@ -10,6 +10,7 @@ export const messages = {
 	INVALID_CODE: "Incorrect, expired or already used code. Request a fresh code on the host.",
 	LIMIT: "Device or host limit reached. Remove an unused pairing and request a new code.",
 	DUPLICATE: "Already paired. Open the saved host to reconnect or change its address.",
+	LABEL: "Enter a host name of up to 50 characters without tabs or other control characters.",
 	ADDRESS: "Enter a host and port without a path, credentials, query or fragment.",
 	TRUST: "Confirm you trust this connection before using HTTP.",
 	STORAGE: "Secure storage unavailable. Check the phone and reopen AO. A new pairing may need a fresh code.",

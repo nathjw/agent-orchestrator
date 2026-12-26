@@ -36,13 +36,17 @@ internal class Command(
 internal class HostRegistry(private val store: HostStore) {
     private var state = store.read()
 
-    private fun commit(hosts: List<Host>, active: String = state.active) {
-        val next = RegistryState(hosts, active)
+    private fun persist(next: RegistryState) {
         try {
             store.write(next)
         } catch (_: Exception) {
             fail(Status.STORAGE)
         }
+    }
+
+    private fun commit(hosts: List<Host>, active: String = state.active) {
+        val next = RegistryState(hosts, active)
+        persist(next)
         state = next
     }
 
@@ -76,12 +80,13 @@ internal class HostRegistry(private val store: HostStore) {
             work.check()
             replace(edited.updated(status = Status.ONLINE))
         } catch (failure: Failure) {
-            // A failed edit leaves the last known route intact.
-            if (failure.status == Status.REVOKED) replace(host.updated(status = Status.REVOKED))
-            else if (!changed && failure.status != Status.CANCELLED) {
+            // A failed edit keeps the previous address. Revocation applies to
+            // the whole device and takes effect even if storage is unavailable.
+            if (failure.status == Status.REVOKED || (!changed && failure.status != Status.CANCELLED)) {
                 state = RegistryState(state.hosts.map {
                     if (it === host) host.updated(status = failure.status) else it
                 }, state.active)
+                if (failure.status == Status.REVOKED) persist(state)
             }
             throw failure
         }

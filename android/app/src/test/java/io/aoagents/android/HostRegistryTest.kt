@@ -40,10 +40,14 @@ class HostRegistryTest {
     private val address = "http://127.0.0.1:${server.port}"
     private val pair = Command("pair", label = "Lab", address = address, trusted = true)
     private val codec = RegistryCipher(KeyGenerator.getInstance("AES").generateKey())
+    private var failWrite = false
     private var disk = codec.seal(RegistryState())
     private val store = object : HostStore {
         override fun read() = codec.open(disk)
-        override fun write(state: RegistryState) { disk = codec.seal(state) }
+        override fun write(state: RegistryState) {
+            check(!failWrite) { "Disk unavailable" }
+            disk = codec.seal(state)
+        }
     }
     private var registry = HostRegistry(store)
 
@@ -164,6 +168,19 @@ class HostRegistryTest {
             it.verify(identity)
             it.health(desktop)
         }
+    }
+
+    @Test fun revocationSurvivesStorageFailureInMemory() {
+        val handle = run(pair)["active"] as String
+        failWrite = true
+        revoked = true
+        val reconnect = Command("reconnect", handle)
+        val result = run(reconnect, "STORAGE")
+        val metadata = (result["hosts"] as List<*>).single() as Map<*, *>
+        assertEquals("REVOKED", metadata["status"])
+        val count = authenticated
+        run(reconnect, "REVOKED")
+        assertEquals(count, authenticated)
     }
 
     @Test fun explicitRetryAfterDenialNoRedirectOrCodeReplay() {
