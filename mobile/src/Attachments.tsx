@@ -84,6 +84,7 @@ const offline = () => () => {};
 interface Props {
 	client?: PairedClient; handle: string; scope: FileScope; item?: QueueItem; lane?: string;
 	disabled?: boolean;
+	closed?: boolean;
 	onEdit?: (dirty: boolean) => void;
 	onSaved?: (revision: number) => void;
 	onDiscard?: () => void;
@@ -93,7 +94,7 @@ export function FileComposer(props: Props) {
 	return <Composer key={JSON.stringify([props.handle, props.scope])} {...props} />;
 }
 
-function Composer({ client, handle, scope, item, lane, disabled, onEdit, onSaved, onDiscard }: Props) {
+function Composer({ client, handle, scope, item, lane, disabled, closed, onEdit, onSaved, onDiscard }: Props) {
 	const address = { handle, scope };
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		version: scope.version, form: scope.kind + "/" + scope.draft };
@@ -145,8 +146,10 @@ function Composer({ client, handle, scope, item, lane, disabled, onEdit, onSaved
 		setDraft(undefined);
 		rename(undefined);
 	}
+	if (closed && !prompt && !files.length && !pending && !sending) return null;
+	const readOnly = !!closed || !!onDiscard;
 	const oversized = tooLong(prompt, chat, files);
-	const blocked = oversized || !!onDiscard || disabled || sending || pending || state !== "ready" || !writable ||
+	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && !(chat && files.length) || (queue && (!laneId || !item && !title.trim()));
 	async function send() {
 		if (!client || blocked || active.current) return;
@@ -181,24 +184,25 @@ function Composer({ client, handle, scope, item, lane, disabled, onEdit, onSaved
 	return <section className="composer">
 		<fieldset disabled={sending}>
 			<legend>{chat ? "Reply" : queue ? "Queue draft" : "New task"}</legend>
+			{closed && <p role="status">Chat is closed. Select unsent text to copy it or remove files below.</p>}
 			<small>{scope.project || "General Chat"}{chat && " / " + scope.owner}
-				{item && " · Revision " + scope.version}</small>
-			{queue && <label>Title<input value={title} maxLength={120} onChange={e => rename(e.target.value)} /></label>}
+				{(item || onDiscard) && " · Revision " + scope.version}</small>
+			{queue && <label>Title<input value={title} readOnly={readOnly} maxLength={120} onChange={e => rename(e.target.value)} /></label>}
 			{scope.kind === "launch" && <label>Task type<select value={taskType}
 				onChange={e => choose(e.target.value === "planning" ? "planning" : "implementation")}>
 				<option value="planning">Planning</option><option value="implementation">Implementation</option>
 			</select><small>Chat with project defaults</small></label>}
-			<DraftField scope={view} original={item?.prompt} label={chat ? "Message" : "Brief"} />
-			<AttachmentList address={address} files={files} preview={open} allowPick={!onDiscard} disabled={sending} pending={pending} status={picking}
+			<DraftField scope={view} readOnly={readOnly} original={item?.prompt} label={chat ? "Message" : "Brief"} />
+			<AttachmentList address={address} files={files} preview={open} allowPick={!readOnly} disabled={sending} pending={pending} status={picking}
 				checking={state === "checking"} expired={state === "expired"} change={next => { change(next); report(""); }} />
 		</fieldset>
 		{viewer}
 		{oversized && <p role="alert">{chat ? chatLengthError : "Shorten the text to 100 KiB or less."}</p>}
-		{onDiscard && <>
+		{readOnly && <>
 			<button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>
 			{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
-				confirm={() => { clear(); onDiscard(); }}>
-				Your unsaved edits and file selections will be lost. The host draft stays unchanged.
+				confirm={() => { clear(); confirmDiscard(false); onDiscard?.(); }}>
+				Your unsaved edits and file selections will be lost.
 			</Confirmation>}
 		</>}
 		{state === "expired" && <p role="alert">{failure(new Error("STALE"))}</p>}

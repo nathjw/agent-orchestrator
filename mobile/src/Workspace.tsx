@@ -119,7 +119,9 @@ export function useDraft(scope: Scope, original = "") {
 	return useView<Draft>(scope, "draft", { text: original, start: 0, end: 0, direction: "none", top: 0 });
 }
 
-export function DraftField({ scope, label, original = "" }: { scope: Scope; label: string; original?: string }) {
+export function DraftField({ scope, label, original = "", readOnly = false }: {
+	scope: Scope; label: string; original?: string; readOnly?: boolean;
+}) {
 	const [draft, setDraft] = useDraft(scope, original);
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const id = key(scope, "draft");
@@ -149,7 +151,7 @@ export function DraftField({ scope, label, original = "" }: { scope: Scope; labe
 		if (JSON.stringify(next) !== JSON.stringify(store.get(id))) setDraft(next);
 	}
 	return <label className="draft">{label}
-		<textarea ref={ref} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture}
+		<textarea ref={ref} readOnly={readOnly} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture}
 			onScroll={capture} onFocus={() => store.set("focus", id)} />
 	</label>;
 }

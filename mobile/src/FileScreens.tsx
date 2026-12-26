@@ -60,6 +60,7 @@ export function ChatFiles({ row, host, client }: Props) {
 		return body;
 	});
 	const chat = query.value;
+	const closed = presentation(row).closed;
 	const available = chat && !query.error && canReply(row) && acceptsMessages(chat.controller);
 	return <>
 		<QueryState query={query} name="recent messages" />
@@ -71,9 +72,9 @@ export function ChatFiles({ row, host, client }: Props) {
 			<ArtifactLinks text={message.text} handle={host.handle} open={open} />
 		</article>)}
 		{viewer}
-		{!available && <p>Sending unavailable. Check the current task and Chat status.</p>}
-		{!presentation(row).closed && <FileComposer handle={host.handle} client={client} disabled={!available}
-			scope={{ project, instance: scope.instance, owner: row.id, kind: "chat", draft: "reply", version: "1" }} />}
+		{!available && !closed && <p>Sending unavailable. Check the current task and Chat status.</p>}
+		<FileComposer handle={host.handle} client={client} disabled={!available} closed={closed}
+			scope={{ project, instance: scope.instance, owner: row.id, kind: "chat", draft: "reply", version: "1" }} />
 	</>;
 }
 

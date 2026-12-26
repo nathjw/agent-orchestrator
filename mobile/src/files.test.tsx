@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { FileComposer } from "./Attachments";
 import type { NativePort } from "./bridge";
 import { PairedClient, type FileScope } from "./client";
-import { artifactReference, type Artifact, useEvidence } from "./Evidence";
+import { artifactLink } from "../../packages/shared/artifacts/links";
+import { ArtifactLinks, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
 import { Workspace } from "./Workspace";
 
@@ -125,6 +126,19 @@ it("fences queue replacements and sends only reviewed handles on launch", async 
 	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" }, edit: true }, vi.fn(), signal))
 		.rejects.toMatchObject({ status: 409 });
 	expect(calls.some(call => call.op === "editFileDraft")).toBe(false);
+});
+
+it.each([
+	["report(final)", "", ""],
+	["plan.md", "[plan](", "):"],
+	["report(final)", "[report](", ")."],
+	["folder/a (b(c))", "(", "),"],
+])("opens the exact artifact path %s inside %s…%s", (path, before, after) => {
+	const open = vi.fn();
+	const text = before + artifactLink("p", "s", path) + after;
+	render(<ArtifactLinks handle={handle} text={text} open={open} />);
+	fireEvent.click(screen.getByRole("button"));
+	expect(open).toHaveBeenCalledWith({ handle, project: "p", sessionId: "s", path });
 });
 
 const link = "ao://sessions/lab/archived/artifacts/docs/a%20%23%252F.md";

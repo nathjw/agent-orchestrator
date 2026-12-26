@@ -25,21 +25,29 @@ export function Reference({ host, project, target, reason }: Context & { target?
 function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; target: Extract<Detail, { kind: "item" }> }) {
 	const { project, client } = context;
 	const query = useLive(client, project, JSON.stringify([target.item, target.revision]), async (api, signal) => {
-		const { body: { item } } = await api.read("getWorkQueueItem", { projectId: project, itemId: target.item }, signal);
-		if (item.id !== target.item || item.projectId !== project)
-			throw new HostError("getWorkQueueItem", 404);
-		return item;
+		try {
+			const { body: { item } } = await api.read("getWorkQueueItem", { projectId: project, itemId: target.item }, signal);
+			if (item.id !== target.item || item.projectId !== project)
+				throw new HostError("getWorkQueueItem", 404);
+			return item;
+		} catch (error) {
+			if (error instanceof HostError && error.status === 404 && error.body?.code === "WORK_ITEM_NOT_FOUND") return null;
+			throw error;
+		}
 	});
-	const latest = query.value;
-	const owner = JSON.stringify([target.item, latest?.createdAt]);
-	const [editing, remember] = useView<string | undefined>({ project, form: "queue-edit", instance: owner }, "revision", undefined);
+	// Store only the pointer here. The protected fields and file handles
+	// remain scoped to the instance and revision where editing began.
+	const [editing, remember] = useView<{ instance: string; revision: string } | undefined>(
+		{ project, form: "queue-edit", instance: target.item }, "edit", undefined);
 	const [savedRevision, setSavedRevision] = useState<string>();
+	const latest = query.value;
+	const deleted = latest === null;
+	const owner = JSON.stringify([target.item, latest?.createdAt]);
 	const revision = latest && String(latest.revision);
 	const editable = latest?.draft && latest.state === "pending";
-	const conflict = !!editing && (editing !== revision || !editable);
-	// A stale link can only show a different revision alongside the
-	// explicitly blocked phone copy for this same item instance.
-	const item = revision === target.revision || conflict ? latest : undefined;
+	const replaced = !!latest && !!editing && editing.instance !== owner;
+	const conflict = !!editing && latest !== undefined && (replaced || editing.revision !== revision || !editable);
+	const item = !replaced && (revision === target.revision || conflict) ? latest : undefined;
 	const scope = { project, form: "item", instance: target.item, version: target.revision };
 	const { open, viewer } = useEvidence(scope, client);
 	function advance(next: number, saved: boolean) {
@@ -47,21 +55,36 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 		setSavedRevision(saved ? String(next) : undefined);
 		nav.replace({ ...target, revision: String(next) });
 	}
+	function discard() {
+		if (item) advance(item.revision, false);
+		else {
+			remember(undefined);
+			nav.back();
+		}
+	}
 	return <ReadingPane scope={scope} label="Work item">
 		<QueryState query={query} name="this work item" />
 		{savedRevision === target.revision && <p role="status">Draft saved · Revision {target.revision}</p>}
-		{item ? <section><h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
-			<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
-			{viewer}
-			{(!editable || conflict) && <>
-				<p>{item.prompt}</p>{item.attachments?.map(file => <p key={file.path}>{file.name} · {file.bytes} bytes · Saved on host</p>)}
+		{item || deleted || replaced ? <section>
+			{item && <>
+				<h2>{item.title || item.id}</h2><p>{item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</p>
+				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
+				{viewer}
+				{(!editable || conflict) && <>
+					<p>{item.prompt}</p>{item.attachments?.map(file => <p key={file.path}>{file.name} · {file.bytes} bytes · Saved on host</p>)}
+				</>}
 			</>}
-			{conflict && <p role="alert">The host item changed. Copy any edits you want to keep from revision {editing} below,
-				then discard the phone copy to load the current item.</p>}
-			{(editable || conflict) && <FileComposer client={client} handle={context.host.handle} item={item}
-				scope={{ project, kind: "queue", owner: item.id, instance: owner, draft: "edit", version: editing ?? target.revision }}
-				disabled={!!query.error} onEdit={conflict ? undefined : dirty => remember(dirty ? target.revision : undefined)}
-				onSaved={next => advance(next, true)} onDiscard={conflict ? () => advance(item.revision, false) : undefined} />}
+			{(deleted || conflict) && <p role="alert">
+				{deleted ? "This item was deleted on the host." : replaced ? "The host replaced this item." : "The host item changed."}
+				{conflict && <> Copy any edits you want to keep from revision {editing.revision} below, then discard the phone copy.</>}
+			</p>}
+			{(editable || conflict) && <FileComposer client={client} handle={context.host.handle} item={item ?? undefined}
+				scope={{ project, kind: "queue", owner: target.item, instance: editing?.instance ?? owner,
+					draft: "edit", version: editing?.revision ?? target.revision }}
+				disabled={!!query.error} onEdit={conflict ? undefined : dirty => {
+					if (dirty !== !!editing) remember(dirty ? { instance: owner, revision: target.revision } : undefined);
+				}}
+				onSaved={next => advance(next, true)} onDiscard={conflict ? discard : undefined} />}
 		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
 	</ReadingPane>;
 }

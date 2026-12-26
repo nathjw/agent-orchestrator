@@ -28,10 +28,26 @@ export function sizeLabel(bytes: number) {
 		(bytes / 1048576).toFixed(1) + " MiB";
 }
 
+// encodeURIComponent leaves parentheses in AO filenames. Only a closing
+// delimiter belonging to the surrounding prose or Markdown ends the link.
+function linkDestination(raw: string, opening: string | undefined) {
+	if (opening === "(") {
+		let depth = 1;
+		for (let i = 0; i < raw.length; i++) {
+			if (raw[i] === "(") depth++;
+			if (raw[i] === ")" && --depth === 0) return raw.slice(0, i);
+		}
+	}
+	let end = raw.length;
+	while (end && ",.;:]}".includes(raw.charAt(end - 1))) end--;
+	if (opening === "'" && raw[end - 1] === "'") end--;
+	return raw.slice(0, end);
+}
+
 export function ArtifactLinks({ text, handle, open }: { text: string; handle: string; open: (target: Artifact) => void }) {
 	const links = new Map<string, Artifact>();
 	for (const match of text.matchAll(/ao:\/\/sessions\/[^\s<>"`]+/g)) {
-		const link = match[0].replace(/[),.;\]]+$/, "");
+		const link = linkDestination(match[0], text[match.index - 1]);
 		const target = artifactReference(handle, link);
 		if (target) links.set(link, target);
 		if (links.size >= 16) break;

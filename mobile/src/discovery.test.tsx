@@ -302,6 +302,47 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	expect(calls.some(c => c.op === "editFileDraft")).toBe(false);
 });
 
+it("recovers a deleted queue edit under the original file scope and releases it on discard", async () => {
+	const { client, respond, calls } = await editQueue();
+	const port = attach();
+	await screen.findByText("plan.md");
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	act(() => client.reconciled(client.version));
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+	expect(screen.getByText(/deleted on the host/)).toBeVisible();
+	expect(screen.getByLabelText("Brief")).toHaveAttribute("readonly");
+	expect(screen.getByLabelText("Brief")).toBeEnabled();
+	expect(button("Save draft")).toBeDisabled();
+	expect(button(/Remove plan.md/)).toBeEnabled();
+	expect(screen.queryByText("Attach files")).toBeNull();
+	back();
+	fireEvent.click(button("Edit 7"));
+	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	const messages = vi.mocked(port.postMessage).mock.calls.map(([raw]) => JSON.parse(raw));
+	expect(messages.filter(m => m.op === "remove")).toEqual([expect.objectContaining({
+		file: "one", scope: messages.find(m => m.op === "pick").scope,
+	})]);
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(calls.every(c => c.op === "getWorkQueueItem")).toBe(true);
+});
+
+it("does not treat lost queue access as deletion", async () => {
+	const { client, respond } = await editQueue();
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("getWorkQueueItem", { code: "FORBIDDEN" }, 403);
+	expect(screen.getByText("Access denied.")).toBeVisible();
+	expect(screen.queryByLabelText("Brief")).toBeNull();
+	expect(screen.queryByText("Discard phone copy")).toBeNull();
+});
+
 it("advances to the saved revision and keeps the confirmation through the live refetch", async () => {
 	const { respond, calls } = await editQueue();
 	fireEvent.click(button("Save draft"));
@@ -320,8 +361,9 @@ it("advances to the saved revision and keeps the confirmation through the live r
 	expect(screen.queryByText(/revision is unavailable/)).toBeNull();
 });
 
-it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
-	const { view, respond, calls, client } = paired();
+async function openChat() {
+	const api = paired();
+	const { view, respond, client } = api;
 	client.reconciled(0);
 	render(view());
 	fireEvent.click(button(/Atlas/));
@@ -331,6 +373,44 @@ it("sends an attachment to a hibernated controller while preserving the task loc
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [] });
 	fireEvent.click(button("Chat"));
+	return api;
+}
+
+it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable files when Chat becomes %s", async taskLifecycle => {
+	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, controller: "ready", messages: [] };
+	await respond("getSessionConversation", chat);
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Unsent reply" } });
+	const port = attach();
+	await screen.findByText("plan.md");
+	expect(button("Send message")).toBeEnabled();
+	vi.useFakeTimers();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	await respond("listTaskGroups", { groups: [] });
+	await respond("listSessions", { sessions: [] });
+	await respond("getSession", { session: { ...task, taskLifecycle } });
+	await respond("listTaskAgents", { agents: [] });
+	await respond("getSessionConversation", chat);
+	act(() => client.reconciled(client.version));
+	const message = screen.getByLabelText("Message");
+	expect(message).toHaveValue("Unsent reply");
+	expect(message).toHaveAttribute("readonly");
+	expect(message).toBeEnabled();
+	expect(button("Send message")).toBeDisabled();
+	fireEvent.click(button("Send message"));
+	expect(screen.queryByText("Attach files")).toBeNull();
+	fireEvent.click(button(/Remove plan.md/));
+	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
+	expect(screen.queryByText("plan.md")).toBeNull();
+	expect(message).toHaveValue("Unsent reply");
+	fireEvent.click(button("Discard phone copy"));
+	fireEvent.click(button("Discard"));
+	expect(screen.queryByLabelText("Message")).toBeNull();
+	expect(calls.some(c => /stageSessionAttachments|sendSessionConversationMessage/.test(c.op))).toBe(false);
+});
+
+it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
+	const { respond, calls, client } = await openChat();
 	const chat = { sessionId: task.id, controller: "hibernated", messages: [] };
 	await respond("getSessionConversation", chat);
 	attach();
@@ -352,15 +432,7 @@ it("sends an attachment to a hibernated controller while preserving the task loc
 });
 
 it("limits delayed reads on live invalidation with a saved preview open in project Chat", async () => {
-	const { view, respond, calls, client } = paired();
-	render(view());
-	fireEvent.click(button(/Atlas/));
-	await respond("listTaskGroups", { groups: [] });
-	await respond("listSessions", { sessions: [task] });
-	fireEvent.click(button(/Site plan/));
-	await respond("getSession", { session: task });
-	await respond("listTaskAgents", { agents: [] });
-	fireEvent.click(button("Chat"));
+	const { respond, calls, client } = await openChat();
 	const chat = { sessionId: task.id, controller: "ready", messages: [
 		{ id: "1", text: "ao://sessions/same/archived/artifacts/a.md" }] };
 	await respond("getSessionConversation", chat);
