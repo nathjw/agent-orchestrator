@@ -948,9 +948,11 @@ UPDATE workflow_commands SET agent_generation=0,agent_previous='',
  AND EXISTS (
     SELECT 1 FROM coordination_work_requests w
     WHERE w.id=workflow_commands.agent_request AND w.wake_suppressed AND w.blocked_reason=''
-      AND w.phase='finished' AND w.outcome='cancelled' AND (
-        (w.target_turn_id='' AND w.accepted_at IS NULL AND (w.operation='send' OR w.target_session_id=''))
-        OR (w.operation='send' AND w.target_mode='chat' AND EXISTS (
+      AND w.phase='finished' AND (
+        (w.outcome='cancelled' AND w.target_turn_id='' AND w.accepted_at IS NULL AND (w.operation='send' OR w.target_session_id=''))
+        -- Lock interrupts queued Chat turns. Require the exact same outcome
+        -- on the linked turn and proof that dispatch never started.
+        OR (w.operation='send' AND w.target_mode='chat' AND w.outcome IN ('cancelled','interrupted') AND EXISTS (
             SELECT 1 FROM conversation_turns t
             JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id
             JOIN coordination_work_requests prev ON prev.id=workflow_commands.agent_previous
@@ -958,7 +960,7 @@ UPDATE workflow_commands SET agent_generation=0,agent_previous='',
               AND prev.target_session_id=w.target_session_id AND prev.caller_session_id=w.caller_session_id
               AND m.client_message_id=?3 AND m.sender_session_id=w.caller_session_id
               AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user
-              AND t.state='cancelled' AND t.started_at IS NULL AND t.promotion_started_at IS NULL
+              AND t.state=w.outcome AND t.started_at IS NULL AND t.promotion_started_at IS NULL
               AND t.promoted_to_turn_id IS NULL AND NOT t.batched_input
               AND t.provider_input_text='' AND t.provider_turn_id=''
         ))

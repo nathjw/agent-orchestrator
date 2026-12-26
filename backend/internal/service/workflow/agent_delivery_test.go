@@ -825,7 +825,8 @@ func TestWorkflowPanelConversationSuperseded(t *testing.T) {
 // Head C must be able to resume the last completed turn when B was
 // definitively never dispatched, even if Chat acknowledged its queue entry.
 func TestWorkflowPanelUnsent(t *testing.T) {
-	for _, scenario := range []string{"queued superseded", "locked before launch", "locked after reservation", "revoked after claim", "uncertain claim", "cancelled after input"} {
+	for _, scenario := range []string{"queued superseded", "locked before launch", "locked after reservation", "revoked after claim", "uncertain claim", "cancelled after input",
+		"interrupted before claim", "interrupted after claim", "interrupted after input"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, pr, _, _, ws := conversationPanel(t, 3)
 			testReaders(t, func(string, assignment) string {
@@ -862,8 +863,10 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 			observe("B")
 			second := h.claim(first.Effect.Name)
 			agents := h.Agents.(*controlledAgents)
-			claimed := scenario == "revoked after claim" || scenario == "uncertain claim"
-			agents.queueOnly = scenario == "queued superseded" || claimed
+			interrupted := strings.HasPrefix(scenario, "interrupted")
+			afterInput := strings.HasSuffix(scenario, "after input")
+			claimed := scenario == "revoked after claim" || scenario == "uncertain claim" || scenario == "interrupted after claim"
+			agents.queueOnly = scenario == "queued superseded" || scenario == "interrupted before claim" || claimed
 			agents.pauseBeforeSpawn = scenario == "locked after reservation"
 			agents.pauseAfterDelivery = true
 			if scenario == "locked before launch" {
@@ -927,7 +930,19 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 					require.Equal(t, w.TargetTurnID, batch[0].TurnID)
 					msg = ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID, Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
 				}
-				observe("C")
+				state := domain.TurnStateCancelled
+				if interrupted {
+					// Lock shuts down the controller and interrupts its queued turns.
+					state = domain.TurnStateInterrupted
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					if afterInput {
+						must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, state, "stop", h.now))
+					}
+					must(t, h.Store.CancelQueuedTurns(h.ctx, conv.ID, h.now, h.now))
+					h.now = h.now.Add(lease + time.Second)
+				} else {
+					observe("C")
+				}
 				switch scenario {
 				case "revoked after claim":
 					err = h.Store.RecordProviderInput(h.ctx, w.TargetTurnID, msg)
@@ -944,11 +959,15 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 				}
 				turn, err := h.Store.TurnByID(h.ctx, w.TargetTurnID)
 				must(t, err)
-				require.Equal(t, domain.TurnStateCancelled, turn.State)
-				require.Equal(t, scenario != "cancelled after input", turn.ProviderInputText == "")
+				require.Equal(t, state, turn.State)
+				require.Equal(t, afterInput, turn.ProviderInputText != "")
 				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, w.ID))
-				require.Equal(t, "cancelled", h.delivery(second).Outcome)
+				require.Equal(t, string(state), h.delivery(second).Outcome)
 				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+				if interrupted {
+					resumeInterruptedReviewer(t, h, w, conv.ID, before.ID, claimed || afterInput)
+					observe("C")
+				}
 			}
 			for range 3 {
 				c, ok, err := h.claimOne()
@@ -961,11 +980,21 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 				must(t, h.perform(h.ctx, c, a))
 				work, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, c.Effect.Key))
 				must(t, err)
-				if scenario == "cancelled after input" || scenario == "uncertain claim" {
+				if afterInput || scenario == "uncertain claim" || scenario == "interrupted after claim" {
 					require.False(t, found)
+					t.Log("C blocked from reusing an uncertain or dispatched turn")
 					return
 				}
 				require.True(t, found, "C should resume A")
+				if interrupted {
+					b := h.delivery(second)
+					require.Equal(t, "interrupted", b.Outcome)
+					require.NotEqual(t, b.TargetTurnID, work.TargetTurnID)
+					turn, err := h.Store.TurnByID(h.ctx, b.TargetTurnID)
+					must(t, err)
+					require.Empty(t, turn.ProviderInputText)
+					require.Empty(t, turn.ProviderTurnID)
+				}
 				require.Equal(t, "completed", work.Outcome)
 				require.Equal(t, "send", work.Operation)
 				require.Equal(t, id, work.TargetSessionID)
@@ -975,9 +1004,49 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 					require.Equal(t, before.ID, cmd.AgentPrevious)
 					return err
 				}))
+				t.Log("C completed on A’s agent with A as predecessor and a distinct turn")
 				return
 			}
 			t.Fatal("missing reviewer on C")
 		})
 	}
+}
+
+func resumeInterruptedReviewer(t *testing.T, h *harness, w domain.CoordinationWork, conversation, previous string, keepBinding bool) {
+	t.Helper()
+	id := w.TargetSessionID
+	must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+		cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
+		if err != nil {
+			return err
+		}
+		require.Equal(t, "settled", cmd.Status)
+		var receipt flow.Response
+		must(t, decode(cmd.Receipt, &receipt))
+		require.Contains(t, receipt.Failure, "interrupted")
+		if keepBinding {
+			require.Equal(t, previous, cmd.AgentPrevious)
+			require.NotZero(t, cmd.AgentGeneration)
+		} else {
+			require.Empty(t, cmd.AgentPrevious)
+			require.Zero(t, cmd.AgentGeneration)
+		}
+		return nil
+	}))
+	must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
+	_, err := h.Store.ClaimQueuedBatch(h.ctx, conversation, true, 0, h.now)
+	require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
+	// Unlock alone must not clear the stop. Resume with a human turn.
+	held, err := h.Store.WorkflowLeadHeld(h.ctx, id)
+	must(t, err)
+	require.True(t, held)
+	resume := domain.ConversationMessage{ID: "resume", Origin: domain.MessageOriginHuman, Text: "Continue", ClientMessageID: "resume"}
+	_, err = h.Store.AppendUserMessage(h.ctx, conversation, id, domain.CoordinationWorkDeliveryID(w.ID), resume, "resume", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(h.ctx, "resume", "resume", h.now))
+	must(t, h.Store.SettleTurn(h.ctx, conversation, "resume", domain.TurnStateCompleted, "", h.now))
+	held, err = h.Store.WorkflowLeadHeld(h.ctx, id)
+	must(t, err)
+	require.False(t, held)
+	t.Logf("B receipt retained, binding retained=%t, queue empty after unlock, stop cleared by human turn", keepBinding)
 }
