@@ -192,7 +192,7 @@ commits a start. Both consumers must see the new state on readback without
 another write. The emulator variant uses the normal acknowledgement.
 
 The required Frontend aggregate includes Android. Run
-`node --test scripts/ci-sharding.test.mjs` to exercise failed, skipped and
+`npm --prefix frontend test -- android-workflow.test.ts` to exercise failed, skipped and
 cancelled results against its shell checks. The seven-day `android-journeys`
 artifact contains synthetic PNGs and numeric JSON reports only. A failing
 installed-client check reports fixed markers. Never upload logcat, pairing

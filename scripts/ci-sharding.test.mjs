@@ -113,19 +113,3 @@ printf '%s\\n' "$(basename "$3")" >> "$RUNNER_TEMP/checked"
     assert.deepEqual(readFileSync(join(dir, 'checked'), 'utf8').trim().split('\n').sort(), [...names].sort());
   }
 });
-
-test('the Frontend aggregate fails closed on an unsuccessful Android journey', () => {
-  const android = workflow.split('\n  android:\n')[1].split('\n  frontend:\n')[0];
-  assert.match(android, /timeout \d+ node mobile\/workday\.mjs/);
-  assert.match(android, /bash android\/emulator-smoke\.sh/);
-  assert.doesNotMatch(android, /continue-on-error/);
-  const aggregate = workflow.split('\n  frontend:\n')[1].split('\n  validation:\n')[0];
-  assert.match(aggregate, /needs: \[.*\bandroid\b.*\]/);
-  assert.match(aggregate, /if: always\(\)/);
-  const checks = aggregate.split('run: |\n')[1].trim();
-  for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
-    const script = checks.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g,
-      (_, job) => job === 'android' ? result : 'success');
-    assert.equal(spawnSync('bash', ['-ec', script]).status, result === 'success' ? 0 : 1);
-  }
-});
