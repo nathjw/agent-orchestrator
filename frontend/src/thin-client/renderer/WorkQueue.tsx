@@ -315,7 +315,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const [editingGroup,setEditingGroup]=useState(false);
  const readOnly=Boolean(initial&&initial.state!=="pending");
  type Panel = components["schemas"]["WorkflowPanelPreview"];
- const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean}>({valid:true});
+ const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean}>({valid:!settings.workflowRef});
  const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean)=>setPanel({valid,preview,active}),[]);
  // A saved panel keeps inherited models but loses its preview key. Protect
  // those fields even while the first preview and model catalogues race.
@@ -355,7 +355,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     <div className="min-w-0 space-y-5">
      <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
      <TaskWorkflowFields hostId={hostId} projectId={projectId} draft={isDraft} readOnly={readOnly} queueAutoMerge={Boolean(settings.autoMerge)}
-      formId={requestId} files={{ids:files.attachments.filter(file=>file.bytes>0&&(file.stagedPath||file.data)).map(file=>file.id),pending:files.preparing,attach:()=>picker.current?.click()}}
+      formId={requestId} files={{promptProvided:!!prompt.trim(),ids:files.attachments.filter(file=>file.bytes>0&&(file.stagedPath||file.data)).map(file=>file.id),pending:files.preparing,attach:()=>picker.current?.click()}}
       onValidityChange={validatePanel} lead={JSON.stringify(settings.lead)} undo={panelUndo}
       review={{worker:settings.lead.agent,autoReview:settings.autoReview,reviewers:[settings.reviewer,...(settings.additionalReviewers??[])]}}
       value={{taskType:settings.taskType,workflowRef:settings.workflowRef,workflowPublisher:settings.workflowPublisher,
@@ -419,7 +419,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
      <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Starts when the queue is running, lane capacity allows it and dependencies are complete."}</p>
-     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||!prompt.trim()||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
+     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||(!prompt.trim()&&!(isDraft&&settings.workflowRef))||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
     </div>
    </div>
   </footer>

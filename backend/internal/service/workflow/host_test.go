@@ -311,6 +311,11 @@ func admitTestQueue(h *harness, q domain.ProjectWorkQueue, merge bool, interrupt
 	if _, err = host.Merge.Runtime.Launch(h.ctx, wrong); err == nil || lead.target != "" {
 		t.Fatal("changed lane contract provisioned a lead")
 	}
+	stale := item
+	stale.Prompt += " changed"
+	if _, err = host.Merge.Runtime.Launch(h.ctx, stale); err == nil || lead.target != "" {
+		t.Fatal("unapproved assignment provisioned a lead")
+	}
 	_, err = host.Merge.Runtime.Launch(h.ctx, item)
 	must(t, err)
 	rec, _, err := h.Store.GetSession(h.ctx, lead.target)

@@ -26,6 +26,7 @@ const (
 	// WorkspaceDir is the worktree-relative directory named in chat messages.
 	WorkspaceDir = ".ao/attachments"
 	durableDir   = "attachments"
+	MaxFiles     = 8
 	// MaxFileBytes matches the HTTP attachment limit and also bounds legacy
 	// imports from agent-writable worktrees.
 	MaxFileBytes = 50 << 20

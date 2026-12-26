@@ -11179,7 +11179,9 @@ export interface components {
             inspectionIssue?: string;
             published: boolean;
             ref: string;
-            requiresSourceFiles?: boolean;
+            requirements?: {
+                [key: string]: components["schemas"]["WorkflowInputRequirement"];
+            };
             /** Format: int64 */
             revision: number;
             source: string;
@@ -11211,7 +11213,7 @@ export interface components {
             condition: string;
             end: string;
             /** @enum {string} */
-            kind: "empty_files" | "empty_findings";
+            kind: "empty_findings";
             summary: string;
             workflow: string;
         };
@@ -11233,6 +11235,18 @@ export interface components {
             /** Format: int64 */
             revision: number;
             run: string;
+        };
+        WorkflowInputIssue: {
+            actual?: null | number;
+            code: string;
+            message: string;
+            minimum?: null | number;
+            path: string;
+        };
+        WorkflowInputRequirement: {
+            minItems?: null | number;
+            nonBlank?: boolean;
+            type: string;
         };
         WorkflowInspection: {
             active: boolean;
@@ -11288,7 +11302,8 @@ export interface components {
         WorkflowLaunchCheck: {
             autoMerge: boolean;
             draft: boolean;
-            hasFiles: boolean;
+            fileCount: number;
+            promptProvided: boolean;
             queued: boolean;
             taskType: string;
         };
@@ -11361,10 +11376,10 @@ export interface components {
             definition: components["schemas"]["WorkflowDefinition"];
             delivery?: string[];
             digest?: string;
+            inputIssues?: components["schemas"]["WorkflowInputIssue"][];
             issueOwners?: components["schemas"]["WorkflowIssueOwner"][];
             issues?: string[];
             maxTurns: number;
-            missingSourceFiles?: boolean;
             panel?: components["schemas"]["WorkflowPanelPreview"];
             panelRoles?: string[];
             panelWorkflow?: string;
@@ -11601,12 +11616,18 @@ export interface components {
             title: string;
         };
         WorkflowSimulationTrace: {
+            filesPort?: string;
             graph: null | components["schemas"]["WorkflowTopology"];
+            inputIssues?: components["schemas"]["WorkflowInputIssue"][];
             pending?: string;
             ports: {
                 [key: string]: string;
             } | null;
+            promptPort?: string;
             reason: string;
+            requirements: {
+                [key: string]: components["schemas"]["WorkflowInputRequirement"];
+            } | null;
             scenario: string;
             scenarios: string[];
             snapshot: string;

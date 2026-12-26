@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/google/uuid"
@@ -103,7 +104,7 @@ func (h *Host) receiver(ctx context.Context, o gen.WorkflowOwner) (*Implementati
 		return nil, err
 	}
 	p, err := flow.PinnedImplementation(raw, o.Snapshot, o.WorkflowRef, false, false)
-	a := &Implementation{Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
+	a := &Implementation{opening: o.Brief, Versions: h.Versions, AssignmentRequest: o.RequestID, Coordinator: h.Coordinator, Run: Run{Root: domain.SessionID(o.Root), ID: o.RunID}, Plan: p, Sessions: h.Sessions, Auto: h.Auto, Review: h.Review, Lifecycle: h.Lifecycle, Merge: h.Merge}
 	problem := ""
 	automatic := true
 	if err != nil {
@@ -435,11 +436,7 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 			return nil
 		}
 		a.Run.ID = uuid.NewString()
-		baseline, err := a.Claims(ctx, flow.RunState{}, "baseline")
-		if err != nil {
-			return err
-		}
-		files, err := h.Store.WorkflowInputs(ctx, id)
+		files, paths, err := h.Store.WorkflowInputs(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -453,8 +450,21 @@ func (h *Host) advance(ctx context.Context, o gen.WorkflowOwner) error {
 				assign = false
 			}
 		}
+		brief := sessionmanager.WorkflowPrompt(o.Brief, paths)
+		if o.Item != "" {
+			brief = item.Prompt
+		}
+		if assign {
+			if err := a.Plan.CheckAssignment(brief, len(files)); err != nil {
+				return err
+			}
+		}
+		baseline, err := a.Claims(ctx, flow.RunState{}, "baseline")
+		if err != nil {
+			return err
+		}
 		launch := Launch{Live: true, Previous: o.RunID, Run: a.Run, Epoch: task.Epoch, Policy: policy, Plan: a.Plan, Checkout: rec.Metadata.WorkspacePath, Item: o.Item, Cycle: item.PRCycle, Generation: generation, ItemRevision: item.Revision, Baseline: baseline,
-			Inputs: flow.Record{"prompt": o.Brief, "files": files}, Context: flow.Record{"assign": assign}}
+			Inputs: a.Plan.TaskInputs(brief, files), Context: flow.Record{"assign": assign}}
 		if err = h.Coordinator.Start(ctx, launch); err != nil {
 			return err
 		}

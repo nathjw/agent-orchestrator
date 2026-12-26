@@ -27,7 +27,7 @@ func (s *Service) saveAttachments(ctx context.Context, id string, saved []domain
 	if input == nil {
 		return saved, nil
 	}
-	if len(*input) > 8 {
+	if len(*input) > attachmentstore.MaxFiles {
 		return nil, invalid(fmt.Errorf("you can attach up to 8 files"))
 	}
 	out := make([]domain.WorkQueueAttachment, 0, len(*input))

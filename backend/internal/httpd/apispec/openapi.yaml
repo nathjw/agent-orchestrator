@@ -31914,8 +31914,10 @@ components:
           type: boolean
         ref:
           type: string
-        requiresSourceFiles:
-          type: boolean
+        requirements:
+          additionalProperties:
+            $ref: '#/components/schemas/WorkflowInputRequirement'
+          type: object
         revision:
           format: int64
           type: integer
@@ -31993,7 +31995,6 @@ components:
           type: string
         kind:
           enum:
-          - empty_files
           - empty_findings
           type: string
         summary:
@@ -32051,6 +32052,40 @@ components:
       - key
       - evidence
       - requestId
+      type: object
+    WorkflowInputIssue:
+      properties:
+        actual:
+          type:
+          - "null"
+          - integer
+        code:
+          type: string
+        message:
+          type: string
+        minimum:
+          type:
+          - "null"
+          - integer
+        path:
+          type: string
+      required:
+      - path
+      - code
+      - message
+      type: object
+    WorkflowInputRequirement:
+      properties:
+        minItems:
+          type:
+          - "null"
+          - integer
+        nonBlank:
+          type: boolean
+        type:
+          type: string
+      required:
+      - type
       type: object
     WorkflowInspection:
       properties:
@@ -32202,7 +32237,9 @@ components:
           type: boolean
         draft:
           type: boolean
-        hasFiles:
+        fileCount:
+          type: integer
+        promptProvided:
           type: boolean
         queued:
           type: boolean
@@ -32212,7 +32249,8 @@ components:
       - taskType
       - queued
       - autoMerge
-      - hasFiles
+      - fileCount
+      - promptProvided
       - draft
       type: object
     WorkflowLibraryRequest:
@@ -32391,6 +32429,10 @@ components:
           type: array
         digest:
           type: string
+        inputIssues:
+          items:
+            $ref: '#/components/schemas/WorkflowInputIssue'
+          type: array
         issueOwners:
           items:
             $ref: '#/components/schemas/WorkflowIssueOwner'
@@ -32401,8 +32443,6 @@ components:
           type: array
         maxTurns:
           type: integer
-        missingSourceFiles:
-          type: boolean
         panel:
           $ref: '#/components/schemas/WorkflowPanelPreview'
         panelRoles:
@@ -32991,11 +33031,17 @@ components:
       type: object
     WorkflowSimulationTrace:
       properties:
+        filesPort:
+          type: string
         graph:
           anyOf:
           - type: "null"
           - $ref: '#/components/schemas/WorkflowTopology'
             type: object
+        inputIssues:
+          items:
+            $ref: '#/components/schemas/WorkflowInputIssue'
+          type: array
         pending:
           type: string
         ports:
@@ -33004,8 +33050,16 @@ components:
           type:
           - object
           - "null"
+        promptPort:
+          type: string
         reason:
           type: string
+        requirements:
+          additionalProperties:
+            $ref: '#/components/schemas/WorkflowInputRequirement'
+          type:
+          - object
+          - "null"
         scenario:
           type: string
         scenarios:
@@ -33021,6 +33075,7 @@ components:
             $ref: '#/components/schemas/WorkflowSimulationStep'
           type: array
       required:
+      - requirements
       - snapshot
       - graph
       - scenarios

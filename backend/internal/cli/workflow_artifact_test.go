@@ -57,7 +57,7 @@ func pinnedTurn(t *testing.T, dir string, brief string, files []domain.WorkflowI
 	require.NoError(t, err)
 	plan, err := flow.Recompile(launch.Graph, launch.Snapshot)
 	require.NoError(t, err)
-	refs, err := db.WorkflowInputs(ctx, root.ID)
+	refs, _, err := db.WorkflowInputs(ctx, root.ID)
 	require.NoError(t, err)
 	coordinator := svc.Coordinator{Store: db}
 	run := svc.Run{Root: root.ID, ID: "run"}

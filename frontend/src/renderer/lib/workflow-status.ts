@@ -167,7 +167,7 @@ function actionMessage(run: Run, card: Card) {
 export function terminal(run: Run): Message | undefined {
 	if (run.currentEpoch === false) return message("skipped", "Earlier run", "This run was replaced. Open the current task for live progress.");
 	if (run.exit && run.outcome) return message("skipped",
-		run.exit.kind === "empty_files" ? "A source file was required" : "No supported findings",
+		"No supported findings",
 		run.exit.summary, undefined, run.item ? "Review the work item in the queue." : run.lifecycle === "open" ? "The task is still open." : undefined);
 	if (run.outcome === "insufficient") return message("skipped", "Run ended", "AO recorded insufficient evidence. The reason is unavailable.",
 		undefined, run.lifecycle === "open" ? "The task is still open." : undefined);

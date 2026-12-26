@@ -750,7 +750,7 @@ export const ChatComposer = memo(function ChatComposer({
 	});
 	const { pendingAttachments } = fileAttachments;
 	const canAttach = (Boolean(onStageAttachments) || Boolean(holdAttachments)) && !queuedEditRecovery;
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!holdAttachments || !onHeldAttachmentsChange) return;
 		const held = fileAttachments.attachments.filter(file => (!file.stagedPath || !onStageAttachments) && file.data && file.bytes > 0);
 		onHeldAttachmentsChange(held.map(({ mimeType, data, name }) => ({ mimeType, data: data!, name })),

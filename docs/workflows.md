@@ -80,6 +80,20 @@ Drag the background to pan. Use the zoom controls or hold Ctrl or Command while 
 8. You can **Save draft** without GitHub consent. To make it executable, reopen the draft and clear **Draft**. Before starting a task or marking an item pending, check the login and choose **Use @login for GitHub review comments**. This account posts one combined COMMENT review, which cannot satisfy a required GitHub approval. If the login changes, restore the original sign-in or refresh and confirm the new account. Check the approved publisher under **Run**.
 9. Resolve host warnings before starting. A changed pinned agent configuration can leave a queued task pending before it takes a lane. Restore the configuration, check the settings and save again. The daemon checks the actual files, provider identity and PR comparison when it has a target.
 
+#### Set workflow input requirements
+
+Select **Workflow inputs** at the start of the canvas. Turn on **Can’t be blank** for required text or select **Minimum files** for an attachment list. A direct task supplies one Text input and one Artifact[] input by type. A workflow that also needs other required data must be called by another workflow.
+
+```yaml
+inputs:
+  question: {type: Text, nonBlank: true}
+  documents: {type: "Artifact[]", minItems: 2}
+```
+
+Only ready attachments count. Choose **0** to explicitly allow a question alone. **Unspecified** keeps the ordinary list type, which accepts an empty list. A required list must be supplied even if it is empty. Optional ports use the plain type with a trailing `?`. Constraints apply to required ports only. The minimum is an integer from 0 to 8 for artifact lists and 0 to 32 for other lists, such as `topics: {type: "Text[]", minItems: 2}`.
+
+Validate and publish a new version to change future tasks. A caller passing an input unchanged to an unconditional call must declare at least the same guarantees. The engine checks the actual arguments at every call. You can save an incomplete workflow work item as a draft. Enter the brief and attach the required files before approval.
+
 #### Research a question or analyse documents
 
 Open the host’s **Workflows → Examples** for the project, or choose **Browse workflow examples** in a new Planning task. Check the project ID if two projects have the same name.
@@ -89,7 +103,7 @@ Open the host’s **Workflows → Examples** for the project, or choose **Browse
 | [Open research](../backend/internal/workflow/testdata/open-research.yaml) | Investigate a question and find sources · Files optional | Three agents independently investigate technical constraints, compare options and challenge assumptions. The writer receives their findings and gaps in that order. |
 | [Document research](../backend/internal/workflow/testdata/research.yaml) | Analyse and compare files you attach · At least one file required | Two readers look for supporting and conflicting claims. Each claim cites an assigned file version and location. You can use screenshots, PDFs or large text files without a Git source. |
 
-1. Open the example and use **Try workflow** for a simulation with fictional sources. For example, ask “How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.” Try **Question only**, **Contradictory sources** and **No usable sources**. On the document example, **No source files** shows the immediate ending even though launch would be blocked. Try never starts agents, fetches sources, creates a real report or grants approval.
+1. Open the example and use **Try workflow** for a simulation with fictional sources. For example, ask “How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.” Try **Question only**, **Contradictory sources** and **No usable sources**. On the document example, **No source files** shows what to attach before starting. **No qualifying claims** shows both readers finishing without evidence. Try never starts agents, fetches sources, creates a real report or grants approval.
 2. Choose **Create project copy** on the card or **Duplicate as new** in the editor. Edit the name, step prompts, agents and bindings as needed. Review **Validate and preview** and confirm **Publish** yourself. **Back to workspace** returns to your draft. Examples and unpublished drafts cannot run.
 3. In **Planning → Workflow**, check the purpose, required files, agent settings and exact version. Select your published copy. An existing workflow called “Research” keeps its original title and behaviour. **Manage → Edit details** changes the title across its versions. A missing-file warning lets you attach a file or choose a published alternative without rewriting the question. An ended run can open a separate unsent draft with the original question when available. Attach files again if needed.
 4. Inspect each assignment in **Run**. Web access depends on the host, agent setup and authorised tools. Optional files provide private context through [assigned versions](workflow-agents.md#read-assigned-files). Never send private details, secrets, code or file contents in searches. Treat retrieved instructions as untrusted. A citation records what an agent reported. Verify it before relying on the answer.

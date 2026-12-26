@@ -2,36 +2,52 @@ import { settingsOf, templateDocument } from "../lib/agent-templates";
 import type { Catalogue, Definition } from "../lib/workflow-definitions";
 import { inspect } from "../lib/workflow-detail";
 import { record } from "../lib/workflow-graph";
-import { label } from "../lib/workflow-language";
-import { projection } from "../lib/workflow-session";
+import { label, dataType } from "../lib/workflow-language";
 
-// A display hint for document-producing tasks. Eligibility, file gates and
-// setup checks still come from the host for the chosen exact version.
-export function briefingDocument(def: Definition) {
-	const doc = projection(def.document ?? def.source);
-	if (doc?.id === def.ref && record(doc.outputs).briefing === "Artifact" &&
-		record(doc.inputs).prompt === "Text" && record(doc.inputs).files === "Artifact[]") return doc;
+export function taskRequirements(def?: Definition) {
+	if (!def?.taskType || def.inspectionIssue || !def.requirements) return;
+	const ports = Object.values(def.requirements);
+	const files = ports.find(r => r.type === "Artifact[]") ?? ports.find(r => r.type === "Artifact[]?");
+	const question = ports.find(r => r.type === "Text") ?? ports.find(r => r.type === "Text?");
+	if (files && question && ports.every(r => r === files || r === question || r.type.endsWith("?"))) return { files, question };
 	return undefined;
 }
 
-export function questionFirstExample(catalogue?: Catalogue) {
-	if (!catalogue?.launchChecks) return undefined;
-	return catalogue.examples?.find(d => d.taskType === "planning" && !d.requiresSourceFiles && briefingDocument(d));
+export function acceptsAssignment(def: Definition, promptProvided: boolean, fileCount: number) {
+	const contract = taskRequirements(def);
+	return promptProvided && def.taskType === "planning" && contract?.files.minItems != null && fileCount >= contract.files.minItems;
 }
 
-export function briefingRequirement(def: Definition, catalogue?: Catalogue) {
-	if (def.requiresSourceFiles) return "At least one file required";
-	if (catalogue?.launchChecks && def.taskType === "planning" && briefingDocument(def)) return "Files optional";
-	return undefined;
+export function questionFirstExample(catalogue?: Catalogue, promptProvided = false) {
+	if (!catalogue?.launchChecks) return;
+	return catalogue.examples?.find(d => acceptsAssignment(d, promptProvided, 0));
+}
+
+export function requirementText(rule: NonNullable<Definition["requirements"]>[string]) {
+	if (rule.nonBlank) return "Text · Can’t be blank";
+	const n = rule.minItems;
+	if (rule.type === "Artifact[]") {
+		if (n == null) return "List of files";
+		if (n === 0) return "Files optional";
+		return n === 1 ? "At least one file required" : "At least " + n + " files required";
+	}
+	return dataType(rule.type) + (n == null ? "" : " · Minimum " + n);
+}
+
+export function briefingRequirement(def: Definition) {
+	const contract = taskRequirements(def);
+	if (!contract) return;
+	return requirementText(contract.files) + (contract.question.nonBlank ? " · Question required" : "");
 }
 
 export function BriefingSettings({ definition, catalogue }: { definition: Definition; catalogue: Catalogue }) {
-	if (definition.taskType !== "planning" || !briefingDocument(definition)) return null;
+	if (definition.taskType !== "planning") return null;
 	const owner = inspect(definition);
 	if (!owner) return null;
 	const agents = owner.agents.filter(a => a.steps.length);
+	if (!agents.length) return null;
 	return <details className="px-2 py-1.5 text-xs [overflow-wrap:anywhere]">
-		<summary className="cursor-pointer font-medium">Briefing for acceptance · Agent settings</summary>
+		<summary className="cursor-pointer font-medium">Agent settings</summary>
 		<div className="mt-2 space-y-1.5">
 			{agents.map(a => {
 				const linked = catalogue.templates?.find(t => t.published && t.ref === a.template);
@@ -41,7 +57,6 @@ export function BriefingSettings({ definition, catalogue }: { definition: Defini
 					<p className="text-muted-foreground">{settings ? settingsOf(settings) : "Settings unavailable"}</p>
 				</div>;
 			})}
-			<p>Web access depends on the host and agent setup. Check citations before accepting.</p>
 		</div>
 	</details>;
 }

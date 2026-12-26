@@ -271,7 +271,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				return ErrStale
 			}
 			if inputs, readErr := agentInputs(ctx, q, root, state.Inputs); readErr == nil {
-				out.DraftQuestion, _ = inputs["prompt"].(string)
+				out.DraftQuestion = graph.TaskPrompt(inputs)
 			}
 		}
 

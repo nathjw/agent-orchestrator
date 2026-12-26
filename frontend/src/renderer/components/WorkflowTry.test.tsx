@@ -147,10 +147,10 @@ it("lets an author clear obsolete sample inputs after removing the last custom p
 it.skipIf(!dir)("engine inspections · tries a question without files and explains unavailable sources", async () => {
 	const user = userEvent.setup();
 	host.POST.mockResolvedValueOnce(fixture("investigation")).mockResolvedValueOnce(fixture("no-sources"));
-	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/open-research")} repair={vi.fn()} />);
+	render(<WorkflowTry scope={scope} definition={{...fixtureDefinition("testdata/open-research"), taskType:"planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:0} }}} repair={vi.fn()} />);
 	await user.click(trigger());
 	await screen.findByLabelText("Example");
-	expect(host.POST.mock.calls[0][1].body).toMatchObject({ files: [], prompt: expect.stringContaining("foldable Android phones") });
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ files: [], prompt: expect.any(String) });
 	await user.click(button("Play"));
 	expect(sample()).toHaveTextContent("challenges");
 	expect(screen.queryByRole("link")).toBeNull();
@@ -159,4 +159,14 @@ it.skipIf(!dir)("engine inspections · tries a question without files and explai
 	expect(sample()).toHaveTextContent("No briefing was written");
 	expect(sample()).not.toHaveTextContent("source file");
 	expect(host.POST.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/projects/{projectId}/workflows/simulate"));
+});
+
+it.skipIf(!dir)("engine inspections · missing input shows a remedy without a first step", async () => {
+	host.POST.mockResolvedValueOnce(fixture("missing-input"));
+	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/research")} repair={vi.fn()} />);
+	await userEvent.setup().click(trigger());
+	const issue = await screen.findByRole("alert");
+	expect(issue).toHaveTextContent("Add 1 more file");
+	expect(issue).toHaveTextContent("No steps ran");
+	expect(screen.queryByRole("button", { name:"Play" })).toBeNull();
 });

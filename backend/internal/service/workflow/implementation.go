@@ -35,6 +35,7 @@ type Sessions interface {
 
 // Implementation is bound by the host to one admitted snapshot.
 type Implementation struct {
+	opening           string
 	Versions          *artifactversions.Capturer
 	AssignmentRequest string
 	Coordinator       *Coordinator
@@ -368,6 +369,17 @@ func (a *Implementation) assign(ctx context.Context, c Claim, item domain.WorkQu
 		return refused(sessionmanager.ErrAgentExited)
 	}
 	brief, _ := c.Effect.Inputs["brief"].(string)
+	// Only the direct lead receives the rendered opening, including workspace
+	// paths. A caller may have bound different text to a nested lead.
+	if a.opening != "" && a.opening != brief {
+		_, paths, err := a.Coordinator.Store.WorkflowInputs(ctx, c.Root)
+		if err != nil {
+			return result(key, err)
+		}
+		if sessionmanager.WorkflowPrompt(a.opening, paths) == brief {
+			brief = a.opening
+		}
+	}
 	if a.Sessions == nil || strings.TrimSpace(brief) == "" {
 		return result(key, ErrStale)
 	}

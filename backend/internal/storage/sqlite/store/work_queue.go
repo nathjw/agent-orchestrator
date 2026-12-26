@@ -206,7 +206,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		raisedBySession, raisedByName = string(item.RaisedByAgent.SessionID), item.RaisedByAgent.Name
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Attachments)
+	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Prompt, item.Attachments)
 	if err != nil {
 		return item, err
 	}
@@ -387,7 +387,7 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		attachments = []byte("[]")
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Attachments)
+	launch, err := s.queueSnapshot(ctx, item.ProjectID, &item.Settings, item.Draft, item.Prompt, item.Attachments)
 	if err != nil {
 		return err
 	}
@@ -737,7 +737,7 @@ func validateQueueItem(item domain.WorkQueueItem) error {
 	if err := domain.ValidateWorkQueueTitle(item.Title); err != nil {
 		return err
 	}
-	if err := domain.ValidateWorkQueuePrompt(item.Prompt); err != nil {
+	if err := item.Settings.ValidatePrompt(item.Prompt, item.Draft); err != nil {
 		return err
 	}
 	if err := item.Settings.Validate(); err != nil {

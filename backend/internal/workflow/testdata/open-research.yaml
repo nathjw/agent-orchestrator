@@ -30,7 +30,9 @@ agents:
       where evidence is missing. Explain risks, limitations and practical next steps.
     inputs: {question: Text, context: "Artifact[]", evidence: ResearchNotes}
     returns: Artifact
-inputs: {prompt: Text, files: "Artifact[]"}
+inputs:
+  prompt: {type: Text, nonBlank: true}
+  files: {type: "Artifact[]", minItems: 0}
 outputs: {briefing: Artifact, evidence: ResearchNotes}
 steps:
   - id: investigations

@@ -47,6 +47,7 @@ func (p Plan) GuardedSignal() (name, result string) {
 }
 
 type program struct {
+	requirements             map[string]InputRequirement
 	leadInputs               bindings
 	inputs, outputs, signals scope
 	handlers                 []handler
@@ -164,6 +165,10 @@ func (r Registry) checkDelivery(fn *program, hasAction func(string) bool) error 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
 	d, err := Import(c.catalogue[id])
 	if err != nil {
+		if diagnostic, ok := err.(Diagnostic); ok {
+			diagnostic.Document = id
+			panic(diagnostic)
+		}
 		panic(Diagnostic{Document: id, Path: "$", Problem: err.Error()})
 	}
 	d.closed("$", d.Fields, "apiVersion id types validate agents inputs outputs signals watch steps")
@@ -189,7 +194,8 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		}
 		c.declareAgents(s, owner)
 	}
-	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	fn := &program{outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	s.workflowInputs(fn)
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
 	}
@@ -235,6 +241,22 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 	}
 	var terminal bool
 	fn.steps, terminal = b.sequence("$.steps", d.Fields["steps"], env)
+	// An unconditional identity binding must guarantee the callee's contract.
+	for i, n := range fn.steps {
+		if n.kind != "call" {
+			continue
+		}
+		for _, key := range keys(n.inputs) {
+			source := n.inputs[key].inputPort
+			if source == "" {
+				continue
+			}
+			have, want := fn.requirements[source], n.child.requirements[key]
+			if want.NonBlank && !have.NonBlank || want.MinItems != nil && *want.MinItems > 0 && (have.MinItems == nil || *have.MinItems < *want.MinItems) {
+				d.reject(fmt.Sprintf("$.steps.%d.with.%s", i, key), "Strengthen inputs."+source+" to meet "+n.name+" input "+key, "input_guarantee", canonical(want), canonical(have))
+			}
+		}
+	}
 	// The handler and lead can now be compared within the same invocation.
 	for i, h := range fn.handlers {
 		if h.event != "ao.reviewTarget" {

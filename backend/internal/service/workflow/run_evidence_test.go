@@ -486,7 +486,7 @@ func TestRunEvidenceEndings(t *testing.T) {
 		files      []domain.WorkflowInput
 		commands   int
 	}{
-		{"no-files", "empty_files", []domain.WorkflowInput{}, 0},
+
 		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

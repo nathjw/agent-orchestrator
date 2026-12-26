@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Store is the queue's transactional persistence boundary.
@@ -326,9 +327,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 		return out, invalid(err)
 	}
-	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
-		return out, invalid(err)
-	}
+
 	// Resolve an omitted proposal lane after the retry lookup, keeping its original
 	// request identity stable if a person later moves the item or removes a lane.
 	if raisedBy != nil && in.LaneID == "" {
@@ -354,6 +353,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 			v.WorkflowRef = *workflowRef
 		}
 		settings = &v
+	}
+	if err := settings.ValidatePrompt(in.Prompt, in.Draft != nil && *in.Draft && raisedBy == nil); err != nil {
+		return out, invalid(err)
 	}
 	if err := s.validateReviewTarget(ctx, project, *settings); err != nil {
 		return out, invalid(err)
@@ -389,9 +391,7 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 		return r, invalid(err)
 	}
-	if err := domain.ValidateWorkQueuePrompt(in.Prompt); err != nil {
-		return r, invalid(err)
-	}
+
 	if err := s.lane(ctx, project, in.LaneID); err != nil {
 		return r, err
 	}
@@ -418,6 +418,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	r.UpdatedAt = s.d.Now().UTC()
 	if in.Settings != nil {
 		r.Settings = *in.Settings
+	}
+	if err := r.Settings.ValidatePrompt(r.Prompt, r.Draft); err != nil {
+		return r, invalid(err)
 	}
 	if err := s.validateReviewTarget(ctx, project, r.Settings); err != nil {
 		return r, invalid(err)
@@ -535,6 +538,10 @@ func changed(err error) error {
 	}
 	if errors.Is(err, domain.ErrPublisherMissing) {
 		return apierr.Invalid("WORKFLOW_PUBLISHER_REQUIRED", domain.ErrPublisherMissing.Error(), nil)
+	}
+	var issues workflow.InputIssues
+	if errors.As(err, &issues) {
+		return apierr.Invalid("WORKFLOW_INPUTS", issues.Error(), map[string]any{"inputIssues": issues})
 	}
 	if errors.Is(err, domain.ErrWorkQueueDependency) || errors.Is(err, domain.ErrWorkQueueWorkflow) {
 		return invalid(err)

@@ -13,12 +13,11 @@ agents:
   evidence-reader: {template: ao.evidence-reader@1}
   critical-reader: {template: ao.critical-reader@1}
   research-writer: {template: ao.research-writer@1}
-inputs: {prompt: Text, files: "Artifact[]"}
+inputs:
+  prompt: {type: Text, nonBlank: true}
+  files: {type: "Artifact[]", minItems: 1}
 outputs: {briefing: Artifact, evidence: Evidence}
 steps:
-  - if: {empty: $in.files}
-    then:
-      - end: insufficient
   - id: readings
     parallel:
       - id: support

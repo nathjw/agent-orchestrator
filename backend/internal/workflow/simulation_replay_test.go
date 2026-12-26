@@ -55,7 +55,7 @@ func TestWorkflowSimulation(t *testing.T) {
 	for _, tc := range []struct{ id, name, status string }{
 		{spec, approveExample, "success"}, {spec, rejectExample, "rejected"}, {spec, reviseExample, "success"}, {spec, exhaustExample, "exhausted"},
 		{design, approveExample, "waiting"}, {design, rejectExample, "rejected"}, {design, exhaustExample, "exhausted"},
-		{research, researchExample, "success"}, {research, emptyExample, "insufficient"},
+		{research, researchExample, "success"}, {research, emptyExample, "invalid"},
 		{panel, missingExample, "unanswered"}, {panel, reviewsExample, "success"}, {panel, changesExample, "success"},
 		{implementation, openExample, "waiting"}, {implementation, checkExample, "success"}, {implementation, unknownExample, "unanswered"}, {implementation, cancelExample, "cancelled"},
 		{custom, changesExample, "unanswered"},
@@ -109,6 +109,11 @@ func TestWorkflowSimulation(t *testing.T) {
 				require.Less(t, strings.Index(out, "general"), strings.Index(out, "security"))
 				require.Contains(t, out, `"approved":false`)
 				exportSample(t, "fixed", fixed)
+			case emptyExample:
+				exportSample(t, "missing-input", v)
+				require.Empty(t, v.Steps)
+				require.Equal(t, "min_items", v.InputIssues[0].Code)
+				require.Equal(t, 0, *v.InputIssues[0].Actual)
 			case researchExample:
 				in.Answers = in.Answers[:1]
 				in.Answers[0].Value = strings.Replace(in.Answers[0].Value, "sample:policy.md", "sample:foreign", 1)

@@ -168,7 +168,7 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const joined = change.kind === "settled" && panel?.join.group?.joined;
 			const ending = change.kind === run.outcome ? run.exit : undefined;
 			const text = joined ? "Results combined" : ending ?
-				(ending.kind === "empty_files" ? "Ended before assignment" : "Ended after reading") : outcomes[change.kind];
+				"Ended after reading" : outcomes[change.kind];
 			if (!text || (!effect && change.kind === "superseded" && !node)) continue;
 			const card = effect ?? panel?.join ?? (ending && definitions.get(ending.condition)) ?? transition ?? node;
 			// Receiver failures can end in a keyless block. Keep the failed

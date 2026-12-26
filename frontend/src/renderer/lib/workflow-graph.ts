@@ -1,7 +1,7 @@
 import { missingInput, dataType, expressionName, label, operation, versionName } from "./workflow-language";
 export { label } from "./workflow-language";
 import type { Catalogue } from "./workflow-definitions";
-import { projection, isRecord, type Fields, type Value } from "./workflow-session";
+import { inputType, projection, isRecord, type Fields, type Value } from "./workflow-session";
 
 // Paths are opaque selection keys shared with the source editor. Navigation,
 // scope and ordering come from walking the projection, never from decoding a key.
@@ -184,7 +184,7 @@ export function workflowGraph(doc: Fields, contracts: Catalogue["contracts"] = [
 	const main = visit("steps", []);
 	const watch = visit("watch", []);
 	if (remaining < 0) return undefined;
-	return { inputs: record(doc.inputs), outputs: record(doc.outputs), main, watch, nodes, scopes, edges };
+	return { inputs: Object.fromEntries(Object.entries(record(doc.inputs)).map(([key, value]) => [key, inputType(value)])), outputs: record(doc.outputs), main, watch, nodes, scopes, edges };
 }
 export type Graph = NonNullable<ReturnType<typeof workflowGraph>>;
 

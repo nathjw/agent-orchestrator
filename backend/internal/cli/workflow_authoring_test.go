@@ -296,7 +296,7 @@ func TestWorkflowRunEndings(t *testing.T) {
 		t.Skip("workflow-acceptance journeys supplies host responses")
 	}
 	cfg := setConfigEnv(t)
-	for name, reason := range map[string]string{"no-files": "No agents started.", "no-findings": "No briefing was written."} {
+	for name, reason := range map[string]string{"no-findings": "No briefing was written."} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, name+"-scoped.json"))
 			require.NoError(t, err)

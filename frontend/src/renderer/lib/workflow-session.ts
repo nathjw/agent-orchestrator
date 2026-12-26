@@ -5,6 +5,11 @@ export type Fields = { [key: string]: Value };
 export type Value = string | number | boolean | Fields | Value[];
 export const isRecord = (v: Value | undefined): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
 
+// Only a workflow input can wrap its type in a boundary descriptor.
+export function inputType(value: Value) {
+	return isRecord(value) && typeof value.type === "string" ? value.type : value;
+}
+
 // Only the host imports YAML. The renderer reads its JSON projection and
 // serialises edits, quoting strings so YAML scalar resolution cannot retype them.
 export function projection(source?: string): Fields | undefined {

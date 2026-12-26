@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -93,6 +94,9 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 	var launch *flow.LaunchCheck
 	if op == "preview" && review != nil && review.Launch != nil {
 		launch = review.Launch
+		if launch.FileCount < 0 || launch.FileCount > attachmentstore.MaxFiles {
+			return flow.Preview{}, errors.New("invalid launch input size or attachment count")
+		}
 		i := slices.IndexFunc(docs, func(candidate flow.Definition) bool { return candidate.Published && candidate.Ref == d.Ref })
 		if i < 0 {
 			return flow.Preview{}, fmt.Errorf("publish %s in this project first", d.Ref)
@@ -191,8 +195,8 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 			}
 			v, err := flow.InspectWithChecks(d, docs, base, check)
 			v.Panel = setup
-			if launch != nil {
-				v.MissingSourceFiles = plan.CheckAssignment(launch.HasFiles) != nil
+			if launch != nil && err == nil {
+				v.InputIssues = plan.AssignmentIssues(launch.PromptProvided, launch.FileCount)
 			}
 			if err == nil {
 				if authoring {

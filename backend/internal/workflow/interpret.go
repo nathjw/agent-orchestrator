@@ -324,7 +324,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		return result{value: n.inputs.eval(env)}
 	case "call":
 		inputs := n.inputs.eval(env)
-		if err := checked(record(n.child.inputs), path+".with", inputs); err != nil {
+		if err := n.child.checkInputs(path+".with", inputs, true); err != nil {
 			return f.block(path, err.Error())
 		}
 		child := f

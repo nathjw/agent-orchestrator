@@ -2,12 +2,9 @@ package workflow
 
 import (
 	"crypto/sha256"
-	"errors"
 	"slices"
 	"strconv"
 	"sync"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // Only immutable plans are shared between polls. Re-read storage even on a
@@ -45,7 +42,7 @@ func (cache *InspectionPlans) Load(raw, digest string) Plan {
 // ExitEvidence identifies an actual terminal guard. No input values, expressions
 // or model output leave the checkpoint. Paths here are static topology IDs.
 type ExitEvidence struct {
-	Kind      string `json:"kind" enum:"empty_files,empty_findings"`
+	Kind      string `json:"kind" enum:"empty_findings"`
 	Workflow  string `json:"workflow"`
 	Condition string `json:"condition"`
 	End       string `json:"end"`
@@ -77,53 +74,6 @@ func (p Plan) entry() (*program, string) {
 	return fn, "$"
 }
 
-// Follow only an unconditional first call forwarding the exact task input.
-// An empty result after any agent, alternative branch or computed file list
-// cannot establish an initial requirement.
-func (p Plan) fileGuard() (*program, string, string) {
-	fn, prefix := p.entry()
-	ports := map[string]bool{"files": true}
-	// Main steps run before watch handlers, including on a Planning copy.
-	for fn != nil && len(fn.steps) > 0 {
-		first := fn.steps[0]
-		for name := range ports {
-			if fn.inputs[name].displayType() == "Artifact[]" && emptyExit(first, "in", name) {
-				return fn, prefix, name
-			}
-		}
-		if first.kind != "call" {
-			break
-		}
-		next := map[string]bool{}
-		for name, e := range first.inputs {
-			if ports[e.inputPort] && fn.inputs[e.inputPort].displayType() == "Artifact[]" {
-				next[name] = true
-			}
-		}
-		fn, prefix, ports = first.child, prefix+"/0/call", next
-	}
-	return nil, "", ""
-}
-
-// RequiresSourceFiles is a structural prerequisite, independent of any run.
-func (p Plan) RequiresSourceFiles() bool {
-	fn, _, _ := p.fileGuard()
-	return fn != nil
-}
-
-var ErrSourceFiles = errors.New("Add at least one source file or choose another workflow.")
-
-func (p Plan) CheckAssignment(hasFiles bool) error {
-	if !hasFiles && p.RequiresSourceFiles() {
-		return ErrSourceFiles
-	}
-	return nil
-}
-
-func HasQueueFiles(files []domain.WorkQueueAttachment) bool {
-	return slices.ContainsFunc(files, func(f domain.WorkQueueAttachment) bool { return f.Path != "" && f.Bytes > 0 })
-}
-
 // Match the structured evidence contract independently of local type and agent names.
 func sourceNotes(t *schema) bool {
 	if t == nil || !list(textType).same(t.fields["gaps"]) {
@@ -142,19 +92,13 @@ func sourceNotes(t *schema) bool {
 }
 
 func (p Plan) ExplainExit(s RunState) *ExitEvidence {
-	fn, prefix, port := p.fileGuard()
-	if s.Outcome == "" || s.Plan != p.hash {
+	fn, prefix := p.entry()
+	if fn == nil || s.Plan != p.hash || s.Outcome != "insufficient" || len(fn.steps) != 5 {
 		return nil
 	}
-	gated := fn != nil
-	first, field := 0, "findings"
-	if !gated {
-		fn, prefix = p.entry()
-		if fn == nil || s.Outcome != "insufficient" {
-			return nil
-		}
-	} else {
-		first, field = 1, "claims"
+	field := "findings"
+	if fn.steps[1].inputs["claims"] != nil {
+		field = "claims"
 	}
 	if p.Planning() && prefix != "$" && s.Context["assign"] != true {
 		return nil
@@ -166,29 +110,14 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 		}
 		return &ExitEvidence{Kind: kind, Workflow: p.snapshot.Root, Condition: path, End: path + "/then/0", Summary: summary}
 	}
-	if gated {
-		files, ok := s.Frames[prefix][port].([]any)
-		if !ok {
-			return nil
-		}
-		if len(files) == 0 {
-			if len(s.Attempts) != 0 {
-				return nil
-			}
-			return evidence(0, "empty_files", "This workflow needed at least one source file. No agents started.")
-		}
-	}
 	// Prove the actual join and flattened result before attributing the stop
 	// to a lack of evidence. An outcome alone cannot identify this branch.
-	if len(fn.steps) != first+5 {
-		return nil
-	}
-	for i := 0; i < first+2; i++ {
+	for i := 0; i < 2; i++ {
 		if _, ok := s.Results[prefix+"/"+strconv.Itoa(i)]; !ok {
 			return nil
 		}
 	}
-	steps := fn.steps[first:]
+	steps := fn.steps
 	group, combine, guard, writer, end := steps[0], steps[1], steps[2], steps[3], steps[4]
 	flat := combine.inputs[field]
 	if group.kind != "parallel" || combine.kind != "transform" || flat == nil || flat.op != "flatten" ||
@@ -200,21 +129,21 @@ func (p Plan) ExplainExit(s RunState) *ExitEvidence {
 		if reader.kind != "agent" || reader.result.fields[field] == nil || reader.result.fields[field].elem == nil {
 			return nil
 		}
-		if !gated && !sourceNotes(reader.result) {
+		if field == "findings" && !sourceNotes(reader.result) {
 			return nil
 		}
-		if gated && (!reference(reader.inputs["sources"], "in", port) || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
+		if field == "claims" && (!reference(reader.inputs["sources"], "in", "files") || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
 			return nil
 		}
 	}
-	material, _ := s.Results[prefix+"/"+strconv.Itoa(first+1)].(Record)
+	material, _ := s.Results[prefix+"/1"].(Record)
 	if items, ok := material[field].([]any); !ok || len(items) != 0 {
 		return nil
 	}
-	if !gated {
+	if field == "findings" {
 		return evidence(2, "empty_findings", "The researchers returned no supported findings. No briefing was written. Check their results for gaps and source access limits.")
 	}
-	return evidence(3, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
+	return evidence(2, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
 }
 
 // Match the compiled data flow, including the caller's continuation. Unknown

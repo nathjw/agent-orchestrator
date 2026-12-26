@@ -7,7 +7,7 @@ import { recoveryScope, saveRunDraft } from "../lib/workflow-recovery";
 import type { Run } from "../lib/workflow-run";
 import { useUiStore } from "../stores/ui-store";
 import { workflowChoices } from "../lib/workflow-choices";
-import { briefingDocument, questionFirstExample } from "./WorkflowBriefing";
+import { acceptsAssignment, taskRequirements } from "./WorkflowBriefing";
 import { stagedAttachmentParts } from "./chat/messageAttachments";
 
 export function WorkflowRecovery({ run, hostId, projectId, id }: {
@@ -33,11 +33,11 @@ function DraftActions({ run, hostId, projectId, id }: {
 	const same = run.workflowRef && available.includes(run.workflowRef);
 	const choices = workflowChoices(catalogue.data?.definitions ?? [], d =>
 		available.includes(d.ref) && !d.inspectionIssue ? {} : undefined);
-	const requiresFiles = run.exit?.kind === "empty_files" || choices.byRef.get(run.workflowRef ?? "")?.definition.requiresSourceFiles;
+	const requiresFiles = !!taskRequirements(choices.byRef.get(run.workflowRef ?? "")?.definition)?.files.minItems;
 	const alternatives = choices.families.map(f => f.best).filter(row => catalogue.data?.launchChecks && row.ref !== run.workflowRef &&
-		!row.definition.requiresSourceFiles && briefingDocument(row.definition));
+		acceptsAssignment(row.definition, !!run.draftQuestion?.trim(), 0));
 	const scope = JSON.stringify(available);
-	const examples = questionFirstExample(catalogue.data);
+	const examples = catalogue.data?.examples?.some(d => !!taskRequirements(d));
 	useEffect(() => {
 		setBusy(false);
 		return () => { request.current?.abort(); request.current = undefined; };
@@ -86,7 +86,6 @@ function DraftActions({ run, hostId, projectId, id }: {
 			Use {row.name} · {row.ref} · Files optional
 		</button>)}
 		{(examples || available.some(ref => ref !== run.workflowRef)) && <button type="button" disabled={busy} onClick={() => recover()}>Choose another workflow</button>}
-		{examples && !alternatives.length && requiresFiles && <p>For a question alone, choose another workflow and browse examples in the draft. Create and publish a project copy first.</p>}
 		<p>Opens a new unsent draft. Files from the original task stay there.</p>
 		{error && <p role="alert">{error}</p>}
 	</div>;

@@ -168,7 +168,7 @@ func Start(p Plan, run string, inputs, context Record, timeout int64) (RunState,
 	if run == "" || p.root == nil || timeout < 0 {
 		return RunState{}, fmt.Errorf("invalid run, plan or timeout")
 	}
-	if err := checked(record(p.root.inputs), "inputs", inputs); err != nil {
+	if err := p.root.checkInputs("$.inputs", inputs, context["assign"] == true); err != nil {
 		return RunState{}, err
 	}
 	if err := checked(record(scope{"assign": boolType}), "ctx", context); err != nil {

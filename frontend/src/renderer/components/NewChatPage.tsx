@@ -28,6 +28,7 @@ import { startingConversationSnapshot } from "./chat/OrchestratorStartingChat";
 import { LaunchSettingsBar, rememberLaunchSettings, rememberOpeningStart, type LaunchSettings } from "./chat/LaunchSettingsBar";
 import { hasProviderPermissionMode, partitionConfigOptions, TRIGGER_CLASS, TurnSettingsBar } from "./chat/TurnSettingsBar";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
+import { taskRequirements } from "./WorkflowBriefing";
 import { useCatalogue } from "../hooks/useTaskTypes";
 import { readRunDraft, recoveryScope } from "../lib/workflow-recovery";
 import { useUiStore, type RunDraft } from "../stores/ui-store";
@@ -86,7 +87,10 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const task = useTaskLaunch({ projectId, hostId, related, initialWorkflow: recovery ? { taskType: "planning", workflowRef: recovery.ref } : workflow && { taskType: workflow.type, workflowRef: workflow.ref }, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const selectedWorkflow = task.workflowControl?.value.workflowRef;
 	const recovered = useCatalogue(hostId, projectId, !!recovery && !!selectedWorkflow);
-	const requiresFiles = !recovered.isError && recovered.data?.definitions.find(d => d.published && d.ref === selectedWorkflow)?.requiresSourceFiles;
+	const minimumFiles = recovered.isError ? undefined : taskRequirements(recovered.data?.definitions.find(d => d.published && d.ref === selectedWorkflow))?.files.minItems;
+	const requiresFiles = !!minimumFiles;
+	const [promptProvided, setPromptProvided] = useState(() => !!readChatSessionDraft(draftScope).composer.text.trim());
+	const promptChanged = useCallback((text: string) => setPromptProvided(!!text.trim()), []);
 	const opened = useRef(false);
 	useEffect(() => {
 		if (!recovery || opened.current || !page.current) return;
@@ -506,7 +510,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	return (
 		<div ref={page} className="flex h-full min-h-0 flex-col">
 			{accountBlocked && !pendingLaunch && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
-			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{requiresFiles && !heldAttachments.length ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
+			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{minimumFiles && heldIds.length < minimumFiles ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}
@@ -562,6 +566,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 				openingStartedAt={echo?.createdAt}
 				holdAttachments
 				onHeldAttachmentsChange={onHeldAttachmentsChange}
+				onComposerInput={promptChanged}
 				// Workflow input files come from launch attachments. Staging would
 				// replace their bytes with paths in the prompt.
 				onStageAttachments={workspaceReady && !recovery && !task.workflowControl?.value.workflowRef ? stagePrepared : undefined}
@@ -577,7 +582,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 					</div>
 				) : (
 					<NewChatTray key={hostKey} task={task} files={{
-						ids: heldIds, pending: attachmentsPreparing,
+						promptProvided, ids: heldIds, pending: attachmentsPreparing,
 						attach: () => page.current?.querySelector<HTMLInputElement>('[aria-label="Message tools"] input[type="file"]')?.click(),
 					}} frozen={frozen} replay={pendingLaunch?.replay}>
 						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />

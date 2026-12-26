@@ -60,13 +60,15 @@ func (x *replay) scenarios() []string {
 	if reviews {
 		names = append(names, reviewsExample, missingExample, changesExample)
 	}
-	if p.RequiresSourceFiles() {
-		names = append(names, researchExample, emptyExample)
-		if claims {
-			names = append(names, noClaimsExample)
-		}
+	minimum := p.root.requirements[x.trace.FilesPort].MinItems
+	if claims {
+		names = append(names, researchExample, noClaimsExample)
 	} else if findings {
-		names = append(names, sourceScenarios...)
+		for _, scenario := range sourceScenarios {
+			if scenario != questionExample || minimum != nil && *minimum == 0 {
+				names = append(names, scenario)
+			}
+		}
 	}
 	if p.Observes("ao.prOpened") {
 		names = append(names, openExample)
@@ -77,7 +79,16 @@ func (x *replay) scenarios() []string {
 	if len(names) == 0 && files {
 		names = append(names, filesExample)
 	}
-	return append(names, manualExample, cancelExample)
+	if minimum != nil && *minimum > 0 {
+		if len(names) == 0 {
+			names = append(names, manualExample)
+		}
+		names = append(names, emptyExample)
+	}
+	if !slices.Contains(names, manualExample) {
+		names = append(names, manualExample)
+	}
+	return append(names, cancelExample)
 }
 
 var sampleFile = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,79}$`)
@@ -95,13 +106,14 @@ func (x *replay) inputs() (Record, error) {
 		}
 		in = doc.Fields
 	}
+
 	for _, name := range keys(x.plan.root.inputs) {
 		t := x.plan.root.inputs[name]
-		if name == "prompt" && t.kind == "Text" {
+		if name == x.trace.PromptPort {
 			in[name] = x.sample.Prompt
 			continue
 		}
-		if name == "files" && t.elem != nil && t.elem.kind == "Artifact" {
+		if name == x.trace.FilesPort {
 			files := []any{}
 			for _, file := range x.sample.Files {
 				if !sampleFile.MatchString(file) {

@@ -43,8 +43,8 @@ async function setup(hostId="host",projectId="p",navigation:BackNavigation|"hist
 it("shows the matching run ending without implying queue completion",async()=>{
  data.queue.running=true;
  data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead",workflowRef:"team.reader@2"})];
- const reason="This workflow needed at least one source file. No agents started.";
- const run={item:"active",run:"one",steps:[],active:false,currentEpoch:true,lifecycle:"open",outcome:"insufficient",exit:{kind:"empty_files",summary:reason}};
+ const reason="The readers found no evidence for an answer. No briefing was written.";
+ const run={item:"active",run:"one",steps:[],active:false,currentEpoch:true,lifecycle:"open",outcome:"insufficient",exit:{kind:"empty_findings",summary:reason}};
  mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/workflow/run")?run:data}));
  await setup();
  const card=screen.getByRole("button",{name:data.items[0].promptPreview}).closest("article")!;
@@ -1093,13 +1093,13 @@ it("checks retained and new files when a person approves a planning draft", asyn
 		settings: { ...settings, taskType: "planning", workflowRef: ref, autoReview: false, autoMerge: false },
 		attachments: [{ path: "attachment-saved.txt", name: "spec.txt", mimeType: "text/plain", bytes: 4 }] };
 	data.items = [item];
-	const definition = { ref, published: true, taskType: "planning", source: "{}", requiresSourceFiles: true };
+	const definition = { ref, published: true, taskType: "planning", source: "{}", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } };
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "planning", eligibility: {} }] } };
 		if (path.endsWith("/workflows")) return { data: { launchChecks: true, definitions: [definition] } };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
-	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, maxTurns: 2, width: 1, missingSourceFiles: !body.launch.hasFiles } }));
+	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, maxTurns: 2, width: 1, inputIssues: body.launch.fileCount ? [] : [{code:"min_items",minimum:1,actual:0,path:"$.inputs.files"}] } }));
 	const user = await setup();
 	await user.click(screen.getByRole("button", { name: "Implement first" }));
 	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
@@ -1109,7 +1109,7 @@ it("checks retained and new files when a person approves a planning draft", asyn
 	await editor.findByText(/before approval/);
 	await waitFor(() => expect(save).toBeEnabled());
 	await user.click(editor.getByRole("checkbox", { name: "Draft" }));
-	await editor.findByText(/Add at least one source file/);
+	await editor.findByText(/Add 1 more file/);
 	expect(save).toBeDisabled();
 	const input = editor.getByLabelText("Work item attachments");
 	await user.upload(input, new File(["<svg/>"], "unsafe.svg", { type: "image/svg+xml" }));

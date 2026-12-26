@@ -170,7 +170,7 @@ describe("NewChatPage", () => {
 		h.recoveryControls = true;
 		h.replay.workflowRef = "team.compare@2";
 		h.remoteGet.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-types") ?
-			{ types: [{ type: "planning" }] } : { definitions: [{ ref: "team.compare@2", taskType: "planning", published: true, requiresSourceFiles: true }] } }));
+			{ types: [{ type: "planning" }] } : { definitions: [{ ref: "team.compare@2", taskType: "planning", published: true, requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } }] } }));
 		const scope = "new-chat:" + JSON.stringify(["box", "proj-1", "recovery", "specific"]);
 		writeChatComposerText(scope, "What about foldable phones?");
 		writeChatComposerText("new-chat:box", "Do not replace");

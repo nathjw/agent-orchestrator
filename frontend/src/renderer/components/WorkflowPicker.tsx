@@ -128,7 +128,7 @@ export function WorkflowPicker({ catalogue, choices, label, value, onChange, dis
 								<span className="block text-xs text-muted-foreground">
 									{row.blocked || row.manual || (history ? row === best ? "Latest compatible" : row.ref === value ? "Current selection" : "Published" : row.description)}
 								</span>
-								{!row.blocked && <span className="block text-xs">{briefingRequirement(row.definition, catalogue)}</span>}
+								{!row.blocked && <span className="block text-xs">{briefingRequirement(row.definition)}</span>}
 								{!history && <span className="block text-xs text-muted-foreground">{row.ref}</span>}
 							</span>
 							{row.ref === value && <Check className="size-4 shrink-0" />}

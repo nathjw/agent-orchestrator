@@ -3646,12 +3646,12 @@ describe("ChatWorkspace timeline", () => {
 
 	it.each([false, true])("explains a run without adding a Chat turn (awaiting acceptance %s)", async presented => {
 		const reason = presented ? "Review the presented file in Planning results." :
-			"This workflow needed at least one source file. No agents started.";
+			"The readers found no evidence for an answer. No briefing was written.";
 		const data = { workflowRef: "team.comparison@2", run: "one", active: presented, lifecycle: "open",
 			currentEpoch: true, taskType: "planning", ...(presented ? {
 				waits: ["awaiting ao.taskCompleted"],
 				steps: [{ name: "ao.present", kind: "action", status: "settled", received: true, receipt: "accepted" }],
-			} : { steps: [], outcome: "insufficient", exit: { kind: "empty_files", summary: reason } }) };
+			} : { steps: [], outcome: "insufficient", exit: { kind: "empty_findings", summary: reason } }) };
 		vi.spyOn(workflowQueries, "useWorkflowRun").mockReturnValue({ connected: true,
 			query: { data, isFetchedAfterMount: true, dataUpdatedAt: 1 } } as unknown as ReturnType<typeof workflowQueries.useWorkflowRun>);
 		render(<QueryClientProvider client={new QueryClient()}>

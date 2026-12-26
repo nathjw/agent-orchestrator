@@ -29,15 +29,19 @@ type SampleAnswer struct {
 }
 
 type SimulationTrace struct {
-	Pending   string            `json:"pending,omitempty"`
-	Snapshot  string            `json:"snapshot"`
-	Graph     *Topology         `json:"graph"`
-	Scenarios []string          `json:"scenarios"`
-	Scenario  string            `json:"scenario"`
-	Ports     map[string]string `json:"ports"`
-	Steps     []SimulationStep  `json:"steps"`
-	Status    string            `json:"status"`
-	Reason    string            `json:"reason"`
+	PromptPort   string                      `json:"promptPort,omitempty"`
+	FilesPort    string                      `json:"filesPort,omitempty"`
+	InputIssues  []InputIssue                `json:"inputIssues,omitempty"`
+	Requirements map[string]InputRequirement `json:"requirements"`
+	Pending      string                      `json:"pending,omitempty"`
+	Snapshot     string                      `json:"snapshot"`
+	Graph        *Topology                   `json:"graph"`
+	Scenarios    []string                    `json:"scenarios"`
+	Scenario     string                      `json:"scenario"`
+	Ports        map[string]string           `json:"ports"`
+	Steps        []SimulationStep            `json:"steps"`
+	Status       string                      `json:"status"`
+	Reason       string                      `json:"reason"`
 }
 
 type SimulationStep struct {
@@ -133,6 +137,8 @@ func Simulate(ctx context.Context, project string, docs []Definition, in Simulat
 	for k, t := range p.root.inputs {
 		x.trace.Ports[k] = t.displayType()
 	}
+	x.trace.Requirements = p.root.requirements
+	x.trace.PromptPort, x.trace.FilesPort, _ = p.root.taskPorts()
 	x.trace.Scenarios = x.scenarios()
 	if in.Scenario == "" {
 		x.sample.Scenario = x.trace.Scenarios[0]
@@ -159,6 +165,10 @@ func Simulate(ctx context.Context, project string, docs []Definition, in Simulat
 	x.chain = digest([]any{pin, x.trace.Scenario, inputs})
 	state, err := Start(p, "simulation-"+x.chain, inputs, Record{"assign": true}, 0)
 	if err != nil {
+		var issues InputIssues
+		if errors.As(err, &issues) {
+			x.trace.InputIssues = issues
+		}
 		return x.stop("invalid", err.Error()), nil
 	}
 	return x.run(ctx, state)

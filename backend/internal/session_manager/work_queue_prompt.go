@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 const queueAgentDraftPrompt = "## Work proposals\n\nBefore proposing or editing queue drafts, read `ao guide queue`. Only a person approves execution; do not edit executable briefs or bypass revision/ownership fences."
@@ -44,6 +45,9 @@ func (m *Manager) queueWorkflowPrompt(ctx context.Context, kind domain.SessionKi
 func (m *Manager) queueSpawnAttachments(ctx context.Context, cfg ports.SpawnConfig) ([]ports.SpawnAttachment, error) {
 	id, queueLead := strings.CutPrefix(cfg.ClientRequestID, "work:queue-lead-")
 	if !queueLead {
+		if cfg.WorkflowLaunch.Item != "" {
+			return nil, domain.ErrWorkQueueConflict
+		}
 		return nil, nil
 	}
 	store, ok := m.store.(interface {
@@ -58,6 +62,25 @@ func (m *Manager) queueSpawnAttachments(ctx context.Context, cfg ports.SpawnConf
 	}
 	if !found || item.ProjectID != cfg.ProjectID || item.OrchestratorID != cfg.ParentSessionID || cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || item.State != "in_progress" || item.CancelRequested {
 		return nil, fmt.Errorf("queue attachment launch identity is no longer valid")
+	}
+	if cfg.WorkflowLaunch.Item != "" {
+		graphs, ok := m.store.(interface {
+			WorkflowGraph(context.Context, string) (string, error)
+		})
+		if !ok || item.Draft || len(cfg.Attachments) != 0 || id != cfg.WorkflowLaunch.Item || item.Settings.WorkflowSnapshot != cfg.WorkflowLaunch.Snapshot || item.Settings.WorkflowRef != cfg.WorkflowRef {
+			return nil, domain.ErrWorkQueueConflict
+		}
+		raw, err := graphs.WorkflowGraph(ctx, item.Settings.WorkflowSnapshot)
+		if err != nil {
+			return nil, err
+		}
+		plan, err := workflow.PinnedImplementation(raw, item.Settings.WorkflowSnapshot, cfg.WorkflowRef, true, item.Settings.AutoMerge)
+		if err != nil {
+			return nil, err
+		}
+		if err = plan.CheckAssignment(item.Prompt, workflow.QueueFileCount(item.Attachments)); err != nil {
+			return nil, err
+		}
 	}
 	out := make([]ports.SpawnAttachment, 0, len(item.Attachments))
 	for _, a := range item.Attachments {

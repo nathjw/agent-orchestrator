@@ -1,5 +1,5 @@
 import { versionOf, workflowName, type Catalogue } from "./workflow-definitions";
-import { isRecord, type Value } from "./workflow-session";
+import { inputType, isRecord, type Value } from "./workflow-session";
 
 // Display only. Exact identifiers, type expressions and wire values stay in the document.
 export function label(value: string) {
@@ -10,7 +10,7 @@ export function label(value: string) {
 
 export function dataType(value?: Value, counted = false): string {
 	if (isRecord(value) && Array.isArray(value.enum)) return value.enum.join(" / ");
-	const type = String(value ?? "");
+	const type = value === undefined ? "" : String(inputType(value));
 	if (type.endsWith("?")) return dataType(type.slice(0, -1), counted) + " · Optional";
 	if (type === "Artifact[]") return "List of files";
 	if (type.endsWith("[]")) return "List of " + dataType(type.slice(0, -2));
