@@ -274,6 +274,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
 	r.Get("/task-types", c.taskTypes)
+	r.Get("/projects/{projectId}/task-launch", c.taskLaunch)
+	r.Get("/projects/{projectId}/task-receipts/{clientRequestId}", c.taskLaunch)
 	r.Get("/projects/{projectId}/workflows", c.workflowAPI)
 	r.Post("/projects/{projectId}/workflows", c.workflowAPI)
 	r.Post("/projects/{projectId}/workflows/templates", c.workflowTemplates)
@@ -440,7 +442,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{UseMemoriesOverride: in.UseMemories, Review: in.Review, WorkflowPanelKey: in.WorkflowPanelKey, WorkflowPublisher: in.WorkflowPublisher, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ExpectedLaunchKey: in.ExpectedLaunchKey, UseMemoriesOverride: in.UseMemories, Review: in.Review, WorkflowPanelKey: in.WorkflowPanelKey, WorkflowPublisher: in.WorkflowPublisher, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

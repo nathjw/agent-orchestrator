@@ -134,6 +134,9 @@ func TestDesignFirst(t *testing.T) {
 		src := catalogue(t)
 		src[design] = strings.ReplaceAll(src[design], implementation, target)
 		p := compileFixture(t, design, src)
+		if len(p.describe().HumanSteps) == 0 {
+			t.Fatal("missing design decision in preview")
+		}
 		for _, choice := range []string{"reject", "approve", "revise"} {
 			x := start(t, p, brief(), true)
 			es := x.expect(x.send(), "impact-reader", "test-reader")

@@ -743,6 +743,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	ExpectedLaunchKey string                    `json:"expectedLaunchKey,omitempty" description:"Require the reviewed project worker and review defaults at launch."`
 	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 

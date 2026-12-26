@@ -112,7 +112,8 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --team
-(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+node mobile/discovery.mjs --launch
+(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume)$')
 ```
 
@@ -205,6 +206,19 @@ up to five pages at a time. Use **Load more** to continue. General Chat uses
 the unscoped worker query and retains only projectless Chat sessions. The
 production browser check uses an isolated native port fixture with 60 projects,
 163 tasks, live reordering, an archived PR and a cold reload.
+
+#### Android New task
+
+Start from a project or choose a published version under **More**. Review checks
+the project, lead, files and ordered reviewers again before sending. A changed
+publisher requires fresh consent. The host checks the project defaults key after
+upload and owns workflow, account and review policy. Only the request ID and
+comparison hashes are saved with the draft for recovery. Opening an interrupted
+draft looks up its receipt without sending anything. Retry an unchanged launch
+with the same ID. Inspect Tasks before starting a different request.
+
+Run `node mobile/discovery.mjs --launch` after building the mobile app to exercise
+the two research modes, design approval, publisher changes and lost replies.
 
 #### Android chat
 

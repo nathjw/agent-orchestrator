@@ -112,8 +112,8 @@ internal class Documents(val dir: File) : Closeable {
 
     // Only the next Activity in this process can inherit the unlinked
     // descriptors. No URI grant, file path or bytes enter saved state.
-    @Synchronized fun retainChat() {
-        entries.values.filter { it.scope.kind != "chat" }.forEach { remove(it.scope, it.id) }
+    @Synchronized fun retainConversationDrafts() {
+        entries.values.filter { it.scope.kind == "queue" }.forEach { remove(it.scope, it.id) }
     }
 
     override fun close() = retain(null)

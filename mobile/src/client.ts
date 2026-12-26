@@ -35,9 +35,12 @@ interface Upload {
 	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
 }
 type Brief = Required<Pick<Schema["WorkQueueItemRequest"], "laneId" | "title" | "prompt">>;
+export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
+	Pick<Schema["SpawnSessionRequest"], "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
+		"requestedOutput" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
 interface FileWrites {
 	stageSessionAttachments: Upload & { body: Record<string, never> };
-	spawnSession: Upload & { body: Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "taskType">> };
+	spawnSession: Upload & { body: LaunchBody };
 	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
 		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> & { excerpts?: [Excerpt] };
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
@@ -61,6 +64,16 @@ interface TaskWrites {
 	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
 }
 interface Reads {
+	getTaskLaunch: Path<"getTaskLaunch"> & { worker: string };
+	getTaskReceipt: Path<"getTaskReceipt">;
+	getTaskTypes: Record<string, never>;
+	getAgentReadiness: Record<string, never>;
+	ensureAgentReadiness: Required<Pick<Schema["EnsureAgentReadinessRequest"], "agentIds">>;
+	listAgentAccounts: Record<string, never>;
+	getAgentModels: Path<"getAgentModels">;
+	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
+	previewWorkflow: Path<"editWorkflow"> & Required<Pick<Schema["ControllersWorkflowLaunchPreview"], "fileCount" | "promptProvided">> &
+		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;
 	getTaskUsage: { projectId: string };
@@ -89,6 +102,7 @@ export interface Writes {
 }
 type Args = Reads & Writes & FileWrites & TaskWrites & { events: Record<string, never> };
 type Reply<K extends keyof Args> = K extends "events" ? never :
+	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :

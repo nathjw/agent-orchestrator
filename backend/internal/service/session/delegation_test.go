@@ -409,3 +409,53 @@ func TestWorkflowPanelLaunchRequiresAutomaticDirectWorker(t *testing.T) {
 		t.Fatal("started an inactive panel")
 	}
 }
+
+func TestAndroidTaskReceipt(t *testing.T) {
+	store := newFakeStore()
+	store.projects["lab"] = domain.ProjectRecord{ID: "lab", Config: domain.ProjectConfig{
+		Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AutoReview: true,
+		AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
+	}}
+	cmd := &fakeCommander{spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+		row := domain.SessionRecord{ID: "lab-1", ProjectID: cfg.ProjectID, Kind: cfg.Kind, Mode: cfg.RequestedMode,
+			ClientRequestID: cfg.ClientRequestID, ClientRequestHash: cfg.ClientRequestHash, ClientRequestCommitted: true}
+		store.sessions[row.ID] = row
+		return row
+	}}
+	svc := &Service{store: store, manager: cmd}
+	ctx := t.Context()
+	defaults, err := svc.TaskLaunchDefaults(ctx, "lab", domain.HarnessClaudeCode)
+	if err != nil || !defaults.AutoReview || len(defaults.Reviewers) != 2 || defaults.Reviewers[0].Harness != domain.ReviewerCodex ||
+		defaults.Reviewers[1].Harness != domain.ReviewerClaudeCode {
+		t.Fatal("wrong review defaults", err)
+	}
+	cfg := ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "lab", Harness: defaults.Worker, RequestedMode: domain.SessionModeChat,
+		ClientRequestID: "phone", ClientRequestHash: "original", ExpectedLaunchKey: defaults.Key, Prompt: "Compare crossings"}
+	if id, err := svc.TaskReceipt(ctx, "lab", "phone"); id != "" || err != nil {
+		t.Fatal("unexpected receipt", err)
+	}
+	// Drop the first response and reconnect. Neither lookup nor an identical
+	// explicit retry can reach the manager again.
+	if _, _, _, err := svc.Spawn(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := svc.TaskReceipt(ctx, "other", "phone"); id != "" || err != nil {
+		t.Fatal("cross-project receipt", err)
+	}
+	if id, err := svc.TaskReceipt(ctx, "lab", "phone"); id != "lab-1" || err != nil {
+		t.Fatal("missing receipt", err)
+	}
+	if task, _, _, err := svc.Spawn(ctx, cfg); task.ID != "lab-1" || err != nil || cmd.spawnCalls != 1 {
+		t.Fatal("duplicate task", err)
+	}
+	cfg.ClientRequestHash = "changed"
+	if _, _, _, err := svc.Spawn(ctx, cfg); err == nil || cmd.spawnCalls != 1 {
+		t.Fatal("changed launch replayed")
+	}
+	row := store.sessions["lab-1"]
+	row.ClientRequestCommitted = false
+	store.sessions[row.ID] = row
+	if id, err := svc.TaskReceipt(ctx, "lab", "phone"); err == nil || id != "" {
+		t.Fatal("uncommitted task acknowledged")
+	}
+}

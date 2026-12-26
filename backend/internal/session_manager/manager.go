@@ -1154,6 +1154,9 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
+	if cfg.ExpectedLaunchKey != "" && (!project.ArchivedAt.IsZero() || LaunchDefaults(project, cfg.Harness).Key != cfg.ExpectedLaunchKey) {
+		return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+	}
 	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
 	defer cancelBudget()
 	budget = ctx
