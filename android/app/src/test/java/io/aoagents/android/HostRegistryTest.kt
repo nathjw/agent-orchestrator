@@ -262,7 +262,7 @@ class HostRegistryTest {
         assertFalse(String(disk).contains("Draft sentence"))
         registry = HostRegistry(store)
         assertTrue(run(Command("hosts"))["workspace"] == text)
-        assertFalse(run(Command("reconnect", first)).containsKey("workspace"))
+        assertTrue(run(Command("reconnect", first))["workspace"] == text)
         failWrite = true
         run(Command("checkpoint", first, workspace = "different"), "STORAGE")
         failWrite = false
@@ -273,6 +273,12 @@ class HostRegistryTest {
         assertEquals("", run(Command("hosts"))["workspace"])
         run(checkpoint, "CANCELLED")
         run(Command("checkpoint", second, workspace = "other"))
+        // A stale caller still thinks first is active after losing the selection reply.
+        identity = "h_fixture"
+        val recovered = run(Command("reconnect", first))
+        assertEquals(second, recovered["active"])
+        assertEquals("other", recovered["workspace"])
+        identity = "h_other"
         revoked = true
         run(Command("reconnect", second), "REVOKED")
         assertEquals("", store.read().hosts.last().workspace)
@@ -282,5 +288,32 @@ class HostRegistryTest {
         registry = HostRegistry(store)
         run(checkpoint, "CANCELLED")
         assertEquals("", run(Command("hosts"))["workspace"])
+    }
+
+    @Test fun editorFollowsTheEditedHandleAndClearsOnDiscardSaveRevocationOrForget() {
+        val first = run(pair)["active"] as String
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        val draft = Command("editor", first, editor = """{"page":"$first","label":"Independent edit"}""")
+        run(draft)
+        assertFalse(String(disk).contains("Independent edit"))
+        registry = HostRegistry(store)
+        assertEquals(draft.editor, run(Command("hosts"))["editor"])
+        run(Command("reconnect", second))
+        assertEquals(first, store.read().editor?.handle)
+        run(Command("editor", first))
+        assertNull(store.read().editor)
+        run(draft)
+        run(Command("save", first, "Saved", address))
+        assertNull(store.read().editor)
+        run(draft)
+        run(Command("forget", first))
+        assertNull(store.read().editor)
+        run(draft, "CANCELLED")
+        run(Command("editor", second, editor = "local"))
+        revoked = true
+        run(Command("reconnect", second), "REVOKED")
+        assertNull(store.read().editor)
     }
 }

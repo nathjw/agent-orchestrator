@@ -134,4 +134,23 @@ class BootstrapTest {
         receive(message)
         assertEquals(2, commands.size)
     }
+
+    @Test fun onlyBoundHostEditsWithoutConsentCanReachStorage() {
+        val commands = mutableListOf<Command>()
+        val channel = Bootstrap({ it() }, {}, { command, _, _ -> commands.add(command) })
+        fun receive(raw: String) = channel.receive(ORIGIN, true, raw) {}
+        receive(boot)
+        receive(boot.replace("bootstrap", "ready"))
+        val handle = "a".repeat(36)
+        fun edit(view: String) = receive(
+            """{"v":1,"id":"3","op":"editor","handle":"$handle","view":${json.toJson(view)}}""",
+        )
+        edit("""{"page":"pair"}""")
+        for (field in listOf("trusted", "confirm", "code")) edit("""{"page":"$handle","$field":"1"}""")
+        assertTrue(commands.isEmpty())
+        edit("""{"page":"$handle","label":"Draft","start":2,"end":4}""")
+        edit("")
+        assertEquals(2, commands.size)
+        assertEquals("", commands.last().editor)
+    }
 }

@@ -73,6 +73,10 @@ internal class RegistryCipher(private val key: SecretKey) {
                 stream.writeInt(bytes.size)
                 stream.write(bytes)
             }
+            state.editor?.let {
+                stream.writeUTF(it.handle)
+                stream.writeUTF(it.view)
+            }
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -89,11 +93,13 @@ internal class RegistryCipher(private val key: SecretKey) {
                 Host(stream.readUTF(), stream.readUTF(), stream.readUTF(), stream.readUTF(), stream.readUTF())
             }
             if (stream.available() == 0) return@use RegistryState(hosts, active)
-            RegistryState(hosts.map { host ->
+            val restored = hosts.map { host ->
                 val size = stream.readInt()
                 require(size in 0..(MAX_WORKSPACE * 4))
                 host.updated(workspace = ByteArray(size).also { stream.readFully(it) }.decodeToString())
-            }, active)
+            }
+            val editor = if (stream.available() == 0) null else HostEditor(stream.readUTF(), stream.readUTF())
+            RegistryState(restored, active, editor)
         }
     }
 }

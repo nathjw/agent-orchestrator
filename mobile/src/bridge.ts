@@ -23,6 +23,10 @@ export function checkpoint(port: NativePort, handle: string, workspace: string) 
 	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "checkpoint", handle, workspace }));
 }
 
+export function saveEditor(port: NativePort, handle: string, view: string) {
+	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "editor", handle, view }));
+}
+
 export function remember(port: NativePort, view: string) {
 	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "remember", view }));
 }

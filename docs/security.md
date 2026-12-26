@@ -110,7 +110,11 @@ restricted server role.
 Android stores private view state and unsent drafts in the same encrypted,
 backup-excluded registry as the pairing. The trusted frame can checkpoint up
 to 131072 UTF-16 code units per active handle. Kotlin returns only the selected
-handle’s workspace and erases its contents on forget or revocation. A storage
+handle’s workspace with every host snapshot, including reconnect responses.
+The single open host settings draft is bound to the edited pairing, which can
+differ from the active one. Only its name, address and view position survive
+process death. Saving or discarding clears the draft. Forget and revocation
+erase the corresponding workspace and editor together. A storage
 failure leaves edits in memory and warns the user. Keep pairing codes, credentials,
 action requests and transient confirmations out of checkpoints. No draft uses
 WebView storage. Window callbacks expose only font scale, keyboard visibility

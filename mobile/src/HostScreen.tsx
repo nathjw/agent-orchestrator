@@ -4,7 +4,7 @@ import { Frame } from "./Shell";
 import { Workspace } from "./Workspace";
 import { Confirmation, useBack } from "./Surface";
 import { useWindow } from "./window";
-import { remember, request, type Command, type Fields, type NativePort } from "./bridge";
+import { remember, saveEditor, request, type Command, type Fields, type NativePort } from "./bridge";
 import { HostScopes, messages, type Host, type Snapshot } from "./hosts";
 
 const empty: Fields = { label: "", address: "", trusted: false };
@@ -32,7 +32,7 @@ function shortStatus(status: Host["status"]) {
 }
 
 interface Draft extends Fields { page: string; confirm: boolean }
-interface Position { field?: string; start?: number; end?: number; scroll?: number }
+interface Position { field?: string; start?: number; end?: number; listTop?: number; detailTop?: number }
 const picker = { ...empty, page: "", confirm: false };
 
 function restored(view: string | undefined, initial: Snapshot): Draft & Position {
@@ -41,7 +41,7 @@ function restored(view: string | undefined, initial: Snapshot): Draft & Position
 		try {
 			const value = JSON.parse(view);
 			if ((value.page === "pair" || (!value.page && initial.hosts.length) || initial.hosts.some(h => h.handle === value.page)) &&
-				typeof value.label === "string" && typeof value.address === "string") return { ...value, confirm: false };
+				typeof value.label === "string" && typeof value.address === "string") return { ...value, trusted: false, confirm: false };
 		} catch { /* Discard an interrupted view. */ }
 	}
 	return fallback;
@@ -86,7 +86,10 @@ export function HostScreen({ port, initial, view }: Props) {
 	const [discard, setDiscard] = useState(false);
 	const scroll = useRef<HTMLElement>(null);
 	const [snapshot, setSnapshot] = useState(initial);
-	const [start] = useState(() => restored(view, initial));
+	const [start] = useState(() => restored(view || initial.editor, initial));
+	const position = useRef<Position>({ listTop: start.listTop, detailTop: start.detailTop,
+		field: start.field, start: start.start, end: start.end });
+	const savedEditor = useRef(initial.editor ?? "");
 	const [draft, setDraft] = useState<Draft>(start);
 	const [busy, setBusy] = useState("");
 	const [notice, setNotice] = useState("");
@@ -112,6 +115,11 @@ export function HostScreen({ port, initial, view }: Props) {
 	const error = failure && (!failure.handle || failure.handle === visibleHandle) ? failure.message : "";
 
 	function navigate(host?: Host | "pair") {
+		if (editing && savedEditor.current) {
+			saveEditor(port, editing.handle, "");
+			savedEditor.current = "";
+		}
+		position.current = { listTop: position.current.listTop };
 		setDraft(host === "pair" ? { ...picker, page: "pair" } : host ?
 			{ ...picker, page: host.handle, label: host.label, address: host.address } : picker);
 		setFailure(undefined);
@@ -208,43 +216,78 @@ export function HostScreen({ port, initial, view }: Props) {
 
 	useBack(back);
 
-	// Only non-secret form state lives in the Activity, never WebView storage.
+	// The inset frame scrolls as one page on a phone. On a separating
+	// fold each section scrolls independently. Never sample a hidden pane.
+	const first = useRef(true);
 	useLayoutEffect(() => {
+		if (!first.current) {
+			const title = (draft.page ? detail : list).current?.querySelector("h1");
+			if (title) {
+				title.tabIndex = -1;
+				title.focus({ preventScroll: true });
+			}
+			return;
+		}
+		first.current = false;
+		const input = start.field && document.getElementById(start.field);
+		if (input instanceof HTMLInputElement && input.type === "text") {
+			input.focus({ preventScroll: true });
+			input.setSelectionRange(start.start ?? 0, start.end ?? 0);
+		}
+	}, [draft.page, draft.confirm, start]);
+
+	useLayoutEffect(() => {
+		const { listTop = 0, detailTop = 0 } = position.current;
+		if (spansFold) {
+			list.current!.scrollTop = listTop;
+			detail.current!.scrollTop = draft.confirm ? 0 : detailTop;
+		} else {
+			scroll.current!.scrollTop = draft.confirm ? 0 : showing ? detailTop : listTop;
+		}
+	}, [draft.page, draft.confirm, showing, spansFold, active]);
+
+	useLayoutEffect(() => {
+		if (draft.confirm) return;
+		const current = position.current;
 		const save = () => {
-			const input = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
-			remember(port, JSON.stringify({ ...draft, field: input?.id, start: input?.selectionStart,
-				end: input?.selectionEnd, confirm: false, scroll: scroll.current?.scrollTop }));
+			// Closing a dialog can return focus while the old form is retiring.
+			if (current !== position.current) return;
+			const input = document.activeElement;
+			if (input instanceof HTMLInputElement && (input.id === "label" || input.id === "address")) {
+				current.field = input.id;
+				current.start = input.selectionStart ?? 0;
+				current.end = input.selectionEnd ?? 0;
+			}
+			// Allowlist the editable fields. Pairing and trust never enter the registry.
+			const view = JSON.stringify({ page: draft.page, label: draft.label, address: draft.address, ...current });
+			remember(port, view);
+			if (editing && editing.status !== "REVOKED") {
+				const next = dirty ? view : "";
+				if (savedEditor.current !== next) {
+					saveEditor(port, editing.handle, next);
+					savedEditor.current = next;
+				}
+			}
+		};
+		const main = scroll.current!;
+		const onScroll = (event: Event) => {
+			const target = event.target;
+			if (!(target instanceof HTMLElement)) return;
+			if (spansFold ? target !== list.current && target !== detail.current : target !== main) return;
+			const key = (spansFold ? target === detail.current : showing) ? "detailTop" : "listTop";
+			current[key] = target.scrollTop;
+			save();
 		};
 		save();
 		document.addEventListener("selectionchange", save);
 		document.addEventListener("focusin", save);
-		const pane = scroll.current;
-		pane?.addEventListener("scroll", save);
+		main.addEventListener("scroll", onScroll, true);
 		return () => {
 			document.removeEventListener("selectionchange", save);
 			document.removeEventListener("focusin", save);
-			pane?.removeEventListener("scroll", save);
+			main.removeEventListener("scroll", onScroll, true);
 		};
-	}, [draft, port, active]);
-
-	const first = useRef(true);
-	useLayoutEffect(() => {
-		if (first.current) {
-			first.current = false;
-			const input = start.field && document.getElementById(start.field);
-			if (input instanceof HTMLInputElement) {
-				input.focus({ preventScroll: true });
-				if (input.type === "text") input.setSelectionRange(start.start ?? 0, start.end ?? 0);
-			}
-			if (start.scroll && scroll.current) scroll.current.scrollTop = start.scroll;
-		} else {
-			const title = (draft.page ? detail : list).current?.querySelector("h1");
-			if (title) {
-				title.tabIndex = -1;
-				title.focus();
-			}
-		}
-	}, [draft.page, draft.confirm, start]);
+	}, [draft, dirty, editing, showing, spansFold, port, active]);
 
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
 	const canSubmit = !!fields.label && !!fields.address && (fields.trusted || !requiresTrust(fields.address, editing));
@@ -255,7 +298,7 @@ export function HostScreen({ port, initial, view }: Props) {
 		{error && <p role="alert">{error}</p>}
 	</>;
 	const layout = (
-		<div style={spansFold ? size.grid : undefined}
+		<div key={draft.page} style={spansFold ? size.grid : undefined}
 			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
 			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
 				<h1 tabIndex={-1}>Paired hosts</h1>

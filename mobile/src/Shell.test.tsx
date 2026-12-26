@@ -132,3 +132,22 @@ it("separates drafts by handle, project, task instance, agent, form and revision
 	fireEvent(window, new Event("ao-storage-error"));
 	expect(screen.getByRole("alert")).toHaveTextContent("Copy unsent text");
 });
+
+it("pops evidence when returning to Chat so a single Back opens the list after reload", () => {
+	resize(390);
+	const { port, saved } = device();
+	const app = render(<Fixture port={port} />);
+	fireEvent.click(button(/Compare tile/));
+	for (let i = 0; i < 3; i++) {
+		fireEvent.click(button("Results"));
+		if (i === 0) fireEvent.click(button(/coverage.md · v2/));
+		expect(button(/coverage.md · v1/)).toBeVisible();
+		fireEvent.click(button("Chat"));
+	}
+	app.unmount();
+	render(<Fixture port={port} initial={saved()} />);
+	expect(screen.getByLabelText("Reply to lead")).toBeVisible();
+	back();
+	expect(screen.queryByLabelText("Reply to lead")).toBeNull();
+	back(false);
+});

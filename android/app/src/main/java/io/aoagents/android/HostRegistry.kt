@@ -24,7 +24,12 @@ internal class Host(
     fun metadata() = mapOf("handle" to handle, "label" to label, "address" to address, "status" to status.name)
 }
 
-internal class RegistryState(val hosts: List<Host> = emptyList(), val active: String = "")
+// Settings can edit a different pairing from the active workspace.
+internal data class HostEditor(val handle: String, val view: String)
+
+internal class RegistryState(val hosts: List<Host> = emptyList(), val active: String = "", editor: HostEditor? = null) {
+    val editor = editor?.takeIf { draft -> hosts.any { it.handle == draft.handle && it.token.isNotEmpty() } }
+}
 
 internal interface HostStore {
     fun read(): RegistryState
@@ -37,6 +42,7 @@ internal class Command(
     val label: String = "",
     val address: String = "",
     val trusted: Boolean = false,
+    val editor: String = "",
     val workspace: String = "",
 )
 
@@ -53,15 +59,18 @@ internal class HostRegistry(private val store: HostStore) {
         }
     }
 
-    private fun commit(hosts: List<Host>, active: String = state.active) {
-        val next = RegistryState(hosts, active)
+    private fun commit(hosts: List<Host>, active: String = state.active, editor: HostEditor? = state.editor) {
+        val next = RegistryState(hosts, active, editor)
         persist(next)
         state = next
     }
 
     private fun host(handle: String) = state.hosts.firstOrNull { it.handle == handle } ?: fail(Status.CANCELLED)
 
-    private fun replace(host: Host) = commit(state.hosts.map { if (it.handle == host.handle) host else it })
+    private fun replace(host: Host, saved: Boolean = false) = commit(
+        state.hosts.map { if (it.handle == host.handle) host else it },
+        editor = state.editor?.takeUnless { saved && it.handle == host.handle },
+    )
 
     private fun pair(command: Command, code: String, work: Work) {
         if (state.hosts.size >= 32) fail(Status.LIMIT)
@@ -87,14 +96,14 @@ internal class HostRegistry(private val store: HostStore) {
                 daemon.health(host.token)
             }
             work.check()
-            replace(edited.updated(status = Status.ONLINE))
+            replace(edited.updated(status = Status.ONLINE), saved = changed)
         } catch (failure: Failure) {
             // A failed edit keeps the previous address. Revocation applies to
             // the whole device and takes effect even if storage is unavailable.
             if (failure.status == Status.REVOKED || (!changed && failure.status != Status.CANCELLED)) {
                 state = RegistryState(state.hosts.map {
                     if (it === host) host.updated(status = failure.status) else it
-                }, state.active)
+                }, state.active, state.editor)
                 if (failure.status == Status.REVOKED) persist(state)
             }
             throw failure
@@ -106,6 +115,13 @@ internal class HostRegistry(private val store: HostStore) {
             work.check()
             when (command.op) {
                 "hosts" -> Unit
+                "editor" -> {
+                    val target = host(command.handle)
+                    if (target.token.isEmpty()) fail(Status.CANCELLED)
+                    val editor = if (command.editor.isEmpty()) state.editor?.takeUnless { it.handle == target.handle }
+                        else HostEditor(target.handle, command.editor)
+                    if (editor != state.editor) commit(state.hosts, editor = editor)
+                }
                 "checkpoint" -> {
                     val current = host(command.handle)
                     if (current.handle != state.active || current.token.isEmpty()) fail(Status.CANCELLED)
@@ -122,7 +138,7 @@ internal class HostRegistry(private val store: HostStore) {
                     val address = destination(command.address, command.trusted || command.address == old.address)
                         .toString().trimEnd('/')
                     val edited = old.updated(command.label, address)
-                    if (address == old.address) replace(edited)
+                    if (address == old.address) replace(edited, saved = true)
                     else {
                         if (state.hosts.any { it.address == address }) fail(Status.DUPLICATE)
                         reconnect(old, work, edited)
@@ -139,12 +155,12 @@ internal class HostRegistry(private val store: HostStore) {
         } catch (failure: Failure) {
             failure.status.name
         }
-        if (command.op == "checkpoint") return json.toJson(mapOf("error" to error))
+        if (command.op == "checkpoint" || command.op == "editor") return json.toJson(mapOf("error" to error))
         // Only this projection crosses the bridge. No wire responses or exception text.
         val result = mutableMapOf<String, Any>("hosts" to state.hosts.map { it.metadata() }, "active" to state.active, "error" to error)
-        if (command.op in setOf("hosts", "select", "forget", "pair")) {
-            result["workspace"] = state.hosts.find { it.handle == state.active }?.workspace.orEmpty()
-        }
+        // The caller can learn of a committed switch through any response.
+        result["workspace"] = state.hosts.find { it.handle == state.active }?.workspace.orEmpty()
+        if (command.op == "hosts") state.editor?.let { result["editor"] = it.view }
         return json.toJson(result)
     }
 }

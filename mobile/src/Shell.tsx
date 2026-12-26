@@ -109,8 +109,17 @@ export function Shell({ host, project, screens, switchContext, needsAttention }:
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			save([...history, { page: route.page, detail: next }]);
 		},
-		replace: next => save([...before, { ...route, detail: next,
-			compare: next.kind === "task" && next.tab !== "Chat" && compare }]),
+		replace: next => {
+			const parent = before.at(-1);
+			if (next.kind === "task" && next.tab === "Chat" && parent?.detail?.kind === "task" &&
+				parent.detail.tab === "Chat" && parent.detail.instance === next.instance && parent.detail.agent === next.agent) {
+				// Pop the evidence screen, keeping any newly selected file version.
+				setEditing(false);
+				save([...before.slice(0, -1), { ...parent, detail: next }]);
+				return;
+			}
+			save([...before, { ...route, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
+		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
 	const showSide = compare && (dual || editing);

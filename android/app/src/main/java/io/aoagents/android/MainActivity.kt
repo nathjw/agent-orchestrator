@@ -81,11 +81,14 @@ class MainActivity : Activity() {
 
     override fun onRetainNonConfigurationInstance(): Any? = bridge?.view
 
+    private var lastLocalOp = ""
     private var lastCheckpoint: Work? = null
 
     private fun dispatch(command: Command, work: Work, reply: (String) -> Unit) {
-        if (command.op == "checkpoint") {
-            lastCheckpoint?.cancel()
+        val local = command.op == "checkpoint" || command.op == "editor"
+        if (local) {
+            if (command.op == lastLocalOp) lastCheckpoint?.cancel()
+            lastLocalOp = command.op
             lastCheckpoint = work
         } else {
             lastCheckpoint = null
@@ -93,7 +96,7 @@ class MainActivity : Activity() {
         fun submit(code: String) {
             val context = applicationContext
             worker.execute {
-                if (command.op == "checkpoint" && work.cancelled) return@execute
+                if (local && work.cancelled) return@execute
                 val result = try {
                     val registry = hosts ?: HostRegistry(SecureStore(context)).also { hosts = it }
                     registry.run(command, work, code)
@@ -102,7 +105,7 @@ class MainActivity : Activity() {
                     STORAGE_ERROR
                 }
                 runOnUiThread {
-                    if (command.op == "checkpoint") {
+                    if (local) {
                         if (!work.cancelled && result == STORAGE_ERROR) {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }

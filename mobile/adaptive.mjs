@@ -10,21 +10,30 @@ try {
 	page.on("pageerror", () => errors.push("Script error"));
 	page.on("console", event => { if (event.type() === "error") errors.push("Console error"); });
 	page.setDefaultTimeout(4000);
-	let saved;
+	let saved, editor, view;
+	let production = false;
+	const hosts = Array.from({ length: 18 }, (_, i) => ({
+		handle: i.toString(16).padStart(36, "0"), status: "ONLINE", address: "https://lab" + i + ".invalid", label: "Lab " + i,
+	}));
 	const commands = new Set();
 	await page.exposeFunction("native", raw => {
-		const { id, op, workspace } = JSON.parse(raw);
+		const { id, op, workspace, view: nextView } = JSON.parse(raw);
 		commands.add(op);
 		if (op === "checkpoint") {
 			saved = workspace;
 			return;
 		}
-		const handle = "a".repeat(36);
+		if (op === "remember" || op === "editor") {
+			if (op === "remember") view = nextView;
+			else editor = nextView;
+			return;
+		}
+		const handle = production ? hosts[0].handle : "a".repeat(36);
 		const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" : {
-			hosts: [{ handle, status: "ONLINE", address: "https://lab.invalid", label: "Linux lab" }],
-			active: handle, error: "", workspace: saved,
+			hosts: production ? hosts : [{ handle, status: "ONLINE", address: "https://lab.invalid", label: "Linux lab" }],
+			active: handle, error: "", workspace: saved ?? "", editor,
 		};
-		return JSON.stringify({ v: 1, id, result });
+		return JSON.stringify({ v: 1, id, result, view });
 	});
 	await page.addInitScript(() => {
 		window.aoBootstrap = { async postMessage(raw) {
@@ -36,7 +45,7 @@ try {
 	await page.route("**/*", async route => {
 		const url = new URL(route.request().url());
 		if (url.origin !== origin || !/^\/(index\.html|assets\/[\w.-]+)$/.test(url.pathname)) return route.abort();
-		const file = new URL("./.cache/fixture" + url.pathname, import.meta.url);
+		const file = new URL((production ? "./dist" : "./.cache/fixture") + url.pathname, import.meta.url);
 		await route.fulfill({
 			body: await readFile(file),
 			contentType: { html: "text/html", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[url.pathname.split(".").at(-1)],
@@ -120,6 +129,66 @@ try {
 	await back();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 	assert.deepEqual(commands, new Set(["bootstrap", "ready", "hosts", "checkpoint"]));
+	production = true;
+	saved = "";
+	await change(390, 690);
+	await page.reload();
+	await click("Pair another host");
+	await page.getByRole("heading", { name: "Pair a host" }).waitFor();
+	await back();
+	await page.getByRole("button", { name: "Pair another host" }).waitFor();
+
+	const hinge = { vertical: true, start: 440, end: 460 };
+	await change(900, 500, 1, hinge);
+	const list = page.locator(".hosts .list");
+	const form = page.locator(".hosts .detail");
+	const scroll = (pane, y) => pane.evaluate((el, top) => new Promise(done => {
+		el.scrollTop = top;
+		requestAnimationFrame(() => requestAnimationFrame(done));
+	}), y);
+	const top = pane => pane.evaluate(el => el.scrollTop);
+	await scroll(list, 360);
+	await change(390, 520);
+	assert.equal(await top(page.locator("main")), 360);
+	await change(900, 500, 1, hinge);
+	assert.equal(await top(list), 360);
+	await click("Settings for Lab 5");
+	const name = page.getByLabel("Host name");
+	await name.fill("Private edits");
+	await page.getByLabel("Address").fill("lab.invalid:1234");
+	await page.getByRole("checkbox").check();
+	await name.focus();
+	await name.evaluate(el => el.setSelectionRange(2, 7));
+	await scroll(form, 64);
+	await page.reload();
+	await name.waitFor();
+	await change(900, 500, 1, hinge);
+	assert.equal(await top(list), 360);
+	assert.equal(await top(form), 64);
+	await change(390, 450);
+	assert.equal(await top(page.locator("main")), 64);
+	view = ""; // Cold start, no retained Activity.
+	await page.reload();
+	await name.waitFor();
+	assert.deepEqual(await name.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el === document.activeElement]),
+		["Private edits", 2, 7, true]);
+	assert.equal(await page.getByLabel("Address").inputValue(), "lab.invalid:1234");
+	assert.equal(await page.getByRole("checkbox").isChecked(), false);
+	assert.ok(!("trusted" in JSON.parse(editor)) && !("confirm" in JSON.parse(editor)));
+	await back();
+	await click("Discard");
+	assert.equal(editor, "");
+	view = "";
+	await page.reload();
+	await page.getByRole("heading", { name: "Paired hosts" }).waitFor();
+	await click("Settings for Lab 0");
+	await name.fill("Renamed");
+	await click("Save changes");
+	await page.getByText("Host saved.").waitFor();
+	assert.equal(editor, "");
+	view = "";
+	await page.reload();
+	await page.getByRole("heading", { name: "Paired hosts" }).waitFor();
 	assert.deepEqual(errors, []);
 	console.log("Adaptive browser checks passed");
 } finally {

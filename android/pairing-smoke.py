@@ -27,6 +27,10 @@ def find(description, predicate):
         for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
             if node.get("package") == package and predicate(node.attrib):
                 return node.attrib
+    # Fixed accessibility markers only. Never print the tree or form values.
+    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…"):
+        if marker in xml:
+            print("Visible screen marker:", marker)
     raise RuntimeError("Missing " + description)
 
 
@@ -168,9 +172,10 @@ def check_adaptive():
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 
 
+# Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
+adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
 if adaptive:
     adb("install", "-r", "app/build/outputs/apk/fixture/app-fixture.apk")
-    adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
     adb("shell", "am", "start", "-W", "-S", "-n", component)
 
 with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
@@ -214,6 +219,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Pair a host")
         key("BACK")
         text("Pair another host")
+        tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
+        tap(find("paired name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture"))
+        find("focused name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
+        key("MOVE_END")
+        type_value("edit")
+        find("edited name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
+        adb("shell", "am", "start", "-W", "-S", "-n", component)
+        find("recovered name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
+        text("Verified")
+        key("BACK")
+        tap(find("discard button", lambda n: "Discard" in (n["text"], n["content-desc"])))
         tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
         tap(text("Forget host"))
         text("Forget on this phone")
