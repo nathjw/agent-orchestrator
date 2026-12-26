@@ -150,18 +150,8 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 		t.Fatal("WebSocket upgrade was encoded")
 	}
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
-	defer conn.Close()
-	protocols := new(http.Protocols)
-	protocols.SetUnencryptedHTTP2(true)
-	transport := &http.Transport{
-		Protocols:          protocols,
-		DisableCompression: true,
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			return conn, nil
-		},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	client := newTunnelClient(t, conn)
+	defer client.Close()
 	for _, tc := range []struct {
 		auth, accept, encoding string
 		status                 int
@@ -173,7 +163,7 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://tunnel/api/v1/sessions", nil)
 		req.Header.Set("Authorization", tc.auth)
 		req.Header.Set("Accept-Encoding", tc.accept)
-		response, err := client.Do(req)
+		response, err := client.RoundTrip(req)
 		if err != nil {
 			t.Fatal(err)
 		}

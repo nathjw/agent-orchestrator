@@ -45,6 +45,13 @@ export function queueHost({ editor, management }) {
 	window.queueReply = (op, args, reply) => {
 		let body = { ok: true };
 		const lane = lanes.find(l => l.id === args.laneId);
+		if (op === "getProjectWorkQueue" && lab.delayMove && lab.actions.some(a => a.op === "moveWorkQueueItem")) {
+			lab.release = () => {
+				lab.delayMove = false;
+				window.queueReply(op, args, reply);
+			};
+			return true;
+		}
 		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000).map(relations), lanes, hasMore: items.length > 1000 };
 		else if (op === "getWorkQueueItem") {
 			const row = items.find(i => i.id === args.itemId);

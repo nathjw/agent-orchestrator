@@ -16,7 +16,7 @@ export type Detail =
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
-export type Route = { page: Destination; detail?: Detail; compare?: boolean };
+export type Route = { page: Destination; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
 	select: (detail: Detail, row: HTMLElement) => void;
@@ -96,7 +96,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const available = destinations.filter(page => screens[page]);
 	// A foreground refresh can change attention counts without navigating.
 	const [home] = useState<Destination>(() => needsAttention && screens.Inbox ? "Inbox" : screens.Tasks ? "Tasks" : available[0]);
-	const [history, save] = useView<Route[]>(scope, "history", [{ page: home }]);
+	const [history, save, currentHistory] = useView<Route[]>(scope, "history", [{ page: home }]);
 	const [collapsed, collapse] = useView(scope, "collapsed", false);
 	const route = history.at(-1) ?? { page: home };
 	const screen = screens[route.page] ?? screens[home]!;
@@ -107,12 +107,26 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const trigger = useRef<HTMLElement | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
+	// Keep both snapshots mounted offline. On recreation the saved route
+	// must enable the portal before its child can register a preview.
+	const compactReply = !size.split && route.reply;
+	const foldedReply = compactReply && !!preview;
 	const overview = !detail && size.split && screen.overview;
 	const dual = !!overview || !!detail && (compare || !!preview || !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
+	function setReply(reply: boolean) {
+		if (reply === !!route.reply || currentHistory() !== history) return;
+		save([...before, { ...route, reply }]);
+	}
 	function back() {
-		if (preview) { preview(); return true; }
+		if (preview) {
+			// Removing a focused portal need not fire blur. Only the folded
+			// reply keeps the companion available for the next unfold.
+			setReply(false);
+			if (!compactReply) preview();
+			return true;
+		}
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) save(before);
 		else return onExit?.() ?? false;
@@ -141,11 +155,11 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 				save([...before.slice(0, -1), { ...parent, detail: next }]);
 				return;
 			}
-			save([...before, { ...route, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
+			save([...before, { page: route.page, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	const showSide = !!preview && dual || compare && (dual || editing);
+	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
 	const showDetail = !!overview || !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
@@ -183,14 +197,18 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
-				style={dual ? size.grid : undefined}>
+				style={dual ? size.grid : undefined}
+				onFocusCapture={event => {
+					if (size.split) setReply(event.target.matches(".companion .chat :is(textarea,input)"));
+				}}
+				onBlurCapture={event => { if (size.split && event.relatedTarget) setReply(false); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
 					{screen.list(navigation)}
 				</div>
 				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
 					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
 					onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
-					{showSide && !dual && <button className="ghost" onClick={back}>Back to evidence</button>}
+					{showSide && !dual && <button className="ghost back-to-evidence" onClick={back}>Back to evidence</button>}
 					{compare && detail && screen.beside?.(detail, navigation)}
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
@@ -202,7 +220,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 							{size.split && !compare && !preview && <button className="ghost" onClick={() => collapse(!collapsed)}>
 								{collapsed ? "Show list" : "Hide list"}</button>}
 						</div>
-						<Companion.Provider value={size.split ? { pane, show: showPreview } : undefined}>
+						<Companion.Provider value={size.split || compactReply ? { pane, show: showPreview } : undefined}>
 							{screen.detail?.(detail, navigation)}
 						</Companion.Provider>
 					</>}

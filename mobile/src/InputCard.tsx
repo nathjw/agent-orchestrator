@@ -122,9 +122,11 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const allowed = enabled && eligible;
 	const decision = eligible && review && review.client === client ? access?.decisions.find(d => d.id === review.id) : undefined;
 	useEffect(() => {
-		if (!decision) setReview(undefined);
+		// A first tap can arrive before the mount effect runs. Only discard
+		// the review this render actually saw become invalid.
+		if (review && !decision) setReview(current => current === review ? undefined : current);
 		if (!pending && saved) setReceipt(undefined);
-	}, [decision?.id, pending, saved]);
+	}, [review, decision?.id, pending, saved]);
 	const context = <small>{title(lead)} · {lead.id}<br />{agent(row)} · {row.id}{row.taskParentId && " · " + title(row)}</small>;
 	const action = access && <>
 		<strong>{access.tool}</strong>

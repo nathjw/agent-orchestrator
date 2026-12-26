@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
 
-type Step = { uses?: string; run?: string; with?: Record<string, unknown> };
+type Step = { if?: string; uses?: string; run?: string; with?: Record<string, unknown> };
 type Job = { name: string; steps: Step[]; needs: string[]; if?: string };
 const source = readFileSync(new URL("../.github/workflows/pr.yml", import.meta.url), "utf8");
 const workflow = load(source) as { on: string; permissions: unknown; jobs: Record<string, Job> };
 const { frontend, android } = workflow.jobs;
+const report = android.steps.at(-1)!;
 
 describe("required Android PR checks", () => {
 	it.runIf(process.platform === "linux")("uses the SDK adb and stops if device discovery fails", () => {
@@ -48,8 +49,22 @@ describe("required Android PR checks", () => {
 		expect(candidates).toContain("--test-only");
 		expect(candidates).toContain("cmp ");
 		expect(candidates).not.toMatch(/gh release|git tag|--ks-pass pass:/);
-		expect(read("emulator-smoke.sh")).toContain('pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"');
-		expect(android.steps.some(step => step.uses?.includes("upload-artifact"))).toBe(false);
+		const emulator = read("emulator-smoke.sh");
+		expect(emulator).toContain('pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"');
+		expect(emulator).toContain("pairing-smoke.py --live");
+		expect(emulator).toContain("pairing-smoke.py --adaptive");
+	});
+
+	it("uploads only synthetic screenshots and JSON reports, including on failure", () => {
+		expect(android.steps.filter(step => step.uses?.includes("upload-artifact"))).toEqual([report]);
+		expect(report.uses).toMatch(/^actions\/upload-artifact@[a-f0-9]{40}$/);
+		expect(report.if).toBe("always()");
+		expect(report.with).toEqual({
+			name: "android-journeys",
+			path: "${{ runner.temp }}/android-report/*.json\n${{ runner.temp }}/android-report/*.png\n",
+			"retention-days": 7,
+			"if-no-files-found": "warn",
+		});
 	});
 
 	it("requires the mobile checks, Android build and emulator", () => {
@@ -57,7 +72,7 @@ describe("required Android PR checks", () => {
 			expect(job).not.toHaveProperty("continue-on-error");
 			for (const step of job.steps) {
 				expect(step).not.toHaveProperty("continue-on-error");
-				expect(step).not.toHaveProperty("if");
+				if (step !== report) expect(step).not.toHaveProperty("if");
 			}
 		}
 		expect(android).not.toHaveProperty("if");
@@ -65,7 +80,10 @@ describe("required Android PR checks", () => {
 			"npm ci --ignore-scripts",
 			"npm --prefix mobile run typecheck",
 			"npm --prefix mobile test",
-			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest",
+			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture",
+			expect.stringMatching(/\ntimeout \d+ python3 android\/pairing-smoke\.py --contracts\n/),
+			expect.stringMatching(/\ntimeout \d+ node mobile\/discovery\.mjs --budget\n/),
+			expect.stringMatching(/\ntimeout \d+ node mobile\/workday\.mjs\nandroid\/gradlew -p android assembleFixtureAndroidTest\n/),
 			expect.stringMatching(/\nnode mobile\/adaptive\.mjs\n/),
 			expect.stringMatching(/\nnode mobile\/discovery\.mjs --launch\n/),
 			expect.stringMatching(/\nnode mobile\/discovery\.mjs --results\n/),

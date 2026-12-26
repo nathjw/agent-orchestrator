@@ -12,11 +12,12 @@ import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
 import { checkFiles } from "./files.mjs";
+import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
 
 const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
 try {
-	const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
 	page.setDefaultTimeout(4500);
 	const errors = [];
 	page.on("pageerror", () => errors.push("Script error"));
@@ -26,7 +27,8 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
-	const chat = process.argv.includes("--chat");
+	const budget = process.argv.includes("--budget");
+	const chat = budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -36,12 +38,13 @@ try {
 	if (results) await page.addInitScript(resultsHost);
 	const management = process.argv.includes("--management");
 	const editor = management || process.argv.includes("--editor");
-	const queue = editor || process.argv.includes("--queue");
+	const queue = budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
+	if (budget) await page.emulateMedia({ reducedMotion: "reduce" });
 	const capture = async name => {
 		if (process.env.AO_CAPTURE) await page.screenshot({ path: process.env.AO_CAPTURE + "/" + name + ".png" });
 	};
@@ -67,6 +70,7 @@ try {
 				return queueMicrotask(() => this.onmessage?.({ data }));
 			}
 			if (op === "remember") return;
+			if (op === "reconnect") host.status = window.runLab?.offline ? "OFFLINE" : "ONLINE";
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
 			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: "b".repeat(36) });
@@ -100,11 +104,15 @@ try {
 		window.aoData = { postMessage(raw) {
 			const request = JSON.parse(raw);
 			const { op, args } = request;
+			if (op !== "cancel") (window.calls ??= []).push(op);
 			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
 			if (op === "cancel") return;
 			if (op === "events") {
 				window.disconnect = () => reply({ failure: "OFFLINE" });
 				let sequence = 0;
+				window.burstEvents = () => {
+					for (let i = 0; i < 100; i++) reply({ event: { type: "session_updated", projectId: "lab-0", seq: String(++sequence) } });
+				};
 				window.duplicate = () => reply({ event: { type: "session_updated", projectId: "lab-0", seq: "1" } });
 				window.unrelated = () => reply({ event: { type: "session_updated", projectId: "lab-1", seq: String(++sequence) } });
 				window.change = () => {
@@ -163,7 +171,10 @@ try {
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
-	if (files) {
+	if (budget) {
+		await checkBudget({ page, button, before, capture, cover, unfold });
+		assert.deepEqual(errors, []);
+	} else if (files) {
 		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
@@ -272,6 +283,12 @@ try {
 		assert.deepEqual(errors, []);
 		console.log("Production discovery, paging, live anchors and fold recovery passed");
 	}
+} catch (error) {
+	if (process.env.AO_CAPTURE) {
+		const phase = process.argv.slice(2).find(arg => /^--[a-z]+$/.test(arg)) ?? "--discovery";
+		await page.screenshot({ path: process.env.AO_CAPTURE + "/failure" + phase + ".png", timeout: 3000 }).catch(() => {});
+	}
+	throw error;
 } finally {
 	await browser.close();
 }

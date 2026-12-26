@@ -62,9 +62,9 @@ jobs:
       - run: scripts/workflow-acceptance.sh journeys
 
   android:
-    name: Android APK, pairing, live tasks and adaptive navigation
+    name: Android APK, authenticated workday and adaptive navigation
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - *checkout
       - *node
@@ -93,15 +93,21 @@ jobs:
         # Gradle 8.13 retries Maven 429s. Allow 2+4+8+16+32 seconds on a cold cache.
         env:
           GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
-        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
+        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture
       - name: Build and independently verify disposable release candidates
         run: |
           bash android/candidates.sh "$RUNNER_TEMP/candidates"
           export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
           python3 -m unittest discover -s scripts -p 'test_android_release.py'
-      - name: Check adaptive layouts and keyboard focus under WebView CSP
+      - name: Check authenticated contracts, workday and adaptive layouts
+        timeout-minutes: 12
+        env:
+          AO_CAPTURE: ${{ runner.temp }}/android-report
         run: |
           npx playwright install --with-deps --only-shell chromium
+          mkdir "$AO_CAPTURE"
+          timeout 45 python3 android/pairing-smoke.py --contracts
+          timeout 60 node mobile/discovery.mjs --budget
           node mobile/adaptive.mjs
           node mobile/discovery.mjs
           node mobile/discovery.mjs --files
@@ -115,17 +121,32 @@ jobs:
           node mobile/discovery.mjs --results
           export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
           (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+          timeout 90 node mobile/workday.mjs
+          android/gradlew -p android assembleFixtureAndroidTest
           node mobile/discovery.mjs --run
           node mobile/discovery.mjs --inbox
           (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
           (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
           (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
-          if grep -Rq "Compare tile providers" mobile/dist; then exit 1; fi
-      - name: Launch offline and test pairing, resize, recreation and Android Back
+          if grep -REq "Compare tile providers|window.launchLab|workday.js" mobile/dist; then exit 1; fi
+      - name: Install, upgrade and exercise WebView on a clean emulator
+        timeout-minutes: 25
+        env:
+          AO_CAPTURE: ${{ runner.temp }}/android-report
         run: |
           sudo chown "$USER" /dev/kvm
           export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
           bash android/emulator-smoke.sh
+      - name: Retain only synthetic screens and numeric test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-journeys
+          path: |
+            ${{ runner.temp }}/android-report/*.json
+            ${{ runner.temp }}/android-report/*.png
+          retention-days: 7
+          if-no-files-found: warn
 
   frontend:
     name: Frontend

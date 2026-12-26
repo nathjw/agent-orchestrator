@@ -288,7 +288,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	</label>;
 }
 
-interface Anchor { item?: string; sequence?: number; offset: number; top: number }
+export interface Anchor { item?: string; sequence?: number; offset: number; top: number }
 
 // Mark stable message/file/row identities with data-anchor. Restore relative
 // to that content after reflow or a prepend, even when rows changed height.
@@ -297,8 +297,8 @@ export function useReadingAnchor(scope: Scope) {
 	return store.get(key(scope, "anchor")) as Anchor | undefined;
 }
 
-export function ReadingPane({ scope, label, children, follow, messageId }: {
-	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string;
+export function ReadingPane({ scope, label, children, follow, messageId, ordered }: {
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; ordered?: boolean;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
@@ -312,7 +312,26 @@ export function ReadingPane({ scope, label, children, follow, messageId }: {
 	}
 	useLayoutEffect(() => {
 		const pane = ref.current!;
-		const rows = () => Array.from(pane.querySelectorAll<HTMLElement>("[data-anchor]"));
+		let cached: HTMLElement[] | undefined;
+		function rows() {
+			if (cached) return cached;
+			const anchors = Array.from(pane.querySelectorAll<HTMLElement>("[data-anchor]"));
+			if (ordered) cached = anchors;
+			return anchors;
+		}
+		function firstVisible(y: number) {
+			const anchors = rows();
+			// Only flat vertical lists have monotonically increasing row bottoms.
+			// Nested sections and grids still need a document-order search.
+			if (!ordered) return anchors.find(node => node.getBoundingClientRect().bottom > y);
+			let low = 0, high = anchors.length;
+			while (low < high) {
+				const mid = (low + high) >>> 1;
+				if (anchors[mid].getBoundingClientRect().bottom > y) high = mid;
+				else low = mid + 1;
+			}
+			return anchors[low];
+		}
 		const top = () => pane.getBoundingClientRect().top;
 		let restored: number | undefined;
 		let width = 0;
@@ -358,7 +377,7 @@ export function ReadingPane({ scope, label, children, follow, messageId }: {
 				if (bottom) { store.set(id, undefined); return; }
 			}
 			const y = top();
-			const row = rows().find(node => node.getBoundingClientRect().bottom > y);
+			const row = firstVisible(y);
 			const next = { item: row?.dataset.anchor, sequence: Number(row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
@@ -367,7 +386,10 @@ export function ReadingPane({ scope, label, children, follow, messageId }: {
 		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(restore) : undefined;
 		observer?.observe(pane);
 		observer?.observe(pane.firstElementChild!);
-		const mutations = new MutationObserver(restore);
+		const mutations = new MutationObserver(() => {
+			cached = undefined;
+			restore();
+		});
 		mutations.observe(pane, { childList: true, subtree: true, characterData: true });
 		pane.addEventListener("scroll", save);
 		return () => {
@@ -375,7 +397,7 @@ export function ReadingPane({ scope, label, children, follow, messageId }: {
 			mutations.disconnect();
 			pane.removeEventListener("scroll", save);
 		};
-	}, [store, id, follow, messageId]);
+	}, [store, id, follow, messageId, ordered]);
 	return <>
 		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0}><div>{children}</div></div>
 		{follow && away && <button className="latest secondary" onClick={jump}>↓ Latest</button>}

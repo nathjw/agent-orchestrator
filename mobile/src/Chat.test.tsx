@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
@@ -471,6 +472,23 @@ it.each([{ commandScopeComplete: undefined }, { cwd: "" }, { cwd: "/work/a\tb" }
 	expect(calls).toHaveLength(0);
 });
 
+it("keeps a permission review opened as soon as the request appears", async () => {
+	const { view, connect, calls } = pending(true);
+	let opened = false;
+	// Tap in the commit that first exposes the action, before passive effects run.
+	await act(async () => {
+		render(<Profiler id="request" onRender={() => {
+			if (opened) return;
+			const allow = screen.queryByRole("button", { name: "Allow once" });
+			if (!allow) return;
+			opened = true;
+			allow.click();
+		}}>{view(connect())}</Profiler>);
+	});
+	expect(screen.getByRole("dialog")).toHaveTextContent("/work/trails");
+	expect(calls).toHaveLength(0);
+});
+
 it("cancels permission review on disconnect and does not submit offline", async () => {
 	const { view, connect, calls } = pending(true);
 	const client = connect();
@@ -539,7 +557,8 @@ it("keeps the same permission review through an unrelated change but drops it on
 	const { view, calls, state, connect } = pending(true);
 	const client = connect();
 	render(view(client));
-	fireEvent.click(await screen.findByText("Allow once"));
+	await waitFor(() => expect(button("Allow once")).toBeEnabled());
+	fireEvent.click(button("Allow once"));
 	const dialog = screen.getByRole("dialog");
 	const confirm = within(dialog).getByRole("button", { name: "Allow once" });
 	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));
