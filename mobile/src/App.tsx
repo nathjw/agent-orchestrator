@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import logo from "../../frontend/assets/ao-logo.svg";
+import { useWindow } from "./window";
 import { request, type NativePort } from "./bridge";
 import { HostScreen } from "./HostScreen";
 import type { Snapshot } from "./hosts";
 
 export function App({ port }: { port?: NativePort }) {
+	const size = useWindow();
 	const [attempt, setAttempt] = useState(0);
 	const [failed, setFailed] = useState(false);
 	const [initial, setInitial] = useState<{ snapshot: Snapshot; view?: string }>();
@@ -23,15 +24,15 @@ export function App({ port }: { port?: NativePort }) {
 	}, [port, attempt]);
 
 	return (
-		<main>
-			<header><img src={logo} alt="" width="40" height="40" />Agent Orchestrator</header>
+		initial && port ? <HostScreen port={port} initial={initial.snapshot} view={initial.view} /> :
+		<main className="startup" style={size.safe}>
 			{failed ? (
 				<section role="alert">
 					<h1>Couldn’t start AO</h1>
 					<p>Unlock this phone and check that Android System WebView is up to date.</p>
 					<button onClick={() => { setFailed(false); setAttempt(attempt + 1); }}>Try again</button>
 				</section>
-			) : initial && port ? <HostScreen port={port} initial={initial.snapshot} view={initial.view} /> :
+			) :
 				<p role="status">Starting…</p>}
 		</main>
 	);

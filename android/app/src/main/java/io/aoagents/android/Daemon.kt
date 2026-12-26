@@ -34,7 +34,8 @@ internal fun destination(raw: String, trusted: Boolean): HttpUrl {
 }
 
 internal class Work {
-    @Volatile private var cancelled = false
+    @Volatile var cancelled = false
+        private set
     @Volatile private var current: Call? = null
 
     fun cancel() {

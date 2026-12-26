@@ -14,9 +14,9 @@ function setup(initial: Snapshot = empty, view?: string) {
 	const sent: Record<string, string>[] = [];
 	const port: NativePort = { postMessage: data => sent.push(JSON.parse(data)), onmessage: null };
 	const app = render(<HostScreen port={port} initial={initial} view={view} />);
-	const latest = () => sent.filter(x => x.op !== "remember").at(-1)!;
+	const latest = () => sent.filter(x => !["remember", "editor"].includes(x.op)).at(-1)!;
 	const reply = async (snapshot: Snapshot, error = "") => act(async () => {
-		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: { ...snapshot, error } }) }));
+		port.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, id: latest().id, result: { workspace: "", ...snapshot, error } }) }));
 	});
 	return { app, latest, reply, sent, port };
 }
@@ -80,8 +80,52 @@ it("restores editing position and reacts to Back without sending on recreation o
 	act(() => { expect(window.aoBack?.()).toBe(true); });
 	expect(screen.getByLabelText("Host name")).toHaveValue("Working copy");
 	fireEvent.keyDown(window, { key: "Escape" });
+	expect(screen.getByRole("dialog")).toHaveAccessibleName("Discard changes?");
+	fireEvent.click(screen.getByText("Discard"));
 	expect(screen.queryByLabelText("Host name")).toBeNull();
-	expect(restored.sent.filter(x => x.op !== "remember").map(x => x.op)).toEqual(["reconnect"]);
+	expect(restored.sent.filter(x => !["remember", "editor"].includes(x.op)).map(x => x.op)).toEqual(["reconnect"]);
+});
+
+it("allows edits during reconnect and unlocks the submitted draft after a failed save", async () => {
+	const { latest, reply, sent } = setup(one);
+	fireEvent.click(screen.getByRole("button", { name: "Settings for Lab" }));
+	expect(latest().op).toBe("reconnect");
+	const name = screen.getByLabelText("Host name");
+	expect(name).toBeEnabled();
+	fill("Address", "new.invalid:3011");
+	expect(sent.filter(x => x.op === "editor").at(-1)?.view).toContain("new.invalid:3011");
+	await reply(one);
+	const trust = screen.getByRole("checkbox");
+	fireEvent.click(trust);
+	fireEvent.click(screen.getByText("Save changes"));
+	expect(latest().op).toBe("save");
+	expect(name).toBeDisabled();
+	expect(trust).toBeDisabled();
+	await reply(one, "OFFLINE");
+	expect(screen.getByLabelText("Address")).toHaveValue("new.invalid:3011");
+	expect(name).toBeEnabled();
+	expect(trust).toBeEnabled();
+	fill("Host name", "Retry");
+	expect(sent.filter(x => x.op === "editor").at(-1)?.view).toContain("Retry");
+});
+
+it.each(["Settings for Lab", "Pair another host"])("locks %s only until a delayed selection fails", async opener => {
+	const two = { ...one, hosts: [lab, other] };
+	const { latest, reply } = setup(two);
+	await reply(two);
+	fireEvent.click(screen.getByRole("button", { name: opener }));
+	const name = screen.getByLabelText("Host name");
+	const address = screen.getByLabelText("Address");
+	expect(name).toBeEnabled();
+	fireEvent.click(screen.getByRole("button", { name: /Home Verified/ }));
+	expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+	expect(name).toBeDisabled();
+	expect(address).toBeDisabled();
+	await reply(two, "STORAGE");
+	expect(name).toBeEnabled();
+	expect(address).toBeEnabled();
+	fill("Host name", "Still editing");
+	expect(name).toHaveValue("Still editing");
 });
 
 it("switches, renames, handles revoked access and forgets the last host while reconnecting", async () => {
@@ -165,7 +209,7 @@ it("releases pairing when a malformed envelope is rejected without an ID", async
 
 it.each(["lost", "malformed"])("warns in the picker when a host switch reply is %s", async failure => {
 	const two = { ...one, hosts: [lab, other] };
-	const { latest, reply, port } = setup(two);
+	const { latest, reply, port, sent } = setup(two);
 	await reply(two);
 	const home = screen.getByRole("button", { name: /Home Verified/ });
 	vi.useFakeTimers();
@@ -182,9 +226,17 @@ it.each(["lost", "malformed"])("warns in the picker when a host switch reply is 
 	expect(screen.getByRole("alert")).toHaveTextContent("Connection interrupted");
 	expect(screen.getByRole("button", { name: /Lab Selected/ })).toHaveAttribute("aria-pressed", "true");
 	expect(home).toBeEnabled();
-	fireEvent.click(home);
-	await reply({ ...two, active: other.handle });
-	expect(home).toHaveAttribute("aria-pressed", "true");
+	fireEvent(document, new Event("visibilitychange"));
+	expect(latest()).toMatchObject({ op: "reconnect", handle: lab.handle });
+	const entry = ["notes", "saved on Home"];
+	const workspace = JSON.stringify({ v: 1, handle: other.handle, entries: [entry] });
+	await reply({ ...two, active: other.handle, workspace });
+	fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+	const checkpoint = sent.find(x => x.op === "checkpoint")!;
+	expect(checkpoint.handle).toBe(other.handle);
+	expect(JSON.parse(checkpoint.workspace).entries).toContainEqual(entry);
+	act(() => { window.aoBack?.(); });
+	expect(screen.getByRole("button", { name: /Home Selected/ })).toHaveAttribute("aria-pressed", "true");
 	expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -228,4 +280,8 @@ it("clears an obsolete reconnect alert after refresh but preserves host form val
 	fireEvent(document, new Event("visibilitychange"));
 	await reply(one);
 	expect(screen.getByRole("alert")).toHaveTextContent("host name");
+});
+
+it("rejects a host snapshot with a missing workspace instead of allowing an empty checkpoint", () => {
+	expect(() => parseResult({ ...one, error: "" })).toThrow();
 });

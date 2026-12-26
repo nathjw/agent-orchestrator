@@ -9,9 +9,13 @@ export default defineConfig({
 	resolve: {
 		alias: { "@aoagents/product-ui/UnpairedHostView": resolve(workspace, "packages/product-ui/src/UnpairedHostView.tsx") },
 	},
-	test: { environment: "jsdom", globals: true },
+	test: { setupFiles: ["./src/test/setup.ts"], environment: "jsdom", globals: true },
 	build: { target: "chrome115", assetsInlineLimit: 0, modulePreload: false },
 	plugins: [{
+		name: "isolated-android-fixtures",
+		apply: (_, env) => env.mode === "fixture",
+		transformIndexHtml: { order: "pre", handler: html => html.replace("/src/main.tsx", "/src/test/entry.tsx") },
+	}, {
 		name: "mobile-import-boundary",
 		apply: "build",
 		enforce: "pre",
@@ -27,7 +31,7 @@ export default defineConfig({
 				const path = relative(workspace, id).replaceAll("\\", "/");
 				if (/^(mobile\/(src\/|index\.html$)|packages\/product-ui\/src\/)/.test(path)) continue;
 				if (["frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css"].includes(path)) continue;
-				if (/^node_modules\/(react|react-dom|scheduler)\//.test(path)) continue;
+				if (/^node_modules\/(react|react-dom|scheduler|clsx|tailwind-merge)\//.test(path)) continue;
 				this.error("Unexpected mobile dependency: " + path);
 			}
 		},

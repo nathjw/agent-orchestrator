@@ -1,0 +1,7 @@
+.fixture-title, article { padding: var(--pad); }
+article { padding-inline: 0; border-bottom: 1px solid var(--border); }
+article p { margin-top: .4rem; color: inherit; }
+.fixture-row { text-align: left; background: none; color: inherit; justify-content: space-between; padding: var(--pad) .5rem; border-bottom: 1px solid var(--border); }
+.fixture-row[aria-pressed="true"] { background: var(--selected); }
+.fixture-row small { display: block; margin-top: .25rem; font-weight: normal; }
+.reading h2 { margin-block: .5rem; }

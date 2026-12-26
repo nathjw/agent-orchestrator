@@ -20,13 +20,13 @@ export const messages = {
 };
 export type Status = keyof typeof messages;
 export interface Host { handle: string; label: string; address: string; status: Status }
-export interface Snapshot { hosts: Host[]; active: string }
+export interface Snapshot { hosts: Host[]; active: string; workspace?: string; editor?: string }
 export interface Result { snapshot?: Snapshot; error: Status | ""; view?: string }
 
 export function parseResult(value: unknown): Result {
 	const invalid = new Error("Invalid host response");
 	if (!value || typeof value !== "object") throw invalid;
-	const { hosts, active, error, ...other } = value as Snapshot & { error: Status | "" };
+	const { hosts, active, workspace, editor, error, ...other } = value as Snapshot & { error: Status | "" };
 	if (Object.keys(other).length || !(error === "" || typeof error === "string" && Object.hasOwn(messages, error))) throw invalid;
 	if (error && hosts === undefined && active === undefined) return { error };
 	if (!Array.isArray(hosts) || hosts.length > 32 || typeof active !== "string") throw invalid;
@@ -39,7 +39,11 @@ export function parseResult(value: unknown): Result {
 		handles.add(host.handle);
 	}
 	if (hosts.length ? !handles.has(active) : active !== "") throw invalid;
-	return { snapshot: { hosts, active }, error };
+	// Every native snapshot with an active host must include its workspace,
+	// even if a previous select committed without delivering its reply.
+	if ((active || workspace !== undefined) && (typeof workspace !== "string" || workspace.length > 131072)) throw invalid;
+	if (editor !== undefined && (typeof editor !== "string" || editor.length > 4096)) throw invalid;
+	return { snapshot: { hosts, active, workspace, editor }, error };
 }
 
 // Future screens own data inside the handle scope. Invalidating it cancels

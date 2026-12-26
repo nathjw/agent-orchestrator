@@ -23,6 +23,10 @@ cleanup() {
 trap cleanup EXIT
 echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
   --name ao --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+# The Pixel profile defaults to no hardware keyboard. Without one the IME
+# can handle Back before the test reaches the app's callback.
+sed -i 's/^hw.keyboard=.*/hw.keyboard=yes/' "$ANDROID_AVD_HOME/ao.avd/config.ini"
+grep -qx 'hw.keyboard=yes' "$ANDROID_AVD_HOME/ao.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -avd ao -port 5554 -no-window -no-audio -no-snapshot \
   -no-boot-anim -gpu off -feature -Vulkan -cores 2 -no-metrics &
 pid=$!
@@ -31,3 +35,4 @@ timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot
 timeout 120 adb shell cmd activity wait-for-broadcast-idle
 timeout 120 bash smoke.sh
 timeout 240 python3 pairing-smoke.py
+timeout 300 python3 pairing-smoke.py --adaptive

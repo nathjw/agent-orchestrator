@@ -62,7 +62,7 @@ jobs:
       - run: scripts/workflow-acceptance.sh journeys
 
   android:
-    name: Android debug APK, offline launch and pairing
+    name: Android APK, pairing and adaptive navigation
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -79,8 +79,13 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
       - name: Build mobile assets, lint, unit test and assemble debug APK
-        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
-      - name: Launch offline and test pairing against an isolated secondary fixture
+        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
+      - name: Check adaptive layouts and keyboard focus under WebView CSP
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          node mobile/adaptive.mjs
+          if grep -Rq "Compare tile providers" mobile/dist; then exit 1; fi
+      - name: Launch offline and test pairing, resize, recreation and Android Back
         run: |
           sudo chown "$USER" /dev/kvm
           bash android/emulator-smoke.sh

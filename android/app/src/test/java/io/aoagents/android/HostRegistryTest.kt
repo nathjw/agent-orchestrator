@@ -5,6 +5,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import kotlin.concurrent.thread
@@ -227,6 +228,48 @@ class HostRegistryTest {
         run(Command("reconnect", first), "CANCELLED")
     }
 
+    @Test fun stalledReconnectAllowsDurableEditsAndMergesLatestWorkspace() = stalledReconnect(false)
+
+    @Test fun revocationStillClearsEditsMadeDuringTheProbe() = stalledReconnect(true)
+
+    private fun stalledReconnect(revokeDuringProbe: Boolean) {
+        val handle = run(pair)["active"] as String
+        revoked = revokeDuringProbe
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        barrier = {
+            entered.countDown()
+            release.await(8, TimeUnit.SECONDS)
+        }
+        val draft = Command("editor", handle, editor = """{"page":"$handle","label":"Mid-edit"}""")
+        fun verifyColdStart() {
+            val restored = HostRegistry(store).run(Command("hosts"), Work())
+            val snapshot = json.fromJson(restored) as Map<*, *>
+            assertEquals(draft.editor, snapshot["editor"])
+            assertEquals("Mid-sentence", snapshot["workspace"])
+        }
+        RegistryWorker().use { worker ->
+            fun submit(command: Command, expected: String = "") = FutureTask { run(command, expected) }.also { task ->
+                worker.execute(command) { task.run() }
+            }
+            val reconnect = submit(Command("reconnect", handle), if (revokeDuringProbe) "REVOKED" else "")
+            try {
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                submit(draft).get(2, TimeUnit.SECONDS)
+                submit(Command("checkpoint", handle, workspace = "Mid-sentence")).get(2, TimeUnit.SECONDS)
+                verifyColdStart()
+            } finally {
+                release.countDown()
+            }
+            reconnect.get(3, TimeUnit.SECONDS)
+            if (revokeDuringProbe) {
+                val state = store.read()
+                assertNull(state.editor)
+                assertEquals("", state.hosts.single().workspace)
+            } else verifyColdStart()
+        }
+    }
+
     @Test fun cancellationClosesOutstandingProbe() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -252,5 +295,68 @@ class HostRegistryTest {
         assertThrows(Failure::class.java) { destination("host:3011", false) }
         assertEquals("http://[::1]:3011/", destination("[::1]:3011", true).toString())
         assertEquals("https://vpn.example/", destination("https://vpn.example", false).toString())
+    }
+
+    @Test fun workspaceIsEncryptedBoundToPairingAndNotRestoredAfterForgetOrRevocation() {
+        val first = run(pair)["active"] as String
+        val text = "Draft sentence ".repeat(5000)
+        val checkpoint = Command("checkpoint", first, workspace = text)
+        run(checkpoint)
+        assertFalse(String(disk).contains("Draft sentence"))
+        registry = HostRegistry(store)
+        assertTrue(run(Command("hosts"))["workspace"] == text)
+        assertTrue(run(Command("reconnect", first))["workspace"] == text)
+        failWrite = true
+        run(Command("checkpoint", first, workspace = "different"), "STORAGE")
+        failWrite = false
+        assertTrue(run(Command("hosts"))["workspace"] == text)
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        assertEquals("", run(Command("hosts"))["workspace"])
+        run(checkpoint, "CANCELLED")
+        run(Command("checkpoint", second, workspace = "other"))
+        // A stale caller still thinks first is active after losing the selection reply.
+        identity = "h_fixture"
+        val recovered = run(Command("reconnect", first))
+        assertEquals(second, recovered["active"])
+        assertEquals("other", recovered["workspace"])
+        identity = "h_other"
+        revoked = true
+        run(Command("reconnect", second), "REVOKED")
+        assertEquals("", store.read().hosts.last().workspace)
+        run(Command("checkpoint", second, workspace = "late"), "CANCELLED")
+        assertTrue(run(Command("forget", second))["workspace"] == text)
+        run(Command("forget", first))
+        registry = HostRegistry(store)
+        run(checkpoint, "CANCELLED")
+        assertEquals("", run(Command("hosts"))["workspace"])
+    }
+
+    @Test fun editorFollowsTheEditedHandleAndClearsOnDiscardSaveRevocationOrForget() {
+        val first = run(pair)["active"] as String
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Other", address = alias, trusted = true))["active"] as String
+        val draft = Command("editor", first, editor = """{"page":"$first","label":"Independent edit"}""")
+        run(draft)
+        assertFalse(String(disk).contains("Independent edit"))
+        registry = HostRegistry(store)
+        assertEquals(draft.editor, run(Command("hosts"))["editor"])
+        run(Command("reconnect", second))
+        assertEquals(first, store.read().editor?.handle)
+        run(Command("editor", first))
+        assertNull(store.read().editor)
+        run(draft)
+        run(Command("save", first, "Saved", address))
+        assertNull(store.read().editor)
+        run(draft)
+        run(Command("forget", first))
+        assertNull(store.read().editor)
+        run(draft, "CANCELLED")
+        run(Command("editor", second, editor = "local"))
+        revoked = true
+        run(Command("reconnect", second), "REVOKED")
+        assertNull(store.read().editor)
     }
 }

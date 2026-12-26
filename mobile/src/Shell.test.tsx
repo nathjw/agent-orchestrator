@@ -1,0 +1,153 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { Fixture, lab } from "./test/Fixture";
+import { DraftField, Workspace, type Scope } from "./Workspace";
+import { measure } from "./window";
+import type { NativePort } from "./bridge";
+
+function device() {
+	const sent: { op: string; workspace: string }[] = [];
+	const port: NativePort = { postMessage: raw => sent.push(JSON.parse(raw)), onmessage: null };
+	return { port, sent, saved: () => sent.at(-1)?.workspace };
+}
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const back = (handled = true) => act(() => { expect(window.aoBack?.()).toBe(handled); });
+function resize(width: number, height = 760, scale = 1) {
+	window.aoWindow = { scale, ime: false };
+	Object.assign(window, { innerWidth: width, innerHeight: height });
+	fireEvent(window, new Event("resize"));
+}
+afterEach(() => { delete window.aoWindow; vi.restoreAllMocks(); });
+
+it.each([
+	[390, 800, 1, false], [820, 700, 1, true], [520, 700, 1, false],
+	[920, 210, 1, false], [920, 700, 1.6, false], [1250, 720, 1.6, true],
+] as const)("measures available %i × %i at %f", (width, height, scale, dual) => {
+	expect(measure(width, height, 1, { scale, ime: false }).split).toBe(dual);
+});
+
+it("keeps both regions clear of a separating feature and falls back when the IME consumes one", () => {
+	const book = { scale: 1, ime: false, hinge: { start: 800, end: 840, vertical: true } };
+	expect(measure(850, 700, 2, book)).toMatchObject({ split: true, grid: { gridTemplateColumns: "400px 1fr", gap: 20 } });
+	expect(measure(620, 700, 2, book)).toMatchObject({ split: false, safe: { width: 400, left: 0 } });
+	const table = { ...book, hinge: { ...book.hinge, vertical: false } };
+	expect(measure(850, 800, 2, table)).toMatchObject({ split: true, horizontal: true, grid: { gap: 20 } });
+	expect(measure(850, 470, 2, { ...table, ime: true })).toMatchObject({ split: false, safe: { height: 400 } });
+});
+
+it("preserves filtered task, agent, evidence version, draft, cursor and anchor across folds, refresh and recreation", () => {
+	resize(900);
+	const { sent, saved, port } = device();
+	const app = render(<Fixture port={port} />);
+	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "tile" } });
+	fireEvent.click(button(/Compare tile/));
+	fireEvent.click(button("Results"));
+	fireEvent.click(button(/coverage.md/));
+	fireEvent.click(button("Beside chat"));
+	const field = screen.getByLabelText("Reply to lead") as HTMLTextAreaElement;
+	const pane = screen.getByRole("region", { name: "Conversation" });
+	Object.defineProperty(pane, "clientHeight", { value: 300 });
+	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+		const i = Number(this.dataset.anchor?.split("-")[1]);
+		const top = Number.isFinite(i) ? i * 100 - (this.closest(".reading")?.scrollTop ?? 0) : 0;
+		return { top, bottom: top + 100 } as DOMRect;
+	});
+	pane.scrollTop = 425;
+	fireEvent.scroll(pane);
+	act(() => field.focus());
+	fireEvent.change(field, { target: { value: "Check the inland route" } });
+	field.setSelectionRange(6, 16, "backward");
+	fireEvent.select(field);
+	const before = sent.length;
+	resize(352);
+	expect(field).toHaveFocus();
+	resize(920);
+	app.rerender(<Fixture port={port} update />);
+	expect(sent).toHaveLength(before);
+	expect(field).toHaveFocus();
+	expect(saved()).toContain("turn-4");
+	app.unmount();
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+	render(<Fixture port={port} initial={saved()} />);
+	const restored = screen.getByLabelText("Reply to lead") as HTMLTextAreaElement;
+	expect(restored).toHaveFocus();
+	expect(restored).toHaveValue("Check the inland route");
+	expect([restored.selectionStart, restored.selectionEnd, restored.selectionDirection]).toEqual([6, 16, "backward"]);
+	expect(screen.getByRole("region", { name: "Conversation" }).scrollTop).toBe(425);
+	expect(button(/coverage.md · v1/)).toBeVisible();
+	back();
+	expect(button("Beside chat")).toBeVisible();
+	back();
+	expect(screen.getByLabelText("Reply to lead")).toHaveValue("Check the inland route");
+	back();
+	expect(screen.getByLabelText("Search tasks")).toHaveValue("tile");
+	back(false);
+	expect(new Set(sent.map(x => x.op))).toEqual(new Set(["checkpoint"]));
+});
+
+it("keeps confirmation transient and restores focus through nested Back, Escape and explicit discard", () => {
+	resize(380);
+	const { port, saved } = device();
+	const app = render(<Fixture port={port} />);
+	fireEvent.click(button("Queue"));
+	fireEvent.click(button(/Retry interrupted/));
+	fireEvent.click(button("Edit brief"));
+	const field = screen.getByRole("textbox", { name: "Brief" });
+	field.focus();
+	fireEvent.change(field, { target: { value: "new brief" } });
+	back();
+	expect(button("Keep editing")).toBeVisible();
+	fireEvent.keyDown(window, { key: "Escape" });
+	expect(field).toHaveFocus();
+	back();
+	app.unmount();
+	render(<Fixture port={port} initial={saved()} />);
+	expect(screen.queryByText("Discard changes?")).toBeNull();
+	expect(screen.getByRole("textbox", { name: "Brief" })).toHaveValue("new brief");
+	back();
+	fireEvent.click(button("Discard"));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	fireEvent.click(button("Edit brief"));
+	expect(screen.getByRole("textbox", { name: "Brief" })).not.toHaveValue("new brief");
+});
+
+it("separates drafts by handle, project, task instance, agent, form and revision and reports storage failure", () => {
+	const { port, saved } = device();
+	const scope = { project: "a", agent: "b", instance: "c", form: "d", version: "e" };
+	function field(next: Scope, handle = lab.handle) {
+		return <Workspace port={port} handle={handle} initial={saved()}><DraftField scope={next} label="Notes" /></Workspace>;
+	}
+	const app = render(field(scope));
+	const notes = () => screen.getByLabelText("Notes");
+	fireEvent.change(notes(), { target: { value: "personal" } });
+	for (const key of Object.keys(scope)) {
+		app.rerender(field({ ...scope, [key]: "other" }));
+		expect(notes()).toHaveValue("");
+	}
+	app.rerender(field(scope));
+	expect(notes()).toHaveValue("personal");
+	app.rerender(field(scope, "b".repeat(36)));
+	expect(notes()).toHaveValue("");
+	fireEvent(window, new Event("ao-storage-error"));
+	expect(screen.getByRole("alert")).toHaveTextContent("Copy unsent text");
+});
+
+it("pops evidence when returning to Chat so a single Back opens the list after reload", () => {
+	resize(390);
+	const { port, saved } = device();
+	const app = render(<Fixture port={port} />);
+	fireEvent.click(button(/Compare tile/));
+	for (let i = 0; i < 3; i++) {
+		fireEvent.click(button("Results"));
+		if (i === 0) fireEvent.click(button(/coverage.md · v2/));
+		expect(button(/coverage.md · v1/)).toBeVisible();
+		fireEvent.click(button("Chat"));
+	}
+	app.unmount();
+	render(<Fixture port={port} initial={saved()} />);
+	expect(screen.getByLabelText("Reply to lead")).toBeVisible();
+	back();
+	expect(screen.queryByLabelText("Reply to lead")).toBeNull();
+	back(false);
+});

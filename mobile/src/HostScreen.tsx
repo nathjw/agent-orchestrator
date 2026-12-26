@@ -1,6 +1,10 @@
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { remember, request, type Command, type Fields, type NativePort } from "./bridge";
+import { Frame } from "./Shell";
+import { Workspace } from "./Workspace";
+import { Confirmation, useBack } from "./Surface";
+import { useWindow } from "./window";
+import { remember, saveEditor, request, type Command, type Fields, type NativePort } from "./bridge";
 import { HostScopes, messages, type Host, type Snapshot } from "./hosts";
 
 const empty: Fields = { label: "", address: "", trusted: false };
@@ -28,8 +32,13 @@ function shortStatus(status: Host["status"]) {
 }
 
 interface Draft extends Fields { page: string; confirm: boolean }
-interface Position { field?: string; start?: number; end?: number; scroll?: number }
+interface Position { field?: string; start?: number; end?: number; listTop?: number; detailTop?: number }
 const picker = { ...empty, page: "", confirm: false };
+
+// Accept unfinished host/port input, but never retain userinfo, paths, queries or fragments.
+function recoverableAddress(value: string) {
+	return /^(?:https?:\/\/)?[a-z0-9.:\[\]-]*\/?$/i.test(value.trim()) ? value : "";
+}
 
 function restored(view: string | undefined, initial: Snapshot): Draft & Position {
 	const fallback = initial.hosts.length ? picker : { ...picker, page: "pair" };
@@ -37,7 +46,9 @@ function restored(view: string | undefined, initial: Snapshot): Draft & Position
 		try {
 			const value = JSON.parse(view);
 			if ((value.page === "pair" || (!value.page && initial.hosts.length) || initial.hosts.some(h => h.handle === value.page)) &&
-				typeof value.label === "string" && typeof value.address === "string") return value;
+				typeof value.label === "string" && typeof value.address === "string") {
+				return { ...value, address: recoverableAddress(value.address), trusted: false, confirm: false };
+			}
 		} catch { /* Discard an interrupted view. */ }
 	}
 	return fallback;
@@ -47,20 +58,22 @@ function requiresTrust(address: string, original?: Host) {
 	return !!address && !/^https:\/\//i.test(address) && address !== original?.address;
 }
 
-function HostFields({ draft, original, update }: {
-	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void;
+function HostFields({ draft, original, update, disabled }: {
+	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void; disabled: boolean;
 }) {
 	const raw = draft.address.trim();
 	const target = raw.includes("://") ? raw : "http://" + raw;
-	const needsTrust = requiresTrust(raw, original);
+	const safe = recoverableAddress(raw);
+	const needsTrust = safe && requiresTrust(raw, original);
 	return <>
-		<label>Host name<input id="label" required maxLength={50} autoComplete="off" value={draft.label}
+		<label>Host name<input id="label" disabled={disabled} required maxLength={50} autoComplete="off" value={draft.label}
 			onChange={e => update({ label: e.target.value })} placeholder="Linux host" /></label>
-		<label>Address<input id="address" required maxLength={300} inputMode="url" autoCapitalize="none"
+		<label>Address<input id="address" disabled={disabled} required maxLength={300} inputMode="url" autoCapitalize="none"
 			spellCheck={false} autoComplete="off" value={draft.address} placeholder="host:port"
 			onChange={e => update({ address: e.target.value, trusted: false })} /></label>
-		{raw && <p className="target">Destination <bdi>{target}</bdi></p>}
-		{needsTrust && <label className="trust"><input id="trust" type="checkbox" required checked={draft.trusted}
+		{raw && (safe ? <p className="target">Destination <bdi>{target}</bdi></p> :
+			<p role="alert">{messages.ADDRESS}</p>)}
+		{needsTrust && <label className="trust"><input id="trust" disabled={disabled} type="checkbox" required checked={draft.trusted}
 			onChange={e => update({ trusted: e.target.checked })} />
 			I trust this network or tunnel. HTTP sends the code and device token without encryption.</label>}
 	</>;
@@ -78,10 +91,18 @@ export function useHosts() {
 
 type Props = { port: NativePort; initial: Snapshot; view?: string };
 export function HostScreen({ port, initial, view }: Props) {
+	const size = useWindow();
+	const [discard, setDiscard] = useState(false);
+	const scroll = useRef<HTMLElement>(null);
 	const [snapshot, setSnapshot] = useState(initial);
-	const [start] = useState(() => restored(view, initial));
+	const [start] = useState(() => restored(view || initial.editor, initial));
+	const position = useRef<Position>({ listTop: start.listTop, detailTop: start.detailTop,
+		field: start.field, start: start.start, end: start.end });
+	const savedEditor = useRef(initial.editor ?? "");
 	const [draft, setDraft] = useState<Draft>(start);
 	const [busy, setBusy] = useState("");
+	// Reconnect refreshes the current view. Other operations can close the form.
+	const editingLocked = !!busy && busy !== "reconnect";
 	const [notice, setNotice] = useState("");
 	const [failure, setFailure] = useState<{ op: Command["op"]; message: string; handle?: string }>();
 	const [scopes] = useState(() => {
@@ -98,10 +119,18 @@ export function HostScreen({ port, initial, view }: Props) {
 	const editing = hosts.find(h => h.handle === draft.page);
 	const pairing = draft.page === "pair";
 	const showing = pairing || !!editing;
+	const dirty = draft.label !== (editing?.label ?? "") || draft.address !== (editing?.address ?? "");
+	const wide = size.split && !!hosts.length;
+	const spansFold = wide && size.separated;
 	const visibleHandle = pairing ? undefined : editing?.handle ?? active;
 	const error = failure && (!failure.handle || failure.handle === visibleHandle) ? failure.message : "";
 
 	function navigate(host?: Host | "pair") {
+		if (editing && savedEditor.current) {
+			saveEditor(port, editing.handle, "");
+			savedEditor.current = "";
+		}
+		position.current = { listTop: position.current.listTop };
 		setDraft(host === "pair" ? { ...picker, page: "pair" } : host ?
 			{ ...picker, page: host.handle, label: host.label, address: host.address } : picker);
 		setFailure(undefined);
@@ -189,66 +218,100 @@ export function HostScreen({ port, initial, view }: Props) {
 	function back() {
 		if (busy === "forget") return true;
 		if (draft.confirm) setDraft({ ...draft, confirm: false });
-		else if (showing && hosts.length && !busy) navigate();
+		else if (showing && !busy && dirty) {
+			setDiscard(true);
+		} else if (showing && hosts.length && !busy) navigate();
 		else return !!busy;
 		return true;
 	}
 
-	useEffect(() => {
-		window.aoBack = back;
-		const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && back()) event.preventDefault(); };
-		window.addEventListener("keydown", escape);
-		return () => { delete window.aoBack; window.removeEventListener("keydown", escape); };
-	});
+	useBack(back);
 
-	// Only non-secret form state lives in the Activity, never WebView storage.
+	// The inset frame scrolls as one page on a phone. On a separating
+	// fold each section scrolls independently. Never sample a hidden pane.
+	const first = useRef(true);
 	useLayoutEffect(() => {
+		if (!first.current) {
+			const title = (draft.page ? detail : list).current?.querySelector("h1");
+			if (title) {
+				title.tabIndex = -1;
+				title.focus({ preventScroll: true });
+			}
+			return;
+		}
+		first.current = false;
+		const input = start.field && document.getElementById(start.field);
+		if (input instanceof HTMLInputElement && input.type === "text") {
+			input.focus({ preventScroll: true });
+			input.setSelectionRange(start.start ?? 0, start.end ?? 0);
+		}
+	}, [draft.page, draft.confirm, start]);
+
+	useLayoutEffect(() => {
+		const { listTop = 0, detailTop = 0 } = position.current;
+		if (spansFold) {
+			list.current!.scrollTop = listTop;
+			detail.current!.scrollTop = draft.confirm ? 0 : detailTop;
+		} else {
+			scroll.current!.scrollTop = draft.confirm ? 0 : showing ? detailTop : listTop;
+		}
+	}, [draft.page, draft.confirm, showing, spansFold, active]);
+
+	useLayoutEffect(() => {
+		if (draft.confirm) return;
+		const current = position.current;
 		const save = () => {
-			const input = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
-			remember(port, JSON.stringify({ ...draft, field: input?.id, start: input?.selectionStart,
-				end: input?.selectionEnd, scroll: window.scrollY }));
+			// Closing a dialog can return focus while the old form is retiring.
+			if (current !== position.current) return;
+			const input = document.activeElement;
+			if (input instanceof HTMLInputElement && (input.id === "label" || input.id === "address")) {
+				current.field = input.id;
+				current.start = input.selectionStart ?? 0;
+				current.end = input.selectionEnd ?? 0;
+			}
+			// Allowlist the editable fields. Pairing and trust never enter the registry.
+			const view = JSON.stringify({ page: draft.page, label: draft.label, address: recoverableAddress(draft.address), ...current });
+			remember(port, view);
+			if (editing && editing.status !== "REVOKED") {
+				const next = dirty ? view : "";
+				if (savedEditor.current !== next) {
+					saveEditor(port, editing.handle, next);
+					savedEditor.current = next;
+				}
+			}
+		};
+		const main = scroll.current!;
+		const onScroll = (event: Event) => {
+			const target = event.target;
+			if (!(target instanceof HTMLElement)) return;
+			if (spansFold ? target !== list.current && target !== detail.current : target !== main) return;
+			const key = (spansFold ? target === detail.current : showing) ? "detailTop" : "listTop";
+			current[key] = target.scrollTop;
+			save();
 		};
 		save();
 		document.addEventListener("selectionchange", save);
 		document.addEventListener("focusin", save);
-		window.addEventListener("scroll", save);
+		main.addEventListener("scroll", onScroll, true);
 		return () => {
 			document.removeEventListener("selectionchange", save);
 			document.removeEventListener("focusin", save);
-			window.removeEventListener("scroll", save);
+			main.removeEventListener("scroll", onScroll, true);
 		};
-	}, [draft, port]);
-
-	const first = useRef(true);
-	useLayoutEffect(() => {
-		if (first.current) {
-			first.current = false;
-			const input = start.field && document.getElementById(start.field);
-			if (input instanceof HTMLInputElement) {
-				input.focus({ preventScroll: true });
-				if (input.type === "text") input.setSelectionRange(start.start ?? 0, start.end ?? 0);
-			}
-			if (start.scroll) window.scrollTo(0, start.scroll);
-		} else {
-			const title = (draft.page ? detail : list).current?.querySelector("h1");
-			if (title) {
-				title.tabIndex = -1;
-				title.focus();
-			}
-		}
-	}, [draft.page, draft.confirm, start]);
+	}, [draft, dirty, editing, showing, spansFold, port, active]);
 
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
-	const canSubmit = !!fields.label && !!fields.address && (fields.trusted || !requiresTrust(fields.address, editing));
+	const canSubmit = !!fields.label && !!recoverableAddress(fields.address) && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
 		busy === "forget" ? "Forgetting…" : busy === "save" ? "Saving host…" : "Checking host…";
 	const status = <>
 		<p role="status" className={notice && !busy && !error ? "verified" : ""}>{busy ? progress : notice || (!hosts.length ? "No host paired." : "")}</p>
 		{error && <p role="alert">{error}</p>}
 	</>;
-	return <Connections.Provider value={{ snapshot, scopes }}>
-		<div key={showing ? "editor" : "picker"} className={showing ? "layout open" : "layout"}>
-			<section ref={list} className="list" inert={draft.confirm}>
+	const layout = (
+		<div key={draft.page} style={spansFold ? size.grid : undefined}
+			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
+			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
 				<h1 tabIndex={-1}>Paired hosts</h1>
 				{hosts.map(host => <div className="row" key={host.handle}>
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
@@ -256,7 +319,7 @@ export function HostScreen({ port, initial, view }: Props) {
 						<Icon name="server" /><span>{host.label}{" "}
 							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.status)}</small></span>
 					</button>
-					<button className="ghost" disabled={!!busy && busy !== "reconnect"}
+					<button className="ghost" disabled={editingLocked}
 						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
 						<Icon name="settings" />
 					</button>
@@ -270,8 +333,8 @@ export function HostScreen({ port, initial, view }: Props) {
 					title: "Pair a host",
 					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
 				}}>
-					<form onSubmit={e => { e.preventDefault(); void run({ op: "pair", ...fields }); }}>
-						<HostFields draft={draft} update={patch => setDraft({ ...draft, ...patch })} />
+					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "pair", ...fields }); }}>
+						<HostFields draft={draft} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
 						{status}
 						<button disabled={!!busy || !canSubmit}><Icon name="server" />Continue to pairing code</button>
@@ -285,14 +348,14 @@ export function HostScreen({ port, initial, view }: Props) {
 				</> : <>
 					<h1 tabIndex={-1}>Host settings</h1>
 					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
-					<form onSubmit={e => { e.preventDefault(); void run({ op: "save", handle: editing.handle, ...fields }); }}>
-						<HostFields draft={draft} original={editing} update={patch => setDraft({ ...draft, ...patch })} />
+					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "save", handle: editing.handle, ...fields }); }}>
+						<HostFields draft={draft} original={editing} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
 						<button disabled={!!busy || !canSubmit}>Save changes</button>
 					</form>
 					{editing.status !== "REVOKED" && <button className="secondary" disabled={!!busy}
 						onClick={() => run({ op: "reconnect", handle: editing.handle })}>Reconnect to saved address</button>}
-					<button className="danger" onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
+					<button className="danger" disabled={editingLocked} onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
 				</> : selected && <>
 					<h1 tabIndex={-1}>{selected.label}</h1>
 					<p>{selected.address}</p>
@@ -304,5 +367,19 @@ export function HostScreen({ port, initial, view }: Props) {
 				</>}
 			</section>
 		</div>
+	);
+
+	return <Connections.Provider value={{ snapshot, scopes }}>
+		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
+			<Frame host={selected} dual={wide}>
+				<main ref={scroll} className={spansFold ? "hosts folded" : "hosts"}>
+					{layout}
+				</main>
+				{discard && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setDiscard(false)}
+					confirmLabel="Discard" confirm={() => { setDiscard(false); navigate(hosts.length ? undefined : "pair"); }}>
+					Your edits to the host name and address will be lost.
+				</Confirmation>}
+			</Frame>
+		</Workspace>
 	</Connections.Provider>;
 }

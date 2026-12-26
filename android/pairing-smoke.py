@@ -5,8 +5,14 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import threading
 from xml.etree import ElementTree
+
+
+adaptive = sys.argv[1:] == ["--adaptive"]
+package = "io.aoagents.android.fixture" if adaptive else "io.aoagents.android.debug"
+component = package + "/io.aoagents.android.MainActivity"
 
 
 def adb(*args):
@@ -19,13 +25,17 @@ def find(description, predicate):
         if "</hierarchy>" not in xml:
             continue
         for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
-            if node.get("package") == "io.aoagents.android.debug" and predicate(node.attrib):
+            if node.get("package") == package and predicate(node.attrib):
                 return node.attrib
+    # Fixed accessibility markers only. Never print the tree or form values.
+    for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…"):
+        if marker in xml:
+            print("Visible screen marker:", marker)
     raise RuntimeError("Missing " + description)
 
 
 def text(value):
-    return find(value, lambda node: value.lower() in node["text"].lower())
+    return find(value, lambda node: value.lower() in (node["text"] + node["content-desc"]).lower())
 
 
 def pairing_button(enabled):
@@ -34,8 +44,12 @@ def pairing_button(enabled):
                 n["text"] == "Continue to pairing code" and n["enabled"] == str(enabled).lower())
 
 
+def bounds(node):
+    return list(map(int, re.findall(r"-?\d+", node["bounds"])))
+
+
 def tap(node):
-    left, top, right, bottom = map(int, re.findall(r"\d+", node["bounds"]))
+    left, top, right, bottom = bounds(node)
     adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
@@ -100,6 +114,32 @@ class Listener(BaseHTTPRequestHandler):
 if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
     raise RuntimeError("Expected an isolated emulator")
 
+def check_adaptive():
+    # Keep pairing codes and server credentials out of instrumentation.
+    adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
+    for phase in ("editAcrossFolds", "restoreAndNavigate"):
+        adb("shell", "am", "force-stop", package)
+        result = subprocess.check_output([
+            "adb", "shell", "am", "instrument", "-w", "-e", "class",
+            "io.aoagents.android.AdaptiveTest#" + phase,
+            package + ".test/androidx.test.runner.AndroidJUnitRunner",
+        ], text=True, timeout=110)
+        if "OK (1 test)" not in result or "FAILURES" in result:
+            # Only print test locations. Runner diagnostics can contain input values.
+            for location in re.findall(r"AdaptiveTest[.]kt:[0-9]+", result):
+                print(phase, location)
+            raise RuntimeError("Adaptive test failed: " + phase)
+    if registrations != 1 or health_checks != 1:
+        raise RuntimeError("Unexpected network action on layout change")
+    print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
+
+
+# Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
+adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+if adaptive:
+    adb("install", "-r", "app/build/outputs/apk/fixture/app-fixture.apk")
+    adb("shell", "am", "start", "-W", "-S", "-n", component)
+
 with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = adb("reverse", "tcp:0", "tcp:" + str(server.server_port)).strip()
@@ -129,8 +169,10 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         type_value(code)
         key("ENTER")
         text("Pairing saved")
-        adb("shell", "am", "start", "-W", "-S", "-n",
-            "io.aoagents.android.debug/io.aoagents.android.MainActivity")
+        if adaptive:
+            check_adaptive()
+            sys.exit(0)
+        adb("shell", "am", "start", "-W", "-S", "-n", component)
         text("Verified")
         if registrations != 1 or health_checks != 2:
             raise RuntimeError("Unexpected registration or health check count")
@@ -139,6 +181,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Pair a host")
         key("BACK")
         text("Pair another host")
+        tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
+        tap(find("paired name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixture"))
+        find("focused name", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
+        key("MOVE_END")
+        type_value("edit")
+        find("edited name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
+        adb("shell", "am", "start", "-W", "-S", "-n", component)
+        find("recovered name", lambda n: n["class"] == "android.widget.EditText" and n["text"] == "fixtureedit")
+        text("Verified")
+        key("BACK")
+        tap(find("discard button", lambda n: "Discard" in (n["text"], n["content-desc"])))
         tap(find("Host settings label", lambda n: "Settings for fixture" in (n["text"] + n["content-desc"])))
         tap(text("Forget host"))
         text("Forget on this phone")

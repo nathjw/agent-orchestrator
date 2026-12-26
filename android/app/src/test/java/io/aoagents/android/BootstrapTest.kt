@@ -108,4 +108,59 @@ class BootstrapTest {
         assertTrue(tasks.isEmpty())
         assertEquals(1, replies.size)
     }
+
+    @Test fun checkpointsNeedTrustedMountedFrameAndStayIndependentOfPendingRequests() {
+        val commands = mutableListOf<Command>()
+        val channel = Bootstrap({ it() }, {}, { command, _, _ -> commands.add(command) })
+        fun receive(message: String, main: Boolean = true) {
+            channel.receive(ORIGIN, main, message) { replies.add(it) }
+        }
+        val handle = "a".repeat(36)
+        val message = """{"v":1,"id":"4","op":"checkpoint","handle":"$handle","workspace":"text"}"""
+        receive(message)
+        receive(boot)
+        receive(boot.replace("bootstrap", "ready"))
+        receive(message, false)
+        receive(message.replace(handle, "bad"))
+        receive(message.replace("text", "x".repeat(MAX_WORKSPACE + 1)))
+        receive(message.replace("}", ""","token":"private"}"""))
+        assertTrue(commands.isEmpty())
+        receive(boot.replace("bootstrap", "hosts"))
+        receive(message)
+        assertEquals(listOf("hosts", "checkpoint"), commands.map { it.op })
+        assertEquals("text", commands.last().workspace)
+        assertFalse(replies.any { it.contains("text") || it.contains("private") })
+        channel.close()
+        receive(message)
+        assertEquals(2, commands.size)
+    }
+
+    @Test fun onlyBoundHostEditsWithoutConsentCanReachStorage() {
+        val commands = mutableListOf<Command>()
+        val channel = Bootstrap({ it() }, {}, { command, _, _ -> commands.add(command) })
+        fun receive(raw: String) = channel.receive(ORIGIN, true, raw) {}
+        receive(boot)
+        receive(boot.replace("bootstrap", "ready"))
+        val handle = "a".repeat(36)
+        fun edit(view: String) = receive(
+            """{"v":1,"id":"3","op":"editor","handle":"$handle","view":${json.toJson(view)}}""",
+        )
+        edit("""{"page":"pair"}""")
+        for (field in listOf("trusted", "confirm", "code")) edit("""{"page":"$handle","$field":"1"}""")
+        assertTrue(commands.isEmpty())
+        for (address in listOf("https://user:example@lab.invalid", "lab.invalid/?key=example",
+            "lab.invalid#example", "https://lab.invalid/example", "lab.invalid%40example")) {
+            edit("""{"page":"$handle","address":"$address"}""")
+        }
+        assertTrue(commands.isEmpty())
+        for (address in listOf("lab:", "http://", "https://lab.invalid:9", "[::1]:")) {
+            edit("""{"page":"$handle","address":"$address"}""")
+            assertTrue(commands.single().editor.contains(address))
+            commands.clear()
+        }
+        edit("""{"page":"$handle","label":"Draft","start":2,"end":4}""")
+        edit("")
+        assertEquals(2, commands.size)
+        assertEquals("", commands.last().editor)
+    }
 }
