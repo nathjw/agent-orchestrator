@@ -371,15 +371,6 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		if r.Root != string(claim.Root) {
 			return ErrStale
 		}
-		if cmd.Superseded && claim.Effect.Session == "reuse" && !result.Unknown {
-			n, err := q.RetireUndeliveredAgent(ctx, gen.RetireUndeliveredAgentParams{
-				EffectKey: cmd.EffectKey, Generation: cmd.Generation,
-				ClientMessageID: domain.CoordinationWorkDeliveryID(cmd.AgentRequest),
-			})
-			if err != nil || n == 1 {
-				return err
-			}
-		}
 		if r.Executor == "engine" && claim.Effect.TaskAgent() && !result.Unknown && result.Failure == "" {
 			w, err := q.GetCoordinationWork(ctx, cmd.AgentRequest)
 			if err != nil || w.Phase != "finished" || w.Outcome != "completed" || cmd.ResultTurn != w.TargetTurnID {
@@ -456,6 +447,15 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 		}
 		if err = settle(ctx, q, cmd, "settled", "", reply); err != nil {
 			return err
+		}
+		if claim.Effect.Session == "reuse" && result.Failure != "" && cmd.AgentRequest != "" {
+			n, err := q.ReleaseUndeliveredAgent(ctx, gen.ReleaseUndeliveredAgentParams{
+				EffectKey: cmd.EffectKey, Generation: cmd.Generation,
+				ClientMessageID: domain.CoordinationWorkDeliveryID(cmd.AgentRequest),
+			})
+			if err != nil || n == 1 && cmd.Superseded {
+				return err
+			}
 		}
 		_, err = current(ctx, q, claim.Run)
 		if errors.Is(err, ErrStale) || !r.Active {

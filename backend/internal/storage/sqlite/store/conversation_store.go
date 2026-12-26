@@ -3264,6 +3264,18 @@ func (s *Store) CancelAllQueuedTurns(
 	return nil
 }
 
+// CancelRevokedWorkflowTurn records a final admission refusal before provider I/O.
+// Generic cancellation must leave a pending promotion's delivery uncertain.
+func (s *Store) CancelRevokedWorkflowTurn(ctx context.Context, conversationID, turnID string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.CancelRevokedWorkflowTurn(ctx, gen.CancelRevokedWorkflowTurnParams{
+		ConversationID: conversationID, ID: turnID, CompletedAt: timeToNullTime(now),
+		ErrorMessage: domain.ErrWorkflowTurnRevoked.Error(),
+	})
+	return expectBatchRow("cancel revoked workflow turn", turnID, rows, err)
+}
+
 // CancelQueuedTurnByID removes one undispatched queue item without disturbing
 // later queue items or the running turn.
 func (s *Store) CancelQueuedTurnByID(

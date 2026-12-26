@@ -785,7 +785,7 @@ func TestWorkflowPanelConversationSuperseded(t *testing.T) {
 // Head C must be able to resume the last completed turn when B was
 // definitively never dispatched, even if Chat acknowledged its queue entry.
 func TestWorkflowPanelUnsent(t *testing.T) {
-	for _, scenario := range []string{"queued superseded", "locked before launch", "cancelled after input"} {
+	for _, scenario := range []string{"queued superseded", "locked before launch", "locked after reservation", "revoked after claim", "uncertain claim", "cancelled after input"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, pr, _, _, ws := conversationPanel(t, 3)
 			testReaders(t, func(string, assignment) string {
@@ -822,18 +822,45 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 			observe("B")
 			second := h.claim(first.Effect.Name)
 			agents := h.Agents.(*controlledAgents)
-			agents.queueOnly = scenario == "queued superseded"
+			claimed := scenario == "revoked after claim" || scenario == "uncertain claim"
+			agents.queueOnly = scenario == "queued superseded" || claimed
+			agents.pauseBeforeSpawn = scenario == "locked after reservation"
 			agents.pauseAfterDelivery = true
 			if scenario == "locked before launch" {
 				must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
 			}
 			must(t, h.perform(h.ctx, second, a))
-			agents.queueOnly, agents.pauseAfterDelivery = false, false
-			if scenario == "locked before launch" {
+			agents.queueOnly, agents.pauseAfterDelivery, agents.pauseBeforeSpawn = false, false, false
+			if strings.HasPrefix(scenario, "locked") {
+				if scenario == "locked after reservation" {
+					w := h.delivery(second)
+					require.Equal(t, "pending", w.Phase)
+					must(t, h.Store.SetTaskAgentState(h.ctx, id, true, false, h.now))
+					svc := coordination.New(coordination.Deps{Store: h.Store, AdmitWorkflowAgent: h.AdmitAgent, Messenger: agents})
+					must(t, svc.Process(h.ctx, w.ID))
+					cancelled := h.delivery(second)
+					require.Equal(t, "cancelled", cancelled.Outcome)
+					require.Empty(t, cancelled.TargetTurnID)
+					h.now = h.now.Add(lease + time.Second)
+					must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
+					must(t, h.Store.WorkflowWrite(h.ctx, h.id.Root, func(q *gen.Queries) error {
+						cmd, err := q.WorkflowAgentCommand(h.ctx, w.ID)
+						if err != nil {
+							return err
+						}
+						require.False(t, cmd.Superseded)
+						require.Equal(t, "settled", cmd.Status)
+						require.NotEmpty(t, cmd.Receipt)
+						require.Empty(t, cmd.AgentPrevious)
+						require.Zero(t, cmd.AgentGeneration)
+						return nil
+					}))
+				} else {
+					_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, second.Effect.Key))
+					must(t, err)
+					require.False(t, found)
+				}
 				must(t, h.Store.SetTaskAgentState(h.ctx, id, false, false, h.now))
-				_, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, second.Effect.Key))
-				must(t, err)
-				require.False(t, found)
 				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 				must(t, err)
 				var reason string
@@ -849,19 +876,35 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 				require.Equal(t, "running", w.Phase)
 				require.NotEmpty(t, w.TargetTurnID)
 				require.NotNil(t, w.AcceptedAt)
-				observe("C")
 				conv, err := h.Store.ConversationForSession(h.ctx, id)
 				must(t, err)
-				if scenario == "queued superseded" {
+				var msg ports.ChatUserMessage
+				if claimed {
+					batch, err := h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
+					must(t, err)
+					require.Len(t, batch, 1)
+					require.Equal(t, w.TargetTurnID, batch[0].TurnID)
+					msg = ports.ChatUserMessage{Text: batch[0].Text, ClientMessageID: batch[0].ClientMessageID, Settings: ports.ChatTurnSettings{Model: conv.Settings.Model, Effort: conv.Settings.ReasoningEffort}}
+				}
+				observe("C")
+				switch scenario {
+				case "revoked after claim":
+					err = h.Store.RecordProviderInput(h.ctx, w.TargetTurnID, msg)
+					require.ErrorIs(t, err, domain.ErrWorkflowTurnRevoked)
+					must(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, h.now))
+				case "uncertain claim":
+					must(t, h.Store.SettleTurnByID(h.ctx, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
+				case "queued superseded":
 					_, err = h.Store.ClaimQueuedBatch(h.ctx, conv.ID, true, 0, h.now)
 					require.ErrorIs(t, err, domain.ErrNoQueuedTurn)
-				} else {
+				case "cancelled after input":
+					require.Error(t, h.Store.CancelRevokedWorkflowTurn(h.ctx, conv.ID, w.TargetTurnID, h.now))
 					must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, domain.TurnStateCancelled, "cancel", h.now))
 				}
 				turn, err := h.Store.TurnByID(h.ctx, w.TargetTurnID)
 				must(t, err)
 				require.Equal(t, domain.TurnStateCancelled, turn.State)
-				require.Equal(t, scenario == "queued superseded", turn.ProviderInputText == "")
+				require.Equal(t, scenario != "cancelled after input", turn.ProviderInputText == "")
 				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(h.ctx, w.ID))
 				require.Equal(t, "cancelled", h.delivery(second).Outcome)
 				must(t, h.Reconcile(h.ctx, h.id, second.Effect.Key, a))
@@ -877,7 +920,7 @@ func TestWorkflowPanelUnsent(t *testing.T) {
 				must(t, h.perform(h.ctx, c, a))
 				work, found, err := h.Store.GetCoordinationWork(h.ctx, agentRequest(h.id, c.Effect.Key))
 				must(t, err)
-				if scenario == "cancelled after input" {
+				if scenario == "cancelled after input" || scenario == "uncertain claim" {
 					require.False(t, found)
 					return
 				}

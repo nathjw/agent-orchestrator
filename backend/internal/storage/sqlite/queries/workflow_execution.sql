@@ -418,17 +418,18 @@ UPDATE workflow_commands SET agent_request=sqlc.arg(agent_request),review_pass=s
     SELECT c.agent_request FROM workflow_commands c
     WHERE workflow_commands.resource<>'' AND c.resource=workflow_commands.resource
      AND c.run_id=workflow_commands.run_id AND c.effect_key<>workflow_commands.effect_key
-     AND c.agent_request<>'' AND c.status<>'retired'
+     AND c.agent_request<>'' AND c.agent_generation>0 AND c.status<>'retired'
     ORDER BY c.revision DESC,c.rowid DESC LIMIT 1
  ),'')
  WHERE workflow_commands.effect_key=sqlc.arg(effect_key) AND workflow_commands.generation=sqlc.arg(generation) AND workflow_commands.status='claimed' AND workflow_commands.superseded=0 AND workflow_commands.agent_request='';
 
--- name: RetireUndeliveredAgent :execrows
--- Keep the work tombstone, but release its predecessor when the work
--- never reached Chat or Chat cancelled the exact queued send before dispatch.
-UPDATE workflow_commands SET status='retired',agent_previous='',expires=0
+-- name: ReleaseUndeliveredAgent :execrows
+-- Keep the request and failure receipt for inspection. Release both sides
+-- of the binding even if the next head arrives after this settlement.
+UPDATE workflow_commands SET agent_generation=0,agent_previous='',
+ status=CASE WHEN superseded THEN 'retired' ELSE status END
  WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation)
- AND superseded AND result_turn='' AND resource<>''
+ AND status='settled' AND result_turn='' AND resource<>''
  AND EXISTS (
     SELECT 1 FROM coordination_work_requests w
     WHERE w.id=workflow_commands.agent_request AND w.wake_suppressed AND w.blocked_reason=''

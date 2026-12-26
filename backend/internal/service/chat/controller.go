@@ -81,6 +81,7 @@ type Store interface {
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID string, msg ports.ChatUserMessage) error
+	CancelRevokedWorkflowTurn(ctx context.Context, conversationID, turnID string, now time.Time) error
 	RecordDeferredInputReceipt(ctx context.Context, conversationID, providerTurnID string, at time.Time) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
@@ -2103,7 +2104,7 @@ func (c *Controller) dispatch(
 		case errors.Is(err, domain.ErrWorkflowTurnDeferred):
 			return domain.ConversationTurn{}, deferUnsent(err)
 		case errors.Is(err, domain.ErrWorkflowTurnRevoked):
-			if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateCancelled, err.Error(), c.now()); settleErr != nil {
+			if settleErr := c.store.CancelRevokedWorkflowTurn(context.WithoutCancel(ctx), c.conversation.ID, turnID, c.now()); settleErr != nil {
 				return domain.ConversationTurn{}, settleErr
 			}
 			return domain.ConversationTurn{}, err
