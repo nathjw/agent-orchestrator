@@ -4272,7 +4272,7 @@ func workQueueOperations() []operation {
 		makeOp("GET", base+"/items/{itemId}", "getWorkQueueItem", "Read a full saved work item", item, nil, controllers.WorkQueueItemResponse{}, 200),
 		makeOp("PUT", base+"/items/{itemId}", "editWorkQueueItem", "Edit a pending work item", item, controllers.WorkQueueItemRequest{}, controllers.WorkQueueItemResponse{}, 200),
 		makeOp("DELETE", base+"/items/{itemId}", "deleteWorkQueueItem", "Delete a pending work item", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueActionResponse{}, 200),
-		makeOp("POST", base+"/items/{itemId}/move", "moveWorkQueueItem", "Move a pending item atomically", item, controllers.WorkQueueMoveRequest{}, controllers.WorkQueueActionResponse{}, 200),
+		makeOp("POST", base+"/items/{itemId}/move", "moveWorkQueueItem", "Move pending work before an item or to the end, optionally checking the preceding item", item, controllers.WorkQueueMoveRequest{}, controllers.WorkQueueActionResponse{}, 200),
 		makeOp("POST", base+"/items/{itemId}/cancel", "cancelWorkQueueItem", "Cancel admitted work and stop its agents", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
 		makeOp("POST", base+"/items/{itemId}/retry", "retryWorkQueueItem", "Retry an item needing attention", item, controllers.WorkQueueRevisionRequest{}, controllers.WorkQueueActionResponse{}, 202),
 		makeOp("POST", "/api/v1/work-queue/items/{itemId}/launch", "launchWorkQueueItem", "Start one saved item from its orchestrator", []any{controllers.WorkQueueItemIDParam{}}, controllers.WorkQueueLaunchRequest{}, controllers.WorkQueueItemResponse{}, 202),

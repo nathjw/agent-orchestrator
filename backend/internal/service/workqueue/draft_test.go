@@ -45,7 +45,7 @@ func TestDraftItemsStayEditableAndDoNotBlockTheirLane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Move(t.Context(), "p", i.ID, lane.ID, "", i.Revision); err != nil {
+	if err := s.Move(t.Context(), "p", i.ID, lane.ID, "", "", i.Revision); err != nil {
 		t.Fatal(err)
 	}
 	i = read(t, s, i.ID)

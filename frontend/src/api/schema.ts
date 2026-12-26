@@ -2227,7 +2227,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move a pending item atomically */
+        /** Move pending work before an item or to the end, optionally checking the preceding item */
         post: operations["moveWorkQueueItem"];
         delete?: never;
         options?: never;
@@ -11161,6 +11161,7 @@ export interface components {
             requestId: string;
         };
         WorkQueueMoveRequest: {
+            afterId?: string;
             beforeId?: string;
             laneId: string;
             /** Format: int64 */

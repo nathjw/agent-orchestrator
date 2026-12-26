@@ -4596,6 +4596,8 @@ type WorkQueueMoveRequest struct {
 	Revision int64  `json:"revision" minimum:"1"`
 	LaneID   string `json:"laneId"`
 	BeforeID string `json:"beforeId,omitempty"`
+	// If set, the insertion point must still immediately follow this pending item.
+	AfterID string `json:"afterId,omitempty"`
 }
 
 // WorkQueueLaunchRequest identifies the exact daemon-issued startup.

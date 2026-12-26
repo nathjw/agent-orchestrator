@@ -26,7 +26,7 @@ type WorkQueueService interface {
 	Create(context.Context, domain.ProjectID, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
 	Edit(context.Context, domain.ProjectID, string, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
 	Delete(context.Context, domain.ProjectID, string, int64) error
-	Move(context.Context, domain.ProjectID, string, string, string, int64) error
+	Move(context.Context, domain.ProjectID, string, string, string, string, int64) error
 	AddLane(context.Context, domain.ProjectID, string) (domain.WorkQueueLane, error)
 	AddLaneWithConcurrency(context.Context, domain.ProjectID, string, int) (domain.WorkQueueLane, error)
 	RenameLane(context.Context, domain.ProjectID, string, string) error
@@ -228,7 +228,7 @@ func (c *WorkQueueController) move(w http.ResponseWriter, r *http.Request) {
 	if !queueDecode(w, r, &in) {
 		return
 	}
-	err := c.Svc.Move(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), in.LaneID, in.BeforeID, in.Revision)
+	err := c.Svc.Move(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), in.LaneID, in.BeforeID, in.AfterID, in.Revision)
 	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
 }
 func (c *WorkQueueController) action(w http.ResponseWriter, r *http.Request) {

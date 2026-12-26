@@ -6450,7 +6450,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Move a pending item atomically
+      summary: Move pending work before an item or to the end, optionally checking
+        the preceding item
       tags:
       - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/retry:
@@ -31915,6 +31916,8 @@ components:
       type: object
     WorkQueueMoveRequest:
       properties:
+        afterId:
+          type: string
         beforeId:
           type: string
         laneId:

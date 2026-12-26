@@ -668,7 +668,7 @@ func (s *Store) ReopenWorkQueueItemForPR(ctx context.Context, item domain.WorkQu
 
 // MoveWorkQueueItem atomically moves one pending item and rebuilds its target
 // lane's pending order. Concurrent claim/edit invalidates the whole operation.
-func (s *Store) MoveWorkQueueItem(ctx context.Context, project domain.ProjectID, id, laneID, beforeID string, revision int64, now time.Time) error {
+func (s *Store) MoveWorkQueueItem(ctx context.Context, project domain.ProjectID, id, laneID, beforeID, afterID string, revision int64, now time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "move queue item", func(q *gen.Queries) error {
@@ -713,6 +713,11 @@ func (s *Store) MoveWorkQueueItem(ctx context.Context, project domain.ProjectID,
 			ordered = append(ordered, item)
 		}
 		for i, r := range ordered {
+			// Move down passes one neighbour. Admission or removal of that
+			// neighbour need not advance the moving item's revision.
+			if r.ID == id && afterID != "" && (i == 0 || ordered[i-1].ID != afterID) {
+				return domain.ErrWorkQueueConflict
+			}
 			n, err := q.SetPendingWorkQueueItemPosition(ctx, gen.SetPendingWorkQueueItemPositionParams{ID: r.ID, Revision: r.Revision, LaneID: laneID, Position: int64(i+1) * 1024, UpdatedAt: now})
 			if err := queueChanged(n, err); err != nil {
 				return err

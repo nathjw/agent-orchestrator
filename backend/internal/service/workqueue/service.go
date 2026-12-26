@@ -65,7 +65,7 @@ type Store interface {
 	DeleteWorkQueueDraft(context.Context, domain.ProjectID, string, int64, domain.SessionID, time.Time) error
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
-	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
+	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, string, int64, time.Time) error
 	ClaimWorkQueueItem(context.Context, domain.ProjectID, string, string, time.Time) (domain.WorkQueueItem, bool, error)
 	UpdateWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	ReopenWorkQueueItemForPR(context.Context, domain.WorkQueueItem, int64, time.Time) (bool, error)
@@ -452,12 +452,12 @@ func (s *Service) Delete(ctx context.Context, project domain.ProjectID, id strin
 }
 
 // Move atomically reorders or moves pending work.
-func (s *Service) Move(ctx context.Context, project domain.ProjectID, id, lane, before string, revision int64) error {
+func (s *Service) Move(ctx context.Context, project domain.ProjectID, id, lane, before, after string, revision int64) error {
 	if _, err := s.project(ctx, project, true); err != nil {
 		return err
 	}
 	defer s.WakeProject(project)
-	return changed(s.d.Store.MoveWorkQueueItem(ctx, project, id, lane, before, revision, s.d.Now().UTC()))
+	return changed(s.d.Store.MoveWorkQueueItem(ctx, project, id, lane, before, after, revision, s.d.Now().UTC()))
 }
 
 // AddLane appends a bounded lane with the default concurrency.

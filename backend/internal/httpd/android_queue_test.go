@@ -245,3 +245,96 @@ func TestAndroidQueueEditor(t *testing.T) {
 		t.Fatal("link retained")
 	}
 }
+
+func TestAndroidQueueManagement(t *testing.T) {
+	s, st, phone, desktop := queueClients(t)
+	ctx := t.Context()
+	get := func(id string) domain.WorkQueueItem {
+		t.Helper()
+		row, err := s.Item(ctx, "lab", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	view := func() domain.WorkQueueView {
+		t.Helper()
+		v, err := s.View(ctx, "lab")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	main := view().Lanes[0].ID
+	phone("POST", "/lanes", `{"name":"Review","maxConcurrency":1}`, 201)
+	lane := view().Lanes[1].ID
+	phone("PUT", "/lanes/"+lane+"/paused", `{"paused":true}`, 200)
+	phone("POST", "/items", fmt.Sprintf(`{"clientRequestId":"base","laneId":%q,"draft":true,"title":"Base","prompt":"Check",
+		"attachments":[{"name":"sample.txt","mimeType":"text/plain","data":"YWJj"}]}`, main), 201)
+	dependent := fmt.Sprintf(`{"clientRequestId":"next","laneId":%q,"draft":false,"dependencyIds":["wq-base"],"title":"Next","prompt":"Follow"}`, main)
+	phone("POST", "/items", dependent, 201)
+	phone("POST", "/items", dependent, 201) // An identical retry after losing the reply.
+	phone("POST", "/items", fmt.Sprintf(`{"clientRequestId":"later","laneId":%q,"draft":true,"title":"Later","prompt":"Wait"}`, lane), 201)
+	move := func(device queueDevice, row domain.WorkQueueItem, dest, before, after string, status int) {
+		t.Helper()
+		device("POST", "/items/"+row.ID+"/move", fmt.Sprintf(`{"revision":%d,"laneId":%q,"beforeId":%q,"afterId":%q}`, row.Revision, dest, before, after), status)
+	}
+	base := get("wq-base")
+	move(phone, base, lane, "wq-later", "", 200)
+	base = get(base.ID)
+	if base.Position >= get("wq-later").Position || len(base.Attachments) != 1 || len(base.Dependents) != 1 {
+		t.Fatal("move lost order, file or dependency")
+	}
+	move(phone, base, lane, "", "wq-later", 200)
+	base = get(base.ID)
+	if base.Position <= get("wq-later").Position {
+		t.Fatal("did not move down")
+	}
+	edit := func(row domain.WorkQueueItem, draft bool, status int) {
+		t.Helper()
+		phone("PUT", "/items/"+row.ID, fmt.Sprintf(`{"laneId":%q,"revision":%d,"title":"Reviewed","draft":%t,"prompt":"Check"}`, row.LaneID, row.Revision, draft), status)
+	}
+	edit(base, false, 200)
+	edit(base, false, 409)
+	phone("PUT", "", fmt.Sprintf(`{"running":true,"revision":%d}`, view().Queue.Revision), 202)
+	if _, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "early", "early", time.Now()); err != nil || ok {
+		t.Fatal("paused or blocked work started")
+	}
+	base = get(base.ID)
+	desktop("POST", "/items/wq-later/move", fmt.Sprintf(`{"revision":%d,"laneId":%q}`, get("wq-later").Revision, main), 200)
+	move(phone, base, lane, "", "wq-later", 409)
+	edit(base, true, 200)
+	base = get(base.ID)
+	if !base.Draft || len(base.Attachments) != 1 || len(base.Dependents) != 1 {
+		t.Fatal("return lost saved work")
+	}
+	remove := func(row domain.WorkQueueItem, status int) {
+		t.Helper()
+		phone("DELETE", fmt.Sprintf("/items/%s?revision=%d", row.ID, row.Revision), "", status)
+	}
+	remove(base, 409)
+	next := get("wq-next")
+	phone("PUT", "/items/wq-next", fmt.Sprintf(`{"laneId":%q,"revision":%d,"title":"Next","prompt":"Follow","dependencyIds":[]}`, main, next.Revision), 200)
+	remove(base, 200)
+	phone("DELETE", "/lanes/"+lane, "", 200)
+	next = get(next.ID)
+	later := get("wq-later")
+	active, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "run", "run", time.Now())
+	if err != nil || !ok || active.ID != next.ID {
+		t.Fatal("eligible work not admitted")
+	}
+	remove(next, 409)
+	move(phone, later, main, "", next.ID, 409)
+	move(phone, later, main, next.ID, "", 409)
+	if got := get(later.ID); got.Revision != later.Revision || got.Position != later.Position {
+		t.Fatal("stale move changed queue")
+	}
+	phone("POST", "/items/wq-next/cancel", fmt.Sprintf(`{"revision":%d}`, next.Revision), 409)
+	phone("POST", "/items/wq-next/cancel", fmt.Sprintf(`{"revision":%d}`, active.Revision), 202)
+	if got := get(next.ID); !got.CancelRequested || got.Phase != "stopping" || got.State != "in_progress" {
+		t.Fatal("cancellation released work early")
+	}
+	if v := view(); len(v.Lanes) != 1 || len(v.Items) != 2 {
+		t.Fatal("unexpected queue or duplicate creation")
+	}
+}

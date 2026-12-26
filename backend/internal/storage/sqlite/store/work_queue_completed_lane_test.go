@@ -53,7 +53,7 @@ func TestCompletedWorkReleasesLaneAndProtectsHistory(t *testing.T) {
 				if err := s.EditWorkQueueItem(t.Context(), pending); !errors.Is(err, domain.ErrWorkQueueConflict) {
 					t.Fatal("edited work into completed", err)
 				}
-				if err := s.MoveWorkQueueItem(t.Context(), p, pending.ID, item.LaneID, "", pending.Revision, now); !errors.Is(err, domain.ErrWorkQueueConflict) {
+				if err := s.MoveWorkQueueItem(t.Context(), p, pending.ID, item.LaneID, "", "", pending.Revision, now); !errors.Is(err, domain.ErrWorkQueueConflict) {
 					t.Fatal("moved work into completed", err)
 				}
 			}
