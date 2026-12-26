@@ -269,8 +269,11 @@ On a cold start, the selected host opens **Needs you** for an active project
 with requests, or **Tasks** when clear. A warm return keeps the current view.
 The Inbox shows the project count separately from links to other projects on
 that host. **Activity** tracks recent updates for the current project. Opening
-an update marks that version seen on this device. Only the host can resolve
-an outstanding request.
+an update marks that version seen on this device. Older projects’ read marks
+can expire to make room for drafts and decision receipts. AO keeps the active
+window in memory and gives it priority when saving. Only the host can resolve
+an outstanding request. Manual review feedback remains actionable on draft
+PRs, while merge readiness requires an open, non-draft PR.
 
 The paired client reads `GET /api/v1/inbox` on connection and refreshes on
 coalesced changes and foreground reconciliation. Each page covers up to 60

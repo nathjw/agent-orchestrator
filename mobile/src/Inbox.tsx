@@ -4,7 +4,7 @@ import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
 import { destination, entryKey, labels, markRead, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
-import { ReadingPane, useView } from "./Workspace";
+import { ReadingPane, useActivityMarks, useView } from "./Workspace";
 import { QueryState } from "./TaskList";
 
 function LastSync({ synced, stale }: { synced: number; stale: boolean }) {
@@ -36,7 +36,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const prepareComparison = useOpenComparison();
 	const [activity, select] = useView(scope, "activity", false);
 	const updates = useInbox(client, project);
-	const [seen, mark] = useView<Record<string, string>>(scope, "seen", {});
+	const [seen, mark] = useActivityMarks(project);
 	const [since, start] = useView(scope, "since", Date.now());
 	useEffect(() => { start(since); }, []);
 	const unread = (e: Entry) => e.updated && seen[readKey(e)] !== e.updated &&

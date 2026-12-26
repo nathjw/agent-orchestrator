@@ -1,10 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { Workspace } from "./Workspace";
+import { Workspace, useActivityMarks, useCommitView, useDraft, useView } from "./Workspace";
 import { ProjectHome } from "./ProjectHome";
 import { PairedClient, type Projects } from "./client";
-import { destination, type Entry } from "./inboxModel";
+import { destination, markRead, type Entry } from "./inboxModel";
+import { workspaceLimit } from "./hosts";
 import type { NativePort } from "./bridge";
 
 const time = "2026-01-01T00:00:00Z";
@@ -148,3 +149,50 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	expect(button("Activity · 0 unread")).toBeVisible();
 	home.client.close();
 }, 20000);
+
+it("makes old projects' read marks expendable while keeping the current window, draft and decision receipt", async () => {
+	let saved = "";
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const { op, id, workspace } = JSON.parse(raw);
+		saved = workspace;
+		if (op === "commitCheckpoint") queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, id, result: { error: "" } }),
+		})));
+	} };
+	const editor = { project: "p8", instance: "lead", form: "run", version: "design" };
+	const receipt = { id: crypto.randomUUID(), hash: "a".repeat(64) };
+	const setup = (project: string) => renderHook(({ project }) => ({
+		marks: useActivityMarks(project),
+		draft: useDraft(editor),
+		attempt: useView<typeof receipt | undefined>(editor, "attempt", undefined),
+		commit: useCommitView<typeof receipt>(editor, "attempt"),
+	}), { initialProps: { project }, wrapper: ({ children }) =>
+		<Workspace handle="Home" port={port} initial={saved}>{children}</Workspace> });
+	const app = setup("p0");
+	let active: Record<string, string> = {};
+	for (let i = 0; i < 10; i++) {
+		const project = "p" + i;
+		app.rerender({ project });
+		const events = Array.from({ length: 180 }, () => ({ ...notice, project, ref: "ntf_" + crypto.randomUUID() }));
+		const marks = events.reduce<Record<string, string>>((seen, e) => markRead(seen, events, e), {});
+		act(() => app.result.current.marks[1](marks));
+		if (i === 8) active = marks;
+	}
+	expect(saved.length).toBeLessThan(workspaceLimit / 2);
+	// Revisit without writing another mark. Keep this window ahead of p9.
+	app.rerender({ project: "p8" });
+	const draft = { ...app.result.current.draft[0], text: "x".repeat(110000) };
+	act(() => app.result.current.draft[1](draft));
+	await act(async () => app.result.current.commit(receipt, new AbortController().signal));
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(saved.length).toBeLessThanOrEqual(workspaceLimit);
+	app.unmount();
+	const restored = setup("p8");
+	expect(restored.result.current.marks[0]).toEqual(active);
+	expect(restored.result.current.draft[0].text === draft.text).toBe(true);
+	expect(restored.result.current.attempt[0]).toEqual(receipt);
+	for (const project of ["p0", "p9"]) {
+		restored.rerender({ project });
+		expect(restored.result.current.marks[0]).toEqual({});
+	}
+});
