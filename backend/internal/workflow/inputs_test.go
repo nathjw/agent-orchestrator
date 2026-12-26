@@ -185,3 +185,68 @@ func TestWorkflowUnassignedInputBoundaries(t *testing.T) {
 	require.Contains(t, fmt.Sprint(d.Waits), "ao.taskCompleted")
 	require.False(t, d.Obligations)
 }
+
+func TestWorkflowMandatoryCallGuarantees(t *testing.T) {
+	const parent = "team.caller@1"
+	const child = "team.notes@1"
+	const caller = `apiVersion: ao/v1
+id: team.caller@1
+types:
+  Note: {note: Text}
+agents:
+  reader: {harness: codex, model: default, effort: default, instructions: Read, inputs: {}, returns: Note}
+inputs: {records: "Artifact[]"}
+outputs: {}
+steps:
+%s
+  - end: {}`
+	const parallel = `  - id: group
+    parallel:
+      - {id: sibling, agent: reader, session: fresh, prompt: Read, with: {}, returns: Note}
+      - {id: child, call: team.notes@1, with: {files: $in.records}}
+    join: all`
+	const repeat = `  - repeat: 2
+    initial: {}
+    steps:
+      - id: copy
+        transform: {received: $in.records}
+      - {id: child, call: team.notes@1, with: {files: $copy.received}}
+    next: {}`
+	src := map[string]string{child: `apiVersion: ao/v1
+id: team.notes@1
+inputs: {files: {type: "Artifact[]", minItems: 1}}
+outputs: {note: Text}
+steps:
+  - end: {note: done}`}
+	for _, tc := range []struct{ steps, path string }{
+		{parallel, "$.steps.0.parallel.1.with.files"},
+		{repeat, "$.steps.0.steps.1.with.files"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			src[parent] = fmt.Sprintf(caller, tc.steps)
+			_, err := Compile(parent, src, SimulationRegistry())
+			var diagnostic Diagnostic
+			require.ErrorAs(t, err, &diagnostic)
+			require.Equal(t, "input_guarantee", diagnostic.Reason)
+			require.Equal(t, tc.path, diagnostic.Path)
+			require.Contains(t, diagnostic.Problem, "inputs.records")
+			src[parent] = strings.Replace(src[parent], `records: "Artifact[]"`, `records: {type: "Artifact[]", minItems: 1}`, 1)
+			p := compileFixture(t, parent, src)
+			_, err = Start(p, "run", Record{"records": []any{}}, Record{"assign": true}, 0)
+			require.ErrorContains(t, err, "$.inputs.records")
+		})
+	}
+	src[parent] = fmt.Sprintf(caller, `  - if: $ctx.assign
+    then:
+      - {id: child, call: team.notes@1, with: {files: $in.records}}`)
+	p := compileFixture(t, parent, src)
+	for _, assigned := range []bool{false, true} {
+		x := start(t, p, Record{"records": []any{}}, assigned)
+		x.expect(x.send())
+		if assigned {
+			require.Contains(t, x.s.Failures["$/0/then/0"], "Add 1 more file")
+		} else {
+			require.Equal(t, "success", x.s.Outcome)
+		}
+	}
+}
