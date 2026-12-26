@@ -118,7 +118,7 @@ node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
 export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
-(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow -run '^Test(AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+(cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow -run '^Test(AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
 node mobile/discovery.mjs --run
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
 (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
