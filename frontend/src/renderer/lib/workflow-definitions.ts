@@ -13,12 +13,7 @@ export function versionOf(ref: string) {
 	return Number(/^[a-zA-Z][a-zA-Z0-9_.-]{0,100}@([1-9][0-9]{0,8})$/.exec(ref)?.[1]) || 0;
 }
 
-export function workflowName(ref: string, definition?: Definition) {
-	const label = definition?.initialDetails?.name || definition?.family?.name;
-	if (label?.trim()) return label;
-	const name = ref.replace(/@\d+$/, "").replace(/^(ao|team)\./, "").replace(/[-_.]+/g, " ");
-	return name.charAt(0).toUpperCase() + name.slice(1) || "Untitled workflow";
-}
+export { workflowName } from "./workflow-run-labels";
 
 export type WorkflowDocument = Session | {
 	definition: Definition;

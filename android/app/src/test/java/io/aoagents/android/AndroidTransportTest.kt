@@ -245,6 +245,21 @@ class AndroidTransportTest {
                 assertEquals(1.25, (next("33")["body"] as Map<*, *>)["reportedCostUsd"])
                 send("34", "listTaskGroupCosts", mapOf("projectId" to "lab"))
                 assertEquals(200.0, next("34")["status"])
+                send("83", "getWorkflowRun", thread)
+                val run = next("83")["body"] as Map<*, *>
+                val gate = (run["steps"] as List<*>).single() as Map<*, *>
+                assertEquals("decide", gate["control"])
+                val answer = thread + mapOf("run" to run["run"]!!, "revision" to gate["revision"]!!,
+                    "key" to gate["key"]!!, "evidence" to gate["evidence"]!!, "requestId" to "phone")
+                send("84", "decideWorkflowGate", answer + ("operation" to "recheck"))
+                assertEquals(409.0, next("84")["status"])
+                send("85", "decideWorkflowGate", answer + mapOf("choice" to "north", "notes" to ""))
+                assertEquals(200.0, next("85")["status"])
+                send("86", "getWorkflowRun", thread + ("beforeRevision" to 10))
+                val history = next("86")["body"] as Map<*, *>
+                val firstStep = (history["steps"] as List<*>).first() as Map<*, *>
+                assertEquals("north", (firstStep["decision"] as Map<*, *>)["choice"])
+                assertNull(firstStep["control"])
                 val hold = thread + mapOf("command" to "hold", "expectedRevision" to 3, "requestId" to "one")
                 send("35", "applyTaskCommand", hold)
                 assertEquals(200.0, next("35")["status"])

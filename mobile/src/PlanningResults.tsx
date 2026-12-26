@@ -17,7 +17,7 @@ import { useAppendDraft, useView } from "./Workspace";
 type Props = { lead: Session; client?: PairedClient; nav: Navigation };
 type Run = components["schemas"]["WorkflowInspection"];
 
-function Research({ run }: { run: Run }) {
+export function Research({ run }: { run: Run }) {
 	return <>
 		{run.exit && <p className="attention">{run.exit.outcome === "insufficient" ? "Insufficient evidence" : run.exit.outcome}
 			{" · "}{run.exit.reason} {run.exit.guidance}</p>}
@@ -25,13 +25,14 @@ function Research({ run }: { run: Run }) {
 		{run.steps.map((step, i) => {
 			if (step.kind !== "agent") return null;
 			if (step.failed || step.receipt === "failed") return <p key={i}>{step.name} · Submission failed</p>;
-			if (!step.detail) return null;
+			if (!step.detail || step.receipt && step.receipt !== "accepted") return null;
 			try {
 				const data = JSON.parse(step.detail);
-				if (!Array.isArray(data?.findings) || !Array.isArray(data.gaps) ||
+				const findings = data?.findings ?? data?.claims;
+				if (!Array.isArray(findings) || !Array.isArray(data.gaps) ||
 					!data.gaps.every((g: unknown) => typeof g === "string")) return null;
 				return <div key={i}>
-					<strong>{step.name} · {data.findings.length ? "Check the cited sources" : "No supported findings"}</strong>
+					<strong>{step.name} · {findings.length ? "Check the cited sources" : "No supported findings"}</strong>
 					{data.gaps.map((gap: string, n: number) => <p key={n}>Gap · {gap}</p>)}
 				</div>;
 			} catch { return null; }

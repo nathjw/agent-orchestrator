@@ -14,6 +14,28 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun workflowOperationsBindOriginalEvidenceAndIsolateReceiptChecks() {
+        val hash = "a".repeat(64)
+        val pins = """"sessionId":"lead","run":"run-1","revision":4,"key":"$hash","evidence":"$hash","requestId":"once""""
+        val choice = """{$pins,"choice":"revise","notes":"Check tests"}"""
+        val lookup = """{$pins,"operation":"recheck"}"""
+        val decide = operation("decideWorkflowGate", choice)
+        assertEquals("/api/v1/sessions/lead/workflow/run", decide.url.encodedPath)
+        assertTrue(decide.post!!.contains("\"revision\":4,"))
+        assertFalse(decide.post.contains("sessionId"))
+        assertFalse(operation("decideWorkflowGate", lookup).post!!.contains("choice"))
+        for (bad in listOf(choice.replace("lead", "../lead"), choice.replace(":4,", ":4.1,"),
+            choice.replace("Check tests", "é".repeat(8193)), choice.replace(hash, "short"),
+            choice.replace("notes", "actor"), lookup.replace("recheck", "restart"),
+            lookup.replace("}", ""","choice":"approve"}"""))) {
+            assertThrows(Exception::class.java) { operation("decideWorkflowGate", bad) }
+        }
+        val history = """{"sessionId":"lead","beforeRevision":4}"""
+        assertEquals("beforeRevision=4", operation("getWorkflowRun", history).url.encodedQuery)
+        assertEquals("draftFor=run-1", operation("getWorkflowRun", """{"sessionId":"lead","draftFor":"run-1"}""").url.encodedQuery)
+        assertThrows(Exception::class.java) { operation("getWorkflowRun", history.replace(":4", ":0")) }
+    }
+
     @Test fun queueEditorChecksNestedSettingsAndKeepsNumbersIntegral() {
         val review = """{"harness":"codex","agentConfig":{"useMemories":false}}"""
         val agent = """"lead":{"agent":"codex","agentConfig":{"model":"test","permissions":"auto"}}"""

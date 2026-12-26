@@ -4,7 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { diffLines } from "diff";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { recovery } from "../lib/workflow-status";
+import { consequence, recovery } from "../lib/workflow-status";
 import { targets } from "../lib/workflow-activity";
 import { AppLink } from "./AppLink";
 import { citationUrl } from "../lib/external-link-policy";
@@ -108,19 +108,7 @@ export function CopyText({ text, label }: { text: string; label: string }) {
 
 type Request = Pick<Action, "requestId" | "operation" | "choice" | "notes">;
 
-export function consequence(step: Step, choice: string) {
-	const loop = step.draft;
-	const round = step.location?.round;
-	if (!loop || !round || round > loop.limit) return "Records this answer. The next step depends on the workflow.";
-	if (choice === loop.stops) return loop.rejection ? "Stops the run. " + loop.rejection : "Stops the run.";
-	if (choice === loop.returns) {
-		if (loop.continuation === "implement") return "Passes this file to the lead for implementation.";
-		if (loop.continuation === "present") return "Returns this file for Planning acceptance. Coding won’t start.";
-		return "Returns this file to the calling workflow.";
-	}
-	if (round === loop.limit) return "Ends the run. There is no further draft." + (loop.exhaustion ? " " + loop.exhaustion : "");
-	return "Sends this draft and your notes to the writer for draft " + (round + 1) + ".";
-}
+export { consequence } from "../lib/workflow-status";
 
 export function Control({
 	step,

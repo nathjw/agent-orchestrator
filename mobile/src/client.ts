@@ -69,7 +69,10 @@ export type GroupCost = Schema["TaskGroupCost"];
 export type Workflow = Schema["DomainTaskWorkflow"];
 export type Report = Schema["ReportResponse"];
 type Interaction = { expected: Schema["ChatInteractionReference"] };
+export type GateInput = Pick<Schema["WorkflowGateInput"], "run" | "key" | "evidence" | "requestId" | "revision"> &
+	({ operation: "recheck"; choice?: never; notes?: never } | { operation?: never; choice: string; notes: string });
 interface TaskWrites {
+	decideWorkflowGate: Path<"decideWorkflowGate"> & GateInput;
 	resolveSessionConversationInput: Path<"resolveSessionConversationInput"> & Interaction &
 		Required<Pick<Schema["ControllersSessionInputRequest"], "content">>;
 	resolveSessionConversationApproval: Path<"resolveSessionConversationApproval"> & Interaction &
@@ -96,7 +99,7 @@ interface Reads {
 	listReports: operations["listReports"]["parameters"]["query"];
 	listCoordinationWork: { callerSessionId: string };
 	getTaskWorkflow: Path<"getTaskWorkflow">;
-	getWorkflowRun: Path<"getWorkflowRun">;
+	getWorkflowRun: Path<"getWorkflowRun"> & Pick<NonNullable<operations["getWorkflowRun"]["parameters"]["query"]>, "beforeRevision" | "draftFor">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };

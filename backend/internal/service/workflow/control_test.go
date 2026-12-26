@@ -318,3 +318,20 @@ func TestWorkflowGateBaseChangesBeforeHostWake(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidHeldDecision(t *testing.T) {
+	h, _ := openingFixture(t, false, true)
+	view := inspectStable(h)
+	gate := view.Steps[0]
+	if gate.Control != "decide" {
+		t.Fatal("expected a current operator decision")
+	}
+	in := GateInput{Run: view.Run, Revision: gate.Revision, Key: gate.Key, Evidence: gate.Evidence, Choice: "approve", RequestID: "phone"}
+	runLiveTaskCommand(t, h, domain.TaskHold, "")
+	if _, err := h.InspectRun(h.ctx, h.id.Root, &in); err == nil {
+		t.Fatal("held decision accepted")
+	}
+	if step := inspectStable(h).Steps[0]; step.Control != "" || step.Decision != nil {
+		t.Fatal("held gate advanced")
+	}
+}

@@ -1,13 +1,12 @@
 import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import type { PairedClient, Session } from "./client";
-import { instance, useLive } from "./discovery";
+import { instance } from "./discovery";
 import { DocumentText, sizeLabel, useEvidence, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { PlanningResults } from "./PlanningResults";
 import { Sheet } from "./Surface";
-import { QueryState } from "./TaskList";
 import { ReadingPane, useView } from "./Workspace";
 
 type Props = { row: Session; host: Host; client?: PairedClient };
@@ -39,23 +38,19 @@ export function Results({ row, host, client, nav, refreshTask, stale }: Props & 
 	</>;
 }
 
-export function WorkflowFiles({ row, host, client }: Props) {
+export function WorkflowFiles({ row, host, client, run }: Props & { run: components["schemas"]["WorkflowInspection"] }) {
 	const project = row.projectId ?? "";
 	const scope = { project, instance: instance(row), form: "workflow-files" };
 	const { open, viewer } = useEvidence(scope, client);
 	const [key, inspect] = useView<string | undefined>(scope, "document", undefined);
 	const [zoom, scale] = useView(scope, "zoom", 100);
-	const query = useLive(client, project, scope.instance, async (api, signal) =>
-		(await api.read("getWorkflowRun", { sessionId: row.id }, signal)).body);
-	const run = query.value;
 	const docs = run?.steps.flatMap(step => (["candidate", "previous", "plan"] as const).flatMap(field => {
 		const doc = step[field];
 		return doc ? [{ ...doc, title: step.name + " · " + field,
-			id: JSON.stringify([run.run, step.path, step.attempt, step.key, doc.version]) }] : [];
+			id: JSON.stringify([run.run, step.path, step.attempt, step.effectKey, doc.version]) }] : [];
 	})) ?? [];
 	const selected = docs.find(doc => doc.id === key);
 	return <>
-		<QueryState query={query} name="workflow evidence" />
 		{run?.truncated && <p role="alert">Partial workflow evidence. Review the full run on Desktop.</p>}
 		{docs.map((doc, i) => <button className="secondary" key={i} onClick={() => inspect(doc.id)}>
 			<FileTextIcon />{doc.title} · {doc.version}</button>)}
@@ -74,10 +69,9 @@ export function WorkflowFiles({ row, host, client }: Props) {
 					<ReadingPane scope={{ ...scope, version: key }} label="File contents">
 						<div className="source" style={{ fontSize: zoom + "%" }}><DocumentText text={selected.content} markdown={false} /></div>
 					</ReadingPane>
-				</> : <p role="status">{query.loading ? "Loading…" : "This workflow version is unavailable."}</p>}
+				</> : <p role="status">This workflow version is unavailable.</p>}
 			</div>
 		</Sheet>}
-		<p>Review decisions on Desktop.</p>
 	</>;
 }
 

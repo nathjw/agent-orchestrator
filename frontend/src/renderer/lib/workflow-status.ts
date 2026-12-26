@@ -123,6 +123,20 @@ function subject(run: Run, card: Card) {
 	return urls.sort().map(url => prName(run, url)).join(", ");
 }
 
+export function consequence(step: Step, choice: string) {
+	const loop = step.draft;
+	const round = step.location?.round;
+	if (!loop || !round || round > loop.limit) return "Records this answer. The next step depends on the workflow.";
+	if (choice === loop.stops) return loop.rejection ? "Stops the run. " + loop.rejection : "Stops the run.";
+	if (choice === loop.returns) {
+		if (loop.continuation === "implement") return "Passes this file to the lead for implementation.";
+		if (loop.continuation === "present") return "Returns this file for Planning acceptance. Coding won’t start.";
+		return "Returns this file to the calling workflow.";
+	}
+	if (round === loop.limit) return "Ends the run. There is no further draft." + (loop.exhaustion ? " " + loop.exhaustion : "");
+	return "Sends this draft and your notes to the writer for draft " + (round + 1) + ".";
+}
+
 export function recovery(step: Step) {
 	if (step.name === "ao.merge") return {
 		title: "Merge outcome unknown", action: "Check original merge",

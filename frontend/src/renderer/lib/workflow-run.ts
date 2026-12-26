@@ -1,9 +1,7 @@
 import type { components } from "../../api/schema";
 import { indexMap, recordedPaths } from "./workflow-run-map";
-import { confirmed, journal, mergeResult, targets } from "./workflow-activity";
-import { operation, port } from "./workflow-language";
-import { workflowName } from "./workflow-definitions";
-import { label, type Edge, type Kind } from "./workflow-graph";
+import { confirmed, groupBy, journal, mergeResult, targets } from "./workflow-activity";
+import { label, operation, port, workflowName } from "./workflow-run-labels";
 import {
 	changes, control, describeRun, earlier, mergeApproval, plain, reviewStatus, status, superseded, terminal, unknown, verifiedReview, waitReasons,
 } from "./workflow-status";
@@ -20,7 +18,7 @@ export type Status = { tone: Tone; text: string };
 export type Card = Status & {
 	id: string;
 	title: string;
-	kind: Kind;
+	kind: Exclude<Node["kind"], "watch"> | "event" | "unknown";
 	node?: Node;
 	step?: Step;
 	group?: Group;
@@ -189,10 +187,10 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 	const cards = new Map<string, Card>();
 	const add = (card: Card) => { cards.set(card.id, card); return card; };
 	const definitions = new Map<string, Card>();
-	const edges: Edge[] = [];
+	const edges: { from: string; to: string; meaning: "next" | "split" }[] = [];
 	const lanes = new Map<string, string>();
 	const watches = new Map<string, Node>();
-	const responses = Map.groupBy([...nodes.values()].filter(n => n.arm === "handler"), n => n.parent);
+	const responses = groupBy([...nodes.values()].filter(n => n.arm === "handler"), n => n.parent);
 	for (const node of nodes.values()) {
 		const lane = JSON.stringify([node.parent, node.arm]);
 		const previous = lanes.get(lane);
