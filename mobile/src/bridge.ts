@@ -1,47 +1,67 @@
+import { parseResult, type Result } from "./hosts";
+
 export interface NativePort {
 	postMessage(data: string): void;
 	onmessage: ((event: MessageEvent<string>) => void) | null;
 }
 
 declare global {
-	interface Window { aoBootstrap?: NativePort }
+	interface Window { aoBootstrap?: NativePort; aoBack?: () => boolean }
 }
 
-type Operation = "bootstrap" | "ready";
+export interface Fields { label: string; address: string; trusted: boolean }
+export type Command =
+	| { op: "hosts" }
+	| ({ op: "pair" } & Fields)
+	| ({ op: "save"; handle: string } & Fields)
+	| { op: "select" | "reconnect" | "forget"; handle: string };
+
 let sequence = 0;
 
-// Startup is sequential. Own the single reply listener until completion or abort.
-export function request(port: NativePort | undefined, op: Operation, signal: AbortSignal): Promise<void> {
+export function remember(port: NativePort, view: string) {
+	port.postMessage(JSON.stringify({ v: 1, id: String(++sequence), op: "remember", view }));
+}
+
+// One receiver per frame. Abort both the native call and the stale reply.
+export function request(port: NativePort | undefined, command: Command | "bootstrap" | "ready", signal: AbortSignal): Promise<Result> {
 	return new Promise((resolve, reject) => {
 		if (!port || port.onmessage || signal.aborted) return reject(new Error("Bridge unavailable"));
 		const id = String(++sequence);
-		function finish(success: boolean) {
+		const payload = typeof command === "string" ? { op: command } : command;
+		function finish(result?: Result) {
 			clearTimeout(timeout);
 			signal.removeEventListener("abort", cancel);
 			port!.onmessage = null;
-			if (success) resolve();
+			if (result) resolve(result);
 			else reject(new Error("Startup failed"));
 		}
 		function cancel() {
-			finish(false);
+			finish();
 			try { port!.postMessage(JSON.stringify({ v: 1, id, op: "cancel" })); } catch { /* detached */ }
 		}
-		const timeout = setTimeout(cancel, 5000);
+		// Pair waits for the native dialog. Each network call has its own deadline.
+		const timeout = payload.op === "pair" ? undefined : setTimeout(cancel, typeof command === "string" ? 5000 : 35000);
 		signal.addEventListener("abort", cancel);
 		port.onmessage = ({ data }) => {
-			if (typeof data !== "string" || data.length > 512) return finish(false);
+			if (typeof data !== "string" || data.length > 65536) return finish();
 			try {
 				const reply = JSON.parse(data);
 				if (reply.id !== id) return;
-				finish(reply.v === 1 && reply.result === (op === "bootstrap" ? "unpaired" : "ready"));
+				if (reply.v !== 1) return finish();
+				if (typeof command === "string") {
+					return finish(reply.result === (command === "bootstrap" ? "started" : "ready") ? { error: "" } : undefined);
+				}
+				const result = parseResult(reply.result);
+				if (payload.op === "hosts" && typeof reply.view === "string") result.view = reply.view;
+				finish(result);
 			} catch {
-				finish(false);
+				finish();
 			}
 		};
 		try {
-			port.postMessage(JSON.stringify({ v: 1, id, op }));
+			port.postMessage(JSON.stringify({ v: 1, id, ...payload }));
 		} catch {
-			finish(false);
+			finish();
 		}
 	});
 }

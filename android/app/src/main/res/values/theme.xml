@@ -5,4 +5,8 @@
     </style>
     <string name="boot_error">Couldn’t start Agent Orchestrator. Update Android System WebView and try again.</string>
     <string name="retry">Try again</string>
+    <string name="pair_code">One-time pairing code</string>
+    <string name="code_help">Pair this phone with %1$s\n\nType or paste the eight letters and digits from the host. Capitals matter.</string>
+    <string name="pair">Pair phone</string>
+    <string name="code_format">Enter exactly eight letters or digits.</string>
 </resources>

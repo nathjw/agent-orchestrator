@@ -1,0 +1,239 @@
+package io.aoagents.android
+
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import javax.crypto.KeyGenerator
+import kotlin.concurrent.thread
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+class HostRegistryTest {
+    private val code = "AbCd9876"
+    private val token = "aod_" + "b".repeat(64)
+    private val desktop = "aod_" + "a".repeat(64)
+    private var identity = "h_fixture"
+    private var version = 1
+    private var primary = false
+    private var failHealth = false
+    private var revoked = false
+    private var registrationStatus = 200
+    private var registrations = 0
+    private var authenticated = 0
+    private var redirected = 0
+    private var redirectProbe = false
+    private var healthStatus = 200
+    private var closeProbe = false
+    private var registeredAndroid = false
+    private var challengeStatus = 401
+    private var barrier: (() -> Unit)? = null
+    private val server = MockWebServer().apply {
+        dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = serve(request)
+        }
+        start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+    }
+    private val address = "http://127.0.0.1:${server.port}"
+    private val pair = Command("pair", label = "Lab", address = address, trusted = true)
+    private val codec = RegistryCipher(KeyGenerator.getInstance("AES").generateKey())
+    private var disk = codec.seal(RegistryState())
+    private val store = object : HostStore {
+        override fun read() = codec.open(disk)
+        override fun write(state: RegistryState) { disk = codec.seal(state) }
+    }
+    private var registry = HostRegistry(store)
+
+    @After fun stop() = server.shutdown()
+
+    private fun serve(request: RecordedRequest): MockResponse {
+        val auth = request.getHeader("Authorization")
+        val expected = request.getHeader("X-AO-Expected-Host-ID")
+        val response = MockResponse()
+        fun reply(status: Int, body: String = "{}") = response.setResponseCode(status).setBody(body)
+        if (auth != null) {
+            authenticated++
+            if (expected != identity) return reply(421)
+        }
+        val health = """{"service":"agent-orchestrator-daemon","pid":1,"status":"ok","executablePath":"/private"}"""
+        return when (request.method + " " + request.path) {
+            "GET /api/v1/identity" -> {
+                if (redirectProbe) {
+                    response.addHeader("Location", "/unexpected")
+                    return reply(302)
+                }
+                barrier?.invoke()
+                if (closeProbe) response.addHeader("Connection", "close")
+                reply(200, """{"hostId":"$identity","apiVersion":$version}""")
+            }
+            "POST /api/v1/remote-host/devices" -> {
+                registrations++
+                registeredAndroid = request.body.readUtf8().contains(""""platform":"android"""")
+                response.addHeader("Location", "/unexpected")
+                if (auth != "Bearer $code") return reply(401)
+                reply(registrationStatus, """{"hostId":"$identity","token":"$token","code":"TOO_MANY_DEVICES"}""")
+            }
+            "GET /healthz" -> when {
+                primary -> reply(200, health)
+                auth == null -> reply(challengeStatus, """{"code":"BAD_PASSWORD"}""")
+                auth == "Bearer $desktop" -> reply(200, health)
+                revoked -> reply(401, """{"code":"DEVICE_REVOKED"}""")
+                failHealth || auth != "Bearer $token" -> reply(503)
+                else -> {
+                    response.addHeader("Location", "/unexpected")
+                    reply(healthStatus, health)
+                }
+            }
+            else -> { redirected++; reply(404) }
+        }
+    }
+
+    private fun run(command: Command, expected: String = ""): Map<*, *> {
+        val wire = registry.run(command, Work(), code)
+        for (privateValue in listOf(token, code, identity, "token", "/private", "Authorization")) {
+            assertFalse(wire.contains(privateValue))
+        }
+        val result = json.fromJson(wire) as Map<*, *>
+        assertEquals(expected, result["error"])
+        return result
+    }
+
+    @Test fun commitsBeforeHealthRestoresAndForgetsLastHost() {
+        failHealth = true
+        val handle = run(pair, "OFFLINE")["active"] as String
+        assertTrue(registeredAndroid)
+        assertFalse(String(disk).contains(token))
+        assertFalse(String(disk).contains(code))
+        assertEquals(Status.STALE, store.read().hosts.single().status)
+        registry = HostRegistry(store)
+        failHealth = false
+        val host = (run(Command("reconnect", handle))["hosts"] as List<*>).single() as Map<*, *>
+        assertEquals(setOf("label", "address", "status", "handle"), host.keys)
+        assertEquals("ONLINE", host["status"])
+        run(Command("save", handle, "Renamed", address))
+        assertEquals("Renamed", store.read().hosts.single().label)
+        assertEquals(1, registrations)
+        assertEquals("", run(Command("forget", handle))["active"])
+        registry = HostRegistry(store)
+        run(Command("reconnect", handle), "CANCELLED")
+        assertTrue(store.read().hosts.isEmpty())
+        assertNotEquals(handle, run(pair)["active"])
+    }
+
+    @Test fun wrongIdentityAddressChangeAndDuplicatesStopBeforeAuthentication() {
+        val handle = run(pair)["active"] as String
+        val alias = address.replace("127.0.0.1", "localhost")
+        val before = authenticated
+        run(pair, "DUPLICATE")
+        run(Command("pair", label = "Alias", address = alias, trusted = true), "DUPLICATE")
+        identity = "h_different"
+        run(Command("reconnect", handle), "IDENTITY")
+        run(Command("save", handle, "Change", alias, true), "IDENTITY")
+        assertEquals(address, store.read().hosts.single().address)
+        assertEquals(before, authenticated)
+        identity = "h_fixture"
+        run(Command("save", handle, "Change", alias, true))
+        assertEquals(alias, store.read().hosts.single().address)
+    }
+
+    @Test fun rejectsIncompatiblePrimaryAndStaleConnection() {
+        version = 2
+        run(pair, "INCOMPATIBLE")
+        version = 1
+        primary = true
+        run(pair, "IDENTITY")
+        primary = false
+        closeProbe = true
+        run(pair, "IDENTITY")
+        assertEquals(0, authenticated)
+    }
+
+    @Test fun phoneRevocationDoesNotInvalidateDesktopOrKeepTrying() {
+        val handle = run(pair)["active"] as String
+        revoked = true
+        run(Command("reconnect", handle), "REVOKED")
+        assertTrue(store.read().hosts.single().token.isEmpty())
+        val count = authenticated
+        registry = HostRegistry(store)
+        run(Command("reconnect", handle), "REVOKED")
+        assertEquals(count, authenticated)
+        Daemon(destination(address, true), Work()).use {
+            it.verify(identity)
+            it.health(desktop)
+        }
+    }
+
+    @Test fun explicitRetryAfterDenialNoRedirectOrCodeReplay() {
+        challengeStatus = 403
+        run(pair, "DENIED")
+        challengeStatus = 429
+        run(pair, "LOCKED")
+        assertEquals(0, registrations)
+        challengeStatus = 401
+        for ((status, error) in listOf(307 to "IDENTITY", 401 to "INVALID_CODE", 409 to "LIMIT", 503 to "UNCERTAIN")) {
+            registrationStatus = status
+            run(pair, error)
+        }
+        assertEquals(4, registrations)
+        assertEquals(0, redirected)
+        registrationStatus = 200
+        run(pair)
+    }
+
+    @Test fun savedTokensNeverFollowRedirects() {
+        val handle = run(pair)["active"] as String
+        val before = authenticated
+        redirectProbe = true
+        run(Command("reconnect", handle), "IDENTITY")
+        assertEquals(before, authenticated)
+        redirectProbe = false
+        healthStatus = 307
+        run(Command("reconnect", handle), "IDENTITY")
+        assertEquals(before + 1, authenticated)
+        assertEquals(0, redirected)
+    }
+
+    @Test fun anotherHostHasAnIndependentHandleAndSelection() {
+        val first = run(pair)["active"] as String
+        identity = "h_other"
+        val alias = address.replace("127.0.0.1", "localhost")
+        val second = run(Command("pair", label = "Another", address = alias, trusted = true))["active"] as String
+        assertNotEquals(first, second)
+        identity = "h_fixture"
+        run(Command("select", first))
+        registry = HostRegistry(store)
+        assertEquals(first, run(Command("hosts"))["active"])
+        assertEquals(second, run(Command("forget", first))["active"])
+        run(Command("reconnect", first), "CANCELLED")
+    }
+
+    @Test fun cancellationClosesOutstandingProbe() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        barrier = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        val work = Work()
+        val worker = thread { registry.run(pair, work, code) }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        work.cancel()
+        worker.join(2000)
+        release.countDown()
+        assertFalse(worker.isAlive)
+        assertEquals(0, authenticated)
+    }
+
+    @Test fun rejectsAmbiguousAddressesAndRequiresExplicitCleartextConsent() {
+        for (raw in listOf("file:///host", "https://user@host", "https://host?q", "https://host/#",
+            "https://host/shutdown", "https://host/../", "http://host%2Fpath", "http://host\\@other")) {
+            assertThrows(Failure::class.java) { destination(raw, true) }
+        }
+        assertThrows(Failure::class.java) { destination("host:3011", false) }
+        assertEquals("http://[::1]:3011/", destination("[::1]:3011", true).toString())
+        assertEquals("https://vpn.example/", destination("https://vpn.example", false).toString())
+    }
+}

@@ -1,0 +1,288 @@
+import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { remember, request, type Command, type Fields, type NativePort } from "./bridge";
+import { HostScopes, messages, type Host, type Snapshot } from "./hosts";
+
+const empty: Fields = { label: "", address: "", trusted: false };
+const paths = {
+	server: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1",
+	shield: "M12 2 3 6v6c0 5 5 8 9 10 4-2 9-5 9-10V6zM8 12l3 3 5-6",
+	back: "M20 12H4m7-7-7 7 7 7",
+	plus: "M5 12h14M12 5v14",
+	settings: "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+};
+
+function Icon({ name }: { name: keyof typeof paths }) {
+	return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+		strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+}
+
+function shortStatus(status: Host["status"]) {
+	switch (status) {
+		case "REVOKED": return "Revoked";
+		case "STALE": return "Not checked";
+		case "ONLINE": return "Verified";
+		case "OFFLINE": return "Offline";
+		default: return "Check connection";
+	}
+}
+
+interface Draft extends Fields { page: string; confirm: boolean }
+interface Position { field?: string; start?: number; end?: number; scroll?: number }
+const picker = { ...empty, page: "", confirm: false };
+
+function restored(view: string | undefined, initial: Snapshot): Draft & Position {
+	const fallback = initial.hosts.length ? picker : { ...picker, page: "pair" };
+	if (view) {
+		try {
+			const value = JSON.parse(view);
+			if ((value.page === "pair" || (!value.page && initial.hosts.length) || initial.hosts.some(h => h.handle === value.page)) &&
+				typeof value.label === "string" && typeof value.address === "string") return value;
+		} catch { /* Discard an interrupted view. */ }
+	}
+	return fallback;
+}
+
+function HostFields({ draft, original, update }: {
+	draft: Draft; original?: Host; update: (fields: Partial<Fields>) => void;
+}) {
+	const raw = draft.address.trim();
+	const target = raw.includes("://") ? raw : "http://" + raw;
+	const needsTrust = raw && !/^https:\/\//i.test(target) && raw !== original?.address;
+	return <>
+		<label>Host name<input id="label" required maxLength={50} autoComplete="off" value={draft.label}
+			onChange={e => update({ label: e.target.value })} placeholder="Linux host" /></label>
+		<label>Address<input id="address" required maxLength={300} inputMode="url" autoCapitalize="none"
+			spellCheck={false} autoComplete="off" value={draft.address} placeholder="host:port"
+			onChange={e => update({ address: e.target.value, trusted: false })} /></label>
+		{raw && <p className="target">Destination <bdi>{target}</bdi></p>}
+		{needsTrust && <label className="trust"><input id="trust" type="checkbox" required checked={draft.trusted}
+			onChange={e => update({ trusted: e.target.checked })} />
+			I trust this network or tunnel. HTTP sends the code and device token without encryption.</label>}
+	</>;
+}
+
+// Screens inside the shell consume the latest selection and its cancellation
+// signal together. A revoked or forgotten handle cannot create another scope.
+const Connections = createContext<{ snapshot: Snapshot; scopes: HostScopes } | undefined>(undefined);
+
+export function useHosts() {
+	const context = useContext(Connections);
+	if (!context) throw new Error("Host provider unavailable");
+	return context;
+}
+
+type Props = { port: NativePort; initial: Snapshot; view?: string };
+export function HostScreen({ port, initial, view }: Props) {
+	const [snapshot, setSnapshot] = useState(initial);
+	const [start] = useState(() => restored(view, initial));
+	const [draft, setDraft] = useState<Draft>(start);
+	const [busy, setBusy] = useState("");
+	const [notice, setNotice] = useState("");
+	const [error, setError] = useState("");
+	const [scopes] = useState(() => {
+		const value = new HostScopes();
+		value.sync(initial);
+		return value;
+	});
+	const needsRefresh = useRef(true);
+	const pending = useRef<AbortController | null>(null);
+	const detail = useRef<HTMLElement>(null);
+	const list = useRef<HTMLElement>(null);
+	const { hosts, active } = snapshot;
+	const selected = hosts.find(h => h.handle === active);
+	const editing = hosts.find(h => h.handle === draft.page);
+	const pairing = draft.page === "pair";
+	const showing = pairing || !!editing;
+
+	function navigate(host?: Host | "pair") {
+		setDraft(host === "pair" ? { ...picker, page: "pair" } : host ?
+			{ ...picker, page: host.handle, label: host.label, address: host.address } : picker);
+		setError("");
+		setNotice("");
+	}
+
+	async function run(command: Command, refresh = false) {
+		if (pending.current && command.op !== "forget") return;
+		pending.current?.abort();
+		const controller = new AbortController();
+		pending.current = controller;
+		setBusy(command.op);
+		if (!refresh) { setNotice(""); setError(""); }
+		try {
+			const result = await request(port, command, controller.signal);
+			if (controller.signal.aborted) return;
+			const next = result.snapshot;
+			if (next) {
+				scopes.sync(next);
+				setSnapshot(next);
+			}
+			if (refresh) {
+				if (!showing) {
+					setNotice("");
+					setError(next ? "" : messages.STORAGE);
+				}
+				return;
+			}
+			const paired = command.op === "pair" && next && next.hosts.length > hosts.length;
+			if (paired) {
+				navigate();
+				setNotice(!result.error ? "Phone paired and verified." :
+					result.error === "REVOKED" ? "" : "Pairing saved. Reconnect without a new code.");
+			} else if (!result.error && next) {
+				if (command.op === "forget") {
+					needsRefresh.current = next.active !== active && !!next.active;
+					navigate(next.hosts.length ? undefined : "pair");
+				}
+				if (command.op === "save" || command.op === "select") navigate();
+				setNotice(command.op === "save" ? "Host saved." : command.op === "forget" ? "Forgotten on this phone." : "");
+			}
+			if (result.error && result.error !== "CANCELLED") setError(messages[result.error]);
+		} catch {
+			if (!controller.signal.aborted) setError("Connection interrupted. Reopen AO to check the saved pairing.");
+		} finally {
+			if (pending.current === controller) { pending.current = null; setBusy(""); }
+		}
+	}
+
+	useEffect(() => {
+		scopes.sync(initial);
+		return () => {
+			pending.current?.abort();
+			scopes.sync({ hosts: [], active: "" });
+		};
+	}, [initial, scopes]);
+
+	useEffect(() => {
+		const refresh = () => {
+			if (document.visibilityState === "visible" && active && selected?.status !== "REVOKED") {
+				void run({ op: "reconnect", handle: active }, true);
+			}
+		};
+		if (needsRefresh.current) {
+			needsRefresh.current = false;
+			refresh();
+		}
+		document.addEventListener("visibilitychange", refresh);
+		return () => document.removeEventListener("visibilitychange", refresh);
+	}, [active, selected?.status, showing]);
+
+	function back() {
+		if (busy === "forget") return true;
+		if (draft.confirm) setDraft({ ...draft, confirm: false });
+		else if (showing && hosts.length && !busy) navigate();
+		else return !!busy;
+		return true;
+	}
+
+	useEffect(() => {
+		window.aoBack = back;
+		const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && back()) event.preventDefault(); };
+		window.addEventListener("keydown", escape);
+		return () => { delete window.aoBack; window.removeEventListener("keydown", escape); };
+	});
+
+	// Only non-secret form state lives in the Activity, never WebView storage.
+	useLayoutEffect(() => {
+		const save = () => {
+			const input = document.activeElement instanceof HTMLInputElement ? document.activeElement : null;
+			remember(port, JSON.stringify({ ...draft, field: input?.id, start: input?.selectionStart,
+				end: input?.selectionEnd, scroll: window.scrollY }));
+		};
+		save();
+		document.addEventListener("selectionchange", save);
+		document.addEventListener("focusin", save);
+		window.addEventListener("scroll", save);
+		return () => {
+			document.removeEventListener("selectionchange", save);
+			document.removeEventListener("focusin", save);
+			window.removeEventListener("scroll", save);
+		};
+	}, [draft, port]);
+
+	const first = useRef(true);
+	useLayoutEffect(() => {
+		if (first.current) {
+			first.current = false;
+			const input = start.field && document.getElementById(start.field);
+			if (input instanceof HTMLInputElement) {
+				input.focus({ preventScroll: true });
+				if (input.type === "text") input.setSelectionRange(start.start ?? 0, start.end ?? 0);
+			}
+			if (start.scroll) window.scrollTo(0, start.scroll);
+		} else {
+			const title = (draft.page ? detail : list).current?.querySelector("h1");
+			if (title) {
+				title.tabIndex = -1;
+				title.focus();
+			}
+		}
+	}, [draft.page, draft.confirm, start]);
+
+	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
+	const progress = busy === "pair" ? "Pairing and checking access…" :
+		busy === "forget" ? "Forgetting…" : busy === "save" ? "Saving host…" : "Checking host…";
+	const status = <>
+		<p role="status" className={notice && !busy && !error ? "verified" : ""}>{busy ? progress : notice || (!hosts.length ? "No host paired." : "")}</p>
+		{error && <p role="alert">{error}</p>}
+	</>;
+	return <Connections.Provider value={{ snapshot, scopes }}>
+		<div key={showing ? "editor" : "picker"} className={showing ? "layout open" : "layout"}>
+			<section ref={list} className="list" inert={draft.confirm}>
+				<h1 tabIndex={-1}>Paired hosts</h1>
+				{hosts.map(host => <div className="row" key={host.handle}>
+					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
+						onClick={() => run({ op: "select", handle: host.handle })}>
+						<Icon name="server" /><span>{host.label}{" "}
+							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.status)}</small></span>
+					</button>
+					<button className="ghost" disabled={!!busy && busy !== "reconnect"}
+						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
+						<Icon name="settings" />
+					</button>
+				</div>)}
+				{!hosts.length && <p>Connect directly to the Linux host. Desktop can stay closed.</p>}
+				{hosts.length > 0 && <button className="secondary" disabled={!!busy} onClick={() => navigate("pair")}><Icon name="plus" />Pair another host</button>}
+			</section>
+			<section className="detail" ref={detail}>
+				{showing && !!hosts.length && <button className="ghost back" onClick={back}><Icon name="back" />Paired hosts</button>}
+				{pairing ? <UnpairedHostView model={{
+					title: "Pair a host",
+					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
+				}}>
+					<form onSubmit={e => { e.preventDefault(); void run({ op: "pair", ...fields }); }}>
+						<HostFields draft={draft} update={patch => setDraft({ ...draft, ...patch })} />
+						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
+						{status}
+						<button disabled={!!busy || !fields.label || !fields.address}><Icon name="server" />Continue to pairing code</button>
+					</form>
+				</UnpairedHostView> : editing ? draft.confirm ? <>
+					<h1 tabIndex={-1}>Forget {editing.label}?</h1>
+					<p>Remove this phone’s connection, cached data and drafts for {editing.address}. This won’t revoke the device on the host.</p>
+					{status}
+					<button className="secondary" onClick={back}>Cancel</button>
+					<button className="danger" disabled={busy === "forget"} onClick={() => run({ op: "forget", handle: editing.handle })}>Forget on this phone</button>
+				</> : <>
+					<h1 tabIndex={-1}>Host settings</h1>
+					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
+					<form onSubmit={e => { e.preventDefault(); void run({ op: "save", handle: editing.handle, ...fields }); }}>
+						<HostFields draft={draft} original={editing} update={patch => setDraft({ ...draft, ...patch })} />
+						{status}
+						<button disabled={!!busy || !fields.label || !fields.address}>Save changes</button>
+					</form>
+					{editing.status !== "REVOKED" && <button className="secondary" disabled={!!busy}
+						onClick={() => run({ op: "reconnect", handle: editing.handle })}>Reconnect to saved address</button>}
+					<button className="danger" onClick={() => setDraft({ ...draft, confirm: true })}>Forget host</button>
+				</> : selected && <>
+					<h1 tabIndex={-1}>{selected.label}</h1>
+					<p>{selected.address}</p>
+					{!busy && !error && !notice && <p className={selected.status === "ONLINE" ? "verified" : "hint"}>
+						<Icon name="shield" />{messages[selected.status]}
+					</p>}
+					{status}
+					{selected.status !== "REVOKED" && <button disabled={!!busy} onClick={() => run({ op: "reconnect", handle: active })}>Reconnect</button>}
+				</>}
+			</section>
+		</div>
+	</Connections.Provider>;
+}

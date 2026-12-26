@@ -28,3 +28,4 @@ echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
 pid=$!
 timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed) == 1 ]]; do sleep 2; done'
 timeout 120 bash smoke.sh
+timeout 150 python3 pairing-smoke.py

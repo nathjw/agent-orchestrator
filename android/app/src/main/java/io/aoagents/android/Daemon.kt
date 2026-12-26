@@ -1,0 +1,178 @@
+package io.aoagents.android
+
+import com.squareup.moshi.Moshi
+import okhttp3.Call
+import okhttp3.Connection
+import okhttp3.ConnectionPool
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.Proxy
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+
+internal enum class Status {
+    STALE, ONLINE, OFFLINE, IDENTITY, INCOMPATIBLE, DENIED, LOCKED, REVOKED, INVALID_CODE,
+    LIMIT, DUPLICATE, ADDRESS, TRUST, STORAGE, CANCELLED, UNCERTAIN, TLS
+}
+
+internal class Failure(val status: Status) : IOException()
+internal fun fail(status: Status): Nothing = throw Failure(status)
+internal val json = Moshi.Builder().build().adapter(Any::class.java)
+
+internal fun destination(raw: String, trusted: Boolean): HttpUrl {
+    val value = raw.trim().let { if ("://" in it) it else "http://$it" }
+    // Reject ambiguous authority, userinfo, dot segments and encoded delimiters before normalization.
+    if (!Regex("""(?i)https?://[a-z0-9.\-:\[\]]+/?""").matches(value)) fail(Status.ADDRESS)
+    val url = value.toHttpUrlOrNull() ?: fail(Status.ADDRESS)
+    if (!url.isHttps && !trusted) fail(Status.TRUST)
+    return url
+}
+
+internal class Work {
+    @Volatile private var cancelled = false
+    @Volatile private var current: Call? = null
+
+    fun cancel() {
+        cancelled = true
+        current?.cancel()
+    }
+
+    fun check() {
+        if (cancelled) fail(Status.CANCELLED)
+    }
+
+    fun start(call: Call) {
+        current = call
+        check()
+    }
+}
+
+private const val IDENTITY = "/api/v1/identity"
+private const val REGISTER = "/api/v1/remote-host/devices"
+private const val HEALTH = "/healthz"
+private const val MAX_BYTES = 64L * 1024
+private val baseClient by lazy {
+    OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
+}
+
+// Each transaction owns a private pool. A closed socket, DNS change or internal
+// HTTP follow-up must never move a credential to an unprobed connection.
+internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCloseable {
+    private var verified: Connection? = null
+    private var hostId: String? = null
+    private var sent = false
+    private val client = baseClient.newBuilder().connectionPool(ConnectionPool())
+        .addNetworkInterceptor { chain ->
+            val connection = chain.connection() ?: fail(Status.OFFLINE)
+            if (chain.request().url.encodedPath == IDENTITY) {
+                verified = connection
+            } else if (connection !== verified) {
+                fail(Status.IDENTITY)
+            }
+            if (chain.request().header("Authorization") != null) {
+                if (sent) fail(Status.UNCERTAIN)
+                sent = true
+            }
+            chain.proceed(chain.request())
+        }.build()
+
+    override fun close() = client.connectionPool.evictAll()
+
+    fun verify(expected: String?): String {
+        val body = exchange(IDENTITY)
+        val id = body["hostId"] as? String ?: fail(Status.IDENTITY)
+        if (!Regex("[!-~]{1,256}").matches(id) || id == "local" || expected != null && id != expected) {
+            fail(Status.IDENTITY)
+        }
+        if (body["apiVersion"] != 1.0) fail(Status.INCOMPATIBLE)
+        // The primary also answers identity. Only the authenticated listener
+        // challenges a credential-free health request with BAD_PASSWORD.
+        exchange(HEALTH)
+        hostId = id
+        return id
+    }
+
+    fun register(code: String): String {
+        if (!Regex("[a-zA-Z0-9]{8}").matches(code)) fail(Status.INVALID_CODE)
+        val result = exchange(REGISTER, code)
+        if (result["hostId"] != hostId) fail(Status.IDENTITY)
+        return (result["token"] as? String)?.takeIf { Regex("aod_[a-f0-9]{64}").matches(it) }
+            ?: fail(Status.UNCERTAIN)
+    }
+
+    fun health(token: String) {
+        val body = exchange(HEALTH, token)
+        val pid = body["pid"] as? Double
+        if (body["status"] != "ok" || body["service"] != "agent-orchestrator-daemon" ||
+            pid == null || pid % 1 != 0.0
+        ) fail(Status.IDENTITY)
+    }
+
+    private fun exchange(path: String, secret: String? = null): Map<*, *> {
+        val request = Request.Builder().url(url.resolve(path)!!)
+        if (secret != null) {
+            request.header("Authorization", "Bearer $secret")
+                .header("X-AO-Expected-Host-ID", hostId ?: fail(Status.IDENTITY))
+        }
+        if (path == REGISTER) {
+            request.post("""{"name":"AO Android","platform":"android"}""".toRequestBody("application/json".toMediaType()))
+        }
+        val call = client.newCall(request.build())
+        work.start(call)
+        val fallback = if (path == REGISTER) Status.UNCERTAIN else Status.IDENTITY
+        try {
+            call.execute().use { response ->
+                val status = response.code
+                when (status) {
+                    in 300..399, 421 -> fail(Status.IDENTITY)
+                    403 -> fail(Status.DENIED)
+                    429 -> fail(Status.LOCKED)
+                    404, 501 -> fail(Status.INCOMPATIBLE)
+                    in 500..599 -> fail(if (path == REGISTER) Status.UNCERTAIN else Status.OFFLINE)
+                }
+                val source = response.body?.source() ?: fail(fallback)
+                if (source.request(MAX_BYTES + 1)) fail(fallback)
+                val body = try {
+                    json.fromJson(source.readUtf8()) as? Map<*, *> ?: fail(fallback)
+                } catch (_: com.squareup.moshi.JsonDataException) {
+                    fail(fallback)
+                } catch (_: com.squareup.moshi.JsonEncodingException) {
+                    fail(fallback)
+                }
+                if (path == HEALTH && secret == null) {
+                    if (status != 401 || body["code"] != "BAD_PASSWORD") fail(Status.IDENTITY)
+                    return body
+                }
+                if (status == 401) {
+                    if (path == REGISTER) fail(Status.INVALID_CODE)
+                    if (path == HEALTH && body["code"] == "DEVICE_REVOKED") fail(Status.REVOKED)
+                    fail(Status.DENIED)
+                }
+                if (status == 409 && body["code"] == "TOO_MANY_DEVICES") fail(Status.LIMIT)
+                if (status != 200) fail(fallback)
+                return body
+            }
+        } catch (failure: Failure) {
+            throw failure
+        } catch (_: SSLException) {
+            fail(Status.TLS)
+        } catch (_: SecurityException) {
+            fail(Status.DENIED)
+        } catch (error: IOException) {
+            work.check()
+            if (error.message?.contains(Regex("EACCES|EPERM|Permission denied")) == true) fail(Status.DENIED)
+            fail(if (path == REGISTER && sent) Status.UNCERTAIN else Status.OFFLINE)
+        }
+    }
+}
