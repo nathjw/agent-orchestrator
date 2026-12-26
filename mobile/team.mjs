@@ -22,7 +22,7 @@ export function teamHost() {
 		const permission = { ...question, id: "permit", activityKind: "approval", requestId: "2",
 			summary: "Check trail markers", status: permitted ? "resolved" : "pending",
 			detail: { method: "item/commandExecution/requestApproval", commandScopeComplete: true,
-				rawCommand: "node verify.mjs markers.json", cwd: "/work/atlas",
+				rawCommand: "node verify.mjs markers.json", cwd: "/work/river  atlas",
 				decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }] } };
 		const task = { taskId: lead.id, lifecycle, revision, operation: stopping ? { command: "hold", phase: "recovery_required" } : undefined };
 		switch (op) {
@@ -119,9 +119,12 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await button(/Review permission · Check trail markers/).click();
 	await message.fill("Agent draft");
 	await cover();
+	const directory = "/work/river  atlas";
+	assert.equal(await page.locator(".request.pending code").innerText(), directory);
 	await button("Allow once").click();
+	assert.equal(await page.getByRole("dialog").locator("code").innerText(), directory);
 	await page.getByRole("dialog").getByText("node verify.mjs markers.json").waitFor();
-	for (const value of ["node verify.mjs markers.json", "/work/atlas"]) {
+	for (const value of ["node verify.mjs markers.json", directory]) {
 		assert.ok(await page.getByRole("dialog").getByText(value).evaluate(el => {
 			const bounds = el.closest(".sheet-body").getBoundingClientRect(), text = el.getBoundingClientRect();
 			return bounds.top <= text.top && bounds.bottom >= text.bottom && bounds.right >= text.right;

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
-import { archived, instance, taskRoute, title, useLive, valid } from "./discovery";
+import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
 import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
 import { QueryState, TaskStatus } from "./TaskList";
@@ -101,7 +101,6 @@ export function available({ lead, task, budget }: State): Command | undefined {
 		return "resume";
 	return "hold";
 }
-const offline = () => () => {};
 
 export function TaskControls({ client, lead, stale }: { client?: PairedClient; lead: Session; stale: boolean }) {
 	const project = lead.projectId ?? "";
@@ -111,7 +110,7 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const [uncertain, setUncertain] = useView<boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
-	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => !!client?.writable);
+	const readiness = useWriteState(client);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
 	const data = state.value;
@@ -122,13 +121,14 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 		const timer = setTimeout(state.refresh, refreshing ? 3000 : 15000);
 		return () => clearTimeout(timer);
 	}, [client, state.loading, state.error, state.synced, refreshing]);
-	const enabled = !!client && writable && !stale && !state.error && !pending && !uncertain;
+	const eligible = readiness !== "offline" && !stale && !state.error && !pending && !uncertain;
+	const enabled = eligible && readiness === "ready" && !state.loading;
 	useEffect(() => {
-		if (!enabled || confirm?.client !== client || confirm?.action !== action || confirm?.revision !== data?.task.revision)
+		if (!eligible || confirm?.client !== client || confirm?.action !== action || confirm?.revision !== data?.task.revision)
 			ask(undefined);
-	}, [enabled, client, action, data?.task.revision, confirm]);
+	}, [eligible, client, action, data?.task.revision, confirm]);
 	async function apply() {
-		if (!client || !action || !enabled || confirm?.client !== client || confirm.action !== action || active.current) return;
+		if (!client?.writable || !action || !enabled || confirm?.client !== client || confirm.action !== action || active.current) return;
 		const controller = new AbortController();
 		active.current = controller;
 		setPending(true);
@@ -178,14 +178,14 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 				{data.budget.groupReached || data.budget.groupResumeRequired ? "Group budget stop" : "Task budget stop"} · Review limits on Desktop.
 			</p>}
 			{restriction(data.lead) && !refreshing && !action && <p>{restriction(data.lead)}</p>}
-			{action && <button disabled={!enabled || !!state.loading} onClick={() => client &&
+			{action && <button disabled={!enabled} onClick={() => client &&
 				ask({ action, revision: data.task.revision, client })}>{labels[action]}</button>}
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
 			{pending && <p role="status">Waiting for the host…</p>}
 			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Refresh and review the task before acting.</p>}
 			{error && <p role="alert">{error}</p>}
 			{confirm && confirm.client === client && confirm.action === action && confirm.revision === data.task.revision &&
-				<Confirmation title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
+				<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
 					{title(lead)} · {lead.id}. {effects[action]}
 				</Confirmation>}
 		</>}

@@ -50,6 +50,7 @@
 	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;
 }
 .request.pending { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.working-directory { white-space: break-spaces; overflow-wrap: anywhere; user-select: text; }
 .request fieldset { margin: 0; padding: .5rem; }
 .request .answer-fields { display: grid; gap: .75rem; padding: 0; border: none; }
 .request .choice { padding: .375rem; }

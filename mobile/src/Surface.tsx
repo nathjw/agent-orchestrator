@@ -67,12 +67,12 @@ export function Sheet({ title, children, actions, close, dirty, discard, small }
 	</dialog>;
 }
 
-export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, children }: {
-	title: string; cancelLabel?: string; cancel: () => void; confirmLabel: string; confirm: () => void; children: ReactNode;
+export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, disabled, children }: {
+	title: string; cancelLabel?: string; cancel: () => void; confirmLabel: string; confirm: () => void; disabled?: boolean; children: ReactNode;
 }) {
 	return <Sheet title={title} close={cancel} small actions={<>
 		<button className="secondary" onClick={cancel}>{cancelLabel}</button>
-		<button onClick={confirm}>{confirmLabel}</button>
+		<button disabled={disabled} onClick={confirm}>{confirmLabel}</button>
 	</>}><p>{children}</p></Sheet>;
 }
 

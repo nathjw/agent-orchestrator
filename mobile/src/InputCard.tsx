@@ -106,7 +106,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const fields = approval ? undefined : question(detail);
 	const access = approval ? permission(detail) : undefined;
 	const draft = answers.drafts[key] ?? { values: {} };
-	const [review, setReview] = useState<string>();
+	const [review, setReview] = useState<{ id: string; client: PairedClient }>();
 	const [error, report] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [saved, saveReceipt] = useView<{ key: string; text: string } | undefined>({ project: scope.project, instance: instance(lead),
@@ -118,20 +118,21 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const pending = item.status === "pending";
 	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
 		item.turnId === activeTurn(chat)?.id && Number.isSafeInteger(item.revision);
-	const allowed = enabled && current && !busy && !receipt;
+	const eligible = current && !busy && !receipt;
+	const allowed = enabled && eligible;
+	const decision = eligible && review && review.client === client ? access?.decisions.find(d => d.id === review.id) : undefined;
 	useEffect(() => {
-		if (!allowed) setReview(undefined);
+		if (!decision) setReview(undefined);
 		if (!pending && saved) setReceipt(undefined);
-	}, [allowed, pending, saved]);
+	}, [decision?.id, pending, saved]);
 	const context = <small>{title(lead)} · {lead.id}<br />{agent(row)} · {row.id}{row.taskParentId && " · " + title(row)}</small>;
 	const action = access && <>
 		<strong>{access.tool}</strong>
 		<pre tabIndex={0}>{access.command}</pre>
-		<small>Working directory</small><code>{access.cwd}</code>
+		<small>Working directory</small><code className="working-directory">{access.cwd}</code>
 		{access.reason && <p>{access.reason}</p>}
 		{access.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>}
 	</>;
-	const decision = access?.decisions.find(d => d.id === review);
 	async function submit() {
 		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!fields && !decision)) return;
 		const result = fields && validate(fields, draft.values);
@@ -194,7 +195,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				{action}
 				{access && <div className="actions">{access.decisions.map(option =>
 					<button key={option.id} className={option.allow ? "" : "danger"} disabled={!allowed}
-						onClick={() => setReview(option.id)}>{option.label}</button>)}</div>}
+						onClick={() => client && setReview({ id: option.id, client })}>{option.label}</button>)}</div>}
 				{decision && <Sheet title={decision.label + "?"} close={() => setReview(undefined)} small>
 					{context}{action}<p>This applies only to the displayed request.</p>
 					<button disabled={!allowed} onClick={submit}>{decision.label}</button>

@@ -1,14 +1,15 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
 import { ProjectHome } from "./ProjectHome";
+import { Team } from "./Team";
 import { TaskControls } from "./TaskControls";
 import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
 import { presentation, taskRoute } from "./discovery";
 import { Destination } from "./Destination";
-import { Shell, type Detail } from "./Shell";
+import { Shell, type Detail, type Navigation } from "./Shell";
 
 const button = (name: RegExp | string) => screen.getByRole("button", { name });
 const back = () => act(() => { expect(window.aoBack?.()).toBe(true); });
@@ -557,7 +558,17 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	await read(1);
 	const hold = () => fireEvent.click(screen.getAllByRole("button", { name: "Put on hold" }).at(-1)!);
 	hold();
-	expect(screen.getByRole("dialog")).toHaveTextContent("lane slot");
+	const dialog = screen.getByRole("dialog");
+	expect(dialog).toHaveTextContent("lane slot");
+	const confirm = within(dialog).getByRole("button", { name: "Put on hold" });
+	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeDisabled();
+	fireEvent.click(confirm);
+	expect(calls.some(c => c.op === "applyTaskCommand")).toBe(false);
+	act(() => client.reconciled(client.version));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeEnabled();
 	app.rerender(view(false));
 	expect(button("Put on hold")).toBeDisabled();
 	expect(screen.queryByRole("dialog")).toBeNull();
@@ -578,4 +589,29 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	await read(2);
 	expect(screen.getByRole("alert")).toHaveTextContent("Put on hold unavailable");
 	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(1);
+});
+
+it("removes answered request links when the roster becomes idle before the conversation refresh", async () => {
+	vi.useFakeTimers();
+	const { client, respond, calls } = paired();
+	const agent: Session = { ...task, id: "member", taskParentId: task.id, status: "needs_input" };
+	const view = (row: Session) => <Team lead={task} agents={[row]} client={client} nav={{} as Navigation} />;
+	const app = render(view(agent));
+	const pending = { mode: "chat", sessionId: agent.id, conversationId: "chat", messages: [], turns: [],
+		activities: [{ id: "q", kind: "activity", activityKind: "user_input", status: "pending", summary: "Pick a route" }] };
+	await respond("getSessionConversation", pending);
+	await respond("listCoordinationWork", { requests: [] });
+	await respond("listReports", { reports: [] });
+	expect(button(/Answer question/)).toBeVisible();
+	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
+	const reads = calls.filter(c => c.op === "getSessionConversation");
+	expect(reads).toHaveLength(2);
+	app.rerender(view({ ...agent, status: "idle" }));
+	expect(screen.queryByText(/Answer question/)).toBeNull();
+	expect(screen.queryByText(/pending requests/)).toBeNull();
+	await act(async () => reads[1].reply(pending));
+	expect(screen.queryByText(/Answer question/)).toBeNull();
+	app.rerender(view(agent));
+	expect(screen.getByText(/Loading pending requests/)).toBeVisible();
+	expect(screen.queryByText(/Answer question/)).toBeNull();
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
@@ -7,7 +7,7 @@ import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
-import { agent, instance, presentation, taskRoute, title, valid } from "./discovery";
+import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
 import type { Navigation } from "./Shell";
@@ -127,9 +127,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const { open, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
 	const turn = activeTurn(chat);
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
-	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => !!client?.writable);
+	const readiness = useWriteState(client);
 	const closed = !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
-	const enabled = !closed && !stale && writable;
+	const eligible = !closed && !stale && readiness !== "offline";
+	const enabled = eligible && readiness === "ready";
 	const [posting, setPosting] = useState(false);
 	const [acknowledged, acknowledge] = useState<string>();
 	const locked = !!stopping && turn?.id === stopping;
@@ -222,7 +223,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 						<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
 							item.activityKind.replace("_", " ") + " · " + item.status}</small>
 						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
-							client={client} row={row} lead={lead} enabled={enabled} scope={scope} answers={answers} /> : <>
+							client={eligible ? client : undefined} row={row} lead={lead} enabled={enabled} scope={scope} answers={answers} /> : <>
 							<ChatMarkdown text={text} open={visit} />
 						</>}
 					</article>;
@@ -257,7 +258,6 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	</>;
 }
 
-const offline = () => () => {};
 const readingScope = (scope: FileScope): Scope => ({ project: scope.project, instance: scope.instance, form: "conversation" });
 
 export function Chat(props: Props) {

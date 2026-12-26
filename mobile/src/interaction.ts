@@ -85,7 +85,8 @@ export function permission(detail: Activity["detail"]) {
 	const command = string(codex ? detail.rawCommand : input?.command);
 	const cwd = string(codex ? detail.cwd : input?.cwd);
 	if (!command || !cwd || detail.truncated || detail.inputTruncated || input?.truncated ||
-		!(/^(\/|[A-Za-z]:[\\/])/.test(cwd)) || /[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/.test(command + cwd)) return;
+		!(/^(\/|[A-Za-z]:[\\/])/.test(cwd)) || /[\t\n]/.test(cwd) ||
+		/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(command + cwd)) return;
 	const decisions: Decision[] = [];
 	const ids = new Set<string>();
 	for (const option of detail.decisions) {

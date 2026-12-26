@@ -135,7 +135,8 @@ export class PairedClient {
 		return () => { this.readiness.delete(listener); };
 	};
 	private setReady(next: boolean) {
-		if (this.ready === next) return;
+		// Closing during reconciliation changes the connection even when writes are already disabled.
+		if (this.ready === next && !this.signal.aborted) return;
 		this.ready = next;
 		for (const listener of this.readiness) listener();
 	}

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { Chat } from "./Chat";
@@ -449,7 +449,7 @@ it.each([["Allow once", "accept"], ["Deny", "decline"]])("reviews the exact scop
 	await screen.findByText(/Host can’t resolve/);
 });
 
-it.each([{ commandScopeComplete: undefined }, { cwd: "" }, { method: "item/fileChange/requestApproval" }, { truncated: true },
+it.each([{ commandScopeComplete: undefined }, { cwd: "" }, { cwd: "/work/a\tb" }, { cwd: "/work/a\nb" }, { method: "item/fileChange/requestApproval" }, { truncated: true },
 	{ decisions: [{ id: "accept", kind: "allow_always" }] }])("leaves ambiguous approvals pending", async patch => {
 	const { view, state, connect, calls } = pending(true);
 	state.chat.activities[0].detail = { ...permission, ...patch };
@@ -465,8 +465,10 @@ it("cancels permission review on disconnect and does not submit offline", async 
 	const client = connect();
 	const app = render(view(client));
 	fireEvent.click(await screen.findByText("Allow once"));
+	act(() => client.invalidate());
 	expect(screen.getByRole("dialog")).toBeVisible();
 	act(() => client.close());
+	expect(screen.queryByRole("dialog")).toBeNull();
 	app.rerender(view());
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(button("Deny")).toBeDisabled();
@@ -513,4 +515,27 @@ it("preserves distinct ACP one-time option wording through confirmation", async 
 	fireEvent.click(screen.getAllByRole("button", { name: "Allow once · Run with network" }).at(-1)!);
 	await waitFor(() => expect(calls[0]?.args).toMatchObject({ decisionId: "b" }));
 	await act(async () => calls[0].respond(204, {}));
+});
+
+it("keeps the same permission review through an unrelated change but drops it on replacement", async () => {
+	const { view, calls, state, connect } = pending(true);
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByText("Allow once"));
+	const dialog = screen.getByRole("dialog");
+	const confirm = within(dialog).getByRole("button", { name: "Allow once" });
+	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeDisabled();
+	fireEvent.click(confirm);
+	expect(calls).toHaveLength(0);
+	act(() => client.reconciled(client.version));
+	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeEnabled();
+	state.chat.activities[0].revision++;
+	act(() => client.invalidate());
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2500 });
+	act(() => client.reconciled(client.version));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls).toHaveLength(0);
 });
