@@ -96,7 +96,11 @@ export function permission(detail: Activity["detail"]) {
 		const allow = option.kind === "allow_once";
 		if (!allow && option.kind !== "reject_once") continue;
 		if (codex && (allow ? id !== "accept" : !["decline", "cancel"].includes(id))) return;
-		decisions.push({ id, allow, label: allow ? "Allow once" : codex && id === "cancel" ? "Cancel turn" : "Deny" });
+		const meaning = allow ? "Allow once" : codex && id === "cancel" ? "Cancel turn" : "Deny";
+		const wording = acp && string(option.label)?.trim();
+		const label = wording && wording !== meaning ? meaning + " · " + wording : meaning;
+		if (decisions.some(d => d.label === label)) return;
+		decisions.push({ id, allow, label });
 	}
 	if (!decisions.length) return;
 	return { decisions, command, cwd, tool: codex ? "Command" : string(detail.providerToolName) ?? "Execute",

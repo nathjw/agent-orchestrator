@@ -168,6 +168,7 @@ func (c *conversation) requestApproval(
 		options[option.ID] = append(json.RawMessage(nil), option.Raw...)
 	}
 	request := &parkedPermission{
+		token:   uuid.NewString(),
 		options: options, result: make(chan string, 1), ready: make(chan struct{}),
 	}
 
@@ -185,15 +186,16 @@ func (c *conversation) requestApproval(
 	turnID := c.activeTurn
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{
-		Kind:           ports.ChatEventApprovalRequested,
-		ProviderTurnID: turnID,
-		ProviderItemID: requestID,
-		ActivityKind:   params.ActivityKind,
-		ActivityStatus: domain.ActivityStatusPending,
-		Summary:        params.Summary,
-		Detail:         params.Detail,
-		RequestID:      requestID,
-		Decisions:      params.Decisions,
+		Kind:             ports.ChatEventApprovalRequested,
+		InteractionToken: request.token,
+		ProviderTurnID:   turnID,
+		ProviderItemID:   requestID,
+		ActivityKind:     params.ActivityKind,
+		ActivityStatus:   domain.ActivityStatusPending,
+		Summary:          params.Summary,
+		Detail:           params.Detail,
+		RequestID:        requestID,
+		Decisions:        params.Decisions,
 	})
 	close(request.ready)
 	if hasAccepted && accepted.Kind == persistentInteractionApproval {
@@ -296,6 +298,7 @@ func (c *conversation) requestInput(
 		requestID = uuid.NewString()
 	}
 	parked := &parkedInput{
+		token:   uuid.NewString(),
 		request: request, result: make(chan ports.ChatInputResponse, 1), ready: make(chan struct{}),
 	}
 	c.mu.Lock()
@@ -313,7 +316,8 @@ func (c *conversation) requestInput(
 	c.mu.Unlock()
 
 	c.emit(ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, ProviderTurnID: turnID,
+		Kind:             ports.ChatEventInputRequested,
+		InteractionToken: parked.token, ProviderTurnID: turnID,
 		RequestID: requestID, Input: &request, Summary: request.Message,
 	})
 	close(parked.ready)
@@ -375,7 +379,7 @@ func (c *conversation) ResolveInput(
 	}
 	c.mu.Lock()
 	request, ok := c.pendingInputs[requestID]
-	if !ok {
+	if !ok || response.InteractionToken != "" && response.InteractionToken != request.token {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -391,7 +395,7 @@ func (c *conversation) ResolveInput(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		if !c.closed && c.pendingInputs[requestID] == nil {
 			c.pendingInputs[requestID] = request
 		}
 		c.mu.Unlock()

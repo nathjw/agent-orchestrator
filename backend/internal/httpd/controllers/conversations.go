@@ -1856,6 +1856,7 @@ func mcpServersPayload(servers []domain.ConversationMCPServer) []ConversationMCP
 // explain WHY it is partial instead of hedging identically about both.
 func activityDetailPayload(activity domain.ConversationActivity) map[string]any {
 	detail := decodeDetail(activity.Detail)
+	delete(detail, "interactionToken")
 	if activity.CommandOutput != "" {
 		if detail == nil {
 			detail = map[string]any{}

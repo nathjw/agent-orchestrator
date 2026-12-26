@@ -594,7 +594,13 @@ func TestApprovalIsParkedUntilResolved(t *testing.T) {
 	}
 	srv.mu.Unlock()
 
-	if err := conv.ResolveRequest(context.Background(), "0", ports.ChatDecision{ID: "accept"}); err != nil {
+	if ev.InteractionToken == "" {
+		t.Fatal("missing callback identity")
+	}
+	if err := conv.ResolveRequest(t.Context(), ev.RequestID, ports.ChatDecision{ID: "accept", InteractionToken: "prior"}); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("stale token consumed approval: %v", err)
+	}
+	if err := conv.ResolveRequest(context.Background(), "0", ports.ChatDecision{ID: "accept", InteractionToken: ev.InteractionToken}); err != nil {
 		t.Fatalf("ResolveRequest: %v", err)
 	}
 

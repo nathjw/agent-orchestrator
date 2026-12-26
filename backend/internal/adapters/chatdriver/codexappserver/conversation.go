@@ -851,6 +851,10 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 		// required: a stale card must never resolve a newer request.
 		return fmt.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
 	}
+	if decision.InteractionToken != "" && decision.InteractionToken != parked.token {
+		c.mu.Unlock()
+		return ports.ErrChatRequestNotPending
+	}
 	reply, err := parked.reply(decision)
 	if err != nil {
 		c.mu.Unlock()
@@ -875,6 +879,7 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 // (acceptWithExecpolicyAmendment), and a client that only knows the id cannot
 // reconstruct them. AO echoes what the provider sent rather than rebuilding it.
 type parkedRequest struct {
+	token   string
 	ch      chan ports.ChatDecision
 	offered map[string]json.RawMessage
 }
@@ -947,19 +952,21 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 		c.mu.Unlock()
 		return nil, errors.New("server request id is already pending")
 	}
-	c.pending[requestID] = &parkedRequest{ch: ch, offered: offered}
+	token := uuid.NewString()
+	c.pending[requestID] = &parkedRequest{token: token, ch: ch, offered: offered}
 	c.mu.Unlock()
 
 	c.emit(ports.ChatEvent{
-		Kind:           ports.ChatEventApprovalRequested,
-		ProviderTurnID: turnID,
-		ProviderItemID: requestID,
-		RequestID:      requestID,
-		ActivityKind:   kind,
-		ActivityStatus: domain.ActivityStatusPending,
-		Summary:        summary,
-		Detail:         detail,
-		Decisions:      decisions,
+		Kind:             ports.ChatEventApprovalRequested,
+		InteractionToken: token,
+		ProviderTurnID:   turnID,
+		ProviderItemID:   requestID,
+		RequestID:        requestID,
+		ActivityKind:     kind,
+		ActivityStatus:   domain.ActivityStatusPending,
+		Summary:          summary,
+		Detail:           detail,
+		Decisions:        decisions,
 	})
 
 	select {

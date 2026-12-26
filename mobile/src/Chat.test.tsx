@@ -22,7 +22,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture() {
-	const state = { chat: snapshot(), saved: "" };
+	const state = { chat: snapshot(), saved: "", page: undefined as Conversation | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -33,7 +33,7 @@ function fixture() {
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSession") respond(200, { session: row });
-		else if (request.op === "getSessionConversation") respond(200, state.chat);
+		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence === 3 && state.page ? state.page : state.chat);
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
 	let generation = 0;
@@ -476,4 +476,41 @@ it("cancels permission review on disconnect and does not submit offline", async 
 	await waitFor(() => expect(button("Deny")).toBeEnabled());
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(calls).toHaveLength(0);
+});
+
+it.each([true, false])("rechecks a paged-out question at its sequence and compares the revision (unchanged %s)", async same => {
+	const { view, calls, state, connect } = pending();
+	state.page = structuredClone(state.chat);
+	state.chat.messages.push(message(3, "First queued", "q3"));
+	state.chat.latestSequence = 3;
+	render(view(connect()));
+	await answer();
+	if (!same) state.page.activities[0].revision++;
+	state.chat = { ...state.chat, activities: [], latestSequence: 15, oldestSequence: 4, hasMoreBefore: true,
+		messages: Array.from({ length: 12 }, (_, i) => message(i + 4, "Queued " + i, "q" + i)) };
+	fireEvent.click(button("Send answer"));
+	if (same) {
+		await waitFor(() => expect(calls[0]?.op).toBe("resolveSessionConversationInput"));
+		state.page.activities[0].status = "resolved";
+		state.page.activities[0].revision++;
+		await act(async () => calls[0].respond(204, {}));
+		await screen.findByText(/user input · resolved/);
+		expect(screen.queryByText("Send answer")).toBeNull();
+	} else {
+		await screen.findByText(/Request changed or refused/);
+		expect(calls).toHaveLength(0);
+	}
+});
+
+it("preserves distinct ACP one-time option wording through confirmation", async () => {
+	const { view, calls, state, connect } = pending(true);
+	state.chat.activities[0].detail = { protocol: "acp", toolKind: "execute", input: { command: "pwd", cwd: "/work" },
+		decisions: [{ kind: "allow_once", id: "a", label: "Run isolated" }, { kind: "allow_once", id: "b", label: "Run with network" }] };
+	render(view(connect()));
+	await screen.findByText(/Allow once · Run isolated/);
+	fireEvent.click(button("Allow once · Run with network"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Allow once · Run with network");
+	fireEvent.click(screen.getAllByRole("button", { name: "Allow once · Run with network" }).at(-1)!);
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ decisionId: "b" }));
+	await act(async () => calls[0].respond(204, {}));
 });

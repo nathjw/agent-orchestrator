@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
-import { activeTurn, checkDestination, identity, type Activity } from "./conversation";
+import { activeTurn, checkDestination, identity, readPage, type Activity } from "./conversation";
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
@@ -144,9 +144,14 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		report("");
 		try {
 			const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
-			const actual = fresh.activities.find(a => requestKey(fresh, a) === key);
-			if (!actual || fresh.controller !== "busy" || actual.status !== "pending" ||
-				actual.turnId !== activeTurn(fresh)?.id || JSON.stringify(actual.detail) !== JSON.stringify(detail))
+			// Queued messages can push the blocked turn's request out of the live page.
+			const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
+				? await readPage(client, row.id, controller.signal, item.sequence + 1) : fresh;
+			const actual = page.activities.find(a => requestKey(page, a) === key);
+			if (!actual || actual.sequence !== item.sequence || actual.status !== "pending" ||
+				fresh.controller !== "busy" || actual.turnId !== activeTurn(fresh)?.id ||
+				page.controller !== "busy" || actual.turnId !== activeTurn(page)?.id ||
+				JSON.stringify(actual.detail) !== JSON.stringify(detail))
 				throw new HostError("request", 409);
 			const target = { sessionId: row.id, requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };

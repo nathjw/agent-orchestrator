@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -18,6 +20,7 @@ import (
 var _ ports.ChatInputResponder = (*conversation)(nil)
 
 type parkedInput struct {
+	token    string
 	params   codexproto.ToolRequestUserInputParams
 	custom   map[string]string
 	result   chan inputResult
@@ -130,10 +133,11 @@ func (c *conversation) requestUserInput(ctx context.Context, req serverRequest) 
 	if c.pendingInputs == nil {
 		c.pendingInputs = make(map[string]*parkedInput)
 	}
+	parked.token = uuid.NewString()
 	c.pendingInputs[requestID] = parked
 	c.mu.Unlock()
 	c.emit(ports.ChatEvent{
-		Kind: ports.ChatEventInputRequested, RequestID: requestID, ProviderItemID: requestID,
+		Kind: ports.ChatEventInputRequested, InteractionToken: parked.token, RequestID: requestID, ProviderItemID: requestID,
 		ProviderTurnID: parked.params.TurnID, ActivityKind: domain.ActivityKindUserInput,
 		ActivityStatus: domain.ActivityStatusPending, Summary: input.Message, Input: &input,
 	})
@@ -178,7 +182,7 @@ func (c *conversation) ResolveInput(ctx context.Context, requestID string, respo
 		return errConversationClosed
 	}
 	parked := c.pendingInputs[requestID]
-	if parked == nil || parked.resolved {
+	if parked == nil || parked.resolved || response.InteractionToken != "" && response.InteractionToken != parked.token {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}

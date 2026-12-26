@@ -87,7 +87,20 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 		if (same) {
 			while (remaining && next.hasMoreBefore && next.oldestSequence! > previous.latestSequence + 1)
 				await prepend();
-			if (next.oldestSequence! <= previous.latestSequence + 1) next = mergeHistory(previous, next);
+			if (next.oldestSequence! <= previous.latestSequence + 1) {
+				const boundary = next.oldestSequence;
+				next = mergeHistory(previous, next);
+				// A resolution updates the old sequence in place. Refresh retained
+				// gates even when newer queued messages own the entire live page.
+				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
+					a.status === "pending" && (a.activityKind === "user_input" || a.activityKind === "approval"));
+				for (const item of retained.slice(0, remaining)) {
+					const refreshed = await page(item.sequence + 1);
+					if (identity(refreshed) !== identity(next)) throw new HostError("getSessionConversation", 409);
+					const current = refreshed.activities.filter(a => a.sequence === item.sequence);
+					next.activities = next.activities.flatMap(a => a === item ? current : [a]);
+				}
+			}
 		}
 		if (requested && next.hasMoreBefore) await prepend();
 		while (remaining > 0 && next.hasMoreBefore && (anchor || turnId) &&

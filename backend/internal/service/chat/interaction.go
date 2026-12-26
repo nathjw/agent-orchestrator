@@ -3,13 +3,14 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// InteractionReference identifies what the person actually reviewed. A
-// provider request ID alone is only unique inside its conversation.
+// InteractionReference identifies what the person actually reviewed. The
+// adapter can reuse a request ID even within a single conversation.
 type InteractionReference struct {
 	ConversationID string `json:"conversationId"`
 	ActivityID     string `json:"activityId"`
@@ -24,6 +25,14 @@ type interactionReader interface {
 // ResolveReviewed never restores a controller. Use the same live controller
 // for the identity check and the provider's single-consumer resolution.
 func (s *Service) ResolveReviewed(ctx context.Context, id domain.SessionID, request string, expected InteractionReference, decision string, input *ports.ChatInputResponse) error {
+	ctrl, release, err := s.admitController(ctx, id, false)
+	if errors.Is(err, errAsleep) {
+		return ports.ErrChatRequestNotPending
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
 	rec, err := s.requireChatSession(ctx, id)
 	if err != nil {
 		return err
@@ -31,10 +40,6 @@ func (s *Service) ResolveReviewed(ctx context.Context, id domain.SessionID, requ
 	reader, ok := s.store.(interactionReader)
 	if !ok {
 		return ports.ErrChatUnsupported
-	}
-	ctrl, err := s.Controller(id)
-	if err != nil {
-		return err
 	}
 	if expected.ConversationID == "" || expected.ConversationID != ctrl.ConversationID() {
 		return ports.ErrChatRequestNotPending
@@ -50,20 +55,24 @@ func (s *Service) ResolveReviewed(ctx context.Context, id domain.SessionID, requ
 	if err != nil {
 		return err
 	}
-	if err := validateInteraction(a, expected, decision, input); err != nil {
+	token, err := validateInteraction(a, expected, decision, input)
+	if err != nil {
 		return err
 	}
 	if input != nil {
-		return ctrl.ResolveInput(ctx, request, *input)
+		response := *input
+		response.InteractionToken = token
+		return ctrl.ResolveInput(ctx, request, response)
 	}
-	return ctrl.Resolve(ctx, request, ports.ChatDecision{ID: decision})
+	return ctrl.Resolve(ctx, request, ports.ChatDecision{ID: decision, InteractionToken: token})
 }
 
-func validateInteraction(a domain.ConversationActivity, expected InteractionReference, decision string, input *ports.ChatInputResponse) error {
+func validateInteraction(a domain.ConversationActivity, expected InteractionReference, decision string, input *ports.ChatInputResponse) (string, error) {
 	if a.Status != domain.ActivityStatusPending || a.ID != expected.ActivityID || a.Revision != expected.Revision {
-		return ports.ErrChatRequestNotPending
+		return "", ports.ErrChatRequestNotPending
 	}
 	var detail struct {
+		InteractionToken     string `json:"interactionToken"`
 		Method               string `json:"method"`
 		CommandScopeComplete bool   `json:"commandScopeComplete"`
 		Protocol             string `json:"protocol"`
@@ -76,33 +85,37 @@ func validateInteraction(a domain.ConversationActivity, expected InteractionRefe
 		Decisions []ports.ChatDecisionOption `json:"decisions"`
 	}
 	if json.Unmarshal(a.Detail, &detail) != nil {
-		return ports.ErrChatDecisionNotOffered
+		return "", ports.ErrChatDecisionNotOffered
+	}
+	// Only the token from this durable revision may consume the callback.
+	if detail.InteractionToken == "" {
+		return "", ports.ErrChatRequestNotPending
 	}
 	if input != nil {
 		if a.Kind != domain.ActivityKindUserInput || detail.InputMode != "form" || input.Action != ports.ChatInputActionAccept {
-			return ports.ErrChatDecisionNotOffered
+			return "", ports.ErrChatDecisionNotOffered
 		}
-		return nil
+		return detail.InteractionToken, nil
 	}
 	if a.Kind != domain.ActivityKindApproval {
-		return ports.ErrChatRequestNotPending
+		return "", ports.ErrChatRequestNotPending
 	}
 	codex := detail.Method == "item/commandExecution/requestApproval" && detail.CommandScopeComplete
 	acp := detail.Protocol == "acp" && detail.ToolKind == "execute" && detail.Input.Command != "" && detail.Input.Cwd != ""
 	if !codex && !acp {
-		return ports.ErrChatDecisionNotOffered
+		return "", ports.ErrChatDecisionNotOffered
 	}
 	matched := false
 	for _, option := range detail.Decisions {
 		if option.ID == decision {
 			if matched || (option.Kind != ports.ChatDecisionAllowOnce && option.Kind != ports.ChatDecisionRejectOnce) {
-				return ports.ErrChatDecisionNotOffered
+				return "", ports.ErrChatDecisionNotOffered
 			}
 			matched = true
 		}
 	}
 	if !matched {
-		return ports.ErrChatDecisionNotOffered
+		return "", ports.ErrChatDecisionNotOffered
 	}
-	return nil
+	return detail.InteractionToken, nil
 }

@@ -58,12 +58,14 @@ type interruptAttempt struct {
 }
 
 type parkedPermission struct {
+	token   string
 	options map[string]json.RawMessage
 	result  chan string
 	ready   chan struct{}
 }
 
 type parkedInput struct {
+	token   string
 	request ports.ChatInputRequest
 	result  chan ports.ChatInputResponse
 	ready   chan struct{}
@@ -1282,7 +1284,7 @@ func (c *conversation) ResolveRequest(
 	}
 	c.mu.Lock()
 	request, ok := c.pending[requestID]
-	if !ok {
+	if !ok || decision.InteractionToken != "" && decision.InteractionToken != request.token {
 		c.mu.Unlock()
 		return ports.ErrChatRequestNotPending
 	}
@@ -1306,7 +1308,7 @@ func (c *conversation) ResolveRequest(
 	eventID, err := c.recordPersistentInteraction(ctx, command)
 	if err != nil {
 		c.mu.Lock()
-		if !c.closed {
+		if !c.closed && c.pending[requestID] == nil {
 			c.pending[requestID] = request
 		}
 		c.mu.Unlock()

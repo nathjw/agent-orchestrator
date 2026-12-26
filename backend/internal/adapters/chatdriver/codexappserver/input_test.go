@@ -94,7 +94,15 @@ func TestUserInputProtocolRoundTrip(t *testing.T) {
 			t.Fatalf("invalid content accepted: %v", err)
 		}
 	}
-	if err := responder.ResolveInput(context.Background(), ev.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Bridge"}}); err != nil {
+	answer := ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"first_value": "Bridge"}, InteractionToken: "prior"}
+	if ev.InteractionToken == "" {
+		t.Fatal("missing callback identity")
+	}
+	if err := responder.ResolveInput(t.Context(), ev.RequestID, answer); !errors.Is(err, ports.ErrChatRequestNotPending) {
+		t.Fatalf("stale token consumed input: %v", err)
+	}
+	answer.InteractionToken = ev.InteractionToken
+	if err := responder.ResolveInput(context.Background(), ev.RequestID, answer); err != nil {
 		t.Fatal(err)
 	}
 	reply := srv.awaitFrame(func(f frame) bool { return f.ID != nil && string(*f.ID) == "0" && f.Method == "" })

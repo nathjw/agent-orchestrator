@@ -923,7 +923,9 @@ const (
 
 // ChatDecision is the answer to a pending request.
 type ChatDecision struct {
-	ID string
+	// InteractionToken identifies a single parked provider callback, even when its request ID is reused.
+	InteractionToken string `json:"-"`
+	ID               string
 	// Raw, when set, is sent verbatim instead of ID. Used for the object-shaped
 	// decisions some providers offer.
 	Raw []byte
@@ -966,8 +968,10 @@ func (m ChatInputMode) Valid() bool {
 // ChatInputResponse answers a structured user-input request. Content is only
 // meaningful for accept and must match the provider-supplied restricted schema.
 type ChatInputResponse struct {
-	Action  ChatInputAction
-	Content map[string]any
+	// InteractionToken identifies a single parked provider callback, even when its request ID is reused.
+	InteractionToken string `json:"-"`
+	Action           ChatInputAction
+	Content          map[string]any
 }
 
 // ChatInputRequest is a provider-neutral structured question. Schema is a flat,
@@ -1121,7 +1125,9 @@ func (f *chatProviderFailure) Unwrap() error { return f.cause }
 // Assistant message text is portable Markdown. Adapters convert native citation
 // annotations to links before emitting events or returning history.
 type ChatEvent struct {
-	Kind ChatEventKind
+	// InteractionToken identifies a single parked provider callback, even when its request ID is reused.
+	InteractionToken string `json:"-"`
+	Kind             ChatEventKind
 	// NativeUserMessageID is an adapter-proven native user record identity.
 	// Unlike ProviderItemID, it is never synthesized or namespaced by AO.
 	NativeUserMessageID string
