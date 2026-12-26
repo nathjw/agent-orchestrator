@@ -51,12 +51,18 @@ export function queueHost(editor) {
 		} else if (op === "createFileDraft" || op === "editWorkQueueItem") {
 			lab.writes.push(args);
 			const b = args.body, id = b.clientRequestId ? "wq-" + b.clientRequestId : args.scope.owner;
+			if (lab.retired === id) { reply({ status: 409, body: { code: "WORK_QUEUE_ITEM_RETIRED" } }); return true; }
 			const item = make(id, b.title, { ...b, revision: (b.revision ?? 0) + 1 });
 			if (lab.fail !== "upload") {
 				drafts.set(id, item);
 				const old = items.find(r => r.id === id);
 				if (old) Object.assign(old, item);
 				else items.unshift(item);
+			}
+			if (lab.fail === "delete") {
+				lab.retired = id;
+				drafts.delete(id);
+				items.splice(items.findIndex(i => i.id === id), 1);
 			}
 			if (lab.fail) { reply({ status: 504, body: {} }); return true; }
 			body = { item };

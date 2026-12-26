@@ -24,12 +24,11 @@ const task: Session = { id: "same-1", projectId: "same", kind: "worker", mode: "
 };
 const project = { id: "same", name: "Atlas", path: "", folderMissing: false, sessionPrefix: "a", kind: "scratch" as const };
 
-function paired(label = "Home", editor = false) {
+function paired(label = "Home", editor = false, saved = "") {
 	const host = { label, handle: label, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle: label, generation: "g" };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number) => void }[] = [];
-	let saved = "";
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
@@ -39,7 +38,9 @@ function paired(label = "Home", editor = false) {
 			const options: Record<string, object> = {
 				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex"], outputs: [] },
-				getAgentReadiness: { agents: [] }, getTaskTypes: { types: [{ type: "implementation" }] },
+				getAgentReadiness: { agents: [{ id: "codex", installation: { state: "installed" } }] },
+				getAgentModels: { agentId: "codex", models: [] }, listAgentAccounts: { accounts: [] },
+				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				getWorkflowCatalogue: { definitions: [], launchInputs: true, launchChecks: true },
 				listTaskGroups: { groups: [] }, listProjects: { projects: [project] },
 			};
@@ -286,6 +287,52 @@ function attach() {
 }
 afterEach(() => { delete window.aoDocuments; });
 
+it("keeps a FileComposer text edit and its pointer across Back after upgrade", async () => {
+	const instance = JSON.stringify([draft.id, draft.createdAt]);
+	const field = (key: string) => JSON.stringify([project.id, instance, draft.id, "queue/edit", "7", key]);
+	const legacy = JSON.stringify({ v: 1, handle: "Home", entries: [
+		[JSON.stringify([project.id, null, null, "queue-edit", null, "edits"]), [{ item: draft.id, instance, revision: "7" }]],
+		[field("draft"), { text: "Earlier phone notes", start: 0, end: 0, direction: "none", top: 0 }],
+		[field("title"), draft.title], [field("files"), []],
+	] });
+	const { view, respond, calls } = paired("Home", true, legacy);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	fireEvent.click(button(/Plan.*Revision 7/));
+	await respond("getWorkQueueItem", { item: draft });
+	for (let i = 0; i < 2; i++) {
+		fireEvent.click(button("Continue phone edits"));
+		await waitFor(() => expect(button("Attach files")).toBeEnabled());
+		expect(screen.getByLabelText("Brief")).toHaveValue("Earlier phone notes");
+		back();
+		await respond("getWorkQueueItem", { item: draft });
+	}
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", async mode => {
+	const { calls, respond } = await editQueue();
+	fireEvent.click(button(/Agent, budget/));
+	const auto = screen.getByLabelText(/Auto Review eligible/);
+	fireEvent.click(auto);
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.change(screen.getByLabelText("Supporting reviewer 1"), { target: { value: "codex" } });
+	fireEvent.click(button("Add supporting reviewer"));
+	expect(button("Save draft")).toBeDisabled();
+	if (mode === "disable") fireEvent.click(auto);
+	else fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "planning" } });
+	expect(screen.queryByLabelText("Supporting reviewer 2")).toBeNull();
+	expect(button("Save draft")).toBeEnabled();
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	await respond("getWorkQueueItem", { item: draft });
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body).toMatchObject({
+		settings: { autoReview: false, additionalReviewers: [{ harness: "codex" }] },
+	}));
+});
+
 it("keeps an offline queue edit private while reconnecting", async () => {
 	const api = await editQueue();
 	api.app.rerender(api.view(undefined, false));
@@ -298,7 +345,7 @@ it("keeps an offline queue edit private while reconnecting", async () => {
 	expect(api.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
-it("captures an orchestrator message in a private work item without posting or saving", async () => {
+it.each([false, true])("captures a private orchestrator brief with early Back = %s", async earlyBack => {
 	const { view, client, respond, calls } = paired("Home", true);
 	client.reconciled(0);
 	render(view());
@@ -312,7 +359,12 @@ it("captures an orchestrator message in a private work item without posting or s
 	await respond("getSessionConversation", { sessionId: task.id, mode: "chat", conversationId: "one",
 		turns: [], activities: [], controller: "ready", messages: [{ id: "m", kind: "message", role: "assistant", text: "Check access" }] });
 	fireEvent.click(button("Work item"));
+	if (earlyBack) {
+		back();
+		fireEvent.click(button("Queue"));
+	}
 	await respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
+	if (earlyBack) fireEvent.click(button("Continue phone draft · Orchestrator"));
 	expect(screen.getByLabelText("Brief")).toHaveValue("Check access");
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });

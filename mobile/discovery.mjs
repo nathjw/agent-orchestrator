@@ -91,6 +91,7 @@ try {
 			if (op === "events") {
 				window.disconnect = () => reply({ failure: "OFFLINE" });
 				let sequence = 0;
+				window.unrelated = () => reply({ event: { type: "session_updated", projectId: "lab-1", seq: String(++sequence) } });
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
 					tasks[0].updatedAt = "2099-01-01T00:00:00Z";

@@ -29,7 +29,7 @@ interface Props {
 	reload?: () => void;
 }
 
-interface Attempt { id: string; hash: string }
+interface Attempt { id: string; hash: string; retired?: boolean }
 
 export function QueueEditor(props: Props) {
 	const { address, latest, lane, close } = props;
@@ -81,14 +81,15 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 	const config = useLive(client, project, "queue-options/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal), { epoch });
 	const options = config.value;
-	const receipt = useLive(creating && attempt && !busy ? client : undefined, project, attempt?.id ?? "",
+	const retired = creating && attempt?.retired;
+	const receipt = useLive(creating && attempt && !retired && !busy ? client : undefined, project, attempt?.id ?? "",
 		(api, signal) => readItem(api, project, "wq-" + attempt!.id, signal), { epoch });
-	const found = creating && attempt ? receipt.value : undefined;
+	const found = creating && attempt && !retired ? receipt.value : undefined;
 	const remote = creating && files.some(f => !local(f));
 	const reason = queueIssue(form, view, item) || (remote ? "Reattach or remove files owned by the original item." :
 		options && validateWork(brief, options, form.draft ? "draft" : "queue"));
 	const blocked = !!missing || !ready || stale || !options || !!reason || config.loading || !!config.error ||
-		picking || access !== "ready" || conflict || busy || !!(creating && attempt && (receipt.loading || receipt.value !== null || receipt.error));
+		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (receipt.loading || receipt.value !== null || receipt.error));
 	const key = JSON.stringify([form, brief, client?.scope]);
 	const current = useRef(key);
 	current.current = key;
@@ -122,9 +123,16 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		return () => { live = false; };
 	}, [files, client]);
 	function dismiss() { show(undefined); approve(""); }
-	useEffect(() => { if (!ready || conflict || stale) dismiss(); }, [ready, conflict, stale, client]);
+	// Reconciliation gates Save. Submission checks the complete review identity
+	// again, so unrelated activity need not interrupt reading or clear consent.
+	useEffect(() => { dismiss(); }, [conflict, client]);
 	function change(patch: Partial<QueueForm>) {
-		store({ ...form, ...patch });
+		const next = { ...form, ...patch };
+		const { autoReview, additionalReviewers } = next.settings;
+		// Planning and disabling Auto Review both hide the reviewer controls.
+		if (!autoReview && additionalReviewers?.some(row => !row.harness))
+			next.settings = { ...next.settings, additionalReviewers: additionalReviewers.filter(row => row.harness) };
+		store(next);
 		mark(true);
 		report("");
 	}
@@ -142,7 +150,10 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 	}
 	function leave() {
 		if (busy || picking) return;
-		if (!dirty && !attempt && !conflict && !files.some(local) && (isEdit || !title && !draft.text)) clear();
+		// Older FileComposer workspaces saved changed content without a dirty bit.
+		const unchanged = isEdit ? item && title === (item.title ?? "") && draft.text === item.prompt &&
+			JSON.stringify(files) === JSON.stringify(item.attachments ?? []) : !title && !draft.text;
+		if (!dirty && !attempt && !conflict && !files.some(local) && unchanged) clear();
 		close();
 	}
 	async function submit(confirmed?: QueueReview) {
@@ -154,9 +165,14 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		report("");
 		const checked = client.version;
 		let sent = false;
+		let intent: Attempt | undefined;
 		try {
 			const result = await reviewQueue(client, address, form, brief, options, signal, item);
-			if (signal.aborted || key !== current.current || client.version !== checked || !client.writable) throw new HostError("queue", 409);
+			if (signal.aborted || key !== current.current) return;
+			if (client.version !== checked || !client.writable) {
+				report("The host refreshed during the check. Review and try again.");
+				return;
+			}
 			if (result.issues.length) {
 				if (form.draft) report(result.issues.join(" "));
 				else { approve(""); show(result); }
@@ -169,7 +185,6 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 				return;
 			}
 			const body = reviewedBody(result, consent);
-			let id: string | undefined;
 			if (creating) {
 				const hash = await digest(JSON.stringify([address.scope, body, files]));
 				if (signal.aborted) return;
@@ -177,18 +192,22 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 					const recorded = await readItem(client, project, "wq-" + attempt.id, signal);
 					if (recorded) { receipt.refresh(); return; }
 				}
-				id = attempt?.hash === hash ? attempt.id : crypto.randomUUID();
-				try { await checkpoint({ hash, id }, signal); }
+				intent = { hash, id: attempt?.hash === hash ? attempt.id : crypto.randomUUID() };
+				try { await checkpoint(intent, signal); }
 				catch { report("Couldn’t save recovery details on this phone. Nothing sent."); return; }
 			}
 			if (signal.aborted || key !== current.current) return;
 			sent = true;
-			const row = await writeQueueItem(client, address, files, body, checked, signal, item, id);
+			const row = await writeQueueItem(client, address, files, body, checked, signal, item, intent?.id);
 			if (signal.aborted) return;
 			clear();
 			saved(row);
 		} catch (cause) {
 			if (signal.aborted) return;
+			if (sent && intent && cause instanceof HostError && cause.status === 409 && cause.body?.code === "WORK_QUEUE_ITEM_RETIRED") {
+				remember({ ...intent, retired: true });
+				return;
+			}
 			if (cause instanceof HostError && cause.unsupported) disable(queueProblem(cause));
 			if (!sent && cause instanceof HostError && (cause.status === 409 || cause.status === 404)) refresh();
 			report(queueProblem(cause));
@@ -264,7 +283,11 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 		{(conflict || found) && <button className="secondary compare-edits" onClick={event =>
 			event.currentTarget.parentElement?.querySelector<HTMLElement>(".queue-conflict")?.focus()}>
 			{found ? "Review recorded item" : "Review host changes"}</button>}
-		{attempt && creating && !busy && !found && <p role="status">{receipt.value === null && !receipt.error ?
+		{retired && <>
+			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>
+			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>
+		</>}
+		{attempt && creating && !retired && !busy && !found && <p role="status">{receipt.value === null && !receipt.error ?
 			"No receipt found. Retry unchanged to reuse the request ID. Changes create a separate draft." :
 			receipt.error ? "Can’t check the previous save. Reconnect or refresh." : "Checking the previous save…"}</p>}
 		{(missing || error || expired || reason && (dirty || pending || !!item)) && <p role="alert">{missing || error ||
@@ -273,7 +296,7 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 			confirmLabel={confirm === "copy" ? "Prepare draft" : "Discard"} cancel={() => ask(undefined)} confirm={() => {
 				ask(undefined);
 				if (confirm === "copy") {
-					change({ draft: true, copy: true });
+					if (!retired) change({ draft: true, copy: true });
 					remember(undefined);
 					dismiss();
 					return;
@@ -282,7 +305,8 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 				clear();
 				if (confirm === "reload") reload?.();
 				else close();
-			}}>{confirm === "copy" ? "Keep your edits and clear approval. Reattach host files before saving." :
+			}}>{confirm === "copy" ? retired ? "Keep your edits and files. Save draft will create a new item with a fresh ID." :
+				"Keep your edits and clear approval. Reattach host files before saving." :
 				"Unsaved text, settings and file selections will be lost. Saved work stays on the host."}</Confirmation>}
 		{review && <Sheet title="Keep work pending?" close={() => { if (!busy) dismiss(); }} actions={
 			<button disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
@@ -292,7 +316,7 @@ function Editor({ host, address, latest, lane, stale, close, saved, reload, scop
 				<QueueReviewSummary review={review} host={host.label} />
 				{error && <p role="alert">{error}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
-					disabled={busy} consent={value => approve(value ? review.identity : "")} />
+					disabled={blocked} consent={value => approve(value ? review.identity : "")} />
 			</section>
 		</Sheet>}
 	</Sheet>;

@@ -14,7 +14,7 @@ import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
-import { queueScope } from "./QueueEditor";
+import { queueScope, useCreations } from "./QueueEditor";
 import "./chat.css";
 
 interface Props {
@@ -122,6 +122,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		form: "chat/" + scope.draft, version: scope.version };
 	const origin = "orchestrator";
 	const [work, seed] = useDraft(queueScope(scope.project, origin));
+	const [creations, list] = useCreations(scope.project);
 	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
 	const [echo, show] = useState<Echo>();
 	const [link, inspect] = useState("");
@@ -216,8 +217,11 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
 						turn={turns.get(item.turnId ?? "")} open={visit}
 						capture={nav && row.kind === "orchestrator" && scope.project ? text => {
-							if (work.text) { report("Finish your earlier orchestrator draft in Queue before capturing another."); return; }
-							seed({ ...work, text });
+							// Back can close the loading sheet before the editor mounts.
+							if (!creations.some(c => c.draft === origin)) {
+								list([...creations, { draft: origin, lane: "" }]);
+								if (!work.text) seed({ ...work, text });
+							}
 							nav.open({ kind: "brief", lane: "", origin });
 						} : undefined} preview={open} handle={handle}
 						quote={closed ? undefined : text => {

@@ -72,8 +72,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	if (preview?.panel && preview.panel.active !== active || active && !defaults.reviewers.length)
 		issues.push("The review policy changed. Check the reviewers again.");
 	if (queue?.draft) return { options, preview, issues, identity: "" };
-	const ids = [...new Set([worker, ...(active ? defaults.reviewers.map(r => r.harness) : []),
-		...queue?.settings.taskAgents?.map(a => a.harness) ?? []])];
+	// Queue presets are available to the lead on demand. Only check the launch team.
+	const ids = [...new Set([worker, ...(active ? defaults.reviewers.map(r => r.harness) : [])])];
 	if (!ids.every(known)) return { options, preview, issues: ["Check the saved agent and reviewer choices on Desktop."], identity: "" };
 	const [{ body }, costs] = await Promise.all([
 		api.read("ensureAgentReadiness", { agentIds: ids }, signal),
