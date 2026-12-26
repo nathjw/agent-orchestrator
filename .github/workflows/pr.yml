@@ -64,7 +64,7 @@ jobs:
   android:
     name: Android APK, pairing, live tasks and adaptive navigation
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - *checkout
       - *node
@@ -94,6 +94,11 @@ jobs:
         env:
           GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
         run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
+      - name: Build and independently verify disposable release candidates
+        run: |
+          bash android/candidates.sh "$RUNNER_TEMP/candidates"
+          export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
+          python3 -m unittest discover -s scripts -p 'test_android_release.py'
       - name: Check adaptive layouts and keyboard focus under WebView CSP
         run: |
           npx playwright install --with-deps --only-shell chromium
@@ -119,6 +124,7 @@ jobs:
       - name: Launch offline and test pairing, resize, recreation and Android Back
         run: |
           sudo chown "$USER" /dev/kvm
+          export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
           bash android/emulator-smoke.sh
 
   frontend:

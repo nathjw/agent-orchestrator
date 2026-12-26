@@ -35,4 +35,7 @@ timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot
 timeout 120 adb shell cmd activity wait-for-broadcast-idle
 timeout 120 bash smoke.sh
 timeout 240 python3 pairing-smoke.py
+if [[ -n ${AO_ANDROID_CANDIDATES:-} ]]; then
+  timeout 300 python3 -u pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"
+fi
 timeout 300 python3 pairing-smoke.py --adaptive

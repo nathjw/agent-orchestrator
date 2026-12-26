@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
 import java.io.ByteArrayOutputStream
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -38,6 +39,27 @@ class AdaptiveTest {
     private fun text(label: String) = node(By.textContains(label), label)
     private fun button(label: String) = node(By.clazz("android.widget.Button").text(label), label)
     private fun reply() = By.clazz("android.widget.EditText").text("CheckRoute")
+
+    private fun focusedEditor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null) return null
+        if (node.isFocused && node.isEditable) return node
+        for (i in 0 until node.childCount) {
+            focusedEditor(node.getChild(i))?.let { return it }
+        }
+        return null
+    }
+
+    // WebView can expose the focused draft before its selection is ready.
+    // Even after idle, findFocus may return the selection cached before a key.
+    private fun awaitReply(text: String, position: Int, phase: String) {
+        val ready = Condition<UiDevice, Boolean> {
+            val field = focusedEditor(test.uiAutomation.rootInActiveWindow)
+            field != null && field.refresh() && field.isFocused &&
+                field.text?.toString() == text &&
+                field.textSelectionStart == position && field.textSelectionEnd == position
+        }
+        check(device.wait(ready, 10_000)) { "Missing reply cursor $phase" }
+    }
 
     private fun resize(size: String) {
         device.executeShellCommand("wm size $size")
@@ -124,8 +146,9 @@ class AdaptiveTest {
         node(By.clazz("android.widget.EditText"), "reply").click()
         node(By.clazz("android.widget.EditText").focused(true), "focused reply")
         device.executeShellCommand("input text CheckRoute")
-        node(reply(), "edited reply")
-        device.pressDPadLeft()
+        awaitReply("CheckRoute", 10, "after typing")
+        check(device.pressDPadLeft())
+        awaitReply("CheckRoute", 9, "before resize")
         resize("1440x2110")
         node(reply(), "split window reply")
         resize("reset")
@@ -136,15 +159,15 @@ class AdaptiveTest {
         node(reply(), "large type reply")
         device.executeShellCommand("settings put system font_scale 1.0")
         text("Offline map coverage")
-        node(reply().focused(true), "reply before restart")
+        awaitReply("CheckRoute", 9, "before restart")
     }
 
     @Test fun restoreAndNavigate() {
         launch()
-        node(reply().focused(true), "restored draft")
+        awaitReply("CheckRoute", 9, "after restart")
         device.executeShellCommand("input text X")
         val edited = By.clazz("android.widget.EditText").text("CheckRoutXe")
-        node(edited, "restored cursor")
+        awaitReply("CheckRoutXe", 10, "after insertion")
         // Explicitly leave the input before exercising app Back.
         device.pressKeyCode(KeyEvent.KEYCODE_TAB)
         check(device.wait(Until.gone(By.clazz("android.widget.EditText").focused(true)), 5000))

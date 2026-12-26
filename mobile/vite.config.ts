@@ -23,12 +23,14 @@ export default defineConfig({
 			if (isBuiltin(id) || /^electron(\/|$)/.test(id)) this.error("Desktop dependency: " + id);
 		},
 		generateBundle() {
+			const production = Array.from(this.getModuleIds()).some(id => id.endsWith("/mobile/src/main.tsx"));
 			for (const id of this.getModuleIds()) {
 				if (id.includes("browser-external")) {
 					this.error("External mobile dependency: " + id);
 				}
 				if (id.startsWith("\0")) continue;
 				const path = relative(workspace, id).replaceAll("\\", "/");
+				if (production && /^mobile\/src\/(test\/|.*\.test\.)/.test(path)) this.error("Test dependency: " + path);
 				if (/^(mobile\/(src\/|index\.html$)|packages\/product-ui\/src\/)/.test(path)) continue;
 				if (["frontend/src/renderer/components/chat/messageAttachments.ts", "frontend/src/renderer/lib/file-media.ts",
 					"packages/shared/files/file-formats.ts", "packages/shared/files/diff-parser.ts", "packages/shared/artifacts/links.ts", "packages/shared/artifacts/deliverables.ts", "frontend/assets/ao-logo.svg", "frontend/src/styles/tokens.css", "frontend/src/renderer/lib/sse-backoff.ts"].includes(path)) continue;
