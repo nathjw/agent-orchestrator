@@ -28983,7 +28983,10 @@ export interface operations {
     };
     resumeAgent: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Resume only this revision of an open task. Never reopen completed work or release queue holds. */
+                expectedOpenRevision?: number;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -29000,6 +29003,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResumeAgentResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

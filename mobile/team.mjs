@@ -31,7 +31,11 @@ export function teamHost() {
 			case "listCoordinationWork": return { requests: [{ callerSessionId: lead.id, id: "request",
 				targetSessionId: worker.id, phase: "finished", operation: "survey", outcome: "completed", turnId: turn.id }] };
 			case "listReports": return { reports: [{ id: "r", state: "done", projectId: lead.projectId,
-				sessionId: agent.id, note: "Checked the northern approach.", createdAt: turn.requestedAt }] };
+				sessionId: agent.id, note: "Checked the northern approach.", createdAt: turn.requestedAt },
+				{ id: "refs", projectId: lead.projectId, sessionId: agent.id, createdAt: turn.requestedAt, outputs: [
+					{ kind: "artifact", label: "Survey log", reference: "survey.md" },
+					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
+				] }] };
 			case "getSessionConversation": return { sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
 				mode: "chat", controller: "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
 				activities: args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
@@ -53,7 +57,9 @@ export function teamHost() {
 				if (args.command === "hold") stopping = true;
 				else { lifecycle = "open"; exited = true; revision++; }
 				return { task };
-			case "resumeAgent": writes.push(op); exited = false; return { ok: true, sessionId: lead.id };
+			case "resumeAgent":
+				if (args.expectedOpenRevision !== revision) throw new Error("Wrong resume revision");
+				writes.push(op); exited = false; return { ok: true, sessionId: lead.id };
 		}
 	};
 }
@@ -97,6 +103,9 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await page.getByText(/user input · resolved/).waitFor();
 	await button("Team").click();
 	await page.getByText("Checked the northern approach.").waitFor();
+	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
+		await page.getByText(text, { exact: true }).waitFor();
+	await page.getByText("Survey log", { exact: true }).evaluate(el => el.closest(".team-member").scrollIntoView({ block: "start" }));
 	await capture("team-compact");
 	await unfold();
 	await capture("team-expanded");

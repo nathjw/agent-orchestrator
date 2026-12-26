@@ -20,6 +20,7 @@ internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
     val stream: Boolean = false,
+    val taskLifecycle: Boolean = false,
     val noContent: Boolean = false,
     val upload: Upload? = null,
     val edit: Boolean = false,
@@ -75,11 +76,16 @@ internal class Operation private constructor(
                         .addQueryParameter("callerSessionId", args.identifier("callerSessionId"))
                         .addQueryParameter("limit", "100").build())
                 }
-                "getTaskCostLimit", "resumeAgent" -> {
+                "getTaskCostLimit" -> {
                     fields("sessionId")
-                    val id = args.identifier("sessionId")
-                    if (name == "resumeAgent") Operation(route("sessions/$id/resume-agent"), "")
-                    else Operation(route("sessions/$id/cost-limit"))
+                    Operation(route("sessions/${args.identifier("sessionId")}/cost-limit"))
+                }
+                "resumeAgent" -> {
+                    fields("sessionId", "expectedOpenRevision")
+                    val revision = if (args["expectedOpenRevision"] == 0.0) 0L else args.positive("expectedOpenRevision")
+                    val url = route("sessions/${args.identifier("sessionId")}/resume-agent").newBuilder()
+                        .addQueryParameter("expectedOpenRevision", revision.toString()).build()
+                    Operation(url, "", taskLifecycle = true)
                 }
                 "applyTaskCommand" -> {
                     fields("sessionId", "command", "expectedRevision", "requestId")
@@ -87,7 +93,7 @@ internal class Operation private constructor(
                     require(creationId.matches(args.text("requestId")))
                     val revision = if (args["expectedRevision"] == 0.0) 0L else args.positive("expectedRevision")
                     val body = args.filterKeys { it != "sessionId" } + ("expectedRevision" to revision)
-                    Operation(route("sessions/${args.identifier("sessionId")}/workflow"), json.toJson(body))
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow"), json.toJson(body), taskLifecycle = true)
                 }
                 "resolveSessionConversationInput", "resolveSessionConversationApproval" -> {
                     val approval = name == "resolveSessionConversationApproval"

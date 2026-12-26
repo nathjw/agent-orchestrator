@@ -13759,6 +13759,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Resume only this revision of an open task. Never reopen completed
+          work or release queue holds.
+        in: query
+        name: expectedOpenRevision
+        schema:
+          description: Resume only this revision of an open task. Never reopen completed
+            work or release queue holds.
+          format: int64
+          minimum: 0
+          type: integer
       responses:
         "200":
           content:
@@ -13766,6 +13776,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResumeAgentResponse'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:

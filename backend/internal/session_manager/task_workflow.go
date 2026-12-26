@@ -480,8 +480,40 @@ func (m *Manager) ResumeTaskWithMode(ctx context.Context, id domain.SessionID) (
 	if err := m.ReopenTaskForResume(ctx, id); err != nil {
 		return RestoreResult{}, err
 	}
+	return m.resumeTaskExecution(ctx, id, nil)
+}
+
+// ResumeOpenTaskWithMode resumes only the reviewed open task. In particular,
+// it never calls ReopenTaskForResume, even for a cancelled queue lead.
+func (m *Manager) ResumeOpenTaskWithMode(ctx context.Context, id domain.SessionID, revision int64) (RestoreResult, error) {
+	return m.resumeTaskExecution(ctx, id, &revision)
+}
+
+// checkOpenResume runs under the same agent lease that excludes lifecycle
+// changes during launch, including when a missing workspace must be restored.
+func (m *Manager) checkOpenResume(ctx context.Context, rec domain.SessionRecord, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	task, err := m.taskState(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if task.TaskID != rec.ID || task.Revision != *expected || task.Lifecycle != domain.TaskOpen || task.Operation != nil ||
+		rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.WorkQueueCancelled || rec.ExecutionBlocked() {
+		return domain.ErrTaskChanged
+	}
+	return nil
+}
+
+func (m *Manager) resumeTaskExecution(ctx context.Context, id domain.SessionID, expected *int64) (RestoreResult, error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
+		return RestoreResult{}, err
+	}
+	// Reject stale reviews before even inspecting or recreating the workspace.
+	// The launch paths repeat this check after acquiring the agent lease.
+	if err := m.checkOpenResume(ctx, rec, expected); err != nil {
 		return RestoreResult{}, err
 	}
 	if m.taskWorkflow != nil && rec.Kind == domain.KindWorker && rec.Metadata.WorkspacePath != "" {
@@ -490,10 +522,10 @@ func (m *Manager) ResumeTaskWithMode(ctx context.Context, id domain.SessionID) (
 			return RestoreResult{}, err
 		}
 		if missing {
-			return m.restoreExecutionWithMode(ctx, id)
+			return m.restoreExecutionForRevision(ctx, id, expected)
 		}
 	}
-	return m.ResumeAgentWithMode(ctx, id)
+	return m.resumeAgentWithMode(ctx, id, expected)
 }
 
 // CompleteSettledTasks evaluates delivery evidence through the same command as

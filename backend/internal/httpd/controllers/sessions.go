@@ -1558,7 +1558,29 @@ func (c *SessionsController) resumeAgent(w http.ResponseWriter, r *http.Request)
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/resume-agent")
 		return
 	}
-	out, err := c.Svc.ResumeAgent(r.Context(), sessionID(r))
+	var out sessionsvc.ResumeAgentOutcome
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query["expectedOpenRevision"]) > 1 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_TASK_REVISION", "Expected one task revision", nil)
+		return
+	}
+	if query.Has("expectedOpenRevision") {
+		revision, parseErr := strconv.ParseInt(query.Get("expectedOpenRevision"), 10, 64)
+		if parseErr != nil || revision < 0 {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_TASK_REVISION", "Expected a nonnegative task revision", nil)
+			return
+		}
+		guarded, ok := c.Svc.(interface {
+			ResumeOpenTask(context.Context, domain.SessionID, int64) (sessionsvc.ResumeAgentOutcome, error)
+		})
+		if !ok {
+			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/resume-agent")
+			return
+		}
+		out, err = guarded.ResumeOpenTask(r.Context(), sessionID(r), revision)
+	} else {
+		out, err = c.Svc.ResumeAgent(r.Context(), sessionID(r))
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

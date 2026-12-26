@@ -982,3 +982,31 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage,
 	}
 	return st.Store, same
 }
+
+func TestAndroidResumeRequiresOpenRevision(t *testing.T) {
+	m, st, chat, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	id := ids[0]
+	before, err := m.taskState(t.Context(), id)
+	require.NoError(t, err)
+	completed, err := completeChatTask(t.Context(), m, id)
+	require.NoError(t, err)
+	require.NotEqual(t, before.Revision, completed.Revision)
+	_, err = m.ResumeOpenTaskWithMode(t.Context(), id, before.Revision)
+	require.ErrorIs(t, err, domain.ErrTaskChanged)
+	current, err := m.taskState(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, domain.TaskCompleted, current.Lifecycle)
+	_, err = m.ResumeOpenTaskWithMode(t.Context(), id, current.Revision)
+	require.ErrorIs(t, err, domain.ErrTaskChanged)
+	require.False(t, chat.HasLiveChatController(id))
+	require.NoError(t, m.ReopenTaskForResume(t.Context(), id))
+	open, err := m.taskState(t.Context(), id)
+	require.NoError(t, err)
+	_, err = m.ResumeOpenTaskWithMode(t.Context(), id, before.Revision)
+	require.ErrorIs(t, err, domain.ErrTaskChanged)
+	require.False(t, chat.HasLiveChatController(id))
+	_, err = m.ResumeOpenTaskWithMode(t.Context(), id, open.Revision)
+	require.NoError(t, err)
+	require.True(t, chat.HasLiveChatController(id))
+}

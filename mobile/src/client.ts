@@ -58,7 +58,7 @@ interface TaskWrites {
 	resolveSessionConversationApproval: Path<"resolveSessionConversationApproval"> & Interaction &
 		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
 	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] & { command: "hold" | "release_hold" };
-	resumeAgent: Path<"resumeAgent">;
+	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
 }
 interface Reads {
 	getTaskCostLimit: Path<"getTaskCostLimit">;
@@ -220,7 +220,8 @@ export class PairedClient {
 				timer = setTimeout(() => {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
-				}, consume ? 40000 : ["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft"].includes(op) ? 140000 : 30000);
+				}, consume ? 40000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
+					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "editFileDraft"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {

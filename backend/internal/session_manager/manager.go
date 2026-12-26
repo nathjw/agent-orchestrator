@@ -3492,7 +3492,11 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 // native resume, a saved-prompt fallback, or a fresh launch. The fallible I/O
 // runs before any durable session write, so a failure never resurrects the row
 // or destroys the worktree (it may hold the agent's prior work).
-func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.restoreExecutionForRevision(ctx, id, nil)
+}
+
+func (m *Manager) restoreExecutionForRevision(ctx context.Context, id domain.SessionID, expected *int64) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -3513,6 +3517,9 @@ func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.Sessio
 	}
 	if !ok {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotFound)
+	}
+	if err := m.checkOpenResume(ctx, rec, expected); err != nil {
+		return RestoreResult{}, err
 	}
 	releaseHarness, err := m.beginHarnessUse(rec.Harness)
 	if err != nil {
@@ -3878,7 +3885,11 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 // Unlike RestoreWithMode, it preserves the existing worktree and terminal
 // identity and never changes the durable terminated flag as an intermediate
 // step.
-func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	return m.resumeAgentWithMode(ctx, id, nil)
+}
+
+func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, expected *int64) (result RestoreResult, err error) {
 	if !m.DispatchGate.Enter() {
 		return RestoreResult{}, dispatch.ErrPaused
 	}
@@ -3909,6 +3920,9 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 	}
 	if !ok {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, ErrNotFound)
+	}
+	if err := m.checkOpenResume(ctx, rec, expected); err != nil {
+		return RestoreResult{}, err
 	}
 	if rec.HibernatedAt != nil && m.persistentHostReconcileDone != nil {
 		select {

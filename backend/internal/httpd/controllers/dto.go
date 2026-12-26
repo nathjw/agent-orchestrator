@@ -1313,6 +1313,11 @@ type ExitAgentResponse struct {
 	Session   SessionView      `json:"session"`
 }
 
+// ResumeAgentQuery optionally restricts a human resume to an already-open revision.
+type ResumeAgentQuery struct {
+	ExpectedOpenRevision int64 `query:"expectedOpenRevision,omitempty" minimum:"0" description:"Resume only this revision of an open task. Never reopen completed work or release queue holds."`
+}
+
 // ResumeAgentResponse is the body of POST /api/v1/sessions/{sessionId}/resume-agent.
 type ResumeAgentResponse struct {
 	OK         bool                       `json:"ok"`

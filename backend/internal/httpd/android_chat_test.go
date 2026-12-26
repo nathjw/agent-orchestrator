@@ -135,3 +135,16 @@ func TestAndroidChatTwoClients(t *testing.T) {
 		t.Fatal("expected interrupted turn and follow-up")
 	}
 }
+
+func TestAndroidGuardedResume(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Sessions: &androidSessions{}}, ControlDeps{})
+	for query, want := range map[string]int{"": 200, "?expectedOpenRevision=3": 200, "?expectedOpenRevision=2": 409, "?expectedOpenRevision=": 400, "?expectedOpenRevision=-1": 400, "?expectedOpenRevision=3&expectedOpenRevision=2": 400} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/lab-1/resume-agent"+query, nil)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("resume %q: %d want %d", query, rec.Code, want)
+		}
+	}
+}

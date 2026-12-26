@@ -112,8 +112,8 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --team
-(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver -run '^TestAndroid(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope)$')
-(cd backend && go test ./internal/httpd -run ^TestAndroidChatTwoClients$)
+(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary

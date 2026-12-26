@@ -29,8 +29,12 @@ function Member({ lead, row, client, nav, work, reports }: Props & { row: Sessio
 			{w.resultExcerpt && <pre>{w.resultExcerpt}</pre>}
 			{(w.blockedReason || w.errorMessage) && <p>{w.blockedReason || w.errorMessage}</p>}
 		</div>)}
-		{reports.map(r => <div key={r.id}><small>Report · {r.state} · {new Date(r.createdAt).toLocaleString()}</small>
-			<pre>{r.note || r.message}</pre></div>)}
+		{reports.map(r => <div key={r.id}><small>Report{r.state && " · " + r.state} · {new Date(r.createdAt).toLocaleString()}</small>
+			{(r.note || r.message) && <pre>{r.note || r.message}</pre>}
+			{r.outputs?.map((output, index) => <div key={index}>
+				<strong>{output.label || output.kind.replaceAll("_", " ")}</strong>
+				<pre>{output.reference}</pre>
+			</div>)}</div>)}
 		<button className="secondary" onClick={() => open()}><MessageSquareIcon />
 			{chat ? "Open conversation" : "Open summary"} · {row === lead ? "Lead" : title(row)}</button>
 	</section>;

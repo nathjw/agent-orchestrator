@@ -141,7 +141,7 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 			const sessionId = lead.id;
 			setUncertain(true);
 			if (action === "resume") {
-				const { body } = await client.write("resumeAgent", { sessionId }, version, controller.signal);
+				const { body } = await client.write("resumeAgent", { sessionId, expectedOpenRevision: confirm.revision }, version, controller.signal);
 				if (!body.ok || body.sessionId !== sessionId) throw new Error();
 			} else {
 				const { body } = await client.write("applyTaskCommand", { sessionId, command: action,

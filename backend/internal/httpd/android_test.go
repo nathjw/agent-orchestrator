@@ -198,6 +198,13 @@ func (*androidSessions) ApplyTaskCommand(_ context.Context, r taskworkflow.Reque
 func (*androidSessions) RecoverTaskOperation(context.Context, domain.SessionID, string) (domain.TaskWorkflow, error) {
 	panic("unexpected recovery")
 }
+func (s *androidSessions) ResumeOpenTask(ctx context.Context, id domain.SessionID, revision int64) (session.ResumeAgentOutcome, error) {
+	if revision != 3 {
+		return session.ResumeAgentOutcome{}, apierr.Conflict("TASK_CHANGED", "Changed", nil)
+	}
+	return s.ResumeAgent(ctx, id)
+}
+
 func (s *androidSessions) ResumeAgent(ctx context.Context, id domain.SessionID) (session.ResumeAgentOutcome, error) {
 	row, err := s.Get(ctx, id)
 	return session.ResumeAgentOutcome{Session: row, Mode: "native"}, err
