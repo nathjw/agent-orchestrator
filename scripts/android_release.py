@@ -91,9 +91,11 @@ def check_assets(apk, info):
 
 
 def check_webview(dex):
-    # With the pinned D8, our only inspection switch is a literal false.
-    calls = re.findall(r"^([^\n]*)\n[^\n]*invoke-static \{(v\d+)\}, Landroid/webkit/WebView;\.setWebContentsDebuggingEnabled:", dex, re.M)
-    if (len(calls) != 1 or f"const/4 {calls[0][1]}, #int 0 " not in calls[0][0]
+    # Count the target independently of opcode and register syntax, including
+    # adjacent calls and invoke-static/range. D8 emits a literal false for AO.
+    target = "Landroid/webkit/WebView;.setWebContentsDebuggingEnabled:"
+    disabled = r"const/4 (v\d+), #int 0 [^\n]*\n[^\n]*invoke-static \{\1\}, " + re.escape(target)
+    if (dex.count(target) != 1 or not re.search(disabled, dex)
             or ";.addJavascriptInterface:" in dex or "Landroidx/test/" in dex):
         raise ValueError("Expected production WebView with debugging disabled")
 

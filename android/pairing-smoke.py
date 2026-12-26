@@ -183,6 +183,11 @@ def launch_candidate(name):
     adb("shell", "am", "start", "-W", "-S", "-n", component)
 
 
+def check_about(version):
+    label = "Agent Orchestrator · Android " + version
+    find(label, lambda node: label in (node["text"], node["content-desc"]))
+
+
 def settings_spacing():
     # WebView 124 can report unchecked even for selected checkboxes. Compare
     # the actual layout of the same controls at the same screen size.
@@ -202,7 +207,7 @@ def check_upgrade():
     find("project search filter before upgrade", saved)
     tap(text("More"))
     tap(text("Settings"))
-    text("Android 1.2.3-rc.1")
+    check_about("1.2.3-rc.1")
     regular = settings_spacing()
     tap(text("Appearance and spacing"))
     tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
@@ -225,7 +230,7 @@ def check_upgrade():
     text("Survey creek crossings")
     tap(text("More"))
     tap(text("Settings"))
-    text("Android 1.2.3")
+    check_about("1.2.3")
     if abs(settings_spacing() - compact) > 2:
         raise RuntimeError("Compact spacing was lost on update")
     if registrations != 1 or health_checks <= before:

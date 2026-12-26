@@ -76,10 +76,13 @@ class AndroidReleaseTest(unittest.TestCase):
                 apk.check_manifest(info, badge.replace(value, "other"), tree)
 
     def test_rejects_debug_bridges_and_invalid_apk(self):
-        dex = "const/4 v3, #int 0 // #0\ninvoke-static {v3}, Landroid/webkit/WebView;.setWebContentsDebuggingEnabled:"
+        call = "invoke-static {v3}, Landroid/webkit/WebView;.setWebContentsDebuggingEnabled:(Z)V"
+        dex = "const/4 v3, #int 0 // #0\n" + call
         apk.check_webview(dex)
-        for invalid in (dex.replace("#int 0", "#int 1"), dex + ";.addJavascriptInterface:", ""):
-            with self.assertRaises(ValueError):
+        enable = "const/4 v3, #int 1 // #1\n" + call.replace("invoke-static", "invoke-static/range")
+        for invalid in (dex.replace("#int 0", "#int 1"), dex.replace("{v3}", "{v4}"),
+                        dex + "\n" + enable, dex + "\n" + call, dex + ";.addJavascriptInterface:", ""):
+            with self.subTest(dex=invalid), self.assertRaises(ValueError):
                 apk.check_webview(invalid)
         with self.assertRaises(zipfile.BadZipFile):
             apk.inspect(io.BytesIO(b"invalid"), {})
