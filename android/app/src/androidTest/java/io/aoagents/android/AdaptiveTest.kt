@@ -5,7 +5,9 @@ import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Test
 
@@ -99,8 +101,15 @@ class AdaptiveTest {
         button("More").click()
         resize(expanded)
         check(button("Queue").visibleBounds.right > 1400)
+        val fullWidth = button("Tasks").visibleBounds.width()
         button("Test separating fold").click()
-        button("Tasks").click()
+        // Tasks stays in the accessibility tree while the bar moves to one pane.
+        // Its old center hits More once the fold takes effect.
+        val foldedTasks = Condition<UiDevice, UiObject2?> { screen ->
+            screen.findObject(By.clazz("android.widget.Button").text("Tasks"))
+                ?.takeIf { it.visibleBounds.width() in 1..(fullWidth / 2) }
+        }
+        checkNotNull(device.wait(foldedTasks, 10_000)) { "Tasks did not move into the folded pane" }.click()
         text("Compare tile providers").click()
         text("Reply to lead")
         check(text("Tune map contrast").visibleBounds.right <= 1090)
