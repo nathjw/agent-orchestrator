@@ -61,9 +61,33 @@ jobs:
       - run: npm ci
       - run: scripts/workflow-acceptance.sh journeys
 
+  android:
+    name: Android debug APK and offline launch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *node
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+      - run: npm ci --ignore-scripts
+      - run: npm --prefix mobile run typecheck
+      - run: npm --prefix mobile test
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
+      - name: Build mobile assets, lint, unit test and assemble debug APK
+        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
+      - name: Launch the APK offline
+        run: |
+          sudo chown "$USER" /dev/kvm
+          bash android/emulator-smoke.sh
+
   frontend:
     name: Frontend
-    needs: [frontend-build, frontend-tests, journeys]
+    needs: [frontend-build, frontend-tests, journeys, android]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -72,6 +96,7 @@ jobs:
           test "${{ needs.frontend-build.result }}" = success
           test "${{ needs.frontend-tests.result }}" = success
           test "${{ needs.journeys.result }}" = success
+          test "${{ needs.android.result }}" = success
 
   validation:
     name: Go validation and CI tools

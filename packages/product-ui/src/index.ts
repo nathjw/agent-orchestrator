@@ -19,3 +19,4 @@ export * from "./SessionInspectorView";
 export * from "./SessionsBoardView";
 export * from "./TaskComposerView";
 export * from "./resource-presentation";
+export * from "./UnpairedHostView";

@@ -1,0 +1,46 @@
+@import "../../frontend/src/styles/tokens.css";
+
+* { box-sizing: border-box; }
+body {
+	margin: 0;
+	background: var(--background);
+	color: var(--foreground);
+	font: 1rem/1.45 system-ui, sans-serif;
+}
+main {
+	max-width: 32rem;
+	margin: auto;
+	padding: clamp(1rem, 5vw, 2rem);
+	min-height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 1.75rem;
+}
+header {
+	display: flex;
+	align-items: center;
+	gap: .75rem;
+	font-size: 1.125rem;
+	font-weight: 600;
+}
+section, fieldset { display: grid; gap: 1rem; }
+h1, p, fieldset { margin: 0; }
+h1 { font-size: 1.6rem; line-height: 1.2; letter-spacing: -.025em; }
+p { color: var(--muted-foreground); }
+fieldset { min-width: 0; border: 0; padding: 0; }
+label, [role="status"] { font-size: .9375rem; }
+button, input {
+	display: block;
+	border-radius: var(--radius);
+	width: 100%;
+	min-height: 3rem;
+	font: inherit;
+	padding: .625rem var(--space-4);
+}
+input { background: var(--card); border: 1px solid #3a3f46; margin-top: .375rem; }
+button { font-weight: 600; background: #99c1ff; color: #0c203b; border: 0; }
+button:disabled { background: #243448; color: #a7bddd; }
+@media (min-width: 38rem) {
+	section { background: var(--sidebar); padding: 2rem; border: 1px solid var(--border); border-radius: 1.25rem; }
+}

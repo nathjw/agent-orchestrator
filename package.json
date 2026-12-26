@@ -17,6 +17,7 @@
 	},
 	"workspaces": [
 		"frontend",
+		"mobile",
 		"packages/product-ui"
 	],
 	"overrides": {

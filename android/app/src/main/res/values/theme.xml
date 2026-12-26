@@ -1,0 +1,8 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#151618</item>
+        <item name="android:colorAccent">#99C1FF</item>
+    </style>
+    <string name="boot_error">Couldn’t start Agent Orchestrator. Update Android System WebView and try again.</string>
+    <string name="retry">Try again</string>
+</resources>

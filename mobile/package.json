@@ -1,0 +1,27 @@
+{
+	"name": "@aoagents/mobile",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"test": "vitest run",
+		"typecheck": "tsgo --noEmit"
+	},
+	"dependencies": {
+		"@aoagents/product-ui": "file:../packages/product-ui",
+		"motion": "^14.14.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
+	},
+	"devDependencies": {
+		"@testing-library/jest-dom": "^8.0.0",
+		"@testing-library/react": "^16.3.3",
+		"@types/node": "^24.19.2",
+		"@types/react": "^19.3.0",
+		"@types/react-dom": "^19.3.0",
+		"@typescript/native-preview": "7.0.0-dev.20260707.2",
+		"jsdom": "^31.0.1",
+		"vite": "^8.3.8",
+		"vitest": "^5.1.1"
+	}
+}
