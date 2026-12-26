@@ -70,6 +70,7 @@ try {
 				return queueMicrotask(() => this.onmessage?.({ data }));
 			}
 			if (op === "remember") return;
+			if (op === "reconnect") host.status = window.runLab?.offline ? "OFFLINE" : "ONLINE";
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
 			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: "b".repeat(36) });

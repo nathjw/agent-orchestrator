@@ -107,11 +107,16 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const trigger = useRef<HTMLElement | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
+	// Keep the same portal and detail mounted while folding a focused
+	// reply. Neither pane can reload its in-memory snapshot offline.
+	const [reply, setReply] = useState<Route>();
+	const foldedReply = !size.split && !!preview && reply === route;
 	const overview = !detail && size.split && screen.overview;
 	const dual = !!overview || !!detail && (compare || !!preview || !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
 	function back() {
+		if (foldedReply) { setReply(undefined); return true; }
 		if (preview) { preview(); return true; }
 		if (compare) { setEditing(false); save([...before, { ...route, compare: false }]); }
 		else if (before.length) save(before);
@@ -145,7 +150,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	const showSide = !!preview && dual || compare && (dual || editing);
+	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
 	const showDetail = !!overview || !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
@@ -159,13 +164,6 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
-		// Moving a queue item to another lane remounts its button. Restore
-		// focus by item identity when the original opener no longer exists.
-		if (!detail && prior?.kind === "item" && route.page === "Queue" && !trigger.current?.isConnected) {
-			const rows = content.current?.querySelectorAll<HTMLElement>(".master .queue-row");
-			trigger.current = Array.from(rows ?? []).find(row => row.dataset.anchor === prior.item) ?? null;
-			trigger.current?.scrollIntoView?.({ block: "nearest" });
-		}
 		if (!detail && trigger.current?.isConnected && trigger.current !== document.body) {
 			trigger.current.focus({ preventScroll: true });
 			trigger.current = null;
@@ -190,7 +188,11 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
-				style={dual ? size.grid : undefined}>
+				style={dual ? size.grid : undefined}
+				onFocusCapture={event => {
+					if (size.split) setReply(event.target.matches(".companion .chat :is(textarea,input)") ? route : undefined);
+				}}
+				onBlurCapture={event => { if (size.split && event.relatedTarget) setReply(undefined); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
 					{screen.list(navigation)}
 				</div>
@@ -209,7 +211,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 							{size.split && !compare && !preview && <button className="ghost" onClick={() => collapse(!collapsed)}>
 								{collapsed ? "Show list" : "Hide list"}</button>}
 						</div>
-						<Companion.Provider value={size.split ? { pane, show: showPreview } : undefined}>
+						<Companion.Provider value={size.split || foldedReply ? { pane, show: showPreview } : undefined}>
 							{screen.detail?.(detail, navigation)}
 						</Companion.Provider>
 					</>}

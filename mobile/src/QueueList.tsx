@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
 import { useQueueEdits } from "./FileScreens";
@@ -7,7 +7,7 @@ import { Confirmation } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useView } from "./Workspace";
 import { TextField } from "./WorkFields";
-import type { Navigation } from "./Shell";
+import type { Detail, Navigation } from "./Shell";
 import { impact } from "./queueActions";
 import { QueueRow } from "./QueueRow";
 import { itemTitle, queueState, type Queue, type Summary } from "./queue";
@@ -76,8 +76,10 @@ function QueueControl({ view }: { view: Queue }) {
 	</>;
 }
 
+const pageSize = 30;
+
 export function QueueList({ nav }: { nav: Navigation }) {
-	const { project, client, query, state, view, refresh, busy, incompatible } = useQueue(true)!;
+	const { project, client, query, state, view, refresh, busy, incompatible, epoch } = useQueue(true)!;
 	const { edit, show } = useLaneEditor();
 	const [creations] = useCreations(project);
 	const [edits] = useQueueEdits(project);
@@ -91,11 +93,52 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		.some(s => s?.toLowerCase().includes(term));
 	const filtered = (tab === "History" ? state?.history : state?.alerts)?.filter(matches) ?? [];
 	const missing = view && !query.error ? edits.filter(e => !view.items.some(i => i.id === e.item)) : [];
+	const visibleItems = (name: string, items: Summary[]) => term && !name.toLowerCase().includes(term) ? items.filter(matches) : items;
+	const previous = useRef(nav.route.detail);
+	const [returnTo, setReturnTo] = useState<Extract<Detail, { kind: "item" }>>();
+	const target = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		const prior = previous.current;
+		previous.current = nav.route.detail;
+		setReturnTo(nav.route.page === "Queue" && !nav.route.detail && prior?.kind === "item" ? prior : undefined);
+	}, [nav.route]);
+
+	// The host acknowledges a move before the destination lane refreshes.
+	// Keep the item identity until that read finishes or the user moves on.
+	const refreshing = !!client && !query.error && (busy || !!query.loading || query.value?.epoch !== epoch);
+	useLayoutEffect(() => {
+		if (!returnTo || !refreshing) return;
+		const cancel = () => setReturnTo(undefined);
+		const events = ["focusin", "pointerdown", "keydown", "wheel"] as const;
+		for (const event of events) document.addEventListener(event, cancel, true);
+		return () => {
+			for (const event of events) document.removeEventListener(event, cancel, true);
+		};
+	}, [returnTo, refreshing]);
+	useLayoutEffect(() => {
+		if (!returnTo || nav.route.detail || refreshing) return;
+		if (!target.current && tab === "Lanes") {
+			for (const { lane, items } of state?.lanes ?? []) {
+				const index = visibleItems(lane.name, items).findIndex(isTarget);
+				const page = Math.floor(index / pageSize) + 1;
+				if (page > (pages[lane.id] || 1)) {
+					more({ ...pages, [lane.id]: page });
+					return;
+				}
+			}
+		}
+		target.current?.scrollIntoView?.({ block: "nearest" });
+		target.current?.focus({ preventScroll: true });
+		setReturnTo(undefined);
+	});
+	function isTarget(item: Summary) {
+		return item.id === returnTo?.item && (!returnTo.createdAt || item.createdAt === returnTo.createdAt);
+	}
 	function rows(items: Summary[], key: string) {
-		const count = (pages[key] || 1) * 30;
+		const count = (pages[key] || 1) * pageSize;
 		return <>{items.slice(0, count).map((i, index) =>
-			<QueueRow key={i.id} item={i} nav={nav} order={tab === "Lanes" && !term ? index + 1 : undefined} />)}
-			{items.length > count && <button className="secondary" onClick={() => more({ ...pages, [key]: count / 30 + 1 })}>
+			<QueueRow key={i.id} ref={isTarget(i) ? target : undefined} item={i} nav={nav} order={tab === "Lanes" && !term ? index + 1 : undefined} />)}
+			{items.length > count && <button className="secondary" onClick={() => more({ ...pages, [key]: count / pageSize + 1 })}>
 				Show more · {items.length - count} remaining</button>}</>;
 	}
 	return <>
@@ -131,7 +174,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 						Open phone copy · {e.item} · Revision {e.revision}</button>)}
 					{tab === "Lanes" ? <>
 						{state.lanes.map(({ lane, items, active }) => {
-							const visible = term && !lane.name.toLowerCase().includes(term) ? items.filter(matches) : items;
+							const visible = visibleItems(lane.name, items);
 							return <section className="queue-lane" key={lane.id}>
 								<div className="queue-bar" data-anchor={"lane-" + lane.id}>
 									<div><h2>{lane.name}</h2><small>{lane.paused && <b className="queue-alert">Paused · </b>}

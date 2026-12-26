@@ -67,6 +67,40 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	// The previous page can checkpoint on unload. Reset in the new document
 	// before the app restores its workspace, after that last write.
 	await page.addInitScript(() => sessionStorage.clear());
+	// Exercise Back both before the new lane arrives and after the new
+	// position is known but outside the first page.
+	for (const scenario of ["delayed", "moved on", "page two"]) {
+		await page.reload();
+		await page.evaluate(scenario => {
+			const lab = window.editorLab;
+			if (scenario === "page two") {
+				const template = lab.items.find(i => i.id === "labels");
+				for (let i = 0; i < 28; i++) lab.items.push({ ...template, id: "label-" + i, position: 2 + i });
+			} else lab.delayMove = true;
+		}, scenario);
+		await enter();
+		await tap("Move");
+		await field("Destination lane").selectOption("lane-1");
+		await tap("Move item");
+		if (scenario === "page two") await status(/Research · contrast/);
+		else await page.waitForFunction(() => !!window.editorLab.release);
+		await back();
+		if (scenario === "moved on") await field("Search lanes").focus();
+		if (scenario !== "page two") await page.evaluate(() => window.editorLab.release());
+		const moved = page.locator(".queue-lane").filter({ hasText: "Research" }).locator('[data-anchor="contrast"]');
+		await moved.waitFor();
+		if (scenario === "moved on") {
+			assert.ok(await field("Search lanes").evaluate(el => el === document.activeElement));
+		} else {
+			if (scenario === "page two") assert.match(await moved.innerText(), /31 ·/);
+			assert.ok(await moved.evaluate(el => {
+				const row = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
+				return el === document.activeElement && row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
+			}), scenario);
+			await capture(scenario === "page two" ? "moved-page-two" : "moved-after-refresh");
+		}
+		assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
+	}
 	for (const [layout, resize] of [["compact", cover], ["expanded", unfold]]) {
 		await resize();
 		await page.reload();

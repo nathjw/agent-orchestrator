@@ -149,19 +149,46 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await capture("run-chat");
 	// An active reply alongside a decision stays in front across a fold.
 	const reply = page.getByRole("textbox", { name: "Message", exact: true });
-	await reply.fill("Preserve this reply");
-	await reply.press("Shift+ArrowLeft");
-	await cover();
-	await page.waitForFunction(() => !document.querySelector(".dual"));
-	await page.locator(".primary .reply textarea").waitFor();
-	await capture("folded-reply");
-	assert.deepEqual(await reply.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
-		[true, "Preserve this reply", 18, 19]);
-	await back();
-	assert.equal(await notes.inputValue(), draft);
-	assert.equal(await compare.getByText("Changes").getAttribute("aria-pressed"), "true");
-	await unfold();
-	await page.locator(".companion .reply textarea").waitFor();
+	for (const offline of [false, true]) {
+		await reply.fill("Preserve this reply");
+		await reply.press("End");
+		await reply.press("Shift+ArrowLeft");
+		if (offline) {
+			await page.evaluate(() => {
+				window.runLab.offline = true;
+				window.disconnect();
+			});
+			await page.getByText(/Waiting for a verified connection/).waitFor();
+		}
+		await cover();
+		await page.waitForFunction(() => !document.querySelector(".dual"));
+		await reply.waitFor();
+		await page.getByText("Check how storage limits affect saved maps.").waitFor();
+		assert.deepEqual(await reply.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]),
+			[true, "Preserve this reply", 18, 19]);
+		await capture(offline ? "offline-folded-reply" : "folded-reply");
+		if (offline) {
+			assert.ok(await button("Send message").isDisabled());
+			await reply.press("Control+Enter");
+			assert.equal(await page.evaluate(() => window.calls.includes("sendSessionConversationMessage")), false);
+		}
+		await back();
+		assert.equal(await notes.inputValue(), draft);
+		assert.equal(await compare.getByText("Changes").getAttribute("aria-pressed"), "true");
+		await page.getByText(/Previous decision · revise/).waitFor();
+		if (offline) {
+			assert.ok(await button("Review · revise").isDisabled());
+			assert.deepEqual(await writes(), []);
+			await capture("offline-evidence");
+			await page.evaluate(() => {
+				window.runLab.offline = false;
+				window.dispatchEvent(new Event("ao-network"));
+			});
+			await button("Review · revise").click({ trial: true });
+		}
+		await unfold();
+		await page.locator(".companion .reply textarea").waitFor();
+	}
 	await back();
 	await cover();
 	await button("Open comparison").click();

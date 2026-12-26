@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
@@ -297,19 +297,8 @@ export function Chat(props: Props) {
 	</div>;
 }
 
-// Folding while editing must leave the reply in front. Back returns to
-// the original evidence route, including its selected version and anchor.
 export function CompanionChat({ pane, ...props }: Omit<Props, "row"> & { pane: HTMLDivElement | null }) {
-	const editing = useRef(false);
-	useLayoutEffect(() => {
-		if (!pane && editing.current) {
-			editing.current = false;
-			props.nav.open(taskRoute(props.lead, { tab: "Chat" }));
-		}
-	}, [pane]);
-	return pane && createPortal(<div className="chat"
-		onFocusCapture={e => { editing.current = e.target.matches("textarea,input"); }}
-		onBlurCapture={e => { if (e.relatedTarget) editing.current = false; }}>
+	return pane && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
 			<Chat row={props.lead} {...props} />
 		</Companion.Provider>
