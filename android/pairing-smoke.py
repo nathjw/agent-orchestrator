@@ -188,10 +188,11 @@ def check_about(version):
     find(label, lambda node: label in (node["text"], node["content-desc"]))
 
 
-def settings_spacing():
-    # WebView 124 can report unchecked even for selected checkboxes. Compare
-    # the actual layout of the same controls at the same screen size.
-    return bounds(text("Manage hosts"))[1] - bounds(text("Appearance and spacing"))[1]
+def settings_padding():
+    # WebView 124 can report unchecked even for selected checkboxes. The
+    # full-width Settings button's left inset tracks --pad directly, without
+    # including the height or rounding of intervening text.
+    return bounds(text("Appearance and spacing"))[0]
 
 
 def check_upgrade():
@@ -201,20 +202,25 @@ def check_upgrade():
     find("focused search", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
     type_value("creek")
 
-    def saved(n):
-        return n["class"] == "android.widget.EditText" and n["text"] == "creek"
+    def check_filter(phase):
+        search = find(phase + " project search filter",
+                      lambda n: n["class"] == "android.widget.EditText" and n["text"] == "creek")
+        # Even with a hardware keyboard, WebView can report the IME as
+        # visible while search has focus. Tab to Filters to restore the nav.
+        if search["focused"] == "true":
+            key("TAB")
 
-    find("project search filter before upgrade", saved)
+    check_filter("initial")
     tap(text("More"))
     tap(text("Settings"))
     check_about("1.2.3-rc.1")
-    regular = settings_spacing()
+    regular = settings_padding()
     tap(text("Appearance and spacing"))
     tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
     key("BACK")
-    compact = settings_spacing()
-    if compact >= regular:
-        raise RuntimeError("Compact spacing did not take effect")
+    compact = settings_padding()
+    if not 0 < compact < regular:
+        raise RuntimeError(f"Compact spacing did not take effect ({regular=} {compact=})")
     adb("shell", "am", "force-stop", package)
     before = health_checks
     wrong = subprocess.run(["adb", "install", "-r", candidate("wrong")], timeout=45,
@@ -226,13 +232,14 @@ def check_upgrade():
     text("Verified")
     text("Changed project")
     tap(text("Tasks"))
-    find("restored project search filter", saved)
+    check_filter("restored")
     text("Survey creek crossings")
     tap(text("More"))
     tap(text("Settings"))
     check_about("1.2.3")
-    if abs(settings_spacing() - compact) > 2:
-        raise RuntimeError("Compact spacing was lost on update")
+    restored = settings_padding()
+    if abs(restored - compact) * 2 >= regular - compact:
+        raise RuntimeError(f"Compact spacing was lost on update ({regular=} {compact=} {restored=})")
     if registrations != 1 or health_checks <= before:
         raise RuntimeError("Upgrade did not reuse the original pairing")
     print("Release upgrade retained authenticated pairing, compact spacing and project filter")
