@@ -2061,8 +2061,22 @@ func (c *Controller) dispatch(
 	claimed bool,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	// A workflow claim reserves its queue position until RecordProviderInput
+	// commits. Only known pre-send refusals can release it for another drain.
+	deferUnsent := func(cause error) error {
+		request, ok := domain.CoordinationWorkID(msg.ClientMessageID)
+		if !ok || !domain.WorkflowAgentRequest(request) {
+			return cause
+		}
+		if claimed {
+			if err := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, []string{turnID}); err != nil {
+				return err
+			}
+		}
+		return domain.ErrWorkflowTurnDeferred
+	}
 	if !c.DispatchGate.Enter() {
-		return domain.ConversationTurn{}, dispatch.ErrPaused
+		return domain.ConversationTurn{}, deferUnsent(dispatch.ErrPaused)
 	}
 	defer c.DispatchGate.Leave()
 	// Replay can bypass intake validation. Settle a refused turn before the
@@ -2075,7 +2089,7 @@ func (c *Controller) dispatch(
 		return domain.ConversationTurn{}, err
 	}
 	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
-		return domain.ConversationTurn{}, err
+		return domain.ConversationTurn{}, deferUnsent(err)
 	}
 	// Every dispatch carries the conversation's choices, including one AO makes on
 	// the user's behalf: a queued message draining, or a relay from `ao send`. A
@@ -2087,12 +2101,7 @@ func (c *Controller) dispatch(
 	if err := c.store.RecordProviderInput(ctx, turnID, msg); err != nil {
 		switch {
 		case errors.Is(err, domain.ErrWorkflowTurnDeferred):
-			if claimed {
-				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, []string{turnID}); releaseErr != nil {
-					return domain.ConversationTurn{}, releaseErr
-				}
-			}
-			return domain.ConversationTurn{}, err
+			return domain.ConversationTurn{}, deferUnsent(err)
 		case errors.Is(err, domain.ErrWorkflowTurnRevoked):
 			if settleErr := c.store.SettleTurnByID(context.WithoutCancel(ctx), turnID, domain.TurnStateCancelled, err.Error(), c.now()); settleErr != nil {
 				return domain.ConversationTurn{}, settleErr

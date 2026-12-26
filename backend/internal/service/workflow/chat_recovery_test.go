@@ -20,9 +20,10 @@ type openingChat struct {
 	ports.ChatConversation
 	ports.ChatDriver
 	ports.ChatDriverRegistry
-	chat   *chatsvc.Service
-	events chan ports.ChatEvent
-	sends  chan string
+	chat    *chatsvc.Service
+	events  chan ports.ChatEvent
+	sends   chan string
+	sendErr error
 }
 
 func (p *openingChat) Driver(domain.AgentHarness) (ports.ChatDriver, error) { return p, nil }
@@ -43,6 +44,9 @@ func (*openingChat) PreservesProviderOnClose() bool   { return true }
 func (p *openingChat) Close() error                   { close(p.events); return nil }
 func (p *openingChat) SendTurn(_ context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
 	p.sends <- msg.Text
+	if p.sendErr != nil {
+		return ports.ChatTurnRef{}, p.sendErr
+	}
 	return ports.ChatTurnRef{ProviderTurnID: msg.Text}, nil
 }
 func (p *openingChat) SendWorkflowBrief(ctx context.Context, id domain.SessionID, brief, key string) error {
@@ -112,8 +116,13 @@ func (d chatDelivery) Submit(ctx context.Context, id domain.SessionID, brief, ke
 
 func openingService(t *testing.T, h *harness) *openingChat {
 	t.Helper()
+	return openingServiceWithStore(t, h, h.Store)
+}
+
+func openingServiceWithStore(t *testing.T, h *harness, db chatsvc.Store) *openingChat {
+	t.Helper()
 	p := &openingChat{events: make(chan ports.ChatEvent, 1), sends: make(chan string, 4)}
-	p.chat = chatsvc.New(chatsvc.Options{Store: h.Store, Sessions: h.Store, Drivers: p, NewID: uuid.NewString})
+	p.chat = chatsvc.New(chatsvc.Options{Store: db, Sessions: h.Store, Drivers: p, NewID: uuid.NewString})
 	t.Cleanup(func() { p.chat.StopAll(context.Background()) })
 	return p
 }

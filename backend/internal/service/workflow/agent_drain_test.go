@@ -2,21 +2,49 @@ package workflow
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/stretchr/testify/require"
 )
+
+// Interrupt the controller after the SQLite reservation commits and before
+// dispatch can record provider input. The second claim uses the ordinary path.
+type drainClaimStore struct {
+	*store.Store
+	afterClaim func()
+	failLookup atomic.Bool
+}
+
+func (s *drainClaimStore) ClaimQueuedBatch(ctx context.Context, conversation string, send bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	batch, err := s.Store.ClaimQueuedBatch(ctx, conversation, send, limit, now)
+	if err == nil && send && s.afterClaim != nil {
+		s.afterClaim()
+		s.afterClaim = nil
+	}
+	return batch, err
+}
+
+func (s *drainClaimStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if s.failLookup.Load() {
+		return domain.SessionRecord{}, false, errors.New("session lookup interrupted")
+	}
+	return s.Store.GetSession(ctx, id)
+}
 
 // Exercise the real background wake and controller drain. A human prompt is
 // waiting behind the assignment even if the first provider send is refused.
 func TestWorkflowAgentChatDrain(t *testing.T) {
-	for _, scenario := range []string{"lead", "child", "restart", "lost wake", "interrupted", "after claim", "settings", "superseded"} {
+	for _, scenario := range []string{"lead", "child", "restart", "lost wake", "interrupted", "after claim", "update gate", "lookup", "provider error", "settings", "superseded"} {
 		t.Run(scenario, func(t *testing.T) {
 			h, a, claim := claimedReader(t)
 			h.Agents.(*controlledAgents).queueOnly = true
@@ -51,7 +79,18 @@ func TestWorkflowAgentChatDrain(t *testing.T) {
 				leadTurn("lead", domain.TurnStateInterrupted)
 			}
 			h.restart()
-			p := openingService(t, h)
+			db := &drainClaimStore{Store: h.Store}
+			p := openingServiceWithStore(t, h, db)
+			switch scenario {
+			case "update gate":
+				p.chat.DispatchGate = &dispatch.Gate{}
+				db.afterClaim = func() { p.chat.DispatchGate.Pause() }
+			case "lookup":
+				db.afterClaim = func() { db.failLookup.Store(true) }
+			case "provider error":
+				// The same error after SendTurn receives the prompt is uncertain.
+				p.sendErr = dispatch.ErrPaused
+			}
 			checked := make(chan struct{}, 1)
 			insertPause := scenario == "after claim"
 			h.Store.SetWorkflowTurnAdmission(func(ctx context.Context, q *gen.Queries, key, turn string, settings *ports.ChatTurnSettings) (bool, error) {
@@ -122,6 +161,15 @@ func TestWorkflowAgentChatDrain(t *testing.T) {
 				must(t, err)
 				return v.State
 			}
+			if scenario == "provider error" {
+				require.Equal(t, domain.TurnStateFailed, state(w.TargetTurnID))
+				for range 2 {
+					must(t, receipts.Process(h.ctx, w.ID))
+				}
+				require.Len(t, p.sends, 1)
+				require.Contains(t, <-p.sends, "--assignment "+w.ID)
+				return
+			}
 			if scenario == "settings" || scenario == "superseded" {
 				require.Equal(t, domain.TurnStateCancelled, state(w.TargetTurnID))
 				require.Equal(t, domain.TurnStateRunning, state(human.ID))
@@ -134,9 +182,24 @@ func TestWorkflowAgentChatDrain(t *testing.T) {
 			require.Equal(t, domain.TurnStateQueued, state(human.ID))
 			must(t, receipts.Process(h.ctx, w.ID))
 			require.Empty(t, p.sends)
-			if scenario == "interrupted" {
+			switch scenario {
+			case "update gate", "lookup":
+				conv, err := h.Store.ConversationForSession(h.ctx, id)
+				must(t, err)
+				pending, err := h.Store.WorkflowAgentDrainPending(h.ctx, conv.ID)
+				must(t, err)
+				require.True(t, pending, "workflow reservation stranded before provider input")
+				head, err := h.Store.NextQueuedTurn(h.ctx, conv.ID)
+				must(t, err)
+				require.Equal(t, w.TargetTurnID, head.TurnID)
+				if scenario == "update gate" {
+					p.chat.DispatchGate.Resume()
+				} else {
+					db.failLookup.Store(false)
+				}
+			case "interrupted":
 				leadTurn("resume", domain.TurnStateCompleted)
-			} else {
+			default:
 				pause.State, pause.UpdatedAt = "cancelled", h.now
 				must(t, h.Store.TransitionCooperativePause(h.ctx, pause, "requested"))
 				must(t, h.Store.PublishCooperativePause(h.ctx, pause.ID, pause.State))
