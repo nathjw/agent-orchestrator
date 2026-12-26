@@ -79,7 +79,7 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
       - name: Build mobile assets, lint, unit test and assemble debug APK
-        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture
+        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
       - name: Check adaptive layouts and keyboard focus under WebView CSP
         run: |
           npx playwright install --with-deps --only-shell chromium

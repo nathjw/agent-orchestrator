@@ -103,7 +103,7 @@ npm ci --ignore-scripts
 npm --prefix mobile run typecheck
 npm --prefix mobile test
 sdkmanager "platforms;android-36" "build-tools;35.0.0" platform-tools
-android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture
+android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
 npx playwright install --with-deps --only-shell chromium
 node mobile/adaptive.mjs
 ```
@@ -132,8 +132,10 @@ bash android/emulator-smoke.sh
 
 The separate `io.aoagents.android.fixture` APK uses the same shell with a test
 entry. Its independent disposable pairing opens sample tasks and queue items
-after restart. Never use it with a real host. The emulator test changes window
-size and font scale, exercises Back and checks the draft after process death.
+after restart. Never use it with a real host. The fixture instrumentation APK
+keeps AndroidX UI Automator attached across window and font changes. The Python
+test stops the fixture process between editing and recovery, then verifies that
+the draft and cursor return and Android Back works with a hardware keyboard.
 The Pixel AVD uses injected separating bounds. Check physical posture changes
 and TalkBack on hardware too. For a browser-only run, build the same entry with
 `npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture`

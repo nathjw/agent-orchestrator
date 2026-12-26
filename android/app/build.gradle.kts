@@ -6,11 +6,13 @@ plugins {
 android {
     namespace = "io.aoagents.android"
     compileSdk = 36
+    testBuildType = "fixture"
     buildToolsVersion = "35.0.0"
     defaultConfig {
         applicationId = "io.aoagents.android"
         minSdk = 28
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0"
         resValue("string", "app_name", "Agent Orchestrator")
@@ -46,6 +48,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
 
 // Always rebuild from source, even when only a shared token or component changed.

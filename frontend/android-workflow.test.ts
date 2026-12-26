@@ -54,7 +54,7 @@ describe("required Android PR checks", () => {
 			"npm ci --ignore-scripts",
 			"npm --prefix mobile run typecheck",
 			"npm --prefix mobile test",
-			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture",
+			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest",
 			expect.stringMatching(/\nnode mobile\/adaptive\.mjs\n/),
 			expect.stringMatching(/\nbash android\/emulator-smoke\.sh\s*$/),
 		]));
