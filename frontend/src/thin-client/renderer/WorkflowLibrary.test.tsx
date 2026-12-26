@@ -48,6 +48,16 @@ function setup() {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
+it("returns focus to the host summary shortcut when leaving the library", async () => {
+	api.get.mockResolvedValue({ data: catalogue });
+	render(<button>Explore workflows</button>);
+	const opener = button("Explore workflows");
+	opener.focus();
+	const { user } = setup();
+	await user.click(button("Back to workspace"));
+	await waitFor(() => expect(opener).toHaveFocus());
+});
+
 it("ignores late catalogues for an identical project on another host and refreshes after reconnect", async () => {
 	const pending = Promise.withResolvers<unknown>();
 	api.get.mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ data: catalogue });

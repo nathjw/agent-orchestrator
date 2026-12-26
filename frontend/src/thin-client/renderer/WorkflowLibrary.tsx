@@ -90,6 +90,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, ex
 		if (editor) setOpened(undefined);
 	}
 	const library = useRef<HTMLElement>(null);
+	const [opener] = useState(() => document.activeElement);
 	const back = useRef<HTMLButtonElement>(null);
 	const origin = useRef<HTMLElement>(null);
 	const stepOrigin = useRef<HTMLElement>(null);
@@ -129,6 +130,8 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, ex
 		if (manageBack) return manageBack();
 		onClose();
 		requestAnimationFrame(() => {
+			// The home shortcut stays mounted, while the sidebar menu item disappears.
+			if (opener instanceof HTMLButtonElement && opener.isConnected) return opener.focus({ preventScroll: true });
 			document.querySelector<HTMLElement>(`[data-host-id="${CSS.escape(hostId)}"] button[aria-label^="Host settings"]`)?.focus();
 		});
 	};

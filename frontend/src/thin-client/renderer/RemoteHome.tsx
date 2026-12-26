@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, useState } from "react";
 import { AOMascot } from "../../renderer/components/AOMascot";
-import { FolderPlus, LoaderCircle, MessageSquarePlus, Plus, Server, Settings } from "../../renderer/components/app-icons";
+import { ArrowRight, FolderPlus, LoaderCircle, MessageSquarePlus, Plus, Server, Settings, Workflow } from "../../renderer/components/app-icons";
 import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { ProjectIcon } from "../../renderer/components/ProjectIcon";
 import { Button } from "../../renderer/components/ui/button";
@@ -22,6 +22,7 @@ type HomeState = {
 	onSession: (projectId: string, sessionId: string, hostId: string) => void;
 	onNewSession: (projectId: string, hostId: string) => void;
 	onCreateProject: (hostId: string) => void;
+	onWorkflows: (hostId: string) => void;
 	onManage: (hostId: string) => void;
 	onRetry: () => void;
 };
@@ -159,6 +160,19 @@ function HostWork({ home, hostId }: { home: HomeState; hostId: string }) {
 							onClick={() => home.onNewSession(project.id, hostId)}><Plus /></Button>
 					</div>
 				))}</div> : <p className="text-muted-foreground">Add a Git repository to start a project.</p>}
+				{projects.length > 0 && (
+					<Pressable className={cn(rowClass, "mt-4 w-full rounded-xl border border-border bg-surface focus-visible:border-logo-accent")}
+						onClick={() => home.onWorkflows(hostId)}>
+						<Workflow aria-hidden="true" className="size-5 shrink-0 text-logo-accent" />
+						<span>
+							<span className="block font-semibold">Explore workflows</span>
+							<span className="mt-1 block text-xs text-muted-foreground">
+								Use a template or build your own steps for planning, coding and review.
+							</span>
+						</span>
+						<ArrowRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-muted-foreground" />
+					</Pressable>
+				)}
 			</section>
 		</div>
 	</div>;
