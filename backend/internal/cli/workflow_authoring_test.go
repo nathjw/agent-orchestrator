@@ -290,13 +290,13 @@ func TestWorkflowPresetHelp(t *testing.T) {
 }
 
 // Exercise the CLI against the scoped responses captured after host restart.
-func TestWorkflowRunEndings(t *testing.T) {
+func TestWorkflowRunEvidence(t *testing.T) {
 	dir := os.Getenv("AO_WORKFLOW_TEST_INSPECTIONS")
 	if dir == "" {
 		t.Skip("workflow-acceptance journeys supplies host responses")
 	}
 	cfg := setConfigEnv(t)
-	for name, reason := range map[string]string{"no-findings": "No briefing was written."} {
+	for name, reason := range map[string]string{"no-findings": "No briefing was written.", "panel": "lab.general-development@2"} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, name+"-scoped.json"))
 			require.NoError(t, err)
@@ -313,11 +313,25 @@ func TestWorkflowRunEndings(t *testing.T) {
 			out, stderr, err := executeCLI(t, Deps{}, "workflows", "run", "demo-1")
 			require.NoError(t, err, stderr)
 			require.Contains(t, out, reason)
-			require.Contains(t, out, "Review the source gaps")
-			require.Contains(t, out, "team.comparison@2")
-			require.Contains(t, out, "$/0/then/0/call/2/then/0")
-			require.NotContains(t, out, "foldable")
-			require.NotContains(t, out, "source material")
+			if name == "panel" {
+				var run svc.AgentRun
+				require.NoError(t, json.Unmarshal([]byte(out), &run))
+				var states []string
+				for _, step := range run.Steps {
+					if step.Conversation != "" && step.Round == 2 {
+						states = append(states, step.Conversation)
+					}
+				}
+				require.Equal(t, []string{"continued", "continued", "new"}, states)
+				require.NotContains(t, out, "agentSession")
+				require.NotContains(t, out, "agentRequest")
+			} else {
+				require.Contains(t, out, "Review the source gaps")
+				require.Contains(t, out, "team.comparison@2")
+				require.Contains(t, out, "$/0/then/0/call/2/then/0")
+				require.NotContains(t, out, "foldable")
+				require.NotContains(t, out, "source material")
+			}
 			require.JSONEq(t, string(raw), out)
 		})
 	}

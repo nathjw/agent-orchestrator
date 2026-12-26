@@ -1,3 +1,4 @@
+import { conversationPolicy } from "../lib/workflow-language";
 import { presentationText } from "../lib/workflow-outputs";
 import { WorkflowTry } from "./WorkflowTry";
 import { skipToken, useMutationState, useQuery } from "@tanstack/react-query";
@@ -137,8 +138,8 @@ function Overview({ catalogue, owner, def, map }: { catalogue: Catalogue; owner?
 		if (n.kind === "agent") {
 			const a = owner?.agents.find(a => a.alias === n.value.agent);
 			const t = catalogue.templates?.find(t => t.published && t.ref === a?.template);
-			return n.value.agent === "task.lead" ? "Task lead" : t ? titleOf(t) + " v" + versionOf(t.ref) :
-				a?.template ? String(a.template) : a ? "Independent agent · " + a.alias : n.detail;
+			return n.value.agent === "task.lead" ? "Task lead" : (t ? titleOf(t) + " v" + versionOf(t.ref) :
+				a?.template ? String(a.template) : a ? "Independent agent · " + a.alias : n.detail) + " · " + conversationPolicy(n.value.session);
 		}
 		if (n.kind === "transform" && n.sources.length && Object.values(record(n.value.transform)).every(v => Array.isArray(record(v).concat))) return "Combine " + n.sources.map(s => label(s.replace(/^\$(in\.)?/, ""))).join(" and ");
 		return n.detail;

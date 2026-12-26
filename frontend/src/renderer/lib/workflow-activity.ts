@@ -58,7 +58,8 @@ function result(card: Card) {
 	if (s.name === "ao.sendFeedback") return "Sent to the lead";
 	if (s.name === "ao.sendCI") return "The lead received the failing check";
 	if (s.name === "ao.sendConflict") return "The lead received the conflict report";
-	if (s.name === "ao.submitReview") return "Publication confirmed";
+	if (s.name === "ao.submitReview") return s.superseded || card.review?.comparison === "superseded"
+		? "Publication confirmed · Superseded" : "Publication confirmed";
 	if (s.report) return s.report.approved ? "Approved" : s.report.requiredChanges + " required change" + (s.report.requiredChanges === 1 ? "" : "s");
 	if (s.name === "task.lead") return "Brief delivered";
 	if (s.name === "ao.requestNativeReview") return "Native review requested";
@@ -67,10 +68,10 @@ function result(card: Card) {
 	return card.text;
 }
 
-function context(card: Card) {
+function context(card: Card, assignment = true) {
 	const s = card.step!;
-	const pins = [...targets(s)].map(([url]) => targetName(url));
-	return [...pins, s.location?.iterations?.length && "Iteration " + s.location.iterations.join(" › "),
+	const pins = [...targets(s)].map(([url, head]) => targetName(url, s.reviewRound ? head : undefined));
+	return [...pins, s.reviewRound && "Round " + s.reviewRound, assignment && card.conversation, s.location?.iterations?.length && "Iteration " + s.location.iterations.join(" › "),
 		s.attempt > 1 && "Attempt " + s.attempt].filter(Boolean).join(" · ");
 }
 
@@ -165,8 +166,8 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 				if (group && effect.step?.attempt === 1) {
 					const id = revision + group.split.id;
 					entries.set(id, { id, revision, at, card: group.split, title: group.split.title,
-						text: ["Branches requested", context(effect)].filter(Boolean).join(" · ") });
-					if (!effect.step.received && !effect.step.failed && effect.tone === "active") represented.add(effect);
+						text: ["Branches requested", context(effect, false)].filter(Boolean).join(" · ") });
+					if (!effect.conversation && !effect.step.received && !effect.step.failed && effect.tone === "active") represented.add(effect);
 					continue;
 				}
 			}
@@ -186,7 +187,7 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const outcome = effect && change.kind === "accepted" ? result(effect) :
 				effect?.step?.kind === "human" && change.kind === "requested" ? "Decision requested" : text;
 			entries.set(id, { id, revision, card, title: card?.title ?? "Workflow",
-				text: [outcome, effect && context(effect)].filter(Boolean).join(" · "), at });
+				text: [outcome, effect && context(effect, change.kind !== "requested")].filter(Boolean).join(" · "), at });
 		}
 	}
 	// Commands can outlive the journal window. An uncertain receipt also

@@ -1,6 +1,8 @@
+import { money } from "./chat/ChatCosts";
+import { clientForSessionHost } from "../lib/host-clients";
 import { useId, useMemo, useState } from "react";
 import { diffLines } from "diff";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { recovery } from "../lib/workflow-status";
 import { targets } from "../lib/workflow-activity";
@@ -283,4 +285,21 @@ export function Evidence({ step }: { step: Step }) {
 		const authored = step.kind === "agent" || step.name === "ao.present" || step.status === "gate" || !step.kind;
 		return authored ? <pre className={paper}>{step.detail}</pre> : null;
 	}
+}
+
+// A task agent can now have many assignments. Only an attributed turn
+// estimate belongs here, never the cumulative conversation total.
+export function TurnCost({ hostId, sessionId, turnId }: { hostId?: string; sessionId: string; turnId: string }) {
+	const { data } = useQuery({
+		queryKey: ["workflow-turn-costs", hostId, sessionId, turnId],
+		retry: false,
+		queryFn: async ({ signal }) => {
+			const response = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/chat-costs", {
+				params: { path: { sessionId } }, signal,
+			});
+			return response.data?.turns ?? [];
+		},
+	});
+	const cost = data?.find(turn => turn.turnId === turnId);
+	return cost ? <p>Turn estimate · {money(cost.amount)}</p> : null;
 }

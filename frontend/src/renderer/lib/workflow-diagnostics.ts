@@ -130,7 +130,8 @@ export function explain(d: Diagnostic, doc: Fields, graph: Graph, catalogue: Cat
 				return fix(title + " and its agent use different fields or validation rules for " + d.expected + ". Compare the template or import a compatible type.", "Agent");
 			return fix(title + " must return " + dataType(d.expected) + ". Check its result and validation rules.");
 		case "prompt": return fix("Describe what to do at " + title + ".", "Step prompt");
-		case "session": return fix("Check who does the work at " + title + ".");
+		case "session": return node.value.agent === "task.lead" ? fix("Use the task lead for " + title + ".", "Agent") :
+			fix("Choose Start fresh or Continue for " + title + ".", "Start fresh");
 		case "missing_call": return fix("Choose an available published workflow for " + title + ".");
 		case "recursive_call": return fix(title + " calls this workflow again. Choose a different workflow.");
 		case "call_depth": return fix(title + " nests too many workflows. Choose a shorter sequence.");

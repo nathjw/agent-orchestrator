@@ -24,6 +24,7 @@ type InputVersion struct {
 }
 
 type StepView struct {
+	ReviewRound       int                       `json:"reviewRound,omitempty"`
 	Conversation      *flow.Conversation        `json:"conversation,omitempty"`
 	Origins           map[string]string         `json:"origins,omitempty"`
 	InputVersions     []InputVersion            `json:"inputVersions,omitempty"`
@@ -247,7 +248,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			} else {
 				selection = append(selection, "No GitHub publisher approved")
 			}
-			selection = append(selection, "Shared worktree · Separate conversations · "+strings.Join(roles, " → "))
+			selection = append(selection, "Shared worktree · Reviewers in order · "+strings.Join(roles, " → "))
 		} else if route, _ := graph.ImplementationRoute(); route == "ao.reviewBatch" {
 			selection = append(selection, "Native review")
 		}
@@ -356,6 +357,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			return err
 		}
 		heads := prHeads(prs)
+		rounds := newReviewRounds(before > 0 || out.Truncated)
 		versions := map[string]int64{}
 		for _, cmd := range cmds {
 			e, err := request(cmd)
@@ -363,7 +365,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				return err
 			}
 			step := StepView{
-				EffectKey: e.Key, Kind: e.Kind, Occurrence: e.Occurrence, SourceEvidence: e.SourceEvidence,
+				ReviewRound: rounds.observe(e, state), EffectKey: e.Key, Kind: e.Kind, Occurrence: e.Occurrence, SourceEvidence: e.SourceEvidence,
 				Subjects: subjects(state, e.Subjects), ReviewPass: cmd.ReviewPass, AgentRequest: cmd.AgentRequest,
 				Superseded: cmd.Superseded, Location: graph.Location(e.Path), Path: e.Path, Name: e.Name,
 				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,

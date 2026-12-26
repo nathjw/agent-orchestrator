@@ -6,7 +6,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import { technical, diagnostic, definitionProblem, type Diagnostic } from "../lib/workflow-diagnostics";
 import type { Definition } from "../lib/workflow-definitions";
-import { dataType, label, operation, port, versionName } from "../lib/workflow-language";
+import { conversationPolicy, dataType, label, operation, port, versionName } from "../lib/workflow-language";
 import { indexMap } from "../lib/workflow-run-map";
 import { nodeTitle, type Card, type Node } from "../lib/workflow-run";
 import { Button } from "./ui/button";
@@ -122,7 +122,7 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 			<div className="max-h-[36%] shrink-0 space-y-2 overflow-auto border-b border-border bg-muted/30 px-4 py-2">
 				{current && presentationText(current) && <p className="font-medium">{presentationText(current)}{current.deliverable && " · On success in Planning only"}</p>}
 				{trace && <div className="flex flex-wrap items-center gap-2">
-					<label className="flex min-w-0 max-w-full items-center gap-2">Example
+					<label className="flex min-w-0 max-w-full items-center gap-2"><span className="shrink-0">Example</span>
 						<select aria-label="Example" className="min-w-0 rounded-md border border-border bg-background p-1.5" value={form.scenario}
 							onChange={e => {
 								const next = { ...form, scenario: e.target.value };
@@ -241,6 +241,7 @@ function Playback({ trace, position, move, submit, submitted }: {
 					<span className={subtle}>Step {inspect + 1} · {node?.workflow ?? trace.graph?.root}{step.location.round ? " · Round " + step.location.round : ""}</span>
 					{inspect !== active && <Button size="sm" variant="outline" onClick={() => go(at)}>Back to current</Button>}
 				</div>
+				{reached && inspect === active && <SampleRounds steps={steps} nodes={nodes} selected={inspect} choose={i => move({ at, inspect: i })} />}
 				<h2 className="text-lg font-semibold">{step.exit ? label(step.exit.outcome) : step.title}{caption(step, node) && " · " + caption(step, node)}</h2>
 				{!!step.location.calls?.length && <p className={subtle}>{step.location.calls.join(" → ")}</p>}
 				{step.exit && <WorkflowEnding {...step.exit} />}
@@ -269,6 +270,46 @@ function Playback({ trace, position, move, submit, submitted }: {
 	</>;
 }
 
+// Only pair simulated requests for the same call site and enclosing
+// iterations. An answer row is never a second assignment.
+function SampleRounds({ steps, nodes, selected, choose }: {
+	steps: Step[]; nodes: Map<string, Node>; selected: number; choose: (index: number) => void;
+}) {
+	const rows = new Map<string, number[]>();
+	const conversations = new Set<string>();
+	let count = 0;
+	for (const [index, { request, location }] of steps.entries()) {
+		if (!request?.conversation || !location.node || !(request.reviewRound || location.round)) continue;
+		const key = JSON.stringify([location.node, location.iterations?.slice(0, -1), request.reviewRound ? undefined : location.occurrence]);
+		const row = rows.get(key) ?? [];
+		row.push(index);
+		rows.set(key, row);
+		conversations.add(request.conversation.scope);
+		if (request.attempt === 1) count++;
+	}
+	if (![...rows.values()].some(row => row.length > 1)) return null;
+	return <section aria-label="Simulated conversations" className="space-y-2 rounded-lg border border-border bg-background p-3">
+		<strong>{conversations.size} {conversations.size === 1 ? "conversation" : "conversations"} · {count} assignments</strong>
+		<p className={subtle}>Each round needs a new answer. Select a turn to inspect its inputs.</p>
+		{[...rows.values()].map(row => {
+			const node = nodes.get(steps[row[0]].location.node!);
+			return <div key={row[0]}>
+				<p className="mb-1 font-medium">{node ? nodeTitle(node) : steps[row[0]].request!.name}</p>
+				<div className="grid grid-cols-2 gap-2">{row.map(i => {
+					const request = steps[i].request!;
+					const conv = request.conversation!;
+					const retry = request.attempt && request.attempt > 1;
+					return <button key={request.key} type="button" aria-pressed={selected === i} onClick={() => choose(i)}
+						className="rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-muted aria-pressed:border-status-working aria-pressed:bg-status-working/10">
+						<span className={subtle}>Round {request.reviewRound ?? steps[i].location.round}{retry ? " · Retry " + (request.attempt! - 1) : <span className="sr-only"> · New assignment</span>}</span>
+						<span className="block font-medium">{conv.scope} · {label(conv.state)}</span>
+					</button>;
+				})}</div>
+			</div>;
+		})}
+	</section>;
+}
+
 function pretty(value: string) {
 	try {
 		const parsed = JSON.parse(value);
@@ -281,7 +322,8 @@ function Request({ request: r, node, round }: { request: Schema["WorkflowSampleR
 	return <>
 		{agent && <div className="space-y-2 rounded-lg border border-border bg-background p-3">
 			<strong>{agent.role} · {agent.template ? (node?.templateName || versionName(agent.template)) + " · " + agent.template : "Independent agent"}</strong>
-			{r.conversation && <p>{r.conversation.scope} · {label(r.conversation.state)} · {r.conversation.policy}</p>}
+			{r.conversation && <p>{r.conversation.scope} · {label(r.conversation.state)} · {conversationPolicy(r.conversation.policy)}
+				{r.attempt && r.attempt > 1 ? " · Retry " + (r.attempt - 1) : " · New assignment"}</p>}
 			<p className={subtle}>Proposed · {[agent.harness, agent.model, agent.effort].join(" · ")}</p>
 			<p className="whitespace-pre-wrap">{agent.instructions}</p>
 		</div>}

@@ -1325,7 +1325,7 @@ it.skipIf(!inspections)("opens engine inspections of nested drafts and retries w
 	await update(read("draft-two"));
 	await screen.findByRole("button", { name: "Draft 2" });
 	const map = screen.getByLabelText("Run overview");
-	expect(map).toHaveTextContent(/Analysis.*Combine files.*Specification.*Implementation.*If needed/);
+	expect(map).toHaveTextContent(/Analysis.*Combine files.*Lab revisions.*Implementation.*If needed/);
 	expect(map).toHaveTextContent(/Stop at the limit.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
 	expect(screen.getByText(/Passes this file to the lead for implementation/)).toBeVisible();
 	await user.type(screen.getByLabelText("Decision notes"), "Keep this draft");
@@ -2147,4 +2147,92 @@ it.skipIf(!inspections)("engine inspections · separates the assigned appendix, 
 	const ref = run.steps!.find(s => s.name === "ao.present")!.presented!;
 	expect(details).toHaveTextContent("Presented for acceptance · " + ref.reference + " · v1");
 	expect(details).toHaveTextContent("Session artifact · " + ref.artifactId);
+});
+
+it.skipIf(!inspections)("engine inspections · compares conversations and opens the linked earlier turn", async () => {
+	const run: Run = JSON.parse(readFileSync(join(inspections!, "panel-mixed.json"), "utf8"));
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(screen.getByRole("button", { name: "Compare rounds" }));
+	const comparison = within(screen.getByRole("region", { name: "Review comparison" }));
+	expect(comparison.getAllByText("Continued from round 1")).toHaveLength(2);
+	expect(comparison.getAllByText("New conversation")).toHaveLength(4);
+	expect(comparison.getByRole("row", { name: /Security/ })).not.toHaveTextContent("Continued");
+	const intent = run.steps.find(s => s.name === "intent" && s.reviewRound === 1)!;
+	host.GET.mockImplementation(async path => ({ data: path.endsWith("/chat-costs")
+		? { turns: [{ turnId: intent.agentTurn, amount: 0.05 }] } : run }));
+	await user.click(comparison.getAllByRole("button", { name: "Inspect attempt 1" })[1]);
+	const detail = screen.getByLabelText("Step details");
+	expect(detail).toHaveTextContent("Round 2 · Attempt 1");
+	expect(detail).toHaveTextContent("Continued from round 1");
+	expect(detail).not.toHaveTextContent("Turn estimate");
+	await user.click(within(detail).getByRole("button", { name: "Open previous assignment" }));
+	expect(detail).toHaveTextContent(/Superseded.*Round 1.*New conversation/);
+	await within(detail).findByText("Turn estimate · $0.05");
+	const { result } = renderHook(() => useAgentTurn(sessionUiKey(intent.agentSession!, "h"))[0]);
+	await user.click(within(detail).getByRole("button", { name: "Open agent conversation" }));
+	expect(result.current).toBe(intent.agentTurn);
+});
+
+it.skipIf(!inspections)("engine inspections · follows the writer and keeps unconfirmed context distinct", async () => {
+	const read = (name: string): Run => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const run = read("spec-reuse");
+	const { user, update } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	await user.click(screen.getByRole("button", { name: /Draft.*Result received.*Continued from round 1/ }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("revised draft");
+	await user.click(screen.getByRole("button", { name: "Open previous assignment" }));
+	expect(screen.getByLabelText("Step details")).toHaveTextContent("first draft");
+	for (const name of ["context", "locked"]) {
+		const blocked = read("spec-" + name);
+		const last = projectRun(blocked).steps.at(-1)!;
+		expect(last.conversation).toBe("Conversation blocked");
+		expect(last.step?.agentTurn).toBeUndefined();
+		await update(blocked);
+		expect(await screen.findAllByText(name === "context" ? /Cannot restore the original chat context/ : /Agent is locked/)).not.toHaveLength(0);
+	}
+	const missing = projectRun({ ...run, steps: run.steps.slice(2), truncated: true });
+	expect(missing.steps[0].previous).toBeUndefined();
+	expect(missing.steps[0].conversation).not.toContain("round 1");
+});
+
+it.skipIf(!inspections)("engine inspections · separates matching PR numbers, busy agents and superseded reports", () => {
+	const read = (name: string): Run => JSON.parse(readFileSync(join(inspections!, name + ".json"), "utf8"));
+	const separate = projectRun(read("separate-prs"));
+	const beta = separate.steps.filter(c => c.step?.conversation && c.review?.pr.includes("/beta/"));
+	expect(beta).toHaveLength(3);
+	expect(beta.every(c => !c.previous && c.step?.reviewRound === 1 && c.conversation === "New conversation")).toBe(true);
+	expect(projectRun(read("spec-unknown")).steps.at(-1)?.conversation).toBe("Delivery unconfirmed");
+	const busy = projectRun(read("panel-busy"));
+	expect(busy.steps.some(c => c.step?.conversation?.state === "waiting" && !c.step.agentTurn)).toBe(true);
+	expect(busy.steps.some(c => c.step?.name === "ao.submitReview" && c.text === "Published")).toBe(false);
+});
+
+it.skipIf(!inspections)("engine inspections · requests a revision and approves only the writer’s second file", async () => {
+	const read = (name: string): Run => JSON.parse(readFileSync(join(inspections!, "spec-" + name + ".json"), "utf8"));
+	const first = read("first"), second = read("reuse"), approved = read("approved");
+	const { user } = reader(first);
+	host.POST.mockReset();
+	for (const data of [second, approved]) host.POST.mockImplementationOnce(async () => {
+		host.GET.mockResolvedValue({ data });
+		return { data };
+	});
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	const notes = second.steps.find(s => s.decision)?.decision?.notes!;
+	await user.type(screen.getByLabelText("Decision notes"), notes);
+	for (const [run, choice] of [[first, "revise"], [second, "approve"]] as const) {
+		const step = run.steps.find(s => s.control === "decide")!;
+		if (choice === "approve") {
+			await screen.findByText("Previous decision · revise · " + notes);
+			expect(step.previous?.version).toBe(first.steps.at(-1)?.candidate?.version);
+			expect(step.candidate?.version).not.toBe(step.previous?.version);
+		}
+		await user.click(screen.getByRole("button", { name: choice }));
+		await user.click(screen.getByRole("button", { name: "Confirm “" + choice + "”" }));
+		expect(host.POST.mock.calls.at(-1)![1].body).toMatchObject({
+			run: run.run, key: step.key, revision: step.revision, evidence: step.evidence, choice,
+			...(choice === "revise" && { notes }),
+		});
+	}
+	await waitFor(() => expect(screen.queryByRole("button", { name: "approve" })).toBeNull());
 });

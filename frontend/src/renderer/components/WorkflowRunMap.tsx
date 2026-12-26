@@ -266,7 +266,7 @@ export const RunMap = memo(function RunMap(props: Navigation) {
 						const hint = attempt && latest?.step && latest !== c ?
 							(attempt === latest.step.attempt ? "Earlier command · Latest · " : "Attempt " + attempt + " · Latest " + latest.step.attempt + " · ") + latest.text :
 							attempt && attempt > 1 ? "Attempt " + attempt : undefined;
-						return button(c, c.title, hint);
+						return button(c, c.title, [hint, c.conversation].filter(Boolean).join(" · "));
 					})}
 					<Wires branches={branches} selected={selected} />
 				</div>

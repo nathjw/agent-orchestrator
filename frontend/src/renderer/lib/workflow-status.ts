@@ -460,6 +460,11 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 		if (uncertain) return actionMessage(run, uncertain);
 		const refused = open.map(mergeProblem).find(Boolean);
 		if (refused) return advice ? { ...refused, reason: advice } : refused;
+		const refusedTurn = ordered.find(c => c.step?.conversation?.state === "blocked" &&
+			!superseded(c.step) && !changedTarget(run, c.step) && c.review?.comparison !== "superseded" &&
+			!steps.some(next => next.step?.path === c.step?.path && next.step!.revision > c.step!.revision));
+		if (refusedTurn) return message("blocked", refusedTurn.title + " · Conversation blocked",
+			refusedTurn.step!.conversation!.reason || "Check the original agent in Run.", refusedTurn);
 		const blocked = ordered.find(c => c.step?.status === "blocked" && !superseded(c.step));
 		if (advice || blocked || run.blockers?.length || run.problems?.length)
 			return message("blocked", "Run blocked", advice ?? "Check the affected step in Activity and review task access before continuing.",

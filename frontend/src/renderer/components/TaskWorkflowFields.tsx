@@ -1,3 +1,4 @@
+import { conversationPolicy } from "../lib/workflow-language";
 import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WorkflowReviewEvidence } from "./WorkflowReviewEvidence";
@@ -431,6 +432,7 @@ export function TaskWorkflowFields({
 							key={scope + applied}
 							hostId={hostId}
 							panel={applied && undo ? undo.panel : panel}
+							preview={preview}
 							applied={applied}
 							queued={queued}
 							pending={check.isFetching}
@@ -540,6 +542,8 @@ export function TaskWorkflowFields({
 							</details>}
 							{preview.readers?.filter(reader => !preview.panelWorkflow || reader.workflow !== preview.panelWorkflow || !preview.panelRoles?.includes(reader.role)).map((reader) => (
 								<p key={JSON.stringify([reader.workflow, reader.role])}>
+									{preview.assignments?.filter(a => a.workflow === reader.workflow && a.agent === reader.role).map(a =>
+										<span key={a.path} className="block">{a.step} · {conversationPolicy(a.session)}</span>)}
 									{reader.role} · {reader.harness} · {modelIdLabel(reader.model)} · {reader.effort}
 								</p>
 							))}

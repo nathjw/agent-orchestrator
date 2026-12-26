@@ -59,6 +59,8 @@ type SimulationStep struct {
 }
 
 type SampleRequest struct {
+	Attempt      int               `json:"attempt,omitempty"`
+	ReviewRound  int               `json:"reviewRound,omitempty"`
 	Conversation *Conversation     `json:"conversation,omitempty"`
 	Key          string            `json:"key"`
 	Kind         string            `json:"kind"`
@@ -396,6 +398,10 @@ func (x *replay) request(e Effect) (*SampleRequest, Location) {
 		conv := &Conversation{Policy: e.Session, Basis: basis, Scope: fmt.Sprintf("Conversation %d", len(x.conversations)+1), State: "new"}
 		if prior := x.conversations[scope]; prior != nil {
 			conv.Scope, conv.State, conv.Previous = prior.Conversation.Scope, "continued", prior.Key
+		}
+		req.Attempt = e.Attempt
+		if x.plan.PanelMember(e) {
+			req.ReviewRound = x.reviewPasses
 		}
 		req.Conversation = conv
 		x.conversations[scope] = req

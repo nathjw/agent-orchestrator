@@ -24,7 +24,7 @@ function panelVote(card: Card, key: string, title: string, combined = false): Vo
 	const step = card.step;
 	const report = step?.report;
 	const vote = { card, key, title };
-	if (report && (confirmed(step) || combined && !step.failed)) {
+	if (report && (confirmed(step) || combined && !step.failed && !step.superseded)) {
 		const n = report.requiredChanges;
 		const suggestions = report.suggestions;
 		return { ...vote, valid: true, tone: n ? "attention" : "done",
@@ -45,7 +45,7 @@ function roundsFor(run: Run, view: RunView, url: string) {
 		const panel = [...view.panels.values()].find(p => p.split.review?.id === review.id);
 		const native = view.native.find(c => c.review?.id === review.id);
 		const start = view.steps.find(c => c.id === native?.requestId || c.step?.reviewPass === review.id);
-		const revision = start?.step?.revision ?? 0;
+		const revision = panel?.before?.step?.revision ?? start?.step?.revision ?? 0;
 		const primary = nativeVote(review, "combined", "Combined", native ?? panel?.join);
 		if (panel) {
 			const votes = panel.branches.map((c, i) => panelVote(c, "branch:" + panel.split.group!.members[i], c.title));
@@ -148,7 +148,10 @@ export function ReviewComparison({ run, view, url, choose }: {
 				<th scope="row"><button type="button" aria-pressed={selected === key} onClick={() => setRow(key)}>{title}</button></th>
 				{pair.map((r, i) => {
 					const v = vote(r, key);
-					return <td key={i}>{v ? <Badge tone={v.tone} text={v.text} /> : "Unavailable"}</td>;
+					return <td key={i}>{v ? <>
+						<Badge tone={v.tone} text={v.text} />
+						{v.card?.conversation && <small className="block">{v.card.conversation}</small>}
+					</> : "Unavailable"}</td>;
 				})}
 			</tr>)}</tbody>
 		</table>

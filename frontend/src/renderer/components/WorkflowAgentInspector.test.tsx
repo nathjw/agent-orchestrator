@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -163,6 +165,8 @@ it("shows saved lead assignment without a model override", async () => {
 	await user.click(screen.getByRole("button", { name: /Then.*Work/ }));
 	await user.click(button("Work"));
 	expect(screen.getByText(/saved harness/)).toBeVisible();
+	expect(field("Agent")).toBeDisabled();
+	expect(screen.queryByRole("radio", { name: "Continue" })).toBeNull();
 	expect(within(screen.getByRole("complementary")).queryByRole("button", { name: "Model" })).toBeNull();
 	expect(field("Bind plan")).toHaveValue("$in.plan");
 });
@@ -479,4 +483,102 @@ it("edits Start requirements without changing the reader bindings and reopens a 
 	await reopened.click(button("Report"));
 	expect(field("Bind sources")).toHaveValue("$in.files");
 	expect(field("Bind question")).toHaveValue("$in.prompt");
+});
+
+it("changes only the focused invocation, including after keyboard undo, duplicate and detach", async () => {
+	const user = open();
+	await user.click(button("Security"));
+	await user.click(button("Focus"));
+	const fresh = () => screen.getByRole("radio", { name: "Start fresh" });
+	const reuse = () => screen.getByRole("radio", { name: "Continue" });
+	expect(fresh()).toBeChecked();
+	fresh().focus();
+	await user.keyboard("{ArrowRight}");
+	expect(reuse()).toBeChecked();
+	expect(screen.getByText(/Continue with this reviewer/)).toBeVisible();
+	await user.keyboard("{Control>}z{/Control}");
+	expect(fresh()).toBeChecked();
+	await user.click(button("Redo"));
+	expect(reuse()).toBeChecked();
+	await user.click(button("Canvas"));
+	await user.click(button("Add branch"));
+	await user.click(await screen.findByRole("menuitem", { name: "Start from Security" }));
+	expect(reuse()).toBeChecked();
+	await user.click(fresh());
+	await user.click(button("Make independent"));
+	await user.click(button("Only this step"));
+	set("agent name", "separate");
+	await user.click(button("Add agent"));
+	const saved = await save();
+	const branches = (projection(saved.document)!.steps as Fields[])[0].parallel as Fields[];
+	expect(branches.map(b => b.session)).toEqual(["fresh", "fresh", "fresh", "reuse", "fresh"]);
+	expect(branches.at(-1)?.agent).toBe("separate");
+	cleanup();
+	open(saved);
+	await user.click(button("Security"));
+	expect(reuse()).toBeChecked();
+	await user.click(button("YAML"));
+	expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toEqual(projection(saved.document));
+});
+
+it("edits the specification draft cycle without changing the previous file and notes bindings", async () => {
+	const user = open(fixtureDefinition("testdata/specification"));
+	await user.click(button("Repeat up to 3 times"));
+	await user.click(screen.getByRole("button", { name: /Steps.*4 steps/ }));
+	await user.click(button("Draft"));
+	await user.click(field("Continue"));
+	expect(screen.getByText(/Continue the same conversation for the next draft/)).toBeVisible();
+	expect(projection((await save()).document)).toHaveProperty("steps.0.steps.0", expect.objectContaining({
+		session: "reuse", with: expect.objectContaining({ previous: "$state.previous", changes: "$state.notes" }),
+	}));
+});
+
+const inspections = process.env.AO_WORKFLOW_TEST_INSPECTIONS;
+it.skipIf(!inspections)("engine inspections · saves and reopens the exact mixed panel with three linked local templates", async () => {
+	const mixed: Definition = JSON.parse(readFileSync(join(inspections!, "panel-draft.json"), "utf8"));
+	const source = mixed.source.replaceAll("session: reuse", "session: fresh");
+	const docs = readFileSync("../backend/internal/service/workflow/testdata/development.yaml", "utf8").split("---\n");
+	const templates = docs.slice(0, 3).map(raw => {
+		const doc = load(raw) as Fields;
+		return {
+			ref: String(doc.id), source: JSON.stringify(doc), name: String(doc.name), description: String(doc.description),
+			revision: 1, generation: 1, archived: false, published: true, included: false,
+		};
+	});
+	const library = { ...catalogue, templates };
+	const user = open({ ...mixed, source, document: JSON.stringify(load(source)) }, library);
+	for (const role of ["Correctness", "Intent"]) {
+		await user.click(button(role));
+		expect(field("Start fresh")).toBeChecked();
+		await user.click(field("Continue"));
+	}
+	await user.click(button("Security"));
+	expect(field("Start fresh")).toBeChecked();
+	const saved = await save();
+	expect(load(saved.source)).toEqual(JSON.parse(mixed.document!));
+	cleanup();
+	const reopened = open(saved, library);
+	await reopened.click(button("Intent"));
+	expect(field("Continue")).toBeChecked();
+	await reopened.click(screen.getByText("Project template"));
+	expect(screen.getByText(/lab.context-reviewer@1/)).toBeVisible();
+	await reopened.click(button("YAML"));
+	expect(load((field("Workflow YAML") as HTMLTextAreaElement).value)).toEqual(JSON.parse(mixed.document!));
+});
+
+it("preserves an unfamiliar policy and other host fields when editing a different reviewer", async () => {
+	const def = fixtureDefinition("testdata/panel");
+	const doc = JSON.parse(def.document!);
+	const branches = doc.steps[0].parallel;
+	branches[0].session = { future: "opaque" };
+	branches[3].futureOptions = { on: false, count: 0 };
+	const user = open({ ...def, document: JSON.stringify(doc), source: JSON.stringify(doc) });
+	await user.click(button("Security"));
+	await user.click(field("Continue"));
+	branches[3].session = "reuse";
+	expect(load((await save()).source)).toEqual(doc);
+	await user.click(button("General"));
+	expect(screen.getByText("Choose Start fresh or Continue for this step.")).toBeVisible();
+	expect(field("Start fresh")).not.toBeChecked();
+	expect(field("Continue")).not.toBeChecked();
 });

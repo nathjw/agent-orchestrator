@@ -562,3 +562,16 @@ it.each(["disconnect", "diagnostic"])("reports a failed save after more typing w
 	expect(raw()).toHaveValue(current);
 	expect(action("Save draft")).toBeEnabled();
 });
+
+it("does not write a raw draft after leaving the project during parse", async () => {
+	const user = await openDraft();
+	const pending = Promise.withResolvers<unknown>();
+	host.POST.mockReturnValueOnce(pending.promise);
+	await user.click(action("YAML"));
+	typeSource("id: team.a@1\nsteps: []\n# local");
+	await user.click(action("Save draft"));
+	await waitFor(() => expect(host.POST).toHaveBeenCalledOnce());
+	cleanup();
+	await act(async () => pending.resolve(reply("team.a@1")));
+	expect(host.POST).toHaveBeenCalledOnce();
+});

@@ -327,7 +327,7 @@ func inspectConversation(run Run, e flow.Effect, cmd gen.WorkflowCommand, w gen.
 	}
 	switch {
 	case cmd.Status == "inspection" || w.Outcome == "delivery_unknown":
-		v.Reason = "Delivery is uncertain. Inspect the original turn and recheck its receipt."
+		v.State, v.Reason = "unconfirmed", "Delivery is uncertain. Inspect the original turn and recheck its receipt."
 	case w.TargetTurnID != "" && (w.Outcome == "completed" || w.Phase == "running"):
 		state := domain.TurnState(w.TurnState)
 		if state == domain.TurnStateRunning || state == domain.TurnStateCompleted {
@@ -345,8 +345,13 @@ func inspectConversation(run Run, e flow.Effect, cmd gen.WorkflowCommand, w gen.
 	case cmd.Status == "settled" || w.Phase == "finished":
 		v.State, v.Reason = "blocked", "No confirmed turn. Check the original assignment."
 		var receipt flow.Response
-		if decode(cmd.Receipt, &receipt) == nil && receipt.ConversationBlocked {
-			v.Reason = receipt.Failure
+		if decode(cmd.Receipt, &receipt) == nil {
+			switch {
+			case receipt.ConversationBlocked:
+				v.Reason = receipt.Failure
+			case receipt.Retryable && receipt.Failure != "":
+				v.State, v.Reason = "not_delivered", ""
+			}
 		}
 	case v.Previous != "":
 		v.Reason = "Waiting for the original agent to accept this turn. Check for an active turn or pause."

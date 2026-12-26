@@ -207,3 +207,38 @@ func (out *Inspection) reviewEvidence(ctx context.Context, q *gen.Queries, root 
 	}
 	return nil
 }
+
+// Count confirmed reservations in command order within this run and PR.
+// A retry of a reviewer is still part of the same reservation. With a
+// partial command window we cannot know how many earlier rounds ran.
+type reviewRounds struct {
+	byPR         map[string]int
+	byOccurrence map[string]int
+}
+
+func newReviewRounds(partial bool) *reviewRounds {
+	if partial {
+		return nil
+	}
+	return &reviewRounds{byPR: map[string]int{}, byOccurrence: map[string]int{}}
+}
+
+func (r *reviewRounds) observe(e flow.Effect, state flow.RunState) int {
+	if r == nil || e.Occurrence == "" {
+		return 0
+	}
+	if e.Name == "ao.reserveReview" && e.Kind == "action" && r.byOccurrence[e.Occurrence] == 0 {
+		reply, ok := state.Replies[e.Key]
+		if !ok || reply.Failure != "" || reply.Result == nil {
+			return 0
+		}
+		for _, sub := range e.Subjects {
+			if strings.HasPrefix(sub.Scope, "pr/") {
+				r.byPR[sub.Scope]++
+				r.byOccurrence[e.Occurrence] = r.byPR[sub.Scope]
+				break
+			}
+		}
+	}
+	return r.byOccurrence[e.Occurrence]
+}

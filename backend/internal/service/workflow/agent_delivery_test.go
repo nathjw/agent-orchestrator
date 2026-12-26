@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	reviews "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
@@ -39,30 +42,147 @@ func TestWorkflowPanelConversation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) { panelConversation(t, tc.continued) })
 	}
 }
-func conversationPanel(t *testing.T, continued int) (*harness, *Implementation, domain.PullRequest, *publication, Pin, *reviewWorkspace) {
+func publishConversationPanel(t *testing.T, continued int) (*harness, flow.Definition) {
 	h := fixture(t, implementation, false)
 	must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RepoOriginURL: "https://github.com/org/alpha.git", RegisteredAt: h.now, Config: domain.ProjectConfig{AutoReview: true, Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}}))
 	raw, err := os.ReadFile("testdata/development.yaml")
 	must(t, err)
 	docs := strings.Split(string(raw), "---\n")
 	require.Len(t, docs, 5)
-	docs[3] = strings.Replace(docs[3], "session: fresh", "session: reuse", continued)
 	for i, ref := range []string{"lab.general-reviewer@1", "lab.context-reviewer@1", "lab.security-reviewer@1"} {
 		_, err = h.Store.AgentTemplates(h.ctx, "project", flow.TemplateRequest{Operation: "publish", Ref: ref, Source: docs[i]})
 		must(t, err)
 	}
-	const ref = "lab.general-development@2"
-	caller := flow.Definition{Ref: ref, Source: docs[4]}
-	for _, d := range []flow.Definition{{Ref: "lab.development-review@2", Source: docs[3]}, caller} {
+	const panelRef = "lab.development-review@2"
+	baseline := strings.NewReplacer(panelRef, "lab.development-review@1", "lab.general-development@2", "lab.general-development@1")
+	for _, d := range []flow.Definition{
+		{Ref: "lab.development-review@1", Source: baseline.Replace(docs[3])},
+		{Ref: "lab.general-development@1", Source: baseline.Replace(docs[4])},
+	} {
 		_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
 		must(t, err)
 	}
+	panel := flow.Definition{Ref: panelRef, Source: strings.Replace(docs[3], "session: fresh", "session: reuse", continued)}
+	draft, err := h.Store.EditWorkflow(h.ctx, "project", "draft", "", panel)
+	must(t, err)
+	h.restart()
+	catalogue, err := h.Store.WorkflowDefinitions(h.ctx, "project")
+	must(t, err)
+	index := slices.IndexFunc(catalogue, func(d flow.Definition) bool { return d.Ref == panelRef })
+	require.NotEqual(t, -1, index)
+	require.Equal(t, draft.Definition.Source, catalogue[index].Source)
+	_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", catalogue[index])
+	must(t, err)
+	const ref = "lab.general-development@2"
+	copy, err := h.Store.EditWorkflow(h.ctx, "project", "copy", implementation, flow.Definition{Ref: ref})
+	must(t, err)
+	parent := copy.Definition
+	proposed, err := h.Store.EditWorkflow(h.ctx, "project", "replaceReview", panelRef, parent)
+	must(t, err)
+	require.Equal(t, panelRef, proposed.PanelWorkflow)
+	require.Equal(t, []string{"correctness", "intent", "security"}, proposed.PanelRoles)
+	require.Empty(t, proposed.Issues)
+	require.Equal(t, "implementation", proposed.Definition.TaskType)
+	// Keep the normal lead and all non-review handlers from Implementation.
+	saved, err := h.Store.EditWorkflow(h.ctx, "project", "draft", "", proposed.Definition)
+	must(t, err)
+	published, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", saved.Definition)
+	must(t, err)
 	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { return testPublisher, nil })
+	catalogue, err = h.Store.WorkflowDefinitions(h.ctx, "project")
+	must(t, err)
+	trace, err := flow.Simulate(h.ctx, "project", catalogue, flow.SimulationRequest{
+		Published: ref, Source: published.Definition.Source, Prompt: "Review the change", Files: []string{"brief.md"},
+		Scenario: "Request changes, then approve corrections",
+	})
+	must(t, err)
+	conversations := map[string]bool{}
+	assignments := map[string]bool{}
+	for _, step := range trace.Steps {
+		if r := step.Request; r != nil && r.Conversation != nil {
+			require.Equal(t, 1, r.Attempt)
+			require.Equal(t, 1+len(assignments)/3, r.ReviewRound)
+			conversations[r.Conversation.Scope] = true
+			assignments[r.Key] = true
+		}
+	}
+	require.Len(t, assignments, 6)
+	require.Len(t, conversations, 6-continued)
+	recordInspection(t, fmt.Sprintf("try-panel-%d", continued), trace)
+	if continued == 2 {
+		recordInspection(t, "panel-replacement", proposed)
+		recordInspection(t, "panel-draft", draft.Definition)
+		recordInspection(t, "panel-parent", parent)
+		recordInspection(t, "panel-saved", saved)
+		recordInspection(t, "panel-published", published)
+	}
+	return h, published.Definition
+}
+
+func TestWorkflowConversationQueue(t *testing.T) {
+	h, caller := publishConversationPanel(t, 2)
+	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", caller, &flow.ReviewerSelection{Worker: "codex"})
+	must(t, err)
+	require.NotEmpty(t, preview.Panel.Key)
+	roster := preview.Panel.Reviewers
+	require.Len(t, roster, 3)
+	enabled := true
+	preview, err = h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", caller, &flow.ReviewerSelection{Worker: "codex", AutoReview: &enabled, Reviewers: roster})
+	must(t, err)
+	require.True(t, preview.Panel.Matches)
+	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
+	service := workqueue.New(workqueue.Deps{Store: h.Store, Now: func() time.Time { return h.now }})
+	settings := domain.WorkQueueSettings{
+		WorkflowRef: caller.Ref, WorkflowPanelKey: preview.Panel.Key,
+		AutoReview: true, AutoMerge: true, Reviewer: roster[0], AdditionalReviewers: roster[1:],
+		Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}},
+		Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{},
+	}
+	edit := workqueue.ItemInput{Settings: &settings, LaneID: "lane", ClientRequestID: "mixed", Title: "Review", Prompt: "Review the change"}
+	_, err = service.Create(h.ctx, "project", edit)
+	require.ErrorContains(t, err, "publisher")
+	settings.WorkflowPublisher = preview.WorkflowPublisher
+	item, err := service.Create(h.ctx, "project", edit)
+	must(t, err)
+	q, _, err := h.Store.GetWorkQueue(h.ctx, "project")
+	must(t, err)
+	q, err = h.Store.SetWorkQueueRunning(h.ctx, "project", q.Revision, true, "ready", h.now)
+	must(t, err)
+	live := admitTestQueue(h, q, true, beforeTick, workspaceFixture(h))
+	require.Equal(t, item.Settings.WorkflowSnapshot, live.item.Settings.WorkflowSnapshot)
+	raw, err := h.Store.WorkflowGraph(h.ctx, item.Settings.WorkflowSnapshot)
+	must(t, err)
+	plan, err := flow.PinnedImplementation(raw, item.Settings.WorkflowSnapshot, caller.Ref, true, true)
+	must(t, err)
+	require.Equal(t, testPublisher, plan.Publisher())
+	require.Equal(t, preview.PanelRoles, plan.PanelRoles())
+	var policies, templates []string
+	for _, n := range plan.Topology().Nodes {
+		if n.Workflow == "lab.development-review@2" && n.Kind == "agent" {
+			policies = append(policies, n.Session)
+			templates = append(templates, n.Template)
+		}
+	}
+	require.Equal(t, []string{"reuse", "reuse", "fresh"}, policies)
+	require.Equal(t, []string{"lab.general-reviewer@1", "lab.context-reviewer@1", "lab.security-reviewer@1"}, templates)
+	actual, err := live.host.Review.TaskReviewerSettings(h.ctx, h.id.Root)
+	must(t, err)
+	must(t, h.Store.CheckPanel(h.ctx, "project", plan, actual.Reviewers))
+}
+
+func conversationPanel(t *testing.T, continued int) (*harness, *Implementation, domain.PullRequest, *publication, Pin, *reviewWorkspace) {
+	h, caller := publishConversationPanel(t, continued)
+	ref := caller.Ref
 	review := &flow.ReviewerSelection{Worker: "codex"}
 	preview, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", caller, review)
 	must(t, err)
 	require.NotNil(t, preview.Panel)
 	require.NotEmpty(t, preview.Panel.Key, preview.Panel.Blocker)
+	if continued == 2 {
+		recordInspection(t, "panel-setup-mixed", preview)
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex", Review: review, PanelKey: "stale", Publisher: preview.WorkflowPublisher})
+		require.ErrorContains(t, err, "Review panel changed")
+	}
 	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex", Review: review, PanelKey: preview.Panel.Key, Publisher: preview.WorkflowPublisher})
 	must(t, err)
 	rec, _, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{
@@ -130,6 +250,15 @@ func panelConversation(t *testing.T, continued int) {
 	h.start()
 	for i, head := range []string{"A", "B"} {
 		if i == 1 {
+			h.restart()
+			a = bindPanel(h, panel)
+			target := publicationTarget{ws.provider, testPublisher, a}
+			panel.Comparison, panel.checkAgent = target.comparison, target.checkAgent
+			h.Reviewers, h.ReviewProvider = a.Review.TaskReviewerSettings, ws.provider
+			reviews.WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string, _ ports.SCMReviewPublicationVerifier) error {
+				require.Equal(t, pr.HeadSHA, run.TargetSHA)
+				return nil
+			})(a.Review)
 			correctionHead(t, ws)
 		}
 		h.now = h.now.Add(time.Minute)
@@ -227,6 +356,30 @@ func panelConversation(t *testing.T, continued int) {
 	children, err := h.Store.ListTaskAgentSessions(h.ctx, h.id.Root)
 	must(t, err)
 	require.Len(t, children, 6-continued)
+	view := inspectStable(h)
+	recordInspection(t, map[int]string{0: "panel-fresh", 2: "panel-mixed", 3: "panel-reuse"}[continued], view)
+	if continued == 2 {
+		var states []string
+		for _, step := range view.Steps {
+			if step.Conversation != nil {
+				require.Equal(t, 1+len(states)/3, step.ReviewRound)
+				states = append(states, step.Conversation.State)
+			}
+		}
+		require.Equal(t, []string{"new", "new", "new", "continued", "continued", "new"}, states)
+		scoped := inspectAsAgent(t, h)
+		recordInspection(t, "panel-scoped", scoped)
+		for _, step := range scoped.Steps {
+			if step.Conversation == "continued" {
+				require.Equal(t, 2, step.Round)
+			}
+		}
+	}
+	h.observe(fact("taskCompleted", "Settlement", 1))
+	require.Equal(t, "success", h.view().State.Outcome)
+	if continued == 2 {
+		recordInspection(t, "panel-complete", inspectStable(h))
+	}
 	t.Logf("children=%d submissions=%d feedback=%d", len(children), pub.writes, len(sink.inputs))
 	require.Len(t, sink.inputs, 1)
 	_, err = h.Replay(h.ctx, h.id)
@@ -246,7 +399,25 @@ func writerConversation(t *testing.T, policy string) {
 	must(t, h.perform(h.ctx, first, a))
 	before := h.delivery(first)
 	require.Equal(t, "completed", before.Outcome)
+	if reuse {
+		recordInspection(t, "spec-first", inspectStable(h))
+		catalogue, err := h.Store.WorkflowDefinitions(h.ctx, "project")
+		must(t, err)
+		for _, d := range catalogue {
+			if d.Ref != "lab.specification@1" {
+				continue
+			}
+			trace, err := flow.Simulate(h.ctx, "project", catalogue, flow.SimulationRequest{
+				Published: d.Ref, Source: d.Source, Prompt: "Draft a specification", Files: []string{"brief.md"},
+				Scenario: "Revise once, then approve",
+			})
+			must(t, err)
+			recordInspection(t, "spec-definition", d)
+			recordInspection(t, "try-spec", trace)
+		}
+	}
 	revise := h.gate("revise")
+	revise.Notes = "Add the missing acceptance criteria."
 	must(t, h.Decide(h.ctx, h.id, revise))
 	second := h.claim("specification-writer")
 
@@ -329,6 +500,9 @@ func writerConversation(t *testing.T, policy string) {
 	candidate := h.view().State.Pending[h.view().Commands[0].Path].Inputs["candidate"]
 	require.Equal(t, h.view().State.Results[second.Effect.Path], candidate)
 	must(t, h.Decide(h.ctx, h.id, approve))
+	if reuse {
+		recordInspection(t, "spec-approved", inspectStable(h))
+	}
 	require.Equal(t, candidate, h.view().State.Pending[h.view().Commands[0].Path].Inputs["file"])
 	seq, err := h.Store.LatestSeq(h.ctx)
 	must(t, err)
@@ -707,10 +881,10 @@ func TestWorkflowFollowupFences(t *testing.T) {
 				}
 				require.Contains(t, problem.Reason, reason)
 				t.Log(problem.Reason)
-				if scenario == "locked" {
+				if scenario == "locked" || scenario == "context" {
 					view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 					must(t, err)
-					recordInspection(t, "spec-locked", view)
+					recordInspection(t, "spec-"+scenario, view)
 				}
 			}
 			require.Empty(t, got.TargetTurnID)
@@ -725,6 +899,9 @@ func TestWorkflowFollowupFences(t *testing.T) {
 			case "unknown":
 				require.Equal(t, 1, uncertain.attempts)
 				require.Equal(t, "delivery_unknown", got.Outcome)
+				view, err := h.InspectRun(h.ctx, h.id.Root, nil)
+				must(t, err)
+				recordInspection(t, "spec-unknown", view)
 				h.restart()
 				must(t, coordination.New(coordination.Deps{Store: h.Store, Messenger: uncertain, AdmitWorkflowAgent: h.AdmitAgent}).Process(h.ctx, w.ID))
 				require.Equal(t, 1, uncertain.attempts)
@@ -784,6 +961,7 @@ func TestWorkflowPanelConversationSuperseded(t *testing.T) {
 	must(t, err)
 	require.False(t, ok)
 	require.Zero(t, pub.writes)
+	recordInspection(t, "panel-busy", inspectStable(h))
 	conv, err := h.Store.ConversationForSession(h.ctx, w.TargetSessionID)
 	must(t, err)
 	must(t, h.Store.SettleTurn(h.ctx, conv.ID, w.TargetTurnID, domain.TurnStateCompleted, "", h.now))
@@ -819,6 +997,18 @@ func TestWorkflowPanelConversationSuperseded(t *testing.T) {
 	children, err := h.Store.ListTaskAgentSessions(h.ctx, h.id.Root)
 	must(t, err)
 	require.Len(t, children, 6)
+	view := inspectStable(h)
+	recordInspection(t, "separate-prs", view)
+	var separate int
+	for _, step := range view.Steps {
+		if step.Conversation != nil && slices.ContainsFunc(step.Subjects, func(subject RunSubject) bool { return subject.PR == pr.URL }) {
+			require.Equal(t, 1, step.ReviewRound)
+			require.Equal(t, "new", step.Conversation.State)
+			require.Empty(t, step.Conversation.Previous)
+			separate++
+		}
+	}
+	require.Equal(t, 3, separate)
 	t.Log("same PR number in another repository started three distinct conversations")
 }
 

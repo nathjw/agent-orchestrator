@@ -152,7 +152,7 @@ export function assignAgent(doc: Fields, node: FlowNode | undefined, name: strin
 	const next = declaration ? { ...doc, agents: { ...record(doc.agents), [name]: declaration } } : doc;
 	if (!node) return next;
 	if (node.value.agent === "task.lead" || name === "task.lead") return doc;
-	return replaceNode(next, node, { ...node.value, agent: name, session: node.value.session === "reuse" ? "reuse" : "fresh" });
+	return replaceNode(next, node, { ...node.value, agent: name });
 }
 
 export function templateDocument(t: Template): Fields | undefined {

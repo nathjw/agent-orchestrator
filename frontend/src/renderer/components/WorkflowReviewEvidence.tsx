@@ -2,7 +2,7 @@ import type { components } from "../../api/schema";
 import { agentLabel } from "../lib/agent-options";
 import { modelIdLabel } from "../lib/model-labels";
 import { workflowName, type Catalogue } from "../lib/workflow-definitions";
-import { versionName } from "../lib/workflow-language";
+import { conversationPolicy, versionName } from "../lib/workflow-language";
 
 type Preview = components["schemas"]["WorkflowPreview"];
 
@@ -27,7 +27,7 @@ export function WorkflowReviewEvidence({ preview, catalogue }: { preview: Previe
 			if (!step || !agent) return null;
 			const ports = Object.entries(step.with ?? {});
 			return <details key={step.path} className="rounded-md border border-border bg-background p-2">
-				<summary className="cursor-pointer font-medium">{i + 1}. {workflowName(step.step)} · {ports.map(([name, source]) => label[String(source)] ?? name).join(", ")}</summary>
+				<summary className="cursor-pointer font-medium">{i + 1}. {workflowName(step.step)} · {conversationPolicy(step.session)} · {ports.map(([name, source]) => label[String(source)] ?? name).join(", ")}</summary>
 				<p className="mt-1">Workflow agent · {role}</p>
 				<p className="mt-1">{step.template ? versionName(step.template, catalogue, true) + " · " + step.template : "Independent agent"}</p>
 				<p>{agentLabel(agent.harness)} · {modelIdLabel(agent.model)} · {agent.effort}{agent.account && " · " + agent.account}</p>

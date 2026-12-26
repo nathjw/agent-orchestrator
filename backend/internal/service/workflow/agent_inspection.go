@@ -108,6 +108,7 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 		if err != nil {
 			return err
 		}
+		rounds := newReviewRounds(out.Partial)
 		for _, cmd := range cmds {
 			e, err := request(cmd)
 			if err != nil {
@@ -115,6 +116,9 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 				continue
 			}
 			step := stepAt(e.Path)
+			if round := rounds.observe(e, state); round > 0 {
+				step.Round = round
+			}
 			step.Session = e.Session
 			if e.TaskAgent() {
 				step.Conversation = inspectConversation(Run{Root: root, ID: row.ID}, e, cmd, agents[cmd.AgentRequest]).State
@@ -131,7 +135,10 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 				}
 			case cmd.Status == "checking":
 				out.Blockers = append(out.Blockers, "Checking an uncertain receipt")
-			case cmd.Superseded:
+			case cmd.Superseded || (e.TaskAgent() || e.Name == "ao.submitReview") && slices.ContainsFunc(e.Subjects, func(sub flow.Subject) bool {
+				current, ok := state.Subjects[sub.Scope]
+				return ok && current != sub
+			}):
 				step.Status = "superseded"
 			case cmd.Status == "gate":
 				step.Kind = "human"
@@ -142,6 +149,10 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 					step.Status = "awaiting human decision"
 					out.Blockers = append(out.Blockers, "A person must decide in Run")
 				}
+			case step.Conversation == "unconfirmed":
+				step.Status = "unknown"
+			case step.Conversation == "blocked":
+				step.Status = "blocked"
 			case state.Replies[e.Key].Failure != "":
 				step.Status = "failed"
 			}
