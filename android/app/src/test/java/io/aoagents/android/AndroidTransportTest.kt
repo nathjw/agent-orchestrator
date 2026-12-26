@@ -77,6 +77,36 @@ class AndroidTransportTest {
                 }
                 fun view() = queue("getProjectWorkQueue", emptyMap())
                 val original = ((view()["lanes"] as List<*>).single() as Map<*, *>)["id"] as String
+                val queueScope = mapOf("kind" to "queue", "project" to "lab", "owner" to "lab",
+                    "instance" to "lab", "draft" to "new", "version" to "1")
+                val payload = mapOf("title" to "Try", "prompt" to "Check", "category" to "bug", "draft" to true,
+                    "parallelisable" to true, "laneId" to original, "dependencyIds" to emptyList<String>(),
+                    "settings" to view()["defaults"]!!)
+                val file = documents.import(FileScope.parse(host.handle, queueScope), "queue.txt", "text/plain",
+                    "queue notes".byteInputStream(), Work())
+                var queueFile = emptyList<Map<*, *>>()
+                fun writeItem(edit: Boolean, status: Int) {
+                    val id = (++queueID).toString()
+                    val target = if (edit) queueScope + ("owner" to "wq-mobile") else queueScope
+                    val body = if (edit) payload + mapOf("revision" to 1, "title" to "Updated")
+                        else payload + ("clientRequestId" to "mobile")
+                    send(id, if (edit) "editWorkQueueItem" else "createFileDraft", mapOf("scope" to target,
+                        "ids" to if (edit) emptyList<String>() else listOf(file.id),
+                        "retained" to if (edit) queueFile else emptyList<Map<*, *>>(), "body" to body))
+                    val result = next(id)
+                    assertEquals(status.toDouble(), result["status"])
+                    if (status == 409) return
+                    val item = (result["body"] as Map<*, *>)["item"] as Map<*, *>
+                    val attachment = (item["attachments"] as List<*>).single() as Map<*, *>
+                    val saved = listOf(attachment.filterKeys { it == "path" || it == "bytes" })
+                    if (queueFile.isEmpty()) queueFile = saved
+                    assertEquals(queueFile, saved)
+                }
+                writeItem(false, 201)
+                writeItem(false, 201)
+                writeItem(true, 200)
+                writeItem(true, 409)
+                assertEquals("Updated", ((view()["items"] as List<*>).single() as Map<*, *>)["title"])
                 queue("deleteWorkQueueLane", mapOf("laneId" to original), 409)
                 val created = queue("createWorkQueueLane",
                     mapOf("body" to mapOf("name" to "Survey", "maxConcurrency" to 2)), 201)

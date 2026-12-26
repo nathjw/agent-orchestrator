@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Isolated data port for the production bundle. No credentials or daemon.
-export function queueHost() {
+export function queueHost(editor) {
 	const projectId = "lab-0";
 	const lanes = ["Build", "Research", "Design"].map((name, position) => ({
 		id: "lane-" + position, name, projectId, position, paused: position === 1, maxConcurrency: position ? 2 : 1,
@@ -28,17 +28,44 @@ export function queueHost() {
 			...items[6], id: "recent-" + i, title: "New survey " + i,
 		})));
 	};
+	const defaults = { taskType: "implementation", autoReview: true, mode: "chat", taskAgents: [], reviewer: { harness: "codex" },
+		lead: { agent: "codex", agentConfig: { model: "atlas", effort: "high", permissions: "auto" } }, maxCostUsd: 25 };
+	const drafts = new Map();
+	const proposal = items.find(r => r.id === "contrast");
+	proposal.raisedByAgent = { name: "Project orchestrator", sessionId: "lab-1" };
+	proposal.dependencies = [cancelled];
+	if (editor) waiting.dependencies.push(proposal);
+	const lab = window.editorLab = { defaults, proposal, items, writes: [], drafts };
 	window.queueReply = (op, args, reply) => {
 		let body = { ok: true };
 		const lane = lanes.find(l => l.id === args.laneId);
-		if (op === "getProjectWorkQueue") body = { queue, items: items.slice(0, 1000), lanes, hasMore: items.length > 1000 };
+		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000), lanes, hasMore: items.length > 1000 };
 		else if (op === "getWorkQueueItem") {
 			const row = items.find(i => i.id === args.itemId);
-			body = { item: { ...row, settings: { taskType: row.taskType, workflowRef: "field.research@2", autoReview: false, mode: "chat",
-				lead: { agent: "codex", agentConfig: { effort: "high" } }, maxCostUsd: 25 },
+			if (!row) { reply({ status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } }); return true; }
+			body = { item: drafts.get(row.id) ?? { ...row, settings: { ...defaults, taskType: row.taskType,
+				workflowRef: row === active ? "field.research@2" : row.id === "tiles" ? "field.design@2" : undefined },
 				prompt: "Check each crossing against the field notes. Flag seasonal closures and return a short report with the safest route.",
 				attachments: [{ name: "Crossings.csv", bytes: 4532, mimeType: "text/csv", path: "crossings" }],
-				dependents: row === active ? [waiting] : [] } };
+				dependents: row === active ? [waiting] : [], ...(row.prompt && { prompt: row.prompt }) } };
+		} else if (op === "createFileDraft" || op === "editWorkQueueItem") {
+			lab.writes.push(args);
+			const b = args.body, id = b.clientRequestId ? "wq-" + b.clientRequestId : args.scope.owner;
+			if (lab.retired === id) { reply({ status: 409, body: { code: "WORK_QUEUE_ITEM_RETIRED" } }); return true; }
+			const item = make(id, b.title, { ...b, revision: (b.revision ?? 0) + 1 });
+			if (lab.fail !== "upload") {
+				drafts.set(id, item);
+				const old = items.find(r => r.id === id);
+				if (old) Object.assign(old, item);
+				else items.unshift(item);
+			}
+			if (lab.fail === "delete") {
+				lab.retired = id;
+				drafts.delete(id);
+				items.splice(items.findIndex(i => i.id === id), 1);
+			}
+			if (lab.fail) { reply({ status: 504, body: {} }); return true; }
+			body = { item };
 		} else if (op === "createWorkQueueLane") {
 			const created = { id: "added", position: 4, paused: false, projectId, ...args.body };
 			lanes.push(created);

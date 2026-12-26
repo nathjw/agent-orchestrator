@@ -110,12 +110,6 @@ internal class Documents(val dir: File) : Closeable {
         entries.values.filter { host == null || it.scope.host != host }.forEach { remove(it.scope, it.id) }
     }
 
-    // Only the next Activity in this process can inherit the unlinked
-    // descriptors. No URI grant, file path or bytes enter saved state.
-    @Synchronized fun retainConversationDrafts() {
-        entries.values.filter { it.scope.kind == "queue" }.forEach { remove(it.scope, it.id) }
-    }
-
     override fun close() = retain(null)
 
     // A single picker worker imports batches. Never trust provider sizes.

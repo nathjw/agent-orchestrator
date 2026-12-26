@@ -39,11 +39,13 @@ class DocumentsTest {
         assertFalse(first.file.channel.isOpen || second.file.channel.isOpen)
     }
 
-    @Test fun configurationHandoffPreservesLaunchAndChatScopes() {
+    @Test fun configurationHandoffPreservesDraftScopes() {
         Documents(temp.root).use { files ->
             val reply = files.import(scope, "plan.txt", "text/plain", "reply".byteInputStream(), Work())
             val launch = files.import(scope.copy(kind = "launch"), "plan.txt", "text/plain", "file".byteInputStream(), Work())
-            files.retainConversationDrafts()
+            val queue = files.import(scope.copy(kind = "queue"), "notes.txt", "text/plain", "q".byteInputStream(), Work())
+            assertTrue(files.get(scope.copy(kind = "queue"), queue.id).file.channel.isOpen)
+            assertThrows(Failure::class.java) { files.get(scope, queue.id) }
             assertTrue(files.get(scope, reply.id).file.channel.isOpen)
             assertTrue(files.get(scope.copy(kind = "launch"), launch.id).file.channel.isOpen)
             assertThrows(Failure::class.java) { files.get(scope, launch.id) }
@@ -167,17 +169,20 @@ class DocumentsTest {
         }
         val scope = mapOf("kind" to "queue", "project" to "lab", "owner" to "lab",
             "instance" to "lab", "draft" to "brief", "version" to "1")
-        val brief = mapOf("prompt" to "Check", "laneId" to "one", "title" to "Files")
+        val brief = mapOf("prompt" to "Check", "laneId" to "one", "title" to "Files",
+            "category" to "bug", "draft" to true, "dependencyIds" to listOf("other"), "parallelisable" to false,
+            "settings" to mapOf("mode" to "chat", "autoReview" to false, "reviewer" to mapOf("harness" to ""),
+                "taskAgents" to emptyList<String>(), "lead" to mapOf("agent" to "codex", "agentConfig" to mapOf("model" to "test"))))
         val create = mapOf("scope" to scope, "ids" to emptyList<String>(), "retained" to emptyList<String>(),
             "body" to brief + ("clientRequestId" to "abc"))
         val edit = create + ("scope" to scope + ("owner" to "item")) + ("body" to brief + ("revision" to 1.0))
         val launch = create + ("scope" to scope + ("kind" to "launch")) +
             ("body" to mapOf("prompt" to "Check", "taskType" to "planning", "clientRequestId" to "abc",
                 "expectedLaunchKey" to "a".repeat(64), "harness" to "codex"))
-        for ((name, input) in listOf("createFileDraft" to create, "editFileDraft" to edit, "spawnSession" to launch)) {
+        for ((name, input) in listOf("createFileDraft" to create, "editWorkQueueItem" to edit, "spawnSession" to launch)) {
             val op = Operation.from(url, name, input)
             assertNotNull(op.upload)
-            assertEquals(name == "editFileDraft", op.edit)
+            assertEquals(name == "editWorkQueueItem", op.edit)
             assertThrows(Exception::class.java) { Operation.from(url, name, input + ("autoMerge" to true)) }
             assertThrows(Exception::class.java) { Operation.from(url, name, input + ("retained" to listOf("/file"))) }
         }

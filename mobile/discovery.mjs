@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
+import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
 import { checkFiles } from "./files.mjs";
 import { chromium } from "playwright";
@@ -20,10 +21,11 @@ try {
 	const team = process.argv.includes("--team");
 	if (team) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
-	const queue = process.argv.includes("--queue");
-	if (queue) await page.addInitScript(queueHost);
+	const editor = process.argv.includes("--editor");
+	const queue = editor || process.argv.includes("--queue");
+	if (queue) await page.addInitScript(queueHost, editor);
 	const files = queue || team || chat || launch || process.argv.includes("--files");
-	if (launch || process.argv.includes("--files")) await page.addInitScript(launchHost);
+	if (launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost);
 	const before = process.argv.includes("--baseline");
 	const capture = async name => {
@@ -88,11 +90,13 @@ try {
 			if (op === "cancel") return;
 			if (op === "events") {
 				window.disconnect = () => reply({ failure: "OFFLINE" });
+				let sequence = 0;
+				window.unrelated = () => reply({ event: { type: "session_updated", projectId: "lab-1", seq: String(++sequence) } });
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
 					tasks[0].updatedAt = "2099-01-01T00:00:00Z";
 					tasks.splice(0, 0, tasks.splice(15, 1)[0]);
-					reply({ event: { type: "session_updated", projectId: "lab-0", seq: "1" } });
+					reply({ event: { type: "session_updated", projectId: "lab-0", seq: String(++sequence) } });
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
@@ -114,7 +118,8 @@ try {
 			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
 				messages: [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
-			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
+			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
+				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
 			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
@@ -139,7 +144,7 @@ try {
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (files) {
-		await (queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold });
+		await (editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

@@ -114,9 +114,10 @@ node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --queue
+node mobile/discovery.mjs --editor
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle)$')
-(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(AndroidQueuePausedLaneRestart|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -227,6 +228,19 @@ Run `node mobile/discovery.mjs --queue` after the production build for both
 layouts, selection recovery, keyboard and Back navigation, and the lane and
 queue actions. The Go route test uses two disposable device credentials and
 an isolated SQLite store. The JVM fixture also exercises the Kotlin bridge.
+
+Use **Work item** or a lane’s **New draft** to capture work privately. An
+orchestrator message can seed the brief. Back keeps phone edits in the
+pairing’s encrypted workspace. **Save draft** never approves work. Changes
+to an already pending item require a fresh review and can run immediately.
+A host revision change, deletion or admission blocks the edit. Compare both
+copies before reloading or preparing a separate draft. Files already on the
+host belong to their original item and must be selected again for a copy.
+
+Run `node mobile/discovery.mjs --editor` on the production build for the
+phone and unfolded layouts, dependencies, file preview, interruptions and
+publisher changes. The Android QueueEditor route test uses the authenticated
+secondary and temporary SQLite with separate phone and Desktop credentials.
 
 #### Android New task
 

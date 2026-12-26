@@ -1,0 +1,127 @@
+import { useState } from "react";
+import { getAgentIdentity } from "../../packages/product-ui/src/agents";
+import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import type { PairedClient } from "./client";
+import { useLive } from "./discovery";
+import type { Item, Queue } from "./queue";
+import { cycleTargets, dependencyLabel, type QueueForm, type QueueReview } from "./queueItemForm";
+import { Sheet } from "./Surface";
+import { Choice, TextField, WorkSummary } from "./WorkFields";
+import { useView, type Scope } from "./Workspace";
+import type { WorkOptions } from "./workSettings";
+
+interface Fields {
+	form: QueueForm;
+	change: (patch: Partial<QueueForm>) => void;
+}
+
+export function Prerequisites({ scope, view, item, form, change }: Fields & { scope: Scope; view: Queue; item?: Item }) {
+	const [open, show] = useView(scope, "dependencies", false);
+	const [query, search] = useView(scope, "search", "");
+	const [limit, more] = useState(30);
+	const selected = form.dependencyIds;
+	const blocked = cycleTargets(view, item?.id);
+	const term = query.trim().toLowerCase();
+	const rows = open ? view.items.filter(row => row.id !== item?.id &&
+		(!term || (row.id + " " + dependencyLabel(view, row.id)).toLowerCase().includes(term))) : [];
+	function remove(id: string) { change({ dependencyIds: selected.filter(d => d !== id) }); }
+	return <section className="prerequisites" data-anchor="links">
+		<div className="queue-bar"><strong>Depends on · {selected.length}</strong>
+			<button className="ghost" onClick={() => show(true)}><PlusIcon />Choose</button></div>
+		<small>Wait for success in any lane. Links don’t change queue position.</small>
+		{selected.map(id => <div className="row" key={id}>
+			<span>{dependencyLabel(view, id, item)}</span>
+			<button className="ghost" aria-label={"Remove prerequisite " + dependencyLabel(view, id, item)}
+				onClick={() => remove(id)}><XIcon /></button>
+		</div>)}
+		{open && <Sheet title="Depends on" close={() => show(false)}
+			actions={<button onClick={() => show(false)}>Done · {selected.length} selected</button>}>
+			<section className="new-task">
+				<TextField scope={scope} label="Search prerequisites" value={query} maxLength={160}
+					placeholder="Title, ID, lane or outcome" change={value => { search(value); more(30); }} />
+				{view.hasMore && <small>Only the first {view.items.length} items are available. The host checks the full graph.</small>}
+				{!rows.length && <p>{term ? "No matches." : "No other items in this project."}</p>}
+				{rows.slice(0, limit).map(row => {
+					const checked = selected.includes(row.id);
+					const reason = checked ? "" : blocked.has(row.id) ? "Would create a cycle" :
+						row.outcome === "cancelled" ? "Cancelled work cannot succeed" : "";
+					return <label className="choice dependency" key={row.id}>
+						<input type="checkbox" checked={checked} disabled={!!reason} onChange={() => checked ?
+							remove(row.id) : change({ dependencyIds: [...selected, row.id] })} />
+						<span>{dependencyLabel(view, row.id)}<small>{row.id}{reason && " · " + reason}</small></span>
+					</label>;
+				})}
+				{rows.length > limit && <button className="secondary" onClick={() => more(limit + 30)}>Show more</button>}
+			</section>
+		</Sheet>}
+	</section>;
+}
+
+type Reviewer = Item["settings"]["reviewer"];
+function ReviewerFields({ value, label, options, client, change }: {
+	value: Reviewer; label: string; options?: WorkOptions; client?: PairedClient; change: (value: Reviewer) => void;
+}) {
+	const agent = value.harness;
+	const query = useLive(agent ? client : undefined, options?.project ?? "", "reviewer/" + agent,
+		async (api, signal) => (await api.read("getAgentModels", { agent }, signal)).body);
+	const models = query.value?.agentId === agent ? query.value.models : [];
+	const config = value.agentConfig ?? {};
+	const model = models.find(m => config.model ? m.id === config.model : m.isDefault);
+	return <>
+		<Choice label={label} value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
+			[a.id, getAgentIdentity(a.id).label, a.installation.state === "not_installed"] as [string, string, boolean])]}
+			change={harness => change({ harness })} />
+		<Choice label={label + " model"} value={config.model ?? ""} rows={[["", "Default"],
+			...models.map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
+			change={model => change({ ...value, agentConfig: { ...config, model: model || undefined, effort: undefined } })} />
+		<Choice label={label + " effort"} value={config.effort ?? ""} rows={[["", "Default"],
+			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]}
+			change={effort => change({ ...value, agentConfig: { ...config, effort: effort || undefined } })} />
+		{query.error && <p role="alert">Can’t load reviewer models. Saved settings are kept.</p>}
+	</>;
+}
+
+export function ReviewFields({ form, change, options, client }: Fields & { options?: WorkOptions; client?: PairedClient }) {
+	const q = form.settings;
+	const extra = q.additionalReviewers ?? [];
+	const patch = (next: Partial<typeof q>) => change({ settings: { ...q, ...next } });
+	return <>
+		<small>Permissions · {q.lead.agentConfig?.permissions || options?.defaults.config.permissions || "Host default"}
+			{" · "}Memories {q.useMemories ? "on" : "off"} · {q.taskAgents.length} task agents</small>
+		{q.taskType !== "planning" && <>
+			<label className="choice"><input type="checkbox" checked={q.autoReview}
+				onChange={e => patch({ autoReview: e.target.checked })} />Auto Review eligible PR revisions</label>
+			{q.autoReview && <>
+				<section className="work-grid">
+					<ReviewerFields value={q.reviewer} label="Primary reviewer" options={options} client={client}
+						change={reviewer => patch({ reviewer })} />
+				</section>
+				{extra.map((r, i) => <section key={i} className="work-grid">
+					<ReviewerFields value={r} label={"Supporting reviewer " + (i + 1)} options={options} client={client}
+						change={next => patch({ additionalReviewers: extra.map((row, n) => n === i ? next : row) })} />
+					<button className="ghost" onClick={() => patch({ additionalReviewers: extra.filter((_, n) => n !== i) })}>
+						Remove reviewer {i + 1}</button>
+				</section>)}
+				{extra.length < 8 && <button className="secondary" onClick={() => patch({ additionalReviewers: [...extra, { harness: "" }] })}>
+					<PlusIcon />Add supporting reviewer</button>}
+			</>}
+			<label className="choice"><input type="checkbox" checked={!!q.autoMerge}
+				onChange={e => patch({ autoMerge: e.target.checked })} />Auto Merge when the host’s checks pass</label>
+		</>}
+	</>;
+}
+
+export function QueueReviewSummary({ review, host }: { review: QueueReview; host: string }) {
+	const { body, options, brief, preview, groupCost } = review;
+	const s = body.settings;
+	return <>
+		<strong>{review.lane} · {body.category} · {body.parallelisable ? "Parallelisable" : "Serial"}</strong>
+		<p>{review.effect}</p>
+		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
+		<WorkSummary brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
+			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />
+		<p>Lead memories {s.useMemories ? "on" : "off"}</p>
+		{s.taskAgents.map(a => <p key={a.name}>{[a.name, a.harness, a.agentConfig.model, a.agentConfig.effort,
+			a.agentConfig.permissions].filter(Boolean).join(" · ")}</p>)}
+	</>;
+}

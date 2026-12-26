@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { Profiler } from "react";
 import { expect, it, vi } from "vitest";
 import { NewTask } from "./NewTask";
-import { checkTask, receipt } from "./taskLaunch";
+import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
 import { WorkFields } from "./WorkFields";
 import { Workspace } from "./Workspace";
 import { PairedClient } from "./client";
@@ -94,6 +94,18 @@ async function prepare(panel = false) {
 	if (panel) fireEvent.click(await screen.findByRole("checkbox"));
 	await waitFor(() => expect(button("Start task").disabled).toBe(false));
 }
+
+it("checks only the lead and active reviewers when a queued preset is unavailable", async () => {
+	const { client, state } = fixture();
+	const taskAgents = [{ name: "Optional", harness: "claude-code", agentConfig: {} }];
+	const review = await reviewLaunch(client, { handle: "home", scope: { kind: "queue", project: "lab",
+		owner: "row", instance: "row", version: "1", draft: "edit" } },
+		{ settings: initialSettings, title: "Retitled", prompt: "Check routes", files: [] }, new AbortController().signal,
+		{ draft: false, settings: { taskAgents, lead: { agent: "codex", agentConfig: { model: "survey" } },
+			mode: "chat", reviewer: { harness: "codex" }, autoReview: true } });
+	expect(review.issues).toEqual([]);
+	expect(state.requests.find(r => r.op === "ensureAgentReadiness")?.args.agentIds).toEqual(["codex"]);
+});
 
 it("checks and starts one default task and opens its exact conversation once", async () => {
 	const { view, state, replace, writes } = fixture();

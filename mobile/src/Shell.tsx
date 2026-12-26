@@ -12,8 +12,8 @@ export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
 		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
-	| { kind: "item"; item: string; revision: string; createdAt?: string }
-	| { kind: "brief"; lane?: string }
+	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
+	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string };
 export type Route = { page: Destination; detail?: Detail; compare?: boolean };
 export interface Navigation {
