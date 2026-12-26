@@ -128,6 +128,9 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, ex
 		if (page?.kind === "activity" && navigation.dismiss?.()) return;
 		if (page) return pop();
 		if (manageBack) return manageBack();
+		closeToWorkspace();
+	};
+	const closeToWorkspace = () => {
 		onClose();
 		requestAnimationFrame(() => {
 			// The home shortcut stays mounted, while the sidebar menu item disappears.
@@ -156,7 +159,7 @@ export function WorkflowLibrary({ hostId, host, workspaces, preferredProject, ex
 	const templateScope = query.data && project && { hostId, projectId: project.id, connection: host?.revision, catalogue: query.data };
 	const breadcrumb = (
 		<div className={`flex min-w-0 items-center gap-1 ${editor ? "" : "@max-2xl:w-full"}`}>
-			<Button ref={back} variant="quiet" size="sm" aria-label={backLabel} onClick={inTemplates ? onClose : leave}>
+			<Button ref={back} variant="quiet" size="sm" aria-label={backLabel} onClick={inTemplates ? closeToWorkspace : leave}>
 				<ArrowLeft />{editor ? <span className="@max-2xl:hidden">{page ? "Workflow" : templates ? "Agent templates" : "Workflows"}</span> : backLabel}
 			</Button>
 			{loaded && project && (

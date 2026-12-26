@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { ShellProvider } from "../../renderer/lib/shell-context";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { WorkflowLibrary } from "./WorkflowLibrary";
@@ -48,13 +48,28 @@ function setup() {
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-it("returns focus to the host summary shortcut when leaving the library", async () => {
+it.each(["Workflows", "Agent templates"])("returns focus to the host summary shortcut when leaving %s", async (tab) => {
 	api.get.mockResolvedValue({ data: catalogue });
-	render(<button>Explore workflows</button>);
+	const user = userEvent.setup();
+	const host = { hostId: "lab", label: "Lab", url: "", status: "connected" as const };
+	function Summary() {
+		const [open, setOpen] = useState(false);
+		return <>
+			<button inert={open} onClick={() => setOpen(true)}>Explore workflows</button>
+			{open && <WorkflowLibrary hostId="lab" host={host} loaded failed={false} onRetry={vi.fn()} onClose={() => setOpen(false)}
+				workspaces={[{ id: "demo", hostId: "lab", name: "Demo", path: "/", sessions: [] }]} />}
+		</>;
+	}
+	render(<QueryClientProvider client={new QueryClient()}><Summary /></QueryClientProvider>);
 	const opener = button("Explore workflows");
 	opener.focus();
-	const { user } = setup();
-	await user.click(button("Back to workspace"));
+	await user.keyboard("{Enter}");
+	const library = screen.getByRole("region", { name: "Workflows" });
+	await user.click(await screen.findByRole("button", { name: tab }));
+	expect(button(tab)).toHaveAttribute("aria-pressed", "true");
+	button("Back to workspace").focus();
+	await user.keyboard("{Enter}");
+	expect(library).not.toBeInTheDocument();
 	await waitFor(() => expect(opener).toHaveFocus());
 });
 
