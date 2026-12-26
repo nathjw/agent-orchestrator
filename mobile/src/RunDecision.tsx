@@ -10,6 +10,7 @@ import { DraftField, useCommitView, useDraft, useView, type Scope } from "./Work
 
 type Note = { version: string; revision: number; round?: number; run: string; effect: string };
 type Attempt = { hash: string; id: string };
+const lookupNotice = "This phone only requests a receipt check. Based on the result, the host may advance the workflow or retry work that was never accepted.";
 
 function OldNote({ scope, note, step }: { scope: Scope; note: Note; step?: Step }) {
 	const editor = { ...scope, version: note.version };
@@ -111,7 +112,7 @@ export function RunDecision({ scope, lead, client, inspection, step, stale, refr
 	}
 
 	return <>
-		{lookup ? <p>Look up the original receipt only. This cannot restart work, resubmit a result, post a review or merge.</p> : <>
+		{lookup ? <p>{lookupNotice}</p> : <>
 			{comparison === "Previous" && <p className="attention">Viewing the previous file. Your answer applies to the current file.</p>}
 			<div role="group" aria-label="Decision choices" className="run-choices">
 				{step.choices!.map(c => <button key={c} className="secondary" aria-pressed={c === choice}
@@ -139,7 +140,7 @@ export function RunDecision({ scope, lead, client, inspection, step, stale, refr
 				{step.target && <p>{step.target}</p>}
 				{step.candidate && <small>Current file · {step.candidate.version}</small>}
 				{!step.candidate && <small>Evidence · {step.evidence}</small>}
-				<p>{lookup ? recovery(step).next : consequence(step, choice)}</p>
+				<p>{lookup ? lookupNotice : consequence(step, choice)}</p>
 				{draft.text && <p className="source">{draft.text}</p>}
 				{pending && <p role="status">Checking the host. Closing won’t withdraw the request.</p>}
 			</section>}

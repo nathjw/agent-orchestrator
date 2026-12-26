@@ -3,7 +3,7 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
-import { permitted } from "./run";
+import { decisionReady, permitted } from "./run";
 import { ready, readRun, workflow } from "./planning";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
@@ -79,7 +79,9 @@ export function TaskList({ project, client, nav }: Props) {
 	const candidates = filters.status === "Needs you" ? rows.filter(row => (row.taskType === "planning" || row.workflowRef) &&
 		!presentation(row).closed && matches(row, filters, true)) : [];
 	const batchRows = candidates.slice(0, limit);
-	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(batchRows.map(instance)),
+	// Session readiness can change while the same refresh is scanning the previous rows.
+	const scan = batchRows.map(row => [instance(row), row.taskType, row.workflowRef, decisionReady(row)]);
+	const attention = useLive(batchRows.length ? client : undefined, project, JSON.stringify(scan),
 		async (api, signal) => {
 			const delivered = new Set<string>();
 			const decisions = new Set<string>();

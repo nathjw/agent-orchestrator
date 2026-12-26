@@ -19,6 +19,12 @@ export async function inspect(api: PairedClient, lead: Session, signal: AbortSig
 	return { task, run };
 }
 
+export function decisionReady(lead: Session) {
+	return lead.kind === "worker" && !lead.taskParentId && !archived(lead) && lead.taskLifecycle === "open" &&
+		!lead.taskOperationId && !lead.taskAgentStopPending && !lead.taskAgentLocked && !lead.taskCostLimitReached &&
+		lead.statusReadiness === "ready";
+}
+
 // Inspection only grants a control to a single command. Never infer one
 // from a task status, an old page, the choice vocabulary or a path.
 export function permitted(lead: Session, task: Workflow, run: Run, step: Step) {
@@ -29,9 +35,7 @@ export function permitted(lead: Session, task: Workflow, run: Run, step: Step) {
 		!positive(step.attempt) || !step.path || !pin(step.evidence) || !pin(step.key) || step.effectKey !== step.key ||
 		!positive(task.revision) || task.epoch !== run.epoch || task.workflowRun !== run.run ||
 		task.lifecycle !== "open" || task.operation || task.taskId !== lead.id || lead.workflowRef !== run.workflowRef ||
-		task.workflowRef !== run.workflowRef || lead.kind !== "worker" || lead.taskParentId || archived(lead) ||
-		lead.taskLifecycle !== "open" || lead.taskOperationId || lead.taskAgentStopPending || lead.taskAgentLocked ||
-		lead.taskCostLimitReached || lead.statusReadiness !== "ready" || run.taskType !== lead.taskType) return false;
+		task.workflowRef !== run.workflowRef || !decisionReady(lead) || run.taskType !== lead.taskType) return false;
 	const node = run.topology.nodes.find(n => n.id === step.location?.node);
 	if (!node || step.decision || step.received || step.failed) return false;
 	if (step.control === "recheck") return step.status === "inspection";

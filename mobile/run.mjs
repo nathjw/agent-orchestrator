@@ -13,7 +13,7 @@ export async function inspections() {
 export function runHost(inspections) {
 	const id = "river-200";
 	const run = inspections["draft-two"];
-	const lab = window.runLab = { run, writes: [], inspections };
+	const lab = window.runLab = { run, writes: [], inspections, reads: 0 };
 	const gate = () => lab.run.steps.find(s => s.control);
 	lab.answer = (choice, notes) => {
 		const step = gate();
@@ -23,19 +23,32 @@ export function runHost(inspections) {
 	};
 	window.runReply = (op, args, tasks, reply) => {
 		const { run } = lab;
-		const lead = { ...tasks[0], displayName: "Review offline storage limits", taskLifecycle: lab.held ? "on_hold" : "open",
+		const lead = { ...tasks.find(task => task.id === id), displayName: "Review offline storage limits", taskLifecycle: lab.held ? "on_hold" : "open",
 			workflowRef: run.workflowRef, taskType: run.taskType, status: "idle" };
 		const agents = [...new Set(run.steps.map(s => s.agentSession).filter(Boolean))].map(id =>
 			({ ...lead, id, taskParentId: lead.id, workflowRef: undefined, displayName: "Field analyst" }));
 		let body;
 		switch (op) {
-			case "listSessions": body = { sessions: [lead] }; break;
-			case "getSession": body = { session: lead }; break;
+			case "listSessions":
+				if (lab.checking) lead.statusReadiness = "checking";
+				if (lab.delayList && args.kind === "worker") {
+					lab.finishList = () => reply({ status: 200, body: { sessions: [lead] } });
+					return true;
+				}
+				body = { sessions: [lead] };
+				break;
+			case "getSession":
+				if (lab.failDetail) { lab.failDetail = false; reply({ status: 500, body: {} }); return true; }
+				body = { session: lead };
+				break;
 			case "listTaskAgents": body = { agents }; break;
 			case "getTaskWorkflow": body = { task: { lifecycle: lead.taskLifecycle, taskId: id, revision: 2,
 				workflowRun: run.run, workflowRef: run.workflowRef, epoch: run.epoch } }; break;
 			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
-			case "getWorkflowRun": body = args.draftFor === run.run ? { ...run, draftQuestion: "Check both tracks" } : run; break;
+			case "getWorkflowRun":
+				lab.reads++;
+				body = args.draftFor === run.run ? { ...run, draftQuestion: lab.question } : run;
+				break;
 			case "getSessionConversation": {
 				const turn = run.steps.find(s => s.agentSession === args.sessionId)?.agentTurn || "lead";
 				body = { sessionId: args.sessionId, controller: "ready", mode: "chat", conversationId: "one",
@@ -69,13 +82,26 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	const choose = name => button(new RegExp("^" + name + " ")).first();
 	const compare = page.getByRole("group", { name: "Compare pinned drafts" });
 	const details = page.getByRole("region", { name: "Workflow run" });
-	const start = async name => {
+	const start = async (name, suffix = "") => {
 		await page.reload();
-		await page.evaluate(name => { window.runLab.run = window.runLab.inspections[name]; }, name);
+		await page.evaluate(([name, suffix]) => {
+			const run = window.runLab.inspections[name];
+			window.runLab.run = { ...run, run: run.run + suffix };
+		}, [name, suffix]);
 		await button("Refresh run").click();
 	};
+	if (!before) await page.evaluate(() => window.runLab.checking = true);
 	await button(/River Atlas/).press("Enter");
-	if (!before) await button("Needs you").click();
+	if (!before) {
+		await button("Needs you").click();
+		await page.waitForFunction(() => window.runLab.reads > 0);
+		await page.getByText("No matching tasks.").waitFor();
+		// Let attention finish against the checking row before the same refresh returns the ready row.
+		await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, reads: 0 }); });
+		await button("Refresh tasks").click();
+		await page.waitForFunction(() => window.runLab.reads > 0 && !!window.runLab.finishList);
+		await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
+	}
 	await button(before ? /Review offline storage/ : /Review in Run/).press("Enter");
 	if (before) {
 		await button("Run").press("Enter");
@@ -94,6 +120,16 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await choose("revise").click();
 	assert.ok(await button("Review · revise").isDisabled());
 	await notes.fill(draft);
+	await page.evaluate(() => { window.runLab.failDetail = true; window.change(); });
+	const detailError = page.getByText(/Couldn’t load task details/);
+	await detailError.waitFor();
+	assert.ok(await button("Review · revise").isDisabled());
+	await button("Refresh run").click();
+	await detailError.waitFor({ state: "hidden" });
+	await button("Review · revise").click({ trial: true });
+	assert.equal(await notes.inputValue(), draft);
+	assert.deepEqual(await writes(), []);
+	await notes.focus();
 	await notes.press("Home");
 	for (let i = 0; i < 4; i++) await notes.press("ArrowRight");
 	for (let i = 0; i < 6; i++) await notes.press("Shift+ArrowRight");
@@ -183,20 +219,29 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		assert.ok(!("actor" in answer || "operation" in answer));
 	}
 	await start("receipt");
+	const warning = /host may advance the workflow or retry work/;
+	await details.getByText(warning).waitFor();
 	await button("Check original request").click();
+	await page.getByRole("dialog").getByText(warning).waitFor();
 	await button("Confirm lookup").click();
 	await page.getByText(/Receipt lookup requested/).waitFor();
 	const [lookup] = await writes();
 	assert.deepEqual(Object.keys(lookup).sort(), ["evidence", "key", "operation", "requestId", "revision", "run", "sessionId"]);
 	assert.equal(lookup.operation, "recheck");
-	await start("no-findings");
-	await page.getByText(/No supported findings/).first().waitFor();
-	await button("Prepare new Planning draft").click();
-	await page.getByText(/Unsent research draft/).waitFor();
-	await capture("run-draft");
-	assert.equal(await page.getByRole("textbox", { name: "Brief", exact: true }).inputValue(),
-		"Check both tracks");
-	assert.equal(await page.getByRole("combobox", { name: "Task type", exact: true }).inputValue(), "planning");
-	await back();
-	assert.deepEqual(await writes(), []);
+	const footer = "Attached files (read these files in the workspace for context):\n- ";
+	const staged = footer + ".ao/attachments/attachment-1.md";
+	const example = "Example\n\n" + footer + "docs/map.md";
+	for (const [suffix, question, expected] of [["", "Check both tracks\n\n" + staged, "Check both tracks"],
+		["-files", staged, ""], ["-example", example, example]]) {
+		await start("no-findings", suffix);
+		await page.getByText(/No supported findings/).first().waitFor();
+		await page.evaluate(question => { window.runLab.question = question; }, question);
+		await button("Prepare new Planning draft").click();
+		await page.getByText(/Unsent research draft/).waitFor();
+		if (expected === "Check both tracks") await capture("run-draft");
+		assert.equal(await page.getByRole("textbox", { name: "Brief", exact: true }).inputValue(), expected);
+		assert.equal(await page.getByRole("combobox", { name: "Task type", exact: true }).inputValue(), "planning");
+		await back();
+		assert.deepEqual(await writes(), []);
+	}
 }

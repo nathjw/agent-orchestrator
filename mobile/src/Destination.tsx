@@ -165,7 +165,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		{target.tab === "Run" && tabs.includes("Run") ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={query.value!.agents} nav={nav} host={host} client={client}
-				target={target} stale={!!query.error || !!query.loading} />
+				target={target} refreshTask={query.refresh} stale={!!query.error || !!query.loading} />
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={key} row={row} lead={query.value!.lead} handle={host.handle} client={client} stale={!!query.error}

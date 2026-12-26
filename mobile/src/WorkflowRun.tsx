@@ -1,6 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { projectRun, type Card, type Run, type RunView } from "../../frontend/src/renderer/lib/workflow-run";
 import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/workflow-history";
 import { Chat } from "./Chat";
@@ -48,7 +49,8 @@ function ResearchDraft({ run, lead, client, nav }: Props & { run: Run }) {
 				if (!sameRun(run, body) || !body.currentEpoch || body.exit?.outcome !== "insufficient" ||
 					body.active || body.item || body.lifecycle !== "open" || !body.draftQuestion?.trim()) throw new Error();
 				save({ ...initialSettings, workflowRef: run.workflowRef!, taskType: "planning" });
-				append(scope, body.draftQuestion);
+				// Staged files belong to the original workspace. An attachment-only brief starts blank.
+				append(scope, stagedAttachmentParts(body.draftQuestion).body);
 			}
 			nav.open({ kind: "brief", origin });
 		} catch { fail(true); } finally { active.current = null; wait(false); }
@@ -253,11 +255,15 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	</>;
 }
 
-export function WorkflowRun(props: Props) {
+export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: () => void }) {
 	const { lead, client } = props;
 	const query = useLive(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
 	const run = query.value?.run;
+	function refresh() {
+		refreshTask();
+		query.refresh();
+	}
 	useEffect(() => {
 		if (!client || query.loading || query.error || run?.active === false) return;
 		const timer = setTimeout(query.refresh, 5000);
@@ -266,10 +272,10 @@ export function WorkflowRun(props: Props) {
 	return <>
 		<QueryState query={query} name="the workflow run" />
 		{run && task ? <RunBody {...props} key={JSON.stringify([run.run, run.epoch, run.snapshot])} inspection={{ run, task }}
-			refresh={query.refresh} stale={props.stale || !!query.loading || !!query.error || !client} /> :
+			refresh={refresh} stale={props.stale || !!query.loading || !!query.error || !client} /> :
 			<section><strong>{lead.workflowRef}</strong>
 				{!query.loading && <p>{task?.waitReason || (query.error ? "Inspect this run on Desktop." : "No run available yet.")} {task?.nextAction}</p>}
-				<button disabled={!client || query.loading} onClick={query.refresh}>Refresh run</button>
+				<button disabled={!client || query.loading} onClick={refresh}>Refresh run</button>
 			</section>}
 	</>;
 }
