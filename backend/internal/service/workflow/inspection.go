@@ -24,6 +24,7 @@ type InputVersion struct {
 }
 
 type StepView struct {
+	Conversation      *flow.Conversation        `json:"conversation,omitempty"`
 	Origins           map[string]string         `json:"origins,omitempty"`
 	InputVersions     []InputVersion            `json:"inputVersions,omitempty"`
 	Presented         *domain.PlanningReference `json:"presented,omitempty"`
@@ -367,7 +368,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				Superseded: cmd.Superseded, Location: graph.Location(e.Path), Path: e.Path, Name: e.Name,
 				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,
 			}
-			if e.Session == "fresh" || e.Name == "ao.present" || e.Session == "lead" {
+			if e.TaskAgent() || e.Name == "ao.present" || e.Session == "lead" {
 				step.Origins = graph.InputOrigins(e.Path)
 				for _, k := range slices.Sorted(maps.Keys(e.Inputs)) {
 					refs := flow.Effect{Inputs: flow.Record{k: e.Inputs[k]}}.AssignedArtifacts()
@@ -388,8 +389,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 					step.Presented, _ = presentation(ctx, q, id, row.Epoch, e.Key, pin.ID)
 				}
 			}
-			if e.Session == "fresh" {
+			if e.TaskAgent() {
 				r := graph.EffectRole(e)
+				step.Conversation = inspectConversation(id, e, cmd, agents[cmd.AgentRequest])
 				step.Workflow, step.Template = e.Workflow, r.Template
 				if r.Owner != "" && r.Owner == e.Workflow {
 					step.AgentSource = "independent"
@@ -537,7 +539,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				step.Failed = reply.Failure != "" || state.Failures[e.Path] != ""
 				if reply.Failure != "" {
 					step.Detail = reply.Failure
-				} else if e.Session == "fresh" || e.Kind == "human" || e.Name == "ao.present" {
+				} else if e.TaskAgent() || e.Kind == "human" || e.Name == "ao.present" {
 					value := reply.Result
 					if e.Name == "ao.present" {
 						value = e.Inputs["file"]

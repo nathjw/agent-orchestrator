@@ -617,7 +617,9 @@ func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (b
 			if err != nil {
 				return true, err
 			}
-			if found && w.Phase != "finished" {
+			// Uncertain delivery keeps its own resource lease. An explicit
+			// recheck is handled above. Do not starve unrelated readers.
+			if found && (w.Phase != "finished" || cmd.Status == "inspection" && w.Outcome == "delivery_unknown") {
 				continue
 			}
 		}
@@ -627,6 +629,9 @@ func (h *Host) inspectReceipt(ctx context.Context, a *Implementation, v View) (b
 				continue
 			}
 			if cmd.Expires > h.now() {
+				if cmd.AgentRequest != "" {
+					continue
+				}
 				return true, nil
 			}
 			fallthrough
@@ -738,14 +743,14 @@ func (h *Host) dispatchReady(ctx context.Context, a *Implementation) error {
 			return failures
 		}
 		c, ok, err := h.claim(ctx, a.Run, a)
-		if h.scheduleReader != nil && (err != nil || !ok || c.Effect.Session != "fresh") {
+		if h.scheduleReader != nil && (err != nil || !ok || !c.Effect.TaskAgent()) {
 			gate.Leave()
 		}
 		if err != nil || !ok {
 			group.Wait()
 			return errors.Join(err, failures)
 		}
-		if c.Effect.Session != "fresh" {
+		if !c.Effect.TaskAgent() {
 			group.Wait()
 			return errors.Join(failures, h.perform(ctx, c, a))
 		}

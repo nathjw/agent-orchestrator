@@ -26,7 +26,7 @@ For controlled acceptance tests, the isolated native review trial and the adopti
 #### Create and use a project workflow
 
 1. Open the host’s **…** menu in the sidebar and choose **Workflows**. Check the project beside the host name. Choose **New workflow** to start from scratch or a template. On a published project workflow, **Edit workflow** prepares the next draft. Use **Resume** to continue an existing draft. Under **Older revisions**, open an earlier version and choose **Restore as new version** to start a higher version with its steps and agent settings. **Duplicate as new** asks for a name and starts an independent project workflow at v1. **Save draft** stores work in progress in that project. Return with **Back to workflows** and use **Drafts** to resume. **Back to workspace** restores the task or queue item you were preparing.
-2. Select a card on **Canvas** or switch to **Focus** to work on one stage. A parallel group collects results in the displayed order. Use the input suggestions to reference earlier outputs. Open **While running** above the canvas to configure event handlers. **Workflow settings → Workflow agents** configures fresh agents in this definition. The lead keeps the saved task settings.
+2. Select a card on **Canvas** or switch to **Focus** to work on one stage. A parallel group collects results in the displayed order. Use the input suggestions to reference earlier outputs. Open **While running** above the canvas to configure event handlers. **Workflow settings → Workflow agents** configures task agents in this definition. The lead keeps the saved task settings.
 3. Select **Validate and preview**. Review the changed fields, calls, agents, inputs, actions and lane rule. **Canvas**, **Focus** and **YAML** edit the same document. Validation preserves your source. If YAML breaks, keep editing or use **Restore last parse**. Visual edits reformat the source and discard comments. Use **Undo** to recover the text. **Save draft** keeps the YAML, even for an incomplete workflow. If another person saved first, reload their version or make a separate copy. The local edit stays in **Drafts** until the client closes. Confirm **Publish** to store a normalised, immutable revision without starting a run. For an upgrade, edit the caller and change its call to the new revision.
 4. Under the matching task type, each workflow appears once with its latest compatible version. Use **Choose another version** or search for an exact ID such as `team.build@9`. A newer publication leaves your selection unchanged. Callable-only definitions appear in the call picker. Open **Run** in the session inspector to check the current evidence, attempt and blockers. A request for revision needs notes. If the selected host lacks a revision, return to the original host or explicitly select a replacement.
 
@@ -41,6 +41,12 @@ and check it with the host compiler. Open **Workflows → Drafts** on that host
 and project to review the returned ref, edit and publish. Agent previews leave
 live account and launch checks to you. An agent can also explain an existing
 run with `ao workflows run SESSION`. Decisions and rechecks stay with you.
+
+#### Continue an agent across revisions
+
+New agent steps use `session: fresh`. To continue a conversation, set `session: reuse` on that step in **YAML**. Each round of a revision loop sends a new assignment to the same task agent. In a review panel, each PR has its own conversations across commits. Other steps using the same template keep their own settings. The task lead requires `session: lead`.
+
+Every assignment needs a new result and grants access only to the files assigned to that turn. Normal harness context limits apply. If AO cannot verify the earlier turn or resume its context, inspect the original agent in **Run** before starting other work. AO never silently replaces a missing conversation.
 
 #### Manage the workflow library
 

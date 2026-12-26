@@ -127,7 +127,7 @@ func HeadSubject(prev map[string]Subject, url, sha string) Subject {
 
 func Opened(cycle Subject, url, head, base string) Fact {
 	repository, _, _ := strings.Cut(strings.TrimPrefix(url, "https://github.com/"), "/pull/")
-	return Fact{Name: "ao.prOpened", Check: Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: head, BaseSHA: base}, Occurrence: url, Subjects: []Subject{cycle}, Value: Record{"url": url, "repository": repository, "head": head, "base": base}}
+	return Fact{Name: "ao.prOpened", ConversationSubject: "pr/" + url, Check: Check{State: Ready, Reason: "tracked", PRURL: url, HeadSHA: head, BaseSHA: base}, Occurrence: url, Subjects: []Subject{cycle}, Value: Record{"url": url, "repository": repository, "head": head, "base": base}}
 }
 
 // Subject is the same versioned identity for delivery and operator decisions.
@@ -213,7 +213,7 @@ func VerifyPanel(reports []any, aggregate Record) error {
 // MatchesReader binds a saved reviewer to its pinned task agent.
 func (p Plan) MatchesReader(name string, member domain.TaskReviewer) bool {
 	role := p.PanelRole(name)
-	if role.Version != 1 || role.Session != "fresh" || !role.review || role.Harness != string(member.Harness) {
+	if role.Version != 1 || !role.TaskAgent() || !role.review || role.Harness != string(member.Harness) {
 		return false
 	}
 	model, effort := member.AgentConfig.Model, member.AgentConfig.Effort
@@ -294,8 +294,8 @@ func (r Registry) panelReviewers(steps []*node, expected *schema) ([]string, err
 		}
 		for _, branch := range step.body {
 			role := r.Roles[AgentKey(branch.workflow, branch.name)]
-			if branch.kind != "agent" || branch.session != "fresh" || !role.reviewPR || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
-				return nil, fmt.Errorf("each panel branch needs a distinct fresh reviewer returning the validated ReviewResult")
+			if branch.kind != "agent" || !taskAgentSession(branch.session) || !role.reviewPR || !expected.same(branch.result) || slices.Contains(readers, branch.name) {
+				return nil, fmt.Errorf("each panel branch needs a distinct task agent reviewer returning the validated ReviewResult")
 			}
 			readers = append(readers, branch.name)
 

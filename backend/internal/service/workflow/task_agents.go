@@ -274,7 +274,7 @@ func (c *Coordinator) currentAssignment(ctx context.Context, q *gen.Queries, roo
 	if cmd.Superseded || cmd.AgentGeneration <= 0 || cmd.Generation != cmd.AgentGeneration || key != agentRequest(Run{Root: root, ID: cmd.RunID}, cmd.EffectKey) {
 		return cmd, e, errRevoked
 	}
-	if err != nil || e.Session != "fresh" || cmd.Status != "claimed" {
+	if err != nil || !e.TaskAgent() || cmd.Status != "claimed" {
 		return cmd, e, ErrStale
 	}
 	r, err := current(ctx, q, Run{Root: root, ID: cmd.RunID})
@@ -333,8 +333,9 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 		return Result{Failure: err.Error(), retryUnsent: true}
 	}
 	var target domain.SessionID
+	var blocked string
 	err = a.Coordinator.Store.WorkflowWrite(ctx, c.Root, func(q *gen.Queries) error {
-		n, err := q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: e.Key, Generation: c.Generation, AgentRequest: key, ReviewPass: pass, Previous: c.previousAgent})
+		n, err := q.BindWorkflowAgent(ctx, gen.BindWorkflowAgentParams{EffectKey: e.Key, Generation: c.Generation, AgentRequest: key, ReviewPass: pass})
 		if err != nil || n != 1 {
 			return errors.Join(err, ErrStale)
 		}
@@ -344,18 +345,19 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 		}
 		if cmd.AgentPrevious != "" {
 			target, err = priorAgent(ctx, q, c.Run, a.Plan, e, cmd.AgentPrevious)
-			if err != nil {
-				return err
+			if errors.Is(err, coordination.ErrAssignmentRevoked) {
+				blocked = conversationReason(err)
+				return nil
 			}
-			return checkAgentSettings(ctx, q, target, r)
+			return err
 		}
 		return nil
 	})
-	if c.previousAgent != "" && errors.Is(err, coordination.ErrAssignmentRevoked) {
-		return Result{Failure: "the previous workflow assignment is no longer eligible for this turn"}
-	}
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
+	}
+	if blocked != "" {
+		return Result{Failure: blocked, conversationBlocked: true}
 	}
 	input := coordination.Input{CallerSessionID: c.Root, WorkflowGeneration: c.Generation, Operation: "spawn", NotificationPolicy: "on-completion", RequestID: key}
 	if target != "" {
@@ -373,6 +375,7 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass string) Result {
 	var cmd gen.WorkflowCommand
 	var w gen.CoordinationWorkRequest
+	var blocked string
 	err := a.Coordinator.Store.WorkflowWrite(ctx, a.Run.Root, func(q *gen.Queries) error {
 		var err error
 		cmd, err = q.WorkflowCommand(ctx, e.Key)
@@ -380,6 +383,13 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 			return ErrStale
 		}
 		w, err = q.GetCoordinationWork(ctx, cmd.AgentRequest)
+		if err == nil && cmd.AgentPrevious != "" && w.Phase == "finished" && w.Outcome == "cancelled" {
+			// Record the reason while reconciling the delivery. Later
+			// inspection must not depend on mutable session settings.
+			if _, problem := priorAgent(ctx, q, a.Run, a.Plan, e, cmd.AgentPrevious); errors.Is(problem, coordination.ErrAssignmentRevoked) {
+				blocked = conversationReason(problem)
+			}
+		}
 		if err != nil || w.Outcome != "completed" {
 			return err
 		}
@@ -396,6 +406,9 @@ func (a *Implementation) agentResult(ctx context.Context, e flow.Effect, pass st
 	}
 	if w.Phase != "finished" {
 		return Result{Unknown: true, Failure: "Waiting for the assigned task agent turn"}
+	}
+	if blocked != "" {
+		return Result{Failure: blocked, conversationBlocked: true}
 	}
 	if w.Outcome != "completed" {
 		return Result{Failure: "task agent " + w.Outcome + " " + w.ErrorMessage}

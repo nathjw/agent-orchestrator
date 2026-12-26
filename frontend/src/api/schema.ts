@@ -11162,6 +11162,7 @@ export interface components {
             path: string;
             prompt: string;
             returns: string;
+            session: string;
             step: string;
             template?: string;
             with: {
@@ -11180,6 +11181,14 @@ export interface components {
             reactive?: boolean;
             reviewers?: string[];
             signals?: string[];
+        };
+        WorkflowConversation: {
+            basis: string;
+            policy: string;
+            previous?: string;
+            reason?: string;
+            scope: string;
+            state: string;
         };
         WorkflowDecisionView: {
             actor: string;
@@ -11600,6 +11609,7 @@ export interface components {
         WorkflowSampleRequest: {
             choices?: string[];
             contract?: string;
+            conversation?: components["schemas"]["WorkflowConversation"];
             inputs?: {
                 [key: string]: string;
             };
@@ -11669,6 +11679,7 @@ export interface components {
             choices?: string[];
             /** @enum {string} */
             control?: "decide" | "recheck";
+            conversation?: components["schemas"]["WorkflowConversation"];
             decision?: components["schemas"]["WorkflowDecisionView"];
             deliverable?: string;
             detail?: string;

@@ -207,7 +207,7 @@ func (a *Implementation) reports(ctx context.Context, c Claim, b admission) (pas
 					return ErrStale
 				}
 				pass = reservation{core.WorkflowPrefix + key, pr}
-			case e.Session == "fresh":
+			case e.TaskAgent():
 				if rows[e.Name] != nil || !a.Plan.PanelMember(e) {
 					return ErrStale
 				}
@@ -262,7 +262,7 @@ func failUnpublishedPanels(ctx context.Context, q *gen.Queries, r gen.WorkflowRu
 	for _, failure := range d.HandlerFailures {
 		// Local transforms and joins have no command. A timed-out external
 		// request still needs reconciliation unless its reply is durable.
-		if e, ok := before.Pending[failure.Path]; ok && (d.State.Replies[e.Key].Key != e.Key || (e.Session != "fresh" && e.Name != "ao.submitReview")) {
+		if e, ok := before.Pending[failure.Path]; ok && (d.State.Replies[e.Key].Key != e.Key || (!e.TaskAgent() && e.Name != "ao.submitReview")) {
 			continue
 		}
 		target := d.State.Facts[failure.Occurrence]
@@ -399,7 +399,7 @@ func (a *Implementation) panel(ctx context.Context, c Claim, b admission) Result
 	if run.WorkflowBaseSHA != pass.PR["base"] || run.BatchID != pass.batch(p.Roster) {
 		return rejectPanelInput(c, ErrStale)
 	}
-	if e.Session == "fresh" {
+	if e.TaskAgent() {
 		// A sibling may already have ended this pass. Its failure cannot
 		// settle the reader's own request or authorize another turn.
 		if run.Status != domain.ReviewRunRunning && !(c.Reconcile && run.Status == domain.ReviewRunFailed) {

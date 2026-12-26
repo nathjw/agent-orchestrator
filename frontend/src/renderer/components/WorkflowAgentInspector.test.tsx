@@ -49,8 +49,11 @@ async function save() {
 }
 
 it("round-trips independent Security settings and a typed fifth reviewer through save, YAML and validation", async () => {
-	const user = open();
+	const def = fixtureDefinition("testdata/panel");
+	const source = def.source.replaceAll("session: fresh", "session: reuse");
+	const user = open({ ...def, source, document: JSON.stringify(load(source)) });
 	await user.click(button("Security"));
+	expect(screen.queryByText("Start a separate agent conversation")).toBeNull();
 	set("Step prompt", "Check boundaries.");
 	await user.click(button("Previous"));
 	expect(field("Step ID")).toHaveValue("compliance");
@@ -97,6 +100,7 @@ it("round-trips independent Security settings and a typed fifth reviewer through
 	const branches = group.parallel as Fields[];
 	expect(branches.map(b => b.id)).toEqual(["general", "intent", "compliance", "security", "performance"]);
 	expect(branches[3].prompt).toBe("Check boundaries.");
+	expect(branches.slice(0, 4).map(b => b.session)).toEqual(Array(4).fill("reuse"));
 	expect(branches[4]).toEqual({ id: "performance", agent: "performance-reviewer", session: "fresh",
 		with: { pr: "$in.pr", files: "$in.files" }, returns: "ReviewResult", prompt: "Look for repeated queries." });
 	expect(doc.agents).toMatchObject({security:{template:"ao.general-reviewer@1"}, "performance-reviewer": { harness: "deepseek-harness", model: "second", effort: "high",

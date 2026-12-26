@@ -65,8 +65,8 @@ func (a *Implementation) Admit(c Claim) error {
 		}
 		return ErrStale
 	}
-	fresh := c.Effect.Session == "fresh" && a.Plan.EffectRole(c.Effect).Session == "fresh"
-	if fresh && (c.Effect.Occurrence == "" || a.Plan.Planning()) {
+	agent := c.Effect.TaskAgent() && a.Plan.EffectRole(c.Effect).TaskAgent()
+	if agent && (c.Effect.Occurrence == "" || a.Plan.Planning()) {
 		return nil
 	}
 	if a.Plan.Planning() {
@@ -99,7 +99,7 @@ func (a *Implementation) Admit(c Claim) error {
 			return nil
 		}
 	default:
-		if fresh {
+		if agent {
 			return nil
 		}
 	}
@@ -233,7 +233,7 @@ func (a *Implementation) Execute(ctx context.Context, c Claim) Result {
 	e := c.Effect
 	// Only review-target readers participate in a reserved panel. Other
 	// handlers retain the event and subject checks performed above.
-	if e.Session == "fresh" && b.fact.Name != "ao.reviewTarget" {
+	if e.TaskAgent() && b.fact.Name != "ao.reviewTarget" {
 		return a.launchAgent(ctx, c, "")
 	}
 	switch e.Name {
@@ -496,7 +496,7 @@ func (a *Implementation) Inspect(ctx context.Context, c Claim) Result {
 		return Result{Unknown: true}
 	}
 	// Receipt recovery is read-only, including behind stop and spend fences.
-	if c.Effect.Session == "fresh" {
+	if c.Effect.TaskAgent() {
 		if _, err := a.inspectionRun(ctx, c); err != nil {
 			return Result{Unknown: true}
 		}

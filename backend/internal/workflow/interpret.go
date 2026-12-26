@@ -169,7 +169,7 @@ func (f invocation) sequence(steps []*node, path string, env Record) result {
 }
 
 func (f invocation) openedReader(n *node) bool {
-	return n.session == "fresh" &&
+	return taskAgentSession(n.session) &&
 		(hasCycle(f.waits) || f.event != nil && f.event.Name == "ao.prOpened" && f.event.Check.PRURL != "")
 }
 
@@ -505,7 +505,7 @@ func (f invocation) external(n *node, path string, env Record) result {
 				f.wait(path, reply.Failure, e.Occurrence)
 				return waiting
 			}
-			if !reply.Retryable || e.Attempt >= 2 || n.kind != "agent" || n.session != "fresh" {
+			if !reply.Retryable || e.Attempt >= 2 || n.kind != "agent" || !taskAgentSession(n.session) {
 				return f.block(path, reply.Failure)
 			}
 			s.Attempts[path] = e.Attempt
@@ -568,6 +568,9 @@ func (f invocation) external(n *node, path string, env Record) result {
 		}
 	}
 	e.Subjects = unionSubjects(e.Subjects, f.waits)
+	if e.Session == "reuse" {
+		e.Resource, e.ConversationBasis = f.plan.conversationScope(*s, e)
+	}
 	if f.openedReader(n) {
 		if cached, found := f.readerReceipt(n, &e); found {
 			return cached
@@ -652,7 +655,7 @@ func validateReply(n *node, e Effect, r Response) error {
 			return fmt.Errorf("decision.notes: required for %s", choice)
 		}
 	}
-	if n.session == "fresh" {
+	if taskAgentSession(n.session) {
 		return validateModel(e, r, n.review)
 	}
 	return nil

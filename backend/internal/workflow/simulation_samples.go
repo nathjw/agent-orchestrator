@@ -18,6 +18,7 @@ const (
 	reviewsExample       = "Approve in reverse order"
 	missingExample       = "Last reviewer missing"
 	changesExample       = "Request changes"
+	correctionsExample   = "Request changes, then approve corrections"
 	researchExample      = "Compare two sources"
 	emptyExample         = "No source files"
 	noClaimsExample      = "No qualifying claims"
@@ -59,6 +60,9 @@ func (x *replay) scenarios() []string {
 	}
 	if reviews {
 		names = append(names, reviewsExample, missingExample, changesExample)
+		if p.Observes("ao.reviewTarget") {
+			names = append(names, correctionsExample)
+		}
 	}
 	minimum := p.root.requirements[x.trace.FilesPort].MinItems
 	if claims {
@@ -273,7 +277,8 @@ func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswe
 	case "review":
 		last := loc.Branch == "" || loc.Branch == loc.Members[len(loc.Members)-1]
 		if scenario != missingExample || !last {
-			a.Value = canonical(sampleReview(e.Name, scenario != changesExample || !last))
+			changes := scenario == changesExample || scenario == correctionsExample && x.reviewPasses == 1
+			a.Value = canonical(sampleReview(e.Name, !changes || !last))
 		}
 	case "record":
 		output := x.plan.EffectRole(e).output
@@ -295,9 +300,10 @@ func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswe
 			}
 		}
 	case "confirmation":
-		panel := slices.Contains([]string{reviewsExample, missingExample, changesExample}, scenario)
+		panel := slices.Contains([]string{reviewsExample, missingExample, changesExample, correctionsExample}, scenario)
 		checks := scenario == checkExample || scenario == unknownExample
 		if !x.manualEvents && (e.Session == "lead" || panel && e.Name == "ao.reserveReview" ||
+			scenario == correctionsExample && (e.Name == "ao.submitReview" || e.Name == "ao.sendFeedback") ||
 			checks && (e.Name == "ao.sendCI" || e.Name == "ao.requestCompletion") ||
 			scenario == checkExample && e.Name == "ao.merge") {
 			a.Value = "confirm"
@@ -308,6 +314,13 @@ func (x *replay) example(e Effect, req *SampleRequest, loc Location) SampleAnswe
 		}
 		events := []string{"ao.prOpened"}
 		switch scenario {
+		case correctionsExample:
+			if x.reviewPasses == 1 {
+				events = append(events, "ao.feedbackReady")
+			}
+			if x.reviewPasses < 2 {
+				events = append(events, "ao.reviewTarget")
+			}
 		case reviewsExample, changesExample, missingExample:
 			events = append(events, "ao.reviewTarget")
 		case checkExample, unknownExample:
@@ -333,7 +346,10 @@ func (x *replay) record(e Effect, req *SampleRequest, a SampleAnswer) (RecordedI
 	}
 	head := "sample-A"
 	version := int64(1)
-	if !x.manualEvents && slices.Contains(x.events, "ao.ciFailure") {
+	if req.Kind == "event" && a.Value == "ao.reviewTarget" {
+		x.reviewPasses++
+	}
+	if x.reviewPasses > 1 || !x.manualEvents && slices.Contains(x.events, "ao.ciFailure") {
 		head = "corrected-B"
 		version = 2
 	}
@@ -350,6 +366,9 @@ func (x *replay) record(e Effect, req *SampleRequest, a SampleAnswer) (RecordedI
 			v = mockPR(head)
 		}
 		in.Facts = []Fact{{Name: a.Value, Occurrence: "sample", Subjects: in.Subjects, Value: v, Check: Check{State: Ready, Reason: "sample"}}}
+		if a.Value == "ao.reviewTarget" {
+			in.Facts[0].ConversationSubject = "sample PR"
+		}
 		x.events = append(x.events, a.Value)
 		return in, a.Value + " · " + head, nil
 	case "confirmation":

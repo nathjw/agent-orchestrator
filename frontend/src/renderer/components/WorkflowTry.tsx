@@ -281,6 +281,7 @@ function Request({ request: r, node, round }: { request: Schema["WorkflowSampleR
 	return <>
 		{agent && <div className="space-y-2 rounded-lg border border-border bg-background p-3">
 			<strong>{agent.role} · {agent.template ? (node?.templateName || versionName(agent.template)) + " · " + agent.template : "Independent agent"}</strong>
+			{r.conversation && <p>{r.conversation.scope} · {label(r.conversation.state)} · {r.conversation.policy}</p>}
 			<p className={subtle}>Proposed · {[agent.harness, agent.model, agent.effort].join(" · ")}</p>
 			<p className="whitespace-pre-wrap">{agent.instructions}</p>
 		</div>}

@@ -31884,6 +31884,8 @@ components:
           type: string
         returns:
           type: string
+        session:
+          type: string
         step:
           type: string
         template:
@@ -31896,6 +31898,7 @@ components:
         workflow:
           type: string
       required:
+      - session
       - with
       - returns
       - path
@@ -31932,6 +31935,26 @@ components:
           items:
             type: string
           type: array
+      type: object
+    WorkflowConversation:
+      properties:
+        basis:
+          type: string
+        policy:
+          type: string
+        previous:
+          type: string
+        reason:
+          type: string
+        scope:
+          type: string
+        state:
+          type: string
+      required:
+      - policy
+      - basis
+      - scope
+      - state
       type: object
     WorkflowDecisionView:
       properties:
@@ -33002,6 +33025,8 @@ components:
           type: array
         contract:
           type: string
+        conversation:
+          $ref: '#/components/schemas/WorkflowConversation'
         inputs:
           additionalProperties:
             type: string
@@ -33172,6 +33197,8 @@ components:
           - decide
           - recheck
           type: string
+        conversation:
+          $ref: '#/components/schemas/WorkflowConversation'
         decision:
           $ref: '#/components/schemas/WorkflowDecisionView'
         deliverable:

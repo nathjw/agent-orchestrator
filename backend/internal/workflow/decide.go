@@ -16,11 +16,13 @@ type Subject struct {
 	Identity string
 }
 type Fact struct {
-	Name, Occurrence string
-	Subjects         []Subject
-	Value            any
-	Check            Check
-	Order            int // dependency rank before canonical subject order
+	// Set only by the event owner. Absence isolates each occurrence.
+	ConversationSubject string `json:",omitempty"`
+	Name, Occurrence    string
+	Subjects            []Subject
+	Value               any
+	Check               Check
+	Order               int // dependency rank before canonical subject order
 }
 
 func (f Fact) Key() string {
@@ -29,8 +31,20 @@ func (f Fact) Key() string {
 	return digest([]any{f.Name, subjects, f.Occurrence})
 }
 
+// Conversation describes a single assignment. Previous is a request link,
+// never an instruction to load another result or grant access to its inputs.
+type Conversation struct {
+	Policy   string `json:"policy"`
+	Basis    string `json:"basis"`
+	Scope    string `json:"scope"`
+	State    string `json:"state"`
+	Previous string `json:"previous,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
 type Effect struct {
-	Workflow string `json:",omitempty"`
+	ConversationBasis string `json:",omitempty"`
+	Workflow          string `json:",omitempty"`
 	// SourceEvidence pins the originating record for receipt inspection.
 	// Generated storage IDs are not part of the semantic effect key.
 	SourceEvidence                                   string `json:",omitempty"`
@@ -66,10 +80,11 @@ const (
 )
 
 type Response struct {
-	Merge    *MergeAttempt `json:",omitempty"`
-	Key      string
-	Received int64
-	Result   any
+	ConversationBlocked bool          `json:",omitempty"`
+	Merge               *MergeAttempt `json:",omitempty"`
+	Key                 string
+	Received            int64
+	Result              any
 	// Issued is populated by the trusted output service, never by model JSON.
 	Issued    *Ref
 	Retryable bool // proven refusal or a completed read-only assignment missing its result
@@ -375,7 +390,7 @@ func (r *round) drainOpenedReaders(unsent map[string]bool) {
 	s := &r.State
 	for _, path := range keys(s.Pending) {
 		e := s.Pending[path]
-		if e.Session != "fresh" {
+		if !e.TaskAgent() {
 			continue
 		}
 		if s.ReaderCurrent(e) {
@@ -420,7 +435,7 @@ func (s *RunState) recordReaderTimeout(key string) {
 // ReaderCurrent controls new dispatch only. An exchange that may have
 // started can still deliver its receipt after the watch or wait moves on.
 func (s RunState) ReaderCurrent(e Effect) bool {
-	if e.Session != "fresh" {
+	if !e.TaskAgent() {
 		return true
 	}
 	b := s.OpenedBindings[e.Path]

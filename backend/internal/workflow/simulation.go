@@ -59,19 +59,20 @@ type SimulationStep struct {
 }
 
 type SampleRequest struct {
-	Key        string            `json:"key"`
-	Kind       string            `json:"kind"`
-	Name       string            `json:"name"`
-	Prompt     string            `json:"prompt,omitempty"`
-	Reader     *Reader           `json:"reader,omitempty"`
-	Inputs     map[string]string `json:"inputs,omitempty"`
-	Origins    map[string]string `json:"origins,omitempty"`
-	Result     string            `json:"result"`
-	Contract   string            `json:"contract,omitempty"`
-	Choices    []string          `json:"choices,omitempty"`
-	Required   []string          `json:"required,omitempty"`
-	Loop       *DraftLoop        `json:"loop,omitempty"`
-	Suggestion string            `json:"suggestion,omitempty"`
+	Conversation *Conversation     `json:"conversation,omitempty"`
+	Key          string            `json:"key"`
+	Kind         string            `json:"kind"`
+	Name         string            `json:"name"`
+	Prompt       string            `json:"prompt,omitempty"`
+	Reader       *Reader           `json:"reader,omitempty"`
+	Inputs       map[string]string `json:"inputs,omitempty"`
+	Origins      map[string]string `json:"origins,omitempty"`
+	Result       string            `json:"result"`
+	Contract     string            `json:"contract,omitempty"`
+	Choices      []string          `json:"choices,omitempty"`
+	Required     []string          `json:"required,omitempty"`
+	Loop         *DraftLoop        `json:"loop,omitempty"`
+	Suggestion   string            `json:"suggestion,omitempty"`
 }
 
 func DecodeSimulation(body []byte, in *SimulationRequest) bool {
@@ -85,16 +86,18 @@ const (
 )
 
 type replay struct {
-	plan         Plan
-	trace        SimulationTrace
-	sample       SimulationRequest
-	chain        string
-	pending      []Effect
-	requests     map[string]*SampleRequest
-	seen         map[string]bool
-	events       []string
-	manualEvents bool
-	remaining    int
+	reviewPasses  int
+	conversations map[string]*SampleRequest
+	plan          Plan
+	trace         SimulationTrace
+	sample        SimulationRequest
+	chain         string
+	pending       []Effect
+	requests      map[string]*SampleRequest
+	seen          map[string]bool
+	events        []string
+	manualEvents  bool
+	remaining     int
 }
 
 func Simulate(ctx context.Context, project string, docs []Definition, in SimulationRequest) (SimulationTrace, error) {
@@ -382,7 +385,20 @@ func (x *replay) request(e Effect) (*SampleRequest, Location) {
 	case e.Kind == "human":
 		req.Kind, req.Result, req.Choices, req.Required = "decision", "Decision", e.Choices, e.RequireNotes
 		req.Loop = x.plan.DraftDecision(loc, true)
-	case e.Session == "fresh":
+	case e.TaskAgent():
+		if x.conversations == nil {
+			x.conversations = map[string]*SampleRequest{}
+		}
+		scope, basis := e.Resource, e.ConversationBasis
+		if e.Session == "fresh" {
+			scope, basis = e.Key, "assignment"
+		}
+		conv := &Conversation{Policy: e.Session, Basis: basis, Scope: fmt.Sprintf("Conversation %d", len(x.conversations)+1), State: "new"}
+		if prior := x.conversations[scope]; prior != nil {
+			conv.Scope, conv.State, conv.Previous = prior.Conversation.Scope, "continued", prior.Key
+		}
+		req.Conversation = conv
+		x.conversations[scope] = req
 		req.Result, req.Contract = r.Result, r.OutputContract()
 		req.Reader = &Reader{Workflow: e.Workflow, Role: e.Name, Template: r.Template, Harness: r.Harness, Model: r.Model, Effort: r.Effort, Instructions: r.Instructions}
 		req.Kind = "record"
@@ -425,7 +441,8 @@ func (x *replay) next(state RunState, waits []Transition) (Effect, *SampleReques
 	// Only bind it to a node if there is one unambiguous destination.
 	locations := map[string]Location{}
 	offer := func(name string, loc Location) {
-		if name == "" || slices.Contains(x.events, name) {
+		repeatReview := name == "ao.reviewTarget" && x.sample.Scenario == correctionsExample && x.reviewPasses == 1
+		if name == "" || slices.Contains(x.events, name) && !repeatReview {
 			return
 		}
 		if _, shared := locations[name]; shared {

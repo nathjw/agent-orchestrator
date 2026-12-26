@@ -64,6 +64,8 @@ function AgentDetails({ card }: { card: Card }) {
 	return <div className="wr-agent">
 		{(step?.workflow || node?.workflow) && <p>{version(step?.workflow ?? node?.workflow)} · {label(step?.name ?? node?.name ?? "Agent")}</p>}
 		<strong>{ref ? template : step?.agentSource === "independent" ? "Independent agent" : "Agent details weren’t recorded"}</strong>
+		{step?.conversation && <p>Conversation · {label(step.conversation.state)} · {step.conversation.policy}</p>}
+		{step?.conversation?.reason && <p>{step.conversation.reason}</p>}
 		{step?.requestedSettings && <p>Requested · {step.requestedSettings}</p>}
 		{step?.agentSource && step.agentSession && <p>Assigned · {step.agentSettings || "Settings unavailable"}</p>}
 		{!step && node?.origins?.length ? <p>Inputs · {node.origins.map(path => expressionName("$" + path)).join(", ")}</p> : null}
@@ -142,7 +144,13 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
 		<AgentDetails card={card} />
 		{step && <InputEvidence step={step} />}
-		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code></>}</details>}
+		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code>
+			{step?.conversation && <>
+				<p>Scope · {step.conversation.basis}</p><code>{step.conversation.scope}</code>
+				{step.agentRequest && <p>Assignment · <code>{step.agentRequest}</code></p>}
+				{step.conversation.previous && <p>Previous assignment · <code>{step.conversation.previous}</code></p>}
+			</>}
+		</>}</details>}
 		{step?.agentSession && <button className="wr-link" type="button" onClick={() => {
 			jumpToTurn(step.agentTurn);
 			agent(step.agentSession!);

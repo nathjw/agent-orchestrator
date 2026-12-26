@@ -85,24 +85,30 @@ func (q *Queries) BindQueueWorkflow(ctx context.Context, arg BindQueueWorkflowPa
 }
 
 const bindWorkflowAgent = `-- name: BindWorkflowAgent :execrows
-UPDATE workflow_commands SET agent_request=?1,review_pass=?2,agent_generation=generation,agent_previous=?3
- WHERE effect_key=?4 AND generation=?5 AND status='claimed' AND superseded=0 AND agent_request=''
- AND (agent_previous='' OR agent_previous=?3)
+UPDATE workflow_commands SET agent_request=?1,review_pass=?2,agent_generation=generation,
+ agent_previous=coalesce((
+    SELECT c.agent_request FROM workflow_commands c
+    WHERE workflow_commands.resource<>'' AND c.resource=workflow_commands.resource
+     AND c.run_id=workflow_commands.run_id AND c.effect_key<>workflow_commands.effect_key
+     AND c.agent_request<>'' AND c.status<>'retired'
+    ORDER BY c.revision DESC,c.rowid DESC LIMIT 1
+ ),'')
+ WHERE workflow_commands.effect_key=?3 AND workflow_commands.generation=?4 AND workflow_commands.status='claimed' AND workflow_commands.superseded=0 AND workflow_commands.agent_request=''
 `
 
 type BindWorkflowAgentParams struct {
 	AgentRequest string
 	ReviewPass   string
-	Previous     string
 	EffectKey    string
 	Generation   int64
 }
 
+// The claimed resource excludes other senders through settlement. Pin
+// the previous owner here, never from a caller-provided child or request.
 func (q *Queries) BindWorkflowAgent(ctx context.Context, arg BindWorkflowAgentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, bindWorkflowAgent,
 		arg.AgentRequest,
 		arg.ReviewPass,
-		arg.Previous,
 		arg.EffectKey,
 		arg.Generation,
 	)
@@ -1113,7 +1119,7 @@ func (q *Queries) ResetPlanningOwner(ctx context.Context, root string) error {
 }
 
 const resolveUnreservedAgent = `-- name: ResolveUnreservedAgent :execrows
-UPDATE workflow_commands SET status=?1,expires=0,agent_request='',agent_generation=0,review_pass=''
+UPDATE workflow_commands SET status=?1,expires=0,agent_request='',agent_generation=0,review_pass='',agent_previous=''
  WHERE effect_key=?2 AND generation=?3 AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request)
 `
@@ -1126,6 +1132,29 @@ type ResolveUnreservedAgentParams struct {
 
 func (q *Queries) ResolveUnreservedAgent(ctx context.Context, arg ResolveUnreservedAgentParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, resolveUnreservedAgent, arg.NextStatus, arg.EffectKey, arg.Generation)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const retireUndeliveredAgent = `-- name: RetireUndeliveredAgent :execrows
+UPDATE workflow_commands SET status='retired',agent_previous='',expires=0
+ WHERE effect_key=? AND generation=? AND superseded AND result_turn='' AND resource<>''
+ AND EXISTS (SELECT 1 FROM coordination_work_requests w WHERE w.id=workflow_commands.agent_request
+  AND w.phase='finished' AND w.outcome='cancelled' AND w.target_turn_id='' AND w.accepted_at IS NULL
+  AND (w.operation='send' OR w.target_session_id=''))
+`
+
+type RetireUndeliveredAgentParams struct {
+	EffectKey  string
+	Generation int64
+}
+
+// A superseded send cancelled before acceptance never occupied a turn.
+// Keep the work tombstone, but release its predecessor for the next head.
+func (q *Queries) RetireUndeliveredAgent(ctx context.Context, arg RetireUndeliveredAgentParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, retireUndeliveredAgent, arg.EffectKey, arg.Generation)
 	if err != nil {
 		return 0, err
 	}
@@ -1842,8 +1871,10 @@ func (q *Queries) WorkflowInputs(ctx context.Context, root string) ([]WorkflowIn
 }
 
 const workflowInspectionAgents = `-- name: WorkflowInspectionAgents :many
-SELECT w.id,w.phase,w.target_session_id,w.target_turn_id
+SELECT w.id,w.phase,w.target_session_id,w.target_turn_id,w.outcome,w.operation,
+ CAST(coalesce(t.state,'') AS TEXT) AS turn_state
 FROM coordination_work_requests w JOIN sessions s ON s.id=w.target_session_id
+LEFT JOIN conversation_turns t ON t.id=w.target_turn_id AND t.handled_by_session_id=s.id
 WHERE s.task_parent_id=?1 AND w.caller_session_id=?1
 AND w.id IN (SELECT value FROM json_each(?2))
 `
@@ -1858,6 +1889,9 @@ type WorkflowInspectionAgentsRow struct {
 	Phase           string
 	TargetSessionID string
 	TargetTurnID    string
+	Outcome         string
+	Operation       string
+	TurnState       string
 }
 
 func (q *Queries) WorkflowInspectionAgents(ctx context.Context, arg WorkflowInspectionAgentsParams) ([]WorkflowInspectionAgentsRow, error) {
@@ -1874,6 +1908,9 @@ func (q *Queries) WorkflowInspectionAgents(ctx context.Context, arg WorkflowInsp
 			&i.Phase,
 			&i.TargetSessionID,
 			&i.TargetTurnID,
+			&i.Outcome,
+			&i.Operation,
+			&i.TurnState,
 		); err != nil {
 			return nil, err
 		}

@@ -411,9 +411,26 @@ INSERT INTO workflow_rechecks(run_id,request_id,effect_key,evidence,actor,reques
 VALUES(?,?,?,?,?,?);
 
 -- name: BindWorkflowAgent :execrows
-UPDATE workflow_commands SET agent_request=sqlc.arg(agent_request),review_pass=sqlc.arg(review_pass),agent_generation=generation,agent_previous=sqlc.arg(previous)
- WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND superseded=0 AND agent_request=''
- AND (agent_previous='' OR agent_previous=sqlc.arg(previous));
+-- The claimed resource excludes other senders through settlement. Pin
+-- the previous owner here, never from a caller-provided child or request.
+UPDATE workflow_commands SET agent_request=sqlc.arg(agent_request),review_pass=sqlc.arg(review_pass),agent_generation=generation,
+ agent_previous=coalesce((
+    SELECT c.agent_request FROM workflow_commands c
+    WHERE workflow_commands.resource<>'' AND c.resource=workflow_commands.resource
+     AND c.run_id=workflow_commands.run_id AND c.effect_key<>workflow_commands.effect_key
+     AND c.agent_request<>'' AND c.status<>'retired'
+    ORDER BY c.revision DESC,c.rowid DESC LIMIT 1
+ ),'')
+ WHERE workflow_commands.effect_key=sqlc.arg(effect_key) AND workflow_commands.generation=sqlc.arg(generation) AND workflow_commands.status='claimed' AND workflow_commands.superseded=0 AND workflow_commands.agent_request='';
+
+-- name: RetireUndeliveredAgent :execrows
+-- A superseded send cancelled before acceptance never occupied a turn.
+-- Keep the work tombstone, but release its predecessor for the next head.
+UPDATE workflow_commands SET status='retired',agent_previous='',expires=0
+ WHERE effect_key=? AND generation=? AND superseded AND result_turn='' AND resource<>''
+ AND EXISTS (SELECT 1 FROM coordination_work_requests w WHERE w.id=workflow_commands.agent_request
+  AND w.phase='finished' AND w.outcome='cancelled' AND w.target_turn_id='' AND w.accepted_at IS NULL
+  AND (w.operation='send' OR w.target_session_id=''));
 
 -- name: WorkflowAgentCommand :one
 SELECT * FROM workflow_commands WHERE agent_request=? AND agent_request<>'';
@@ -456,7 +473,7 @@ DELETE FROM workflow_snapshots WHERE digest IN (SELECT digest FROM obsolete_work
 DELETE FROM obsolete_workflow_graphs;
 
 -- name: ResolveUnreservedAgent :execrows
-UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',agent_generation=0,review_pass=''
+UPDATE workflow_commands SET status=sqlc.arg(next_status),expires=0,agent_request='',agent_generation=0,review_pass='',agent_previous=''
  WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation) AND status='claimed' AND result_turn=''
  AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id=workflow_commands.agent_request);
 
@@ -490,8 +507,10 @@ AND (offered OR receipt<>'' OR signal_key IN (
 )) ORDER BY revision,rowid;
 
 -- name: WorkflowInspectionAgents :many
-SELECT w.id,w.phase,w.target_session_id,w.target_turn_id
+SELECT w.id,w.phase,w.target_session_id,w.target_turn_id,w.outcome,w.operation,
+ CAST(coalesce(t.state,'') AS TEXT) AS turn_state
 FROM coordination_work_requests w JOIN sessions s ON s.id=w.target_session_id
+LEFT JOIN conversation_turns t ON t.id=w.target_turn_id AND t.handled_by_session_id=s.id
 WHERE s.task_parent_id=sqlc.arg(root) AND w.caller_session_id=sqlc.arg(root)
 AND w.id IN (SELECT value FROM json_each(sqlc.arg(requests)));
 
