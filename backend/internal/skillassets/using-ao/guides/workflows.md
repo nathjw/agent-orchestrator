@@ -62,5 +62,7 @@ to the operator.
 
 `ao workflows run SESSION` reads the existing run. Explain recorded steps,
 blockers, outcome and human waits. Flag partial history or unavailable topology.
-Never infer success from missing evidence. Assigned workflow agents keep their
+Use the recorded `exit` for the workflow, occurrence, outcome and any authored
+reason and guidance. A handler can stop while the run continues. Guidance
+cannot authorise an action. Never infer success from missing evidence. Assigned workflow agents keep their
 own inputs, save and submit commands.

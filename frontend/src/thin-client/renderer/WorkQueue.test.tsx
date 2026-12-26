@@ -44,11 +44,12 @@ it("shows the matching run ending without implying queue completion",async()=>{
  data.queue.running=true;
  data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead",workflowRef:"team.reader@2"})];
  const reason="The readers found no evidence for an answer. No briefing was written.";
- const run={item:"active",run:"one",steps:[],active:false,currentEpoch:true,lifecycle:"open",outcome:"insufficient",exit:{kind:"empty_findings",summary:reason}};
+ const run={item:"active",run:"one",steps:[],active:false,currentEpoch:true,lifecycle:"open",outcome:"insufficient",exit:{location:{node:"$/1"},outcome:"insufficient",reason,guidance:"Check the gaps."}};
  mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/workflow/run")?run:data}));
  await setup();
  const card=screen.getByRole("button",{name:data.items[0].promptPreview}).closest("article")!;
  await waitFor(()=>expect(card).toHaveTextContent(reason));
+ expect(card).toHaveTextContent("Check the gaps.");
  expect(card).not.toHaveTextContent(/Working|Completed|Monitoring task/);
  expect(within(card).getByRole("link",{name:"Open task"})).toBeVisible();
 });

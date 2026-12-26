@@ -87,7 +87,7 @@ func (p Plan) topology(paths map[*node]string) *Topology {
 					}
 				}
 			case "end":
-				v.Name = n.outcome
+				v.Name = n.ending.Outcome
 			case "parallel":
 				v.Join = "all"
 			case "if":

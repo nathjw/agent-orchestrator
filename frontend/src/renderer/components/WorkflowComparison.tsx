@@ -10,7 +10,7 @@ const fieldNames: Record<string, string> = {
 	agents: "Workflow agents", template: "Template link", instructions: "Reusable instructions", prompt: "Step prompt",
 	with: "Bindings", inputs: "Inputs", outputs: "Outputs", returns: "Result", validate: "Validators", types: "Data types",
 	repeat: "Repeat limit", forward: "Forwarded events", roster: "Review roster", call: "Workflow call", human: "Human decision",
-	requireNotes: "Required notes", watch: "Event handlers", signals: "Signals", if: "Condition", end: "Outcome",
+	requireNotes: "Required notes", watch: "Event handlers", signals: "Signals", if: "Condition", end: "Outcome", reason: "What happened?", guidance: "Suggested next step",
 };
 const name = (field: string) => Object.hasOwn(fieldNames, field) ? fieldNames[field] : label(field);
 const show = (value?: Value) => value === undefined ? "Absent" : typeof value === "string" ? value : JSON.stringify(value);

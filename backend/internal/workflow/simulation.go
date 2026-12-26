@@ -29,6 +29,7 @@ type SampleAnswer struct {
 }
 
 type SimulationTrace struct {
+	Exit         *ExitEvidence               `json:"exit,omitempty"`
 	PromptPort   string                      `json:"promptPort,omitempty"`
 	FilesPort    string                      `json:"filesPort,omitempty"`
 	InputIssues  []InputIssue                `json:"inputIssues,omitempty"`
@@ -45,6 +46,7 @@ type SimulationTrace struct {
 }
 
 type SimulationStep struct {
+	Exit     *ExitEvidence  `json:"exit,omitempty"`
 	Location Location       `json:"location"`
 	Title    string         `json:"title"`
 	Detail   string         `json:"detail,omitempty"`
@@ -211,7 +213,11 @@ func (x *replay) run(ctx context.Context, state RunState) (SimulationTrace, erro
 			break
 		}
 		if len(state.Failures) > 0 {
-			return x.stop("invalid", state.Failures[keys(state.Failures)[0]]), nil
+			path := keys(state.Failures)[0]
+			if exit := state.HandlerExits[path]; exit != nil {
+				x.add(SimulationStep{Title: "Handler stopped · " + exit.Outcome, Location: exit.Location, Exit: exit})
+			}
+			return x.stop("invalid", state.Failures[path]), nil
 		}
 		if state.Outcome != "" {
 			if count < len(x.sample.Answers) {
@@ -222,17 +228,18 @@ func (x *replay) run(ctx context.Context, state RunState) (SimulationTrace, erro
 			switch status {
 			case "success":
 				reason = "Completed this example"
-			case "rejected":
-				reason = "Rejected · no further work"
-			case "exhausted":
-				reason = "Draft limit exhausted"
 			case "stopped":
 				status, reason = "cancelled", "Simulation cancelled"
 			}
-			if exit := x.plan.ExplainExit(state); exit != nil {
-				reason = exit.Summary
+			step := SimulationStep{Title: reason, Output: sampleJSON(state.Outputs)}
+			if exit := state.Exit; exit != nil {
+				x.trace.Exit = exit
+				step.Location, step.Exit, step.Output = exit.Location, exit, ""
+				if exit.Reason != "" {
+					reason = exit.Reason
+				}
 			}
-			x.add(SimulationStep{Title: reason, Output: sampleJSON(state.Outputs)})
+			x.add(step)
 			if x.remaining <= 0 {
 				break
 			}

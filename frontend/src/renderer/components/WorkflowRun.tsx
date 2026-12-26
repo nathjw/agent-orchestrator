@@ -19,6 +19,7 @@ import { definitionScope, locationOf, scopeOf, type MapScope } from "../lib/work
 import { confirmed, targetName } from "../lib/workflow-activity";
 import { ReviewComparison } from "./WorkflowRunReviews";
 import { CopyText, Control, Documents, Evidence, PinnedTargets } from "./WorkflowRunEvidence";
+import { WorkflowEnding } from "./WorkflowEnding";
 import { WorkflowRecovery } from "./WorkflowRecovery";
 import { expressionName, label } from "../lib/workflow-language";
 import "./workflow-run.css";
@@ -115,6 +116,7 @@ function Details({ card, view, agent, choose, hostId, scope, compact }: {
 		{node?.kind === "call" && <p>Calls {version(node.name)} at its pinned version.</p>}
 		{!view.ended && node?.kind === "repeat" && node.limit && <p>The body can run up to {node.limit} times. An earlier return ends the sequence.</p>}
 		{!view.ended && node?.kind === "parallel" && !group && <p>Waits for all {view.edges.filter(e => e.from === node.id && e.meaning === "split").length} branch results.</p>}
+		{card.exit?.location.handler && <WorkflowEnding {...card.exit} />}
 		<AgentDetails card={card} />
 		{node && <details onToggle={e => setTechnical(e.currentTarget.open)}><summary>Technical details</summary>{technical && <><p>{node.workflow} · {node.binding} · {node.name} · {node.template}</p><code>{node.id}</code></>}</details>}
 		{step?.agentSession && <button className="wr-link" type="button" onClick={() => {
@@ -502,7 +504,9 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 	</> : null;
 
 	const short = summaryOnly && !expanded;
-	const recovery = live.exit && !stale && !history && !live.active && live.currentEpoch && live.lifecycle === "open" && hostId && projectId ?
+	const completed = live.exit ? current.steps.filter(c => c.step && (c.step.kind === "agent" || c.step.decision) &&
+		confirmed(c.step) && !c.step.superseded && c.step.status === "settled" && c.tone === "done" && view.cards.has(c.id)) : [];
+	const recovery = live.exit && live.exit.outcome === live.outcome && (live.graphAvailable || live.item) && !stale && !history && !live.active && live.currentEpoch && live.lifecycle === "open" && hostId && projectId ?
 		<WorkflowRecovery run={live} hostId={hostId} id={id} projectId={projectId} /> : null;
 	return <RunSurface expanded={expanded} close={dismiss}>
 		<header className="wr-toolbar">
@@ -517,14 +521,19 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 			<div className="wr-primary">
 				<div className="wr-overview">
 					<div className="wr-headline" aria-live="polite" aria-atomic="true">
-						<Badge tone={headline.tone} text={stale ? "Last known" : live.exit && live.currentEpoch ? "Run ended" : ["failed", "done", "merged"].includes(headline.tone) ? "" : tones[headline.tone]} />
+						<Badge tone={headline.tone} text={stale ? "Last known" : live.currentEpoch && ["insufficient", "rejected", "exhausted"].includes(live.outcome ?? "") ? "Run ended" : ["failed", "done", "merged"].includes(headline.tone) ? "" : tones[headline.tone]} />
 						<h2>{headline.title}</h2>
-						<p>{headline.reason}</p>
+						{live.exit && !stale && live.currentEpoch ? <WorkflowEnding reason={headline.reason} guidance={headline.guidance} /> : <p>{headline.reason}</p>}
 						{headline.next && <p className="wr-next">{headline.next}</p>}
 					</div>
-					{!short && live.exit?.kind === "empty_findings" && <div className="wr-meta" aria-label="Completed readers">
-						{current.steps.filter(c => c.step?.kind === "agent" && confirmed(c.step)).map(c =>
-							<button key={c.id} type="button" onClick={() => choose(view.cards.get(c.id)!)}>{c.title} <Badge {...c} /></button>)}
+					{live.active && live.currentEpoch && !stale && live.problems?.map(problem => problem.exit &&
+						<div key={JSON.stringify(problem.exit.location)} className="mt-2">
+							<strong>Handler stopped · {problem.exit.outcome}</strong>
+							<WorkflowEnding {...problem.exit} />
+						</div>)}
+					{!short && live.exit && completed.length > 0 && <div className="wr-meta" aria-label="Confirmed work">
+						{completed.map(c =>
+							<button key={c.id} type="button" onClick={() => choose(view.cards.get(c.id)!)}>{c.title} {c.step?.decision ? <span>· {c.text}</span> : <Badge {...c} />}</button>)}
 					</div>}
 					{recovery}
 					{assignmentFailed && <p>{reason} · {nextAction}</p>}

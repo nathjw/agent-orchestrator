@@ -44,8 +44,8 @@ const outcomes: Record<string, string> = {
 	requested: "Requested", accepted: "Response recorded", retry: "Retry scheduled",
 	not_accepted: "Not accepted", emitted: "Update passed on", superseded: "Superseded", invalidated: "Invalidated",
 	timeout: "Timed out", retired_unsent: "Retired before sending", cancelled: "Cancelled",
-	success: "Run complete", rejected: "Rejected", insufficient: "Insufficient evidence",
-	exhausted: "Revision limit reached", stopped: "Stopped", blocked: "Blocked",
+	success: "Run complete", rejected: "Rejected", insufficient: "Insufficient",
+	exhausted: "Limit reached", stopped: "Stopped", blocked: "Blocked",
 };
 
 function result(card: Card) {
@@ -128,6 +128,15 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 				}
 			}
 			let transition: Card | undefined;
+			if (change.exit) {
+				const exit = change.exit;
+				const card: Card = { id: JSON.stringify(["ending", revision, i]), node: node?.node, kind: "end",
+					location: exit.location, exit, revision, at, tone: "skipped",
+					title: (exit.location.handler ? "Handler stopped" : "Run ended") + " · " + outcomes[exit.outcome], text: "Ended here" };
+				record(card);
+				entries.set(card.id, { id: card.id, revision, at, card, title: card.title, text: exit.location.handler ? "This occurrence stopped" : "Workflow outcome" });
+				continue;
+			}
 			if (!effect && node && ["settled", "emitted"].includes(change.kind) && !["action", "agent", "human", "parallel"].includes(node.kind)) {
 				transition = { ...node, id: JSON.stringify(["transition", revision, i]), location: loc, revision, at,
 					tone: node.kind === "if" ? "unknown" : "done",
@@ -166,11 +175,9 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			const groups = node?.kind === "parallel" ? joins.get(locationKey(loc)) : undefined;
 			const panel = groups?.length === 1 ? groups[0] : undefined;
 			const joined = change.kind === "settled" && panel?.join.group?.joined;
-			const ending = change.kind === run.outcome ? run.exit : undefined;
-			const text = joined ? "Results combined" : ending ?
-				"Ended after reading" : outcomes[change.kind];
+			const text = joined ? "Results combined" : outcomes[change.kind];
 			if (!text || (!effect && change.kind === "superseded" && !node)) continue;
-			const card = effect ?? panel?.join ?? (ending && definitions.get(ending.condition)) ?? transition ?? node;
+			const card = effect ?? panel?.join ?? transition ?? node;
 			// Receiver failures can end in a keyless block. Keep the failed
 			// attempt inspectable even when only its request has an effect key.
 			if (effect && !(change.kind === "requested" && (effect.step?.failed || effect.step?.receipt === "failed")))

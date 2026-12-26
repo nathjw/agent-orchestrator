@@ -136,10 +136,15 @@ type RunState struct {
 	ReaderTimeouts map[string]bool `json:",omitempty"`
 	RetiredReaders map[string]bool `json:",omitempty"`
 	Failures       map[string]string
+	HandlerExits   map[string]*ExitEvidence `json:",omitempty"`
+	Exit           *ExitEvidence            `json:",omitempty"`
 	Outcome        string
 	Outputs        Record
 }
-type Transition struct{ Path, Reason, Key string }
+type Transition struct {
+	Path, Reason, Key string
+	Exit              *ExitEvidence `json:",omitempty"`
+}
 type Signal struct {
 	Path, Name, Key string
 	Value           any
@@ -196,6 +201,7 @@ func (s RunState) clone() RunState {
 	s.ReaderTimeouts = maps.Clone(s.ReaderTimeouts)
 	s.RetiredReaders = maps.Clone(s.RetiredReaders)
 	s.Failures = maps.Clone(s.Failures)
+	s.HandlerExits = maps.Clone(s.HandlerExits)
 	return s
 }
 
@@ -222,11 +228,14 @@ type round struct {
 	budget          int
 }
 
+func (r *round) changeExit(path, reason string, exit *ExitEvidence) {
+	r.Transitions = append(r.Transitions, Transition{Path: path, Reason: reason, Exit: exit})
+}
 func (r *round) change(path, reason, key string) {
-	r.Transitions = append(r.Transitions, Transition{path, reason, key})
+	r.Transitions = append(r.Transitions, Transition{Path: path, Reason: reason, Key: key})
 }
 func (r *round) wait(path, reason, key string) {
-	r.Waits = append(r.Waits, Transition{path, reason, key})
+	r.Waits = append(r.Waits, Transition{Path: path, Reason: reason, Key: key})
 }
 func (r *round) current(subjects []Subject) bool {
 	for _, s := range subjects {
@@ -350,11 +359,11 @@ func decide(p Plan, state RunState, in RecordedInput, traceBranches bool) Decisi
 	r.dispatch()
 	r.Obligations = r.obligations || r.Yield
 	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
-		s.Outcome = out.end
+		s.Outcome, s.Exit = out.end, out.exit
 		if out.end == "success" {
 			s.Outputs = out.value.(Record)
 		}
-		r.change("$", out.end, "")
+		r.changeExit("$", out.end, out.exit)
 	}
 	return r.Decision
 }
@@ -517,6 +526,14 @@ func (r *round) observe(in RecordedInput) error {
 			r.change("$", "superseded", k)
 		}
 	}
+	// Retain superseded explanations only in their journal entries.
+	for path, exit := range s.HandlerExits {
+		obs, ok := s.Facts[exit.Location.Occurrence]
+		if !ok || obs.OpenedHeadRetired(s.Subjects) {
+			delete(s.HandlerExits, path)
+			delete(s.Failures, path)
+		}
+	}
 	// Invalidate the entire cached continuation, including enclosing
 	// calls and joins, before matching any reply on this wake.
 	for _, path := range keys(s.WaitSubjects) {
@@ -526,6 +543,7 @@ func (r *round) observe(in RecordedInput) error {
 			delete(s.Results, path)
 			delete(s.Attempts, path)
 			delete(s.Failures, path)
+			delete(s.HandlerExits, path)
 			r.change(path, "wait_superseded", "")
 		}
 	}

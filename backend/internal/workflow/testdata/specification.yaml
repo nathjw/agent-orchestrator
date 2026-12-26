@@ -32,5 +32,9 @@ steps:
       - if: {eq: [$decision.choice, reject]}
         then:
           - end: rejected
+            reason: "The proposed specification was rejected."
+            guidance: "Review the decision and any notes before preparing another proposal."
     next: {previous: $draft, notes: $decision.notes}
   - end: exhausted
+    reason: "The final draft still needed changes."
+    guidance: "Review the last draft and the requested changes before starting again."

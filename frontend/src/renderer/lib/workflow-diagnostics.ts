@@ -35,6 +35,8 @@ export function fieldFor(section: string, key?: string) {
 		case "if": return "Bind condition";
 		case "agent": case "session": return "Agent";
 		case "repeat": return "Maximum iterations";
+		case "reason": return "What happened?";
+		case "guidance": return "Suggested next step";
 		case "id": return "Step ID";
 		case "prompt": return "Step prompt";
 		case "choices": case "requireNotes": return "Choice 1";
@@ -110,6 +112,8 @@ export function explain(d: Diagnostic, doc: Fields, graph: Graph, catalogue: Cat
 	const title = node.title;
 	if (!key && ["required", "incompatible"].includes(d.reason ?? "")) return fallback;
 	switch (d.reason) {
+		case "ending_reason": return fix("Add a reason with your suggestion.");
+		case "ending_text": return fix("Enter nonblank plain text up to " + d.expected + " characters.");
 		case "required": return fix(missingInput(node, key, d.expected ?? ""));
 		case "incompatible": {
 			const value = record(node.value[section])[key];

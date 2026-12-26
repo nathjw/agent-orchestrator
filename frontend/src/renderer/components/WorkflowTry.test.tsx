@@ -78,7 +78,7 @@ it.skipIf(!dir)("engine inspections · replay changed notes from a dirty draft a
 	await user.click(button("Restart"));
 	await user.selectOptions(example(), "Reject the draft");
 	await user.click(button("Play"));
- expect(sample()).toHaveTextContent("Rejected");
+ expect(sample()).toHaveTextContent("The proposed specification was rejected.");
  expect(host.POST.mock.calls[2][1].body.answers).toEqual([]);
 	expect(host.POST.mock.calls[2][1].body.scenario).toBe("Reject the draft");
 	await user.keyboard("{Escape}");
@@ -157,6 +157,7 @@ it.skipIf(!dir)("engine inspections · tries a question without files and explai
 	await user.selectOptions(example(), "No usable sources");
 	await user.click(button("Play"));
 	expect(sample()).toHaveTextContent("No briefing was written");
+	expect(sample()).toHaveTextContent("Review the source gaps");
 	expect(sample()).not.toHaveTextContent("source file");
 	expect(host.POST.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/projects/{projectId}/workflows/simulate"));
 });

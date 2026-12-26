@@ -356,9 +356,12 @@ func TestOpenResearchSimulation(t *testing.T) {
 				require.Nil(t, writer)
 				require.NotContains(t, canonical(trace), "sample:output")
 				if tc.status == "insufficient" {
+					require.Equal(t, "lab.handsets@9", trace.Exit.Workflow)
 					require.Contains(t, trace.Reason, "no supported findings")
 					exportSample(t, "no-sources", trace)
 				} else {
+					require.Nil(t, trace.Exit)
+					require.NotContains(t, canonical(trace), "no supported findings")
 					require.NotEmpty(t, trace.Pending)
 				}
 				return

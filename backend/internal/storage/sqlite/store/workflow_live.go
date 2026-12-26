@@ -275,17 +275,12 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 			switch state.Outcome {
 			case "success":
 				t.WaitReason = "Run complete"
-			case "rejected":
-				t.WaitReason = "Decision rejected"
 			case "stopped":
 				t.WaitReason = "Run stopped"
-			case "exhausted":
-				t.WaitReason = "Revision limit reached"
-			default:
-				if raw, readErr := q.WorkflowGraph(ctx, owner.Snapshot); readErr == nil {
-					if exit := s.inspectionPlans.Load(raw, owner.Snapshot).ExplainExit(state); exit != nil {
-						t.WaitReason = exit.Summary
-					}
+			case "insufficient", "rejected", "exhausted":
+				t.WaitReason = "Run ended · " + state.Outcome
+				if exit := state.Exit; exit != nil && exit.Reason != "" {
+					t.WaitReason += " · " + exit.Reason
 				}
 			}
 		}

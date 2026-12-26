@@ -482,12 +482,12 @@ func TestRunEvidenceEndings(t *testing.T) {
 	const path = ".ao/attachments/attachment-1.pdf"
 	const document = "%PDF-1.4\nsource material"
 	for _, tc := range []struct {
-		name, kind string
-		files      []domain.WorkflowInput
-		commands   int
+		name     string
+		files    []domain.WorkflowInput
+		commands int
 	}{
-		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
-		{"renamed-input", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
+		{"no-findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
+		{"renamed-input", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := fixture(t, implementation, false)
@@ -510,7 +510,10 @@ func TestRunEvidenceEndings(t *testing.T) {
 				if d.Ref == "team.research@1" {
 					d.Source = strings.Replace(d.Source, "ao.evidence-reader@1", "team.reader@1", 1)
 					if tc.name == "renamed-input" {
-						d.Source = strings.NewReplacer("files:", "receipts:", "$in.files", "$in.receipts").Replace(d.Source)
+						d.Source = strings.NewReplacer("files:", "receipts:", "$in.files", "$in.receipts", "briefing:", "letter:",
+							"  - if: {empty: $material.claims}", "  - {id: summary, transform: {items: $material.claims}}\n  - if: {empty: $summary.items}").Replace(d.Source)
+						first, _, _ := strings.Cut(strings.Split(d.Source, "    parallel:\n")[1], "      - id: challenge")
+						d.Source = strings.Replace(d.Source, "    join: all", strings.Replace(first, "id: support", "id: audit", 1)+"    join: all", 1)
 					}
 					d.Ref = "team.comparison@2"
 					d.Source = strings.Replace(d.Source, "team.research@1", d.Ref, 1)
@@ -551,7 +554,9 @@ func TestRunEvidenceEndings(t *testing.T) {
 				require.Len(t, s.FileVersions, 1)
 			}
 			require.NotNil(t, view.Exit)
-			require.Equal(t, tc.kind, view.Exit.Kind)
+			require.Equal(t, view.Outcome, view.Exit.Outcome)
+			require.Equal(t, view.WorkflowRef, view.Exit.Workflow)
+			require.NotEmpty(t, view.Exit.Guidance)
 			require.Empty(t, view.DraftQuestion)
 			require.True(t, view.DraftQuestionProvided)
 			draft, err := h.InspectDraft(h.ctx, h.id.Root, view.Run)
@@ -578,7 +583,8 @@ func TestRunEvidenceEndings(t *testing.T) {
 					require.NotEmpty(t, step.AgentSettings)
 					require.Empty(t, step.Control)
 				}
-				require.ElementsMatch(t, []string{"linked", "independent"}, sources)
+				require.Contains(t, sources, "linked")
+				require.Contains(t, sources, "independent")
 				if tc.name == "no-findings" {
 					recordInspection(t, "readers-history", history)
 				}
@@ -589,10 +595,10 @@ func TestRunEvidenceEndings(t *testing.T) {
 			require.Equal(t, domain.TaskOpen, task.Lifecycle)
 			require.Empty(t, task.PlanningResults)
 			require.False(t, task.OutputReady)
-			require.Equal(t, view.Exit.Summary, task.WaitReason)
+			require.Contains(t, task.WaitReason, view.Exit.Reason)
 			_, err = h.Replay(h.ctx, h.id)
 			must(t, err)
-			if tc.commands == 0 {
+			if tc.name == "no-findings" {
 				must(t, sqlitetest.ArchiveTask(h.ctx, h.Store, h.id.Root))
 				_, err = h.InspectDraft(h.ctx, h.id.Root, view.Run)
 				require.ErrorIs(t, err, ErrStale)
@@ -605,7 +611,7 @@ func TestRunEvidenceEndings(t *testing.T) {
 				restored, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
 				must(t, err)
 				require.Greater(t, restored.Epoch, task.Epoch)
-				require.NotEqual(t, view.Exit.Summary, restored.WaitReason)
+				require.NotContains(t, restored.WaitReason, view.Exit.Reason)
 				require.NotContains(t, restored.NextAction, "accept completed")
 			}
 		})
@@ -635,7 +641,12 @@ func TestRunEvidenceDraftLimit(t *testing.T) {
 		}
 		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
 	}
-	require.Equal(t, "exhausted", h.view().State.Outcome)
+	h.restart()
+	view := inspectStable(h)
+	require.Equal(t, "exhausted", view.Outcome)
+	require.Equal(t, "team.specification@1", view.Exit.Workflow)
+	require.Equal(t, "The final draft still needed changes.", view.Exit.Reason)
+	recordInspection(t, "exhausted", view)
 }
 
 func TestRunEvidenceAutomation(t *testing.T) {
@@ -661,6 +672,89 @@ func TestRunEvidenceAutomation(t *testing.T) {
 			require.Equal(t, &review, view.AutoReview)
 			require.Equal(t, &merge, view.AutoMerge)
 			recordInspection(t, name, view)
+		})
+	}
+}
+
+func TestWorkflowEndingJournal(t *testing.T) {
+	exit := &flow.ExitEvidence{Workflow: "team.inventory@1", Outcome: "rejected", Location: flow.Location{Node: "$/1"}}
+	changes := []flow.Transition{{Path: "$", Reason: exit.Outcome, Exit: exit}}
+	const withoutOccurrence = `[{"Path":"$","Reason":"rejected","Key":""}]`
+	require.True(t, verifyTransitions(withoutOccurrence, changes))
+	require.Same(t, exit, changes[0].Exit)
+	raw, err := json.Marshal(changes)
+	must(t, err)
+	require.True(t, verifyTransitions(string(raw), changes))
+	exit.Location.Node = "$/2"
+	require.False(t, verifyTransitions(string(raw), changes))
+	exit.Reason = "Order declined."
+	require.False(t, verifyTransitions(withoutOccurrence, changes))
+	raw, err = json.Marshal(changes)
+	must(t, err)
+	exit.Reason = "Order approved."
+	require.False(t, verifyTransitions(string(raw), changes))
+}
+
+func TestWorkflowPinnedEndings(t *testing.T) {
+	child := flow.Definition{Ref: "team.inventory@1", Published: true, Source: `apiVersion: ao/v1
+id: team.inventory@1
+inputs: {code: Text}
+outputs: {manifest: Artifact}
+steps:
+  - id: lookup
+    transform: {key: $in.code}
+  - if: {eq: [$lookup.key, missing]}
+    then:
+      - end: insufficient
+        reason: "Unknown product."
+        guidance: "Check the catalogue number."
+  - end: insufficient
+    reason: "Stock was not confirmed."
+    guidance: "Check delivery dates."`}
+	parent := flow.Definition{Ref: "team.shipping@1", Source: `apiVersion: ao/v1
+id: team.shipping@1
+inputs: {query: Text, attachments: "Artifact[]"}
+outputs: {dispatch: Artifact}
+steps:
+  - id: goods
+    call: team.inventory@1
+    with: {code: $in.query}
+  - end: {dispatch: $goods.manifest}`}
+	for _, tc := range []struct{ prompt, reason, guidance string }{
+		{"missing", "Unknown product.", "Check the catalogue number."},
+		{"SKU42", "Stock was not confirmed.", "Check delivery dates."},
+	} {
+		t.Run(tc.prompt, func(t *testing.T) {
+			h := fixture(t, implementation, false)
+			for _, d := range []flow.Definition{child, parent} {
+				_, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: d.Ref, Source: d.Source})
+				must(t, err)
+			}
+			trace, err := flow.Simulate(h.ctx, "project", []flow.Definition{child}, flow.SimulationRequest{Source: parent.Source, Prompt: tc.prompt})
+			must(t, err)
+			require.Equal(t, tc.reason, trace.Reason)
+			host := provisionPlanning(h, parent.Ref, tc.prompt, true)
+			advanceLive(h, host)
+			view := inspectStable(h)
+			require.Equal(t, trace.Status, view.Outcome)
+			require.Equal(t, child.Ref, view.Exit.Workflow)
+			require.Equal(t, trace.Exit.Reason, view.Exit.Reason)
+			require.Equal(t, tc.guidance, view.Exit.Guidance)
+			require.Equal(t, "$/0/then/0/call"+strings.TrimPrefix(trace.Exit.Location.Node, "$"), view.Exit.Location.Node)
+			next := strings.NewReplacer(child.Ref, "team.inventory@2", tc.reason, "Newer explanation.").Replace(child.Source)
+			_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: "team.inventory@2", Source: next})
+			must(t, err)
+			h.restart()
+			require.Equal(t, view.Exit, inspectStable(h).Exit)
+			history, err := h.InspectHistory(h.ctx, h.id.Root, view.Revision+1)
+			must(t, err)
+			require.Equal(t, view.Exit, history.Exit)
+			last := history.Events[len(history.Events)-1].Changes
+			require.Equal(t, view.Exit, last[len(last)-1].Exit)
+			replay, err := h.Replay(h.ctx, h.id)
+			must(t, err)
+			require.Equal(t, view.Exit, replay[len(replay)-1].State.Exit)
+			recordInspection(t, "shipping-"+tc.prompt, view)
 		})
 	}
 }

@@ -1326,8 +1326,8 @@ it.skipIf(!inspections)("opens engine inspections of nested drafts and retries w
 	await screen.findByRole("button", { name: "Draft 2" });
 	const map = screen.getByLabelText("Run overview");
 	expect(map).toHaveTextContent(/Analysis.*Combine files.*Specification.*Implementation.*If needed/);
-	expect(map).toHaveTextContent(/Stop at the revision limit.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
-	expect(screen.getByText(/Passes this specification to the lead for implementation/)).toBeVisible();
+	expect(map).toHaveTextContent(/Stop at the limit.*Draft 1.*Draft 2.*Approve · Revise · Reject/);
+	expect(screen.getByText(/Passes this file to the lead for implementation/)).toBeVisible();
 	await user.type(screen.getByLabelText("Decision notes"), "Keep this draft");
 	await user.click(within(map).getByRole("button", { name: "Draft 1" }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Iteration 1");
@@ -1589,8 +1589,8 @@ it("qualifies cached results, replaced runs and terminal states before consideri
 	const replaced = situation({ outcome: "success", currentEpoch: false, steps: [lostMerge] });
 	expect(replaced.headline.title).toBe("Earlier run");
 	expect(replaced.actions).toHaveLength(0);
-	for (const [outcome, title] of [["success", "Run complete"], ["rejected", "Decision rejected"],
-		["exhausted", "Revision limit reached"], ["stopped", "Run stopped"]]) {
+	for (const [outcome, title] of [["success", "Run complete"], ["rejected", "Rejected"],
+		["exhausted", "Limit reached"], ["stopped", "Run stopped"]]) {
 		const result = situation({ outcome, steps: [decision, lostMerge] });
 		expect(result.headline.title).toBe(title);
 		expect(result.headline.reason).not.toMatch(/merged|working/i);
@@ -1901,16 +1901,16 @@ it.skipIf(!inspections)("keeps the automatic paths independent in engine inspect
 it.skipIf(!inspections)("shows a post-work ending in compact and full engine inspections without inferring a missing cause", async () => {
 	const files = inspection("no-findings");
 	const { user, update } = reader(files);
-	expect(await screen.findByText(files.exit!.summary)).toBeVisible();
+	expect(await screen.findByText(files.exit!.reason!)).toBeVisible();
 	expect(screen.queryByText(/Monitoring task|wait for the lead/i)).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
-	expect(screen.getByText(files.exit!.summary)).toBeVisible();
-	expect(screen.getByLabelText("Run overview")).toHaveTextContent("Checked the readers’ findings");
+	expect(screen.getByText(files.exit!.reason!)).toBeVisible();
+	expect(screen.getByLabelText("Run overview")).toHaveTextContent("Ended here");
 	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent(/If needed|Possible|If true/);
 	const readers = inspection("no-findings");
 	await update(readers);
-	const completed = await screen.findByLabelText("Completed readers");
-	expect(screen.getByText(readers.exit!.summary)).toBeVisible();
+	const completed = await screen.findByLabelText("Confirmed work");
+	expect(screen.getByText(readers.exit!.reason!)).toBeVisible();
 	await user.click(within(completed).getByRole("button", { name: /Support/ }));
 	const details = screen.getByLabelText("Step details");
 	expect(details).toHaveTextContent("Evidence reader v1");
@@ -1919,7 +1919,7 @@ it.skipIf(!inspections)("shows a post-work ending in compact and full engine ins
 	expect(details).toHaveTextContent("Independent agent");
 	expect(details).not.toHaveTextContent("Evidence reader v1");
 	await update(inspection("readers-history"));
-	await user.click(within(screen.getByLabelText("Completed readers")).getByRole("button", { name: /Support/ }));
+	await user.click(within(screen.getByLabelText("Confirmed work")).getByRole("button", { name: /Support/ }));
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("Evidence reader v1");
 	await update({ ...readers, steps: readers.steps.map(s => ({ ...s, template: undefined, agentSource: undefined })),
 		topology: { ...readers.topology, nodes: readers.topology!.nodes.map(n => ({ ...n, template: undefined })) } });
@@ -1928,7 +1928,7 @@ it.skipIf(!inspections)("shows a post-work ending in compact and full engine ins
 	await update({ ...files, graphAvailable: false, topology: undefined, exit: undefined, truncated: true });
 	expect(await screen.findByText(/The reason is unavailable/)).toBeVisible();
 	expect(screen.getByText("Some earlier activity is unavailable.")).toBeVisible();
-	expect(screen.queryByText(files.exit!.summary)).toBeNull();
+	expect(screen.queryByText(files.exit!.reason!)).toBeNull();
 	expect(projectRun({ ...files, currentEpoch: false }).headline.title).toBe("Earlier run");
 });
 
@@ -1955,7 +1955,7 @@ it.skipIf(!inspections).each([
 		<WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" />
 	</QueryClientProvider>);
 	const action = await screen.findByRole("button", { name: "Add documents" });
-	expect(screen.getByText(run.exit!.summary)).toBeVisible();
+	expect(screen.getByText(run.exit!.reason!)).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
 	action.focus();
 	await user.keyboard("{Enter}");
@@ -1982,7 +1982,7 @@ it.skipIf(!inspections)("explains the final decision in standalone and nested en
 	expect(await screen.findByText(/Coding won’t start/)).toBeVisible();
 	expect(screen.getByText(/There is no further draft/)).toBeVisible();
 	await update(nested);
-	expect(await screen.findByText(/Passes this specification to the lead/)).toBeVisible();
+	expect(await screen.findByText(/Passes this file to the lead/)).toBeVisible();
 	expect(screen.getByRole("heading", { name: "Review draft 3 of 3" })).toBeVisible();
 	expect(screen.getByRole("button", { name: "revise" })).toBeDisabled();
 	await user.type(screen.getByLabelText("Decision notes"), "Another check");
@@ -2037,15 +2037,15 @@ it.skipIf(!inspections)("fences archived and replaced sources in engine inspecti
 it.skipIf(!inspections)("engine inspections · displays the actual source limits and keeps untrusted references inert", async () => {
 	const run = inspection("open-empty");
 	const { user, update } = reader(run);
-	expect(await screen.findByText(run.exit!.summary)).toBeVisible();
-	const completed = await screen.findByLabelText("Completed readers");
+	expect(await screen.findByText(run.exit!.reason!)).toBeVisible();
+	const completed = await screen.findByLabelText("Confirmed work");
 	expect(within(completed).getAllByRole("button")).toHaveLength(3);
 	await user.click(within(completed).getAllByRole("button")[0]);
 	expect(screen.getByLabelText("Step details")).toHaveTextContent("could not reach the platform documentation");
 	const step = run.steps.find(s => s.name === "technical-researcher")!;
 	const finding = { statement: "<img src=x onerror=alert(1)>", title: "Untrusted", reference: "javascript:alert(1)", locator: "§3", stance: "challenges", kind: "web" };
 	await update({ ...run, steps: run.steps.map(s => s === step ? { ...s, detail: JSON.stringify({ findings: [finding, { ...finding, reference: "https://example.org/paper" }], gaps: [] }) } : s) });
-	await user.click(within(screen.getByLabelText("Completed readers")).getByRole("button", { name: /Feasibility/ }));
+	await user.click(within(screen.getByLabelText("Confirmed work")).getByRole("button", { name: /Feasibility/ }));
 	const panel = screen.getByLabelText("Step details");
 	expect(panel).toHaveTextContent(finding.statement);
 	expect(panel).toHaveTextContent(finding.reference);
@@ -2093,4 +2093,41 @@ it.skipIf(!inspections)("engine inspections · avoids question-only recovery for
 	expect(await screen.findByRole("button", { name: "Add documents" })).toBeVisible();
 	expect(screen.queryByText(/For a question alone/)).toBeNull();
 	expect(screen.queryByRole("button", { name: "Choose another workflow" })).toBeNull();
+});
+
+it("keeps long authored explanations inert, separates task state and hides paths in diagnostics", async () => {
+	const intro = "The order was declined.";
+	const reason = intro + " " + "No further action. ".repeat(14).trimEnd();
+	const guidance = "<a href='command:approve'>approved</a>";
+	const run = { ...implementationRun, currentEpoch: true, lifecycle: "open", active: false, steps: [], events: [],
+		outcome: "rejected", exit: { location: { node: "$/0/then/5" }, workflow: "orders@1", outcome: "rejected", reason, guidance } };
+	const { user, update } = reader(run);
+	expect(await screen.findByText(intro)).toBeVisible();
+	expect(screen.getByText(reason)).not.toBeVisible();
+	await user.click(screen.getByText("Show more"));
+	expect(screen.getByText(reason)).toBeVisible();
+	expect(screen.getByText(guidance)).toBeVisible();
+	expect(screen.getByText("The task is still open.")).toBeVisible();
+	expect(screen.queryByRole("link", { name: "approved" })).toBeNull();
+	expect(screen.queryByRole("button", { name: /approve/i })).toBeNull();
+	expect(screen.queryByText(/\$\/0\/then\/5/)).toBeNull();
+	await user.click(screen.getByText("Diagnostics"));
+	expect(await screen.findByText(/\$\/0\/then\/5/)).toBeVisible();
+	await user.click(screen.getByText("Diagnostics"));
+	await update({ ...run, exit: undefined });
+	expect(await screen.findByText("The reason is unavailable.")).toBeVisible();
+	expect(screen.queryByText(guidance)).toBeNull();
+});
+
+it.skipIf(!inspections)("engine inspections · distinguishes matching outcomes on different nested paths", async () => {
+	const a = inspection("shipping-missing");
+	const b = inspection("shipping-SKU42");
+	const { update } = reader(a);
+	expect(await screen.findByText("Unknown product.")).toBeVisible();
+	expect(screen.getByText("Check the catalogue number.")).toBeVisible();
+	await update(b);
+	expect(await screen.findByText("Stock was not confirmed.")).toBeVisible();
+	expect(screen.queryByText("Unknown product.")).toBeNull();
+	expect(screen.getByText("Check delivery dates.")).toBeVisible();
+	expect(screen.queryByText(/reader|briefing|findings/i)).toBeNull();
 });

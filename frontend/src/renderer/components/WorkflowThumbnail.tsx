@@ -1,15 +1,16 @@
 import { workflowGraph, type FlowNode, type Kind } from "../lib/workflow-graph";
 import { projection } from "../lib/workflow-session";
 import { memo } from "react";
-import { ArrowRight, Bot, GitFork, Check, Clock, Code2, GitBranch, RotateCcw, User, Workflow, Zap } from "./app-icons";
+import { ArrowRight, Bot, GitFork, Check, CircleStop, Clock, Code2, GitBranch, RotateCcw, User, Workflow, Zap } from "./app-icons";
 import type { Definition } from "../lib/workflow-definitions";
 
 export function nodeIcon(node: FlowNode) {
-	return workflowIcon(node.kind, node.value.agent);
+	return workflowIcon(node.kind, node.value.agent ?? node.value.end);
 }
 
-export function workflowIcon(kind: Kind, agent?: unknown) {
-	if (kind === "agent" && agent === "task.lead") return User;
+export function workflowIcon(kind: Kind, name?: unknown) {
+	if (kind === "end" && typeof name === "string" && name) return CircleStop;
+	if (kind === "agent" && name === "task.lead") return User;
 	return stepIcon(kind);
 }
 

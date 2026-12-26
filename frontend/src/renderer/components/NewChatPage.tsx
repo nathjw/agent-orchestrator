@@ -510,7 +510,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	return (
 		<div ref={page} className="flex h-full min-h-0 flex-col">
 			{accountBlocked && !pendingLaunch && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
-			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · {recovery.missing && "The original question is unavailable. Enter it here. "}{minimumFiles && heldIds.length < minimumFiles ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
+			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · Files stay with the original task. {recovery.missing && "The original question is unavailable. Enter it here. "}{minimumFiles && heldIds.length < minimumFiles ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
 			    divider is dropped (styles.css) so the bar reads as bare chrome. */}

@@ -420,3 +420,20 @@ func sampleValue(v any) any {
 	}
 	return v
 }
+
+// Only select fictional Try responses compatible with this sample contract.
+func sourceNotes(t *schema) bool {
+	if t == nil || !list(textType).same(t.fields["gaps"]) {
+		return false
+	}
+	items := t.fields["findings"]
+	if items == nil || items.elem == nil {
+		return false
+	}
+	for _, field := range []string{"statement", "stance", "kind", "title", "reference", "locator"} {
+		if v := items.elem.fields[field]; v == nil || v.kind != "Text" {
+			return false
+		}
+	}
+	return true
+}

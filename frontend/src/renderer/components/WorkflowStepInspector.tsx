@@ -1,3 +1,4 @@
+import { WorkflowEnding } from "./WorkflowEnding";
 import type { Definition } from "../lib/workflow-definitions";
 import { actionOptions, actionSources, suggest } from "../lib/workflow-composition";
 import { replaceNode } from "../lib/workflow-edits";
@@ -53,6 +54,12 @@ export function WorkflowStepInspector({ hostId, projectId, graph, node, doc, cat
 		if (!readOnly) edit(replaceNode(doc, node, value), { selection, inPlace: true });
 	}
 	function patch(fields: Fields) { change({ ...v, ...fields }); }
+	function endingText(key: string, text: string) {
+		const result = { ...v };
+		if (text) result[key] = text;
+		else delete result[key];
+		change(result);
+	}
 	function decision(names: string[], notes: string[]) {
 		const result: Fields = { ...v, choices: names, requireNotes: notes };
 		if (!notes.length) delete result.requireNotes;
@@ -155,12 +162,27 @@ export function WorkflowStepInspector({ hostId, projectId, graph, node, doc, cat
 		</>}
 		{node.kind === "end" && <>
 			<label>Outcome<select className={input + " w-full"} value={isRecord(v.end) ? "success" : String(v.end)} disabled={readOnly}
-				onChange={e => patch({ end: e.target.value === "success" ? suggest(record(doc.outputs), sources, doc) : e.target.value })}>
+				onChange={e => e.target.value === "success" ? change({ end: suggest(record(doc.outputs), sources, doc) }) : patch({ end: e.target.value })}>
 				<option value="success">Return outputs</option><option value="rejected">Rejected</option>
 				<option value="insufficient">Insufficient</option><option value="exhausted">End after the last attempt</option>
 			</select></label>
 			{isRecord(v.end) ? <Mappings {...context} title="Return values" expected={record(doc.outputs)} fields={v.end}
-				change={end => patch({ end })} /> : <p>Exit immediately without returning outputs.</p>}
+				change={end => patch({ end })} /> : <>
+				<label>What happened?
+					<textarea aria-label="What happened?" className={input + " w-full"} rows={3} readOnly={readOnly}
+						value={String(v.reason ?? "")} onChange={e => endingText("reason", e.target.value)} />
+				</label>
+				<label>Suggested next step
+					<textarea aria-label="Suggested next step" className={input + " w-full"} rows={3} readOnly={readOnly}
+						value={String(v.guidance ?? "")} onChange={e => endingText("guidance", e.target.value)} />
+				</label>
+				<p>Plain text only. Use up to 500 characters for the reason and 1,000 for the optional suggestion.</p>
+				{v.guidance && !String(v.reason ?? "").trim() ? <p role="alert">Add a reason with your suggestion.</p> : null}
+				<section aria-label="Run preview" className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
+					<strong>Run preview · {String(v.end)}</strong>
+					<WorkflowEnding reason={String(v.reason ?? "")} guidance={String(v.guidance ?? "")} />
+				</section>
+			</>}
 		</>}
 	</div>;
 }

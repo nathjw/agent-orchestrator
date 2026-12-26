@@ -98,6 +98,10 @@ func TestWatchChildRejected(t *testing.T) {
 	if len(d.HandlerFailures) != 1 || d.HandlerFailures[0].Occurrence != draft.Occurrence || d.State.Failures[d.HandlerFailures[0].Path] != "rejected" {
 		t.Fatal("rejection lost its handler occurrence", d.HandlerFailures)
 	}
+	exit := d.State.HandlerExits[d.HandlerFailures[0].Path]
+	if d.State.Exit != nil || exit == nil || exit.Location.Occurrence != draft.Occurrence || exit.Workflow != spec || exit.Location.Round != 1 || exit.Reason == "" {
+		t.Fatal("wrong handler ending", exit)
+	}
 	d = x.step(facts(a, "taskCompleted"))
 	x.expect(d)
 	if d.State.Outcome != "" || !slices.ContainsFunc(d.Waits, func(w Transition) bool { return w.Reason == "rejected" }) {

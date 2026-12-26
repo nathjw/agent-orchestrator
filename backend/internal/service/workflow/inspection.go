@@ -265,9 +265,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			out.Selection = nil
 		}
 		if !row.Active {
-			out.Exit = graph.ExplainExit(state)
+			out.Exit = state.Exit
 		}
-		canRecover := out.Exit != nil && out.CurrentEpoch && out.Lifecycle == "open" && row.Item == "" && latest.Item == "" && before == 0
+		canRecover := out.GraphAvailable && out.Exit != nil && out.CurrentEpoch && out.Lifecycle == "open" && row.Item == "" && latest.Item == "" && before == 0
 		if draftFor != "" && (!canRecover || draftFor != row.ID) {
 			return ErrStale
 		}
@@ -289,7 +289,7 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		}
 		for _, path := range slices.Sorted(maps.Keys(state.Failures)) {
 			problem := state.Failures[path]
-			out.Problems = append(out.Problems, RunProblem{Location: graph.Location(path), Reason: problem})
+			out.Problems = append(out.Problems, RunProblem{Location: graph.Location(path), Reason: problem, Exit: state.HandlerExits[path]})
 			out.Blockers = append(out.Blockers, path+" "+problem)
 		}
 		slices.Sort(out.Blockers)
