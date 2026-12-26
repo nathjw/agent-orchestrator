@@ -6,6 +6,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -40,7 +42,32 @@ class MainActivity : Activity() {
     private lateinit var geometry: WindowGeometry
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
+    private var data: DataChannel? = null
     private val timeout = Runnable { showError() }
+    private var foreground = false
+    private var started = false
+    private var network: Network? = null
+    private var lostNetwork = false
+    private val connectivity = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(value: Network) = runOnUiThread {
+            val changed = lostNetwork || network != null && network != value
+            lostNetwork = false
+            network = value
+            if (changed && foreground) notifyFrame("ao-network")
+        }
+
+        override fun onLost(value: Network) = runOnUiThread {
+            if (network == value) {
+                lostNetwork = true
+                if (foreground) notifyFrame("ao-network")
+            }
+        }
+    }
+
+    private fun notifyFrame(name: String) {
+        data?.bind(null)
+        browser?.evaluateJavascript("window.dispatchEvent(new Event('$name'))", null)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +77,7 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         }
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(connectivity)
         launch()
     }
 
@@ -66,10 +94,15 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        foreground = true
+        if (started) notifyFrame("ao-network")
+        started = true
         geometry.start()
     }
 
     override fun onStop() {
+        foreground = false
+        notifyFrame("ao-background")
         geometry.stop()
         super.onStop()
     }
@@ -85,7 +118,9 @@ class MainActivity : Activity() {
     private var lastCheckpoint: Work? = null
 
     private fun dispatch(command: Command, work: Work, reply: (String) -> Unit) {
+        val channel = data
         val local = command.local
+        if (!local) channel?.bind(null)
         if (local) {
             if (command.op == lastLocalOp) lastCheckpoint?.cancel()
             lastLocalOp = command.op
@@ -108,7 +143,10 @@ class MainActivity : Activity() {
                         if (!work.cancelled && result == STORAGE_ERROR) {
                             browser?.evaluateJavascript("window.dispatchEvent(new Event('ao-storage-error'))", null)
                         }
-                    } else reply(result)
+                    } else if (!work.cancelled && channel === data) {
+                        if (foreground && result != STORAGE_ERROR) channel?.bind(registry(context).selected())
+                        reply(result)
+                    }
                 }
             }
         }
@@ -161,8 +199,15 @@ class MainActivity : Activity() {
                 javaScriptEnabled = true
             }
             view.webViewClient = LocalClient()
+            val operations = DataChannel({ root.post(it) }) { registry(applicationContext).revoke(it) }
+            data = operations
+            WebViewCompat.addWebMessageListener(view, "aoData", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
+                if (sender === browser && foreground && message.type == WebMessageCompat.TYPE_STRING) {
+                    operations.receive(origin.toString(), main, message.data.orEmpty()) { proxy.postMessage(it) }
+                }
+            }
             val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
-                lastNonConfigurationInstance as? String ?: "")
+                lastNonConfigurationInstance as? String ?: "") { operations.generation }
             bridge = channel
             WebViewCompat.addWebMessageListener(view, PORT, setOf(ORIGIN)) { sender, message, origin, main, proxy ->
                 if (sender === browser && message.type == WebMessageCompat.TYPE_STRING) {
@@ -213,6 +258,8 @@ class MainActivity : Activity() {
         root.removeCallbacks(timeout)
         dialog?.dismiss()
         dialog = null
+        data?.close()
+        data = null
         bridge?.close()
         bridge = null
         val view = browser ?: return
@@ -240,6 +287,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(connectivity)
         dispose()
         super.onDestroy()
     }

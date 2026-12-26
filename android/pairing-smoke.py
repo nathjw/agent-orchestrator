@@ -67,6 +67,9 @@ code = secrets.token_hex(4)
 token = "aod_" + secrets.token_hex(32)
 registrations = 0
 health_checks = 0
+online = threading.Event()
+changed = threading.Event()
+ready = threading.Event()
 
 
 class Listener(BaseHTTPRequestHandler):
@@ -88,15 +91,29 @@ class Listener(BaseHTTPRequestHandler):
         bearer = self.headers.get("Authorization")
         if self.path == "/api/v1/identity" and not bearer:
             return self.reply(200, hostId="isolated", apiVersion=1)
-        if self.path != "/healthz":
-            return self.reply(404)
-        if not bearer:
+        if self.path == "/healthz" and not bearer:
             return self.reply(401, code="BAD_PASSWORD")
         if bearer != "Bearer " + token or self.headers.get("X-AO-Expected-Host-ID") != "isolated":
             return self.reply(403)
+        if self.path == "/api/v1/events?after=latest":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.close_connection = True
+            self.wfile.write(b"id: 0\nevent: cursor\ndata: {}\n\n")
+            if ready.wait(30):
+                changed.set()
+                self.wfile.write(b'id: 1\nevent: session_updated\ndata: {"seq":1,"type":"session_updated","projectId":"lab"}\n\n')
+            return threading.Event().wait(30)
+        if self.path == "/api/v1/projects":
+            return self.reply(200, projects=[dict(id="lab", name="Changed project" if changed.is_set() else "First project",
+                                                  kind="scratch", folderMissing=False, sessionPrefix="lab", path="")])
+        if self.path != "/healthz":
+            return self.reply(404)
         health_checks += 1
-        if health_checks == 1:
-            return self.reply(503)
+        if not online.is_set():
+            # Keep adaptive setup independent of automatic network retries.
+            return self.reply(403 if adaptive else 503)
         self.reply(200, status="ok", service="agent-orchestrator-daemon", pid=1)
 
     def do_POST(self):
@@ -172,9 +189,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         if adaptive:
             check_adaptive()
             sys.exit(0)
-        adb("shell", "am", "start", "-W", "-S", "-n", component)
+        adb("shell", "am", "force-stop", package)
+        online.set()
+        adb("shell", "am", "start", "-W", "-n", component)
         text("Verified")
-        if registrations != 1 or health_checks != 2:
+        text("First project")
+        ready.set()
+        text("Changed project")
+        if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
         tap(text("Pair another host"))

@@ -69,6 +69,17 @@ internal class RegistryWorker : AutoCloseable {
 internal class HostRegistry(private val store: HostStore) {
     @Volatile private var state = store.read()
 
+    fun selected() = state.let { snapshot -> snapshot.hosts.find { it.handle == snapshot.active } }
+
+    fun revoke(host: Host) = failed(host, Status.REVOKED)
+
+    @Synchronized private fun failed(host: Host, status: Status) {
+        state = RegistryState(state.hosts.map {
+            if (it.handle == host.handle && it.token.isNotEmpty()) it.updated(status = status) else it
+        }, state.active, state.editor)
+        if (status == Status.REVOKED) persist(state)
+    }
+
     private fun persist(next: RegistryState) {
         try {
             store.write(next)
@@ -90,7 +101,7 @@ internal class HostRegistry(private val store: HostStore) {
 
     private fun replace(host: Host, saved: Boolean) = commit {
         val updated = hosts.map {
-            if (it.handle == host.handle) it.updated(host.label, host.address, host.status) else it
+            if (it.handle == host.handle && it.token.isNotEmpty()) it.updated(host.label, host.address, host.status) else it
         }
         RegistryState(updated, active, editor?.takeUnless { saved && it.handle == host.handle })
     }
@@ -124,12 +135,7 @@ internal class HostRegistry(private val store: HostStore) {
             // A failed edit keeps the previous address. Revocation applies to
             // the whole device and takes effect even if storage is unavailable.
             if (failure.status == Status.REVOKED || (!changed && failure.status != Status.CANCELLED)) {
-                synchronized(this) {
-                    state = RegistryState(state.hosts.map {
-                        if (it.handle == host.handle) it.updated(status = failure.status) else it
-                    }, state.active, state.editor)
-                    if (failure.status == Status.REVOKED) persist(state)
-                }
+                failed(host, failure.status)
             }
             throw failure
         }

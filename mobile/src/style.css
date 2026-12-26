@@ -173,3 +173,7 @@ fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
 @media (prefers-reduced-motion: reduce) {
 	* { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.projects { display: grid; gap: .625rem; }
+.projects small { display: block; }
+.projects h2 { margin: .5rem 0 0; font-size: 1.25rem; }

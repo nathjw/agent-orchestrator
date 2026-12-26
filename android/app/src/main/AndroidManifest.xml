@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Native HTTP requires explicit per-origin trust. WebView network loads stay blocked. -->
     <application
         android:allowBackup="false"

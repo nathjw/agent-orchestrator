@@ -120,6 +120,46 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         ) fail(Status.IDENTITY)
     }
 
+    fun execute(host: Host, operation: Operation, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
+        if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
+        verify(host.identity)
+        val requestId = java.util.UUID.randomUUID().toString()
+        val request = Request.Builder().url(operation.url)
+            .header("Authorization", "Bearer ${host.token}")
+            .header("X-AO-Expected-Host-ID", host.identity)
+            .header("X-Request-Id", requestId)
+            .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
+        operation.post?.let {
+            request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
+            request.post(it.toRequestBody("application/json".toMediaType()))
+        }
+        val transport = if (operation.stream) client.newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build() else client
+        val call = transport.newCall(request.build())
+        work.start(call)
+        call.execute().use { response ->
+            val status = response.code
+            if (status in 300..399) fail(Status.IDENTITY)
+            val source = response.body?.source() ?: fail(Status.OFFLINE)
+            if (operation.stream && response.isSuccessful) {
+                if (response.header("Content-Type")?.substringBefore(';') != "text/event-stream") fail(Status.INCOMPATIBLE)
+                readChanges(source, emit)
+            }
+            // Bound decompressed bytes, including chunked responses without Content-Length.
+            if (source.request(524289)) fail(Status.LIMIT)
+            val raw = source.readUtf8()
+            if (raw.contains(host.token)) fail(Status.IDENTITY)
+            val body = try {
+                json.fromJson(raw) as? Map<*, *>
+            } catch (_: Exception) {
+                null
+            }
+            if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            return mapOf("status" to status, "body" to (body ?: emptyMap<String, Any>()),
+                "requestId" to (body?.get("requestId") as? String ?: requestId))
+        }
+    }
+
     private fun exchange(path: String, secret: String? = null): Map<*, *> {
         val request = Request.Builder().url(url.resolve(path)!!)
         if (secret != null) {
