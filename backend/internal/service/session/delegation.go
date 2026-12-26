@@ -102,7 +102,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		}
 	}
 	prompt := in.Brief
-	if strings.TrimSpace(prompt) == "" {
+	if in.WorkflowRef == "" && strings.TrimSpace(prompt) == "" {
 		prompt = ""
 	}
 

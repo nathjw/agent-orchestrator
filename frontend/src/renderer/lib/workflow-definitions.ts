@@ -2,8 +2,6 @@ import { formatSource, type Session } from "./workflow-session";
 import type { QueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 
-export const sourceFileRequirement = "Analyses files you provide · At least one file required";
-
 export type Definition = components["schemas"]["WorkflowDefinition"];
 export type Catalogue = components["schemas"]["ControllersWorkflowCatalogue"];
 

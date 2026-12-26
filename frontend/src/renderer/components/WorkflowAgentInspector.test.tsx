@@ -279,7 +279,7 @@ it("reconnects the Research transform after disconnecting evidence", async () =>
 	expect(source).toBeEnabled();
 	await user.selectOptions(field("Bind evidence"), "$material");
 	const saved = projection((await save()).document)!;
-	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
+	expect((saved.steps as Fields[]).find(step => step.id === "report")?.with).toMatchObject({ evidence: "$material" });
 });
 
 it("resolves nested Research record aliases when detaching Report", async () => {
@@ -292,7 +292,7 @@ it("resolves nested Research record aliases when detaching Report", async () => 
 	const saved = projection((await save()).document)!;
 	expect(saved.agents).toMatchObject({ "research-writer": { inputs: { evidence: "ResearchData" }, returns: "Artifact" } });
 	expect(saved.types).toMatchObject({ ResearchData: { claims: "Citation[]" } });
-	expect((saved.steps as Fields[])[4].with).toMatchObject({ evidence: "$material" });
+	expect((saved.steps as Fields[]).find(step => step.id === "report")?.with).toMatchObject({ evidence: "$material" });
 });
 
 it("keeps Vote when switching reviewers and offers no spurious result repair", async () => {
@@ -452,4 +452,27 @@ it("allows disconnecting optional panel evidence but still requires the PR and c
 	expect(load((await save()).source)).toHaveProperty("steps.0.parallel.2.with", { pr: "$in.pr" });
 	await user.click(button("Disconnect pr"));
 	expect(field("Bind pr")).toHaveAttribute("aria-invalid", "true");
+});
+
+it("edits Start requirements without changing the reader bindings and reopens a saved explicit zero", async () => {
+	const user = open(fixtureDefinition("testdata/research"));
+	await user.click(button("Workflow settings"));
+	expect(field("files minimum files")).toHaveValue("1");
+	expect(field("prompt must not be blank")).toBeChecked();
+	await user.selectOptions(field("files minimum files"), "2");
+	await user.selectOptions(field("files minimum files"), "0");
+	await user.click(button("Undo"));
+	expect(field("files minimum files")).toHaveValue("2");
+	await user.click(button("Redo"));
+	await user.click(field("prompt must not be blank"));
+	const saved = await save();
+	expect(projection(saved.document)?.inputs).toEqual({prompt:"Text", files:{type:"Artifact[]",minItems:0}});
+	cleanup();
+	const reopened = open(saved);
+	await reopened.click(button("Workflow settings"));
+	expect(field("files minimum files")).toHaveValue("0");
+	await reopened.click(field("prompt must not be blank"));
+	await reopened.click(button("Report"));
+	expect(field("Bind sources")).toHaveValue("$in.files");
+	expect(field("Bind question")).toHaveValue("$in.prompt");
 });

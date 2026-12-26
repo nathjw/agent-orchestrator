@@ -66,11 +66,12 @@ type StepView struct {
 	Target        string           `json:"target,omitempty"`
 }
 type Inspection struct {
-	TaskType      domain.TaskType    `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoReview    *bool              `json:"autoReview,omitempty"`
-	AutoMerge     *bool              `json:"autoMerge,omitempty"`
-	Exit          *flow.ExitEvidence `json:"exit,omitempty"`
-	DraftQuestion string             `json:"draftQuestion,omitempty"`
+	TaskType              domain.TaskType    `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoReview            *bool              `json:"autoReview,omitempty"`
+	AutoMerge             *bool              `json:"autoMerge,omitempty"`
+	Exit                  *flow.ExitEvidence `json:"exit,omitempty"`
+	DraftQuestionProvided bool               `json:"draftQuestionProvided,omitempty"`
+	DraftQuestion         string             `json:"draftQuestion,omitempty"`
 
 	OlderBefore    int64            `json:"olderBefore,omitempty"`
 	Watches        []RunWatch       `json:"watches,omitempty"`
@@ -266,12 +267,17 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		if !row.Active {
 			out.Exit = graph.ExplainExit(state)
 		}
-		if draftFor != "" {
-			if draftFor != row.ID || out.Exit == nil || !out.CurrentEpoch || out.Lifecycle != "open" || row.Item != "" || latest.Item != "" {
-				return ErrStale
-			}
+		canRecover := out.Exit != nil && out.CurrentEpoch && out.Lifecycle == "open" && row.Item == "" && latest.Item == "" && before == 0
+		if draftFor != "" && (!canRecover || draftFor != row.ID) {
+			return ErrStale
+		}
+		if canRecover {
 			if inputs, readErr := agentInputs(ctx, q, root, state.Inputs); readErr == nil {
-				out.DraftQuestion, _ = inputs["prompt"].(string)
+				question := graph.TaskPrompt(inputs)
+				out.DraftQuestionProvided = strings.TrimSpace(question) != ""
+				if draftFor != "" {
+					out.DraftQuestion = question
+				}
 			}
 		}
 

@@ -147,10 +147,10 @@ it("lets an author clear obsolete sample inputs after removing the last custom p
 it.skipIf(!dir)("engine inspections · tries a question without files and explains unavailable sources", async () => {
 	const user = userEvent.setup();
 	host.POST.mockResolvedValueOnce(fixture("investigation")).mockResolvedValueOnce(fixture("no-sources"));
-	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/open-research")} repair={vi.fn()} />);
+	render(<WorkflowTry scope={scope} definition={{...fixtureDefinition("testdata/open-research"), taskType:"planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:0} }}} repair={vi.fn()} />);
 	await user.click(trigger());
 	await screen.findByLabelText("Example");
-	expect(host.POST.mock.calls[0][1].body).toMatchObject({ files: [], prompt: expect.stringContaining("foldable Android phones") });
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ files: [], prompt: expect.any(String) });
 	await user.click(button("Play"));
 	expect(sample()).toHaveTextContent("challenges");
 	expect(screen.queryByRole("link")).toBeNull();
@@ -159,4 +159,42 @@ it.skipIf(!dir)("engine inspections · tries a question without files and explai
 	expect(sample()).toHaveTextContent("No briefing was written");
 	expect(sample()).not.toHaveTextContent("source file");
 	expect(host.POST.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/projects/{projectId}/workflows/simulate"));
+});
+
+it.skipIf(!dir)("engine inspections · missing input shows a remedy without a first step", async () => {
+	host.POST.mockResolvedValueOnce(fixture("missing-input"));
+	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/research")} repair={vi.fn()} />);
+	await userEvent.setup().click(trigger());
+	const issue = await screen.findByRole("alert");
+	expect(issue).toHaveTextContent("Add 1 more file");
+	expect(issue).toHaveTextContent("No steps ran");
+	expect(screen.queryByRole("button", { name:"Play" })).toBeNull();
+});
+
+it.each(["", "?"])("replays edited canonical sample inputs from older API v1 traces (%s)", async optional => {
+	const user = userEvent.setup();
+	const ports = { prompt: "Text" + optional, files: "Artifact[]" + optional };
+	host.POST.mockResolvedValue({ data: { ports, scenario: "Example", scenarios: ["Example"], status: "invalid", steps: [] } });
+	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByText("Sample inputs"));
+	fireEvent.change(screen.getByLabelText("Sample prompt"), { target: { value: "Edited question" } });
+	fireEvent.change(screen.getByLabelText(/Mock files/), { target: { value: "notes.md, data.csv" } });
+	expect(screen.queryByLabelText(/Other inputs/)).toBeNull();
+	await user.click(button("Replay example"));
+	expect(host.POST.mock.calls[1][1].body).toMatchObject({ prompt: "Edited question", files: ["notes.md", "data.csv"], inputs: "" });
+});
+
+it.each([
+	{ name: "older ports with incompatible types", trace: { ports: { prompt: "Int", files: "Text[]" } } },
+	{ name: "current ports without a task binding", trace: { ports: { prompt: "Text", files: "Artifact[]" }, requirements: {} } },
+])("leaves $name in Other inputs", async ({ trace }) => {
+	const user = userEvent.setup();
+	host.POST.mockResolvedValue({ data: { ...trace, scenario: "Sample", scenarios: ["Sample"], status: "invalid", steps: [] } });
+	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByText("Sample inputs"));
+	expect(screen.queryByLabelText("Sample prompt")).toBeNull();
+	expect(screen.queryByLabelText(/Mock files/)).toBeNull();
+	expect(screen.getByLabelText(/Other inputs/)).toBeVisible();
 });

@@ -20,7 +20,7 @@ import (
 
 // The digest in a submitted settings object is never trusted. Resolve again
 // when a draft becomes executable or its inputs are edited.
-func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool, files []domain.WorkQueueAttachment) (domain.WorkflowLaunch, error) {
+func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, settings *domain.WorkQueueSettings, draft bool, prompt string, files []domain.WorkQueueAttachment) (domain.WorkflowLaunch, error) {
 	key := settings.WorkflowPanelKey
 	settings.WorkflowPanelKey = ""
 	if key != "" && (settings.WorkflowRef == "" || !settings.AutoReview || settings.TaskType.WithDefault() != domain.TaskImplementation) {
@@ -37,7 +37,7 @@ func (s *Store) queueSnapshot(ctx context.Context, project domain.ProjectID, set
 	}
 	lead := settings.Lead
 	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Assign: true, HasFiles: workflow.HasQueueFiles(files), PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
+	l, err := s.ResolveWorkflow(ctx, project, workflow.Selection{Assign: true, Prompt: prompt, FileCount: workflow.QueueFileCount(files), PanelKey: key, Publisher: expected, Draft: draft, Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview, Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)}, Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model, Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge})
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {
@@ -95,7 +95,7 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 		// Only a display name belongs in a new input ID. Existing IDs are
 		// read verbatim from their immutable workflow_inputs rows.
 		name := path.Base(strings.ReplaceAll(file.Path, "\\", "/"))
-		if name == "." || name == ".." || name == "/" || strings.TrimSpace(name) == "" || len(file.Content) > attachmentstore.MaxFileBytes {
+		if name == "." || name == ".." || name == "/" || strings.TrimSpace(name) == "" || len(file.Content) == 0 || len(file.Content) > attachmentstore.MaxFileBytes {
 			return fmt.Errorf("invalid workflow attachment %d", i+1)
 		}
 		err := q.SaveWorkflowInput(ctx, gen.SaveWorkflowInputParams{Root: string(rec.ID), Position: int64(i), Path: name, Sha: fmt.Sprintf("%x", sha256.Sum256(file.Content)), Content: file.Content})
@@ -349,16 +349,18 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 	return nil
 }
 
-func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, error) {
+func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, []string, error) {
 	rows, err := s.qr.WorkflowInputs(ctx, string(id))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	paths := make([]string, 0, len(rows))
 	refs := make([]any, 0, len(rows))
 	for _, row := range rows {
+		paths = append(paths, attachmentstore.WorkspaceDir+"/"+path.Base(row.Path))
 		refs = append(refs, workflow.Ref{Kind: "Artifact", ID: "input/" + row.Path + "/" + row.Sha})
 	}
-	return refs, nil
+	return refs, paths, nil
 }
 
 // Recheck the approved snapshot before occupying a lane. Never replace
@@ -376,7 +378,7 @@ func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) 
 	if err != nil {
 		return err
 	}
-	if err = p.CheckAssignment(workflow.HasQueueFiles(i.Attachments)); err != nil {
+	if err = p.CheckAssignment(i.Prompt, workflow.QueueFileCount(i.Attachments)); err != nil {
 		return err
 	}
 	if err = s.workflowAccess(ctx, i.ProjectID, p, &workflow.ReviewerSelection{AutoReview: &cfg.AutoReview, Reviewers: append([]domain.ReviewerConfig{cfg.Reviewer}, cfg.AdditionalReviewers...)}, nil); err != nil {

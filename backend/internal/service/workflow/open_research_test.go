@@ -51,24 +51,24 @@ func TestWorkflowOpenResearch(t *testing.T) {
 			h := fixture(t, implementation, false)
 			const ref = "lab.handsets@9"
 			doc := publishResearchCopy(t, h, "Document research", "lab.sources@2", "Research", false)
-			require.True(t, doc.Definition.RequiresSourceFiles)
-			choice := flow.Selection{Ref: doc.Definition.Ref, Task: domain.TaskPlanning, Harness: "codex", Assign: true}
+			require.Equal(t, 1, *doc.Definition.Requirements["files"].MinItems)
+			choice := flow.Selection{Ref: doc.Definition.Ref, Task: domain.TaskPlanning, Harness: "codex", Prompt: foldableQuestion, Assign: true}
 			_, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
-			require.ErrorIs(t, err, flow.ErrSourceFiles)
-			choice.HasFiles = true
+			require.ErrorContains(t, err, "Add 1 more file")
+			choice.FileCount = 1
 			before, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
 			must(t, err)
 			published := publishResearchCopy(t, h, "Open research", ref, "Device study", tc.withFile)
-			require.False(t, published.Definition.RequiresSourceFiles)
+			require.Equal(t, 0, *published.Definition.Requirements["files"].MinItems)
 			require.Len(t, published.Readers, 4)
 			require.Equal(t, 3, published.Width)
 			if tc.name == "question" {
-				recordInspection(t, "research-catalogue", flow.Record{"launchChecks": true, "examples": flow.ExampleDefinitions(), "definitions": []flow.Definition{doc.Definition, published.Definition}, "previews": map[string]flow.Preview{doc.Definition.Ref: doc, ref: published}})
+				recordInspection(t, "research-catalogue", flow.Record{"launchChecks": true, "launchInputs": true, "examples": flow.ExampleDefinitions(), "definitions": []flow.Definition{doc.Definition, published.Definition}, "previews": map[string]flow.Preview{doc.Definition.Ref: doc, ref: published}})
 			}
 			again, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
 			must(t, err)
 			require.Equal(t, before.Snapshot, again.Snapshot)
-			choice.Ref, choice.HasFiles = ref, false
+			choice.Ref, choice.FileCount = ref, 0
 			_, err = h.Store.ResolveWorkflow(h.ctx, "project", choice)
 			must(t, err)
 			docs, err := h.Store.WorkflowDefinitions(h.ctx, "project")

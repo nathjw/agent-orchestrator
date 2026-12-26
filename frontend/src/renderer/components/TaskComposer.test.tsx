@@ -3224,14 +3224,14 @@ it.skipIf(!process.env.AO_WORKFLOW_TEST_INSPECTIONS).each([false, true])("launch
 	fireEvent.change(task(), { target: { value: question } });
 	const picker = await screen.findByRole("button", { name: "Workflow" });
 	await pickWorkflow(user, picker, files.ref);
-	await screen.findByText("Add at least one source file");
+	await screen.findByText("Add 1 more file");
 	expect(picker).toHaveTextContent("Research");
 	expect(startTask()).toBeDisabled();
 	await user.click(picker);
 	expect(screen.queryByRole("button", { name: /Open research/ })).toBeNull();
 	expect(screen.getByRole("button", { name: /^Device study/ })).toHaveTextContent("Files optional");
 	expect(screen.getByRole("button", { name: /Research.*Project/ })).toHaveTextContent("At least one file required");
-	await user.click(screen.getAllByText(/Briefing for acceptance · Agent settings/)[0]);
+	await user.click(screen.getAllByText(/Agent settings/)[0]);
 	expect(screen.getByText("Technical researcher")).toBeVisible();
 	expect(screen.getByText("codex · default · high")).toBeVisible();
 	await user.keyboard("{Escape}");

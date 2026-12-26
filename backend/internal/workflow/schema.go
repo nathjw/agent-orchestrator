@@ -152,6 +152,12 @@ func (s *schemas) resolve(p string, v any, depth int) *schema {
 	return t
 }
 
+type valueError struct {
+	path, code, message string
+}
+
+func (e valueError) Error() string { return e.path + ": " + e.message }
+
 // Validate closed values recursively, including nested record constraints.
 func (t *schema) validate(p string, v any) error {
 	if v == nil && t.optional {
@@ -163,7 +169,7 @@ func (t *schema) validate(p string, v any) error {
 			return nil
 		}
 		if len(t.enum) > 0 {
-			return fmt.Errorf("%s: expected one of %s", p, strings.Join(t.enum, ", "))
+			return valueError{p, "invalid_enum", "expected one of " + strings.Join(t.enum, ", ")}
 		}
 	case "Bool":
 		if _, ok := v.(bool); ok {
@@ -196,19 +202,22 @@ func (t *schema) validate(p string, v any) error {
 		if m, ok := v.(Record); ok {
 			for _, k := range keys(m) {
 				if t.fields[k] == nil {
-					return fmt.Errorf("%s.%s: unexpected field", p, k)
+					return valueError{p + "." + k, "unexpected_field", "unexpected field"}
 				}
 			}
 			for _, k := range keys(t.fields) {
+				if _, present := m[k]; !present && !t.fields[k].optional {
+					return valueError{p + "." + k, "required", "expected " + t.fields[k].kind}
+				}
 				if err := t.fields[k].validate(p+"."+k, m[k]); err != nil {
 					return err
 				}
 			}
 			if t.check != nil && t.check.eval(Record{"value": v}) != true {
-				return fmt.Errorf("%s: validation failed", p)
+				return valueError{p, "validation_failed", "validation failed"}
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("%s: expected %s", p, t.kind)
+	return valueError{p, "invalid_type", "expected " + t.kind}
 }

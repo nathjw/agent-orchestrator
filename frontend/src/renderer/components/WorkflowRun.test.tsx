@@ -1898,14 +1898,14 @@ it.skipIf(!inspections)("keeps the automatic paths independent in engine inspect
 	expect(changed.steps.some(c => c.step?.received)).toBe(true);
 });
 
-it.skipIf(!inspections)("shows both early endings in compact and full engine inspections without inferring a missing cause", async () => {
-	const files = inspection("no-files");
+it.skipIf(!inspections)("shows a post-work ending in compact and full engine inspections without inferring a missing cause", async () => {
+	const files = inspection("no-findings");
 	const { user, update } = reader(files);
 	expect(await screen.findByText(files.exit!.summary)).toBeVisible();
 	expect(screen.queryByText(/Monitoring task|wait for the lead/i)).toBeNull();
 	await user.click(screen.getByRole("button", { name: "Open Run" }));
 	expect(screen.getByText(files.exit!.summary)).toBeVisible();
-	expect(screen.getByLabelText("Run overview")).toHaveTextContent("Checked the source files");
+	expect(screen.getByLabelText("Run overview")).toHaveTextContent("Checked the readers’ findings");
 	expect(screen.getByLabelText("Run overview")).not.toHaveTextContent(/If needed|Possible|If true/);
 	const readers = inspection("no-findings");
 	await update(readers);
@@ -1941,13 +1941,13 @@ it.skipIf(!inspections).each([
 	{ brief: "staged PDF only", draftQuestion: withAttachmentReferences("", [stagedPDF]), expected: "" },
 	{ brief: "authored example", draftQuestion: example, expected: example },
 ])("opens an isolated unsent draft from empty Chat engine inspections with the keyboard ($brief)", async ({ draftQuestion, expected }) => {
-	const run = inspection("no-files");
+	const run = inspection("no-findings");
 	const user = userEvent.setup();
 	host.POST.mockReset();
 	host.GET.mockReset().mockImplementation(async (path, options) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: { definitions: [run.workflowRef, "ao.planning@1"].map(ref =>
-			({ ref, taskType: "planning", published: true })) } };
+			({ ref, taskType: "planning", published: true, requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } })) } };
 		return { data: options.params.query?.draftFor ? { ...run, draftQuestion } : run };
 	});
 	writeChatComposerText(newChatDraftScope("h"), "Another draft");
@@ -2010,7 +2010,7 @@ it("keeps custom choices neutral and sends the exact selected answer once", asyn
 });
 
 it.skipIf(!inspections)("fences archived and replaced sources in engine inspections", async () => {
-	const run = inspection("no-files");
+	const run = inspection("no-findings");
 	host.POST.mockReset();
 	host.GET.mockReset().mockImplementation(async path => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
@@ -2056,16 +2056,16 @@ it.skipIf(!inspections)("engine inspections · displays the actual source limits
 });
 
 it.skipIf(!inspections)("engine inspections · recovers the question with a published question-first version only", async () => {
-	const run = inspection("no-files");
+	const run = inspection("no-findings");
 	const choices = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
 	const open = choices.definitions[1];
 	const draftQuestion = "What about foldables?";
-	host.GET.mockReset().mockImplementation(async path => {
+	host.GET.mockReset().mockImplementation(async (path, options) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: { ...choices, archived: [
 			{ ...open, ref: "other@8", family: { ...open.family, archived: true } },
 		] } };
-		return { data: { ...run, draftQuestion } };
+		return { data: options.params.query?.draftFor === run.run ? { ...run, draftQuestion } : run };
 	});
 	render(<QueryClientProvider client={new QueryClient()}><WorkflowRun summaryOnly hostId="h" id="lead" projectId="project" /></QueryClientProvider>);
 	const action = await screen.findByRole("button", { name: /Use Device study/ });
@@ -2078,14 +2078,14 @@ it.skipIf(!inspections)("engine inspections · recovers the question with a publ
 });
 
 it.skipIf(!inspections)("engine inspections · avoids question-only recovery for a legacy document example", async () => {
-	const run = inspection("no-files");
+	const run = inspection("no-findings");
 	const choices = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
-	const { ref, source, document } = choices.examples.find((d: { requiresSourceFiles?: boolean }) => d.requiresSourceFiles);
+	const { ref, source, document } = choices.examples.find((d: { requirements?: { files: {minItems?: number} } }) => d.requirements?.files.minItems === 1);
 	host.GET.mockReset().mockImplementation(async path => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: {
 			launchChecks: true, examples: [{ ref, source, document }],
-			definitions: [{ ref: run.workflowRef, published: true, taskType: "planning", requiresSourceFiles: true }],
+			definitions: [{ ref: run.workflowRef, published: true, taskType: "planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } }],
 		} };
 		return { data: run };
 	});

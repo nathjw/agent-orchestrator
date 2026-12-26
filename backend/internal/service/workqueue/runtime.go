@@ -160,6 +160,18 @@ func (r SessionRuntime) Provision(ctx context.Context, i domain.WorkQueueItem) (
 }
 func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
 	if i.Settings.WorkflowRef != "" {
+		current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
+		if !found || current.Draft || current.CancelRequested || current.Revision != i.Revision ||
+			current.ProjectID != i.ProjectID || current.OrchestratorID != i.OrchestratorID ||
+			current.Prompt != i.Prompt || !slices.Equal(current.Attachments, i.Attachments) ||
+			current.Settings.AutoMerge != i.Settings.AutoMerge || current.Settings.WorkflowRef != i.Settings.WorkflowRef ||
+			current.Settings.WorkflowSnapshot != i.Settings.WorkflowSnapshot {
+			return domain.CoordinationWork{}, domain.ErrWorkQueueConflict
+		}
+		i = current
 		store, ok := r.Store.(interface {
 			WorkflowGraph(context.Context, string) (string, error)
 		})
@@ -174,7 +186,7 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		if err != nil {
 			return domain.CoordinationWork{}, err
 		}
-		if err = plan.CheckAssignment(workflow.HasQueueFiles(i.Attachments)); err != nil {
+		if err = plan.CheckAssignment(i.Prompt, workflow.QueueFileCount(i.Attachments)); err != nil {
 			return domain.CoordinationWork{}, err
 		}
 	}

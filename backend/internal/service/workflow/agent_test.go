@@ -289,6 +289,11 @@ func queuedResearch(t *testing.T) (*harness, domain.WorkQueueItem) {
 
 func TestWorkflowQueueLostInput(t *testing.T) {
 	h, item := queuedResearch(t)
+	dependent, err := h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{
+		ProjectID: item.ProjectID, ID: "dependent", LaneID: item.LaneID, CreationHash: "dependent", Prompt: "follow up", CreatedAt: h.now,
+		DependencyIDs: []string{item.ID}, Settings: item.Settings, Attachments: item.Attachments,
+	})
+	must(t, err)
 	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
 	must(t, err)
 	defer db.Close()
@@ -304,7 +309,14 @@ func TestWorkflowQueueLostInput(t *testing.T) {
 		require.Equal(t, item.State, got.State)
 		require.Equal(t, item.Revision+1, got.Revision)
 		require.Equal(t, item.Settings, got.Settings)
-		require.Contains(t, got.Error, "Add at least one source file")
+		require.Contains(t, got.Error, "Add 1 more file")
+		waiting, found, err := h.Store.GetWorkQueueItem(h.ctx, dependent.ID)
+		must(t, err)
+		require.True(t, found)
+		require.Equal(t, "pending", waiting.State)
+		require.Empty(t, waiting.LeadSessionID)
+		require.Len(t, waiting.Dependencies, 1)
+		require.Empty(t, waiting.Dependencies[0].Outcome)
 	}
 }
 

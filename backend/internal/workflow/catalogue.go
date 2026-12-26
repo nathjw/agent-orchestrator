@@ -28,17 +28,17 @@ type Reader struct {
 	Instructions string `json:"instructions"`
 }
 type Definition struct {
-	templates           TemplateCatalogue
-	RequiresSourceFiles bool     `json:"requiresSourceFiles,omitempty"`
-	InspectionIssue     string   `json:"inspectionIssue,omitempty"`
-	Family              *Family  `json:"family,omitempty"`
-	InitialDetails      *Details `json:"initialDetails,omitempty"`
-	Ref                 string   `json:"ref"`
-	Source              string   `json:"source"`
-	Document            string   `json:"document,omitempty"`
-	Revision            int64    `json:"revision"`
-	Published           bool     `json:"published"`
-	TaskType            string   `json:"taskType,omitempty"`
+	templates       TemplateCatalogue
+	Requirements    map[string]InputRequirement `json:"requirements,omitempty"`
+	InspectionIssue string                      `json:"inspectionIssue,omitempty"`
+	Family          *Family                     `json:"family,omitempty"`
+	InitialDetails  *Details                    `json:"initialDetails,omitempty"`
+	Ref             string                      `json:"ref"`
+	Source          string                      `json:"source"`
+	Document        string                      `json:"document,omitempty"`
+	Revision        int64                       `json:"revision"`
+	Published       bool                        `json:"published"`
+	TaskType        string                      `json:"taskType,omitempty"`
 }
 type ReaderContract struct {
 	Workflow string            `json:"workflow,omitempty"`
@@ -57,7 +57,7 @@ type IssueOwner struct {
 	Agent    string `json:"agent"`
 }
 type Preview struct {
-	MissingSourceFiles bool `json:"missingSourceFiles,omitempty"`
+	InputIssues []InputIssue `json:"inputIssues,omitempty"`
 
 	IssueOwners       []IssueOwner              `json:"issueOwners,omitempty"`
 	PanelWorkflow     string                    `json:"panelWorkflow,omitempty"`
@@ -102,16 +102,20 @@ var bundledExamples = sync.OnceValue(func() []Definition {
 		case "open-research":
 			def.InitialDetails = &Details{Name: "Open research", Description: "Investigate a question and find sources"}
 		}
-		if def.InitialDetails != nil {
-			// Derive task eligibility and the file gate from the shipped graph.
-			// These examples are standalone and use only included templates.
-			v, err := InspectDefinition(def, Builtins(), "")
-			if err != nil {
-				panic(err)
-			}
-			def.TaskType, def.RequiresSourceFiles = v.Definition.TaskType, v.Definition.RequiresSourceFiles
-		}
 		out = append(out, def)
+	}
+	// Compile examples together so sample calls resolve just as published calls do.
+	catalogue := Builtins()
+	for _, d := range out {
+		d.Published = true
+		catalogue = append(catalogue, d)
+	}
+	for i, d := range out {
+		v, err := InspectDefinition(d, catalogue, "")
+		if err != nil {
+			panic(err)
+		}
+		out[i].TaskType, out[i].Requirements = v.Definition.TaskType, v.Definition.Requirements
 	}
 	return out
 })
@@ -119,6 +123,14 @@ var bundledExamples = sync.OnceValue(func() []Definition {
 func ExampleDefinitions() []Definition {
 	out := slices.Clone(bundledExamples())
 	for i, d := range out {
+		out[i].Requirements = maps.Clone(d.Requirements)
+		for k, r := range d.Requirements {
+			if r.MinItems != nil {
+				minimum := *r.MinItems
+				r.MinItems = &minimum
+				out[i].Requirements[k] = r
+			}
+		}
 		if d.InitialDetails != nil {
 			details := *d.InitialDetails
 			out[i].InitialDetails = &details
@@ -216,7 +228,7 @@ func (p Plan) describeFor(automatic bool) Preview {
 func (p Plan) RequiredReaders(automatic bool) []Reader { return p.describeFor(automatic).Readers }
 func (p Plan) Readers() []Reader                       { return p.describe().Readers }
 func (p Plan) binding() string {
-	if err := checked(record(p.root.inputs), "inputs", Record{"prompt": "brief", "files": []any{}}); err != nil {
+	if _, _, ok := p.root.taskPorts(); !ok {
 		return ""
 	}
 	if _, err := p.ImplementationRoute(); err == nil && !p.Planning() {
@@ -291,11 +303,14 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 						break
 					}
 				}
+				prompt, files, _ := first.root.taskPorts()
+				fields := inner.Fields["inputs"].(Record)
+				wrapper.Fields["inputs"] = Record{prompt: fields[prompt], files: fields[files]}
 				steps := wrapper.Fields["steps"].([]any)
 				// Replace only the assignment body. Interactive and reopened
 				// tasks still wait for completion without producing a new document.
 				steps[0].(Record)["then"] = []any{
-					Record{"id": "output", "call": child, "with": Record{"prompt": "$in.prompt", "files": "$in.files"}},
+					Record{"id": "output", "call": child, "with": Record{prompt: "$in." + prompt, files: "$in." + files}},
 					Record{"action": "ao.present", "with": Record{"file": "$output." + port}},
 				}
 				sources[def.Ref] = wrapper.Canonical()
@@ -350,7 +365,7 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 	}
 	def.Source = string(b)
 	def.TaskType = p.binding()
-	def.RequiresSourceFiles = p.RequiresSourceFiles()
+	def.Requirements = p.root.requirements
 	def.InspectionIssue = ""
 	v.Definition = def
 	if base != "" {
@@ -378,11 +393,12 @@ func InspectWithChecks(def Definition, catalogue []Definition, base string, chec
 // LaunchCheck is advisory. No caller-supplied file state is carried over
 // into resolution or stored with a selection.
 type LaunchCheck struct {
-	Task     domain.TaskType `json:"taskType"`
-	Queued   bool            `json:"queued"`
-	Merge    bool            `json:"autoMerge"`
-	HasFiles bool            `json:"hasFiles"`
-	Draft    bool            `json:"draft"`
+	Task           domain.TaskType `json:"taskType"`
+	Queued         bool            `json:"queued"`
+	Merge          bool            `json:"autoMerge"`
+	FileCount      *int            `json:"fileCount,omitempty"`
+	PromptProvided *bool           `json:"promptProvided,omitempty"`
+	Draft          bool            `json:"draft"`
 }
 
 type ReviewerSelection struct {
@@ -396,7 +412,9 @@ type Selection struct {
 	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher
 	Draft, Fork                         bool
-	Assign, HasFiles                    bool
+	Assign                              bool
+	Prompt                              string
+	FileCount                           int
 	Review                              *ReviewerSelection
 	Ref                                 string
 	Task                                domain.TaskType
@@ -415,8 +433,8 @@ func (s Selection) Resolve(docs []Definition) (domain.WorkflowLaunch, error) {
 			if err != nil {
 				return domain.WorkflowLaunch{}, err
 			}
-			if s.Assign && !s.Draft && !s.Fork {
-				if err := p.CheckAssignment(s.HasFiles); err != nil {
+			if s.Assign && !s.Draft {
+				if err := p.CheckAssignment(s.Prompt, s.FileCount); err != nil {
 					return domain.WorkflowLaunch{}, err
 				}
 			}

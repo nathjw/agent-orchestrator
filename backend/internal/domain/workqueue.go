@@ -308,6 +308,15 @@ func ValidateWorkQueueTitle(title string) error {
 	return nil
 }
 
+// A human may save a workflow draft before supplying its question. Keep the
+// same size and content limits, including on incomplete drafts.
+func (s WorkQueueSettings) ValidatePrompt(prompt string, draft bool) error {
+	if draft && s.WorkflowRef != "" && strings.TrimSpace(prompt) == "" && len(prompt) <= 102400 {
+		return nil
+	}
+	return ValidateWorkQueuePrompt(prompt)
+}
+
 // ValidateWorkQueuePrompt rejects empty or unbounded briefs without rewriting them.
 func ValidateWorkQueuePrompt(prompt string) error {
 	if strings.TrimSpace(prompt) == "" || len(prompt) > 102400 || strings.ContainsRune(prompt, '\x00') {

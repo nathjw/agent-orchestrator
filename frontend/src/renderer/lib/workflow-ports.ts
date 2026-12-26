@@ -1,12 +1,12 @@
 import { operation, port } from "./workflow-language";
 import type { Catalogue } from "./workflow-definitions";
 import { label, record, references, type FlowNode, type Graph } from "./workflow-graph";
-import { identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
+import { inputType, identityOf, isRecord, projection, type Fields, type Value } from "./workflow-session";
 
 export const primitives = ["Text", "Bool", "Int", "Artifact"];
 export const validName = (name: string) => /^[a-zA-Z][\w-]{0,79}$/.test(name);
 export const typeName = (type?: Value) => isRecord(type) && Array.isArray(type.enum)
-	? type.enum.join(" | ") : String(type ?? "Unknown");
+	? type.enum.join(" | ") : String(type === undefined ? "Unknown" : inputType(type));
 export const baseName = (type: string) => type.replace(/[?\[\]]+$/, "");
 
 export function literalType(value: Value) {

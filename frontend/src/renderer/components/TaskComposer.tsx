@@ -1194,7 +1194,7 @@ export function TaskComposer({
 			/>
 		</div> : null}
 		{task.workflowControl ? <div className="has-[section]:max-h-[45vh] has-[section]:overflow-y-auto px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}
-			files={{ ids: task.workflowFileIds, pending: task.preparingFiles, attach: () => workflowInput.current?.click() }} />
+			files={{ promptProvided: isPromptDirty, ids: task.workflowFileIds, pending: task.preparingFiles, attach: () => workflowInput.current?.click() }} />
 			{task.workflowControl.value.workflowRef && <input ref={workflowInput} hidden type="file" multiple onChange={e => {
 				task.attachments.onAddFiles(Array.from(e.currentTarget.files ?? []));
 				e.currentTarget.value = "";

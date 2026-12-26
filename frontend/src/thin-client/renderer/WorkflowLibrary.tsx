@@ -404,7 +404,7 @@ function Gallery({ showExamples, hostId, projectId, connection, catalogue, open,
 							const family = doc.example ? undefined : families.get(familyOf(d.ref));
 							const name = workflowName(d.ref, { ...d, family });
 							const purpose = d.initialDetails?.description ?? family?.description;
-							const requirement = !d.inspectionIssue && briefingRequirement(d, catalogue);
+							const requirement = !d.inspectionIssue && briefingRequirement(d);
 							const description = [purpose, doc.example && requirement].filter(Boolean).join(" · ");
 							const selected = managed && managed.doc.localId === doc.localId && managed.kind === kind && managed.doc.definition.ref === d.ref;
 							const draft = !doc.example && !d.published;

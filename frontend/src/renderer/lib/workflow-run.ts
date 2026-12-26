@@ -171,7 +171,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		const children = responses.get(node.id);
 		const action = children?.length === 1 && children[0].kind === "action" ? children[0].name : undefined;
 		const title = run.exit?.condition === node.id ?
-			(run.exit.kind === "empty_files" ? "Checked the source files" : "Checked the readers’ findings") :
+			"Checked the readers’ findings" :
 			action === "ao.requestNativeReview" ? "Ask your reviewers" :
 			action === "ao.merge" && run.autoMerge === true ? "Merge when ready" :
 			action ? name(action) : nodeTitle(node);

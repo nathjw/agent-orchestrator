@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { dataType } from "../lib/workflow-language";
 import { label, record } from "../lib/workflow-graph";
 import { baseName, safeTypes, validName } from "../lib/workflow-ports";
-import { isRecord, type Fields, type Value } from "../lib/workflow-session";
+import { inputType, isRecord, type Fields, type Value } from "../lib/workflow-session";
 import { button, input } from "./WorkflowField";
 
 export function NamedEntry({ name, taken, add, action }: { action?: string; name: string; taken: string[]; add: (key: string) => void }) {
@@ -55,8 +55,8 @@ export function TypeChoice({ value, name, doc, result, change, workflowTypes }: 
 	</div>;
 }
 
-export function ContractFields({ doc, fields, change, name, workflowTypes }: {
-	doc: Fields; fields: Fields; change: (v: Fields) => void; name: string; workflowTypes?: string[];
+export function ContractFields({ doc, fields, change, name, workflowTypes, workflowInput }: {
+	doc: Fields; fields: Fields; change: (v: Fields) => void; name: string; workflowTypes?: string[]; workflowInput?: boolean;
 }) {
 	return <div className="space-y-3 py-2">
 		{Object.entries(fields).map(([key, value]) => <div key={key}>
@@ -65,10 +65,30 @@ export function ContractFields({ doc, fields, change, name, workflowTypes }: {
 				<button type="button" className="px-2" aria-label={"Remove " + name + " " + key}
 					onClick={() => { const next = { ...fields }; delete next[key]; change(next); }}>×</button>
 			</div>
-			<TypeChoice workflowTypes={workflowTypes} value={value} name={key} doc={doc} change={type => change({ ...fields, [key]: type })} />
+			<TypeChoice workflowTypes={workflowTypes} value={inputType(value)} name={key} doc={doc} change={type => change({ ...fields, [key]: type })} />
+			{workflowInput && <InputRule name={key} value={value} change={next => change({ ...fields, [key]: next })} />}
 		</div>)}
 		<NamedEntry name={name} taken={Object.keys(fields)} add={key => change({ ...fields, [key]: "Text" })} />
 	</div>;
+}
+
+function InputRule({ name, value, change }: { name: string; value: Value; change: (value: Value) => void }) {
+	const type = inputType(value);
+	const rule = record(value);
+	if (type === "Text") return <label className="mt-2 flex items-center gap-2">
+		<input type="checkbox" aria-label={name + " must not be blank"} checked={rule.nonBlank === true}
+			onChange={e => change(e.target.checked ? { type, nonBlank: true } : type)} /> Can’t be blank
+	</label>;
+	if (typeof type !== "string" || !type.endsWith("[]")) return null;
+	const files = type === "Artifact[]";
+	return <label className="mt-2 flex flex-wrap items-center gap-2">
+		{files ? "Minimum files" : "Minimum items"}
+		<select className={input} aria-label={name + (files ? " minimum files" : " minimum items")}
+			value={String(rule.minItems ?? "")} onChange={e => change(e.target.value === "" ? type : { type, minItems: Number(e.target.value) })}>
+			<option value="">Unspecified</option>
+			{Array.from({ length: files ? 9 : 33 }, (_, i) => <option key={i} value={i}>{i}</option>)}
+		</select>
+	</label>;
 }
 
 export function RecordTypes({ doc, edit }: { doc: Fields; edit: (d: Fields) => void }) {

@@ -47,6 +47,7 @@ func (p Plan) GuardedSignal() (name, result string) {
 }
 
 type program struct {
+	requirements             map[string]InputRequirement
 	leadInputs               bindings
 	inputs, outputs, signals scope
 	handlers                 []handler
@@ -88,12 +89,13 @@ type compiler struct {
 type block struct {
 	*compiler
 	*schemas
-	owner      string
-	fn         *program
-	event      string
-	weight     int
-	parallel   bool
-	underWatch bool
+	owner       string
+	fn          *program
+	event       string
+	weight      int
+	parallel    bool
+	underWatch  bool
+	conditional bool
 }
 
 // Compile takes a catalogue indexed by immutable workflow ID.
@@ -164,6 +166,10 @@ func (r Registry) checkDelivery(fn *program, hasAction func(string) bool) error 
 func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *program {
 	d, err := Import(c.catalogue[id])
 	if err != nil {
+		if diagnostic, ok := err.(Diagnostic); ok {
+			diagnostic.Document = id
+			panic(diagnostic)
+		}
 		panic(Diagnostic{Document: id, Path: "$", Problem: err.Error()})
 	}
 	d.closed("$", d.Fields, "apiVersion id types validate agents inputs outputs signals watch steps")
@@ -189,7 +195,8 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		}
 		c.declareAgents(s, owner)
 	}
-	fn := &program{inputs: s.fields("$.inputs", d.Fields["inputs"], 0), outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	fn := &program{outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
+	s.workflowInputs(fn)
 	if v, ok := d.Fields["signals"]; ok {
 		fn.signals = s.fields("$.signals", v, 0)
 	}
@@ -287,6 +294,25 @@ var fieldsByKind = map[string]string{
 	"agent": "id session prompt with returns", "action": "id with", "call": "id with forward roster",
 	"parallel": "id join", "transform": "id", "if": "then else", "human": "id with choices requireNotes",
 	"repeat": "initial steps next", "wait": "id", "emit": "value", "end": "",
+}
+
+// Parallel branches and repeat bodies are mandatory. Conditional branches
+// and event handlers validate their actual arguments only when entered.
+func (b block) checkInputGuarantees(path string, n *node) {
+	if b.conditional || b.event != "" {
+		return
+	}
+	for _, key := range keys(n.inputs) {
+		source := n.inputs[key].inputPort
+		if source == "" {
+			continue
+		}
+		have, want := b.fn.requirements[source], n.child.requirements[key]
+		tooFew := want.MinItems != nil && *want.MinItems > 0 && (have.MinItems == nil || *have.MinItems < *want.MinItems)
+		if want.NonBlank && !have.NonBlank || tooFew {
+			b.reject(path+".with."+key, "Strengthen inputs."+source+" to meet "+n.name+" input "+key, "input_guarantee", canonical(want), canonical(have))
+		}
+	}
 }
 
 func (b block) step(p string, v any, env scope) (*node, bool) {
@@ -428,6 +454,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		}
 		n.child = b.compile(n.name, b.weight, b.parallel, b.underWatch)
 		n.inputs = b.bind(p+".with", m["with"], env, n.child.inputs)
+		b.checkInputGuarantees(p, n)
 		n.result = record(n.child.outputs)
 		if b.event == "ao.reviewTarget" {
 			b.checkPanel(p, n, m)
@@ -473,6 +500,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		if !boolType.same(n.expr.typ) {
 			b.reject(path, "expected Bool", "condition", "Bool", "")
 		}
+		b.conditional = true
 		var left, right bool
 		n.body, left = b.sequence(p+".then", m["then"], maps.Clone(env))
 		if x, ok := m["else"]; ok {

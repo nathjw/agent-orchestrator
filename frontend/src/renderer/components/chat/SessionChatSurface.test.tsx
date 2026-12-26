@@ -368,7 +368,7 @@ describe("SessionChatSurface recovery", () => {
 		const receipt = { name: "ao.present", received: true, status: "settled", receipt: "accepted" };
 		const ready = presented
 			? { ...running, steps: [receipt], waits: ["awaiting ao.taskCompleted"] }
-			: { ...running, active: false, outcome: "insufficient", exit: { kind: "empty_files" } };
+			: { ...running, active: false, outcome: "insufficient", exit: { kind: "empty_findings" } };
 		for (const unconfirmed of [
 			{ ...ready, currentEpoch: false }, { ...ready, epoch: 2 }, { ...ready, workflowRef: "other@1" },
 			...[{ received: false }, { failed: true }, { superseded: true }, { status: "retired" }, { receipt: "unknown" }]

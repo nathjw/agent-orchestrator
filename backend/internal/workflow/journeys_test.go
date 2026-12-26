@@ -15,15 +15,14 @@ func TestResearch(t *testing.T) {
 		if mask&4 == 0 {
 			in["files"] = []any{}
 		}
-		x := start(t, p, in, false)
-		d := x.send()
 		if mask&4 == 0 {
-			x.expect(d)
-			if x.s.Outcome != "insufficient" {
-				t.Fatal(mask)
+			if _, err := Start(p, "empty", in, Record{"assign": true}, 0); err == nil {
+				t.Fatal("empty assignment accepted")
 			}
 			continue
 		}
+		x := start(t, p, in, true)
+		d := x.send()
 		es := x.expect(d, "evidence-reader", "critical-reader")
 		var replies []Response
 		claims := []any{}

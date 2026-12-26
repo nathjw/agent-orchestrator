@@ -2193,7 +2193,7 @@ func (s *fileWorkflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectI
 	return selection.Resolve(docs)
 }
 
-func TestWorkflowMissingSourceBeforeChatProvision(t *testing.T) {
+func TestWorkflowInputsBeforeChatProvision(t *testing.T) {
 	launcher := &recordingLauncher{}
 	m, st, _ := newChatManager(launcher)
 	store := &fileWorkflowStore{&workflowStore{fakeStore: st}}
@@ -2202,9 +2202,17 @@ func TestWorkflowMissingSourceBeforeChatProvision(t *testing.T) {
 	for _, files := range [][]ports.SpawnAttachment{nil, {{Ext: ".txt"}}} {
 		cfg.Attachments = files
 		_, _, _, err := m.Spawn(t.Context(), cfg)
-		if !errors.Is(err, flow.ErrSourceFiles) || len(st.sessions) != 0 || len(launcher.started) != 0 || store.id != "" {
+		var issues flow.InputIssues
+		if !errors.As(err, &issues) || len(st.sessions) != 0 || len(launcher.started) != 0 || store.id != "" {
 			t.Fatalf("unexpected launch %v / %d sessions", err, len(st.sessions))
 		}
+	}
+	cfg.Prompt = "  \t\n"
+	cfg.Attachments = []ports.SpawnAttachment{{Ext: ".txt", Data: []byte("evidence")}}
+	_, _, _, blankErr := m.Spawn(t.Context(), cfg)
+	var issues flow.InputIssues
+	if !errors.As(blankErr, &issues) || issues[0].Path != "$.inputs.prompt" || len(st.sessions) != 0 || len(launcher.started) != 0 || store.id != "" {
+		t.Fatalf("attachment substituted for question: %v", blankErr)
 	}
 	cfg.Attachments = nil
 	cfg.Prompt = ""

@@ -761,7 +761,7 @@ it("duplicates an exhausted family independently of archived and retired names a
 
 it("opens the requested project’s examples despite duplicate names and prepares an unused editable family", async () => {
 	const example = {
-		...fixtureDefinition("testdata/open-research"), taskType: "planning",
+		...fixtureDefinition("testdata/open-research"), taskType: "planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:0} },
 		initialDetails: { name: "Open research", description: "Investigate a question and find sources" },
 	};
 	const existing = { ...example, initialDetails: undefined, published: true, family: { ...family, name: "Research" } };

@@ -486,8 +486,8 @@ func TestRunEvidenceEndings(t *testing.T) {
 		files      []domain.WorkflowInput
 		commands   int
 	}{
-		{"no-files", "empty_files", []domain.WorkflowInput{}, 0},
 		{"no-findings", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
+		{"renamed-input", "empty_findings", []domain.WorkflowInput{{Path: path, Content: []byte(document)}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := fixture(t, implementation, false)
@@ -509,6 +509,9 @@ func TestRunEvidenceEndings(t *testing.T) {
 			for _, d := range flow.ExampleDefinitions() {
 				if d.Ref == "team.research@1" {
 					d.Source = strings.Replace(d.Source, "ao.evidence-reader@1", "team.reader@1", 1)
+					if tc.name == "renamed-input" {
+						d.Source = strings.NewReplacer("files:", "receipts:", "$in.files", "$in.receipts").Replace(d.Source)
+					}
 					d.Ref = "team.comparison@2"
 					d.Source = strings.Replace(d.Source, "team.research@1", d.Ref, 1)
 					d.Source = inlineAgent(t, d.Source, "critical-reader", "codex", "test", "high")
@@ -550,6 +553,7 @@ func TestRunEvidenceEndings(t *testing.T) {
 			require.NotNil(t, view.Exit)
 			require.Equal(t, tc.kind, view.Exit.Kind)
 			require.Empty(t, view.DraftQuestion)
+			require.True(t, view.DraftQuestionProvided)
 			draft, err := h.InspectDraft(h.ctx, h.id.Root, view.Run)
 			must(t, err)
 			require.Equal(t, question, draft.DraftQuestion)
@@ -575,7 +579,9 @@ func TestRunEvidenceEndings(t *testing.T) {
 					require.Empty(t, step.Control)
 				}
 				require.ElementsMatch(t, []string{"linked", "independent"}, sources)
-				recordInspection(t, "readers-history", history)
+				if tc.name == "no-findings" {
+					recordInspection(t, "readers-history", history)
+				}
 			}
 			task, found, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
 			must(t, err)

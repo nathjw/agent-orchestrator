@@ -36,7 +36,7 @@ export function WorkflowSettings(props: InspectorProps) {
 					</summary>
 					{k === "types" ? <RecordTypes doc={doc} edit={edit} /> :
 						k === "agents" ? <WorkflowAgents {...props} /> :
-						k === "validate" ? <ValidationRules {...props} /> : <ContractFields workflowTypes={workflowTypes}
+						k === "validate" ? <ValidationRules {...props} /> : <ContractFields workflowInput={k === "inputs"} workflowTypes={workflowTypes}
 							name={k === "inputs" ? "workflow input" : k === "signals" ? "signal" : "workflow output"} doc={doc}
 							fields={record(doc[k])} change={fields => edit({ ...doc, [k]: fields })} />}
 				</details>

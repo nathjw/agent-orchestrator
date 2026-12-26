@@ -530,7 +530,7 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 	const user = userEvent.setup();
 	const ref = "team.compare@4";
 	const other = "team.question@1";
-	const definitions = [ref, other].map(id => ({ ref: id, published: true, taskType: "planning", requiresSourceFiles: id === ref }));
+	const definitions = [ref, other].map(id => ({ ref: id, published: true, taskType: "planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:id === ref ? 1 : 0} } }));
 	api.get.mockResolvedValue({ data: { types: [{type: "planning"}], definitions } });
 	const pending = Promise.withResolvers<{ data: { width: number; maxTurns: number } }>();
 	const ok = { data: { width: 2, maxTurns: 3 } };
@@ -545,11 +545,11 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 			<textarea aria-label="Question" defaultValue="How could AO support foldable Android phones?" />
 			<TaskWorkflowFields hostId="host" projectId="project" value={value} onChange={onChange}
 				compact={compact} draft={draft} queueAutoMerge={draft === undefined ? undefined : false}
-				files={{ ids, pending: !!preparing, attach }} onValidityChange={valid} />
+				files={{ promptProvided:true, ids, pending: !!preparing, attach }} onValidityChange={valid} />
 		</QueryClientProvider>;
 	}
 	const view = render(<Form ids={[]} />);
-	await screen.findByText(/Add at least one source file/);
+	await screen.findByText(/Add 1 more file/);
 	expect(ready()).toBe(false);
 	await user.click(screen.getByRole("button", { name: "Attach a file" }));
 	expect(attach).toHaveBeenCalledOnce();
@@ -567,12 +567,12 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 	expect(ready()).toBe(false);
 	view.rerender(<Form ids={[]} draft={false} />);
 	pending.resolve(ok);
-	await screen.findByText(/Add at least one source file/);
+	await screen.findByText(/Add 1 more file/);
 	expect(ready()).toBe(false);
 	await user.click(screen.getByRole("button", { name: "Choose another workflow" }));
 	await user.type(screen.getByRole("searchbox"), other + "{Enter}");
 	await waitFor(() => expect(ready()).toBe(true));
-	expect(screen.queryByText(/Add at least one source file/)).toBeNull();
+	expect(screen.queryByText(/Add 1 more file/)).toBeNull();
 	expect(screen.getByLabelText("Question")).toHaveValue("How could AO support foldable Android phones?");
 	await pickWorkflow(user, screen.getByRole("button", { name: "Workflow" }), ref);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Attach a file" })).toHaveFocus());
@@ -612,10 +612,101 @@ it.skipIf(!inspections)("engine inspections · keeps a missing research pin and 
 	expect(await screen.findByRole("alert")).toHaveTextContent(value.workflowRef);
 	const picker = screen.getByRole("button", { name: "Workflow" });
 	expect(picker).toHaveValue(value.workflowRef);
-	expect(screen.getByText(/For a question alone/)).toHaveTextContent("Create and publish a project copy");
+	expect(screen.queryByText(/For a question alone/)).toBeNull();
 	await userEvent.setup().click(picker);
 	expect(screen.getByRole("button", { name: /Research.*Project/ })).toHaveTextContent(files.ref);
 	expect(screen.queryByRole("button", { name: /Device study|Open research/ })).toBeNull();
 	expect(onChange).not.toHaveBeenCalled();
 	expect(api.post).not.toHaveBeenCalled();
+});
+
+it("uses the published minimum for renamed inputs and offers only known compatible alternatives", async () => {
+ const ref="lab.comparison@3";
+ const definitions=[2,0,undefined,1].map((minItems,index)=>({ref:[ref,"lab.survey@1","lab.unknown@1","lab.single@1"][index],published:true,taskType:"planning",requirements:{
+  request:{type:"Text",nonBlank:true},receipts:{type:"Artifact[]",minItems},
+ }}));
+ api.get.mockResolvedValue({data:{types:[{type:"planning"}],launchChecks:true,launchInputs:true,definitions}});
+ api.post.mockResolvedValue({data:{definition:definitions[0],width:1,maxTurns:1}});
+ const cache=new QueryClient();
+ const changed=vi.fn();
+ const valid=()=>changed.mock.calls.at(-1)?.[0];
+ const form=(ids:string[],promptProvided=true)=><QueryClientProvider client={cache}>
+  <TaskWorkflowFields hostId="host" projectId="paper" value={{taskType:"planning",workflowRef:ref}}
+   onChange={vi.fn()} onValidityChange={changed} files={{ids,promptProvided,pending:false,attach:vi.fn()}} />
+ </QueryClientProvider>;
+ const view=render(form([],false));
+ await screen.findByText(/Enter a question/);
+ expect(screen.queryByText(/Use .*lab.survey/)).toBeNull();
+ expect(valid()).toBe(false);
+ view.rerender(form([]));
+ await screen.findByText("Add 2 more files");
+ expect(screen.getByText(/Use .*lab.survey/)).toBeVisible();
+ expect(screen.queryByText(/Use .*lab.unknown/)).toBeNull();
+ expect(screen.queryByText(/Use .*lab.single/)).toBeNull();
+ view.rerender(form(["a"]));
+ await screen.findByText("Add 1 more file");
+ expect(screen.getByText(/Use .*lab.single/)).toBeVisible();
+ expect(valid()).toBe(false);
+ view.rerender(form(["a","b"]));
+ await waitFor(()=>expect(valid()).toBe(true));
+ expect(api.post.mock.calls.at(-1)?.[1].body.launch).toMatchObject({fileCount:2,promptProvided:true});
+ expect(api.post.mock.calls.at(-1)?.[1].body.launch).not.toHaveProperty("hasFiles");
+ view.rerender(form(["a"]));
+ expect(valid()).toBe(false);
+ view.rerender(form([]));
+ expect(screen.getByText("Add 2 more files")).toBeVisible();
+});
+
+it("previews with the preceding API v1 host without sending count fields", async () => {
+	const ref = "lab.legacy@1";
+	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: false };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => {
+		if (Object.keys(body.launch).some(k => !["taskType", "queued", "autoMerge", "draft", "hasFiles"].includes(k))) {
+			return { error: { message: "Invalid definition request" } };
+		}
+		return { data: { definition, missingSourceFiles: false, width: 1, maxTurns: 1 } };
+	});
+	const valid = vi.fn();
+	const cache = new QueryClient();
+	const form = (ids: string[]) => <QueryClientProvider client={cache}>
+		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
+			onChange={vi.fn()} onValidityChange={valid} files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
+	</QueryClientProvider>;
+	const view = render(form([]));
+	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
+	expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(false);
+	view.rerender(form(["one"]));
+	await waitFor(() => expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(true));
+	expect(screen.queryByText(/Files optional/)).toBeNull();
+});
+
+it.each(["catalogue", "preview", "issue"])("honors the older API v1 %s file flag across edits and draft saving", async source => {
+	const ref = "lab.document@1";
+	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: source === "catalogue" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => ({ data: {
+		definition: { ...definition, requiresSourceFiles: source === "preview" },
+		missingSourceFiles: source === "issue" && !body.launch.hasFiles, width: 1, maxTurns: 1,
+	} }));
+	const valid = vi.fn();
+	const ready = () => valid.mock.calls.at(-1)?.[0];
+	const cache = new QueryClient();
+	const form = (ids: string[], draft = false) => <QueryClientProvider client={cache}>
+		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
+			draft={draft} queueAutoMerge={false} onChange={vi.fn()} onValidityChange={valid}
+			files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
+	</QueryClientProvider>;
+	const view = render(form([]));
+	await screen.findByText("Add 1 more file");
+	expect(ready()).toBe(false);
+	view.rerender(form(["one"]));
+	await waitFor(() => expect(ready()).toBe(true));
+	expect(screen.queryByText("Add 1 more file")).toBeNull();
+	view.rerender(form([]));
+	await screen.findByText("Add 1 more file");
+	expect(ready()).toBe(false);
+	view.rerender(form([], true));
+	await screen.findByText(/before approval/);
+	await waitFor(() => expect(ready()).toBe(true));
 });

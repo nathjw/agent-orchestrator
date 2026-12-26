@@ -29,25 +29,31 @@ func launchQueueWithSource(t *testing.T) liveQueue {
 		d.Ref = ref
 		v, err := h.Store.EditWorkflow(h.ctx, "project", "publish", "", d)
 		must(t, err)
-		require.True(t, v.Definition.RequiresSourceFiles)
+		require.Equal(t, 1, *v.Definition.Requirements["files"].MinItems)
 	}
 	must(t, h.Store.EnsureWorkQueue(h.ctx, "project", "lane", h.now))
 	svc := workqueue.New(workqueue.Deps{Store: h.Store, Attachments: attachmentstore.New(h.dir), Now: func() time.Time { return h.now }})
 	draft := true
 	in := workqueue.ItemInput{Title: "Compare", ClientRequestID: "question", LaneID: "lane", Prompt: "How could AO support foldable Android phones?", Draft: &draft,
 		Settings: &domain.WorkQueueSettings{TaskType: domain.TaskPlanning, WorkflowRef: ref, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}}
+	question := in.Prompt
+	in.Prompt = ""
 	item, err := svc.Create(h.ctx, "project", in)
 	must(t, err)
 	require.True(t, item.Draft)
 	draft = false
 	in.Revision = item.Revision
+	require.Empty(t, item.Prompt)
 	_, err = svc.Edit(h.ctx, "project", item.ID, in)
-	require.ErrorContains(t, err, "Add at least one source file")
+	require.ErrorContains(t, err, "enter a prompt")
+	in.Prompt = question
+	_, err = svc.Edit(h.ctx, "project", item.ID, in)
+	require.ErrorContains(t, err, "Add 1 more file")
 	saved, err := svc.Item(h.ctx, "project", item.ID)
 	must(t, err)
 	require.Equal(t, item.Revision, saved.Revision)
 	require.True(t, saved.Draft)
-	require.Equal(t, in.Prompt, saved.Prompt)
+	require.Empty(t, saved.Prompt)
 	require.Empty(t, saved.LeadSessionID)
 	draft = true
 	in.Attachments = &[]workqueue.AttachmentInput{{Name: "question.txt", MimeType: "text/plain", Content: []byte("one source"), Ext: ".txt"}}
@@ -57,7 +63,7 @@ func launchQueueWithSource(t *testing.T) liveQueue {
 	in.Revision = saved.Revision
 	in.Attachments = &[]workqueue.AttachmentInput{}
 	_, err = svc.Edit(h.ctx, "project", item.ID, in)
-	require.ErrorContains(t, err, "source file")
+	require.ErrorContains(t, err, "more file")
 	in.Attachments = &[]workqueue.AttachmentInput{{Path: saved.Attachments[0].Path}}
 	approved, err := svc.Edit(h.ctx, "project", item.ID, in)
 	must(t, err)

@@ -1,9 +1,10 @@
 import type { components } from "../../api/schema";
-import { sourceFileRequirement, type Catalogue, type Definition } from "../lib/workflow-definitions";
+import { requirementText } from "./WorkflowBriefing";
+import { type Catalogue, type Definition } from "../lib/workflow-definitions";
 import { modelIdLabel } from "../lib/model-labels";
 import { label, workflowGraph, type FlowNode, type Graph, type Scope } from "../lib/workflow-graph";
 import { setupRepair, technical } from "../lib/workflow-diagnostics";
-import { dataType, operation, port, versionName } from "../lib/workflow-language";
+import { dataType, operation, versionName } from "../lib/workflow-language";
 import { formatSource, identityOf, projection } from "../lib/workflow-session";
 
 // Paths locate the current selection, but indices shift after an edit.
@@ -66,8 +67,6 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 	const doc = projection(draft.document);
 	const calls = preview.calls?.filter(ref => ref !== draft.ref) ?? [];
 	const task = preview.definition.taskType;
-	const required = Object.entries(graph?.inputs ?? {}).filter(([key, type]) =>
-		!["prompt", "files"].includes(key) && !String(type).endsWith("?")).map(([k]) => port(k));
 	const comparison = before && graph && compareSteps(before, graph);
 	const changes = graph && [...graph.nodes.values()].flatMap(n => {
 		const old = comparison?.previous.get(n);
@@ -90,8 +89,8 @@ export function WorkflowPreview({ preview, original, draft, graph, locate, catal
 		})}
 		<section>
 			<strong>{task ? label(task) + " task" : "Use inside another workflow"}</strong>
-			{preview.definition.requiresSourceFiles && <p>{sourceFileRequirement}</p>}
-			{!task && <p>{required.length ? "Starting a task directly cannot supply " + required.join(", ") + "." : "This version cannot start a task directly."}</p>}
+			{Object.entries(preview.definition.requirements ?? {}).map(([key, r]) => <p key={key}>{label(key)} · {requirementText(r)}</p>)}
+			{!task && <p>This version cannot start a task directly.</p>}
 			{preview.maxTurns > 0 && <p>Up to {preview.maxTurns} initial agent assignments. This does not predict total turns, time or cost.</p>}
 			{preview.width > 1 && <p>Up to {preview.width} branches run together.</p>}
 			{preview.reactive && <p>Events can repeat. Later events and retries are outside the initial count.</p>}

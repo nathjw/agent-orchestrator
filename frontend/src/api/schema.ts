@@ -7248,6 +7248,8 @@ export interface components {
             examples: components["schemas"]["WorkflowDefinition"][];
             /** @description Accepts launch metadata on a workflow preview and checks the selected published task. */
             launchChecks?: boolean;
+            /** @description Accepts fileCount and promptProvided together instead of hasFiles on launch previews. */
+            launchInputs?: boolean;
             management?: boolean;
             maxDepth?: number;
             maxExpanded?: number;
@@ -7264,11 +7266,21 @@ export interface components {
         ControllersWorkflowEdit: {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
-            launch?: components["schemas"]["WorkflowLaunchCheck"];
+            launch?: components["schemas"]["ControllersWorkflowLaunchPreview"];
             moveFrom?: components["schemas"]["WorkflowDraftOrigin"];
             /** @enum {string} */
             operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse" | "replaceReview";
             review?: components["schemas"]["WorkflowReviewerSelection"];
+        };
+        ControllersWorkflowLaunchPreview: {
+            autoMerge: boolean;
+            draft: boolean;
+            fileCount?: null | number;
+            /** @description Previous API v1 preview only. Omit when sending fileCount and promptProvided. */
+            hasFiles?: null | boolean;
+            promptProvided?: null | boolean;
+            queued: boolean;
+            taskType: string;
         };
         ControllersWorkspaceRepoCandidatesResponse: {
             names: string[];
@@ -11179,7 +11191,9 @@ export interface components {
             inspectionIssue?: string;
             published: boolean;
             ref: string;
-            requiresSourceFiles?: boolean;
+            requirements?: {
+                [key: string]: components["schemas"]["WorkflowInputRequirement"];
+            };
             /** Format: int64 */
             revision: number;
             source: string;
@@ -11211,7 +11225,7 @@ export interface components {
             condition: string;
             end: string;
             /** @enum {string} */
-            kind: "empty_files" | "empty_findings";
+            kind: "empty_findings";
             summary: string;
             workflow: string;
         };
@@ -11234,6 +11248,18 @@ export interface components {
             revision: number;
             run: string;
         };
+        WorkflowInputIssue: {
+            actual?: null | number;
+            code: string;
+            message: string;
+            minimum?: null | number;
+            path: string;
+        };
+        WorkflowInputRequirement: {
+            minItems?: null | number;
+            nonBlank?: boolean;
+            type: string;
+        };
         WorkflowInspection: {
             active: boolean;
             autoMerge?: null | boolean;
@@ -11244,6 +11270,7 @@ export interface components {
             /** Format: int64 */
             cycle?: number;
             draftQuestion?: string;
+            draftQuestionProvided?: boolean;
             /** Format: int64 */
             epoch: number;
             events?: components["schemas"]["WorkflowRunEvent"][];
@@ -11284,13 +11311,6 @@ export interface components {
             /** @enum {string} */
             reason?: "model" | "account" | "availability";
             workflow: string;
-        };
-        WorkflowLaunchCheck: {
-            autoMerge: boolean;
-            draft: boolean;
-            hasFiles: boolean;
-            queued: boolean;
-            taskType: string;
         };
         WorkflowLibraryRequest: {
             /** @enum {string} */
@@ -11361,10 +11381,10 @@ export interface components {
             definition: components["schemas"]["WorkflowDefinition"];
             delivery?: string[];
             digest?: string;
+            inputIssues?: components["schemas"]["WorkflowInputIssue"][];
             issueOwners?: components["schemas"]["WorkflowIssueOwner"][];
             issues?: string[];
             maxTurns: number;
-            missingSourceFiles?: boolean;
             panel?: components["schemas"]["WorkflowPanelPreview"];
             panelRoles?: string[];
             panelWorkflow?: string;
@@ -11601,12 +11621,18 @@ export interface components {
             title: string;
         };
         WorkflowSimulationTrace: {
+            filesPort?: string;
             graph: null | components["schemas"]["WorkflowTopology"];
+            inputIssues?: components["schemas"]["WorkflowInputIssue"][];
             pending?: string;
             ports: {
                 [key: string]: string;
             } | null;
+            promptPort?: string;
             reason: string;
+            requirements: {
+                [key: string]: components["schemas"]["WorkflowInputRequirement"];
+            } | null;
             scenario: string;
             scenarios: string[];
             snapshot: string;

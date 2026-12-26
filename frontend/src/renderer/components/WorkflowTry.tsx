@@ -14,8 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } 
 import { Check, FlaskConical, Play, RotateCcw } from "./app-icons";
 import { workflowIcon } from "./WorkflowThumbnail";
 import { codeBlock, subtle } from "./AgentTemplateSummary";
-import { record } from "../lib/workflow-graph";
-import { briefingDocument } from "./WorkflowBriefing";
+
+import { taskRequirements } from "./WorkflowBriefing";
 import { SampleReply } from "./WorkflowTryReply";
 
 type Schema = components["schemas"];
@@ -37,14 +37,9 @@ const initial = { prompt: "Check the upload size limit and explain the boundary.
 export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 	const [open, show] = useState(false);
 	const [form, edit] = useState(() => {
-		const doc = briefingDocument(definition);
-		if (!doc) return initial;
-		const notes = record(record(doc.types)[String(record(doc.outputs).evidence)]);
-		return {
-			...initial,
-			prompt: "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.",
-			files: notes.findings && !definition.requiresSourceFiles ? "" : initial.files,
-		};
+		const contract = taskRequirements(definition);
+		if (!contract) return initial;
+		return { ...initial, files: contract.files.minItems === 0 ? "" : initial.files };
 	});
 	const [result, setResult] = useState<{ source: string; form: typeof initial; trace: Trace; submitted: Answer[] }>();
 	const [error, fail] = useState<Error>();
@@ -100,7 +95,12 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 	}
 	const issue = diagnostic(error);
 	const ports = Object.entries(trace?.ports ?? {});
-	const extra = ports.filter(([k, v]) => !(k === "files" && v.replace(/\?$/, "") === "Artifact[]" || k === "prompt" && v.replace(/\?$/, "") === "Text"));
+	// Earlier API v1 simulators always read these two canonical ports from
+	// the top-level replay fields. Current traces explicitly identify them.
+	const legacy = trace?.requirements === undefined ? trace?.ports : undefined;
+	const promptPort = trace?.promptPort ?? (legacy?.prompt?.replace(/\?$/, "") === "Text" ? "prompt" : undefined);
+	const filesPort = trace?.filesPort ?? (legacy?.files?.replace(/\?$/, "") === "Artifact[]" ? "files" : undefined);
+	const extra = ports.filter(([k]) => k !== promptPort && k !== filesPort);
 	return <Dialog open={open} onOpenChange={value => {
 		show(value);
 		if (!value) abort();
@@ -132,8 +132,8 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 					<details className="min-w-0 open:w-full">
 						<summary className="cursor-pointer font-medium">Sample inputs</summary>
 						<div className="grid gap-3 py-2 @2xl:grid-cols-2">
-							{trace.ports?.prompt?.replace(/\?$/, "") === "Text" && <label>Sample prompt<textarea className={field} rows={2} value={form.prompt} onChange={e => change({ ...form, prompt: e.target.value })} /></label>}
-							{form.scenario === "No source files" ? <p>This example leaves the file list empty.</p> : trace.ports?.files?.replace(/\?$/, "") === "Artifact[]" && <label>Mock files · comma-separated names<input className={field} value={form.files} onChange={e => change({ ...form, files: e.target.value })} /></label>}
+							{promptPort && <label>Sample prompt<textarea className={field} rows={2} value={form.prompt} onChange={e => change({ ...form, prompt: e.target.value })} /></label>}
+							{form.scenario === "No source files" ? <p>This example leaves the file list empty.</p> : filesPort && <label>Mock files · comma-separated names<input className={field} value={form.files} onChange={e => change({ ...form, files: e.target.value })} /></label>}
 							{(extra.length > 0 || form.inputs !== "") && <label>Other inputs · JSON or YAML
 								<span className={"block " + subtle}>{extra.length
 									? extra.map(([k, v]) => k + " · " + dataType(v)).join(", ") + ". Use sample:design.md for a file."
@@ -194,6 +194,11 @@ function Playback({ trace, position, move, submit, submitted }: {
 	function go(next: number) {
 		move({ at: next, inspect: target(trace, next) });
 	}
+	if (!step && trace.inputIssues?.length) return <div className="space-y-2 p-4" role="alert">
+		<strong>Check sample inputs before starting</strong>
+		{trace.inputIssues.map(issue => <p key={issue.path}>{issue.path.split(".").at(-1)} · {issue.message}</p>)}
+		<p>No steps ran. Edit Sample inputs or choose another example.</p>
+	</div>;
 	if (!step) return <p className="p-4" role="alert">{label(status)} · {trace.reason}</p>;
 	const answered = steps.flatMap(s => s.answer ?? []);
 	const req = step.request ?? steps.find(s => step.answer && s.request?.key === step.answer.key)?.request;

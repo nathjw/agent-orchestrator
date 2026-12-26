@@ -562,3 +562,26 @@ steps: [{agent: unknown, session: fresh}]','null'),
 		}
 	}
 }
+
+func TestWorkflowInputDraftUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261225101641829); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)`)
+	const insert = `INSERT INTO work_queue_items(id,project_id,lane_id,position,draft,prompt,settings_json,creation_hash,created_at,updated_at) VALUES(?,'p','lane',?,?,?,?,'hash',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`
+	forkExec(t, db, insert, "existing", 1, false, "original question", "{}")
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, `SELECT count(*) FROM work_queue_items WHERE id='existing' AND prompt='original question' AND revision=1`, 1)
+	forkCount(t, db, `SELECT count(*) FROM change_log WHERE json_extract(payload,'$.itemId')='existing'`, 1)
+	forkExec(t, db, insert, "draft", 2, true, "", `{"workflowRef":"team.study@1"}`)
+	if _, err := db.Exec("UPDATE work_queue_items SET draft=FALSE WHERE id='draft'"); err == nil {
+		t.Fatal("empty approval")
+	}
+	forkExec(t, db, `UPDATE work_queue_items SET prompt='ready',draft=FALSE WHERE id='draft'`)
+	forkCount(t, db, `SELECT count(*) FROM change_log WHERE json_extract(payload,'$.itemId')='draft'`, 2)
+}

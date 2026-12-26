@@ -141,6 +141,9 @@ func (d Document) read(path string, n *yaml.Node, depth int) any {
 			return int(v)
 		}
 	}
+	if strings.HasPrefix(path, "$.inputs.") && strings.HasSuffix(path, ".minItems") {
+		d.reject(path, "minItems must be a nonnegative integer", "min_items", "integer", n.Value)
+	}
 	d.fail(path, "unsupported YAML value")
 	return nil
 }
@@ -189,6 +192,12 @@ func (d Diagnostic) Details() Record {
 		out["agent"], out["code"] = parts[2], "agent_definition"
 		if strings.HasSuffix(d.Path, ".template") {
 			out["code"] = "agent_template"
+		}
+	}
+	if strings.HasPrefix(d.Path, "$.inputs.") || d.Reason == "input_guarantee" {
+		out["code"] = "input_contract"
+		if d.Reason != "" {
+			out["code"] = d.Reason
 		}
 	}
 	if d.Reason != "" {

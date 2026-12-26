@@ -1944,8 +1944,9 @@ func toSpawnAPIError(err error) error {
 	if errors.As(err, &unavailable) {
 		return apierr.Conflict("WORKFLOW_AGENT_UNAVAILABLE", unavailable.Error(), nil)
 	}
-	if errors.Is(err, workflow.ErrSourceFiles) {
-		return apierr.Invalid("WORKFLOW_SOURCE_REQUIRED", workflow.ErrSourceFiles.Error(), nil)
+	var issues workflow.InputIssues
+	if errors.As(err, &issues) {
+		return apierr.Invalid("WORKFLOW_INPUTS", issues.Error(), map[string]any{"inputIssues": issues})
 	}
 	if errors.Is(err, domain.ErrPanelChanged) || errors.Is(err, domain.ErrPublisherChanged) || errors.Is(err, domain.ErrPublisherMissing) || errors.Is(err, domain.ErrPublisherUnavailable) {
 		return apierr.Conflict("WORKFLOW_PANEL_CHANGED", err.Error(), nil)

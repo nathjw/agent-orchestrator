@@ -1315,7 +1315,6 @@ type WorkQueueItem struct {
 	ProjectID               string
 	LaneID                  string
 	Position                int64
-	Prompt                  string
 	SettingsJson            string
 	CreationHash            string
 	State                   string
@@ -1349,6 +1348,7 @@ type WorkQueueItem struct {
 	TaskGroupID             sql.NullString
 	Parallelisable          bool
 	ObsoleteAgents          bool
+	Prompt                  string
 }
 
 type WorkQueueLane struct {
