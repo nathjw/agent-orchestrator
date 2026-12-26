@@ -177,6 +177,30 @@ func (c *Coordinator) Artifact(ctx context.Context, id Run, ref string) ([]byte,
 	return content, err
 }
 
+// The occurrence is optional journal metadata for an unannotated end.
+// Compare every stored occurrence and require one for any authored text.
+// Carry only recorded evidence into later revisions. A failure without
+// an occurrence still blocks on its original waits, never a new PR binding.
+func replayTransitions(recorded string, d *flow.Decision) bool {
+	var journal []flow.Transition
+	if json.Unmarshal([]byte(recorded), &journal) != nil || len(journal) != len(d.Transitions) {
+		return false
+	}
+	for i, change := range d.Transitions {
+		if journal[i].Exit == nil && change.Exit != nil && change.Exit.Reason == "" {
+			d.Transitions[i].Exit = nil
+			if change.Path == "$" {
+				d.State.Exit = nil
+			} else {
+				delete(d.State.HandlerExits, change.Path)
+				delete(d.State.OpenedBindings, change.Path)
+			}
+		}
+	}
+	raw, err := json.Marshal(d.Transitions)
+	return err == nil && string(raw) == recorded
+}
+
 // Replay verifies every decision against its stored transitions and waits.
 // It never invokes a receiver, reads live facts or advances the run.
 func (c *Coordinator) Replay(ctx context.Context, id Run) ([]flow.Decision, error) {
@@ -219,15 +243,11 @@ func (c *Coordinator) Replay(ctx context.Context, id Run) ([]flow.Decision, erro
 		}
 		restoreInput(&in)
 		d := flow.Decide(p, s, in)
-		changes, err := json.Marshal(d.Transitions)
-		if err != nil {
-			return nil, err
-		}
 		waits, err := json.Marshal(d.Waits)
 		if err != nil {
 			return nil, err
 		}
-		if string(changes) != row.Transitions || string(waits) != row.Waits {
+		if !replayTransitions(row.Transitions, &d) || string(waits) != row.Waits {
 			return nil, fmt.Errorf("replay diverged at revision %d", row.Revision)
 		}
 		decisions = append(decisions, d)

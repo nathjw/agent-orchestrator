@@ -63,6 +63,8 @@ steps:
   - if: {empty: $material.findings}
     then:
       - end: insufficient
+        reason: "The researchers returned no supported findings. No briefing was written."
+        guidance: "Review the source gaps and narrow the question before trying again."
   - id: report
     agent: briefing-writer
     session: fresh

@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -11,16 +13,17 @@ import (
 )
 
 type AgentRun struct {
-	Exit           *flow.ExitEvidence `json:"exit,omitempty"`
-	WorkflowRef    string             `json:"workflowRef"`
-	Lifecycle      string             `json:"lifecycle"`
-	Active         bool               `json:"active"`
-	CurrentEpoch   bool               `json:"currentEpoch"`
-	GraphAvailable bool               `json:"graphAvailable"`
-	Partial        bool               `json:"partial"`
-	Outcome        string             `json:"outcome,omitempty"`
-	Blockers       []string           `json:"blockers,omitempty"`
-	Steps          []AgentStep        `json:"steps"`
+	HandlerExits   []*flow.ExitEvidence `json:"handlerExits,omitempty"`
+	Exit           *flow.ExitEvidence   `json:"exit,omitempty"`
+	WorkflowRef    string               `json:"workflowRef"`
+	Lifecycle      string               `json:"lifecycle"`
+	Active         bool                 `json:"active"`
+	CurrentEpoch   bool                 `json:"currentEpoch"`
+	GraphAvailable bool                 `json:"graphAvailable"`
+	Partial        bool                 `json:"partial"`
+	Outcome        string               `json:"outcome,omitempty"`
+	Blockers       []string             `json:"blockers,omitempty"`
+	Steps          []AgentStep          `json:"steps"`
 }
 
 type AgentStep struct {
@@ -54,6 +57,9 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 			return ErrStale
 		}
 		out = AgentRun{WorkflowRef: owner.WorkflowRef, Lifecycle: task.Lifecycle, Active: row.Active, CurrentEpoch: row.Epoch == task.Epoch, Outcome: state.Outcome, Steps: []AgentStep{}}
+		if !row.Active {
+			out.Exit = state.Exit
+		}
 		if owner.Problem != "" {
 			out.Blockers = append(out.Blockers, "Workflow requires operator inspection")
 		}
@@ -62,6 +68,9 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 		}
 		if len(state.Failures) > 0 {
 			out.Blockers = append(out.Blockers, "Step failure recorded")
+		}
+		for _, path := range slices.Sorted(maps.Keys(state.HandlerExits)) {
+			out.HandlerExits = append(out.HandlerExits, state.HandlerExits[path])
 		}
 		var plan flow.Plan
 		nodes := map[string]flow.RunNode{}
@@ -72,9 +81,6 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 					return ErrStale
 				}
 				out.GraphAvailable = true
-				if !row.Active {
-					out.Exit = plan.ExplainExit(state)
-				}
 				for _, n := range topo.Nodes {
 					nodes[n.ID] = n
 				}

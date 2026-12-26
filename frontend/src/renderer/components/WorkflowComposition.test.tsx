@@ -173,9 +173,20 @@ it("edits the loop limit, notes policy, decision condition, state and early exit
 	await user.click(button(/Then.*rejected/));
 	await user.click(button("End · rejected"));
 	await user.selectOptions(field("Outcome"), "insufficient");
+	const reason = "No match for <status>.";
+	const guidance = "Check the account.";
+	fireEvent.change(field("What happened?"), { target: { value: reason } });
+	fireEvent.change(field("Suggested next step"), { target: { value: guidance } });
+	expect(screen.getByLabelText("Run preview")).toHaveTextContent(reason);
+	expect(screen.getByLabelText("Run preview")).toHaveTextContent(guidance);
+	await user.selectOptions(field("Outcome"), "success");
+	expect(screen.queryByLabelText("What happened?")).toBeNull();
+	await user.click(button("Undo"));
+	expect(field("What happened?")).toHaveValue(reason);
+	expect(field("Suggested next step")).toHaveValue(guidance);
 	await user.click(button("YAML"));
 	expect(source()).toMatchObject({ steps: [{ repeat: 2, steps: [{}, { requireNotes: ["revise", "reject"] }, {},
-		{ if: { eq: ["$decision.choice", "revise"] }, then: [{ end: "insufficient" }] }] }, { end: "exhausted" }] });
+		{ if: { eq: ["$decision.choice", "revise"] }, then: [{ end: "insufficient", reason, guidance }] }] }, { end: "exhausted" }] });
 });
 
 it("maps ordered projections and guides compiler errors back to the affected field", async () => {

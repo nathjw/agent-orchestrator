@@ -11210,7 +11210,9 @@ export interface components {
         WorkflowDraftLoop: {
             /** @enum {string} */
             continuation?: "present" | "implement";
+            exhaustion?: string;
             limit: number;
+            rejection?: string;
             returns: string;
             stops: string;
         };
@@ -11222,11 +11224,11 @@ export interface components {
             revision: number;
         };
         WorkflowExitEvidence: {
-            condition: string;
-            end: string;
+            guidance?: string;
+            location: components["schemas"]["WorkflowLocation"];
             /** @enum {string} */
-            kind: "empty_findings";
-            summary: string;
+            outcome: "insufficient" | "rejected" | "exhausted";
+            reason?: string;
             workflow: string;
         };
         WorkflowFamily: {
@@ -11455,6 +11457,7 @@ export interface components {
             worker?: string;
         };
         WorkflowRunChange: {
+            exit?: components["schemas"]["WorkflowExitEvidence"];
             key?: string;
             kind: string;
             location?: components["schemas"]["WorkflowLocation"];
@@ -11532,6 +11535,7 @@ export interface components {
             url: string;
         };
         WorkflowRunProblem: {
+            exit?: components["schemas"]["WorkflowExitEvidence"];
             location?: components["schemas"]["WorkflowLocation"];
             reason: string;
         };
@@ -11615,12 +11619,14 @@ export interface components {
         WorkflowSimulationStep: {
             answer?: components["schemas"]["WorkflowSampleAnswer"];
             detail?: string;
+            exit?: components["schemas"]["WorkflowExitEvidence"];
             location: components["schemas"]["WorkflowLocation"];
             output?: string;
             request?: components["schemas"]["WorkflowSampleRequest"];
             title: string;
         };
         WorkflowSimulationTrace: {
+            exit?: components["schemas"]["WorkflowExitEvidence"];
             filesPort?: string;
             graph: null | components["schemas"]["WorkflowTopology"];
             inputIssues?: components["schemas"]["WorkflowInputIssue"][];

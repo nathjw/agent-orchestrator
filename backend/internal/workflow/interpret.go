@@ -20,6 +20,7 @@ type invocation struct {
 type result struct {
 	value   any
 	end     string
+	exit    *ExitEvidence
 	pending bool
 	waits   []Subject
 }
@@ -119,15 +120,21 @@ func (f invocation) run(fn *program, inputs Record) result {
 			}
 			// The occurrence marker bypasses every step on replay. It must
 			// expire with the evidence that settled or rejected the handler.
-			if len(res.waits) > 0 {
-				f.State.WaitSubjects[path] = res.waits
-			}
 			if res.end != "" {
-				// Version 1 tracks only the child's waits for terminal outcomes.
-				// Attribute the failure for cleanup without adding event waits.
+				// The opened occurrence spans a cycle, but a rejection belongs
+				// to one comparison even when the child had no explicit wait.
+				head, _ := obs.openedHead(f.State.Subjects)
+				handler.remember(path, res.waits, head)
+				if f.State.HandlerExits == nil {
+					f.State.HandlerExits = map[string]*ExitEvidence{}
+				}
+				f.State.HandlerExits[path] = res.exit
 				handler.recordFailure(path, res.end)
 				active = true
 				continue
+			}
+			if len(res.waits) > 0 {
+				f.State.WaitSubjects[path] = res.waits
 			}
 			f.State.Results[path] = true
 			f.change(path, "handled", obs.Key())
@@ -284,7 +291,7 @@ func (f invocation) recordFailure(path, reason string) result {
 		f.HandlerFailures = append(f.HandlerFailures, HandlerFailure{Path: path, Occurrence: f.event.Key()})
 	}
 	f.State.Failures[path] = reason
-	f.change(path, reason, "")
+	f.changeExit(path, reason, f.State.HandlerExits[path])
 	f.obligations = true
 	return waiting
 }
@@ -345,6 +352,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		values := []any{}
 		pending := false
 		var outcome string
+		var exit *ExitEvidence
 		var waits []Subject
 		members := Record{}
 		f.State.Frames[path] = members
@@ -356,14 +364,14 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			waits = unionSubjects(waits, r.waits)
 			pending = pending || r.pending
 			if outcome == "" {
-				outcome = r.end
+				outcome, exit = r.end, r.exit
 			}
 			values = append(values, r.value)
 		}
 		if pending {
 			return waiting
 		}
-		return result{value: values, end: outcome, waits: waits}
+		return result{value: values, end: outcome, exit: exit, waits: waits}
 	case "wait":
 		reason := "awaiting " + n.name
 		if obs, ok := f.waitFacts[n.name]; ok {
@@ -382,8 +390,10 @@ func (f invocation) execute(n *node, path string, env Record) result {
 		f.wait(path, reason, "")
 		return waiting
 	case "end":
-		if n.outcome != "" {
-			return result{end: n.outcome}
+		if n.ending.Outcome != "" {
+			exit := n.ending
+			exit.Location = f.plan.Location(path)
+			return result{end: exit.Outcome, exit: &exit}
 		}
 		outputs := n.inputs.eval(env)
 		if err := checked(n.result, path, outputs); err != nil {

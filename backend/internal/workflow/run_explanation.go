@@ -39,23 +39,18 @@ func (cache *InspectionPlans) Load(raw, digest string) Plan {
 	return plan
 }
 
-// ExitEvidence identifies an actual terminal guard. No input values, expressions
-// or model output leave the checkpoint. Paths here are static topology IDs.
+// ExitEvidence is copied from the pinned scalar end at execution. Location
+// identifies the exact call site, branch, iterations and event occurrence.
 type ExitEvidence struct {
-	Kind      string `json:"kind" enum:"empty_findings"`
-	Workflow  string `json:"workflow"`
-	Condition string `json:"condition"`
-	End       string `json:"end"`
-	Summary   string `json:"summary"`
+	Workflow string   `json:"workflow"`
+	Location Location `json:"location"`
+	Outcome  string   `json:"outcome" enum:"insufficient,rejected,exhausted"`
+	Reason   string   `json:"reason,omitempty"`
+	Guidance string   `json:"guidance,omitempty"`
 }
 
 func reference(e *expression, path ...string) bool {
 	return e != nil && e.op == "ref" && slices.Equal(e.path, path)
-}
-
-func emptyExit(n *node, path ...string) bool {
-	return n.kind == "if" && n.expr.op == "empty" && reference(n.expr.args[0], path...) &&
-		len(n.body) == 1 && n.body[0].kind == "end" && n.body[0].outcome != ""
 }
 
 // Planning wraps a finite file-producing workflow in a single call before
@@ -78,85 +73,11 @@ func (p Plan) entry() (*program, string) {
 	return fn, "$"
 }
 
-// Match the structured evidence contract independently of local type and agent names.
-func sourceNotes(t *schema) bool {
-	if t == nil || !list(textType).same(t.fields["gaps"]) {
-		return false
-	}
-	items := t.fields["findings"]
-	if items == nil || items.elem == nil {
-		return false
-	}
-	for _, field := range []string{"statement", "stance", "kind", "title", "reference", "locator"} {
-		if v := items.elem.fields[field]; v == nil || v.kind != "Text" {
-			return false
-		}
-	}
-	return true
-}
-
-func (p Plan) ExplainExit(s RunState) *ExitEvidence {
-	fn, prefix := p.entry()
-	if fn == nil || s.Plan != p.hash || s.Outcome != "insufficient" || len(fn.steps) < 5 {
-		return nil
-	}
-	// Only the completed reader sequence and its terminal guard explain
-	// this outcome. Earlier steps have no bearing on the input contract.
-	first := len(fn.steps) - 5
-	steps := fn.steps[first:]
-	_, files, _ := fn.taskPorts()
-	field := "findings"
-	if steps[1].inputs["claims"] != nil {
-		field = "claims"
-	}
-	if p.Planning() && prefix != "$" && s.Context["assign"] != true {
-		return nil
-	}
-	evidence := func(i int, kind, summary string) *ExitEvidence {
-		path := prefix + "/" + strconv.Itoa(i)
-		if _, settled := s.Results[path]; settled || fn.steps[i].body[0].outcome != s.Outcome {
-			return nil
-		}
-		return &ExitEvidence{Kind: kind, Workflow: p.snapshot.Root, Condition: path, End: path + "/then/0", Summary: summary}
-	}
-	// Prove the actual join and flattened result before attributing the stop
-	// to a lack of evidence. An outcome alone cannot identify this branch.
-	for i := first; i < first+2; i++ {
-		if _, ok := s.Results[prefix+"/"+strconv.Itoa(i)]; !ok {
-			return nil
-		}
-	}
-	group, combine, guard, writer, end := steps[0], steps[1], steps[2], steps[3], steps[4]
-	flat := combine.inputs[field]
-	if group.kind != "parallel" || combine.kind != "transform" || flat == nil || flat.op != "flatten" ||
-		!reference(flat.args[0], group.id+"[]", field) || !emptyExit(guard, combine.id, field) ||
-		writer.kind != "agent" || !reference(writer.inputs["evidence"], combine.id) || end.kind != "end" || !reference(end.inputs["briefing"], writer.id) {
-		return nil
-	}
-	for _, reader := range group.body {
-		if reader.kind != "agent" || reader.result.fields[field] == nil || reader.result.fields[field].elem == nil {
-			return nil
-		}
-		if field == "findings" && !sourceNotes(reader.result) {
-			return nil
-		}
-		if field == "claims" && (files == "" || !reference(reader.inputs["sources"], "in", files) || reader.result.fields[field].elem.fields["source"].displayType() != "Artifact") {
-			return nil
-		}
-	}
-	material, _ := s.Results[prefix+"/"+strconv.Itoa(first+1)].(Record)
-	if items, ok := material[field].([]any); !ok || len(items) != 0 {
-		return nil
-	}
-	if field == "findings" {
-		return evidence(first+2, "empty_findings", "The researchers returned no supported findings. No briefing was written. Check their results for gaps and source access limits.")
-	}
-	return evidence(first+2, "empty_findings", "The readers found no evidence for an answer. No briefing was written.")
-}
-
 // Match the compiled data flow, including the caller's continuation. Unknown
 // author-defined branches retain their exact choices without predictions.
 type DraftLoop struct {
+	Rejection    string `json:"rejection,omitempty"`
+	Exhaustion   string `json:"exhaustion,omitempty"`
 	Limit        int    `json:"limit"`
 	Returns      string `json:"returns"`
 	Stops        string `json:"stops"`
@@ -185,7 +106,7 @@ func (p Plan) DraftDecision(loc Location, assigning bool) *DraftLoop {
 					return hint
 				}
 			}
-			if n.kind != "repeat" || path+"/round/1" != loc.Node || len(n.body) != 4 || loc.Round > n.count || i+1 >= len(fn.steps) || fn.steps[i+1].outcome != "exhausted" {
+			if n.kind != "repeat" || path+"/round/1" != loc.Node || len(n.body) != 4 || loc.Round > n.count || i+1 >= len(fn.steps) || fn.steps[i+1].ending.Outcome != "exhausted" {
 				continue
 			}
 			writer, gate := n.body[0], n.body[1]
@@ -194,7 +115,7 @@ func (p Plan) DraftDecision(loc Location, assigning bool) *DraftLoop {
 				!reference(writer.inputs["changes"], "state", "notes") || !reference(writer.inputs["previous"], "state", "previous") {
 				return nil
 			}
-			hint := &DraftLoop{Limit: n.count, Continuation: continuation}
+			hint := &DraftLoop{Exhaustion: fn.steps[i+1].ending.Reason, Limit: n.count, Continuation: continuation}
 			for _, condition := range n.body[2:] {
 				if condition.kind != "if" || condition.expr.op != "eq" || !reference(condition.expr.args[0], gate.id, "choice") || len(condition.other) != 0 || len(condition.body) != 1 || condition.body[0].kind != "end" {
 					return nil
@@ -204,8 +125,9 @@ func (p Plan) DraftDecision(loc Location, assigning bool) *DraftLoop {
 				if !slices.Contains(gate.choices, choice) {
 					return nil
 				}
-				if end.outcome == "rejected" {
+				if end.ending.Outcome == "rejected" {
 					hint.Stops = choice
+					hint.Rejection = end.ending.Reason
 				}
 				if reference(end.inputs["spec"], writer.id) && reference(end.inputs["approval"], gate.id) {
 					hint.Returns = choice

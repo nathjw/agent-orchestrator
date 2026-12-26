@@ -139,6 +139,14 @@ func TestWorkflowQueueDocument(t *testing.T) {
 				t.Fatalf("opening pending %v, request %s/%s, sends %d", pending, request.Phase, request.Outcome, l.lead.sends)
 			}
 			if outcome != "approve" {
+				view := inspectStable(h)
+				if view.Item != l.item.ID || view.Exit == nil || view.Exit.Reason == "" || view.Exit.Outcome != outcome || len(view.Signals) != 0 {
+					t.Fatal("expected a queue-owned ending without release", view.Exit)
+				}
+				if _, err := h.InspectDraft(h.ctx, h.id.Root, view.Run); err == nil {
+					t.Fatal("queue run offered a direct task draft")
+				}
+				recordInspection(t, "queue-"+outcome, view)
 				if request.Outcome != "failed" || h.view().State.Outcome != outcome {
 					t.Fatalf("request %s, run %s", request.Outcome, h.view().State.Outcome)
 				}

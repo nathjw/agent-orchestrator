@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const ReducerVersion = 2
@@ -59,18 +61,19 @@ type handler struct {
 	steps     []*node
 }
 type node struct {
-	with                                               Record
-	returns                                            string
-	workflow                                           string
-	id, kind, name, prompt, session, resource, outcome string
-	steady, final, review                              bool
-	result                                             *schema
-	inputs, next                                       bindings
-	expr                                               *expression
-	body, other                                        []*node
-	child                                              *program
-	forward, choices, notes                            []string
-	count                                              int
+	with                                      Record
+	returns                                   string
+	workflow                                  string
+	id, kind, name, prompt, session, resource string
+	ending                                    ExitEvidence
+	steady, final, review                     bool
+	result                                    *schema
+	inputs, next                              bindings
+	expr                                      *expression
+	body, other                               []*node
+	child                                     *program
+	forward, choices, notes                   []string
+	count                                     int
 }
 
 type compiler struct {
@@ -187,12 +190,11 @@ func (c *compiler) compile(id string, weight int, parallel, underWatch bool) *pr
 		d.fail("$", "canonical source too large")
 	}
 	s := d.types(c.base)
-	owner := ""
+	owner := id
+	if id == "ao.output@1" && c.Registry.OutputOwner != "" {
+		owner = c.Registry.OutputOwner
+	}
 	if d.Fields["agents"] != nil {
-		owner = id
-		if id == "ao.output@1" && c.Registry.OutputOwner != "" {
-			owner = c.Registry.OutputOwner
-		}
 		c.declareAgents(s, owner)
 	}
 	fn := &program{outputs: s.fields("$.outputs", d.Fields["outputs"], 0), emitted: map[string]bool{}}
@@ -293,7 +295,7 @@ func (b block) sequence(p string, v any, env scope) ([]*node, bool) {
 var fieldsByKind = map[string]string{
 	"agent": "id session prompt with returns", "action": "id with", "call": "id with forward roster",
 	"parallel": "id join", "transform": "id", "if": "then else", "human": "id with choices requireNotes",
-	"repeat": "initial steps next", "wait": "id", "emit": "value", "end": "",
+	"repeat": "initial steps next", "wait": "id", "emit": "value", "end": "reason guidance",
 }
 
 // Parallel branches and repeat bodies are mandatory. Conditional branches
@@ -322,18 +324,27 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	}
 	m := b.object(p, v)
 	n := &node{}
-	for _, k := range keys(m) {
-		if _, ok := fieldsByKind[k]; ok {
-			if n.kind != "" {
-				b.fail(p+"."+k, "multiple operations")
+	if _, end := m["end"]; end {
+		n.kind = "end"
+	} else {
+		for _, k := range keys(m) {
+			if _, ok := fieldsByKind[k]; ok {
+				if n.kind != "" {
+					b.fail(p+"."+k, "multiple operations")
+				}
+				n.kind = k
 			}
-			n.kind = k
+		}
+		if n.kind == "" {
+			b.fail(p, "missing operation")
 		}
 	}
-	if n.kind == "" {
-		b.fail(p, "missing operation")
+	value := m[n.kind]
+	fields := fieldsByKind[n.kind]
+	if _, scalar := value.(string); n.kind == "end" && !scalar {
+		fields = ""
 	}
-	b.closed(p, m, n.kind+" "+fieldsByKind[n.kind])
+	b.closed(p, m, n.kind+" "+fields)
 	if x, ok := m["id"]; ok {
 		n.id, _ = x.(string)
 		if !namePattern.MatchString(n.id) || env[n.id] != nil || slices.Contains([]string{"state", "event", "value"}, n.id) {
@@ -342,7 +353,6 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 	} else if strings.HasPrefix(fieldsByKind[n.kind], "id") && n.kind != "action" {
 		b.fail(p+".id", "required binding")
 	}
-	value := m[n.kind]
 	n.name, _ = value.(string)
 	path := p + "." + n.kind
 	switch n.kind {
@@ -560,7 +570,23 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 			if !slices.Contains([]string{"rejected", "insufficient", "exhausted"}, n.name) {
 				b.fail(path, "invalid outcome")
 			}
-			n.outcome = n.name
+			text := func(key string, limit int) string {
+				raw, present := m[key]
+				if !present {
+					return ""
+				}
+				v, _ := raw.(string)
+				if strings.TrimSpace(v) == "" || utf8.RuneCountInString(v) > limit || strings.IndexFunc(v, func(r rune) bool {
+					return unicode.IsControl(r) && r != '\n' && r != '\t'
+				}) >= 0 {
+					b.reject(p+"."+key, fmt.Sprintf("expected nonblank plain text up to %d characters", limit), "ending_text", fmt.Sprint(limit), "")
+				}
+				return v
+			}
+			n.ending = ExitEvidence{Workflow: b.owner, Outcome: n.name, Reason: text("reason", 500), Guidance: text("guidance", 1000)}
+			if n.ending.Guidance != "" && n.ending.Reason == "" {
+				b.reject(p+".reason", "provide a reason with guidance", "ending_reason", "", "")
+			}
 		} else {
 			n.inputs = b.bind(path, value, env, b.fn.outputs)
 			n.result = record(b.fn.outputs)

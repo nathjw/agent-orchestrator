@@ -1,3 +1,4 @@
+import { WorkflowEnding } from "../../renderer/components/WorkflowEnding";
 import { useWorkflowRun } from "../../renderer/hooks/useTaskWorkflow";
 import { projectRun } from "../../renderer/lib/workflow-run";
 import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
@@ -259,9 +260,10 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   </div>
   <button type="button" className="w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.title?<><span className="mb-1 block font-medium">{item.title}</span>{" "}<span className="line-clamp-4 text-muted-foreground">{item.promptPreview}</span></>:<span className="line-clamp-4">{item.promptPreview}</span>}</button>
   <div className="mt-1 flex flex-wrap items-center gap-1.5"><TaskTypeBadge type={item.taskType}/>{item.parallelisable&&<span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary" title="Can run alongside other work in this lane, up to the lane’s max concurrency.">Parallelisable</span>}</div>
-  {headline && <p className="mt-2 text-xs" role="status">
-   {label!==headline.title && <strong>{headline.title} · </strong>}{headline.reason} {headline.next}
-  </p>}
+  {headline && <div className="mt-2 text-xs" role="status">
+   {label!==headline.title && <strong>{headline.title} · </strong>}
+   {run.exit ? <WorkflowEnding reason={headline.reason} guidance={headline.guidance}/> : headline.reason} {headline.next}
+  </div>}
   <QueueRelations dependencies={item.dependencies} dependents={item.dependents}/>
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
   <div className="mt-2 space-y-1 text-xs text-muted-foreground">

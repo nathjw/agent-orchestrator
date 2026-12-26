@@ -110,13 +110,13 @@ export function consequence(step: Step, choice: string) {
 	const loop = step.draft;
 	const round = step.location?.round;
 	if (!loop || !round || round > loop.limit) return "Records this answer. The next step depends on the workflow.";
-	if (choice === loop.stops) return "Stops the run without an approved specification.";
+	if (choice === loop.stops) return loop.rejection ? "Stops the run. " + loop.rejection : "Stops the run.";
 	if (choice === loop.returns) {
-		if (loop.continuation === "implement") return "Passes this specification to the lead for implementation.";
+		if (loop.continuation === "implement") return "Passes this file to the lead for implementation.";
 		if (loop.continuation === "present") return "Returns this file for Planning acceptance. Coding won’t start.";
 		return "Returns this file to the calling workflow.";
 	}
-	if (round === loop.limit) return "Ends the run without an approved specification. There is no further draft.";
+	if (round === loop.limit) return "Ends the run. There is no further draft." + (loop.exhaustion ? " " + loop.exhaustion : "");
 	return "Sends this draft and your notes to the writer for draft " + (round + 1) + ".";
 }
 

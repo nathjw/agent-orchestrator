@@ -3651,7 +3651,7 @@ describe("ChatWorkspace timeline", () => {
 			currentEpoch: true, taskType: "planning", ...(presented ? {
 				waits: ["awaiting ao.taskCompleted"],
 				steps: [{ name: "ao.present", kind: "action", status: "settled", received: true, receipt: "accepted" }],
-			} : { steps: [], outcome: "insufficient", exit: { kind: "empty_findings", summary: reason } }) };
+			} : { steps: [], outcome: "insufficient", exit: { location: { node: "$/1" }, outcome: "insufficient", reason } }) };
 		vi.spyOn(workflowQueries, "useWorkflowRun").mockReturnValue({ connected: true,
 			query: { data, isFetchedAfterMount: true, dataUpdatedAt: 1 } } as unknown as ReturnType<typeof workflowQueries.useWorkflowRun>);
 		render(<QueryClientProvider client={new QueryClient()}>

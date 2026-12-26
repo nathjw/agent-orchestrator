@@ -108,7 +108,7 @@ func TestWorkflowTaskInputsIndependentOfGraph(t *testing.T) {
 	run := start(t, p, p.TaskInputs("compare", []any{}), true)
 	run.expect(run.send())
 	require.Equal(t, "rejected", run.s.Outcome)
-	require.Nil(t, p.ExplainExit(run.s))
+	require.Empty(t, run.s.Exit.Reason)
 }
 
 func TestWorkflowChildChecksComputedInputsOnEntry(t *testing.T) {

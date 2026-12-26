@@ -30,8 +30,9 @@ type RunWatch struct {
 	Exit     int64         `json:"exit,omitempty"`
 }
 type RunProblem struct {
-	Location flow.Location `json:"location,omitempty"`
-	Reason   string        `json:"reason"`
+	Exit     *flow.ExitEvidence `json:"exit,omitempty"`
+	Location flow.Location      `json:"location,omitempty"`
+	Reason   string             `json:"reason"`
 }
 type RunObservation struct {
 	Key      string       `json:"key"`
@@ -44,9 +45,10 @@ type RunObservation struct {
 	Subjects []RunSubject `json:"subjects,omitempty"`
 }
 type RunChange struct {
-	Location flow.Location `json:"location,omitempty"`
-	Kind     string        `json:"kind"`
-	Key      string        `json:"key,omitempty"`
+	Exit     *flow.ExitEvidence `json:"exit,omitempty"`
+	Location flow.Location      `json:"location,omitempty"`
+	Kind     string             `json:"kind"`
+	Key      string             `json:"key,omitempty"`
 }
 type RunWait struct {
 	Location flow.Location `json:"location,omitempty"`
@@ -157,7 +159,13 @@ func (out *Inspection) history(ctx context.Context, q *gen.Queries, p flow.Plan,
 					kind = "stopped"
 				}
 			}
-			event.Changes = append(event.Changes, RunChange{Location: p.Location(t.Path), Kind: kind, Key: t.Key})
+			loc := p.Location(t.Path)
+			if t.Exit != nil {
+				loc = t.Exit.Location
+			} else if t.Path != "$" && (kind == "rejected" || kind == "exhausted" || kind == "insufficient" || kind == "success") {
+				kind = "blocked"
+			}
+			event.Changes = append(event.Changes, RunChange{Location: loc, Kind: kind, Key: t.Key, Exit: t.Exit})
 		}
 		out.Events = append(out.Events, event)
 	}

@@ -31995,8 +31995,12 @@ components:
           - present
           - implement
           type: string
+        exhaustion:
+          type: string
         limit:
           type: integer
+        rejection:
+          type: string
         returns:
           type: string
         stops:
@@ -32023,24 +32027,24 @@ components:
       type: object
     WorkflowExitEvidence:
       properties:
-        condition:
+        guidance:
           type: string
-        end:
-          type: string
-        kind:
+        location:
+          $ref: '#/components/schemas/WorkflowLocation'
+        outcome:
           enum:
-          - empty_findings
+          - insufficient
+          - rejected
+          - exhausted
           type: string
-        summary:
+        reason:
           type: string
         workflow:
           type: string
       required:
-      - kind
       - workflow
-      - condition
-      - end
-      - summary
+      - location
+      - outcome
       type: object
     WorkflowFamily:
       properties:
@@ -32629,6 +32633,8 @@ components:
       type: object
     WorkflowRunChange:
       properties:
+        exit:
+          $ref: '#/components/schemas/WorkflowExitEvidence'
         key:
           type: string
         kind:
@@ -32836,6 +32842,8 @@ components:
       type: object
     WorkflowRunProblem:
       properties:
+        exit:
+          $ref: '#/components/schemas/WorkflowExitEvidence'
         location:
           $ref: '#/components/schemas/WorkflowLocation'
         reason:
@@ -33031,6 +33039,8 @@ components:
           $ref: '#/components/schemas/WorkflowSampleAnswer'
         detail:
           type: string
+        exit:
+          $ref: '#/components/schemas/WorkflowExitEvidence'
         location:
           $ref: '#/components/schemas/WorkflowLocation'
         output:
@@ -33045,6 +33055,8 @@ components:
       type: object
     WorkflowSimulationTrace:
       properties:
+        exit:
+          $ref: '#/components/schemas/WorkflowExitEvidence'
         filesPort:
           type: string
         graph:

@@ -291,9 +291,7 @@ func build(def Definition, catalogue []Definition, lead Role, queued, merge bool
 				wrapper.Fields["id"] = def.Ref
 				child := "ao.output@1"
 				inner, _ := Import(def.Source)
-				if inner.Fields["agents"] != nil {
-					r.OutputOwner = def.Ref
-				}
+				r.OutputOwner = def.Ref
 				inner.Fields["id"] = child
 				sources[child] = inner.Canonical()
 				var port string

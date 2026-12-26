@@ -250,6 +250,9 @@ func TestLinkedPanelRejectionReplay(t *testing.T) {
 	rejected := x.send(replies...)
 	replaced := x.step(facts(bHead, "reviewTarget"))
 	x.expect(replaced, "ao.reserveReview")
+	if len(rejected.State.HandlerExits) != 1 || len(replaced.State.HandlerExits) != 0 || replaced.State.Exit != nil {
+		t.Fatal("a superseded panel must not determine the current ending")
+	}
 	want, err := os.ReadFile("testdata/panel-rejection.trace")
 	if err != nil {
 		t.Fatal(err)

@@ -14,7 +14,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskmutation"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Store is the SQLite-backed persistence layer. It routes writes to a single
@@ -25,7 +24,6 @@ import (
 // CDC is captured by DB triggers (migration 0001), NOT by this layer: the store
 // never writes change_log, it only reads it for the CDC poller.
 type Store struct {
-	inspectionPlans   *workflow.InspectionPlans
 	workflowAgent     WorkflowAgentResolver
 	workflowPublisher WorkflowPublisherResolver
 	writeDB           *sql.DB
@@ -193,14 +191,13 @@ func (s *Store) conversationReader(ctx context.Context) *gen.Queries {
 // NewStore wraps an opened writer + reader *sql.DB (see Open) as a Store.
 func NewStore(writeDB, readDB *sql.DB) *Store {
 	return &Store{
-		inspectionPlans: &workflow.InspectionPlans{},
-		writeDB:         writeDB,
-		readDB:          readDB,
-		qw:              gen.New(writeDB),
-		qr:              gen.New(readDB),
-		queueReads:      gen.New(&queueReader{DB: readDB}),
-		writeMu:         newContextMutex(),
-		taskMutations:   &taskmutation.Gate{},
+		writeDB:       writeDB,
+		readDB:        readDB,
+		qw:            gen.New(writeDB),
+		qr:            gen.New(readDB),
+		queueReads:    gen.New(&queueReader{DB: readDB}),
+		writeMu:       newContextMutex(),
+		taskMutations: &taskmutation.Gate{},
 	}
 }
 

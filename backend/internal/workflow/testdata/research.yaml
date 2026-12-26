@@ -40,6 +40,8 @@ steps:
   - if: {empty: $material.claims}
     then:
       - end: insufficient
+        reason: "The readers found no evidence for an answer. No briefing was written."
+        guidance: "Review the source gaps and attach documents that address the question."
   - id: report
     agent: research-writer
     session: fresh

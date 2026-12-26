@@ -141,8 +141,8 @@ export function recovery(step: Step) {
 	};
 }
 
-function message(tone: Tone, title: string, reason: string, focus?: Card, next?: string) {
-	return { tone, title, reason, focus, next };
+function message(tone: Tone, title: string, reason: string, focus?: Card, next?: string, guidance?: string) {
+	return { tone, title, reason, focus, next, guidance };
 }
 type Message = ReturnType<typeof message>;
 
@@ -154,7 +154,7 @@ function actionMessage(run: Run, card: Card) {
 		const title = draft ? "Review draft " + draft + (step.draft ? " of " + step.draft.limit : "") : step.candidate ? "Review the proposed draft" : "Your decision" + (target ? " on " + target : " needed");
 		const question = step.name.length > 160 ? step.name.slice(0, 157) + "…" : step.name;
 		return message("attention", title, question, card, step.draft && draft === step.draft.limit ?
-			"This is the final draft. Asking for changes ends the run without an approved specification." :
+			"This is the final draft. There is no further revision." :
 			"Compare the evidence and choose how to continue.");
 	}
 	const info = recovery(step);
@@ -166,19 +166,18 @@ function actionMessage(run: Run, card: Card) {
 
 export function terminal(run: Run): Message | undefined {
 	if (run.currentEpoch === false) return message("skipped", "Earlier run", "This run was replaced. Open the current task for live progress.");
-	if (run.exit && run.outcome) return message("skipped",
-		"No supported findings",
-		run.exit.summary, undefined, run.item ? "Review the work item in the queue." : run.lifecycle === "open" ? "The task is still open." : undefined);
-	if (run.outcome === "insufficient") return message("skipped", "Run ended", "AO recorded insufficient evidence. The reason is unavailable.",
-		undefined, run.lifecycle === "open" ? "The task is still open." : undefined);
+	if (run.outcome === "insufficient" || run.outcome === "rejected" || run.outcome === "exhausted") {
+		const outcome = { insufficient: "Insufficient", rejected: "Rejected", exhausted: "Limit reached" }[run.outcome];
+		const exit = run.exit?.outcome === run.outcome ? run.exit : undefined;
+		return message("skipped", outcome, exit?.reason || "The reason is unavailable.", undefined,
+			run.lifecycle === "open" ? "The task is still open." : run.lifecycle ? "Task · " + run.lifecycle.replaceAll("_", " ") : undefined, exit?.guidance);
+	}
 	const merged = run.pullRequests?.filter(p => p.state === "merged");
 	if (run.outcome === "success" && merged?.length === 1 && run.pullRequests?.length === 1)
 		return message("merged", prName(run, merged[0].url) + " merged", run.lifecycle === "completed" ? "The task is complete." : "The workflow finished successfully.");
 	if (run.outcome === "success") return message("done", "Run complete",
 		run.lifecycle === "completed" ? "The task closed." : "The workflow finished successfully.");
 	if (run.outcome === "stopped" || run.lifecycle === "stopped") return message("skipped", "Run stopped", "Earlier work remains available in Activity.");
-	if (run.outcome === "exhausted") return message("blocked", "Revision limit reached", "Review the last draft before starting a new task.");
-	if (run.outcome === "rejected") return message("blocked", "Decision rejected", "Review the decision notes before starting new work.");
 	if (run.outcome) return message("skipped", "Run ended", "The workflow ended. Its reason is unavailable.");
 	if (run.lifecycle === "archived") return message("skipped", "Task archived", "Review the recorded work in Activity.");
 	if (run.lifecycle === "completed") return message("done", "Task complete", "The task closed.");
@@ -507,7 +506,7 @@ export function describeRun(run: Run, steps: Card[], panels: Panel[], native: Ca
 	if (stale && run.currentEpoch !== false) {
 		const last = headline.focus?.requestId ? headline.title + " · " + subject(run, headline.focus) : headline.title;
 		headline = message("unknown", running.length || activePanels.some(p => p.split.review) ? "Connection lost during review" : "Run status unavailable",
-			"Last known state · " + last + ". " + (run.exit ? run.exit.summary + " " : "") + "Reconnect to refresh.", headline.focus);
+			"Last known state · " + last + ". " + (run.exit?.reason ? run.exit.reason + " " : "") + "Reconnect to refresh.", headline.focus);
 	} else if (run.currentEpoch !== false) {
 		const extra = [
 			!end && actions.length > 1 && (actions.length - 1) + " more waiting for you.",

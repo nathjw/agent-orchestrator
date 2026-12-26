@@ -180,7 +180,8 @@ func TestWorkflowOpenResearch(t *testing.T) {
 				require.Empty(t, task.PlanningResults)
 				require.Equal(t, trace.Status, view.Outcome)
 				require.NotNil(t, view.Exit)
-				require.Equal(t, trace.Reason, view.Exit.Summary)
+				require.Equal(t, ref, view.Exit.Workflow)
+				require.Equal(t, trace.Reason, view.Exit.Reason)
 				recordInspection(t, "open-empty", view)
 				return
 			}

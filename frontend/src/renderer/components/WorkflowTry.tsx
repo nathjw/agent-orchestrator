@@ -16,6 +16,7 @@ import { workflowIcon } from "./WorkflowThumbnail";
 import { codeBlock, subtle } from "./AgentTemplateSummary";
 
 import { taskRequirements } from "./WorkflowBriefing";
+import { WorkflowEnding } from "./WorkflowEnding";
 import { SampleReply } from "./WorkflowTryReply";
 
 type Schema = components["schemas"];
@@ -164,6 +165,7 @@ function target(trace: Trace, at: number) {
 }
 
 function caption(step: Step, node?: Node) {
+	if (step.exit) return;
 	if (step.answer) {
 		if (node?.kind === "human") return label(step.answer.value);
 		if (step.title === "Sample event") return operation(step.answer.value);
@@ -237,8 +239,9 @@ function Playback({ trace, position, move, submit, submitted }: {
 					<span className={subtle}>Step {inspect + 1} · {node?.workflow ?? trace.graph?.root}{step.location.round ? " · Round " + step.location.round : ""}</span>
 					{inspect !== active && <Button size="sm" variant="outline" onClick={() => go(at)}>Back to current</Button>}
 				</div>
-				<h2 className="text-lg font-semibold">{step.title}{caption(step, node) && " · " + caption(step, node)}</h2>
+				<h2 className="text-lg font-semibold">{step.exit ? label(step.exit.outcome) : step.title}{caption(step, node) && " · " + caption(step, node)}</h2>
 				{!!step.location.calls?.length && <p className={subtle}>{step.location.calls.join(" → ")}</p>}
+				{step.exit && <WorkflowEnding {...step.exit} />}
 				{node?.condition && <p>Tested {node.condition}</p>}
 				{step.output && <pre className={codeBlock}>{pretty(step.output)}</pre>}
 				{awaiting && status === "invalid" && <p role="alert" className="text-destructive">{technical(trace.reason)}</p>}
@@ -252,7 +255,7 @@ function Playback({ trace, position, move, submit, submitted }: {
 		</div>
 		<footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border px-3 py-2">
 			<div role="status" className="min-w-0 max-h-16 overflow-auto text-xs">
-				Step {at + 1}{finite && " of " + steps.length} · {reached ? trace.reason : "In progress"}
+				Step {at + 1}{finite && " of " + steps.length} · {reached ? trace.exit ? label(status) : trace.reason : "In progress"}
 			</div>
 			<div className="flex flex-wrap items-center gap-1">
 				<Button size="sm" variant="ghost" onClick={() => go(0)}><RotateCcw />Restart</Button>
@@ -280,7 +283,7 @@ function Request({ request: r, node, round }: { request: Schema["WorkflowSampleR
 			<p className="whitespace-pre-wrap">{agent.instructions}</p>
 		</div>}
 		{r.prompt && <div><strong>Step prompt</strong><p className="whitespace-pre-wrap">{r.prompt}</p></div>}
-		{r.loop && <p>Draft {round} of {r.loop.limit}. {label(r.loop.returns)} returns the file. {label(r.loop.stops)} stops the workflow. {round === r.loop.limit ? "Another revision ends the workflow without approval." : "A revision sends the file and notes back to the writer."}</p>}
+		{r.loop && <p>Draft {round} of {r.loop.limit}. {label(r.loop.returns)} returns the file. {label(r.loop.stops)} stops the workflow. {r.loop.rejection} {round === r.loop.limit ? "Another revision ends the workflow. " + (r.loop.exhaustion ?? "") : "A revision sends the file and notes back to the writer."}</p>}
 		{r.inputs && <dl className="divide-y divide-border rounded-lg border border-border bg-background px-3">
 			{Object.entries(r.inputs).map(([name,value]) => <div key={name} className="py-2">
 				<dt className="font-medium">{port(name)} {r.origins?.[name] && <span className={subtle}>from {r.origins[name]}</span>}</dt>

@@ -94,6 +94,22 @@ Only ready attachments count. Choose **0** to explicitly allow a question alone.
 
 Validate and publish a new version to change future tasks. A caller passing an input unchanged to an unconditional call must declare at least the same guarantees. The engine checks the actual arguments at every call. You can save an incomplete workflow work item as a draft. Enter the brief and attach the required files before approval.
 
+#### Explain why a workflow ended
+
+Select an End step and choose **Insufficient**, **Rejected** or **End after the last attempt**. Enter **What happened?** (up to 500 characters) and optionally a **Suggested next step** (up to 1,000). The preview shows literal text. A suggestion requires a reason. Leave both blank to report just the outcome.
+
+```yaml
+- if: {empty: $material.findings}
+  then:
+    - end: insufficient
+      reason: "No supported findings were returned."
+      guidance: "Review the gaps and narrow the question."
+```
+
+Each path can explain the same outcome differently. **Run**, **Activity**, **Try workflow** and `ao workflows run SESSION` use the ending that ran, even inside a called workflow. Updating the definition leaves previous runs unchanged. A handler can stop while its parent keeps running.
+
+An ended run can leave its task open. Inspect the completed work and gaps before deciding what to do. Guidance cannot approve work or release a queue item. Open the owning work item for queued work. Where offered, a new draft retains the question and leaves the files on the original task.
+
 #### Research a question or analyse documents
 
 Open the host’s **Workflows → Examples** for the project, or choose **Browse workflow examples** in a new Planning task. Check the project ID if two projects have the same name.

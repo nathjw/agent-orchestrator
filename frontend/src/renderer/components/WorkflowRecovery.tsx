@@ -55,7 +55,8 @@ function DraftActions({ run, hostId, projectId, id }: {
 			});
 			if (controller.signal.aborted) return;
 			if (error || !data || data.run !== run.run || data.epoch !== run.epoch || data.snapshot !== run.snapshot ||
-				!data.currentEpoch || data.active || data.item || data.lifecycle !== "open" || data.exit?.kind !== run.exit?.kind) {
+				!data.currentEpoch || data.active || data.item || data.lifecycle !== "open" || !data.graphAvailable ||
+				!data.exit || data.exit.outcome !== run.outcome || data.exit.location.node !== run.exit?.location.node) {
 				setError("Check the current run and your access before opening a draft.");
 				return;
 			}

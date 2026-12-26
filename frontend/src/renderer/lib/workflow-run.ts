@@ -32,6 +32,7 @@ export type Card = Status & {
 	at?: number;
 	started?: number;
 	note?: string;
+	exit?: Run["exit"];
 };
 export type Panel = { split: Card; branches: Card[]; join: Card; after?: Card; before?: Card };
 
@@ -53,7 +54,6 @@ function name(value: string) {
 // The setting belongs to future automatic work. A concrete command or result
 // at the same location has its own state, even after consent changes.
 function unrecorded(run: Run, node: Node, watch: Node | undefined, ended: boolean, stale: boolean): Status {
-	if (run.exit?.condition === node.id || run.exit?.end === node.id) return status("done", "Ended here");
 	if (ended) return status("unknown", "No record");
 	if (stale) return status("unknown", "Last status unavailable");
 	const event = watch?.name;
@@ -82,7 +82,7 @@ export function nodeTitle(node: Node) {
 		case "transform": return node.combines?.length ? "Combine " + node.combines.map(c => label(c).toLowerCase()).join(" and ") : node.name?.startsWith("concat ") ? "Combine " + name(node.name.slice(7)).toLowerCase() :
 			"Prepare " + port(node.binding || "inputs").toLowerCase();
 		case "repeat": return "Repeat up to " + node.limit + " times";
-		case "end": return node.name === "exhausted" ? "Stop at the revision limit" : node.name ? "End · " + name(node.name) : "Finish with the task result";
+		case "end": return node.name === "exhausted" ? "Stop at the limit" : node.name ? "End · " + name(node.name) : "Finish with the task result";
 		case "emit": return "Pass on the " + (node.name === "ready" ? "readiness" :
 			node.name === "opened" ? "new PR" : node.name === "merged" ? "merge" : name(node.name ?? "result").toLowerCase()) + " update";
 		case "agent": if (node.name === "task.lead") return name(node.name); break;
@@ -170,9 +170,7 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		if (watch) watches.set(node.id, watch);
 		const children = responses.get(node.id);
 		const action = children?.length === 1 && children[0].kind === "action" ? children[0].name : undefined;
-		const title = run.exit?.condition === node.id ?
-			"Checked the readers’ findings" :
-			action === "ao.requestNativeReview" ? "Ask your reviewers" :
+		const title = action === "ao.requestNativeReview" ? "Ask your reviewers" :
 			action === "ao.merge" && run.autoMerge === true ? "Merge when ready" :
 			action ? name(action) : nodeTitle(node);
 		definitions.set(node.id, add({ id: "node:" + node.id, node, title,
@@ -321,7 +319,9 @@ export function projectRun(run: Run, stale = false, live?: ReturnType<typeof des
 		text: stale ? "Last known" : run.currentEpoch === false ? "Earlier run" : run.outcome === "success" ? "Finished" : headline.title }) : undefined;
 	// Historical projections use the live selection and permissions, mapped
 	// to their own card objects for identity-based UI selection.
-	const current = definitions.get(run.exit?.condition ?? "") ?? outcome ?? cards.get(presentation.focus?.id ?? "");
+	const ending = run.exit && transitions.findLast(c => c.exit && !c.exit.location.handler &&
+		c.exit.location.node === run.exit?.location.node && c.exit.outcome === run.outcome);
+	const current = ending ?? outcome ?? cards.get(presentation.focus?.id ?? "");
 	const actions = presentation.actions.map(c => cards.get(c.id)!);
 	return { ended: !!ended, exit: run.exit, cards, map, partial, trails, definitions, edges, outcome, steps, panels, waiting, native, activity, presentation, ...presentation, actions, current };
 }
