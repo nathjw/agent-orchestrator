@@ -206,9 +206,11 @@ func checkAgentConversation(ctx context.Context, q *gen.Queries, id domain.Sessi
 	if conv.Model.String != role.Agent.Model || conv.ReasoningEffort.String != role.Agent.Effort {
 		return conversationProblem("Chat settings changed. Check the original model and effort.")
 	}
-	visible, err := q.WorkflowTurnInHistory(ctx, gen.WorkflowTurnInHistoryParams{ConversationID: conv.ID, TurnID: turn})
+	visible, err := q.WorkflowTurnInHistory(ctx, gen.WorkflowTurnInHistoryParams{
+		ConversationID: conv.ID, TurnID: turn, ResetItemID: domain.ConversationContextResetProviderItemID(id),
+	})
 	if err == nil && !visible {
-		return conversationProblem("Earlier turn is missing from active chat history. Inspect the original conversation before starting a new run.")
+		return conversationProblem("Cannot verify the earlier turn in the active chat context. Inspect the original conversation before starting a new run.")
 	}
 	if err != nil {
 		return agentProofError(err)
@@ -320,7 +322,7 @@ func inspectConversation(run Run, e flow.Effect, cmd gen.WorkflowCommand, w gen.
 	case cmd.Status == "settled" || w.Phase == "finished":
 		v.State, v.Reason = "blocked", "No confirmed turn. Check the original assignment."
 		var receipt flow.Response
-		if v.Previous != "" && decode(cmd.Receipt, &receipt) == nil && receipt.ConversationBlocked {
+		if decode(cmd.Receipt, &receipt) == nil && receipt.ConversationBlocked {
 			v.Reason = receipt.Failure
 		}
 	case v.Previous != "":

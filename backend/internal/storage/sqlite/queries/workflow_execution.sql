@@ -424,13 +424,30 @@ UPDATE workflow_commands SET agent_request=sqlc.arg(agent_request),review_pass=s
  WHERE workflow_commands.effect_key=sqlc.arg(effect_key) AND workflow_commands.generation=sqlc.arg(generation) AND workflow_commands.status='claimed' AND workflow_commands.superseded=0 AND workflow_commands.agent_request='';
 
 -- name: RetireUndeliveredAgent :execrows
--- A superseded send cancelled before acceptance never occupied a turn.
--- Keep the work tombstone, but release its predecessor for the next head.
+-- Keep the work tombstone, but release its predecessor when the work
+-- never reached Chat or Chat cancelled the exact queued send before dispatch.
 UPDATE workflow_commands SET status='retired',agent_previous='',expires=0
- WHERE effect_key=? AND generation=? AND superseded AND result_turn='' AND resource<>''
- AND EXISTS (SELECT 1 FROM coordination_work_requests w WHERE w.id=workflow_commands.agent_request
-  AND w.phase='finished' AND w.outcome='cancelled' AND w.target_turn_id='' AND w.accepted_at IS NULL
-  AND (w.operation='send' OR w.target_session_id=''));
+ WHERE effect_key=sqlc.arg(effect_key) AND generation=sqlc.arg(generation)
+ AND superseded AND result_turn='' AND resource<>''
+ AND EXISTS (
+    SELECT 1 FROM coordination_work_requests w
+    WHERE w.id=workflow_commands.agent_request AND w.wake_suppressed AND w.blocked_reason=''
+      AND w.phase='finished' AND w.outcome='cancelled' AND (
+        (w.target_turn_id='' AND w.accepted_at IS NULL AND (w.operation='send' OR w.target_session_id=''))
+        OR (w.operation='send' AND w.target_mode='chat' AND EXISTS (
+            SELECT 1 FROM conversation_turns t
+            JOIN conversation_messages m ON m.turn_id=t.id AND m.conversation_id=t.conversation_id
+            JOIN coordination_work_requests prev ON prev.id=workflow_commands.agent_previous
+            WHERE t.id=w.target_turn_id AND t.handled_by_session_id=w.target_session_id
+              AND prev.target_session_id=w.target_session_id AND prev.caller_session_id=w.caller_session_id
+              AND m.client_message_id=sqlc.arg(client_message_id) AND m.sender_session_id=w.caller_session_id
+              AND m.role='user' AND m.origin='automation' AND NOT m.authored_by_user
+              AND t.state='cancelled' AND t.started_at IS NULL AND t.promotion_started_at IS NULL
+              AND t.promoted_to_turn_id IS NULL AND NOT t.batched_input
+              AND t.provider_input_text='' AND t.provider_turn_id=''
+        ))
+      )
+ );
 
 -- name: WorkflowAgentCommand :one
 SELECT * FROM workflow_commands WHERE agent_request=? AND agent_request<>'';

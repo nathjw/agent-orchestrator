@@ -707,7 +707,10 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     UNION ALL
     SELECT b.parent_branch_id, min(p.max_sequence, b.fork_after_sequence)
     FROM active_path p JOIN conversation_branches b ON b.id=p.branch_id
-    WHERE b.parent_branch_id IS NOT NULL
+    -- Only cross forks that preserve provider history. A native fork
+    -- after an approximate replay cannot restore its lost ancestors.
+    WHERE b.parent_branch_id IS NOT NULL AND b.conversation_id=?2
+      AND b.strategy IN ('', 'native', 'full_transfer') AND NOT b.replay_truncated
 )
 SELECT EXISTS (
     SELECT 1 FROM conversation_messages m
@@ -715,18 +718,25 @@ SELECT EXISTS (
     JOIN conversation_turns t ON t.id=m.turn_id
     WHERE t.id=?1 AND t.conversation_id=?2
       AND t.rolled_back_at IS NULL AND t.promoted_to_turn_id IS NULL AND m.role='user'
+      AND NOT EXISTS (
+          SELECT 1 FROM conversation_activities a
+          JOIN active_path reset ON reset.branch_id=a.branch_id AND a.sequence<=reset.max_sequence
+          WHERE a.conversation_id=m.conversation_id AND a.sequence>m.sequence
+            AND a.kind='system' AND a.provider_item_id=?3
+      )
 )
 `
 
 type WorkflowTurnInHistoryParams struct {
 	TurnID         string
 	ConversationID string
+	ResetItemID    string
 }
 
 // Historical receipts survive rollbacks and branch changes. A continuation
 // additionally needs the predecessor on the live path through every fork.
 func (q *Queries) WorkflowTurnInHistory(ctx context.Context, arg WorkflowTurnInHistoryParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, workflowTurnInHistory, arg.TurnID, arg.ConversationID)
+	row := q.db.QueryRowContext(ctx, workflowTurnInHistory, arg.TurnID, arg.ConversationID, arg.ResetItemID)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

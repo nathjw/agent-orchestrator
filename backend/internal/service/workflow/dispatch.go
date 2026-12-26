@@ -372,7 +372,10 @@ func (c *Coordinator) finish(ctx context.Context, claim Claim, result Result) er
 			return ErrStale
 		}
 		if cmd.Superseded && claim.Effect.Session == "reuse" && !result.Unknown {
-			n, err := q.RetireUndeliveredAgent(ctx, gen.RetireUndeliveredAgentParams{EffectKey: cmd.EffectKey, Generation: cmd.Generation})
+			n, err := q.RetireUndeliveredAgent(ctx, gen.RetireUndeliveredAgentParams{
+				EffectKey: cmd.EffectKey, Generation: cmd.Generation,
+				ClientMessageID: domain.CoordinationWorkDeliveryID(cmd.AgentRequest),
+			})
 			if err != nil || n == 1 {
 				return err
 			}

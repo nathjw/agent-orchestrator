@@ -346,18 +346,19 @@ func (a *Implementation) launchAgent(ctx context.Context, c Claim, pass string) 
 		if cmd.AgentPrevious != "" {
 			target, err = priorAgent(ctx, q, c.Run, a.Plan, e, cmd.AgentPrevious)
 			if errors.Is(err, coordination.ErrAssignmentRevoked) {
+				// Reject the binding transaction. This occurrence gets a
+				// failure receipt, but never reserved coordination work.
 				blocked = conversationReason(err)
-				return nil
 			}
 			return err
 		}
 		return nil
 	})
+	if blocked != "" && errors.Is(err, coordination.ErrAssignmentRevoked) {
+		return Result{Failure: blocked, conversationBlocked: true}
+	}
 	if err != nil {
 		return Result{Unknown: true, Failure: err.Error()}
-	}
-	if blocked != "" {
-		return Result{Failure: blocked, conversationBlocked: true}
 	}
 	input := coordination.Input{CallerSessionID: c.Root, WorkflowGeneration: c.Generation, Operation: "spawn", NotificationPolicy: "on-completion", RequestID: key}
 	if target != "" {
