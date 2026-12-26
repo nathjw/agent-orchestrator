@@ -95,7 +95,12 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 	}
 	const issue = diagnostic(error);
 	const ports = Object.entries(trace?.ports ?? {});
-	const extra = ports.filter(([k]) => k !== trace?.promptPort && k !== trace?.filesPort);
+	// Earlier API v1 simulators always read these two canonical ports from
+	// the top-level replay fields. Current traces explicitly identify them.
+	const legacy = trace?.requirements === undefined ? trace?.ports : undefined;
+	const promptPort = trace?.promptPort ?? (legacy?.prompt?.replace(/\?$/, "") === "Text" ? "prompt" : undefined);
+	const filesPort = trace?.filesPort ?? (legacy?.files?.replace(/\?$/, "") === "Artifact[]" ? "files" : undefined);
+	const extra = ports.filter(([k]) => k !== promptPort && k !== filesPort);
 	return <Dialog open={open} onOpenChange={value => {
 		show(value);
 		if (!value) abort();
@@ -127,8 +132,8 @@ export function WorkflowTry({ scope, definition, repair, disabled }: Props) {
 					<details className="min-w-0 open:w-full">
 						<summary className="cursor-pointer font-medium">Sample inputs</summary>
 						<div className="grid gap-3 py-2 @2xl:grid-cols-2">
-							{trace.promptPort && <label>Sample prompt<textarea className={field} rows={2} value={form.prompt} onChange={e => change({ ...form, prompt: e.target.value })} /></label>}
-							{form.scenario === "No source files" ? <p>This example leaves the file list empty.</p> : trace.filesPort && <label>Mock files · comma-separated names<input className={field} value={form.files} onChange={e => change({ ...form, files: e.target.value })} /></label>}
+							{promptPort && <label>Sample prompt<textarea className={field} rows={2} value={form.prompt} onChange={e => change({ ...form, prompt: e.target.value })} /></label>}
+							{form.scenario === "No source files" ? <p>This example leaves the file list empty.</p> : filesPort && <label>Mock files · comma-separated names<input className={field} value={form.files} onChange={e => change({ ...form, files: e.target.value })} /></label>}
 							{(extra.length > 0 || form.inputs !== "") && <label>Other inputs · JSON or YAML
 								<span className={"block " + subtle}>{extra.length
 									? extra.map(([k, v]) => k + " · " + dataType(v)).join(", ") + ". Use sample:design.md for a file."

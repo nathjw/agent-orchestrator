@@ -659,13 +659,13 @@ it("uses the published minimum for renamed inputs and offers only known compatib
 
 it("previews with the preceding API v1 host without sending count fields", async () => {
 	const ref = "lab.legacy@1";
-	const definition = { ref, published: true, taskType: "planning" };
+	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: false };
 	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
 	api.post.mockImplementation(async (_, { body }) => {
 		if (Object.keys(body.launch).some(k => !["taskType", "queued", "autoMerge", "draft", "hasFiles"].includes(k))) {
 			return { error: { message: "Invalid definition request" } };
 		}
-		return { data: { definition, width: 1, maxTurns: 1 } };
+		return { data: { definition, missingSourceFiles: false, width: 1, maxTurns: 1 } };
 	});
 	const valid = vi.fn();
 	const cache = new QueryClient();
@@ -679,4 +679,34 @@ it("previews with the preceding API v1 host without sending count fields", async
 	view.rerender(form(["one"]));
 	await waitFor(() => expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(true));
 	expect(screen.queryByText(/Files optional/)).toBeNull();
+});
+
+it.each(["catalogue", "preview", "issue"])("honors the older API v1 %s file flag across edits and draft saving", async source => {
+	const ref = "lab.document@1";
+	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: source === "catalogue" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
+	api.post.mockImplementation(async (_, { body }) => ({ data: {
+		definition: { ...definition, requiresSourceFiles: source === "preview" },
+		missingSourceFiles: source === "issue" && !body.launch.hasFiles, width: 1, maxTurns: 1,
+	} }));
+	const valid = vi.fn();
+	const ready = () => valid.mock.calls.at(-1)?.[0];
+	const cache = new QueryClient();
+	const form = (ids: string[], draft = false) => <QueryClientProvider client={cache}>
+		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
+			draft={draft} queueAutoMerge={false} onChange={vi.fn()} onValidityChange={valid}
+			files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
+	</QueryClientProvider>;
+	const view = render(form([]));
+	await screen.findByText("Add 1 more file");
+	expect(ready()).toBe(false);
+	view.rerender(form(["one"]));
+	await waitFor(() => expect(ready()).toBe(true));
+	expect(screen.queryByText("Add 1 more file")).toBeNull();
+	view.rerender(form([]));
+	await screen.findByText("Add 1 more file");
+	expect(ready()).toBe(false);
+	view.rerender(form([], true));
+	await screen.findByText(/before approval/);
+	await waitFor(() => expect(ready()).toBe(true));
 });

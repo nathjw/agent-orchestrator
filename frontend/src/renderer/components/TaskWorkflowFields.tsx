@@ -75,6 +75,14 @@ function WorkflowSelect<T extends string>({
 	);
 }
 
+// Older API v1 hosts only reported positive file requirements. A missing
+// or false flag says nothing about whether a question alone is supported.
+function legacyFileMinimum(definition?: components["schemas"]["WorkflowDefinition"], preview?: components["schemas"]["WorkflowPreview"]) {
+	const required = [definition, preview?.definition].some(d => d && "requiresSourceFiles" in d && d.requiresSourceFiles === true);
+	const missing = preview && "missingSourceFiles" in preview && preview.missingSourceFiles === true;
+	return required || missing ? 1 : undefined;
+}
+
 function selectedFallback(value: WorkflowDraft, refs: string[]) {
 	return (
 		(!value.taskType || value.taskType === "implementation") &&
@@ -223,9 +231,11 @@ export function TaskWorkflowFields({
 		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
 	const ready = !panel || (!!panel.key && !panel.blocker && !panel.rows?.some(row => row.blocker) && (panel.matches || applied));
 	const contract = taskRequirements(definition) ?? taskRequirements(preview?.definition);
-	const summary = definition && briefingRequirement(definition);
+	const legacyMinimum = catalogue.data?.launchInputs ? undefined : legacyFileMinimum(definition, preview);
+	const summary = definition && (briefingRequirement(definition) ??
+		(legacyMinimum && requirementText({ type: "Artifact[]", minItems: legacyMinimum })));
 	const fileIssue = preview?.inputIssues?.find(issue => issue.code === "min_items");
-	const minimum = contract?.files.minItems ?? fileIssue?.minimum;
+	const minimum = contract?.files.minItems ?? fileIssue?.minimum ?? legacyMinimum;
 	const remaining = Math.max(0, (minimum ?? 0) - fileCount);
 	const editable = !defaultsOnly && !readOnly;
 	const missing = editable && (remaining > 0 || !!fileIssue);

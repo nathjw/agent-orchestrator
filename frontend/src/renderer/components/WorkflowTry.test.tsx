@@ -170,3 +170,31 @@ it.skipIf(!dir)("engine inspections · missing input shows a remedy without a fi
 	expect(issue).toHaveTextContent("No steps ran");
 	expect(screen.queryByRole("button", { name:"Play" })).toBeNull();
 });
+
+it.each(["", "?"])("replays edited canonical sample inputs from older API v1 traces (%s)", async optional => {
+	const user = userEvent.setup();
+	const ports = { prompt: "Text" + optional, files: "Artifact[]" + optional };
+	host.POST.mockResolvedValue({ data: { ports, scenario: "Example", scenarios: ["Example"], status: "invalid", steps: [] } });
+	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByText("Sample inputs"));
+	fireEvent.change(screen.getByLabelText("Sample prompt"), { target: { value: "Edited question" } });
+	fireEvent.change(screen.getByLabelText(/Mock files/), { target: { value: "notes.md, data.csv" } });
+	expect(screen.queryByLabelText(/Other inputs/)).toBeNull();
+	await user.click(button("Replay example"));
+	expect(host.POST.mock.calls[1][1].body).toMatchObject({ prompt: "Edited question", files: ["notes.md", "data.csv"], inputs: "" });
+});
+
+it.each([
+	{ name: "older ports with incompatible types", trace: { ports: { prompt: "Int", files: "Text[]" } } },
+	{ name: "current ports without a task binding", trace: { ports: { prompt: "Text", files: "Artifact[]" }, requirements: {} } },
+])("leaves $name in Other inputs", async ({ trace }) => {
+	const user = userEvent.setup();
+	host.POST.mockResolvedValue({ data: { ...trace, scenario: "Sample", scenarios: ["Sample"], status: "invalid", steps: [] } });
+	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByText("Sample inputs"));
+	expect(screen.queryByLabelText("Sample prompt")).toBeNull();
+	expect(screen.queryByLabelText(/Mock files/)).toBeNull();
+	expect(screen.getByLabelText(/Other inputs/)).toBeVisible();
+});
