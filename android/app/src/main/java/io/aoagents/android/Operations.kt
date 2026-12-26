@@ -32,6 +32,34 @@ internal class Operation private constructor(
                     fields()
                     Operation(route("projects"))
                 }
+                "listSessions" -> {
+                    fields("project", "active", "kind", "limit", "cursor")
+                    val project = args.text("project")
+                    require(project.isEmpty() || segment.matches(project))
+                    val active = args["active"] as? Boolean ?: fail(Status.CANCELLED)
+                    val kind = args.text("kind")
+                    require(kind == "worker" || kind == "orchestrator")
+                    val limit = args.positive("limit")
+                    require(limit <= 50)
+                    val cursor = args.text("cursor")
+                    require(Regex("[A-Za-z0-9_-]{0,1024}").matches(cursor))
+                    val url = route("sessions").newBuilder()
+                        .addQueryParameter("active", active.toString())
+                        .addQueryParameter("kind", kind)
+                        .addQueryParameter("limit", limit.toString())
+                    if (project.isNotEmpty()) url.addQueryParameter("project", project)
+                    if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
+                    Operation(url.build())
+                }
+                "getSession", "listTaskAgents" -> {
+                    fields("sessionId")
+                    val suffix = if (name == "listTaskAgents") "/task-agents" else ""
+                    Operation(route("sessions/${args.identifier("sessionId")}$suffix"))
+                }
+                "listTaskGroups" -> {
+                    fields("projectId")
+                    Operation(route("projects/${args.identifier("projectId")}/task-groups"))
+                }
                 "events" -> {
                     fields()
                     Operation(route("events").newBuilder().addQueryParameter("after", "latest").build(), stream = true)

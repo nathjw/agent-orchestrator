@@ -13,13 +13,20 @@ type Output<K extends keyof operations> = operations[K]["responses"] extends
 	{ 200: { content: { "application/json": infer T } } } ? T :
 	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T : never;
 
+export type Session = Schema["ControllersSessionView"];
+export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
 export type Scope = Readonly<{ handle: string; generation: string }>;
 export type Change = { type: string; seq: string; projectId: string; sessionId: string };
 type Attachment = Required<Pick<Schema["WorkQueueAttachmentInput"], "name" | "mimeType" | "data">>;
 type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "prompt" | "clientRequestId">> &
 	{ draft: true; attachments?: [Attachment] };
+type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"]>;
 interface Reads {
+	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & { active: boolean };
+	getSession: Path<"getSession">;
+	listTaskAgents: Path<"listTaskAgents">;
+	listTaskGroups: Path<"listTaskGroups">;
 	listProjects: Record<string, never>;
 	getProjectWorkQueue: Path<"getProjectWorkQueue">;
 	getWorkQueueItem: Path<"getWorkQueueItem">;

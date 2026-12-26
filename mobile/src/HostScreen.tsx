@@ -1,6 +1,7 @@
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useProjects, ProjectList } from "./useProjects";
+import { useProjects, ProjectStatus } from "./useProjects";
+import { ProjectHome } from "./ProjectHome";
 import type { PairedClient } from "./client";
 import { Frame } from "./Shell";
 import { Workspace } from "./Workspace";
@@ -94,6 +95,7 @@ export function useHosts() {
 type Props = { port: NativePort; initial: Snapshot; view?: string };
 export function HostScreen({ port, initial, view }: Props) {
 	const size = useWindow();
+	const [managing, manage] = useState(!!initial.editor);
 	const [discard, setDiscard] = useState(false);
 	const scroll = useRef<HTMLElement>(null);
 	const [snapshot, setSnapshot] = useState(initial);
@@ -178,6 +180,7 @@ export function HostScreen({ port, initial, view }: Props) {
 				return;
 			}
 			const paired = command.op === "pair" && next && next.hosts.length > hosts.length;
+			if (paired || command.op === "select" && !result.error) manage(false);
 			if (paired) {
 				navigate();
 				setNotice(!result.error ? "Phone paired and verified." :
@@ -218,17 +221,19 @@ export function HostScreen({ port, initial, view }: Props) {
 		}
 	}, [active, selected?.status, showing]);
 
+	const browse = !!feed.data && !showing && !managing && !!selected;
 	function back() {
 		if (busy === "forget") return true;
 		if (draft.confirm) setDraft({ ...draft, confirm: false });
 		else if (showing && !busy && dirty) {
 			setDiscard(true);
 		} else if (showing && hosts.length && !busy) navigate();
+		else if (managing && feed.data && !busy) manage(false);
 		else return !!busy;
 		return true;
 	}
 
-	useBack(back);
+	useBack(back, !browse);
 
 	// The inset frame scrolls as one page on a phone. On a separating
 	// fold each section scrolls independently. Never sample a hidden pane.
@@ -251,6 +256,7 @@ export function HostScreen({ port, initial, view }: Props) {
 	}, [draft.page, draft.confirm, start]);
 
 	useLayoutEffect(() => {
+		if (browse) return;
 		const { listTop = 0, detailTop = 0 } = position.current;
 		if (spansFold) {
 			list.current!.scrollTop = listTop;
@@ -258,10 +264,10 @@ export function HostScreen({ port, initial, view }: Props) {
 		} else {
 			scroll.current!.scrollTop = draft.confirm ? 0 : showing ? detailTop : listTop;
 		}
-	}, [draft.page, draft.confirm, showing, spansFold, active]);
+	}, [draft.page, draft.confirm, showing, spansFold, active, browse]);
 
 	useLayoutEffect(() => {
-		if (draft.confirm) return;
+		if (browse || draft.confirm) return;
 		const current = position.current;
 		const save = () => {
 			// Closing a dialog can return focus while the old form is retiring.
@@ -301,7 +307,7 @@ export function HostScreen({ port, initial, view }: Props) {
 			document.removeEventListener("focusin", save);
 			main.removeEventListener("scroll", onScroll, true);
 		};
-	}, [draft, dirty, editing, showing, spansFold, port, active]);
+	}, [draft, dirty, editing, showing, spansFold, port, active, browse]);
 
 	const disconnected = feed.failure && selected?.status === "ONLINE";
 	const displayed = disconnected ? { ...selected, status: "OFFLINE" as const } : selected;
@@ -317,12 +323,14 @@ export function HostScreen({ port, initial, view }: Props) {
 		<div key={draft.page} style={spansFold ? size.grid : undefined}
 			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
 			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
+				{managing && feed.data && <button className="secondary" onClick={back}>Return to workspace</button>}
 				<h1 tabIndex={-1}>Paired hosts</h1>
 				{hosts.map(host => <div className="row" key={host.handle}>
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
 						onClick={() => run({ op: "select", handle: host.handle })}>
 						<Icon name="server" /><span>{host.label}{" "}
-							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.handle === active && disconnected ? "OFFLINE" : host.status)}</small></span>
+							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.handle === active && disconnected ? "OFFLINE" : host.status)}</small>
+							{hosts.some(other => other !== host && other.label === host.label) && <small>{host.address}</small>}</span>
 					</button>
 					<button className="ghost" disabled={editingLocked}
 						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
@@ -369,7 +377,7 @@ export function HostScreen({ port, initial, view }: Props) {
 					</p>}
 					{status}
 					{selected.status !== "REVOKED" && <button disabled={!!busy} onClick={() => run({ op: "reconnect", handle: active })}>Reconnect</button>}
-					{selected.status !== "REVOKED" && <ProjectList feed={feed} />}
+					{selected.status !== "REVOKED" && <ProjectStatus feed={feed} />}
 				</>}
 			</section>
 		</div>
@@ -377,6 +385,10 @@ export function HostScreen({ port, initial, view }: Props) {
 
 	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
 		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
+			{browse && displayed && feed.data ? <ProjectHome host={displayed} data={feed.data}
+				client={feed.client} manage={() => manage(true)}
+				reconnect={() => run({ op: "reconnect", handle: active })}
+				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
 			<Frame host={displayed} dual={wide}>
 				<main ref={scroll} className={spansFold ? "hosts folded" : "hosts"}>
 					{layout}
@@ -385,7 +397,7 @@ export function HostScreen({ port, initial, view }: Props) {
 					confirmLabel="Discard" confirm={() => { setDiscard(false); navigate(hosts.length ? undefined : "pair"); }}>
 					Your edits to the host name and address will be lost.
 				</Confirmation>}
-			</Frame>
+			</Frame>}
 		</Workspace>
 	</Connections.Provider>;
 }

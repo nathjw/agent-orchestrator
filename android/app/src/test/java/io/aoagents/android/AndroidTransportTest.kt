@@ -39,9 +39,9 @@ class AndroidTransportTest {
             val ui = LinkedBlockingQueue<() -> Unit>()
             val replies = mutableListOf<Map<*, *>>()
             DataChannel({ ui.add(it) }, registry::revoke).use { channel ->
-                fun send(id: String, op: String) {
+                fun send(id: String, op: String, args: Map<String, Any> = emptyMap()) {
                     val msg = mapOf("v" to 1, "handle" to host.handle, "generation" to channel.generation,
-                        "id" to id, "op" to op, "args" to emptyMap<String, Any>())
+                        "id" to id, "op" to op, "args" to args)
                     channel.receive(ORIGIN, true, json.toJson(msg)) {
                         assertFalse(it.contains(host.token))
                         replies.add(json.fromJson(it) as Map<*, *>)
@@ -65,6 +65,21 @@ class AndroidTransportTest {
                 send("1", "events")
                 assertEquals("0", (next("1")["event"] as Map<*, *>)["seq"])
                 projects("2", "Lab 0")
+                send("7", "listTaskGroups", mapOf("projectId" to "lab"))
+                val groups = (next("7")["body"] as Map<*, *>)["groups"] as List<*>
+                assertEquals("Parks", (groups.single() as Map<*, *>)["name"])
+                send("8", "listSessions", mapOf("project" to "lab", "kind" to "worker", "active" to true,
+                    "limit" to 40, "cursor" to ""))
+                val listed = (next("8")["body"] as Map<*, *>)["sessions"] as List<*>
+                val selected = (listed.single() as Map<*, *>)["id"] as String
+                send("9", "getSession", mapOf("sessionId" to selected))
+                val session = (next("9")["body"] as Map<*, *>)["session"] as Map<*, *>
+                assertEquals("Survey creek crossings", session["displayName"])
+                send("10", "listTaskAgents", mapOf("sessionId" to selected))
+                val agents = (next("10")["body"] as Map<*, *>)["agents"] as List<*>
+                assertEquals(selected, (agents.single() as Map<*, *>)["taskParentId"])
+                send("11", "getSession", mapOf("sessionId" to "missing"))
+                assertEquals(404.0, next("11")["status"])
                 command("change")
                 assertEquals("lab", (next("1")["event"] as Map<*, *>)["projectId"])
                 projects("3", "Lab 1")

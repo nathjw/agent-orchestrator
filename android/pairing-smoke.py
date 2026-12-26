@@ -108,6 +108,18 @@ class Listener(BaseHTTPRequestHandler):
         if self.path == "/api/v1/projects":
             return self.reply(200, projects=[dict(id="lab", name="Changed project" if changed.is_set() else "First project",
                                                   kind="scratch", folderMissing=False, sessionPrefix="lab", path="")])
+        task = dict(id="lab-1", projectId="lab", kind="worker", mode="chat", taskType="planning",
+                    createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
+                    statusReadiness="ready", status="idle", prs=[], harness="codex",
+                    displayName="Survey creek crossings", taskGroupId="park")
+        if self.path == "/api/v1/projects/lab/task-groups":
+            return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
+        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
+            return self.reply(200, sessions=[task])
+        if self.path == "/api/v1/sessions/lab-1":
+            return self.reply(200, session=task)
+        if self.path == "/api/v1/sessions/lab-1/task-agents":
+            return self.reply(200, agents=[])
         if self.path != "/healthz":
             return self.reply(404)
         health_checks += 1
@@ -199,6 +211,13 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
+        tap(text("Changed project"))
+        tap(text("Survey creek crossings"))
+        text("Interface")
+        key("BACK")
+        text("Archived")
+        key("BACK")
+        tap(text("Manage hosts"))
         tap(text("Pair another host"))
         text("Pair a host")
         key("BACK")

@@ -5,8 +5,9 @@ import { useWindow } from "./window";
 
 // Native Back and hardware Escape share one path. Modal dialogs own the
 // first step, including confirmation nested inside an editor.
-export function useBack(back: () => boolean) {
+export function useBack(back: () => boolean, enabled = true) {
 	useLayoutEffect(() => {
+		if (!enabled) return;
 		window.aoBack = () => {
 			const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
 			if (!dialog) return back();

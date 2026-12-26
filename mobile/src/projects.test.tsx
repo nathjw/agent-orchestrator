@@ -62,6 +62,7 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(probes()).toHaveLength(2);
 	await connected("Second");
 	expect(screen.queryByText("First")).toBeNull();
+	fireEvent.click(screen.getByText("Manage hosts"));
 	fireEvent.click(screen.getByLabelText("Settings for Lab"));
 	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Unsent" } });
 	fireEvent(window, new Event("ao-background"));
@@ -82,4 +83,30 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(probes()).toHaveLength(5);
 	expect(api.onmessage).toBeNull();
 	app.unmount();
+});
+
+it("retires the previous pairing before opening an identically named project through Manage hosts", async () => {
+	const { api, port, control, host, initial, probes, respond, operations } = setup();
+	const other = { ...host, label: "Office", address: "https://office.invalid", handle: "b".repeat(36) };
+	const snapshot = { ...initial, hosts: [host, other], error: "" };
+	async function catalog(id: string, active: string, generation: string) {
+		await respond(port, { id, generation, result: { ...snapshot, active } });
+		await respond(api, { ...operations.at(-1), event: { type: "cursor", seq: "0" } });
+		await act(() => vi.advanceTimersByTimeAsync(500));
+		await respond(api, { ...operations.at(-1), status: 200, body: { projects: [{ name: "Atlas", id: "same" }] } });
+		fireEvent.click(screen.getByRole("button", { name: /Atlas/ }));
+	}
+	await catalog(probes()[0].id, host.handle, "1".repeat(36));
+	const old = operations.find(op => op.op === "listSessions")!;
+	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "Unsent" } });
+	fireEvent.click(screen.getByRole("button", { name: /Switch project or host/ }));
+	fireEvent.click(screen.getByText("Manage hosts"));
+	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));
+	expect(api.onmessage).toBeNull();
+	await catalog(control.find(op => op.op === "select")!.id, other.handle, "2".repeat(36));
+	expect(screen.getByLabelText("Search tasks")).toHaveValue("");
+	expect(screen.getByRole("button", { name: /Switch project or host/ })).toHaveTextContent("Office");
+	await respond(api, { ...old, status: 403 });
+	expect(screen.queryByText(/Access denied/)).toBeNull();
+	expect(operations.at(-1)).toMatchObject({ op: "listSessions", handle: other.handle });
 });

@@ -108,6 +108,7 @@ sdkmanager "platforms;android-36" "build-tools;35.0.0" platform-tools
 android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture assembleFixtureAndroidTest
 npx playwright install --with-deps --only-shell chromium
 node mobile/adaptive.mjs
+node mobile/discovery.mjs
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -126,7 +127,8 @@ cold-starts the APK, checks the WebView accessibility tree and removes the AVD.
 Python 3 serves a loopback-only fixture over adb reverse. It verifies Android
 registration and one-time exchange, fails the first health check and expects
 a verified reconnect after process restart. It also checks a visible project
-change delivered by one foreground stream. Use only disposable AVDs.
+change delivered by one foreground stream, opens a task on the paired host
+and uses Android Back to return to the list. Use only disposable AVDs.
 
 ```sh
 sdkmanager emulator "system-images;android-35;google_apis;x86_64"
@@ -151,7 +153,8 @@ Run the Go fixture build above, then
 Without `AO_ANDROID_FIXTURE` this one JVM test skips. The Android PR job sets
 it. The test runs the real router and authenticated secondary on ephemeral
 loopback with a temporary device registry, pairing code, catalog and event
-source. Its private control pipe advances the catalog during streaming and
+source. It follows a project through groups, a session page, a selected task,
+its agents and a missing session. Its private control pipe advances the catalog during streaming and
 while disconnected, checks unsubscribe and revokes the test phone. No SDK
 device, Desktop or existing daemon is needed for this check.
 
@@ -183,9 +186,28 @@ device, Desktop or existing daemon is needed for this check.
    only editable fields in the encrypted workspace. Add duplicate tap,
    conflict and interrupted response cases to `client.test.ts`.
 
+#### Android task discovery
+
+After pairing, choose a project by name or ID. Use the header to switch projects
+or manage hosts. **More** opens the existing project orchestrator, general Chat
+sessions and settings. Opening a row reads its summary. It never starts or
+resumes an agent. The local unread dot uses the session update time since the
+first task list visit on this pairing or the last explicit row selection.
+
+The host pages workers by project and termination state. Title, ID, type,
+group and lifecycle filters run on loaded pages. Empty results search ahead
+up to five pages at a time. Use **Load more** to continue. General Chat uses
+the unscoped worker query and retains only projectless Chat sessions. The
+production browser check uses an isolated native port fixture with 60 projects,
+163 tasks, live reordering, an archived PR and a cold reload.
+
 #### Adding an Android destination
 
-Register only implemented screens in `mobile/src/Shell.tsx`'s typed screen map.
+Register implemented screens in the typed Shell screen map in
+`mobile/src/ProjectHome.tsx`. Use `nav.open(taskRoute(session, target, agent))`
+inside the owning workspace and the shared `Destination` renderer. A queue
+item link carries its item ID and revision. Preserve specific message, run,
+step and version references when their views are unavailable.
 Use the native handle for the outer `Workspace`, the stable project ID for the
 route stack and the task **instance** plus agent, form and revision as applicable
 for `useView`, `DraftField` and `ReadingPane`. Mark message or file rows with
