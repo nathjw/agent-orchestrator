@@ -526,18 +526,6 @@ func (r *round) observe(in RecordedInput) error {
 			r.change("$", "superseded", k)
 		}
 	}
-	// Retain superseded explanations only in their journal entries.
-	for path, exit := range s.HandlerExits {
-		obs, ok := s.Facts[exit.Location.Occurrence]
-		binding := s.OpenedBindings[path]
-		head := binding.WatchHead
-		changed := head.Version > 0 && (s.Subjects[head.Scope] != head || s.openedBase(head) != binding.WatchBase)
-		if !ok || changed || obs.OpenedHeadRetired(s.Subjects) {
-			delete(s.OpenedBindings, path)
-			delete(s.HandlerExits, path)
-			delete(s.Failures, path)
-		}
-	}
 	// Invalidate the entire cached continuation, including enclosing
 	// calls and joins, before matching any reply on this wake.
 	for _, path := range keys(s.WaitSubjects) {
@@ -549,6 +537,21 @@ func (r *round) observe(in RecordedInput) error {
 			delete(s.Failures, path)
 			delete(s.HandlerExits, path)
 			r.change(path, "wait_superseded", "")
+		}
+	}
+	// A retarget can retire a rejection while its waits are still current.
+	// Drop those dependencies with the rejection so the next branch cannot
+	// inherit them. Superseded waits have already been journaled above.
+	for path, exit := range s.HandlerExits {
+		obs, ok := s.Facts[exit.Location.Occurrence]
+		binding := s.OpenedBindings[path]
+		head := binding.WatchHead
+		changed := head.Version > 0 && (s.Subjects[head.Scope] != head || s.openedBase(head) != binding.WatchBase)
+		if !ok || changed || obs.OpenedHeadRetired(s.Subjects) {
+			delete(s.WaitSubjects, path)
+			delete(s.OpenedBindings, path)
+			delete(s.HandlerExits, path)
+			delete(s.Failures, path)
 		}
 	}
 	for _, path := range keys(s.Pending) {

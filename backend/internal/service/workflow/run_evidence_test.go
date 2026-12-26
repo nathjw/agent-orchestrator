@@ -781,6 +781,9 @@ id: team.check@1
 inputs: {base: Text}
 outputs: {}
 steps:
+  - if: {eq: [$in.base, checks]}
+    then:
+      - {id: failure, wait: ao.ciFailure}
   - {id: gate, human: Check, with: {base: $in.base}, choices: [accept, reject]}
   - if: {eq: [$gate.choice, reject]}
     then:
@@ -789,14 +792,16 @@ steps:
   - end: {}
 `
 	for _, tc := range []struct {
-		name, head, base string
-		reason           string
-		unrecorded       bool
+		name, initialBase, head, base string
+		reason                        string
+		unrecorded                    bool
 	}{
-		{"retarget", "A", "other", "Comparison declined.", false},
-		{"changed head", "B", "base", "Comparison declined.", false},
-		{"unannotated", "B", "base", "", false},
-		{"without occurrence", "B", "base", "", true},
+		{"retarget", "base", "A", "other", "Comparison declined.", false},
+		{"retarget after CI wait", "checks", "A", "other", "Comparison declined.", false},
+		{"retarget and push after CI wait", "checks", "B", "other", "Comparison declined.", false},
+		{"changed head", "base", "B", "base", "Comparison declined.", false},
+		{"unannotated", "base", "B", "base", "", false},
+		{"without occurrence", "base", "B", "base", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := fixture(t, implementation, false)
@@ -816,13 +821,22 @@ steps:
 					Facts:    []flow.Fact{flow.Opened(cycle, "url", head, base)},
 				})
 			}
-			open("A", "base")
+			open("A", tc.initialBase)
+			if tc.initialBase == "checks" {
+				head := flow.HeadSubject(nil, "url", "A")
+				h.observe(Observation{Source: "CI", Facts: []flow.Fact{
+					flow.Evidence("ao.ciFailure", flow.Check{State: flow.Ready, PRURL: "url", HeadSHA: "A"}, "build", head),
+				}})
+			}
 			first := h.gate("reject")
 			must(t, h.Decide(h.ctx, h.id, first))
 			v := h.view()
 			require.Len(t, v.State.HandlerExits, 1)
-			path := "$/watch/review/" + flow.Opened(cycle, "url", "A", "base").Key()
+			path := "$/watch/review/" + flow.Opened(cycle, "url", "A", tc.initialBase).Key()
 			require.Equal(t, "rejected", v.State.Failures[path])
+			if tc.initialBase == "checks" {
+				require.Equal(t, []flow.Subject{flow.HeadSubject(nil, "url", "A")}, v.State.WaitSubjects[path])
+			}
 			if tc.unrecorded {
 				// Reproduce a journal and checkpoint that only recorded the failure.
 				v.State.HandlerExits = nil
@@ -841,7 +855,8 @@ steps:
 			h.observe(Observation{Source: "unchanged"})
 			require.Equal(t, "rejected", h.view().State.Failures[path])
 			open(tc.head, tc.base)
-			after := h.view().State
+			retarget := h.view()
+			after := retarget.State
 			require.Empty(t, after.HandlerExits)
 			require.Nil(t, after.Exit)
 			if tc.unrecorded {
@@ -849,12 +864,20 @@ steps:
 				require.Empty(t, after.Pending)
 			} else {
 				require.Empty(t, after.Failures)
+				require.Empty(t, after.WaitSubjects[path])
 				next := h.gate("accept")
 				require.NotEqual(t, first.Key, next.Key)
 				for _, e := range after.Pending {
 					require.Equal(t, tc.base, e.Inputs["base"])
 				}
 				must(t, h.Decide(h.ctx, h.id, next))
+				if tc.head == "A" {
+					require.Equal(t, true, h.view().State.Results[path])
+					open("B", tc.base)
+					pushed := h.view().State
+					require.Empty(t, pushed.Pending, "a push reopened the accepted handler")
+					require.Equal(t, true, pushed.Results[path])
+				}
 			}
 			replay, err := h.Replay(h.ctx, h.id)
 			must(t, err)
@@ -864,6 +887,13 @@ steps:
 				return history.history(h.ctx, q, plan, current.State, 0)
 			}))
 			rejected := replay[v.Version.Revision-1]
+			if tc.initialBase == "checks" {
+				// A base-only retarget retires the rejection. A concurrent push
+				// also supersedes the CI wait and must retain its journal entry.
+				require.Equal(t, tc.head != "A", slices.ContainsFunc(replay[retarget.Version.Revision-1].Transitions, func(change flow.Transition) bool {
+					return change.Path == path && change.Reason == "wait_superseded"
+				}))
+			}
 			last := history.Events[v.Version.Revision-1].Changes
 			require.Equal(t, rejected.State.HandlerExits[path], last[len(last)-1].Exit)
 			if tc.unrecorded {
@@ -876,6 +906,7 @@ steps:
 				require.NotNil(t, rejected.State.HandlerExits[path])
 				require.Equal(t, tc.reason, rejected.State.HandlerExits[path].Reason)
 				require.Empty(t, replay[len(replay)-1].State.HandlerExits)
+				require.Equal(t, true, replay[len(replay)-1].State.Results[path])
 			}
 		})
 	}
