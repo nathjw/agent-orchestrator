@@ -109,6 +109,25 @@ class DraftsTest {
         assertThrows(IllegalArgumentException::class.java) { open(other) }
     }
 
+    @Test fun unreadableRecordDoesNotPreventOpeningAnIntactPairing() {
+        val state = store.read()
+        val damaged = store.draftFiles.write(a, field("first"))
+        val intact = store.draftFiles.write(b, field("second"))
+        val hosts = state.hosts.map {
+            it.updated(drafts = mapOf(west to if (it.handle == a) damaged else intact))
+        }
+        store.write(RegistryState(hosts, a))
+        File(directory, damaged.file).writeBytes(ByteArray(32))
+        val registry = HostRegistry(store)
+        assertThrows(Exception::class.java) { open(registry) }
+        val saved = store.read()
+        assertEquals(legacy, saved.hosts.first().workspace)
+        assertEquals(damaged, saved.hosts.first().drafts[west])
+        store.write(RegistryState(saved.hosts, b))
+        assertTrue(open(HostRegistry(store), b)["entries"] == mapOf(west to field("second")))
+        assertTrue(File(directory, damaged.file).exists())
+    }
+
     @Test fun lostAcknowledgementKeepsTheCommittedFilesAndCorrelatesOnlyThatFailure() {
         val registry = HostRegistry(store)
         val session = open(registry)["session"]

@@ -291,12 +291,13 @@ function AppearanceProvider({ children }: { children: ReactNode }) {
 
 interface Props {
 	handle: string; initial?: string; port: NativePort; children: ReactNode; guard?: RefObject<LeaveGuard | null>;
+	onOpenError?: () => void;
 }
 export function Workspace(props: Props) {
 	return <BoundWorkspace key={props.handle} {...props} />;
 }
 
-function BoundWorkspace({ handle, port, children, guard, initial }: Props) {
+function BoundWorkspace({ handle, port, children, guard, initial, onOpenError }: Props) {
 	const [store, set] = useState<ViewStore>();
 	const [failed, fail] = useState(false);
 	const [attempt, retry] = useState(0);
@@ -307,7 +308,7 @@ function BoundWorkspace({ handle, port, children, guard, initial }: Props) {
 			if (guard) guard.current = active.drafts.guard;
 			set(active);
 		}
-		const close = handle ? connectDrafts(handle, ready, () => fail(true), initial) :
+		const close = handle ? connectDrafts(handle, ready, onOpenError ?? (() => fail(true)), initial) :
 			ready({ workspace: "", entries: {}, async write() {} });
 		return () => {
 			close?.();

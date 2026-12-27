@@ -97,6 +97,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	const guard = useRef<LeaveGuard | null>(null);
 	const firstHost = useRef(coldLaunch && !initial.editor ? initial.active : undefined);
 	const size = useWindow();
+	const [draftsUnavailable, unavailable] = useState(false);
 	const [managing, manage] = useState(!!initial.editor);
 	const [discard, setDiscard] = useState(false);
 	const [main, setMain] = useState<HTMLElement | null>(null);
@@ -175,6 +176,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			feed.bind(result.generation);
 			const next = result.snapshot;
 			if (next) {
+				if (next.active !== active || command.op === "select" && !result.error) unavailable(false);
 				scopes.sync(next);
 				setSnapshot(next);
 			}
@@ -231,7 +233,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		}
 	}, [active, selected?.status, showing]);
 
-	const browse = !!feed.data && !showing && !managing && !!selected;
+	const browse = !draftsUnavailable && !!feed.data && !showing && !managing && !!selected;
 	function back() {
 		if (busy === "forget") return true;
 		if (draft.confirm) setDraft({ ...draft, confirm: false });
@@ -333,8 +335,12 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		<div key={draft.page} style={spansFold ? size.grid : undefined}
 			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
 			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
-				{managing && feed.data && <button className="secondary" onClick={back}>Return to workspace</button>}
+				{!draftsUnavailable && managing && feed.data && <button className="secondary" onClick={back}>Return to workspace</button>}
 				<h1 tabIndex={-1}>Paired hosts</h1>
+				{draftsUnavailable && <>
+					<p role="alert">Couldn’t open phone drafts for {selected?.label}. Saved copies have been kept.</p>
+					<button className="secondary" onClick={() => unavailable(false)}>Retry</button>
+				</>}
 				{hosts.map(host => <div className="row" key={host.handle}>
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
 						onClick={() => run({ op: "select", handle: host.handle })}>
@@ -394,7 +400,9 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	);
 
 	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
-		<Workspace guard={guard} handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
+		{/* Keep the picker usable without binding a writable workspace to an unreadable pairing. */}
+		<Workspace guard={guard} handle={draftsUnavailable || selected?.status === "REVOKED" ? "" : active}
+			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} manage={() => manage(true)}
 				reconnect={() => run({ op: "reconnect", handle: active })}

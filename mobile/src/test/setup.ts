@@ -9,9 +9,12 @@ import { beforeEach, vi } from "vitest";
 import type { DraftSession } from "../draftBridge";
 export const phone = new Map<string, Record<string, string>>();
 export const full = new Set<string>();
-beforeEach(() => { phone.clear(); full.clear(); });
+export const unreadable = new Set<string>();
+export const delayed = new Map<string, Promise<void>>();
+beforeEach(() => { phone.clear(); full.clear(); unreadable.clear(); delayed.clear(); });
 vi.mock("../draftBridge", () => ({
-	connectDrafts(handle: string, ready: (session: DraftSession) => void, _fail: () => void, workspace = "") {
+	connectDrafts(handle: string, ready: (session: DraftSession) => void, fail: () => void, workspace = "") {
+		if (unreadable.has(handle)) return fail();
 		const entries = phone.get(handle) ?? {};
 		phone.set(handle, entries);
 		ready({ workspace, entries, async write(changes) {
@@ -20,6 +23,7 @@ vi.mock("../draftBridge", () => ({
 				if (value) entries[key] = value;
 				else delete entries[key];
 			}
+			if (delayed.has(handle)) await delayed.get(handle);
 		} });
 	},
 }));

@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { full } from "./test/setup";
+import { full, phone, unreadable } from "./test/setup";
 import { HostScreen } from "./HostScreen";
 import type { NativePort } from "./bridge";
 import { HostScopes, parseResult, type Host, type Snapshot } from "./hosts";
@@ -127,6 +127,23 @@ it.each(["Settings for Lab", "Pair another host"])("locks %s only until a delaye
 	expect(address).toBeEnabled();
 	fill("Host name", "Still editing");
 	expect(name).toHaveValue("Still editing");
+});
+
+it("can switch away from unreadable phone drafts without checkpointing over them", async () => {
+	const two = { hosts: [lab, other], active: lab.handle };
+	unreadable.add(lab.handle);
+	const { sent, reply, latest } = setup(two);
+	await reply(two);
+	expect(screen.getByText(/Couldn’t open phone drafts/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	expect(screen.getByText(/Couldn’t open phone drafts/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: /Home Verified/ }));
+	expect(latest()).toMatchObject({ op: "select", handle: other.handle });
+	await reply({ ...two, active: other.handle });
+	expect(screen.queryByText(/Couldn’t open phone drafts/)).toBeNull();
+	expect(screen.getByRole("button", { name: /Home Selected/ })).toBeVisible();
+	expect(phone.has(other.handle)).toBe(true);
+	expect(sent.some(c => c.handle === lab.handle && ["checkpoint", "commitCheckpoint"].includes(c.op))).toBe(false);
 });
 
 it("keeps the pairing active until a failed migration is retried or loss is confirmed", async () => {

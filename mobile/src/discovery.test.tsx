@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { phone } from "./test/setup";
+import { delayed, full, phone } from "./test/setup";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
@@ -271,6 +271,57 @@ const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", cre
 		taskAgents: [], reviewer: { harness: "codex" }, lead: { agent: "codex", agentConfig: { model: "test", permissions: "auto" } } } };
 
 const queue = { queue: { projectId: project.id, running: false, revision: 1 }, lanes: [{ projectId: project.id, id: "lane", name: "Main lane", paused: false, maxConcurrency: 2 }], items: [] };
+
+async function openQueue(initial = "") {
+	const api = paired("Home", true, initial);
+	api.client.reconciled(0);
+	render(api.view());
+	if (initial) {
+		await screen.findByText("Brief not saved");
+		fireEvent.click(button("Keep editing"));
+	}
+	fireEvent.click(button(/Atlas/));
+	fireEvent.click(button("Queue"));
+	await api.respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
+	fireEvent.click(button("Work item"));
+	await waitFor(() => expect(button("Attach files")).toBeEnabled());
+	return api;
+}
+
+it("cancels a delayed Back when the empty editor gains a brief", async () => {
+	let release!: () => void;
+	delayed.set("Home", new Promise(resolve => { release = resolve; }));
+	const { calls } = await openQueue();
+	back();
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Typed after Back" } });
+	await act(async () => { delayed.delete("Home"); release(); });
+	expect(screen.getByLabelText("Brief")).toHaveValue("Typed after Back");
+	await act(async () => back());
+	fireEvent.click(button("Work item"));
+	expect(screen.getByLabelText("Brief")).toHaveValue("Typed after Back");
+	expect(JSON.stringify(phone.get("Home"))).toContain("Typed after Back");
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
+
+it("copies and retries a second brief after a failed legacy migration", async () => {
+	full.add("Home");
+	const { calls, saved } = await openQueue(legacyEdit());
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second brief" } });
+	await act(async () => back());
+	fireEvent.click(button("Select unsaved brief"));
+	const copies = screen.getAllByLabelText("Unsaved text").map(el => (el as HTMLTextAreaElement).value);
+	expect(copies).toContain("Earlier phone notes");
+	expect(copies).toContain("Second brief");
+	expect(saved()).toBe(legacyEdit());
+	back();
+	full.delete("Home");
+	fireEvent.click(button("Retry save"));
+	await waitFor(() => expect(screen.queryByText("Brief not saved")).toBeNull());
+	expect(JSON.stringify(phone.get("Home"))).toContain("Earlier phone notes");
+	expect(JSON.stringify(phone.get("Home"))).toContain("Second brief");
+	expect(screen.getByLabelText("Brief")).toHaveValue("Second brief");
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
 
 async function editQueue(item = draft) {
 	const api = paired("Home", true);

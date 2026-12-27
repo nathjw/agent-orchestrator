@@ -48,16 +48,20 @@ export class DraftStore {
 		if (value === undefined) this.values.delete(key);
 		else this.values.set(key, value);
 		this.latest.set(key, ++this.revision);
+		if (this.warning?.leave) this.show();
+		// A failed migration must be retried as a whole. Keep later edits
+		// available to copy even before the next acknowledgement arrives.
+		if (this.migrating && this.failed.size) this.failed.add(key);
 		if (!this.dirty.size) queueMicrotask(() => this.flush());
 		this.dirty.add(key);
 	}
 
 	private flush() {
 		if (!this.dirty.size || this.migrating && this.pending.size) return;
-		const keys = [...this.dirty];
+		const migration = this.migrating;
+		const keys = migration ? [...new Set([...this.failed, ...this.dirty])] : [...this.dirty];
 		this.dirty.clear();
 		const version = this.revision;
-		const migration = this.migrating;
 		const changes = Object.fromEntries(keys.map(key => [key, JSON.stringify(this.values.get(key)) ?? ""]));
 		const job = this.session.write(changes, migration ? this.snapshot() : "").then(() => {
 			if (migration) this.migrating = false;
@@ -72,8 +76,10 @@ export class DraftStore {
 		}, () => {
 			for (const key of keys) if (migration || (this.latest.get(key) ?? Infinity) <= version) this.failed.add(key);
 			if (migration) {
-				for (const key of keys) this.dirty.add(key);
+				// An edit made during the failed write belongs to the retry.
+				// Leave the scheduling queue empty for the next keystroke.
 				for (const key of this.dirty) this.failed.add(key);
+				this.dirty.clear();
 			}
 			if (this.failed.size && (!this.notified || this.warning) && !this.closed) this.show(this.warning?.leave);
 		}).finally(() => {
@@ -106,7 +112,11 @@ export class DraftStore {
 	guard = (leave: () => void) => {
 		if (this.failed.size) this.show(leave);
 		else if (this.pending.size || this.dirty.size) {
-			void this.durable().then(() => { if (!this.closed) leave(); }, () => { if (!this.closed) this.show(leave); });
+			// The callback may clear a form that was pristine when Back was
+			// pressed. Only that revision can still authorize the action.
+			const revision = this.revision;
+			const current = () => !this.closed && revision === this.revision;
+			void this.durable().then(() => { if (current()) leave(); }, () => { if (current()) this.show(leave); });
 		} else leave();
 	};
 

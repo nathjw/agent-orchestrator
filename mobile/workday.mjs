@@ -18,6 +18,9 @@ function install(run) {
 	const drafts = new Map();
 	window.aoDrafts = { postMessage(raw) {
 		const { id, handle, changes } = JSON.parse(raw);
+		if (!changes && window.unreadable && handle === hosts[1].handle) {
+			return queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id, error: "STORAGE" }) }));
+		}
 		const entries = drafts.get(handle) ?? {};
 		drafts.set(handle, entries);
 		for (const [key, value] of Object.entries(changes ?? {})) {
@@ -188,6 +191,14 @@ async function journey(ref) {
 	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
 	await click("Chat");
 	await wait("original draft", () => visible(editor).some(e => e.value.includes("4a7cd623")));
+	// A failed open on Lab must not lock the user out of Linux.
+	window.unreadable = true;
+	await click("Switch project or host");
+	await click("Manage hosts");
+	await click("Lab", ".host");
+	await content("Couldn’t open phone drafts for Lab");
+	await click("Linux", ".host");
+	await wait("intact draft after failed switch", () => visible(editor).some(e => e.value.includes("4a7cd623")));
 	const expected = ["spawnSession", "stageSessionAttachments", "sendSessionConversationMessage",
 		"resolveSessionConversationInput", "decideWorkflowGate", "moveWorkQueueItem", "editWorkQueueItem",
 		"createWorkQueueLane", "setWorkQueueLanePaused", "setProjectWorkQueueRunning"];

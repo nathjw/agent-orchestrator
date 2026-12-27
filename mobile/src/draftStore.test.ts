@@ -84,6 +84,24 @@ it("holds legacy checkpoints until the entire migration and concurrent edits are
 	expect(store.legacy).toBe(false);
 });
 
+it("schedules the next edit after migration fails and keeps both copies available immediately", async () => {
+	const { jobs, store } = device();
+	store.migrate(new Map([[west, draft("First")]]));
+	await Promise.resolve();
+	jobs[0].reject();
+	await expect(store.durable()).rejects.toThrow();
+	store.dismiss();
+	store.set(east, draft("Second"));
+	expect(store.unsaved).toEqual(["First", "Second"]);
+	await Promise.resolve();
+	expect(jobs).toHaveLength(2);
+	expect(jobs[1].changes).toEqual({ [west]: JSON.stringify(draft("First")), [east]: JSON.stringify(draft("Second")) });
+	jobs[1].resolve();
+	await store.durable();
+	expect(store.legacy).toBe(false);
+	expect(store.unsaved).toEqual([]);
+});
+
 it("ignores a late open from a detached pairing", async () => {
 	const { connectDrafts } = await vi.importActual<typeof import("./draftBridge")>("./draftBridge");
 	const ready = vi.fn(), fail = vi.fn();
