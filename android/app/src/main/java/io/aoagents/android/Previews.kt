@@ -120,7 +120,12 @@ internal class Previews(private val files: Documents,
             work.check()
             if (file.channel.read(prefix, prefix.position().toLong()) <= 0) fail(Status.STALE)
         }
-        if (declared != null) checkedMime(name, declared, bytes)
+        if (declared != null) {
+            // The saved key binds the original MIME. Only the content check
+            // uses the canonical name for the host's JPEG alias.
+            val type = declared.substringBefore(';').trim()
+            checkedMime(name, if (type.equals("image/jpg", ignoreCase = true)) "image/jpeg" else type, bytes)
+        }
         val mime = mediaType(bytes)
         if (mime == null) {
             if (page != 0 || name.substringAfterLast('.').lowercase() in

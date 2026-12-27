@@ -3,6 +3,7 @@ package io.aoagents.android
 import okhttp3.Headers
 import okio.Buffer
 import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -58,6 +59,24 @@ class DocumentsTest {
         assertEquals("pdf", read("%PDF-1.7", name = "a.pdf", mime = "application/pdf", page = 1)["kind"])
         previews.clear()
         assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun queueJpgAliasPreservesSavedMimeAndChecksContent() {
+        val previews = Previews(Documents(temp.root)) { _, output, _, _ -> output.write(1); 1 }
+        fun download(bytes: ByteArray, declared: String = "image/jpg"): Map<String, Any> {
+            val digest = bytes.toByteString().sha256().hex()
+            val key = "$digest:photo.jpg:image/jpg".encodeUtf8().sha256().hex()
+            val file = QueueFile("attachment-$key.jpg", declared)
+            val headers = Headers.headersOf("Content-Length", bytes.size.toString(), "ETag", "\"$digest\"",
+                "Content-Type", "application/octet-stream")
+            return previews.download(Preview("photo.jpg", 0, null, bytes.size, file), Buffer().write(bytes), Work(), headers)
+        }
+        val jpeg = byteArrayOf(-1, -40, -1, -32)
+        try {
+            assertEquals("image", download(jpeg)["kind"])
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) { download(jpeg, "image/jpeg") }.status)
+            assertEquals(Status.DENIED, assertThrows(Failure::class.java) { download("GIF89a".toByteArray()) }.status)
+        } finally { previews.clear() }
     }
 
     @Test fun exactLimitsAndCancellationReleaseUnnamedFiles() {
