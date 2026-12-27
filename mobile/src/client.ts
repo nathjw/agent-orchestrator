@@ -7,8 +7,7 @@ declare global {
 
 type Schema = components["schemas"];
 type Path<K extends keyof operations> = operations[K]["parameters"]["path"];
-type QueueAction = "createWorkQueueLane" | "renameWorkQueueLane" | "setWorkQueueLaneConcurrency" |
-	"setWorkQueueLanePaused" | "setProjectWorkQueueRunning" | "retryWorkQueueItem" | "cancelWorkQueueItem";
+type QueueAction = "createWorkQueueLane" | "updateWorkQueueLane" | "setProjectWorkQueueRunning" | "retryWorkQueueItem" | "cancelWorkQueueItem";
 type QueueWrites = { [K in QueueAction]: Path<K> & { body: Input<K> } } &
 	{
 		deleteWorkQueueLane: Path<"deleteWorkQueueLane">;
@@ -208,6 +207,7 @@ export class PairedClient {
 	}
 	get version() { return this.revision; }
 	reconciled(version: number) { this.setReady(version === this.revision && !this.signal.aborted); }
+	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 
 	close() {

@@ -71,7 +71,7 @@ function fixture() {
 		const msg = JSON.parse(raw);
 		if (msg.op === "cancel" || msg.op === "checkpoint") return;
 		calls.push(msg.op);
-		if (msg.op === "setProjectWorkQueueRunning") writes.push(msg.args.body);
+		if (msg.op === "setProjectWorkQueueRunning" || msg.op === "updateWorkQueueLane") writes.push(msg.args.body);
 		replies.push((body, status = 200) => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, body, status }) })));
 	} };
 	const scope = { handle: "phone", generation: "one" };
@@ -89,43 +89,92 @@ function fixture() {
 	return { calls, reply, snapshot, client, writes };
 }
 
-it("retains a partial save, reloads the lane and gates missing host operations", async () => {
-	const { calls, reply, snapshot } = fixture();
+it("keeps old hosts browsable without falling back to any unguarded lane write", async () => {
+	const { calls, reply, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "3" } });
 	fireEvent.click(button("Save changes"));
-	await reply();
-	expect(calls.at(-1)).toBe("renameWorkQueueLane");
-	snapshot.lanes[0].name = "North";
-	await reply({ ok: true });
-	await reply();
-	expect(calls.at(-1)).toBe("setWorkQueueLaneConcurrency");
+	expect(calls.at(-1)).toBe("updateWorkQueueLane");
 	await reply({ code: "ROUTE_NOT_FOUND" }, 404);
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	await reply();
 	const sheet = within(screen.getByRole("dialog"));
-	expect(sheet.getByText(/Renamed to.*Concurrency was not confirmed.*setWorkQueueLaneConcurrency/)).toBeVisible();
-	expect(sheet.getByText(/Host · North · Max 1/)).toBeVisible();
+	expect(sheet.getByText(/Update AO on the host to edit or pause/)).toBeVisible();
+	expect(sheet.getByLabelText("Lane name")).toHaveValue("North");
 	expect(sheet.getByLabelText("Max concurrency")).toHaveValue("3");
 	expect(button("Save changes")).toBeDisabled();
+	fireEvent.click(button("Close Edit lane"));
+	fireEvent.click(button("Discard"));
+	expect(button(/Collect samples/)).toBeEnabled();
+	fireEvent.click(button("Field lane options"));
+	expect(button("Pause lane")).toBeDisabled();
+	expect(calls.filter(op => op.includes("Lane"))).toEqual(["updateWorkQueueLane"]);
+	expect(writes).toHaveLength(1);
 });
 
-it("rejects a Desktop edit between opening and saving without overwriting either copy", async () => {
-	const { calls, reply, snapshot } = fixture();
+it("compares both copies after a Desktop edit, requires deliberate review and one explicit save", async () => {
+	const { calls, reply, snapshot, writes } = fixture();
+	await reply();
+	fireEvent.click(button("Field lane options"));
+	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
+	const save = button("Save changes");
+	act(() => { fireEvent.click(save); fireEvent.click(save); });
+	const { position: _, ...reviewed } = lane;
+	expect(writes).toEqual([{ reviewed, name: "North", maxConcurrency: 1 }]);
+	Object.assign(snapshot.lanes[0], { name: "South", maxConcurrency: 4, paused: true });
+	await reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
+	expect(button("Review again")).toBeDisabled();
+	await reply();
+	const sheet = within(screen.getByRole("dialog"));
+	expect(sheet.getByLabelText("Lane name")).toHaveValue("North");
+	expect(sheet.getByText("Lane changed on the host")).toBeVisible();
+	expect(sheet.getByText("South")).toBeVisible();
+	expect(sheet.getByText("Max 4 · Paused")).toBeVisible();
+	fireEvent.click(button("Review again"));
+	expect(writes).toHaveLength(1);
+	expect(sheet.getByLabelText("Max concurrency")).toHaveValue("4");
+	fireEvent.click(button("Save changes"));
+	expect(writes[1]).toEqual({ reviewed: { ...reviewed, name: "South", maxConcurrency: 4, paused: true },
+		name: "North", maxConcurrency: 4 });
+	await reply({ ok: true });
+	snapshot.lanes[0].name = "North";
+	await reply();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls.filter(op => op.includes("Lane"))).toEqual(["updateWorkQueueLane", "updateWorkQueueLane"]);
+});
+
+it("refreshes a stale pause only by deliberate reload and never replays it", async () => {
+	const { reply, snapshot, writes } = fixture();
+	await reply();
+	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Pause lane"));
+	expect(writes[0]).toMatchObject({ reviewed: { paused: false, name: "Field" }, paused: true });
+	snapshot.lanes[0].name = "South";
+	await reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
+	await reply();
+	fireEvent.click(button("Reload host"));
+	expect(screen.getByLabelText("Lane name")).toHaveValue("South");
+	expect(button("Pause lane")).toBeEnabled();
+	expect(writes).toHaveLength(1);
+});
+
+it.each([true, false])("keeps copyable input after deletion or replacement (removed=%s)", async removed => {
+	const { reply, snapshot, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.click(button("Save changes"));
-	snapshot.lanes[0].name = "South";
+	snapshot.items = [];
+	snapshot.lanes = [{ ...lane, id: removed ? "other" : lane.id, createdAt: "tomorrow" }];
+	await reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
 	await reply();
-	await reply();
+	expect(screen.getByText("Lane deleted on the host")).toBeVisible();
+	expect(screen.getByLabelText("Lane name")).toBeEnabled();
 	expect(screen.getByLabelText("Lane name")).toHaveValue("North");
-	expect(screen.getByText(/Host · South/)).toBeVisible();
-	expect(calls).not.toContain("renameWorkQueueLane");
-	fireEvent.click(button("Reload host values"));
-	expect(screen.getByLabelText("Lane name")).toHaveValue("South");
+	expect(screen.queryByRole("button", { name: /Save changes|Review again|Reload host/ })).toBeNull();
+	expect(writes).toHaveLength(1);
 });
 
 it("gates duplicate stops and lost replies until a verified read, never replays on refresh", async () => {
@@ -164,26 +213,26 @@ it("identifies an incompatible queue snapshot and refuses cross-project rows", a
 	expect(screen.queryByRole("button", { name: "Stop queue" })).toBeNull();
 });
 
-it("checks renamed values again after an early change event before sending the second write", async () => {
-	const { calls, reply, snapshot, client } = fixture();
+it("reconciles a lost combined reply and early invalidation without a second write", async () => {
+	const { calls, reply, snapshot, client, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "2" } });
 	fireEvent.click(button("Save changes"));
-	await reply();
 	act(() => client.invalidate());
-	await reply({ ok: true });
-	expect(calls.at(-1)).toBe("renameWorkQueueLane");
+	await reply({}, 504);
 	await act(async () => client.reconciled(client.version));
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
-	snapshot.lanes[0].name = "North";
-	snapshot.lanes[0].maxConcurrency = 4;
+	await reply({}, 503);
+	expect(button("Review again")).toBeDisabled();
+	fireEvent.click(button("Refresh lanes"));
+	Object.assign(snapshot.lanes[0], { name: "North", maxConcurrency: 2 });
 	await reply();
-	await reply();
-	expect(calls).not.toContain("setWorkQueueLaneConcurrency");
-	expect(screen.getByText(/Host · North · Max 4/)).toBeVisible();
+	expect(screen.getByText("The host now matches your change.")).toBeVisible();
+	fireEvent.click(button("Review again"));
 	expect(button("Save changes")).toBeDisabled();
+	expect(writes).toHaveLength(1);
 });
 
 it("follows the selected item through admission and refuses to retry a stale failure", async () => {
