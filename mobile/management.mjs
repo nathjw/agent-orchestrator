@@ -163,7 +163,10 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await fillResearch();
 		await openQueue();
 		await tap("Work item");
+		await tap("Settings");
+		await dialog("Settings").getByRole("button", { name: /^Lane ·/ }).tap();
 		await field("Lane").selectOption(move ? "lane-0" : "lane-1");
+		await back();
 		await field("Title").fill("Review survey notes");
 		await brief.fill("Check the new survey notes.");
 		await tap("Save draft");
@@ -298,10 +301,13 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await tap("Work item");
 		await field("Title").fill("Publish route");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Share the verified route.");
+		await tap("Settings");
+		await dialog("Settings").getByRole("button", { name: /^Prerequisites/ }).tap();
 		await tap("Choose");
 		await page.getByRole("checkbox", { name: /Check route · Checks/ }).check();
 		await tap(/Done · 1 selected/);
-		await tap("Review & approve");
+		await back();
+		await tap("Review");
 		await dialog("Approve this work?").getByText(/Requires Check route/).waitFor();
 		if (layout === "expanded") await capture("create-pending");
 		await page.evaluate(() => { window.editorLab.fail = "reply"; });
@@ -331,7 +337,10 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await back();
 		await detail.getByRole("button", { name: /Publish route/ }).tap();
 		await more("Edit work item");
+		await tap("Settings");
+		await dialog("Settings").getByRole("button", { name: /^Prerequisites/ }).tap();
 		await tap(/Remove prerequisite Check route/);
+		await back();
 		await tap("Review pending");
 		await tap("Save pending");
 		await status(/Pending item saved/);

@@ -25,6 +25,11 @@ export function eligibility(item: Summary | Item) {
 	};
 }
 
+export function leadMemories(settings: Item["settings"]) {
+	if (settings.lead?.agent === "claude-code") return "Claude Code manages its own memories";
+	return settings.useMemories ? "Memories requested" : "Memories off";
+}
+
 export function itemTitle(item: Summary | Item) {
 	return item.title || ("promptPreview" in item ? item.promptPreview : item.prompt)?.slice(0, 100) || item.id;
 }

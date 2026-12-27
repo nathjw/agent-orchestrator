@@ -126,31 +126,41 @@ export function selection(s: WorkSettings, options: WorkOptions) {
 }
 
 export function validateWork(brief: Brief, options: WorkOptions, mode: "direct" | "queue" | "draft") {
+	return workIssue(brief, options, mode)?.message;
+}
+
+export interface FieldIssue {
+	message: string;
+	section?: "Lane" | "Task" | "Prerequisites" | "Agent" | "Reviewers";
+	field?: string;
+}
+
+export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "queue" | "draft"): FieldIssue | undefined {
 	const { settings: s, title, prompt, files } = brief;
 	const { agent, workflow, group, account, model, modelId, effort } = selection(s, options);
-	if (mode !== "direct" && !title.trim()) return "Enter a title.";
-	if (title.length > (mode === "direct" ? 100 : 120)) return "Shorten the title.";
-	if (tooLong(prompt, false, files)) return "Shorten the brief to 100 KiB or less.";
+	if (mode !== "direct" && !title.trim()) return { message: "Enter a title." };
+	if (title.length > (mode === "direct" ? 100 : 120)) return { message: "Shorten the title." };
+	if (tooLong(prompt, false, files)) return { message: "Shorten the brief to 100 KiB or less." };
 	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
-		return "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank.";
-	if (!options.types.includes(s.taskType)) return "Choose a supported task type.";
-	if (s.workflowRef && !workflow) return "This version is unavailable. Choose another published version or Default.";
-	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return "Choose an available Planning output.";
-	if (s.group && !group) return "Choose an available group.";
-	if (mode === "draft") return !prompt.trim() && !workflow ? "Enter a brief." : undefined;
-	if (!agent || agent.installation.state === "not_installed") return "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses.";
-	if (options.agentError) return options.agentError;
+		return { section: "Agent", field: "Max cost · USD", message: "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank." };
+	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
+	if (s.workflowRef && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Choose another published version or Default." };
+	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return { section: "Task", field: "Expected output", message: "Choose an available Planning output." };
+	if (s.group && !group) return { section: "Task", field: "Task group", message: "Choose an available group." };
+	if (mode === "draft") return !prompt.trim() && !workflow ? { message: "Enter a brief." } : undefined;
+	if (!agent || agent.installation.state === "not_installed") return { section: "Agent", field: "Lead agent", message: "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses." };
+	if (options.agentError) return { section: "Agent", field: "Lead agent", message: options.agentError };
 	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
-	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return "Select a signed-in account or sign in on Desktop under Host settings → Harnesses.";
+	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return { section: "Agent", field: "Lead agent", message: "Select a signed-in account or sign in on Desktop under Host settings → Harnesses." };
 	// The harness can resolve a project alias. A saved picker selection must
 	// still be present in the current catalog.
 	const inheritedAlias = !s.model && options.customModelEntry === "direct";
 	if ((modelId && !model && !inheritedAlias) || model?.unavailableReason || model?.requiresVersion)
-		return "Model unavailable. Choose another model or update this harness on Desktop.";
-	if (effort && model && !model.efforts?.includes(effort)) return "Choose an available effort for this model.";
-	if (!prompt.trim()) return "Enter a brief.";
+		return { section: "Agent", field: "Model", message: "Model unavailable. Choose another model or update this harness on Desktop." };
+	if (effort && model && !model.efforts?.includes(effort)) return { section: "Agent", field: "Effort", message: "Choose an available effort for this model." };
+	if (!prompt.trim()) return { message: "Enter a brief." };
 	if (minimum(workflow) > files.length)
-		return "Attach " + (minimum(workflow) - files.length) + " more " + (minimum(workflow) - files.length === 1 ? "file." : "files.");
+		return { message: "Attach " + (minimum(workflow) - files.length) + " more " + (minimum(workflow) - files.length === 1 ? "file." : "files.") };
 	return undefined;
 }
 

@@ -400,6 +400,9 @@ def check_upgrade():
         field = brief("restored task brief" if restored else "unsent task brief", text="CheckRiver")
         if field["focused"] == "true":
             key("TAB")
+            # WebView transfers focus asynchronously. Let it leave the input
+            # before sending the single Back intended for app navigation.
+            brief("task brief after Tab", focused="false", text="CheckRiver")
         key("BACK")
         text("Survey creek crossings")
 

@@ -2,9 +2,9 @@ import { expect, it, vi } from "vitest";
 import { HostError, type PairedClient } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
-import { bodyFor, consequence, cycleTargets, formFor, queueIssue, queueProblem, reviewedBody,
+import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
-import type { WorkOptions } from "./workSettings";
+import { workIssue, type WorkOptions } from "./workSettings";
 
 const settings: Item["settings"] = {
 	lead: { agent: "codex", agentConfig: { permissions: "accept-edits", model: "lab", effort: "high" } },
@@ -78,8 +78,8 @@ it("uses explicit queue defaults, current group references and safe Planning aut
 
 it("detects indirect cycles, shows waits and removes the last cancelled or missing link explicitly", () => {
 	expect([...cycleTargets(view, "base")]).toEqual(["base", "next", "last"]);
-	expect(queueIssue({ ...form, dependencyIds: ["last"] }, view, item)).toMatch(/cycle/);
-	expect(queueIssue({ ...form, dependencyIds: ["missing"] }, view, item)).toMatch(/missing/);
+	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)?.message).toMatch(/cycle/);
+	expect(queueFieldIssue({ ...form, dependencyIds: ["missing"] }, view, item)?.message).toMatch(/missing/);
 	expect(consequence(view, form, item)).toMatch(/Old · Lab · cancelled/);
 	const cleared = { ...form, dependencyIds: [] };
 	expect(bodyFor(cleared, brief, options, item).dependencyIds).toEqual([]);
@@ -121,4 +121,22 @@ it("only promotes an explicitly confirmed review through the human item endpoint
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", expect.objectContaining({
 		body: { ...body, revision: 7, draft: false, workflowReaderKey: readerKey }, retained: [{ path: file.path, bytes: file.bytes }],
 	}), 1, signal);
+});
+
+it("targets the exact hidden queue field without changing the workflow or title rules", () => {
+	const catalogue = { ...options, types: ["implementation"], workflows: [], models: [], agents: [], accounts: [] } as WorkOptions;
+	expect(workIssue({ ...brief, title: "" }, catalogue, "draft")?.message).toBe("Enter a title.");
+	expect(workIssue({ ...brief, title: "" }, catalogue, "direct")?.message).not.toMatch(/title/);
+	expect(workIssue({ ...brief, title: "a".repeat(120) }, catalogue, "draft"))
+		.toMatchObject({ section: "Task", field: "Workflow" });
+	expect(workIssue({ ...brief, title: "a".repeat(121) }, catalogue, "draft")?.message).toBe("Shorten the title.");
+	const invalid = updateFields(form, { ...brief.settings, budget: "0.5" });
+	expect(workIssue({ ...brief, settings: workFields(invalid) }, catalogue, "draft"))
+		.toMatchObject({ section: "Agent", field: "Max cost · USD" });
+	expect(invalid.settings.workflowRef).toBe("lab.review@2");
+	expect(queueFieldIssue({ ...invalid, laneId: "missing" }, view, item)).toMatchObject({ section: "Lane", field: "Lane" });
+	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)).toMatchObject({ section: "Prerequisites" });
+	const additionalReviewers = [...settings.additionalReviewers!, { harness: "" }];
+	expect(queueFieldIssue({ ...form, settings: { ...settings, additionalReviewers } }, view, item))
+		.toMatchObject({ section: "Reviewers", field: "Supporting reviewer 2" });
 });

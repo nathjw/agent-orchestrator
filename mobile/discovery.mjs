@@ -117,7 +117,8 @@ try {
 		window.aoDocuments = { postMessage(raw) {
 			const request = JSON.parse(raw);
 			if (request.op === "remove") return;
-			const result = request.op === "pick" ? selection : selection.find(f => f.id === request.file);
+			const files = window.editorLab?.selection ?? selection;
+			const result = request.op === "pick" ? files : files.find(f => f.id === request.file);
 			queueMicrotask(() => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
 		} };
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,

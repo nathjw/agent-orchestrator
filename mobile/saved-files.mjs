@@ -157,7 +157,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 	await metrics(true);
 	await shot("keyboard");
 	await resize(...sizes[0]);
-	await editor.getByRole("button", { name: "Review & approve" }).tap();
+	await editor.getByRole("button", { name: before ? "Review & approve" : "Review", exact: true }).tap();
 	const review = page.getByRole("dialog", { name: "Approve this work?", exact: true });
 	await review.waitFor();
 	saved = review.getByRole("button", { name: /Preview Field report.md.*Saved on host/ });
