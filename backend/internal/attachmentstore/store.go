@@ -301,6 +301,11 @@ func (s *Store) Open(ctx context.Context, id domain.SessionID, name string) (*os
 	}
 	sessionRoot, err := s.openCanonicalSession(ctx, id, false)
 	if err != nil {
+		// Queue readers distinguish pruned files from storage failures.
+		// Keep the existing session-serving policy for other callers.
+		if s.workQueue {
+			return nil, nil, err
+		}
 		return nil, nil, fs.ErrNotExist
 	}
 	defer func() { _ = sessionRoot.Close() }()

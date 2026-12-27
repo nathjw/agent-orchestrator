@@ -4,9 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 
@@ -103,7 +109,7 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	s, st, _ := fixture(t)
 	s.d.Attachments = attachmentstore.New(t.TempDir())
 	lane := view(t, s).Lanes[0].ID
-	create := func(id string, content []byte) domain.WorkQueueItem {
+	create := func(t *testing.T, id string, content []byte) domain.WorkQueueItem {
 		t.Helper()
 		files := []AttachmentInput{{Content: content, MimeType: "text/plain", Ext: ".txt"}}
 		item, err := s.Create(ctx, "p", ItemInput{ClientRequestID: id, Title: "Check", LaneID: lane, Prompt: "Review", Attachments: &files})
@@ -113,7 +119,7 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	read := func(ctx context.Context, row domain.WorkQueueItem) (AttachmentSnapshot, error) {
 		return s.ReadAttachment(ctx, "p", row.ID, AttachmentReview{CreatedAt: row.CreatedAt, Revision: row.Revision, AttachmentID: row.Attachments[0].Path})
 	}
-	refused := func(row domain.WorkQueueItem, code string) {
+	refused := func(t *testing.T, row domain.WorkQueueItem, code string) {
 		t.Helper()
 		out, err := read(ctx, row)
 		var typed *apierr.Error
@@ -124,8 +130,8 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	}
 
 	content := []byte("saved")
-	item := create("first", content)
-	twin := create("second", content)
+	item := create(t, "first", content)
+	twin := create(t, "second", content)
 	require.Equal(t, item.Attachments, twin.Attachments)
 	owner, key := domain.SessionID(item.ID), item.Attachments[0].Path
 	require.Equal(t, key, item.Attachments[0].Name) // Unnamed upload.
@@ -147,26 +153,59 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	require.NoError(t, s.d.Attachments.PutCanonical(ctx, owner, key, content))
 	queue := s.d.Attachments.ForWorkQueue()
 	require.NoError(t, queue.RemoveSession(ctx, owner))
-	refused(item, "WORK_QUEUE_ATTACHMENT_NOT_FOUND")
+	refused(t, item, "WORK_QUEUE_ATTACHMENT_NOT_FOUND")
 	_, err = read(ctx, twin)
 	require.NoError(t, err)
 	for _, replacement := range []string{"longer!", "other"} {
 		require.NoError(t, queue.PutCanonical(ctx, owner, key, []byte(replacement)))
-		refused(item, "WORK_QUEUE_ATTACHMENT_CHANGED")
+		refused(t, item, "WORK_QUEUE_ATTACHMENT_CHANGED")
 		require.NoError(t, queue.RemoveSession(ctx, owner))
 	}
 
-	limit := create("limit", make([]byte, 16<<20))
+	limit := create(t, "limit", make([]byte, 16<<20))
 	out, err = read(ctx, limit)
 	require.NoError(t, err)
 	require.Len(t, out.Content, 16<<20)
-	refused(create("over", make([]byte, (16<<20)+1)), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+	refused(t, create(t, "over", make([]byte, (16<<20)+1)), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
 
-	// A racing edit which retains the exact file still invalidates this read.
-	s.d.Store = attachmentMutationStore{Store: st, afterRead: func(ctx context.Context, row domain.WorkQueueItem) {
-		s.d.Store = st
-		_, err := s.Edit(ctx, "p", row.ID, ItemInput{Revision: row.Revision, LaneID: lane, Prompt: "Revised"})
-		require.NoError(t, err)
-	}}
-	refused(twin, "WORK_QUEUE_CHANGED")
+	t.Run("read failure after partial data", func(t *testing.T) {
+		cause := errors.New("disk read failed")
+		r := io.MultiReader(strings.NewReader("part"), iotest.ErrReader(cause))
+		data, err := readAttachmentBytes(ctx, r, 8)
+		require.ErrorIs(t, err, cause)
+		require.Nil(t, data)
+	})
+
+	t.Run("unreadable queue store", func(t *testing.T) {
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "work-queue"), nil, 0600))
+		original := s.d.Attachments
+		defer func() { s.d.Attachments = original }()
+		s.d.Attachments = attachmentstore.New(root)
+		out, err := read(ctx, twin)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, fs.ErrNotExist)
+		var typed *apierr.Error
+		require.False(t, errors.As(err, &typed), "unexpected API error: %v", err)
+		require.Zero(t, len(out.Content))
+		require.Empty(t, out.Fingerprint)
+	})
+
+	// Desktop can commit an edit between the ownership lookup and file open.
+	for _, mode := range []string{"retain", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			row := create(t, mode, content)
+			s.d.Store = attachmentMutationStore{Store: st, afterRead: func(ctx context.Context, item domain.WorkQueueItem) {
+				s.d.Store = st
+				edit := ItemInput{Revision: item.Revision, LaneID: lane, Prompt: "Revised"}
+				if mode == "replace" {
+					files := attachmentBytes("plan.txt", "other")
+					edit.Attachments = &files
+				}
+				_, err := s.Edit(ctx, "p", item.ID, edit)
+				require.NoError(t, err)
+			}}
+			refused(t, row, "WORK_QUEUE_CHANGED")
+		})
+	}
 }

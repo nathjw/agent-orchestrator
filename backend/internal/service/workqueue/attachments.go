@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"regexp"
 	"strings"
 	"time"
@@ -182,38 +183,33 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 	if file.Bytes > maxAttachmentPreviewBytes {
 		return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Saved attachment exceeds the 16 MiB preview limit", nil)
 	}
+	fileError := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// An edit can commit and prune the old file between lookup and open.
+		if _, err := lookup(); err != nil {
+			return err
+		}
+		return missing
+	}
 	f, info, err := s.d.Attachments.ForWorkQueue().Open(ctx, domain.SessionID(id), file.Path)
 	if err != nil {
-		if ctx.Err() != nil {
-			return empty, ctx.Err()
-		}
-		return empty, missing
+		return empty, fileError(err)
 	}
 	defer func() { _ = f.Close() }()
 	stale := apierr.Conflict("WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
 	if file.Bytes <= 0 || info.Size() != file.Bytes {
 		return empty, stale
 	}
-	// Read one byte past the declared length to reject growth during the read.
-	data := make([]byte, file.Bytes+1)
-	n := 0
-	for n < len(data) {
-		if err := ctx.Err(); err != nil {
-			return empty, err
-		}
-		count, err := f.Read(data[n:min(n+64*1024, len(data))])
-		n += count
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return empty, missing
-		}
+	data, err := readAttachmentBytes(ctx, f, file.Bytes)
+	if err != nil {
+		return empty, fileError(err)
 	}
-	if err := ctx.Err(); err != nil {
-		return empty, err
-	}
-	fingerprint, ok := file.VerifiedFingerprint(data[:n])
+	fingerprint, ok := file.VerifiedFingerprint(data)
 	if !ok {
 		return empty, stale
 	}
@@ -224,5 +220,28 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 	if current != file {
 		return empty, stale
 	}
-	return AttachmentSnapshot{Content: data[:n], Fingerprint: fingerprint}, nil
+	return AttachmentSnapshot{Content: data, Fingerprint: fingerprint}, nil
+}
+
+func readAttachmentBytes(ctx context.Context, r io.Reader, size int64) ([]byte, error) {
+	// Read one byte past the declared length to reject growth during the read.
+	data := make([]byte, size+1)
+	n := 0
+	for n < len(data) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		count, err := r.Read(data[n:min(n+64*1024, len(data))])
+		n += count
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return data[:n], nil
 }
