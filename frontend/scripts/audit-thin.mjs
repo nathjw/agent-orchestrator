@@ -63,6 +63,11 @@ assert.deepEqual(
 	readFileSync(path.join(frontend, "assets/icon.png")),
 	"The packaged desktop must contain the Agent Orchestrator icon",
 );
+if (process.platform === "darwin") {
+	const resources = path.dirname(archive);
+	assert.deepEqual(readFileSync(path.join(resources, "electron.icns")), readFileSync(path.join(frontend, "assets/icon.icns")));
+	assert.deepEqual(readFileSync(path.join(resources, "Assets.car")), readFileSync(path.join(frontend, ".cache/Assets.car")));
+}
 console.log(
 	`Thin artifact audit passed: ${files.length} archive entries; ${main.length} bytes of main-process code; no excluded runtime or SDK modules.`,
 );
