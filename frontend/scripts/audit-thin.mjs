@@ -63,9 +63,46 @@ assert.deepEqual(
 	readFileSync(path.join(frontend, "assets/icon.png")),
 	"The packaged desktop must contain the Agent Orchestrator icon",
 );
+
+// Check the source on every platform. A byte-for-byte copy can still contain
+// icp4/icp5/icp6 PNGs that macOS renders as noise in small icon views.
+const macIcon = readFileSync(path.join(frontend, "assets/icon.icns"));
+assert.equal(macIcon.toString("ascii", 0, 4), "icns");
+assert.equal(macIcon.readUInt32BE(4), macIcon.length);
+const frames = new Map();
+for (let offset = 8; offset < macIcon.length;) {
+	const type = macIcon.toString("ascii", offset, offset + 4);
+	const length = macIcon.readUInt32BE(offset + 4);
+	assert.ok(length >= 8 && offset + length <= macIcon.length, `Invalid ICNS length for ${type}`);
+	assert.doesNotMatch(type, /^icp[456]$/, `Incompatible macOS icon frame ${type}`);
+	frames.set(type, macIcon.subarray(offset + 8, offset + length));
+	offset += length;
+}
+for (const [type, size] of [["ic04", 16], ["ic05", 32]]) {
+	const frame = frames.get(type);
+	assert.equal(frame?.toString("ascii", 0, 4), "ARGB", `Expected ${size}px ARGB frame ${type}`);
+	// Each channel must decode to exactly one plane of pixels.
+	let offset = 4;
+	for (const channel of "ARGB") {
+		let pixels = 0;
+		while (pixels < size * size) {
+			const run = frame.readUInt8(offset++);
+			pixels += run < 128 ? run + 1 : run - 128 + 3;
+			offset += run < 128 ? run + 1 : 1;
+		}
+		assert.equal(pixels, size * size, `Invalid ${type} ${channel} plane`);
+	}
+	assert.equal(offset, frame.length, `Invalid ${type} payload length`);
+}
+for (const [type, size] of [["ic11", 32], ["ic12", 64]]) {
+	const frame = frames.get(type);
+	assert.equal(frame?.toString("hex", 0, 8), "89504e470d0a1a0a", `Expected ${size}px Retina PNG ${type}`);
+	assert.equal(frame.readUInt32BE(16), size);
+	assert.equal(frame.readUInt32BE(20), size);
+}
 if (process.platform === "darwin") {
 	const resources = path.dirname(archive);
-	assert.deepEqual(readFileSync(path.join(resources, "electron.icns")), readFileSync(path.join(frontend, "assets/icon.icns")));
+	assert.deepEqual(readFileSync(path.join(resources, "electron.icns")), macIcon);
 	assert.deepEqual(readFileSync(path.join(resources, "Assets.car")), readFileSync(path.join(frontend, ".cache/Assets.car")));
 }
 console.log(

@@ -20,7 +20,7 @@ function render(size, edge = size) {
 
 const windows = [16, 24, 32, 48, 64, 72, 96, 128, 256];
 const mac = {
-	icp4: 16, ic11: 32, icp5: 32, ic12: 64, icp6: 64,
+	ic04: 16, ic11: 32, ic05: 32, ic12: 64,
 	ic07: 128, ic13: 256, ic08: 256, ic14: 512, ic09: 512, ic10: 1024,
 };
 const desktop = new Map();
@@ -28,16 +28,43 @@ for (const size of new Set(Object.values(mac))) {
 	desktop.set(size, await render(size, 2 * Math.round(size * 412 / 1024)));
 }
 
-function icns() {
-	// Each macOS representation is a four-character type, a big-endian
-	// length including the header, and its PNG data.
-	const blocks = Object.entries(mac).map(([type, size]) => {
-		const image = desktop.get(size);
+// Finder can garble PNGs in icp4/icp5/icp6. Match iconutil's small 1x
+// frames with four separately run-length encoded, non-premultiplied planes.
+async function argb(png) {
+	const rgba = await sharp(png).ensureAlpha().raw().toBuffer();
+	const bytes = [];
+	for (const channel of [3, 0, 1, 2]) {
+		const plane = rgba.filter((_, index) => index % 4 === channel);
+		// ICNS packets hold 1–128 literal bytes or 3–130 copies of one byte.
+		for (let start = 0; start < plane.length;) {
+			let end = start;
+			while (end < plane.length && end - start < 128) {
+				if (plane[end] === plane[end + 1] && plane[end] === plane[end + 2]) break;
+				end++;
+			}
+			if (end > start) {
+				bytes.push(end - start - 1, ...plane.subarray(start, end));
+			} else {
+				end += 3;
+				while (end - start < 130 && plane[end] === plane[start]) end++;
+				bytes.push(128 + (end - start - 3), plane[start]);
+			}
+			start = end;
+		}
+	}
+	return Buffer.concat([Buffer.from("ARGB"), Buffer.from(bytes)]);
+}
+
+async function icns() {
+	const blocks = [];
+	for (const [type, size] of Object.entries(mac)) {
+		const png = desktop.get(size);
+		const image = type === "ic04" || type === "ic05" ? await argb(png) : png;
 		const header = Buffer.alloc(8);
 		header.write(type);
 		header.writeUInt32BE(image.length + 8, 4);
-		return Buffer.concat([header, image]);
-	});
+		blocks.push(header, image);
+	}
 	const file = Buffer.concat([Buffer.alloc(8), ...blocks]);
 	file.write("icns");
 	file.writeUInt32BE(file.length, 4);
@@ -65,7 +92,7 @@ async function ico() {
 }
 
 await write("icon.png", desktop.get(1024));
-await write("icon.icns", icns());
+await write("icon.icns", await icns());
 await write("icon.ico", await ico());
 await write("../src/renderer/assets/ao-logo.png", await render(256));
 await write("../src/renderer/assets/ao-qr-logo.png", await render(160));
