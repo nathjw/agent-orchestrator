@@ -9,6 +9,7 @@ adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 test "$(adb shell settings get global airplane_mode_on)" = 1
 adb shell wm dismiss-keyguard
+if [[ ${1:-} == --offline-only ]]; then exit 0; fi
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -W -S -n io.aoagents.android.debug/io.aoagents.android.MainActivity
 for attempt in {1..12}; do

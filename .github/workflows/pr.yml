@@ -61,52 +61,30 @@ jobs:
       - run: npm ci
       - run: scripts/workflow-acceptance.sh journeys
 
-  android:
-    name: Android APK, authenticated workday and adaptive navigation
+  android-browser:
+    name: Android mobile UI and Go contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 20
     steps:
       - *checkout
       - *node
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        with:
-          distribution: temurin
-          java-version: '17.0.16+8'
-          cache: gradle
-          cache-dependency-path: |
-            android/**/*.gradle.kts
-            android/gradle.properties
-            android/gradle/wrapper/gradle-wrapper.properties
-      - run: npm ci --ignore-scripts
+      - *go
+      - &android-capture
+        name: Prepare synthetic reports
+        run: |
+          mkdir "$RUNNER_TEMP/android-report"
+          echo "AO_CAPTURE=$RUNNER_TEMP/android-report" >> "$GITHUB_ENV"
+      - &android-npm
+        run: npm ci --ignore-scripts --prefer-offline --no-audit
       - run: npm --prefix mobile run typecheck
       - run: npm --prefix mobile test
-      - *go
-      - name: Build isolated authenticated secondary fixture for Kotlin tests
-        working-directory: backend
-        run: |
-          go test -c -o "$RUNNER_TEMP/android-secondary" ./internal/httpd
-          echo "AO_ANDROID_FIXTURE=$RUNNER_TEMP/android-secondary" >> "$GITHUB_ENV"
-      - name: Install Android SDK packages
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
-      - name: Build mobile assets, lint, unit test and assemble debug APK
-        # Gradle 8.13 retries Maven 429s. Allow 2+4+8+16+32 seconds on a cold cache.
-        env:
-          GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
-        run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture
-      - name: Build and independently verify disposable release candidates
-        run: |
-          bash android/candidates.sh "$RUNNER_TEMP/candidates"
-          export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
-          python3 -m unittest discover -s scripts -p 'test_android_release.py'
-      - name: Check authenticated contracts, workday and adaptive layouts
+      - &chromium
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Check production and fixture layouts in Chromium
         timeout-minutes: 12
-        env:
-          AO_CAPTURE: ${{ runner.temp }}/android-report
         run: |
-          npx playwright install --with-deps --only-shell chromium
-          mkdir "$AO_CAPTURE"
-          timeout 45 python3 android/pairing-smoke.py --contracts
+          npm --prefix mobile run build
+          npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture
           timeout 60 node mobile/discovery.mjs --budget
           node mobile/adaptive.mjs
           node mobile/discovery.mjs
@@ -120,38 +98,118 @@ jobs:
           node mobile/discovery.mjs --drafts
           node mobile/discovery.mjs --management
           node mobile/discovery.mjs --results
-          export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
-          (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
-          timeout 90 node mobile/workday.mjs
-          android/gradlew -p android assembleFixtureAndroidTest
-          node mobile/discovery.mjs --run
-          node mobile/discovery.mjs --inbox
+      - name: Check chat and queue contracts
+        run: |
           (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
           (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
           (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
-          if grep -REq "Compare tile providers|window.launchLab|workday.js" mobile/dist; then exit 1; fi
-      - name: Install, upgrade and exercise WebView on a clean emulator
-        timeout-minutes: 25
-        env:
-          AO_CAPTURE: ${{ runner.temp }}/android-report
-        run: |
-          sudo chown "$USER" /dev/kvm
-          export AO_ANDROID_CANDIDATES="$RUNNER_TEMP/candidates"
-          bash android/emulator-smoke.sh
-      - name: Retain only synthetic screens and numeric test reports
+      - &android-report
+        name: Retain only synthetic screens and numeric test reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-journeys
+          name: ${{ github.job }}-journeys
           path: |
             ${{ runner.temp }}/android-report/*.json
             ${{ runner.temp }}/android-report/*.png
           retention-days: 7
           if-no-files-found: warn
 
+  android-pairing:
+    name: Android lint, unit tests and authenticated pairing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Gradle 8.13 retries Maven 429s. Allow 2+4+8+16+32 seconds on a cold cache.
+    env: &android-gradle
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
+    steps:
+      - *checkout
+      - *node
+      - *go
+      - &android-java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle.properties
+            android/gradle/wrapper/gradle-wrapper.properties
+      - *android-capture
+      - *android-npm
+      - name: Build isolated authenticated secondary fixture for Kotlin tests
+        working-directory: backend
+        run: |
+          go test -c -o "$RUNNER_TEMP/android-secondary" ./internal/httpd
+          echo "AO_ANDROID_FIXTURE=$RUNNER_TEMP/android-secondary" >> "$GITHUB_ENV"
+      - run: timeout 45 python3 android/pairing-smoke.py --contracts
+      - &android-sdk
+        name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
+      - run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
+      - &kvm
+        run: sudo chown "$USER" /dev/kvm
+      - run: bash android/emulator-smoke.sh pairing
+        timeout-minutes: 20
+      - *android-report
+
+  android-adaptive:
+    name: Android workday and adaptive WebView
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: *android-gradle
+    steps:
+      - *checkout
+      - *node
+      - *go
+      - *android-java
+      - *android-capture
+      - *android-npm
+      - *android-sdk
+      - *chromium
+      - run: android/gradlew -p android assembleFixture
+      - name: Generate inspections, exercise the workday and package it in the test APK
+        timeout-minutes: 12
+        run: |
+          export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
+          (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+          timeout 90 node mobile/workday.mjs
+          android/gradlew -p android assembleFixtureAndroidTest
+          node mobile/discovery.mjs --run
+          node mobile/discovery.mjs --inbox
+          if grep -REq "Compare tile providers|window.launchLab|workday.js" mobile/dist; then exit 1; fi
+      - *kvm
+      - run: bash android/emulator-smoke.sh adaptive
+        timeout-minutes: 20
+      - *android-report
+
+  android-upgrade:
+    name: Android release verification and offline upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: *android-gradle
+    steps:
+      - *checkout
+      - *node
+      - *android-java
+      - *android-capture
+      - *android-sdk
+      # Each release build installs dependencies in a fresh Git export.
+      - run: echo "AO_ANDROID_CANDIDATES=$RUNNER_TEMP/candidates" >> "$GITHUB_ENV"
+      - name: Build and independently verify disposable release candidates
+        run: |
+          bash android/candidates.sh "$AO_ANDROID_CANDIDATES"
+          python3 -m unittest discover -s scripts -p 'test_android_release.py'
+      - *kvm
+      - run: bash android/emulator-smoke.sh upgrade
+        timeout-minutes: 20
+      - *android-report
+
   frontend:
     name: Frontend
-    needs: [frontend-build, frontend-tests, journeys, android]
+    needs: [frontend-build, frontend-tests, journeys, android-browser, android-pairing, android-adaptive, android-upgrade]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -160,7 +218,10 @@ jobs:
           test "${{ needs.frontend-build.result }}" = success
           test "${{ needs.frontend-tests.result }}" = success
           test "${{ needs.journeys.result }}" = success
-          test "${{ needs.android.result }}" = success
+          test "${{ needs.android-browser.result }}" = success
+          test "${{ needs.android-pairing.result }}" = success
+          test "${{ needs.android-adaptive.result }}" = success
+          test "${{ needs.android-upgrade.result }}" = success
 
   validation:
     name: Go validation and CI tools

@@ -111,17 +111,17 @@ exit. The `old` and `new` directories share a signer. The `wrong` directory
 uses a second key. Use these only on disposable devices with scratch hosts.
 They cannot update production or a different dry run. No tag is created.
 
-With KVM and the [debug and fixture APKs](development.md#android-debug-client)
-built, keep the variable exported and run the same offline emulator checks as CI.
+With KVM available, keep the variable exported and run the offline upgrade
+suite used in PR CI. It installs the candidates directly on a fresh AVD.
 
 ```bash
 sdkmanager emulator "system-images;android-35;google_apis;x86_64"
-bash android/emulator-smoke.sh
+bash android/emulator-smoke.sh upgrade
 ```
 
 The cold WebView pairs once with the loopback fixture. Android must reject
 the foreign signer, then accept an in-place upgrade and reuse the credential,
-project filter and compact spacing. The required Android PR job retains only synthetic journey reports and images.
+project filter and compact spacing. The Android PR jobs retain only synthetic journey reports and images.
 The Python suite also builds the production package ID with a short-lived test
 key and verifies the complete signed directory, then discards it.
 
