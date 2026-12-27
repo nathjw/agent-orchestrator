@@ -1,3 +1,4 @@
+import { destination, entryKey, type Entry } from "./inboxModel";
 import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
@@ -35,14 +36,15 @@ function useGroupCosts(projectId: string, client?: PairedClient) {
 	});
 }
 
-export function Usage({ project, client, nav, group }: { group?: string; project: string; client?: PairedClient; nav: Navigation }) {
+export function Usage({ project, client, nav, group, requests }: { requests?: Entry[]; group?: string; project: string; client?: PairedClient; nav: Navigation }) {
 	const groups = useGroupCosts(project, client);
 	const usage = useLive(client, project, project, async (api, signal) =>
 		(await api.read("getTaskUsage", { projectId: project }, signal)).body.tasks);
 	const [error, report] = useState("");
 	const opening = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => opening.current?.abort(), []);
-	async function inspect(sessionId: string) {
+	async function inspect(sessionId: string, source: HTMLElement) {
+		report("");
 		if (!client) return;
 		opening.current?.abort();
 		const controller = new AbortController();
@@ -50,23 +52,37 @@ export function Usage({ project, client, nav, group }: { group?: string; project
 		try {
 			const { body: { session } } = await client.read("getSession", { sessionId }, controller.signal);
 			if (!valid(session) || session.id !== sessionId || session.projectId !== project || session.taskParentId) throw new Error();
-			if (!controller.signal.aborted) nav.open(taskRoute(session, { tab: "Details" }));
+			if (!controller.signal.aborted) nav.open(taskRoute(session, { tab: "Details" }), source);
 		} catch { if (!controller.signal.aborted) report("Can’t open this task on the selected host."); }
 	}
-	return <section>
+	const tasks = usage.value ?? [];
+	const reported = tasks.flatMap(t => t.cost == null ? [] : [t.cost]);
+	const partial = reported.length < tasks.length || tasks.some(t => t.costIncomplete);
+	const urgent = (g: GroupCost) => !!(g.reached || g.pendingStops || g.resumeRequired);
+	const visible = groups.value?.filter(g => !group || g.value.groupId === group)
+		.sort((a, b) => Number(urgent(b.value)) - Number(urgent(a.value)));
+	return <section className="usage">
 		<ScreenHeader title="Usage &amp; limits" />
-		<p>Reported USD. Running calls can exceed a limit. Manage shared limits on Desktop.</p>
+		{!group && tasks.length > 0 && <strong>Project estimate · {reported.length ?
+			cost(reported.reduce((sum, amount) => sum + amount, 0)) + (partial ? "+" : "") : "Not reported"}</strong>}
+		{!group && requests?.filter(e => e.project === project && e.kind === "cost").map(entry => {
+			const target = destination(entry);
+			return target && <button key={entryKey(entry)} className="task-row" data-anchor={entryKey(entry)}
+				onClick={e => nav.open(target, e.currentTarget)}>
+				<span><strong>{entry.title}</strong><small className="task-status attention">Task budget stop · {entry.task}</small></span>
+			</button>;
+		})}
 		<QueryState query={groups} name="group costs" />
-		{group && groups.value && !groups.value.some(g => g.value.groupId === group) && <p>Group {group} is no longer available.</p>}
-		{groups.value?.filter(g => !group || g.value.groupId === group).map(g => <Spend key={g.value.groupId} {...g} />)}
-		{groups.value?.length === 0 && <p>No groups.</p>}
-		<h3>Task estimates</h3>
-		<p>Includes archived agents and reviewers. + marks a partial total. Open a task for its budget.</p>
+		{group && !visible?.length && groups.value && <p>Group {group} is no longer available.</p>}
+		{visible?.map(g => <Spend key={g.value.groupId} {...g} />)}
+		<small>Reported USD. Running calls can exceed a limit. Manage shared limits on Desktop.</small>
+		<h3>Project task estimates</h3>
+		<small>Includes archived agents and reviewers. + marks a partial total. Open a task for its budget.</small>
 		<QueryState query={usage} name="task usage" />
 		{error && <p role="alert">{error}</p>}
-		{usage.value?.map(u => <button key={u.sessionId} data-anchor={u.sessionId} className="secondary" disabled={!client}
-			onClick={() => inspect(u.sessionId)}>{u.sessionId} · {cost(u.cost)}{u.costIncomplete && "+"}
-			{u.tokens != null && " · " + u.tokens.toLocaleString() + (u.incomplete ? "+" : "") + " tokens"}</button>)}
+		{tasks.map(u => <button key={u.sessionId} data-anchor={u.sessionId} className="task-row" disabled={!client}
+			onClick={e => inspect(u.sessionId, e.currentTarget)}><span>{u.sessionId} · {cost(u.cost)}{u.cost != null && u.costIncomplete && "+"}
+			{u.tokens != null && <small>{u.tokens.toLocaleString()}{u.incomplete && "+"} tokens</small>}</span></button>)}
 		{usage.value?.length === 0 && <p>No task usage reported.</p>}
 	</section>;
 }

@@ -258,6 +258,26 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByLabelText(/Reference/)).toHaveValue("Home / https://example.invalid / same");
 });
 
+it("marks only Project orchestrator current after resolving it from Queue", async () => {
+	const { respond, view } = paired();
+	const lead = { ...task, kind: "orchestrator" };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	menu("Queue");
+	await respond("getProjectWorkQueue", queue);
+	menu("Project orchestrator");
+	await respond("listSessions", { sessions: [lead] });
+	await respond("getSession", { session: lead });
+	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+	header("Menu");
+	const drawer = within(screen.getByRole("dialog", { name: "Menu" }));
+	expect(drawer.getAllByRole("button", { current: "page" })).toHaveLength(1);
+	expect(drawer.getByRole("button", { name: "Project orchestrator" })).toHaveAttribute("aria-current", "page");
+	back();
+	back();
+	expect(button(/^Choose view · Queue/)).toBeVisible();
+});
+
 it.each(["same Chat", "different instance", "Summary"])("returns through the right history after two orchestrator lookups from %s", async previous => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" as const };
@@ -1257,4 +1277,55 @@ it("restores a legacy More detail on its own host with explicit panes and appear
 	} finally {
 		window.innerWidth = width;
 	}
+});
+
+it("keeps a bookmarked task behind the project chooser and returns focus to Menu", async () => {
+	const home = paired();
+	const projects = [project, { ...project, name: "Atlas", id: "second", folderMissing: true }];
+	render(home.view(projects));
+	fireEvent.click(button("Atlas · same"));
+	await home.respond("listSessions", { sessions: [task] });
+	fireEvent.click(button(/Site plan/));
+	await home.respond("getSession", { session: task });
+	await home.respond("listTaskAgents", { agents: [] });
+	choose("Summary");
+	menu(/Switch project or host/);
+	expect(button("Atlas · same")).toHaveAttribute("aria-pressed", "true");
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "SECOND" } });
+	expect(button(/Atlas · second/)).toHaveTextContent("Folder missing");
+	expect(screen.queryByRole("button", { name: "Atlas · same" })).toBeNull();
+	back();
+	expect(button("Atlas · same")).toHaveAttribute("aria-pressed", "true");
+	back();
+	expect(screen.getByText("Interface")).toBeVisible();
+	expect(button("Menu")).toHaveFocus();
+	menu("Settings");
+	back();
+	await home.respond("getSession", { session: task });
+	await home.respond("listTaskAgents", { agents: [] });
+	expect(button("Menu")).toHaveFocus();
+	expect(screen.getByText("Interface")).toBeVisible();
+});
+
+it("shows only verified task stops for this project and never treats missing spend as zero", async () => {
+	const home = paired();
+	home.inbox.manual = true;
+	render(home.view());
+	const stop = { kind: "cost", project: project.id, task: task.id, agent: task.id, title: "Check options",
+		created: task.createdAt, agentCreated: task.createdAt, ref: "limit" };
+	await home.respond("getInbox", { entries: [stop, { ...stop, project: "other", title: "Other stop" }], hasMore: false });
+	fireEvent.click(button(/Atlas.*1 request/));
+	await home.respond("listSessions", { sessions: [task] });
+	await home.respond("listTaskGroups", { groups: [] });
+	menu("Usage & limits");
+	await home.respond("getTaskUsage", { tasks: [{ sessionId: task.id, cost: null }] });
+	expect(screen.getByText("Project estimate · Not reported")).toBeVisible();
+	expect(screen.queryByText("Other stop")).toBeNull();
+	fireEvent.click(button(/Check options.*Task budget stop/));
+	expect(home.calls.at(-1)).toMatchObject({ op: "getSession", args: { sessionId: task.id } });
+	await home.respond("getSession", { session: { ...task, createdAt: "2026-04-01T00:00:00Z" } });
+	expect(screen.getByText(/no longer available/)).toBeVisible();
+	back();
+	expect(button(/Check options.*Task budget stop/)).toHaveFocus();
 });

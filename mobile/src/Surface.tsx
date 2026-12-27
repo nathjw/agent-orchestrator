@@ -113,7 +113,7 @@ export function Feedback({ state, children }: {
 export function Appearance({ close }: { close: () => void }) {
 	const { theme, setTheme, compact, setCompact } = useAppearance();
 	return <Sheet title="Appearance" close={close}>
-		<fieldset><legend>Theme</legend>
+		<fieldset className="theme-options"><legend>Theme</legend>
 			{(["light", "dark"] as const).map(value => <label className="choice" key={value}>
 				<input type="radio" name="theme" checked={value === theme} onChange={() => setTheme(value)} />
 				{value === "light" ? "Light" : "Dark"}

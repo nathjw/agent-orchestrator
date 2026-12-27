@@ -19,10 +19,13 @@ import { ResultReader, Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, archived, hasChatPin, instance, presentation, supportsTarget, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
-import { HeaderOptions, ScreenHeader, Views } from "./Header";
+import type { Entry } from "./inboxModel";
+import { WorkspaceIcon } from "./WorkspaceIcon";
+import { ChevronIcon } from "../../packages/product-ui/src/icons";
+import { HeaderOptions, ScreenHeader, Views, connection } from "./Header";
 import type { Detail, Navigation, TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
-import { ReadingPane, useView } from "./Workspace";
+import { ReadingPane, useAppearance, useView } from "./Workspace";
 
 interface Context { host: Host; project: string; projectLabel?: string; client?: PairedClient }
 
@@ -285,10 +288,9 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	</>;
 }
 
-export function Destination({ target, nav, manage, ...context }: Context & {
-	target: Detail; nav: Navigation; manage: () => void;
+export function Destination({ target, nav, manage, requests, ...context }: Context & {
+	target: Detail; nav: Navigation; manage: () => void; requests?: Entry[];
 }) {
-	const [, appearance] = useView({ project: "" }, "appearance", false);
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;
@@ -302,16 +304,32 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 	if (target.page === "queue") return <QueueList nav={nav} />;
 	if (target.page === "workflows") return <PublishedWorkflows {...context} nav={nav} />;
 	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage", version: target.group }} label="Usage & limits">
-		<Usage group={target.group} client={context.client} project={context.project} nav={nav} />
+		<Usage requests={requests} group={target.group} client={context.client} project={context.project} nav={nav} />
 	</ReadingPane>;
+	return <Settings host={context.host} project={context.project} manage={manage} />;
+}
+
+function Settings({ host, project, manage }: Context & { manage: () => void }) {
+	const [, appearance] = useView({ project: "" }, "appearance", false);
+	const { theme, compact, setCompact } = useAppearance();
 	const version = document.querySelector<HTMLMetaElement>('meta[name="ao-version"]')?.content;
 	const commit = document.querySelector<HTMLMetaElement>('meta[name="ao-commit"]')?.content;
-	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
-		<section>
-			<ScreenHeader title="Settings" />
-			<button className="secondary" onClick={() => appearance(true)}>Appearance and spacing</button>
-			<p>{context.host.label} · {context.host.address}</p>
-			<button className="secondary" onClick={manage}>Manage hosts</button>
+	return <ReadingPane scope={{ project, form: "settings" }} label="Settings">
+		<ScreenHeader title="Settings" />
+		<section className="preferences">
+			<h3>Display</h3>
+			<button className="task-row" onClick={() => appearance(true)}>
+				<WorkspaceIcon name="display" /><span><strong>Appearance</strong><small>{theme === "light" ? "Light" : "Dark"}</small></span>
+				<ChevronIcon direction="right" />
+			</button>
+			<label className="choice"><WorkspaceIcon name="settings" /><span>Compact spacing</span>
+				<input type="checkbox" checked={compact} onChange={() => setCompact(!compact)} />
+			</label>
+			<h3>Connections</h3>
+			<button className="task-row manage-hosts" onClick={manage}>
+				<WorkspaceIcon name="server" /><span><strong>Manage hosts</strong><small>{host.label} · {connection(host)}</small></span>
+				<ChevronIcon direction="right" />
+			</button>
 			<h3>About</h3>
 			<p>Agent Orchestrator · Android {version ?? "development build"}</p>
 			{commit && <small>Source commit <code>{commit}</code></small>}

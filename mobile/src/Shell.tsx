@@ -13,13 +13,13 @@ const destinations = ["Inbox", "Tasks", "Queue"] as const;
 type Destination = typeof destinations[number];
 export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
-	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
+	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
 		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
-export type Route = { page: Destination; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
+export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
@@ -52,8 +52,9 @@ function sameDrawerTarget(current: Record<string, unknown> | undefined, target: 
 	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
 }
 
-export function Shell({ tools, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
-	tools?: (nav: Navigation) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+export function Shell({ tools, chooser, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
+	chooser?: { content: ReactNode; close: () => void; searching: boolean; search: (open: boolean) => void };
+	tools?: (nav: Navigation, current?: string) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	attentionCount?: number; otherCount?: number; incomplete?: boolean; partial?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
@@ -90,7 +91,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	const foldedReply = backToEvidence && !primaryChat;
 	const reader = detail?.kind === "task" && (detail.tab === "Changes" || detail.tab === "Results");
 	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
-	const dual = !!detail && (compare || !!preview || canList && !collapsed) && size.split;
+	const dual = !chooser && !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
 	function setReply(reply: boolean) {
@@ -103,6 +104,11 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		else action();
 	}
 	function back() {
+		if (chooser) {
+			if (chooser.searching) chooser.search(false);
+			else chooser.close();
+			return true;
+		}
 		if (searching) { search(false); return true; }
 		if (lane && (linkedQueue || !detail && route.page === "Queue")) { focusLane(); return true; }
 		if (!guard) return pop();
@@ -137,7 +143,8 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			// Only the current navigation owns a detail opener. The original
 			// queue selection stays on its separate history entry.
-			const parent = { ...route, sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
+			const parent = { ...route, sourceMenu: source?.getAttribute("aria-label") === "Menu" || undefined,
+				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
 			save([...before, parent, { page: route.page, detail: next }]);
 		},
 		replace: next => {
@@ -171,6 +178,14 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	const showDetail = !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
+	const choosing = useRef(false);
+	useLayoutEffect(() => {
+		if (chooser && !chooser.searching || !chooser && choosing.current) {
+			const target = chooser ? ".catalog .reading" : "header [aria-label=Menu]";
+			content.current?.closest(".frame")?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+		}
+		choosing.current = !!chooser;
+	}, [!!chooser]);
 	useLayoutEffect(() => {
 		if (previous.current === route) return;
 		const prior = previous.current.detail;
@@ -178,11 +193,13 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			(prior?.kind === "task" && detail?.kind === "task" &&
 				(prior.instance !== detail.instance || prior.agent !== detail.agent)) ||
 			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
+			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
 		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
-		const opener = !detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
+		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]") :
+			!detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
 		if (!detail) trigger.current = null;
 		// After recreation the list can arrive after Back. Only transfer focus
 		// while it remains on the pane, and only to the original instance.
@@ -210,19 +227,23 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
 	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
+	const tool = detail?.kind === "settings" ? detail.page :
+		detail?.kind === "task" && detail.orchestrator ? "orchestrator" : undefined;
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
-			aria-label={["Switch project or host", project.label, host.label, connection(host), host.address].join(" · ")}>
+			aria-current={chooser ? "page" : undefined}
+			aria-label={["Switch project or host", project.label, host.label, connection(host), "Projects & hosts"].join(" · ")}>
 			<img src={logo} alt="" width="32" height="32" />
 			<span><strong>{project.label}</strong><small>{host.label} · {connection(host)}</small>
-				<small>{host.address}</small></span><ChevronIcon direction="down" />
+				<small>Projects &amp; hosts</small></span><ChevronIcon direction="down" />
 		</button>
 		<nav aria-label="Main">{available.map(page => {
 			const Icon = icons[page];
 			const name = page === "Tasks" && !project.id ? "General Chat" : page;
 			return <button key={page} className="ghost" aria-label={page === "Inbox" ? "Inbox · " + announcement : name}
-				aria-current={route.page === page ? "page" : undefined}
+				aria-current={!chooser && !tool && route.page === page ? "page" : undefined}
 				onClick={() => leave(() => {
+					chooser?.close();
 					trigger.current = null;
 					if (page === "Inbox") showActivity(false);
 					save([{ page }]);
@@ -232,21 +253,24 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		})}</nav>
 		{otherCount ? <small>{otherCount}{suffix} open in other projects</small> : null}
 		{tools?.({ ...navigation, open: next => {
+			chooser?.close();
 			if (sameDrawerTarget(detail, next)) return;
-			leave(() => navigation.open(next));
-		} })}
+			const menu = content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]");
+			leave(() => navigation.open(next, menu ?? undefined));
+		} }, chooser ? undefined : tool)}
 	</>;
 	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor}
-		searching={searching} search={search} count={"Inbox · " + announcement}
+		searching={chooser?.searching ?? searching} search={chooser?.search ?? search} count={"Inbox · " + announcement}
 		badge={shortBadge ? <b aria-hidden="true">{shortBadge}</b> : null}
-		back={detail && { label: backLabel, run: back }}
-		more={canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
+		back={chooser ? { label: "Back", run: back } : detail && { label: backLabel, run: back }}
+		more={!chooser && canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
 			{collapsed ? "Show list" : "Hide list"}</button>}>
 		<div className="workspace">
 			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
-			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
+			{chooser?.content}
+			<div ref={content} hidden={!!chooser} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}
 				onFocusCapture={event => {
 					if (size.split && content.current?.contains(event.target)) {
@@ -256,7 +280,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				}}
 				onBlurCapture={event => { if (size.split && event.relatedTarget && content.current?.contains(event.relatedTarget)) setReply(false); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
-					<HeaderScope active={!detail}>{screen.list(navigation)}</HeaderScope>
+					<HeaderScope active={!detail && !chooser}>{screen.list(navigation)}</HeaderScope>
 				</div>
 				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
 					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
@@ -265,11 +289,11 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && <Companion.Provider value={size.split || compactReply || reader ? {
+					{detail && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || reader ? {
 						pane, split: size.split, reply: setReply, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
 					} : undefined}>
 						{screen.detail?.(detail, navigation)}
-					</Companion.Provider>}
+					</Companion.Provider></HeaderScope>}
 				</div>
 			</div>
 		</div>

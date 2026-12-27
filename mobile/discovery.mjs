@@ -1,3 +1,4 @@
+import { checkProjects } from "./projects.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
@@ -85,6 +86,7 @@ try {
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
 		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
+		if (sessionStorage.projects) projects[1].name = projects[2].name = "Trailhead";
 		const titles = ["Survey creek crossings", "Add elevation profiles", "Review offline storage limits",
 			"Fix route export on older phones", "Check trail access rules", "Improve contour labels"];
 		const tasks = Array.from({ length: 163 }, (_, i) => ({
@@ -146,6 +148,18 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
+			if (sessionStorage.projects) {
+				if (op === "getInbox") return reply({ status: 200, body: { hasMore: false, entries: [
+					{ kind: "queue", project: "lab-0", ref: "queue", title: "Check queue" },
+				] } });
+				if (op === "listTaskGroupCosts") return reply({ status: 200, body: { projectId: "lab-0", groups: [
+					{ groupId: "park", reportedCostUsd: 1.2, taskCount: 2, reportingTaskCount: 1 },
+					{ groupId: "map", reached: true, reportedCostUsd: 3.32, maxCostUsd: 3, taskCount: 1, reportingTaskCount: 1 },
+				] } });
+				if (op === "getTaskUsage") return reply({ status: 200, body: { tasks: [
+					{ sessionId: "river-200", cost: 3.32, tokens: 35600 }, { sessionId: "river-199", cost: 1.2 }, { sessionId: "river-198" },
+				] } });
+			}
 			if (window.inboxReply?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
 			if (window.runReply?.(op, args, tasks, reply)) return;
@@ -202,6 +216,11 @@ try {
 	await installDrafts(page);
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
+	if (!files) {
+		await page.evaluate(() => sessionStorage.projects = "1");
+		await page.reload();
+		await checkProjects({ page, button, back, before, capture });
+	}
 	if (navigation || budget) {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
@@ -213,12 +232,15 @@ try {
 		await checkScan({ page, button, before, capture }, "tasks");
 	} else {
 		const projects = page.getByLabel("Search projects");
-		await projects.focus();
+		assert.equal(await projects.count(), 0);
+		await button("Search").click();
+		assert.ok(await projects.evaluate(el => el === document.activeElement));
 		await page.setViewportSize({ width: 390, height: 360 });
 		await metrics(true);
 		await projects.fill("lab-59");
 		const catalog = await page.getByRole("region", { name: "Projects" }).boundingBox();
-		assert.equal(catalog.height, 360);
+		assert.equal(catalog.y, 52);
+		assert.equal(catalog.height + catalog.y, 360);
 		const result = await button(/Project 59/).boundingBox();
 		assert.ok(result.y >= 0 && result.y + result.height <= 360);
 		await metrics(false);
@@ -252,7 +274,8 @@ try {
 		assert.ok(await first.evaluate(el => el === document.activeElement));
 		await button("Menu").click();
 		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
-		await page.getByRole("dialog", { name: "Projects & hosts" }).waitFor();
+		await button(/^Choose view · Projects & hosts/).waitFor();
+		assert.ok(await button(/River Atlas/).evaluate(el => el.getAttribute("aria-pressed") === "true"));
 		await back();
 		const list = page.getByRole("region", { name: "Task list" });
 		const calls = await page.evaluate(() => window.calls.length);
@@ -357,8 +380,8 @@ try {
 		await back();
 		await button("Menu").click();
 		await button("Settings").click();
-		await button("Appearance and spacing").click();
-		await page.getByLabel("Compact spacing").check();
+		await button(/^Appearance Dark/).click();
+		await page.getByRole("dialog").getByLabel("Compact spacing").check();
 		await page.keyboard.press("Escape");
 		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
 		await button("Menu").click();

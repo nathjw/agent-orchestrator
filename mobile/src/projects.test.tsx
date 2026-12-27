@@ -1,4 +1,4 @@
-import { header } from "./test/navigation";
+import { header, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -26,9 +26,9 @@ function setup() {
 			receiver.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, ...value }) }));
 		});
 	}
-	async function connected(label: string) {
+	async function connected(label: string, hosts = initial.hosts) {
 		await respond(port, { id: probes().at(-1)!.id, generation: String(probes().length).repeat(36),
-			result: { ...initial, error: "" } });
+			result: { ...initial, hosts, error: "" } });
 		expect(operations.at(-1)?.op).toBe("events");
 		await respond(api, { ...operations.at(-1), event: { type: "cursor", seq: "0" } });
 		await act(() => vi.advanceTimersByTimeAsync(500));
@@ -38,6 +38,24 @@ function setup() {
 	}
 	return { host, initial, port, api, app, probes, respond, connected, operations, control };
 }
+
+it.each([{ failure: "IDENTITY" }, { status: 421, body: {} }])("keeps live identity failure %j in host settings", async failure => {
+	const { host, api, respond, connected, operations } = setup();
+	const other = { ...host, label: "Office", address: "https://office.invalid", handle: "b".repeat(36) };
+	await connected("First", [host, other]);
+	await respond(api, { ...operations.findLast(op => op.op === "events"), ...failure });
+	const reason = "Host identity changed. Verify the address.";
+	expect(screen.getByText(reason)).toBeVisible();
+	fireEvent.click(screen.getByLabelText("Settings for Lab"));
+	expect(screen.getByRole("banner")).toHaveTextContent("Check connection");
+	expect(screen.getByText(reason)).toBeVisible();
+	expect(screen.queryByText("Verified", { selector: "p" })).toBeNull();
+	header("Close");
+	fireEvent.click(screen.getByLabelText("Settings for Office"));
+	expect(screen.getByRole("banner")).toHaveTextContent("OfficeVerified");
+	expect(screen.getByText("Verified", { selector: "p" })).toBeVisible();
+	expect(screen.queryByText(reason)).toBeNull();
+});
 
 it("keeps a revocation storage warning after a successful in-memory host refresh", async () => {
 	const { host, initial, port, api, probes, respond, connected, operations } = setup();
@@ -55,7 +73,16 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	const { host, initial, port, api, app, probes, respond, connected, operations, control } = setup();
 	await connected("First");
 	expect(screen.getByText("First")).toBeVisible();
-	expect(screen.getByText(/Last synced/)).toBeVisible();
+	expect(screen.queryByText(/Last synced/)).toBeNull();
+	expect(screen.queryByRole("searchbox")).toBeNull();
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "SAME" } });
+	expect(screen.getByText("First")).toBeVisible();
+	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "unmatched" } });
+	expect(screen.getByText("No matching projects.")).toBeVisible();
+	act(() => { window.aoBack?.(); });
+	expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
+	expect(screen.getByText("First")).toBeVisible();
 	await act(() => vi.advanceTimersByTimeAsync(40000));
 	expect(screen.getByText(/Last known data/)).toBeVisible();
 	expect(api.onmessage).toBeNull();
@@ -64,7 +91,8 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(probes()).toHaveLength(2);
 	await connected("Second");
 	expect(screen.queryByText("First")).toBeNull();
-	fireEvent.click(screen.getByText("Manage hosts"));
+	more("Manage hosts");
+	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByLabelText("Settings for Lab"));
 	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Unsent" } });
 	fireEvent(window, new Event("ao-background"));
@@ -105,7 +133,8 @@ it("retires the previous pairing before opening an identically named project thr
 	header("Close search");
 	header("Menu");
 	fireEvent.click(screen.getByRole("button", { name: /Switch project or host/ }));
-	fireEvent.click(screen.getByText("Manage hosts"));
+	more("Manage hosts");
+	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));
 	expect(api.onmessage).toBeNull();
 	await catalog(control.find(op => op.op === "select")!.id, other.handle, "2".repeat(36));

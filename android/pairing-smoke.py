@@ -200,6 +200,7 @@ def pair(port, code):
     tap(pairing_button(True))
     find("focused native password field", lambda n: n["class"] == "android.widget.EditText" and
          n["password"] == "true" and n["focused"] == "true")
+    find("native pairing destination", lambda n: "Pair with http://" + address in n["text"])
     type_value(code)
     key("ENTER")
 
@@ -369,7 +370,7 @@ def settings_padding():
     # WebView 124 can report unchecked even for selected checkboxes. The
     # full-width Settings button's left inset tracks --pad directly, without
     # including the height or rounding of intervening text.
-    return bounds(text("Appearance and spacing"))[0]
+    return bounds(text("Appearance"))[0]
 
 
 def check_upgrade():
@@ -410,7 +411,7 @@ def check_upgrade():
     phone_brief(False)
     open_settings("1.2.3-rc.1")
     regular = settings_padding()
-    tap(text("Appearance and spacing"))
+    tap(text("Appearance"))
     tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
     key("BACK")
     compact = settings_padding()
@@ -504,6 +505,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Archived")
         key("BACK")
         key("BACK")
+        tap(control("More"))
         tap(text("Manage hosts"))
         tap(text("Pair another host"))
         text("Pair a host")

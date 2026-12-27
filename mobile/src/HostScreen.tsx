@@ -1,9 +1,11 @@
+import { PlusIcon } from "../../packages/product-ui/src/icons";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 import { UnpairedHostView } from "@aoagents/product-ui/UnpairedHostView";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useProjects, ProjectStatus } from "./useProjects";
 import { ProjectHome } from "./ProjectHome";
 import type { PairedClient } from "./client";
-import { Frame } from "./Header";
+import { Frame, connection } from "./Header";
 import { Workspace, type LeaveGuard } from "./Workspace";
 import { Confirmation, useBack } from "./Surface";
 import { useWindow } from "./window";
@@ -11,26 +13,11 @@ import { remember, saveEditor, request, type Command, type Fields, type NativePo
 import { HostScopes, messages, type Host, type Snapshot } from "./hosts";
 
 const empty: Fields = { label: "", address: "", trusted: false };
-const paths = {
-	server: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1",
-	shield: "M12 2 3 6v6c0 5 5 8 9 10 4-2 9-5 9-10V6zM8 12l3 3 5-6",
-	plus: "M5 12h14M12 5v14",
-	settings: "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
-};
-
-function Icon({ name }: { name: keyof typeof paths }) {
-	return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
-		strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
-}
-
-function shortStatus(status: Host["status"]) {
-	switch (status) {
-		case "REVOKED": return "Revoked";
-		case "STALE": return "Not checked";
-		case "ONLINE": return "Verified";
-		case "OFFLINE": return "Offline";
-		default: return "Check connection";
-	}
+// Labels are editable. Keep the origin visible when a label alone could
+// identify another pairing, without changing the saved host or its handle.
+function hostIdentity(host: Host, hosts: Host[]) {
+	if (!hosts.some(other => other !== host && other.label.trim().toLowerCase() === host.label.trim().toLowerCase())) return host.label;
+	return host.label + " · " + host.address;
 }
 
 interface Draft extends Fields { page: string; confirm: boolean }
@@ -68,7 +55,7 @@ function HostFields({ draft, original, update, disabled }: {
 	const safe = recoverableAddress(raw);
 	const needsTrust = safe && requiresTrust(raw, original);
 	return <>
-		<label>Host name<input id="label" disabled={disabled} required maxLength={50} autoComplete="off" value={draft.label}
+		<label>Host name<input enterKeyHint="next" id="label" disabled={disabled} required maxLength={50} autoComplete="off" value={draft.label}
 			onChange={e => update({ label: e.target.value })} placeholder="Linux host" /></label>
 		<label>Address<input id="address" disabled={disabled} required maxLength={300} inputMode="url" autoCapitalize="none"
 			spellCheck={false} autoComplete="off" value={draft.address} placeholder="host:port"
@@ -97,6 +84,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	const firstHost = useRef(coldLaunch && !initial.editor ? initial.active : undefined);
 	const size = useWindow();
 	const [draftsUnavailable, unavailable] = useState(false);
+	const origin = useRef<{ handle: string; opener: string; restore?: () => void } | undefined>(undefined);
 	const [managing, manage] = useState(!!initial.editor);
 	const [discard, setDiscard] = useState(false);
 	const [main, setMain] = useState<HTMLElement | null>(null);
@@ -148,7 +136,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
 
 	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
-		if (guard.current && (command.op === "select" || command.op === "pair" || command.op === "forget")) {
+		if (guard.current && (command.op === "select" || command.op === "pair" || command.op === "forget" || command.op === "save")) {
 			guard.current(() => void execute(command));
 			return;
 		}
@@ -175,7 +163,10 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			feed.bind(result.generation);
 			const next = result.snapshot;
 			if (next) {
-				if (next.active !== active || command.op === "select" && !result.error) unavailable(false);
+				if (next.active !== active || command.op === "select" && !result.error) {
+					origin.current = undefined;
+					unavailable(false);
+				}
 				scopes.sync(next);
 				setSnapshot(next);
 			}
@@ -239,7 +230,10 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		else if (showing && !busy && dirty) {
 			setDiscard(true);
 		} else if (showing && hosts.length && !busy) navigate();
-		else if (managing && feed.data && !busy) manage(false);
+		else if (managing && feed.data && !busy) {
+			if (origin.current?.handle === active) origin.current.restore?.();
+			manage(false);
+		}
 		else return !!busy;
 		return true;
 	}
@@ -249,9 +243,20 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	// The inset frame scrolls as one page on a phone. On a separating
 	// fold each section scrolls independently. Never sample a hidden pane.
 	const first = useRef(true);
+	const lastPage = useRef(start.page);
 	useLayoutEffect(() => {
 		if (!main) return;
+		const previous = lastPage.current;
+		lastPage.current = draft.page;
 		if (!first.current) {
+			if (!draft.page && previous) {
+				const opener = Array.from(list.current?.querySelectorAll<HTMLButtonElement>("[data-opener]") ?? [])
+					.find(button => button.dataset.opener === previous);
+				if (opener && !opener.disabled) {
+					opener.focus({ preventScroll: true });
+					return;
+				}
+			}
 			const title = (draft.page ? detail : list).current?.querySelector("h1");
 			if (title) {
 				title.tabIndex = -1;
@@ -320,8 +325,24 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		};
 	}, [draft, dirty, editing, showing, spansFold, port, active, browse, main]);
 
-	const disconnected = feed.failure && selected?.status === "ONLINE";
-	const displayed = disconnected ? { ...selected, status: "OFFLINE" as const } : selected;
+	useLayoutEffect(() => {
+		if (!browse || !origin.current) return;
+		const { handle, opener } = origin.current;
+		origin.current = undefined;
+		if (active === handle) document.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
+	}, [browse]);
+
+	useLayoutEffect(() => {
+		if (!size.ime || !showing || !main) return;
+		const field = main.querySelector<HTMLInputElement>("input:focus");
+		field?.scrollIntoView?.({ block: "nearest" });
+	}, [size, main, showing]);
+
+	const disconnected = selected?.status === "ONLINE" ? feed.failure : undefined;
+	const displayed = selected && { ...selected, label: hostIdentity(selected, hosts),
+		status: disconnected?.status ?? selected.status };
+	const frameHost = visibleHandle === active ? displayed : editing;
+	const editorMessage = editing && (editing.handle === active && disconnected ? disconnected.reason : messages[editing.status]);
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
 	const canSubmit = !!fields.label && !!recoverableAddress(fields.address) && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
@@ -334,7 +355,6 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		<div key={draft.page} style={spansFold ? size.grid : undefined}
 			className={"layout" + (showing ? " open" : "") + (wide ? " wide" : "") + (size.horizontal ? " vertical" : "")}>
 			<section ref={list} className="list" inert={draft.confirm || showing && dirty}>
-				{!draftsUnavailable && managing && feed.data && <button className="secondary" onClick={back}>Return to workspace</button>}
 				<h1 tabIndex={-1}>Paired hosts</h1>
 				{draftsUnavailable && <>
 					<p role="alert">Couldn’t open phone drafts for {selected?.label}. Saved copies have been kept.</p>
@@ -343,28 +363,28 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				{hosts.map(host => <div className="row" key={host.handle}>
 					<button className="host" aria-pressed={host.handle === active} disabled={!!busy}
 						onClick={() => run({ op: "select", handle: host.handle })}>
-						<Icon name="server" /><span>{host.label}{" "}
-							<small>{host.handle === active ? "Selected · " : ""}{shortStatus(host.handle === active && disconnected ? "OFFLINE" : host.status)}</small>
-							{hosts.some(other => other !== host && other.label === host.label) && <small>{host.address}</small>}</span>
+						<WorkspaceIcon name="server" /><span>{host.label}{" "}
+							<small>{host.handle === active ? "Selected · " : ""}{connection(host.handle === active && displayed ? displayed : host)}</small>
+							{hosts.length > 1 && <small><bdi>{host.address}</bdi></small>}</span>
 					</button>
 					<button className="ghost" disabled={editingLocked}
-						aria-label={"Settings for " + host.label} onClick={() => navigate(host)}>
-						<Icon name="settings" />
+						data-opener={host.handle} aria-label={"Settings for " + hostIdentity(host, hosts)} onClick={() => navigate(host)}>
+						<WorkspaceIcon name="settings" />
 					</button>
 				</div>)}
 				{!hosts.length && <p>Connect directly to the Linux host. Desktop can stay closed.</p>}
-				{hosts.length > 0 && <button className="secondary" disabled={!!busy} onClick={() => navigate("pair")}><Icon name="plus" />Pair another host</button>}
+				{hosts.length > 0 && <button className="secondary" data-opener="pair" disabled={!!busy} onClick={() => navigate("pair")}><PlusIcon />Pair another host</button>}
 			</section>
 			<section className="detail" ref={detail}>
 				{pairing ? <UnpairedHostView model={{
 					title: "Pair a host",
-					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
+					description: "Use the secondary address reachable from this phone over LAN, VPN or a tunnel. Desktop can stay closed.",
 				}}>
 					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "pair", ...fields }); }}>
 						<HostFields draft={draft} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
-						<p className="hint"><Icon name="shield" />Enter or paste a fresh one-time pairing code in the Android prompt. This phone gets its own access.</p>
+						<p className="hint"><WorkspaceIcon name="shield" />The one-time code gives this phone access to your projects and permission to run tasks.</p>
 						{status}
-						<button disabled={!!busy || !canSubmit}><Icon name="server" />Continue to pairing code</button>
+						<button disabled={!!busy || !canSubmit}><WorkspaceIcon name="server" />Continue to pairing code</button>
 					</form>
 				</UnpairedHostView> : editing ? draft.confirm ? <>
 					<h1 tabIndex={-1}>Forget {editing.label}?</h1>
@@ -374,7 +394,8 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					<button className="danger" disabled={busy === "forget"} onClick={() => run({ op: "forget", handle: editing.handle })}>Forget on this phone</button>
 				</> : <>
 					<h1 tabIndex={-1}>Host settings</h1>
-					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
+					<small>{editing.label} · <bdi>{editing.address}</bdi></small>
+					{error !== editorMessage && <p>{editorMessage}</p>}
 					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "save", handle: editing.handle, ...fields }); }}>
 						<HostFields draft={draft} original={editing} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
@@ -387,7 +408,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					<h1 tabIndex={-1}>{selected.label}</h1>
 					<p>{selected.address}</p>
 					{!busy && !error && !notice && !disconnected && <p className={selected.status === "ONLINE" ? "verified" : "hint"}>
-						<Icon name="shield" />{messages[selected.status]}
+						<WorkspaceIcon name="shield" />{messages[selected.status]}
 					</p>}
 					{status}
 					{selected.status !== "REVOKED" && <button disabled={!!busy} onClick={() => run({ op: "reconnect", handle: active })}>Reconnect</button>}
@@ -402,11 +423,16 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		<Workspace guard={guard} handle={draftsUnavailable || selected?.status === "REVOKED" ? "" : active}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
-				client={feed.client} manage={() => manage(true)}
+				client={feed.client} manage={(source, restore) => {
+					const opener = source === "settings" ? ".preferences .manage-hosts" : "header [aria-label=More]";
+					origin.current = { handle: active, opener, restore };
+					manage(true);
+				}}
 				reconnect={() => run({ op: "reconnect", handle: active })}
 				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
-			<Frame host={displayed} dual={wide} editor={showing && !!hosts.length}
-				back={showing && hosts.length ? { label: "Close", run: back } : undefined}>
+			<Frame host={frameHost} dual={wide} editor={showing && !!hosts.length}
+				back={showing && hosts.length ? { label: "Close", run: back } :
+					!draftsUnavailable && managing && feed.data ? { label: "Return to workspace", run: back } : undefined}>
 				<main ref={setMain} className={spansFold ? "hosts folded" : "hosts"}>
 					{layout}
 				</main>

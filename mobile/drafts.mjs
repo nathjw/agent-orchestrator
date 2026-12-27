@@ -91,7 +91,7 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await back();
 	if (!before) await button("Menu").click();
 	await button(/Switch project or host/).click();
-	await button(/^Project 1 /).first().click();
+	await button(before ? /^Project 1 / : "Project 1").click();
 	if (!before) await button("Menu").click();
 	await button(/Switch project or host/).click();
 	await button(/River Atlas/).click();
