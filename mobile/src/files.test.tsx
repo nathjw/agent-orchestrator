@@ -71,8 +71,8 @@ it("blocks expired grants after recreation without losing the draft", async () =
 		<FileComposer client={client} {...address} /></Workspace>;
 	const first = render(view());
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Still here" } });
-	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
-	fireEvent.click(screen.getByText("Attach files"));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toBeEnabled());
+	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
 	await screen.findByText("a.md");
 	const saved = checkpoint.postMessage.mock.calls.map(([raw]) => JSON.parse(raw)).at(-1)?.workspace;
 	expect(JSON.stringify(phone.get(handle))).toContain("Still here");
@@ -83,7 +83,7 @@ it("blocks expired grants after recreation without losing the draft", async () =
 	render(view(saved));
 	expect(await screen.findByRole("alert")).toHaveTextContent("access expired");
 	expect(screen.getByRole("textbox")).toHaveValue("Still here");
-	expect(screen.getByText("Send message")).toBeDisabled();
+	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 });
 
 function attachmentHost(paths: string[]) {
@@ -106,12 +106,12 @@ it.each(["draft", "checkpoint"])("reports what reached the host after a failed %
 		})));
 	} };
 	render(<Workspace port={storage} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
-	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
-	fireEvent.click(screen.getByText("Attach files"));
-	await waitFor(() => expect(screen.getByText("Send message")).toBeEnabled());
+	await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toBeEnabled());
+	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
 	if (stage === "draft") full.add(handle);
-	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Read the map" } });
-	fireEvent.click(screen.getByText("Send message"));
+	fireEvent.change(screen.getByLabelText("Message agent"), { target: { value: "Read the map" } });
+	fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 	const status = await screen.findByText(/Delivery uncertain|Couldn’t save the (draft|request ID)/);
 	expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(stage === "draft" ? 0 : 1);
 	expect(calls.some(c => c.op === "sendSessionConversationMessage")).toBe(false);
@@ -124,15 +124,15 @@ it.each(["draft", "checkpoint"])("reports what reached the host after a failed %
 		expect(status).toHaveTextContent("Couldn’t save the draft");
 		expect(status).not.toHaveTextContent(/staged/i);
 	}
-	expect(screen.getByLabelText("Message")).toHaveValue("Read the map");
+	expect(screen.getByLabelText("Message agent")).toHaveValue("Read the map");
 });
 
 it("keeps staged identities on retry and omits the removed same-name file from the message", async () => {
 	picker([file("one"), file("two")]);
 	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"]);
 	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
-	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
-	fireEvent.click(screen.getByText("Attach files"));
+	await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toBeEnabled());
+	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
 	const send = () => screen.getByRole("button", { name: /Send message/ });
 	async function submit() {
 		await waitFor(() => expect(send()).toBeEnabled());
@@ -142,7 +142,9 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	}
 	await submit();
 	await submit();
+	fireEvent.click(screen.getByRole("button", { name: /2 files/ }));
 	fireEvent.click(screen.getByRole("button", { name: /Remove a.md · 1 of 2/ }));
+	fireEvent.click(screen.getByRole("button", { name: "Close Included in reply" }));
 	await submit();
 	const sends = calls.filter(c => c.op === "sendSessionConversationMessage").map(c => c.args);
 	expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(1);
@@ -239,12 +241,12 @@ it("accounts for UTF-8 Chat references before staging and checks the exact stage
 		return { status: 503, body: {} };
 	});
 	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
-	const enter = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+	const enter = (value: string) => fireEvent.change(screen.getByLabelText("Message agent"), { target: { value } });
 	const send = () => screen.getByRole("button", { name: /Send message/ });
-	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
+	await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toBeEnabled());
 	enter("é".repeat(51200));
 	expect(send()).toBeEnabled();
-	fireEvent.click(screen.getByText("Attach files"));
+	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
 	await screen.findByText("a.md");
 	expect(send()).toBeDisabled();
 	expect(screen.getByRole("alert")).toHaveTextContent(/including file references/);

@@ -174,7 +174,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.waitForFunction(top => Math.abs(document.querySelector('[aria-label="Task details"]').scrollTop - top) < 2, top);
 	assert.ok(await proposal.evaluate(b => b === document.activeElement));
 	await button("Request changes in Chat").click();
-	const input = page.getByRole("textbox", { name: "Message", exact: true });
+	const input = page.getByRole("textbox", { name: /^Message / });
 	assert.match(await input.inputValue(), /report-2[\s\S]+Please revise/);
 	await input.fill("Keep this phone draft");
 	await input.press("Home");

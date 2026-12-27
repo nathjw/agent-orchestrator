@@ -141,6 +141,7 @@ async function journey(ref) {
 	await click("Send message");
 	await wait("receipt", () => visible(editor).some(e => !e.value) && document.querySelector('[data-anchor="accepted"]'));
 	await click("Footbridge", "label");
+	await click("Review answer");
 	await click("Send answer");
 	await content("user input · resolved");
 	await click("Choose view");

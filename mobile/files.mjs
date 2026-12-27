@@ -39,18 +39,21 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await back();
 	if (!before) await button(/^Choose view/).click();
 	await button("Chat").click();
-	const editor = page.getByRole("textbox", { name: "Message", exact: true });
+	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await editor.fill("Please compare both crossings.");
 	await editor.press("Home");
 	await editor.press("ArrowRight");
 	await editor.press("Shift+ArrowRight");
 	await button("Attach files").press("Enter");
+	await button(/2 files/).click();
 	const opener = button(/Preview Field report/);
 	await opener.waitFor();
+	await back();
 	await button("Send message").scrollIntoViewIfNeeded();
 	await capture("chat-cover");
 	await unfold();
 	await capture("chat-expanded");
+	await button(/2 files/).click();
 	await opener.press("Enter");
 	await contents.waitFor();
 	await page.evaluate(() => {
@@ -70,6 +73,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
+	await back();
 	await back();
 	await button("New task").click();
 	await page.getByLabel("Brief", { exact: true }).fill("Check both crossings against the survey.");

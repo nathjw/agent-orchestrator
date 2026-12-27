@@ -859,7 +859,7 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 	const { respond, calls, client } = await openChat();
 	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "ready", messages: [] };
 	await respond("getSessionConversation", chat);
-	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Unsent reply" } });
+	fireEvent.change(screen.getByLabelText(/^Message /), { target: { value: "Unsent reply" } });
 	const port = attach();
 	await screen.findByText("plan.md");
 	expect(button("Send message")).toBeEnabled();
@@ -871,20 +871,22 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 	await respond("listTaskAgents", { agents: [] });
 	await respond("getSessionConversation", chat);
 	act(() => client.reconciled(client.version));
-	const message = screen.getByLabelText("Message");
+	expect(document.querySelector(".reply")).toBeNull();
+	fireEvent.click(button(/View phone copy/));
+	const message = screen.getByLabelText("Select to copy");
 	expect(message).toHaveValue("Unsent reply");
 	expect(message).toHaveAttribute("readonly");
 	expect(message).toBeEnabled();
-	expect(button("Send message")).toBeDisabled();
-	fireEvent.click(button("Send message"));
-	expect(screen.queryByText("Attach files")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Attach files" })).toBeNull();
 	fireEvent.click(button(/Remove plan.md/));
 	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
 	expect(screen.queryByText("plan.md")).toBeNull();
 	expect(message).toHaveValue("Unsent reply");
 	fireEvent.click(button("Discard phone copy"));
 	fireEvent.click(button("Discard"));
-	expect(screen.queryByLabelText("Message")).toBeNull();
+	expect(screen.queryByLabelText("Select to copy")).toBeNull();
+	expect(screen.queryByLabelText(/^Message /)).toBeNull();
 	expect(calls.some(c => /stageSessionAttachments|sendSessionConversationMessage/.test(c.op))).toBe(false);
 });
 

@@ -38,7 +38,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).click();
 	if (before) await button("Chat").click();
-	const editor = page.getByRole("textbox", { name: "Message", exact: true });
+	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await editor.fill("Use the northern footbridge.");
 	await editor.press("Home");
 	await editor.press("Shift+ArrowRight");
@@ -62,13 +62,22 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	}
 	if (!before) {
 		// Query by accessible name, then walk the actual keyboard order.
-		for (const name of ["Attach files", "Interrupt", "Steer current turn", "Queue message"]) {
-			await page.keyboard.press("Tab");
+		async function checkFocus(name) {
 			const action = button(name);
 			assert.ok(await action.evaluate(el => el === document.activeElement), name);
 			const box = await action.boundingBox();
 			assert.ok(box.width >= 48 && box.height >= 48, name);
 		}
+		await page.keyboard.press("Shift+Tab");
+		await checkFocus("Attach files");
+		await editor.press("Tab");
+		await checkFocus("Queue message");
+		await button("More").press("Enter");
+		await button("Expand reply").press("Tab");
+		await checkFocus("Steer current turn");
+		await page.keyboard.press("Tab");
+		await checkFocus("Interrupt");
+		await page.keyboard.press("Escape");
 	}
 	await cover();
 	await page.evaluate(() => {

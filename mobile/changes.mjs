@@ -90,7 +90,7 @@ export function changesHost(sessionId = "river-199") {
 }
 
 export async function checkChanges({ page, button, before, capture, back, cover, unfold, metrics }) {
-	const editor = page.getByRole("textbox", { name: "Message", exact: true });
+	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	const diff = page.getByRole("region", { name: "Unified diff" });
 	const choose = button(/Choose changed file/);
 	const source = button(/Choose comparison and inspect PR details/);
@@ -178,7 +178,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		window.dispatchEvent(new Event("ao-window"));
 	});
 	await page.waitForFunction(() => !document.querySelector(".dual") && document.querySelector(".ime"));
-	await button("Steer current turn").waitFor();
+	await button("Queue message").waitFor();
 	await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 	await capture("companion-keyboard");
 	for (const control of [editor, button("Queue message")]) {
@@ -189,6 +189,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		assert.ok(bounds.height >= 48 && bounds.above >= 0 && bounds.below >= 0, JSON.stringify(bounds));
 	}
 	assert.deepEqual(await selection(), [true, 22, 23]);
+	await button("More").click();
+	await button("Steer current turn").waitFor();
+	await back();
+	await editor.focus();
 	await metrics(false);
 	await cover();
 	await button("Back to evidence").waitFor();

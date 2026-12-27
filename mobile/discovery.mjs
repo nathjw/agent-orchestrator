@@ -214,7 +214,7 @@ try {
 		await capture("tasks-cover");
 		await first.tap();
 		await page.getByRole("region", { name: "Conversation" }).getByText("No messages yet.", { exact: true }).waitFor();
-		assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "");
+		assert.equal(await page.getByRole("textbox", { name: /^Message / }).inputValue(), "");
 		assert.ok(await button("Send message").isDisabled());
 		await button(/^Choose view/).click();
 		await button("Summary").click();
@@ -299,7 +299,7 @@ try {
 		await button("Archived").click();
 		await button(/Retire paper maps/).tap();
 		await page.getByText("The archive is complete.").waitFor();
-		assert.equal(await page.getByLabel("Message", { exact: true }).count(), 0);
+		assert.equal(await page.getByLabel(/^Message /).count(), 0);
 		await button(/^Choose view/).click();
 		await button("Changes").click();
 		await page.getByText(/PR #7 · merged/).waitFor();

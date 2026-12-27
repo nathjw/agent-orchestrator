@@ -148,6 +148,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await needs(5).waitFor();
 	await button(/Answer question/).click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
+	await button("Review answer").click();
 	await button("Send answer").dblclick();
 	await page.getByText(/user input · resolved/).waitFor();
 	await back();
@@ -166,7 +167,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/Another request/).tap();
 	await page.getByText(/Message new-approval/).waitFor();
 	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
-	assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+	assert.equal(await page.getByRole("textbox", { name: /^Message / }).count(), 0);
 	const thread = page.getByRole("region", { name: "Conversation" });
 	for (const view of ["Team", "Chat"]) {
 		assert.equal(await thread.count(), 0);

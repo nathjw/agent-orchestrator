@@ -153,7 +153,9 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
+	// In Chat the file is the companion. In Run and Changes the reply is.
+	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
+	const showSide = foldedReply && !primaryChat || !!preview && dual || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
@@ -193,7 +195,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		count + (otherCount ? ", " + otherCount + " in other projects" : "");
 	const badge = incomplete || attentionCount === undefined ? "?" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
-	const backLabel = showSide && !dual ? "Back to evidence" : editor ? "Close" :
+	const backLabel = foldedReply || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
@@ -230,7 +232,10 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}
 				onFocusCapture={event => {
-					if (size.split && content.current?.contains(event.target)) setReply(event.target.matches(".companion .chat :is(textarea,input)"));
+					if (size.split && content.current?.contains(event.target)) {
+						setReply(event.target.matches(".companion .chat :is(textarea,input)") ||
+							primaryChat && !!preview && event.target.matches(".primary .chat :is(textarea,input)"));
+					}
 				}}
 				onBlurCapture={event => { if (size.split && event.relatedTarget && content.current?.contains(event.relatedTarget)) setReply(false); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>

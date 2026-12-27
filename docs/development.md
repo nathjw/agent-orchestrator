@@ -440,18 +440,27 @@ the two research modes, design approval, publisher changes and lost replies.
 
 Open Chat from a task, agent or existing project orchestrator, or choose
 General Chat in **Menu**. Select settled response text and tap **Quote** to attach a
-structured excerpt. Enter inserts a newline. Ctrl+Enter or Command+Enter
-submits an ordinary message, which can queue behind a running turn. **Steer**
-delivers guidance and eligible queued messages to the running agent now.
-Quotes require ordinary send. **Interrupt** cancels the turn and messages
-queued behind it. Both actions affect messages queued on other devices.
+structured excerpt. Use **+** to pick files and open the summary above the field
+to review or remove files and quotes. For longer drafts choose **More → Expand
+reply**. Enter inserts a newline. Ctrl+Enter or Command+Enter submits an ordinary
+message, which can queue behind a running turn. While offline you can keep
+editing. Reconnecting never submits a draft.
+
+**More → Steer current turn** delivers guidance and eligible queued messages
+to the running agent now. Quotes require ordinary send. **More → Interrupt**
+cancels the turn and messages queued behind it. Both actions require confirmation
+and affect messages queued on other devices. Agent questions use a separate
+answer draft. **Review answer** shows the selected responses before **Send answer**.
 If an interrupt is unconfirmed, **Retry interrupt** rechecks the active turn
 before submitting. A missing acknowledgement never triggers a background retry.
 Earlier phone drafts saved without a conversation ID are available to copy
 within the same task instance. Reattach files manually.
 
 The production browser check with `--chat` uses synthetic messages, simulated
-live revisions, file selections and an isolated preview. The Android JVM
+live revisions, 64 expanded steps, a wide table, file selections and an isolated
+preview. The `--navigation` and `--team` journeys measure the visible conversation
+after clipping and hit-test the edges. Use `--baseline` with those journeys and
+a base build in `mobile/.cache/base` for matching screenshots. The Android JVM
 transport test exercises the authenticated chat routes against the Go fixture.
 The two-client handler test substitutes the provider and its receipt store.
 
