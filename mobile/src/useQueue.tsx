@@ -2,11 +2,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { useLive, useWriteState } from "./discovery";
 import type { PairedClient } from "./client";
 import { useView } from "./Workspace";
-import { queueState, readQueue, type Lane } from "./queue";
+import { queueState, readQueue, type Item, type Lane } from "./queue";
 import { applyChange, type Outcome, type QueueChange } from "./queueActions";
 
 function useProjectQueue(project: string, client?: PairedClient) {
-	const [result, setResult] = useState<Outcome>();
+	const [result, setResult] = useState<Outcome & { item?: Pick<Item, "id" | "createdAt"> }>();
 	const [busy, setBusy] = useState(false);
 	const lock = useRef<AbortController | null>(null);
 	const [epoch, advance] = useState(0);
@@ -32,8 +32,11 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		setResult(undefined);
 		const outcome = await applyChange(client, project, change, controller.signal);
 		if (controller.signal.aborted) return false;
-		setResult(outcome);
-		if ("item" in change) client.invalidate();
+		if ("item" in change) {
+			const { id, createdAt } = change.item;
+			setResult({ ...outcome, item: { id, createdAt } });
+			client.invalidate();
+		} else setResult(outcome);
 		if (outcome.unsupported) setMissing(client);
 		// Never repeat an uncertain request. Only a subsequent successful
 		// read on this connection can release the write gate.

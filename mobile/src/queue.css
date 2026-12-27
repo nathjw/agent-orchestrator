@@ -53,6 +53,12 @@ header .ghost.text-action { width: auto; padding-inline: .375rem; font-size: .93
 .panel-list .ghost[aria-description] span small { padding: .125rem 0 0; }
 .reading > div:has(> .work-item) { padding: .875rem clamp(14px, 4vw, 20px); max-width: 50rem; margin-inline: auto; }
 .work-item { gap: .75rem; }
+.item-feedback {
+	position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
+	background: var(--card); border-radius: var(--radius); padding-left: .75rem;
+}
+.item-feedback p { padding-block: .5rem; }
+.item-feedback button { flex: none; }
 .work-item > [data-anchor="title"] h2 { margin: 0 0 .25rem; font-size: 1.25rem; line-height: 1.625rem; }
 .work-item > [data-anchor="title"] small { display: block; font-size: .8125rem; line-height: 1.125rem; }
 .work-item .document { font-size: 1rem; line-height: 1.5; user-select: text; }

@@ -98,7 +98,7 @@ export function queueHost({ editor, management }) {
 			const b = args.body ?? args;
 			lab.actions.push({ op, ...args });
 			const reject = () => { reply({ status: 409, body: {} }); return true; };
-			if (!item || item.revision !== b.revision) return reject();
+			if (!item || item.revision !== b.revision || lab.fail === "conflict") return reject();
 			if (op === "retryWorkQueueItem") {
 				if (!item.error || item.phase !== "stopping") return reject();
 				Object.assign(item, { error: undefined, revision: item.revision + 1 });

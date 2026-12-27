@@ -131,7 +131,9 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		},
 		open: (next, source) => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
-			const parent = source ? { ...route, sourceAnchor: source.dataset.anchor, sourceCreated: source.dataset.created } : route;
+			// Only the current navigation owns a detail opener. The original
+			// queue selection stays on its separate history entry.
+			const parent = { ...route, sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
 			save([...before, parent, { page: route.page, detail: next }]);
 		},
 		replace: next => {

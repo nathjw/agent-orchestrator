@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { ChevronIcon } from "../../packages/product-ui/src/icons";
+import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import { AttachmentRows } from "./Attachments";
 import { HostError } from "./client";
@@ -111,7 +111,11 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 		{lead.error && <p role="alert">Lead unavailable · {id}. Use More to refresh this item.</p>}
 		{queue.query.error && <QueryState query={queue.query} name="queue actions" />}
 		{queue.view && <ItemActions key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} />}
-		<QueueFeedback />
+		{queue.busy ? <QueueFeedback /> : queue.result?.item?.id === item.id && queue.result.item.createdAt === item.createdAt &&
+			<div className="item-feedback">
+				<QueueFeedback />
+				{!queue.incompatible && <button className="ghost" aria-label="Dismiss result" onClick={queue.clear}><XIcon /></button>}
+			</div>}
 		<article className="document" data-anchor="brief"><Markdown text={item.prompt} open={visit} explicitLinks /></article>
 		{!!item.attachments?.length && <section data-anchor="Saved files" tabIndex={-1}>
 			<h3>Saved files</h3>

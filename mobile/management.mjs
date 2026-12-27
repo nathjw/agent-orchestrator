@@ -439,6 +439,26 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await jump("Saved files · 1");
 	assert.ok(await detail.evaluate(el => el.scrollTop > 10000));
 	const saved = button(/Preview Crossings.csv/);
+	const fileTop = (await saved.boundingBox()).y;
+	await page.evaluate(() => { window.editorLab.fail = "conflict"; });
+	await button("More").tap();
+	await button("Move to lane or position").tap();
+	await button("Move item").tap();
+	const failure = detail.getByRole("alert").filter({ hasText: /host state changed/ });
+	await failure.waitFor();
+	await settle();
+	const visibleFailure = await failure.evaluate(el => {
+		const r = el.getBoundingClientRect();
+		const pane = el.closest(".reading").getBoundingClientRect();
+		return r.top >= pane.top && r.bottom <= pane.bottom &&
+			el.contains(document.elementFromPoint(r.left + 5, r.top + 5));
+	});
+	assert.ok(visibleFailure, "Host conflict should be visible above the saved files");
+	await capture("brief-conflict");
+	await button("Dismiss result").tap();
+	await settle();
+	assert.ok(Math.abs((await saved.boundingBox()).y - fileTop) < 2);
+	await page.evaluate(() => { window.editorLab.fail = ""; });
 	const dependency = button(/Verify trail permissions/);
 	for (const opener of [saved, dependency]) {
 		if (opener === dependency) await jump("Dependent work · 1");
@@ -463,15 +483,43 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await jump("Brief");
 	assert.ok(await detail.evaluate(el => el.scrollTop < 20));
 	await back();
-	await page.evaluate(() => {
+	await page.evaluate(large => { window.editorLab.items[0].prompt = large; }, large);
+	await row("crossings").tap();
+	await jump("Dependent work · 1");
+	await dependency.tap();
+	await detail.getByRole("heading", { name: "Verify trail permissions" }).waitFor();
+	await back();
+	await dependency.waitFor();
+	await settle();
+	assert.ok(await dependency.evaluate(el => el === document.activeElement));
+	await jump("Brief");
+	await button("Lead").tap();
+	await page.getByLabel(/^Message /).waitFor();
+	await back();
+	await dependency.waitFor();
+	await settle();
+	assert.ok(await page.locator(".primary").evaluate(el => document.activeElement === el));
+	assert.ok(await detail.evaluate(el => el.scrollTop < 20));
+	await back();
+	await settle();
+	assert.ok(await row("crossings").evaluate(el => document.activeElement === el));
+	const sparse = ["|cell".repeat(100) + "|", "|---".repeat(100) + "|", ...Array(1000).fill("|x|")].join("\n");
+	await page.evaluate(prompt => {
 		const previous = window.editorLab.items.find(i => i.id === "export");
-		Object.assign(previous, { canCancelFollowup: true, leadSessionId: "river-199", outcome: "completed" });
-	});
+		Object.assign(previous, { prompt, canCancelFollowup: true, leadSessionId: "river-199", outcome: "completed" });
+	}, sparse);
 	await button("More").tap();
 	await button("Refresh queue").tap();
 	await button(/^Choose view/).tap();
 	await button("History").tap();
 	await row("export").tap();
+	assert.equal(await brief.locator(".literal").evaluate(el => {
+		const selection = window.getSelection();
+		selection.selectAllChildren(el);
+		const text = selection.toString();
+		selection.removeAllRanges();
+		return getComputedStyle(el).userSelect === "text" && text;
+	}), sparse);
 	await button("More").tap();
 	await button("Cancel follow-up").tap();
 	await page.getByRole("dialog", { name: "Cancel follow-up?" }).getByRole("button", { name: "Cancel follow-up", exact: true }).tap();

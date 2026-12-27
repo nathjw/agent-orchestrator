@@ -2,6 +2,8 @@ import { choose, header, menu, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { marked } from "marked";
+import { Markdown } from "./Markdown";
 import { PairedClient } from "./client";
 import { impact } from "./queueActions";
 import type { NativePort } from "./bridge";
@@ -678,4 +680,22 @@ it("rechecks follow-up ownership and leaves completed history intact", async () 
 	await reply();
 	expect(calls).not.toContain("cancelWorkQueueItem");
 	expect(screen.getByText("Recorded outcome")).toBeVisible();
+});
+
+it("rejects sparse expansion before lexing and counts padded cells and rows alongside inline tokens", () => {
+	const table = (rows: number) => ["|cell".repeat(100) + "|", "|---".repeat(100) + "|", ...Array(rows).fill("|x|")].join("\n");
+	const lex = vi.spyOn(marked, "lexer");
+	try {
+		const { container, rerender } = render(<Markdown text={table(1000)} open={vi.fn()} explicitLinks />);
+		expect(lex).not.toHaveBeenCalled();
+		expect(container.querySelector(".literal")?.textContent).toBe(table(1000));
+		// The cell estimate fits. Rows, header cells and text together exceed the budget.
+		rerender(<Markdown text={table(117)} open={vi.fn()} explicitLinks />);
+		expect(lex).toHaveBeenCalledOnce();
+		expect(container.querySelector(".literal")?.textContent).toBe(table(117));
+		rerender(<Markdown text={table(1)} open={vi.fn()} explicitLinks />);
+		expect(container.querySelectorAll("td")).toHaveLength(100);
+	} finally {
+		lex.mockRestore();
+	}
 });
