@@ -360,7 +360,22 @@ def check_upgrade():
         if search["focused"] == "true":
             key("TAB")
 
+    def phone_brief(restored):
+        tap(text("New task"))
+        if not restored:
+            # The first field is Title. WebView versions expose the Brief label differently.
+            tap(find("new task title", lambda n: n["class"] == "android.widget.EditText"))
+            key("TAB")
+            type_value("CheckRiver")
+        field = find("unsent task brief", lambda n: n["class"] == "android.widget.EditText" and
+                     n["text"] == "CheckRiver")
+        if field["focused"] == "true":
+            key("TAB")
+        key("BACK")
+        text("Survey creek crossings")
+
     check_filter("initial")
+    phone_brief(False)
     tap(text("More"))
     tap(text("Settings"))
     check_about("1.2.3-rc.1")
@@ -383,6 +398,7 @@ def check_upgrade():
     text("Changed project")
     tap(text("Tasks"))
     check_filter("restored")
+    phone_brief(True)
     text("Survey creek crossings")
     tap(text("More"))
     tap(text("Settings"))
@@ -392,7 +408,7 @@ def check_upgrade():
         raise RuntimeError(f"Compact spacing was lost on update ({regular=} {compact=} {restored=})")
     if registrations != 1 or health_checks <= before:
         raise RuntimeError("Upgrade did not reuse the original pairing")
-    print("Release upgrade retained authenticated pairing, compact spacing and project filter")
+    print("Release upgrade retained authenticated pairing, compact spacing, project filter and unsent brief")
 
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.

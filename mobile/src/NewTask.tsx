@@ -116,14 +116,14 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	}, [consentIdentity]);
 
 	function complete(row: Session, clear: boolean) {
-		remember(undefined);
-		if (clear) {
+		if (clear && latest.current === draftKey) {
 			dispose(address, files);
 			setFiles(undefined);
 			setDraft(undefined);
 			rename(undefined);
 			change(undefined);
 		}
+		remember(undefined);
 		nav.replace(taskRoute(row, { tab: row.mode === "chat" ? "Chat" : "Summary" }));
 		client?.invalidate();
 	}
@@ -209,10 +209,10 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			} catch {
 				confirm("");
 				review(false);
-				report("Couldn’t save the launch ID. Free device storage or shorten saved drafts, then review again.");
+				report("Couldn’t save the launch ID. Check device storage and review again.");
 				return;
 			}
-			if (signal.aborted || client.signal.aborted) return;
+			if (signal.aborted || client.signal.aborted || latest.current !== draftKey) return;
 			submitted = true;
 			const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, version, signal);
 			const row = checkTask(response.body.session, project);

@@ -33,6 +33,10 @@
 	.queue-editor .work-fields textarea { height: clamp(12rem, 32dvh, 22rem); }
 }
 
+@media (min-height: 550px) {
+	.queue-editor .work-fields textarea { height: 41dvh; }
+}
+
 .compare-edits { flex: none; }
 @media (max-height: 460px) {
 	.sheet-content:has(.queue-editor) > .actions { padding-block: .25rem; flex-wrap: nowrap; }

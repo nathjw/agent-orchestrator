@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { phone } from "./test/setup";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
@@ -67,8 +68,15 @@ function paired(label = "Home", editor = false, saved = "") {
 		expect(request, op).toBeDefined();
 		await act(async () => request!.reply(body, status));
 	}
+	const storage: import("./bridge").NativePort = { onmessage: null, postMessage(raw) {
+		const { id, op, workspace } = JSON.parse(raw);
+		saved = workspace;
+		if (op === "commitCheckpoint") queueMicrotask(() => storage.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, id, result: { error: "" } }),
+		})));
+	} };
 	const view = (projects = data.projects, online = true) =>
-		<Workspace port={port} handle={label} initial={saved}>
+		<Workspace port={storage} handle={label} initial={saved}>
 			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
@@ -474,14 +482,16 @@ it("recovers an orchestrator capture under TUI defaults without disturbing other
 	expect(screen.queryByRole("button", { name: /Continue phone draft/ })).toBeNull();
 	expect(button(/Open phone copy.*brief/)).toBeVisible();
 	expect(saved()).not.toContain("Check access");
-	expect(saved()).toContain("Earlier phone notes");
+	await act(async () => {});
+	expect(JSON.stringify(phone.get("Home"))).not.toContain("Check access");
+	expect(JSON.stringify(phone.get("Home"))).toContain("Earlier phone notes");
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
 it.each([false, true])("captures a private orchestrator brief with early Back = %s", async earlyBack => {
 	const { respond, calls } = await captureOrchestrator();
 	if (earlyBack) {
-		back();
+		await act(async () => back());
 		fireEvent.click(button("Queue"));
 	}
 	await respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
@@ -572,7 +582,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 
 it("keeps other missing phone copies when one is discarded", async () => {
 	const { respond } = await editQueue();
-	back();
+	await act(async () => back());
 	back();
 	const second = { ...draft, id: "second", title: "Another" };
 	fireEvent.click(button("Refresh queue"));
@@ -582,7 +592,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	fireEvent.click(button("Edit work item"));
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second edit" } });
-	back();
+	await act(async () => back());
 	back();
 	fireEvent.click(button("Refresh queue"));
 	await respond("getProjectWorkQueue", queue);
@@ -599,7 +609,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 
 it("scopes missing queue edits by project and host and checks access again after restoration", async () => {
 	const home = await editQueue();
-	back();
+	await act(async () => back());
 	back();
 	const elsewhere = { ...project, id: "other", name: "Other" };
 	home.app.rerender(home.view([project, elsewhere]));

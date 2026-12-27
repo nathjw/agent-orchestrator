@@ -107,20 +107,31 @@ and cancels work without revoking the device on the host. The device has
 normal paired authority on the daemon. UI restrictions do not create a
 restricted server role.
 
-Android stores private view state and unsent drafts in the same encrypted,
-backup-excluded registry as the pairing. The trusted frame can checkpoint up
-to 131072 UTF-16 code units per active handle. Kotlin returns only the selected
-handle’s workspace with every host snapshot, including reconnect responses.
+Android stores navigation, bounded caches and request receipts in the encrypted
+pairing registry. The trusted frame can checkpoint up to 131072 UTF-16 code
+units per active handle. Kotlin returns only the selected handle’s workspace
+with host snapshots, including reconnect responses.
+
+The trusted main frame opens phone drafts for the active pairing once and
+patches changed fields with a session identifier and increasing sequence.
+Text, selections, form settings and file references live in immutable AES-GCM
+files under noBackupFilesDir. Each record authenticates the handle and a random
+file ID. The encrypted registry commits the index and removes legacy inline
+fields together. Old files remain until the commit succeeds. The limit per
+pairing is 4096 fields and 4194304 UTF-16 units including keys, with at most
+262144 units of keys. A patch envelope is limited to 2097152 units. Failed
+edits stay in memory for copying or explicit local retry.
+
 The single open host settings draft is bound to the edited pairing, which can
 differ from the active one. Only its name, address and view position survive
 process death. Both the renderer and the native bridge restrict saved addresses
 to partial host and port input with an optional HTTP or HTTPS scheme. Userinfo,
 paths, queries and fragments stay out of the draft. Local writes continue during
 network probes. Registry commits preserve newer checkpoints when probes finish.
-Direct Android launches and queue creates wait for a correlated acknowledgement of the saved
+Chat delivery, Android launches, decisions and queue creates wait for a correlated acknowledgement of the saved
 recovery ID and hashes. An oversized workspace or failed write prevents launch.
 Saving or discarding clears the draft. Forget and revocation
-erase the corresponding workspace and editor together. A storage
+erase the corresponding workspace, draft index and editor together. A storage
 failure leaves edits in memory and warns the user. Keep pairing codes, credentials,
 action requests and transient confirmations out of checkpoints. No draft uses
 WebView storage. Window callbacks expose only font scale, keyboard visibility

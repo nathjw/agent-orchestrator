@@ -23,7 +23,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture() {
-	const state = { chat: snapshot(), saved: "", page: undefined as Conversation | undefined };
+	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -43,7 +43,14 @@ function fixture() {
 		client.reconciled(0);
 		return client;
 	};
-	const view = (client?: PairedClient) => <Workspace handle="test" port={port} initial={state.saved}>
+	const storage: NativePort = { onmessage: null, postMessage(raw) {
+		const { id, op, workspace } = JSON.parse(raw);
+		state.saved = workspace;
+		if (op === "commitCheckpoint") queueMicrotask(() => storage.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, id, result: { error: state.full ? "STORAGE" : "" } }),
+		})));
+	} };
+	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Chat nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -52,6 +59,24 @@ function fixture() {
 const button = (name: string) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
+
+it("keeps Chat text independently when the request id cannot be committed", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByLabelText("Message");
+	text("Still on the phone");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	state.full = true;
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/Couldn’t save the request ID/);
+	expect(calls).toHaveLength(0);
+	expect(state.saved).not.toContain("Still on the phone");
+	app.unmount();
+	render(view(client));
+	expect(await screen.findByLabelText("Message")).toHaveValue("Still on the phone");
+	expect(calls).toHaveLength(0);
+});
 
 it("coalesces taps and IME submit, preserves edits through a late acknowledgement and reconciles the desktop copy", async () => {
 	const { state, calls, view, connect } = fixture();

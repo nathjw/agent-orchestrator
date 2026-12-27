@@ -7,6 +7,7 @@ import { PairedClient, type FileScope } from "./client";
 import { artifactLink } from "../../packages/shared/artifacts/links";
 import { ArtifactLinks, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
+import { phone } from "./test/setup";
 import { Workspace } from "./Workspace";
 
 const handle = "home";
@@ -14,7 +15,12 @@ const scope: FileScope = { project: "lab", owner: "agent", instance: JSON.string
 	kind: "chat", draft: "reply", version: "1" };
 const file = (id: string): Selected => ({ name: "a.md", bytes: 100, id, mimeType: "text/markdown" });
 const address = { scope, handle };
-const checkpoint = { postMessage: vi.fn(), onmessage: null };
+const checkpoint = { postMessage: vi.fn((raw: string) => {
+	const { op, id } = JSON.parse(raw);
+	if (op === "commitCheckpoint") queueMicrotask(() => (checkpoint as NativePort).onmessage?.(new MessageEvent("message", {
+		data: JSON.stringify({ v: 1, id, result: { error: "" } }),
+	})));
+}), onmessage: null };
 
 function picker(batch: Selected[] | string) {
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -68,8 +74,10 @@ it("blocks expired grants after recreation without losing the draft", async () =
 	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
 	fireEvent.click(screen.getByText("Attach files"));
 	await screen.findByText("a.md");
-	const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
-	expect(saved).not.toContain("content://");
+	const saved = checkpoint.postMessage.mock.calls.map(([raw]) => JSON.parse(raw)).at(-1)?.workspace;
+	expect(JSON.stringify(phone.get(handle))).toContain("Still here");
+	expect(JSON.stringify(phone.get(handle))).toContain("a.md");
+	expect(JSON.stringify(phone.get(handle))).not.toContain("content://");
 	first.unmount();
 	delete window.aoDocuments;
 	render(view(saved));

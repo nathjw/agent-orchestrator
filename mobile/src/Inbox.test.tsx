@@ -164,6 +164,7 @@ it("makes old projects' read marks expendable while keeping the current window, 
 	const setup = (project: string) => renderHook(({ project }) => ({
 		marks: useActivityMarks(project),
 		draft: useDraft(editor),
+		padding: useView(editor, "navigation", ""),
 		attempt: useView<typeof receipt | undefined>(editor, "attempt", undefined),
 		commit: useCommitView<typeof receipt>(editor, "attempt"),
 	}), { initialProps: { project }, wrapper: ({ children }) =>
@@ -181,6 +182,8 @@ it("makes old projects' read marks expendable while keeping the current window, 
 	expect(saved.length).toBeLessThan(workspaceLimit / 2);
 	// Revisit without writing another mark. Keep this window ahead of p9.
 	app.rerender({ project: "p8" });
+	// Fill the navigation budget independently of the editor body.
+	act(() => app.result.current.padding[1]("p".repeat(110000)));
 	const draft = { ...app.result.current.draft[0], text: "x".repeat(110000) };
 	act(() => app.result.current.draft[1](draft));
 	await act(async () => app.result.current.commit(receipt, new AbortController().signal));

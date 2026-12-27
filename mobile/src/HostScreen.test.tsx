@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { full } from "./test/setup";
 import { HostScreen } from "./HostScreen";
 import type { NativePort } from "./bridge";
 import { HostScopes, parseResult, type Host, type Snapshot } from "./hosts";
@@ -126,6 +127,22 @@ it.each(["Settings for Lab", "Pair another host"])("locks %s only until a delaye
 	expect(address).toBeEnabled();
 	fill("Host name", "Still editing");
 	expect(name).toHaveValue("Still editing");
+});
+
+it("keeps the pairing active until a failed migration is retried or loss is confirmed", async () => {
+	const key = JSON.stringify(["park", "task", "lead", "chat/reply", "1", "draft"]);
+	const workspace = JSON.stringify({ v: 1, handle: lab.handle, entries: [[key, { text: "Check river" }]] });
+	full.add(lab.handle);
+	const two = { hosts: [lab, other], active: lab.handle, workspace };
+	const { sent, reply } = setup(two);
+	await reply(two);
+	await screen.findByText("Brief not saved");
+	fireEvent.click(screen.getByText("Keep editing"));
+	fireEvent.click(screen.getByRole("button", { name: /Home Verified/ }));
+	fireEvent.click(screen.getByText("Leave without saving…"));
+	expect(sent.some(c => c.op === "select" || c.op === "checkpoint")).toBe(false);
+	fireEvent.click(screen.getByRole("button", { name: "Leave without saving" }));
+	expect(sent.filter(c => c.op === "select")).toHaveLength(1);
 });
 
 it("switches, renames, handles revoked access and forgets the last host while reconnecting", async () => {

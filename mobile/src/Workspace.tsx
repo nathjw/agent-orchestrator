@@ -1,5 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { checkpoint, request, type NativePort } from "./bridge";
+import { connectDrafts, type DraftSession } from "./draftBridge";
+import { DraftStore, draftField } from "./draftStore";
+import { Confirmation, Sheet } from "./Surface";
 import { workspaceLimit } from "./hosts";
 
 export interface Scope {
@@ -33,14 +36,31 @@ class ViewStore {
 	private activeMarks?: string;
 	private listeners = new Set<() => void>();
 
-	constructor(private handle: string, initial: string | undefined, private port: NativePort) {
-		if (!initial) return;
-		try {
-			const parsed = JSON.parse(initial);
-			if (parsed.v === 1 && parsed.handle === handle) {
-				for (const [name, value] of new Map<string, unknown>(parsed.entries)) this.write(name, value);
-			}
-		} catch { /* Ignore unreadable or obsolete snapshots. */ }
+	readonly drafts: DraftStore;
+	private closed = false;
+	private deferred = false;
+	private notify = () => { for (const listener of this.listeners) listener(); };
+
+	constructor(private handle: string, session: DraftSession, private port: NativePort) {
+		this.drafts = new DraftStore(session, () => this.snapshot(), this.notify, () => {
+			if (!this.deferred) return;
+			this.deferred = false;
+			this.checkpoint();
+		});
+		if (!session.workspace) return;
+		const parsed = JSON.parse(session.workspace);
+		if (parsed.v !== 1 || parsed.handle !== handle) return;
+		const legacy = new Map<string, unknown>();
+		for (const [name, value] of new Map<string, unknown>(parsed.entries)) {
+			if (draftField(name)) legacy.set(name, value);
+			else this.write(name, value);
+		}
+		this.drafts.migrate(legacy);
+	}
+
+	close() {
+		this.closed = true;
+		this.drafts.close();
 	}
 
 	subscribe = (listener: () => void) => {
@@ -48,7 +68,7 @@ class ViewStore {
 		return () => { this.listeners.delete(listener); };
 	};
 
-	get = (name: string) => this.values.get(name);
+	get = (name: string) => this.drafts.values.get(name) ?? this.values.get(name);
 
 	// Reopening an older project can change which window to retain even
 	// when all its activity has already been read.
@@ -84,7 +104,7 @@ class ViewStore {
 		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
 		const full = encode([...this.values]);
 		if (full.length <= workspaceLimit || !this.recent.size) return full;
-		// Reclaim cache space for drafts and receipts without disturbing
+		// Reclaim cache space for receipts without disturbing
 		// the live reader. Omit the active window only as a last resort.
 		let length = full.length;
 		const saved = new Map(this.values);
@@ -101,6 +121,8 @@ class ViewStore {
 	// Include the new value in any concurrent view checkpoints while waiting
 	// for the registry to acknowledge the write. Revert on a failed save.
 	async commit(name: string, value: unknown, signal: AbortSignal) {
+		await this.drafts.durable();
+		if (signal.aborted) throw new Error("Cancelled");
 		const previous = this.get(name);
 		this.set(name, value, false);
 		try {
@@ -112,16 +134,38 @@ class ViewStore {
 	}
 
 	set = (name: string, value: unknown, save = true) => {
-		if (Object.is(value, this.get(name))) return;
-		this.write(name, value);
-		for (const listener of this.listeners) listener();
-		if (!save || !this.handle) return;
+		if (this.closed || Object.is(value, this.get(name))) return;
+		const field = draftField(name);
+		if (field) {
+			this.drafts.set(name, value);
+			if (value === undefined) {
+				const parts = JSON.parse(name);
+				const ranges = parts[5] === "title" ? ["Title-range", "Title · optional-range"] :
+					parts[5] === "form" || parts[5] === "settings" ? ["Max cost · USD-range"] : [];
+				for (const range of ranges) {
+					parts[5] = range;
+					this.set(JSON.stringify(parts), undefined);
+				}
+			}
+		} else this.write(name, value);
+		this.notify();
+		if (field || !save || !this.handle) return;
+		// Preserve the durable request id until the matching text deletion
+		// lands. A crash between commits can leave a receipt, never a
+		// previously submitted draft with its request identity stripped.
+		if (this.drafts.legacy || this.drafts.atRisk && value === undefined &&
+			(name.endsWith('"intentId"]') || name.endsWith('"attempt"]'))) this.deferred = true;
+		if (this.deferred) return;
+		this.checkpoint();
+	};
+
+	private checkpoint() {
 		try {
 			checkpoint(this.port, this.handle, this.snapshot());
 		} catch {
 			window.dispatchEvent(new Event("ao-storage-error"));
 		}
-	};
+	}
 }
 
 const Context = createContext<ViewStore | null>(null);
@@ -174,39 +218,107 @@ export function useAppearance() {
 	return { theme, setTheme, compact, setCompact };
 }
 
-const SaveFailure = createContext(false);
+export type LeaveGuard = (leave: () => void) => void;
+export function useLeaveGuard() {
+	return useContext(Context)?.drafts.guard;
+}
 
-export function SaveWarning() {
-	return useContext(SaveFailure) ?
-		<p className="storage-error" role="alert">Couldn’t save on this phone. Copy unsent text before leaving.</p> : null;
+export function useSaveDrafts() {
+	const store = useStore();
+	return () => store.drafts.durable();
+}
+
+function Recovery() {
+	const store = useStore();
+	const drafts = store.drafts;
+	const warning = useSyncExternalStore(store.subscribe, () => drafts.warning);
+	const [copy, select] = useState(false);
+	const [confirm, ask] = useState(false);
+	const [saving, wait] = useState(false);
+	const [failed, report] = useState(false);
+	const [storage, problem] = useState(false);
+	useLayoutEffect(() => {
+		const fail = () => problem(true);
+		window.addEventListener("ao-storage-error", fail);
+		return () => window.removeEventListener("ao-storage-error", fail);
+	}, []);
+	function close() {
+		drafts.dismiss();
+		select(false);
+		ask(false);
+		report(false);
+		problem(false);
+	}
+	async function retry() {
+		wait(true);
+		if (await drafts.retry()) close();
+		else report(true);
+		wait(false);
+	}
+	if (!warning && !storage) return null;
+	const unsaved = drafts.unsaved;
+	return <Sheet small title={warning ? "Brief not saved" : "Couldn’t save on this phone"} close={close}>
+		<p role="alert">{warning ? "The phone couldn’t store this edit. Copy unsaved text before leaving. Retry saves only on this phone." :
+			"Copy unsent text before leaving. Check available storage on this phone."}</p>
+		{unsaved.length > 0 && <button className="secondary" onClick={() => select(true)}>Select unsaved brief</button>}
+		{failed && <p role="status">Still unable to save. Check available storage.</p>}
+		{warning?.leave && <button className="danger" onClick={() => ask(true)}>Leave without saving…</button>}
+		<div className="actions recovery">
+			<button className="secondary" onClick={close}>Keep editing</button>
+			{warning && <button disabled={saving} onClick={retry}>Retry save</button>}
+		</div>
+		{copy && <Sheet title="Copy before leaving" close={() => select(false)} small>
+			{unsaved.map((value, i) => <textarea key={i} aria-label="Unsaved text" data-restore-focus={i === 0 ? "" : undefined}
+				readOnly value={value} onFocus={e => e.currentTarget.select()} />)}
+			<button onClick={close}>Keep editing</button>
+		</Sheet>}
+		{confirm && warning?.leave && <Confirmation title="Leave without saving?" cancel={() => ask(false)}
+			confirmLabel="Leave without saving" confirm={() => { close(); warning.leave?.(); }}>
+			Changes since the last phone save may be lost. Copy your text first.
+		</Confirmation>}
+	</Sheet>;
 }
 
 function AppearanceProvider({ children }: { children: ReactNode }) {
 	const { theme, compact } = useAppearance();
-	const [failed, setFailed] = useState(false);
 	useLayoutEffect(() => {
 		const root = document.documentElement;
 		root.dataset.theme = theme;
 		root.dataset.density = compact ? "compact" : "normal";
 	}, [theme, compact]);
-	useLayoutEffect(() => {
-		const fail = () => setFailed(true);
-		window.addEventListener("ao-storage-error", fail);
-		return () => window.removeEventListener("ao-storage-error", fail);
-	}, []);
-	return <SaveFailure.Provider value={failed}>
-		<SaveWarning />
-		{children}
-	</SaveFailure.Provider>;
+	return <>{children}<Recovery /></>;
 }
 
-interface Props { handle: string; initial?: string; port: NativePort; children: ReactNode }
+interface Props {
+	handle: string; initial?: string; port: NativePort; children: ReactNode; guard?: RefObject<LeaveGuard | null>;
+}
 export function Workspace(props: Props) {
 	return <BoundWorkspace key={props.handle} {...props} />;
 }
 
-function BoundWorkspace({ handle, initial, port, children }: Props) {
-	const [store] = useState(() => new ViewStore(handle, initial, port));
+function BoundWorkspace({ handle, port, children, guard, initial }: Props) {
+	const [store, set] = useState<ViewStore>();
+	const [failed, fail] = useState(false);
+	const [attempt, retry] = useState(0);
+	useLayoutEffect(() => {
+		let active: ViewStore | undefined;
+		function ready(session: DraftSession) {
+			active = new ViewStore(handle, session, port);
+			if (guard) guard.current = active.drafts.guard;
+			set(active);
+		}
+		const close = handle ? connectDrafts(handle, ready, () => fail(true), initial) :
+			ready({ workspace: "", entries: {}, async write() {} });
+		return () => {
+			close?.();
+			if (guard) guard.current = null;
+			active?.close();
+		};
+	}, [handle, port, attempt]);
+	if (!store) return <main className="startup">{failed ? <>
+		<p role="alert">Couldn’t open phone drafts. Saved copies have been kept.</p>
+		<button onClick={() => { fail(false); retry(attempt + 1); }}>Retry</button>
+	</> : <p role="status">Opening phone drafts…</p>}</main>;
 	return <Context.Provider value={store}><AppearanceProvider>{children}</AppearanceProvider></Context.Provider>;
 }
 
@@ -268,7 +380,8 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 		};
 	}, [id, store]);
 	function capture() {
-		const input = ref.current!;
+		if (readOnly || !ref.current) return;
+		const input = ref.current;
 		const next = { text: input.value, start: input.selectionStart, end: input.selectionEnd,
 			direction: input.selectionDirection, top: input.scrollTop };
 		if (JSON.stringify(next) !== JSON.stringify(store.get(id))) setDraft(next);

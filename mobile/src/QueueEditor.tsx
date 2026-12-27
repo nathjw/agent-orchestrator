@@ -15,7 +15,7 @@ import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { Choice, WorkFields, WorkReadiness } from "./WorkFields";
 import { validateWork, workOptions } from "./workSettings";
-import { DraftField, ReadingPane, useCommitView, useDraft, useView, type Scope } from "./Workspace";
+import { DraftField, ReadingPane, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
 import "./queue-editor.css";
 
 interface Props {
@@ -53,7 +53,8 @@ function usePhoneIndex(address: Address, lane?: string) {
 	const { project, owner, instance, version, draft } = address.scope;
 	const [edits, index, readEdits] = useQueueEdits(project);
 	const [creations, list, readCreations] = useCreations(project);
-	const listed = lane === undefined ? edits.some(e => e.item === owner) : creations.some(c => c.draft === draft);
+	const matches = (e: typeof edits[number]) => e.item === owner && e.instance === instance && e.revision === version;
+	const listed = lane === undefined ? edits.some(matches) : creations.some(c => c.draft === draft);
 	function register() {
 		if (listed) return;
 		if (lane === undefined) index([...edits, { item: owner, instance, revision: version }]);
@@ -61,7 +62,7 @@ function usePhoneIndex(address: Address, lane?: string) {
 	}
 	function unlist() {
 		if (lane === undefined) {
-			const remaining = readEdits().filter(e => e.item !== owner);
+			const remaining = readEdits().filter(e => !matches(e));
 			index(remaining.length ? remaining : undefined);
 		} else {
 			const remaining = readCreations().filter(c => c.draft !== draft);
@@ -130,6 +131,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [files, select] = useView<FileEntry[]>(scope, "files", latest?.attachments ?? []);
 	const [expanded, expand] = useView(scope, "options", false);
 	const [attempt, remember] = useView<Attempt | undefined>(scope, "intentId", undefined);
+	const durable = useSaveDrafts();
 	const checkpoint = useCommitView<Attempt>(scope, "intentId");
 	const [, anchor] = useView(scope, "anchor", undefined);
 	const [dirty, mark] = useView(scope, "changed", false);
@@ -254,6 +256,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				if (confirmed) report("Settings changed. Review the updated values and confirm again.");
 				return;
 			}
+			if (!creating) await durable();
 			if (creating) {
 				const body = reviewedBody(result, consent);
 				const hash = await digest(JSON.stringify([address.scope, body, files]));
@@ -276,7 +279,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			const row = await writeQueueItem(client, address, {
 				review: result, confirmedIdentity: confirmed?.identity, consent, item, requestId: intent?.id,
 			}, checked, signal);
-			if (signal.aborted) return;
+			if (signal.aborted || key !== current.current) return;
 			clear();
 			saved(row);
 		} catch (cause) {
@@ -312,7 +315,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			onClick={() => void submit(!pending)}>{busy ? "Checking…" : pending ? "Review pending" : "Save draft"}</button>
 		{!pending && !form.copy && <button disabled={blocked} onClick={() => void submit(false)}>Review &amp; approve</button>}
 	</>;
-	return <Sheet title={creating ? "New work item" : "Edit work item"} close={leave} actions={actions}>
+	return <Sheet guardEdits title={creating ? "New work item" : "Edit work item"} close={leave} actions={actions}>
 		<ReadingPane scope={scope} label="Work item editor">
 			<section className="queue-editor">
 				<div className="queue-bar"><small>{host.label} · {project}{item && " · Revision " + version}</small>

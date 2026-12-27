@@ -121,6 +121,7 @@ node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
+node mobile/discovery.mjs --drafts
 node mobile/discovery.mjs --management
 node mobile/discovery.mjs --results
 export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
@@ -306,6 +307,13 @@ Run `node mobile/discovery.mjs --editor` on the production build for the
 phone and unfolded layouts, dependencies, file preview, interruptions and
 publisher changes. The Android QueueEditor route test uses the authenticated
 secondary and temporary SQLite with separate phone and Desktop credentials.
+
+Run `node mobile/discovery.mjs --drafts` for the two 70,760-byte phone drafts,
+project switching, selection, one explicit unapproved create and local recovery
+after a failed write. The browser simulates the native port outside the page.
+`DraftsTest` exercises encrypted files and registry migration, including failed
+commits, restart, stale sessions and independent pairings. The emulator upgrade
+journey also checks an unsent New task brief.
 
 Choose **Review & approve** on a proposal or in the editor, then **Mark pending**
 to approve the reviewed version. **Return to draft** removes execution eligibility

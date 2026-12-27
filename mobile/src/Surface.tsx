@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { XIcon } from "../../packages/product-ui/src/icons";
-import { SaveWarning, useAppearance } from "./Workspace";
+import { useLeaveGuard, useAppearance } from "./Workspace";
 import { useWindow } from "./window";
 
 // Native Back and hardware Escape share one path. Modal dialogs own the
@@ -30,14 +30,16 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
+	guardEdits?: boolean;
 }
 
-export function Sheet({ title, children, actions, close, dirty, discard, small }: SheetProps) {
+export function Sheet({ title, children, actions, close, dirty, discard, small, guardEdits }: SheetProps) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const [confirm, setConfirm] = useState(false);
 	const { safe } = useWindow();
-	const dismiss = () => dirty ? setConfirm(true) : close();
+	const guard = useLeaveGuard();
+	const dismiss = () => dirty ? setConfirm(true) : guard && guardEdits ? guard(close) : close();
 	useLayoutEffect(() => {
 		const dialog = ref.current!;
 		const previous = document.activeElement;
@@ -59,7 +61,7 @@ export function Sheet({ title, children, actions, close, dirty, discard, small }
 				<h2 tabIndex={-1} id={titleId}>{title}</h2>
 				<button className="ghost" aria-label={"Close " + title} onClick={dismiss}><XIcon /></button>
 			</div>
-			<div className="sheet-body"><SaveWarning />{children}</div>
+			<div className="sheet-body">{children}</div>
 			{actions && <div className="actions">{actions}</div>}
 			{confirm && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setConfirm(false)}
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}

@@ -2,7 +2,7 @@ import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from
 import { ChevronIcon, FileTextIcon, MessageSquareIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { Appearance, useBack } from "./Surface";
-import { useView } from "./Workspace";
+import { useLeaveGuard, useView } from "./Workspace";
 import { useWindow } from "./window";
 import type { Host } from "./hosts";
 
@@ -119,7 +119,14 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		if (reply === !!route.reply || currentHistory() !== history) return;
 		save([...before, { ...route, reply }]);
 	}
+	const guard = useLeaveGuard();
 	function back() {
+		if (!guard) return pop();
+		let handled = true;
+		guard(() => { handled = pop(); });
+		return handled;
+	}
+	function pop() {
 		if (preview) {
 			// Removing a focused portal need not fire blur. Only the folded
 			// reply keeps the companion available for the next unfold.
@@ -134,7 +141,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	}
 	useBack(back);
 	const navigation: Navigation = {
-		route, back,
+		route, back: pop,
 		// A master-list selection starts a new detail stack, even when the
 		// other pane is several levels deep in a previous task.
 		select: (next, row) => {
@@ -184,7 +191,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const count = attentionCount === undefined ? incomplete ? "count unavailable" : "" :
 		attentionCount + " open in " + project.label + (otherCount ? ", " + otherCount + " in other projects" : "") +
 		(incomplete ? ", count unconfirmed" : "");
-	return <Frame host={host} project={project.label} switchContext={switchContext} dual={dual}
+	return <Frame host={host} project={project.label} switchContext={switchContext && guard ? () => guard(switchContext) : switchContext} dual={dual}
 		nav={available.map(page => {
 			const Icon = icons[page];
 			return <button key={page} aria-label={page === "Inbox" && count ? "Inbox · " + count : undefined} aria-current={route.page === page ? "page" : undefined}

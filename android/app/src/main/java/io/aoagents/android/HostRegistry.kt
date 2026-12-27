@@ -11,15 +11,18 @@ internal class Host(
     val token: String,
     val status: Status = if (token.isEmpty()) Status.REVOKED else Status.STALE,
     val workspace: String = "",
+    val drafts: Map<String, DraftRef> = emptyMap(),
 ) {
     fun updated(
         label: String = this.label,
         address: String = this.address,
         status: Status = this.status,
         workspace: String = this.workspace,
+        drafts: Map<String, DraftRef> = this.drafts,
     ): Host {
         val revoked = status == Status.REVOKED
-        return Host(handle, label, address, identity, if (revoked) "" else token, status, if (revoked) "" else workspace)
+        return Host(handle, label, address, identity, if (revoked) "" else token, status, if (revoked) "" else workspace,
+            if (revoked) emptyMap() else drafts)
     }
 
     fun metadata() = mapOf("handle" to handle, "label" to label, "address" to address, "status" to status.name)
@@ -33,6 +36,7 @@ internal class RegistryState(val hosts: List<Host> = emptyList(), val active: St
 }
 
 internal interface HostStore {
+    val draftFiles: DraftFiles? get() = null
     fun read(): RegistryState
     fun write(state: RegistryState)
 }
@@ -59,6 +63,8 @@ internal class RegistryWorker : AutoCloseable {
         if (command.local) block() else requests.execute { block() }
     }
 
+    fun draft(block: () -> Unit) = local.execute(block)
+
     override fun close() {
         local.shutdownNow()
         requests.shutdownNow()
@@ -69,22 +75,40 @@ internal class RegistryWorker : AutoCloseable {
 internal class HostRegistry(private val store: HostStore) {
     @Volatile private var state = store.read()
 
+    private val drafts = DraftChannel()
+
+    @Synchronized fun draft(raw: String): String {
+        val host = selected() ?: fail(Status.CANCELLED)
+        return drafts.receive(raw, host, checkNotNull(store.draftFiles)) { next ->
+            replace(host.handle, saved = false) { next }
+        }
+    }
+
     fun selected() = state.let { snapshot -> snapshot.hosts.find { it.handle == snapshot.active } }
 
     fun revoke(host: Host) = failed(host, Status.REVOKED)
 
     @Synchronized private fun failed(host: Host, status: Status) {
+        val previous = state
         state = RegistryState(state.hosts.map {
             if (it.handle == host.handle && it.token.isNotEmpty()) it.updated(status = status) else it
         }, state.active, state.editor)
-        if (status == Status.REVOKED) persist(state)
+        if (status == Status.REVOKED) persist(state, previous)
     }
 
-    private fun persist(next: RegistryState) {
+    private fun persist(next: RegistryState, previous: RegistryState = state) {
         try {
             store.write(next)
         } catch (_: Exception) {
             fail(Status.STORAGE)
+        }
+        if (previous.active != next.active || next.hosts.none { it.handle == next.active && it.token.isNotEmpty() })
+            drafts.reset()
+        previous.hosts.forEach { old ->
+            val current = next.hosts.find { it.handle == old.handle }?.drafts
+            if (current !== old.drafts) old.drafts.forEach { (name, ref) ->
+                if (current?.get(name) != ref) store.draftFiles?.remove(ref)
+            }
         }
     }
 

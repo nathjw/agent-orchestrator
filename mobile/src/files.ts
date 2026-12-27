@@ -81,7 +81,7 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
-	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => void;
+	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => Promise<void>;
 	files: FileEntry[]; prompt: string; requestId: string;
 }
 
@@ -129,7 +129,8 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		}
 		const args = { sessionId, text, clientMessageId: requestId };
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		input.beforeDelivery?.();
+		await input.beforeDelivery?.();
+		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 		if (input.steer) {
 			const { body } = await api.write("steerSessionConversationTurn", args, checked, signal);
 			if (!body.providerTurnId) throw new Error("UNCERTAIN");

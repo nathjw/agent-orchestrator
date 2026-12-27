@@ -5,7 +5,7 @@ import { checkLimits, documents, local, submitFiles, tooLong, validateSelection,
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
 import { Confirmation } from "./Surface";
-import { DraftField, useDraft, useView } from "./Workspace";
+import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
 export function dispose(address: Address, entries: FileEntry[]) {
 	for (const file of entries.filter(local)) void documents(address, "remove", file.id).catch(() => {});
@@ -25,6 +25,7 @@ function steerRefused(error: HostError, recovery: boolean) {
 }
 
 function failure(error: unknown) {
+	if (error instanceof Error && error.message === "STORAGE") return "Couldn’t save the request ID on this phone. Nothing sent.";
 	if (error instanceof Error && error.message === "STALE_QUOTE" ||
 		error instanceof HostError && error.body?.code === "CHAT_EXCERPT_STALE")
 		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
@@ -141,6 +142,8 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const [draft, setDraft] = useDraft(view);
 	const [files, change] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save] = useView<{ id: string; hash: string; steer?: boolean } | undefined>(view, "intentId", undefined);
+	const durable = useSaveDrafts();
+	const commit = useCommitView<NonNullable<typeof attempt>>(view, "intentId");
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
 	const [pending, picking] = useState(false);
 	const [sending, lock] = useState(false);
@@ -168,8 +171,8 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	function clear() {
 		dispose(address, files);
 		change(undefined);
-		save(undefined);
 		setDraft(undefined);
+		save(undefined);
 		controls?.removeQuote();
 	}
 	const selection = files.map(f => local(f) ? f.id : f.path);
@@ -206,8 +209,9 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 		inform("");
 		lock(true);
 		try {
+			await durable();
 			const hash = await digest(payload);
-			if (controller.signal.aborted) return;
+			if (controller.signal.aborted || current.current !== payload) return;
 			const retry = attempt?.hash === hash;
 			if (recovery) {
 				const { body } = await client.write("steerSessionConversationTurn",
@@ -225,7 +229,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			}
 			const requestId = retry ? attempt.id : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, steer };
-			const remember = () => save({ hash, id: requestId, steer });
+			const remember = async () => {
+				try { await commit({ hash, id: requestId, steer }, controller.signal); }
+				catch { throw new Error("STORAGE"); }
+			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt,
 				chat: controls?.snapshot, quote, steer, beforeDelivery: remember, requestId }, entries => {

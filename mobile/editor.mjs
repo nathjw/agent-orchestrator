@@ -84,7 +84,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.setViewportSize({ width: 390, height: 400 });
 	await metrics(true);
 	assert(await button("Save draft").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
-	await page.waitForFunction(() => sessionStorage.view.includes('"start":8'));
+	await page.waitForFunction(() => window.savedRange?.[0] === 8 && window.savedRange[1] === 20);
 	await unfold();
 	await metrics(false);
 	await page.reload();

@@ -4,7 +4,7 @@ import { useProjects, ProjectStatus } from "./useProjects";
 import { ProjectHome } from "./ProjectHome";
 import type { PairedClient } from "./client";
 import { Frame } from "./Shell";
-import { Workspace } from "./Workspace";
+import { Workspace, type LeaveGuard } from "./Workspace";
 import { Confirmation, useBack } from "./Surface";
 import { useWindow } from "./window";
 import { remember, saveEditor, request, type Command, type Fields, type NativePort } from "./bridge";
@@ -94,11 +94,12 @@ export function useHosts() {
 
 type Props = { port: NativePort; initial: Snapshot; view?: string; coldLaunch?: boolean };
 export function HostScreen({ port, initial, view, coldLaunch }: Props) {
+	const guard = useRef<LeaveGuard | null>(null);
 	const firstHost = useRef(coldLaunch && !initial.editor ? initial.active : undefined);
 	const size = useWindow();
 	const [managing, manage] = useState(!!initial.editor);
 	const [discard, setDiscard] = useState(false);
-	const scroll = useRef<HTMLElement>(null);
+	const [main, setMain] = useState<HTMLElement | null>(null);
 	const [snapshot, setSnapshot] = useState(initial);
 	const [start] = useState(() => restored(view || initial.editor, initial));
 	const position = useRef<Position>({ listTop: start.listTop, detailTop: start.detailTop,
@@ -147,6 +148,14 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}, storageFailed => void run({ op: "hosts" }, storageFailed ? "revocationStorageFailure" : "refresh"));
 
 	async function run(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
+		if (guard.current && (command.op === "select" || command.op === "pair" || command.op === "forget")) {
+			guard.current(() => void execute(command));
+			return;
+		}
+		return execute(command, refresh);
+	}
+
+	async function execute(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
 		if (pending.current && command.op !== "forget") return;
 		feed.pause();
 		pending.current?.abort();
@@ -240,6 +249,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	// fold each section scrolls independently. Never sample a hidden pane.
 	const first = useRef(true);
 	useLayoutEffect(() => {
+		if (!main) return;
 		if (!first.current) {
 			const title = (draft.page ? detail : list).current?.querySelector("h1");
 			if (title) {
@@ -254,21 +264,21 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			input.focus({ preventScroll: true });
 			input.setSelectionRange(start.start ?? 0, start.end ?? 0);
 		}
-	}, [draft.page, draft.confirm, start]);
+	}, [draft.page, draft.confirm, start, main]);
 
 	useLayoutEffect(() => {
-		if (browse) return;
+		if (browse || !main?.isConnected) return;
 		const { listTop = 0, detailTop = 0 } = position.current;
 		if (spansFold) {
 			list.current!.scrollTop = listTop;
 			detail.current!.scrollTop = draft.confirm ? 0 : detailTop;
 		} else {
-			scroll.current!.scrollTop = draft.confirm ? 0 : showing ? detailTop : listTop;
+			main.scrollTop = draft.confirm ? 0 : showing ? detailTop : listTop;
 		}
-	}, [draft.page, draft.confirm, showing, spansFold, active, browse]);
+	}, [draft.page, draft.confirm, showing, spansFold, active, browse, main]);
 
 	useLayoutEffect(() => {
-		if (browse || draft.confirm) return;
+		if (browse || draft.confirm || !main?.isConnected) return;
 		const current = position.current;
 		const save = () => {
 			// Closing a dialog can return focus while the old form is retiring.
@@ -290,7 +300,6 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				}
 			}
 		};
-		const main = scroll.current!;
 		const onScroll = (event: Event) => {
 			const target = event.target;
 			if (!(target instanceof HTMLElement)) return;
@@ -308,7 +317,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			document.removeEventListener("focusin", save);
 			main.removeEventListener("scroll", onScroll, true);
 		};
-	}, [draft, dirty, editing, showing, spansFold, port, active, browse]);
+	}, [draft, dirty, editing, showing, spansFold, port, active, browse, main]);
 
 	const disconnected = feed.failure && selected?.status === "ONLINE";
 	const displayed = disconnected ? { ...selected, status: "OFFLINE" as const } : selected;
@@ -385,13 +394,13 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	);
 
 	return <Connections.Provider value={{ snapshot, scopes, client: feed.client, writable: feed.writable }}>
-		<Workspace handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
+		<Workspace guard={guard} handle={selected?.status === "REVOKED" ? "" : active} port={port} initial={snapshot.workspace}>
 			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} manage={() => manage(true)}
 				reconnect={() => run({ op: "reconnect", handle: active })}
 				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
 			<Frame host={displayed} dual={wide}>
-				<main ref={scroll} className={spansFold ? "hosts folded" : "hosts"}>
+				<main ref={setMain} className={spansFold ? "hosts folded" : "hosts"}>
 					{layout}
 				</main>
 				{discard && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setDiscard(false)}

@@ -15,6 +15,18 @@ function install(run) {
 	}));
 	let active = hosts[0].handle;
 	const workspaces = new Map();
+	const drafts = new Map();
+	window.aoDrafts = { postMessage(raw) {
+		const { id, handle, changes } = JSON.parse(raw);
+		const entries = drafts.get(handle) ?? {};
+		drafts.set(handle, entries);
+		for (const [key, value] of Object.entries(changes ?? {})) {
+			if (value) entries[key] = value;
+			else delete entries[key];
+		}
+		const data = JSON.stringify({ v: 1, id, handle, session: handle, ...(!changes && { entries, workspace: workspaces.get(handle) ?? "" }) });
+		queueMicrotask(() => this.onmessage({ data }));
+	} };
 	const writes = window.writes = [];
 	window.aoBootstrap = { postMessage(raw) {
 		const { id, op, handle, workspace } = JSON.parse(raw);
