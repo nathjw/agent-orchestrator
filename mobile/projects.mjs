@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { measure } from "./navigation.mjs";
+
+// Run inside default discovery. Both bundles use the same synthetic host,
+// project names, request count and group costs.
+export async function checkProjects({ page, button, back, before, capture }) {
+	const sizes = [[351, 758], [692, 716]];
+	const search = page.getByLabel("Search projects");
+	const menu = button("Menu");
+	const open = async name => { await menu.click(); await button(name).click(); };
+	const choose = () => open(/Switch project or host/);
+	async function resize(width, height, scale = 1, ime = false, hinge = null) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(async metrics => {
+			window.aoWindow = metrics;
+			window.dispatchEvent(new Event("ao-window"));
+			await document.fonts.ready;
+			await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+		}, { scale, ime, hinge });
+	}
+	async function shot(name, size) {
+		await resize(...size);
+		await capture(["projects", before ? "before" : "after", name, size[0], size[1]].join("-"));
+	}
+	await button(/River Atlas/).click();
+	await page.locator(".master .task-row").first().waitFor();
+	for (const size of sizes) {
+		await menu.click();
+		await shot("drawer", size);
+		const drawer = page.getByRole("dialog", { name: "Menu" });
+		assert.equal(await drawer.getByRole("button").count(), 10); // Close, switcher and eight destinations.
+		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
+		await shot("chooser", size);
+		const selected = button(/^River Atlas/);
+		assert.equal(await selected.getAttribute("aria-pressed"), "true");
+		assert.match(await selected.innerText(), /1 (open|request)/);
+		await measure("Projects", selected, before);
+		if (!before) {
+			assert.ok((await selected.boundingBox()).y <= 96);
+			assert.equal(await search.count(), 0);
+			assert.equal(await page.locator(".projects").getByText(/lab-0/).count(), 0);
+			assert.equal(await button(/^Trailhead · lab-[12]/).count(), 2);
+		}
+		await back();
+		if (!before) assert.ok(await menu.evaluate(el => el === document.activeElement));
+		await open("Settings");
+		await shot("settings", size);
+		await button(before ? "Appearance and spacing" : /^Appearance Dark/).click();
+		await shot("appearance", size);
+		await back();
+		await back();
+		await open("Usage & limits");
+		await button(/35,600 tokens/).waitFor();
+		await shot("usage", size);
+		if (!before) {
+			await page.getByText("Project estimate · $4.52+").waitFor();
+			assert.match(await page.locator(".usage-panel").first().innerText(), /Cost limit reached/);
+		}
+		await back();
+	}
+	if (!before) {
+		for (const size of [[320, 680, 1.6], [320, 275, 1.4, true], [920, 780, 1, false, { vertical: true, start: 390, end: 420 }]]) {
+			await resize(...size);
+			await open("Settings");
+			await button(/^Appearance Dark/).click({ trial: true });
+			await back();
+			assert.ok(await menu.evaluate(el => el === document.activeElement));
+		}
+	}
+	await choose();
+	await shot("large", [320, 680, 1.6]);
+	if (!before) await button("Search").click();
+	await search.fill("lab-2");
+	await shot("ime", [320, 275, 1.4, true]);
+	await search.press("9");
+	await button(/^Project 29/).waitFor();
+	if (!before) {
+		assert.equal(await page.locator(".projects .task-row").count(), 1);
+		await resize(692, 457, 1, true);
+		assert.equal(await search.inputValue(), "lab-29");
+		await back();
+		assert.ok(await button("Search").evaluate(el => el === document.activeElement));
+		await resize(920, 780, 1, false, { vertical: true, start: 390, end: 420 });
+		assert.ok((await button(/^River Atlas/).boundingBox()).x >= 420);
+		const reads = await page.evaluate(() => window.calls.filter(op => op === "listProjects").length);
+		await button("More").click();
+		await button("Refresh").click();
+		await page.waitForFunction(n => window.calls.filter(op => op === "listProjects").length === n + 1, reads);
+		await button("More").click();
+	}
+	await button("Manage hosts").click();
+	await page.getByText(/Last synced/).waitFor();
+	for (const size of sizes) await shot("hosts", size);
+	await back();
+	if (!before) {
+		await button(/^Choose view · Projects & hosts/).waitFor();
+		assert.ok(await button("More").evaluate(el => el === document.activeElement));
+		await back();
+	}
+	await button(/^Choose view · Tasks/).waitFor();
+	if (!before) {
+		await open("Settings");
+		const manage = button(/^Manage hosts/);
+		await manage.click();
+		await button("Return to workspace").click();
+		assert.ok(await manage.evaluate(el => el === document.activeElement));
+		await button(/^Appearance Dark/).click();
+		await page.getByLabel("Light").check();
+		await back();
+		await page.getByLabel("Compact spacing").check();
+		await page.reload();
+		await button(/^Appearance Light/).waitFor();
+		assert.ok(await page.getByLabel("Compact spacing").isChecked());
+		assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+	}
+	await page.evaluate(() => { sessionStorage.removeItem("view"); sessionStorage.removeItem("projects"); });
+	await resize(390, 810);
+	await page.reload();
+	await button(/River Atlas/).waitFor();
+}

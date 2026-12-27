@@ -93,12 +93,9 @@ export function ProjectStatus({ feed }: { feed: ReturnType<typeof useProjects> }
 		failure?.status === 401 || failure?.status === 403 ? "Access denied. Check this phone’s pairing." :
 		failure ? "Live updates unavailable." : "";
 	if (!data && !client && !reason) return null;
-	return <div className="projects" role="region" aria-label="Projects">
-		<h2>Projects</h2>
-		<div role="status">
-			{reason && <p>{reason}</p>}
-			{data ? <small>{!writable && "Last known data · Drafts only · "}
-				Last synced {new Date(data.synced).toLocaleString()}</small> : client && "Loading projects…"}
-		</div>
+	return <div role="status">
+		{reason && <p>{reason}</p>}
+		{data ? <small>{!writable && "Last known data · Drafts only · "}
+			Last synced {new Date(data.synced).toLocaleString()}</small> : client && "Loading projects…"}
 	</div>;
 }

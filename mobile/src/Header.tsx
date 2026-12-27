@@ -8,7 +8,8 @@ import { useWindow } from "./window";
 
 export function connection(host: Host) {
 	return host.status === "ONLINE" ? "Verified" : host.status === "STALE" ? "Not checked" :
-		host.status === "OFFLINE" ? "Offline" : "Check connection";
+		host.status === "OFFLINE" ? "Offline" : host.status === "REVOKED" ? "Revoked" :
+		host.status === "INCOMPATIBLE" ? "Incompatible" : "Check connection";
 }
 
 type Panel = "Menu" | "Views" | "More";
@@ -134,11 +135,11 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 		}
 		wasSearching.current = searching;
 	}, [searching, title]);
-	const slots = drawer && host && title && project && search ? {
+	const slots = host && title && project && search ? {
 		title, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
 		choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
-	return <div className={"frame" + (drawer || back ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
+	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
 		<header style={bar}>
 			{drawer && !editor && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
@@ -149,7 +150,7 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 				{editor ? <XIcon /> : <ChevronIcon direction="right" style={{ transform: "rotate(180deg)" }} />}
 			</button>}
 			<div className="header-slot" ref={setTitle}>
-				{!drawer && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
+				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
 			{!editor && <button className="ghost" aria-label="More" onClick={() => choose("More")}><MoreHorizontalIcon /></button>}

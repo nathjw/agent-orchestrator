@@ -196,7 +196,29 @@ try {
 	await page.reload();
 	await click("Pair another host");
 	await page.getByRole("heading", { name: "Pair a host" }).waitFor();
+	// Exercise the short, enlarged form without opening a native code prompt
+	// or retaining screenshots of any pairing step.
+	await page.getByLabel("Host name").fill("Office");
+	const target = page.getByLabel("Address");
+	await target.focus();
+	await change(320, 275, 1.4, null, true);
+	await target.pressSequentially("office.invalid:3011");
+	assert.ok(await target.evaluate(el => {
+		const r = el.getBoundingClientRect();
+		return r.top >= document.querySelector("header").offsetHeight && r.bottom <= innerHeight && el === document.activeElement;
+	}));
+	const proceed = page.getByRole("button", { name: "Continue to pairing code" });
+	assert.ok(await proceed.isDisabled());
+	await page.getByRole("checkbox", { name: /without encryption/ }).check();
+	await proceed.click({ trial: true });
+	await change(692, 457, 1, null, true);
+	assert.equal(await target.inputValue(), "office.invalid:3011");
 	await back();
+	await click("Keep editing");
+	await change(390, 690);
+	await back();
+	await click("Discard");
+	assert.ok(!commands.has("pair"));
 	await page.getByRole("button", { name: "Pair another host" }).waitFor();
 
 	const hinge = { vertical: true, start: 440, end: 460 };

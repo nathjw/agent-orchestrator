@@ -320,3 +320,23 @@ it("clears an obsolete reconnect alert after refresh but preserves host form val
 it("rejects a host snapshot with a missing workspace instead of allowing an empty checkpoint", () => {
 	expect(() => parseResult({ ...one, error: "" })).toThrow();
 });
+
+it("distinguishes equal host labels and returns to the opener without switching after a cancelled edit", async () => {
+	const two = { ...one, hosts: [lab, { ...other, label: lab.label }] };
+	const { sent, reply } = setup(two);
+	await reply(two);
+	const settings = () => screen.getByRole("button", { name: "Settings for Lab · " + other.address });
+	expect(screen.getByRole("button", { name: /Selected · Verified/ })).toHaveTextContent(lab.address);
+	fireEvent.click(settings());
+	expect(screen.getByLabelText("Address")).toHaveValue(other.address);
+	fill("Host name", "Unsaved");
+	expect(document.querySelector(".list")).toHaveAttribute("inert");
+	act(() => { window.aoBack?.(); });
+	fireEvent.click(screen.getByText("Keep editing"));
+	expect(screen.getByLabelText("Host name")).toHaveValue("Unsaved");
+	act(() => { window.aoBack?.(); });
+	fireEvent.click(screen.getByText("Discard"));
+	expect(settings()).toHaveFocus();
+	expect(screen.getByRole("button", { pressed: true })).toHaveTextContent(lab.address);
+	expect(sent.filter(c => ["select", "pair", "save", "forget"].includes(c.op))).toHaveLength(0);
+});

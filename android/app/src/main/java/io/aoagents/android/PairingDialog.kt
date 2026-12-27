@@ -7,6 +7,9 @@ import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 
 // Keep one-time bearer values out of the WebView, saved view hierarchy and autofill.
 internal fun Activity.promptCode(address: String, complete: (String?) -> Unit): AlertDialog {
@@ -18,17 +21,31 @@ internal fun Activity.promptCode(address: String, complete: (String?) -> Unit): 
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
         textDirection = View.TEXT_DIRECTION_LTR
     }
+    // Keep the destination and field in the same scroller. A long address or
+    // large text must not push code entry behind the keyboard.
+    val inset = (20 * resources.displayMetrics.density).toInt()
+    val fields = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(inset, inset / 2, inset, 0)
+        addView(TextView(context).apply {
+            text = getString(R.string.code_help, address)
+            textSize = 16f
+        })
+        addView(input)
+    }
     val dialog = AlertDialog.Builder(this)
         .setTitle(R.string.pair_code)
-        .setMessage(getString(R.string.code_help, address))
-        .setView(input)
+        .setView(ScrollView(this).apply { addView(fields) })
         .setPositiveButton(R.string.pair, null)
         .setNegativeButton(android.R.string.cancel) { _, _ -> complete(null) }
         .setOnCancelListener { complete(null) }
         .setOnDismissListener { input.text.clear() }
         .create()
     dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+    @Suppress("DEPRECATION")
+    dialog.window?.setSoftInputMode(
+        WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+    )
     dialog.show()
     fun submit() {
         val code = input.text.toString().trim()

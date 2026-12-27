@@ -1,4 +1,4 @@
-import { header } from "./test/navigation";
+import { header, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -55,7 +55,16 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	const { host, initial, port, api, app, probes, respond, connected, operations, control } = setup();
 	await connected("First");
 	expect(screen.getByText("First")).toBeVisible();
-	expect(screen.getByText(/Last synced/)).toBeVisible();
+	expect(screen.queryByText(/Last synced/)).toBeNull();
+	expect(screen.queryByRole("searchbox")).toBeNull();
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "SAME" } });
+	expect(screen.getByText("First")).toBeVisible();
+	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "unmatched" } });
+	expect(screen.getByText("No matching projects.")).toBeVisible();
+	act(() => { window.aoBack?.(); });
+	expect(screen.getByRole("button", { name: "Search" })).toHaveFocus();
+	expect(screen.getByText("First")).toBeVisible();
 	await act(() => vi.advanceTimersByTimeAsync(40000));
 	expect(screen.getByText(/Last known data/)).toBeVisible();
 	expect(api.onmessage).toBeNull();
@@ -64,7 +73,8 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(probes()).toHaveLength(2);
 	await connected("Second");
 	expect(screen.queryByText("First")).toBeNull();
-	fireEvent.click(screen.getByText("Manage hosts"));
+	more("Manage hosts");
+	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByLabelText("Settings for Lab"));
 	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Unsent" } });
 	fireEvent(window, new Event("ao-background"));
@@ -105,7 +115,8 @@ it("retires the previous pairing before opening an identically named project thr
 	header("Close search");
 	header("Menu");
 	fireEvent.click(screen.getByRole("button", { name: /Switch project or host/ }));
-	fireEvent.click(screen.getByText("Manage hosts"));
+	more("Manage hosts");
+	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));
 	expect(api.onmessage).toBeNull();
 	await catalog(control.find(op => op.op === "select")!.id, other.handle, "2".repeat(36));

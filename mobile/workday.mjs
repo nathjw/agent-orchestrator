@@ -86,6 +86,9 @@ function install(run) {
 		}
 		if (op === "resolveSessionConversationInput") return ok(window.teamReply(op, args, lead));
 		if (op === "getSession") return ok({ session: lead });
+		if (op === "getInbox" && active === hosts[1].handle) return ok({ entries: [
+			{ project: "lab-0", kind: "queue", title: "Lab only", ref: "queue" },
+		], hasMore: false });
 		if (op === "getInbox" && !window.teamWrites.length) return ok({ entries: [], hasMore: false });
 		if (window.runReply(op, args, tasks, reply)) return;
 		if (window.changesReply(op, args, tasks, reply)) return;
@@ -195,24 +198,29 @@ async function journey(ref) {
 	await content("Stopping");
 	await click("Menu");
 	await click("Switch project or host");
+	await click("More");
 	await click("Manage hosts");
 	await click("Lab", ".host");
 	await click("River Atlas", ".projects button");
 	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
+	await wait("Lab Inbox", () => document.querySelector('header button[aria-description^="Inbox · 1 open"]'));
 	await wait("isolated draft", () => visible(editor).some(e => !e.value));
 	await click("Menu");
 	await click("Switch project or host");
+	await click("More");
 	await click("Manage hosts");
 	await click("Linux", ".host");
 	await click("Menu");
 	await click("Tasks", "nav button");
 	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
 	await wait("reopened conversation", () => visible('[aria-label="Conversation"] [data-anchor="accepted"]').length === 1);
+	await wait("Linux Inbox", () => document.querySelector('header button[aria-description^="Inbox · 0 open"]'));
 	await wait("original draft", () => visible(editor).some(e => e.value.includes("4a7cd623")));
 	// A failed open on Lab must not lock the user out of Linux.
 	window.unreadable = true;
 	await click("Menu");
 	await click("Switch project or host");
+	await click("More");
 	await click("Manage hosts");
 	await click("Lab", ".host");
 	await content("Couldn’t open phone drafts for Lab");

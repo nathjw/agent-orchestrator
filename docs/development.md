@@ -279,8 +279,12 @@ device, Desktop or existing daemon is needed for this check.
 
 #### Android task discovery
 
-After pairing, choose a project by name or ID. Open **Menu** to switch projects,
-manage hosts or go to the project orchestrator, General Chat and settings.
+Open **Menu** and tap the current project and host to open **Projects & hosts**.
+Search by name or ID, or use **More → Manage hosts** to check the last sync,
+switch hosts or pair another one. Back cancels the chooser. **Menu → Settings**
+shows the current appearance, Compact spacing, host management and app version.
+The drawer also opens the project orchestrator, General Chat, published workflows
+and usage where available.
 Tap the title for status, type and group filters and the count of matching
 tasks. **Search** replaces the header. Close it to keep the query, or clear
 the filters to see the full list. Duplicate titles show their IDs together
