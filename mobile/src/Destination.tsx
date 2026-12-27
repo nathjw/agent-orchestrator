@@ -24,7 +24,7 @@ import type { Detail, Navigation, TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { ReadingPane, useView } from "./Workspace";
 
-interface Context { host: Host; project: string; client?: PairedClient }
+interface Context { host: Host; project: string; projectLabel?: string; client?: PairedClient }
 
 function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; target: Extract<Detail, { kind: "item" }> }) {
 	const { project, client } = context;

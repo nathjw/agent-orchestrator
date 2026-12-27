@@ -3,7 +3,7 @@ import { Profiler } from "react";
 import { expect, it, vi } from "vitest";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
-import { WorkFields } from "./WorkFields";
+import { AgentFields, TaskFields, WorkTitle } from "./WorkFields";
 import { Workspace } from "./Workspace";
 import { PairedClient } from "./client";
 import type { NativePort } from "./bridge";
@@ -18,7 +18,7 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { agent, defaults, panel, catalog, session, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+	const state = { agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
@@ -50,6 +50,7 @@ function fixture(initial?: string) {
 			if (state.incomplete) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
 			return state.rejected ? reply({ code: "CHAT_AUTH_REQUIRED" }, 409) : reply({ session }, 201);
 		}
+		if (op === "getTaskReceipt" && state.noReceipt) return reply({ ...req.args, sessionId: "" });
 		if (op === "getTaskReceipt" && state.receiptOffline) return reply({}, 503);
 		if (op === "getTaskReceipt") return state.incomplete ? reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409) :
 			reply({ ...req.args, sessionId: "lab-9" });
@@ -85,7 +86,11 @@ const brief = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Br
 async function openReview(panel: boolean) {
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
-	if (panel) fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
+	if (panel) {
+		fireEvent.click(button("Settings"));
+		fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
+		fireEvent.click(button("Close Settings"));
+	}
 	fireEvent.click(button("Review & start"));
 }
 
@@ -172,6 +177,7 @@ it.each(["publisher", "reviewers", "default", "retired", "missing folder", "read
 	expect(writes()).toHaveLength(0);
 	fireEvent.click(button("Edit"));
 	expect(brief().value).toBe("Compare routes");
+	fireEvent.click(button("Settings"));
 	expect(screen.getByLabelText<HTMLSelectElement>("Workflow").value).toBe("lab.design@2");
 });
 
@@ -201,11 +207,13 @@ it("shares validation and fields with a queue draft without granting direct laun
 	const value = { settings, title: "Compare", prompt: "Question", files: [] };
 	expect(validateWork(value, options, "draft")).toBeUndefined();
 	expect(validateWork(value, options, "queue")).toMatch(/2 more files/);
-	expect(validateWork({ ...value, settings: { ...settings, budget: "0.1" } }, options, "direct")).toMatch(/whole USD/);
+	expect(validateWork(value, options, "direct")).toMatch(/2 more files/);
+	expect(validateWork({ ...value, settings: { ...settings, workflowRef: "", budget: "0.1" } }, options, "direct")).toMatch(/whole USD/);
 	expect(previewIssues({ panelRoles: ["review"] } as Preview)).not.toEqual([]);
 	render(<Workspace handle="home" port={{ postMessage: vi.fn(), onmessage: null }}>
-		<WorkFields scope={{ project: "lab", form: "queue" }} mode="queue" settings={settings} options={options}
-			title={value.title} rename={vi.fn()} change={vi.fn()}>{null}</WorkFields>
+		<WorkTitle scope={{ project: "lab", form: "queue" }} mode="queue" title={value.title} rename={vi.fn()} />
+		<TaskFields scope={{ project: "lab", form: "queue" }} mode="queue" settings={settings} options={options} change={vi.fn()} />
+		<AgentFields scope={{ project: "lab", form: "queue" }} mode="queue" settings={settings} options={options} change={vi.fn()} />
 	</Workspace>);
 	expect(screen.queryByRole("button", { name: /start/i })).toBeNull();
 	expect(writes()).toHaveLength(0);
@@ -219,7 +227,11 @@ it("keeps the lead picker and draft available when a provider lookup fails", asy
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await screen.findByText(/Cannot check this lead/);
 	expect(button("Review & start").disabled).toBe(true);
+	fireEvent.click(screen.getByRole("button", { name: /^Fix Agent/ }));
+	expect(document.activeElement).toBe(screen.getByLabelText("Lead agent"));
 	expect(screen.getByLabelText<HTMLSelectElement>("Lead agent").disabled).toBe(false);
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("More"));
 	state.modelError = false;
 	fireEvent.click(button("Refresh settings"));
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
@@ -373,3 +385,38 @@ it.each([{ id: "other" }, { projectId: "other" }, { kind: "orchestrator" }, { ta
 		await expect(receipt(client, "lab", "request", client.signal)).rejects.toMatchObject({ operation: "getTaskReceipt" });
 	}
 );
+
+it("requires a separate draft for a changed request after a missing receipt", async () => {
+	const { view, state, writes } = fixture();
+	state.incompatible = state.noReceipt = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	fireEvent.change(brief(), { target: { value: "Different route" } });
+	fireEvent.click(button("Review retry"));
+	await screen.findByText(/This request changed/);
+	expect(button("Retry identical request").disabled).toBe(true);
+	expect(writes()).toHaveLength(1);
+	fireEvent.click(button("Edit"));
+	fireEvent.click(await screen.findByRole("button", { name: "Prepare separate draft" }));
+	fireEvent.click(button("Set aside"));
+	await screen.findByRole("button", { name: "Review & start" });
+	expect(brief().value).toBe("Different route");
+	expect(writes()).toHaveLength(1);
+});
+
+it("opens the exact unavailable workflow in one action after a failed preview", async () => {
+	const { state, view, writes } = fixture();
+	render(view);
+	await prepare(true);
+	state.retired = true;
+	fireEvent.click(button("Start task"));
+	fireEvent.click(await screen.findByRole("button", { name: /^Fix Workflow/ }));
+	const field = screen.getByLabelText<HTMLSelectElement>("Workflow");
+	expect(document.activeElement).toBe(field);
+	expect(field.value).toBe("lab.design@2");
+	expect(field.selectedOptions[0].disabled).toBe(true);
+	expect(brief().value).toBe("Compare routes");
+	expect(writes()).toHaveLength(0);
+});

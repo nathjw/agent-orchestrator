@@ -84,7 +84,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button("Attach files").click();
 	await opener.waitFor();
 	await capture("launch-cover");
-	await button("Close").click();
+	await button(before ? "Close" : "Close New task").click();
 	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	await button(before ? "New draft" : "New work item").click();

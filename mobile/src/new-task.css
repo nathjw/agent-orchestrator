@@ -11,14 +11,16 @@
 	padding: .875rem; gap: .375rem;
 }
 .workflow-info code { color: var(--blue); font-size: .875rem; }
-.launch-actions {
-	flex: none; display: grid; gap: .5rem; padding: .625rem var(--pad);
-	background: var(--sidebar); border-top: 1px solid var(--border);
-}
-.launch-actions p { max-height: 15dvh; overflow-y: auto; }
 .launch-brief { white-space: pre-wrap; color: inherit; max-height: 30dvh; overflow: auto; }
 .review-layout, .launch-summary { display: grid; gap: .75rem; }
 .publisher { background: var(--selected); }
 .publisher input { flex: none; width: 1.4rem; height: 1.4rem; min-height: 0; }
-.frame.short .launch-actions { padding-block: .25rem; }
-.frame.short .primary:has(.launch-actions) > .reading { min-height: 3rem; }
+
+.published-list { width: min(100%, 44rem); margin-inline: auto; gap: .375rem; }
+.published-entry.ghost {
+	width: 100%; justify-content: space-between; text-align: left; padding: .75rem 0;
+	border-bottom: 1px solid var(--border); border-radius: 0; color: inherit;
+}
+.published-entry span { display: grid; gap: .25rem; font-weight: 400; }
+.published-entry bdi, .published-entry svg { color: var(--blue); font-size: .875rem; }
+.published-entry small { line-height: 1.125rem; }

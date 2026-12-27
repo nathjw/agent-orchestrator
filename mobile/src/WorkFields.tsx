@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
-import { DraftField, useFieldFocus, useView, type Scope } from "./Workspace";
+import { useFieldFocus, useView, type Scope } from "./Workspace";
 import type { GroupCost } from "./client";
+import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
 import { outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
 	type Preview, type WorkOptions, type WorkSettings } from "./workSettings";
@@ -66,17 +67,13 @@ interface Controls {
 export function WorkTitle({ scope, mode, title, rename }: Pick<Controls, "scope" | "mode"> & {
 	title: string; rename: (title: string) => void;
 }) {
-	if (mode === "queue") return <QueueTitle scope={scope} value={title} change={rename} />;
-	return <TextField scope={scope} label="Title · optional" maxLength={100} value={title} change={rename} />;
-}
-
-// Wrap a long queue title without adding line breaks to the single-line value.
-function QueueTitle({ scope, value, change }: { scope: Scope; value: string; change: (text: string) => void }) {
-	const selection = useTextSelection<HTMLTextAreaElement>(scope, "Title");
-	return <textarea {...selection} autoComplete="off" aria-label="Title" data-anchor="Title" rows={1}
-		placeholder="Title" maxLength={120} value={value}
+	const direct = mode === "direct";
+	const name = direct ? "Title · optional" : "Title";
+	const selection = useTextSelection<HTMLTextAreaElement>(scope, name);
+	return <textarea {...selection} autoComplete="off" aria-label={name} data-anchor={name} rows={1}
+		placeholder={name} maxLength={direct ? 100 : 120} value={title}
 		onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }}
-		onChange={e => change(e.target.value.replace(/[\r\n]+/g, " "))} />;
+		onChange={e => rename(e.target.value.replace(/[\r\n]+/g, " "))} />;
 }
 
 export function TaskFields({ mode, settings: s, change, options }: Controls) {
@@ -132,20 +129,31 @@ export function AgentFields({ mode, scope, settings: s, change, options }: Contr
 	</div>;
 }
 
-export function WorkFields({ title, rename, children, original, ...props }: Controls & {
-	title: string; rename: (title: string) => void; children: ReactNode; original?: string;
-}) {
-	const { scope, mode, settings, options } = props;
-	return <section className="work-fields">
-		<WorkTitle scope={scope} mode={mode} title={title} rename={rename} />
-		<div data-anchor="brief"><DraftField scope={scope} label="Brief" original={original} /></div>
-		{children}
-		<TaskFields {...props} />
-		<h2 data-anchor="agent">Agent &amp; budget</h2>
-		<AgentFields {...props} />
-		{mode === "direct" && settings.taskType === "implementation" && options &&
-			<p>Auto Review {options.defaults.autoReview ? "on" : "off"} · Manual merge</p>}
-	</section>;
+export function launchSections(props: Controls): SettingSection[] {
+	const { settings: s, options } = props;
+	const selected = options && selection(s, options);
+	const defaults = options?.defaults;
+	const implementation = s.taskType === "implementation";
+	const model = selected?.model?.label || selected?.model?.id || selected?.modelId || s.model || "Provider default";
+	return [
+		{ name: "Task", summary: types[s.taskType],
+			detail: [s.workflowRef || "Default workflow", selected?.workflow && requirements(selected.workflow),
+				!implementation && (s.output ? outputs[s.output] : "No output preference"),
+				selected?.group?.name || s.group || "No group"].filter(Boolean).join(" · "),
+			fields: <TaskFields {...props} /> },
+		{ name: "Agent", summary: label(s.worker || defaults?.worker || "") + " · " + model,
+			detail: [selected?.effort || selected?.model?.defaultEffort || "Default effort",
+				s.budget ? "$" + s.budget + " USD" : "Unlimited"].join(" · "),
+			fields: <AgentFields {...props} /> },
+		{ name: "Reviewers", summary: "Review",
+			detail: !implementation ? "Planning acceptance" : !defaults ? "Project settings" :
+				"Auto Review " + (defaults.autoReview ? "on" : "off") + " · Manual merge",
+			fields: <section tabIndex={-1}>
+				{options && <ReviewPolicy options={options} implementation={implementation} autoMerge={false}
+					autoReview={options.defaults.autoReview} reviewers={options.defaults.reviewers} />}
+				{implementation && <small>Change the project review settings on Desktop.</small>}
+			</section> },
+	];
 }
 
 export function WorkSummary({ attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
@@ -163,7 +171,7 @@ export function WorkSummary({ attachments, brief, options, host, preview, groupC
 			{attachments ?? files.map((f, i) => <bdi key={i}>{f.name} · {f.bytes.toLocaleString()} bytes</bdi>)}</section>}
 		<dl>
 			<dt>Task</dt><dd>{types[s.taskType]}{group && " · " + group.name}</dd>
-			{workflow ? <><dt>Workflow</dt><dd>{workflow.ref}</dd></> : <><dt>Workflow</dt><dd>Default</dd></>}
+			<dt>Workflow</dt><dd>{s.workflowRef || "Default"}{s.workflowRef && !workflow && " · Unavailable"}</dd>
 			{s.output && <><dt>Output</dt><dd>{outputs[s.output]}</dd></>}
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
 			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
@@ -178,16 +186,25 @@ export function WorkSummary({ attachments, brief, options, host, preview, groupC
 			{preview.readers?.map((r, i) => <p key={i}>{[r.role, label(r.harness), r.model, r.effort, r.account].filter(Boolean).join(" · ")}</p>)}
 			{!!preview.actions?.length && <p>Possible actions · {[...new Set(preview.actions)].join(", ")}</p>}
 		</>}
-		{s.taskType === "implementation" ? <>
-			<strong>Auto Review {autoReview ? "on" : "off"} · {autoMerge ? "Auto Merge on" : "Manual merge"}</strong>
-			{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-			{(autoReview || defaults.workersRequestReview) && reviewers.map((r, i) => {
-				const row = preview?.panel?.rows?.[i]?.current;
-				return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
-					row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>;
-			})}
-		</> : <p>Planning results require acceptance. PR automation stays off.</p>}
+		<ReviewPolicy options={options} implementation={s.taskType === "implementation"} preview={preview}
+			autoReview={autoReview} autoMerge={autoMerge} reviewers={reviewers} />
 	</section>;
+}
+
+function ReviewPolicy({ options, implementation, preview, autoReview, autoMerge, reviewers }: {
+	options: WorkOptions; implementation: boolean; preview?: Preview; autoReview: boolean; autoMerge: boolean;
+	reviewers: WorkOptions["defaults"]["reviewers"];
+}) {
+	const { defaults } = options;
+	return implementation ? <>
+		<strong>Auto Review {autoReview ? "on" : "off"} · {autoMerge ? "Auto Merge on" : "Manual merge"}</strong>
+		{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
+		{(autoReview || defaults.workersRequestReview) && reviewers.map((r, i) => {
+			const row = preview?.panel?.rows?.[i]?.current;
+			return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
+				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>;
+		})}
+	</> : <p>Planning results require acceptance. PR automation stays off.</p>;
 }
 
 export function WorkReadiness({ issues, preview, checked, consent, disabled }: {

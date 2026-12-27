@@ -21,29 +21,42 @@ interface Props {
 	brief: ReactNode;
 	attachments: ReactNode;
 	sections: SettingSection[];
+	settingsSummary?: string;
 	issue?: FieldIssue;
 	notices: ReactNode;
 	actions: ReactNode;
 	more: (close: () => void) => ReactNode;
 	disabled: boolean;
 	edited: () => void;
-	children: ReactNode;
+	children: ReactNode | ((fix: (issue: FieldIssue) => void) => ReactNode);
 }
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ title, subtitle, label, close, heading, brief, attachments, sections, issue,
+export function BriefEditor({ title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	const [focused, focus] = useState(false);
 	const [menu, show] = useState(false);
 	const [settings, configure] = useState<SettingSection["name"] | "">();
+	const requested = useRef<FieldIssue>(undefined);
 	const pane = useRef<HTMLDivElement>(null);
 	const fields = useRef<HTMLDivElement>(null);
 	const opener = useRef<HTMLButtonElement>(null);
 	const wasOpen = useRef(false);
 	const split = size.split && !size.separated && !size.ime && !size.short && size.scale <= 1.15;
 	const compact = size.short || size.ime;
+	const fix = (problem: FieldIssue) => {
+		if (problem.section) {
+			requested.current = problem;
+			configure(problem.section);
+			return;
+		}
+		const control = pane.current?.querySelector<HTMLElement>(problem.field === "Attachments" ?
+			".attachments > button" : ".draft textarea");
+		control?.focus();
+		control?.scrollIntoView?.({ block: "nearest" });
+	};
 	const toggle = () => {
 		focus(!focused);
 		pane.current?.querySelector<HTMLTextAreaElement>(".draft textarea")?.focus({ preventScroll: true });
@@ -55,9 +68,11 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		wasOpen.current = settings !== undefined;
 		if (!settings || !fields.current) return;
 		const section = fields.current;
-		const target = settings === issue?.section && issue?.field ?
-			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === issue.field) : undefined;
-		const input = target?.querySelector<HTMLElement>("input, select") ?? section.querySelector<HTMLElement>("select, input, button");
+		const problem = requested.current ?? issue;
+		requested.current = undefined;
+		const target = settings === problem?.section && problem?.field ?
+			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
+		const input = target?.querySelector<HTMLElement>("input, select") ?? section.querySelector<HTMLElement>("select, input, button, [tabindex]");
 		input?.focus({ preventScroll: true });
 		(target ?? section).scrollIntoView?.({ block: "start" });
 	}, [settings]);
@@ -72,7 +87,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 			<button className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
 				onClick={() => configure(open ? "" : name)}>
 				<span>{summary}<small>{detail}</small>
-					{issue?.section === name && <small role="alert">{issue.message}</small>}</span>
+					{(sheet || !settingsSummary) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
 			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
@@ -95,7 +110,10 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 						{brief}
 						<div hidden={focused} className="brief-files">
 							{attachments}
-							<button className="ghost" ref={opener} onClick={() => configure("")}>Settings</button>
+							<button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
+								onClick={() => configure(settingsSummary ? "Task" : "")}>
+								{settingsSummary && !split ? <span>Settings<small>{settingsSummary}</small></span> : "Settings"}
+							</button>
 						</div>
 					</div>
 					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}</aside>}
@@ -104,8 +122,8 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		</div>
 		<div className="editor-notices" hidden={focused}>
 			{notices}
-			{issue && (issue.section ? <button className="ghost fix-setting" aria-label={"Fix " + issue.section + " · " + issue.message}
-				onClick={() => configure(issue.section)}>
+			{issue && (issue.section || issue.field ? <button className="ghost fix-setting" aria-label={"Fix " + (issue.section ?? issue.field) + " · " + issue.message}
+				disabled={disabled} onClick={() => fix(issue)}>
 				<span role="alert">{issue.message}</span><ChevronIcon direction="right" />
 			</button> : <p role="alert">{issue.message}</p>)}
 		</div>
@@ -115,6 +133,6 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		{settings !== undefined && <Sheet title="Settings" close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}</div>
 		</Sheet>}
-		{children}
+		{typeof children === "function" ? children(fix) : children}
 	</Sheet>;
 }

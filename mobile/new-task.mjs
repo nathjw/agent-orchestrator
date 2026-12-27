@@ -14,7 +14,7 @@ export function launchHost() {
 	const reviewers = [{ harness: "codex" }, { harness: "claude-code" }];
 	const agents = reviewers.map(({ harness }) => ({ id: harness, installation: { state: "installed" },
 		authentication: { state: "authorized" }, effectiveReadiness: "ready" }));
-	window.launchLab = { workflows, login: "field-review", worker: "codex", writes: [], checks: [], fail: "" };
+	window.launchLab = { workflows, reviewers, login: "field-review", worker: "codex", writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
 		const finish = body => { reply({ status: 200, body }); return true; };
@@ -49,6 +49,8 @@ export function launchHost() {
 				taskType: args.body.taskType, workflowRef: args.body.workflowRef, status: "working" };
 			if (lab.fail !== "upload") {
 				tasks.unshift(row);
+				const launches = JSON.parse(sessionStorage.getItem("launches") || "[]");
+				sessionStorage.setItem("launches", JSON.stringify([...launches, args.body.clientRequestId]));
 				sessionStorage.setItem("created", JSON.stringify({ row, id: args.body.clientRequestId }));
 			}
 			if (!lab.fail) return finish({ session: row });
@@ -69,11 +71,14 @@ export function launchHost() {
 	};
 }
 
-export async function checkLaunch({ page, button, before, capture, back, cover, unfold }) {
+export async function checkLaunch({ page, button, before, capture, back, cover, unfold, metrics }) {
 	const field = name => page.getByLabel(name, { exact: true });
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
 	const submit = button("Review & start");
 	const start = button("Start task");
+	const retryTask = button("Retry identical request");
+	const settings = button("Settings");
+	const agent = page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /USD|Unlimited/ });
 	const writes = () => page.evaluate(() => window.launchLab.writes);
 	const question = "Compare the two creek crossings and recommend a route for the field team.";
 	await button(/River Atlas/).click();
@@ -81,15 +86,27 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		// Desktop changes the committed worker's interface while the phone is offline.
 		await page.evaluate(() => Object.assign(window.launchLab, { alias: "gateway/field", fail: "receipt" }));
 		await button("New task").click();
+		await page.getByRole("dialog", { name: "New task", exact: true }).waitFor();
+		assert.equal(await page.getByRole("combobox").count(), 0);
+		assert.equal(await button("Save draft").count(), 0);
+		assert.equal(await page.getByText(/survey@example/).count(), 0);
+		assert.match(await settings.innerText(), /Implementation · Default workflow/);
 		await brief.fill("Assess flood risks along the route.");
-		await submit.click();
+		await submit.click({ trial: true });
+		const rect = await submit.boundingBox();
+		const x = rect.x + rect.width * .75, y = rect.y + rect.height / 2;
+		await page.touchscreen.tap(x, y);
+		await page.touchscreen.tap(x, y);
 		await page.getByText("gateway/field · Default effort").waitFor();
 		await capture("gateway-review");
+		assert.equal((await writes()).length, 0);
 		await start.click();
 		await button("Check original receipt").waitFor();
 		const sent = await writes();
 		assert.equal(sent.length, 1);
 		assert.ok(!("model" in sent[0].body));
+		assert.ok(!("workflowRef" in sent[0].body));
+		assert.equal(sent[0].scope.draft, "new");
 		await page.evaluate(() => {
 			const saved = JSON.parse(sessionStorage.getItem("created"));
 			saved.row.mode = "tui";
@@ -124,24 +141,93 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await submit.waitFor();
 		assert.equal(await brief.inputValue(), question);
 		await field("Title · optional").fill("Compare creek crossings");
+		await settings.click();
 		await field("Task type").selectOption("planning");
 		await field("Workflow").selectOption("field.open@1");
+		await back();
 		await submit.click();
 		await page.getByText(/Up to 4 initial/).waitFor();
 		await back();
+		await settings.click();
 		await field("Workflow").selectOption("field.documents@2");
+		await back();
 		assert.ok(await submit.isDisabled());
 		await page.getByText("Attach 1 more file.").waitFor();
-	} else await page.getByRole("combobox", { name: /Task type/ }).selectOption("planning");
+		await button(/^Fix Attachments/).click();
+		assert.ok(await button("Attach files").evaluate(el => document.activeElement === el));
+	} else {
+		await field("Title · optional").fill("Compare creek crossings");
+		await field("Task type").selectOption("planning");
+		await field("Workflow").selectOption("field.documents@2");
+	}
 	await button("Attach files").click();
+	await button(/Remove Crossings.csv/).click();
 	await button(/Preview Field report/).waitFor();
 	await brief.focus();
 	await brief.press("Home");
 	await brief.press("Shift+ArrowRight");
-	await capture(before ? "before-cover" : "new-task-cover");
+	for (const [width, height] of [[351, 758], [692, 716], [692, 457]]) {
+		const ime = height === 457;
+		await page.setViewportSize({ width, height });
+		await page.evaluate(() => document.fonts.ready.then(() => true));
+		await metrics(ime);
+		const visible = await brief.evaluate(el => {
+			let { left, right, top, bottom } = el.getBoundingClientRect();
+			top = Math.max(top, 0);
+			bottom = Math.min(bottom, innerHeight);
+			for (let parent = el.parentElement; parent && !parent.matches("dialog, .frame"); parent = parent.parentElement) {
+				if (getComputedStyle(parent).overflowY === "visible") continue;
+				const r = parent.getBoundingClientRect();
+				top = Math.max(top, r.top);
+				bottom = Math.min(bottom, r.bottom);
+			}
+			const edges = [left + 3, right - 3].every(x => [top + 3, bottom - 3].every(y => document.elementFromPoint(x, y) === el));
+			return { height: Math.round(bottom - top), width: Math.round(right - left), edges };
+		});
+		console.log(width, height, "visible task Brief", visible);
+		await capture("task-" + (before ? "before-" : "after-") + (ime ? "ime" : width));
+		if (!before) {
+			assert.ok(visible.edges && visible.height >= (ime ? 96 : .4 * height));
+			assert.equal(await page.getByLabel("Execution settings").isVisible(), width === 692 && !ime);
+			assert.ok(await brief.evaluate(el => document.activeElement === el && el.selectionEnd === el.selectionStart + 1));
+		}
+	}
+	if (!before) {
+		await button("Expand brief").click();
+		for (const [width, height] of [[692, 716], [320, 275]]) {
+			await page.setViewportSize({ width, height });
+			await metrics(height === 275);
+			assert.ok((await brief.boundingBox()).width >= width - 40);
+			assert.ok((await brief.boundingBox()).height > height * .65);
+			assert.equal(await settings.count(), 0);
+			if (height === 275) await brief.fill((question + "\n").repeat(50));
+			await brief.press("Control+End");
+			await brief.press("Enter");
+			await brief.pressSequentially("Check access.");
+			assert.ok((await brief.inputValue()).endsWith("Check access."));
+			if (height === 275) {
+				assert.ok(await brief.evaluate(el => el.scrollTop > 0 && el.selectionEnd === el.value.length));
+				await button("Done").click({ trial: true });
+			}
+			await capture("task-focus-" + width);
+			await brief.fill(question);
+		}
+		await back();
+		await page.setViewportSize({ width: 692, height: 716 });
+		for (const vertical of [true, false]) {
+			const hinge = { vertical, start: 336, end: 356 };
+			await metrics(false, hinge);
+			for (const target of [brief, settings, submit, button("Expand brief")]) {
+				const { x, y, width, height } = await target.boundingBox();
+				assert.ok(vertical ? x >= hinge.end || x + width <= hinge.start : y >= hinge.end || y + height <= hinge.start);
+			}
+		}
+		await brief.press("Home");
+		await brief.press("Shift+ArrowRight");
+		assert.deepEqual(await writes(), []);
+	}
+	await metrics(false);
 	await unfold();
-	await capture(before ? "before-expanded" : "new-task-expanded");
-	if (before) return;
 	await page.evaluate(() => {
 		window.aoWindow = { scale: 1.5, ime: true };
 		window.dispatchEvent(new Event("ao-window"));
@@ -149,33 +235,62 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await page.setViewportSize({ width: 390, height: 445 });
 	assert.ok(await brief.evaluate(el => document.activeElement === el && el.selectionEnd === el.selectionStart + 1));
 	assert.ok(await submit.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+	await capture(before ? "task-before-scale" : "task-after-scale");
 	await page.reload();
 	await button(/Preview Field report/).waitFor();
 	assert.equal(await brief.inputValue(), question);
 	assert.ok(await brief.evaluate(el => document.activeElement === el && el.selectionEnd === el.selectionStart + 1));
 	await cover();
+	// Add the second file again through the same picker for the upload/retry checks.
+	await button(/Remove Field report/).click();
+	await button("Attach files").click();
+	await button(/Preview Crossings.csv/).waitFor();
+	if (!before) await settings.click();
 	await field("Task group").selectOption("map");
 	await field("Expected output").selectOption("artifact");
+	if (!before) await agent.click();
 	await field("Model").selectOption("stream");
 	await field("Effort").selectOption("medium");
 	await field("Max cost · USD").fill("24");
 	await field("Max cost · USD").evaluate(el => el.scrollIntoView({ block: "center" }));
-	await capture("settings-cover");
+	await capture(before ? "task-before-settings" : "settings-cover");
 	await page.evaluate(() => {
 		const lab = window.launchLab;
 		lab.workflows.push({ ...lab.workflows[1], ref: "field.documents@3" });
 		lab.worker = "claude-code";
 	});
+	if (!before) {
+		await back();
+		await button("More").click();
+	}
 	await button("Refresh settings").click();
+	if (!before) await settings.click();
 	await page.waitForFunction(() => document.querySelector('option[value="field.documents@3"]'));
 	assert.equal(await field("Workflow").inputValue(), "field.documents@2");
+	if (!before) await agent.click();
 	await field("Lead agent").selectOption("codex");
 	await field("Model").selectOption("stream");
 	await field("Effort").selectOption("medium");
+	if (!before) await back();
 	await submit.click();
 	await page.getByText(/Up to 4 initial/).waitFor();
 	await page.getByText("$60 USD · Shared").waitFor();
-	await capture("review-cover");
+	await capture(before ? "task-before-review" : "review-cover");
+	if (before) {
+		await back();
+		await back();
+		await unfold();
+		await button("Menu").click();
+		await button("Published workflows").click();
+		await button("Use field.design@2").waitFor();
+		await capture("task-before-published");
+		return;
+	}
+	assert.equal(await page.getByLabel("Brief to send").innerText(), question);
+	await page.getByRole("dialog", { name: "Start this task?" }).getByRole("button", { name: /Preview Field report/ }).click();
+	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await back();
+	await start.waitFor();
 	await unfold();
 	await capture("review-expanded");
 	await back();
@@ -186,15 +301,15 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await page.getByText(/No receipt yet/).waitFor();
 	await page.evaluate(() => { window.launchLab.fail = "receipt"; });
 	await button("Review retry").click();
-	await page.locator("dialog button:enabled", { hasText: "Start task" }).waitFor();
-	await start.evaluate(el => { el.click(); el.click(); });
+	await page.locator("dialog button:enabled", { hasText: "Retry identical request" }).waitFor();
+	await retryTask.evaluate(el => { el.click(); el.click(); });
 	// The preflight lookup itself failed. No retry may pass it.
 	await button("Check original receipt").waitFor();
 	assert.equal((await writes()).length, 1);
 	await page.evaluate(() => { window.launchLab.fail = ""; });
 	await button("Check original receipt").click();
 	await button("Review retry").click();
-	await start.click();
+	await retryTask.click();
 	await page.getByRole("textbox", { name: /^Message / }).waitFor();
 	const [first, retry] = await writes();
 	assert.deepEqual(first, retry);
@@ -211,12 +326,43 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await unfold();
 	await capture("published-expanded");
 	await cover();
+	// With two versions listed, remove the chosen one during review. The exact
+	// draft remains reachable independent of the newer and ordinary drafts.
+	await button("Use field.documents@2").click();
+	assert.equal(await brief.inputValue(), "");
+	await brief.fill(question);
+	await button("Attach files").click();
+	await submit.click();
+	await start.waitFor();
+	await page.evaluate(() => window.launchLab.workflows.splice(1, 1));
+	await start.click();
+	await button(/^Fix Workflow/).click();
+	assert.ok(await field("Workflow").evaluate(el => document.activeElement === el && el.selectedOptions[0].disabled));
+	assert.equal(await field("Workflow").inputValue(), "field.documents@2");
+	await back();
+	await capture("task-vanished");
+	await back();
+	await button("Continue phone draft · field.documents@2").click();
+	assert.equal(await brief.inputValue(), question);
+	await button(/Preview Field report/).waitFor();
+	assert.ok(await submit.isDisabled());
+	await back();
+	await button("Use field.documents@3").click();
+	assert.equal(await brief.inputValue(), "");
+	assert.match(await settings.innerText(), /field.documents@3/);
+	await back();
 	await button("Use field.design@2").click();
 	await brief.fill("Design and implement a crossing alert.");
 	await submit.click();
 	const consent = page.getByRole("checkbox");
 	await consent.waitFor();
 	assert.ok(await start.isDisabled());
+	await consent.check();
+	await page.evaluate(() => window.launchLab.reviewers.reverse());
+	await start.click();
+	await page.getByText(/Primary reviewer · Claude/).waitFor();
+	assert.ok(!await consent.isChecked() && await start.isDisabled());
+	assert.equal((await writes()).length, 2);
 	await consent.check();
 	await page.evaluate(() => { window.launchLab.login = "new-review"; });
 	await start.click();
@@ -232,13 +378,17 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await button("Check original receipt").waitFor();
 	const sent = await writes();
 	assert.equal(sent.length, 3);
+	assert.equal(sent[2].scope.draft, "published-field.design@2");
+	assert.equal(sent[2].body.workflowRef, "field.design@2");
 	assert.deepEqual(sent[2].body.workflowPublisher, { id: 14, login: "new-review" });
 	assert.equal(sent[2].body.workflowPanelKey, "panel");
 	assert.ok(!await page.evaluate(() => sessionStorage.getItem("view").includes("new-review")));
 	await page.reload();
 	await page.getByRole("textbox", { name: /^Message / }).waitFor();
 	assert.deepEqual(await writes(), []);
+	const created = await page.evaluate(() => JSON.parse(sessionStorage.launches));
+	assert.equal(created.filter(id => id === sent[2].body.clientRequestId).length, 1);
 	await back();
 	assert.equal(await brief.count(), 0);
-	console.log("Direct Chat launch, inherited model, Terminal receipt recovery, pinned research, defaults, review consent, lost receipt, upload retry, Back and recreation passed");
+	console.log("Direct Chat launch, inherited model, Terminal receipt recovery, pinned research, removed version, changed reviewers and publisher, single creation after lost receipt, upload retry, Back and recreation passed");
 }

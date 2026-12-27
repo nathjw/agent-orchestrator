@@ -1,20 +1,22 @@
-import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
-import { AttachmentList, digest, dispose } from "./Attachments";
+import { ChevronIcon } from "../../packages/product-ui/src/icons";
+import { BriefEditor } from "./BriefEditor";
+import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
+import { ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
-import { WorkFields, WorkReadiness, WorkSummary, WorkflowInfo } from "./WorkFields";
-import { catalogue, initialSettings, validateWork, workOptions, type WorkSettings } from "./workSettings";
-import { ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
+import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
+import { catalogue, initialSettings, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
+import { DraftField, ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
-interface Props { project: string; host: Host; client?: PairedClient; nav: Navigation }
+interface Props { project: string; projectLabel?: string; host: Host; client?: PairedClient; nav: Navigation }
 export const launchEditor = (project: string, draft = "new") => ({ project, instance: project, agent: project, version: "1", form: "launch/" + draft });
 
 function useSettings(project: string, draft?: string) {
@@ -23,30 +25,52 @@ function useSettings(project: string, draft?: string) {
 	return useView<WorkSettings>(scope, "settings", { ...initialSettings, taskType: previous });
 }
 
-export function PublishedWorkflows({ project, client, nav, host }: Props) {
-	const [settings, save] = useSettings(project);
+// Keep version-specific drafts reachable even after a publication disappears.
+function usePublishedDrafts(project: string) {
+	return useView<string[]>({ project, form: "published" }, "edits", []);
+}
+
+function PublishedEntry({ project, nav, definition, disabled }: Pick<Props, "project" | "nav"> & {
+	definition: Definition; disabled: boolean;
+}) {
+	const { ref, taskType } = definition;
+	const origin = "published-" + ref;
+	const [settings, save] = useSettings(project, origin);
+	const [drafts, list] = usePublishedDrafts(project);
+	const existing = drafts.includes(ref);
+	const resume = existing && "Continue draft · " + (settings.workflowRef || "Default workflow");
+	const detail = [purpose(definition), requirements(definition), resume].filter(Boolean);
+	return <button className="ghost published-entry" data-anchor={ref} aria-label={resume || "Use " + ref}
+		aria-description={[workflowName(definition), types[taskType], ...detail].join(" · ")}
+		disabled={disabled && !existing} onClick={event => {
+			if (!existing) {
+				save({ ...initialSettings, taskType, workflowRef: ref });
+				list([...drafts, ref]);
+			}
+			nav.open({ kind: "brief", origin }, event.currentTarget);
+		}}>
+		<span><strong>{workflowName(definition)}</strong><bdi>{ref} · {types[taskType]}</bdi>
+			{detail.map((line, i) => <small key={i}>{line}</small>)}</span>
+		<ChevronIcon direction="right" />
+	</button>;
+}
+
+export function PublishedWorkflows({ project, client, nav }: Props) {
+	const [drafts] = usePublishedDrafts(project);
 	const query = useLive(client, project, "published", (api, signal) => catalogue(api, project, signal));
+	const workflows = query.value?.workflows;
 	return <ReadingPane scope={{ project, form: "published" }} label="Published workflows">
-		<section>
-			<ScreenHeader title="Published workflows" />
-			<p>{host.label} · {project} · Select a version for New task. Edit definitions on Desktop.</p>
+		<section className="published-list">
+			<ScreenHeader title="Published workflows" info="Select a version for New task. Edit definitions on Desktop." />
 			{query.error && <p role="alert">{problem(query.error)}</p>}
 			{query.loading && <p role="status">Checking published versions…</p>}
-			{query.value && !query.value.workflows.length && <p>No published task entry points. Publish a compatible workflow on Desktop.</p>}
-			{query.value?.types.map(type => {
-				const entries = query.value!.workflows.filter(d => d.taskType === type);
-				return entries.length > 0 && <section key={type}>
-					<h2>{types[type]}</h2>
-					{entries.map(d => <section key={d.ref} data-anchor={d.ref}>
-						<WorkflowInfo definition={d} />
-						<button className="secondary" disabled={!client || !!query.error || query.loading} onClick={() => {
-							save({ ...settings, taskType: type, workflowRef: d.ref, output: type === "planning" ? settings.output : "" });
-							nav.open({ kind: "brief" });
-						}}>Use {d.ref}</button>
-					</section>)}
-				</section>;
-			})}
-			<button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh workflows</button>
+			{workflows && !workflows.length && <p>No published task entry points. Publish a compatible workflow on Desktop.</p>}
+			{workflows?.map(d => <PublishedEntry key={d.ref} project={project} nav={nav} definition={d}
+				disabled={!client || !!query.error || !!query.loading} />)}
+			{drafts.filter(ref => !workflows?.some(d => d.ref === ref)).map(ref =>
+				<button key={ref} data-anchor={ref} className="secondary" onClick={event =>
+					nav.open({ kind: "brief", origin: "published-" + ref }, event.currentTarget)}>Continue phone draft · {ref}</button>)}
+			<button className="ghost" disabled={!client || query.loading} onClick={query.refresh}>Refresh workflows</button>
 		</section>
 	</ReadingPane>;
 }
@@ -61,11 +85,13 @@ function needsReceipt(cause: unknown) {
 		/CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "");
 }
 
-export function NewTask({ project, host, client, nav, origin }: Props & { origin?: string }) {
+export function NewTask({ project, projectLabel = project, host, client, nav, origin }: Props & { origin?: string }) {
 	const scope = launchEditor(project, origin);
 	const address: Address = { handle: host.handle,
 		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
 	const [settings, change] = useSettings(project, origin);
+	const [, list, published] = usePublishedDrafts(project);
+	const [discarding, discard] = useState(false);
 	const [title, rename] = useView(scope, "title", "");
 	const [draft, setDraft] = useDraft(scope);
 	const [files, setFiles] = useView<FileEntry[]>(scope, "files", []);
@@ -76,6 +102,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const [access, setAccess] = useState<"checking" | "expired" | "ready">("checking");
 	const [error, report] = useState("");
 	const [reviewing, review] = useState(false);
+	const [opening, protect] = useState(false);
 	const [consent, confirm] = useState("");
 	const [sending, send] = useState(false);
 	const active = useRef<AbortController | null>(null);
@@ -90,18 +117,29 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const config = useLive(client, project, "settings/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal));
 	const options = config.value;
-	const invalid = options && validateWork(brief, options, "direct");
-	const blocked = !writable || !options || !!invalid || config.loading || !!config.error || picking || access !== "ready";
+	const invalid = options && workIssue(brief, options, "direct");
+	const blocked = !writable || config.verifiedOn !== client?.signal || !options || !!invalid || config.loading || !!config.error || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewing]);
-	const check = useLive(reviewing ? client : undefined, project, previewKey,
-		(api, signal) => reviewLaunch(api, address, brief, signal));
+	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
+		const result = await reviewLaunch(api, address, brief, signal);
+		if (attempt?.draft && await digest(draftKey) !== attempt.draft)
+			result.issues.push("This request changed. Restore the original or prepare a separate draft.");
+		return result;
+	});
 	const result = check.value;
 	const publisher = result?.preview?.panel?.active;
-	const consentIdentity = reviewing && writable && !check.error ? result?.identity : undefined;
+	const problemField = result?.fieldIssue;
+	const consentIdentity = reviewing && writable && !check.error && check.verifiedOn === client?.signal ? result?.identity : undefined;
 	const current = result && !!consentIdentity && !check.loading && !result.issues.length;
 	const checked = !!current && consent === result.identity;
-	const disabled = blocked || sending || !current || !!publisher && !checked;
+	const disabled = opening || blocked || sending || !current || !!publisher && !checked;
 
+	// A fast preview can put Start task directly under a second tap on Review.
+	useEffect(() => {
+		if (!opening) return;
+		const timer = setTimeout(() => protect(false), 350);
+		return () => clearTimeout(timer);
+	}, [opening]);
 	useEffect(() => {
 		let live = true;
 		setAccess("checking");
@@ -116,14 +154,17 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		confirm(saved => saved === consentIdentity ? saved : "");
 	}, [consentIdentity]);
 
+	function clearDraft() {
+		dispose(address, files);
+		setFiles(undefined);
+		setDraft(undefined);
+		rename(undefined);
+		change(undefined);
+		if (origin?.startsWith("published-")) list(published().filter(ref => "published-" + ref !== origin));
+	}
+
 	function complete(row: Session, clear: boolean) {
-		if (clear && latest.current === draftKey) {
-			dispose(address, files);
-			setFiles(undefined);
-			setDraft(undefined);
-			rename(undefined);
-			change(undefined);
-		}
+		if (clear && latest.current === draftKey) clearDraft();
 		remember(undefined);
 		nav.replace(taskRoute(row));
 		client?.invalidate();
@@ -149,7 +190,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const incomplete = lookup.error?.body?.code === "CLIENT_REQUEST_INCOMPLETE";
 
 	async function separate() {
-		if (!incomplete || !attempt || active.current || !writable) return;
+		if (!(incomplete || missing) || !attempt || active.current || !writable) return;
 		const controller = new AbortController();
 		active.current = controller;
 		send(true);
@@ -167,7 +208,8 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 
 	function close() {
 		if (sending) return;
-		active.current?.abort();
+		protect(false);
+		report("");
 		review(false);
 		confirm("");
 	}
@@ -202,8 +244,14 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			const body = launchBody(brief, fresh, consent);
 			const upload = { scope: address.scope, ids: files.filter(local).map(f => f.id), retained: [] };
 			const hash = await digest(JSON.stringify([upload, body]));
-			const id = hash === attempt?.hash ? attempt.id : crypto.randomUUID();
 			const original = await digest(draftKey);
+			if (attempt && (hash !== attempt.hash || attempt.draft && original !== attempt.draft)) {
+				review(false);
+				confirm("");
+				report("This request changed. Restore the original or prepare a separate draft.");
+				return;
+			}
+			const id = attempt?.id ?? crypto.randomUUID();
 			if (signal.aborted || client.signal.aborted) return;
 			try {
 				await commitAttempt({ id, hash, draft: original }, signal);
@@ -231,61 +279,87 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		}
 	}
 
-	return <>
-		<ReadingPane scope={scope} label="New task">
-			<section className="new-task">
-				<ScreenHeader title="New task" />
-				{origin && <p>Unsent research draft. Select supporting files again before starting.</p>}
-				<small>{host.label} · {project} · Chat</small>
-				{attempt && <section className="workflow-info">
-					<p role="status">{missing ? "No receipt yet. Review again to retry the same request. Changing it starts a separate task." :
-						lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
-					<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
-					{incomplete && <button className="secondary" disabled={!writable || sending} onClick={() => setAside(true)}>
-						Set aside launch
-					</button>}
-				</section>}
-				<WorkFields mode="direct" scope={scope} settings={settings} title={title} rename={rename} options={options}
-					change={next => { change(next); report(""); }}>
-					<AttachmentList files={files} address={address} disabled={sending} checking={access === "checking"}
-						expired={access === "expired"} preview={open} pending={picking} status={pick} change={setFiles} />
-					{access === "expired" && <p role="alert">File access expired. Remove and reselect unavailable files.</p>}
-				</WorkFields>
-				{config.loading && <p role="status">Checking project settings…</p>}
-				{config.error && <p role="alert">{problem(config.error)}</p>}
-				{options && !options.agents.length && <p role="alert">No Chat agents available. Configure one on Desktop.</p>}
-				<button className="secondary" disabled={!client || config.loading} onClick={config.refresh}>Refresh settings</button>
-			</section>
-		</ReadingPane>
-		<div className="launch-actions">
-			{error && !reviewing ? <p role="alert">{error}</p> : invalid && (draft.text.trim() || settings.workflowRef || settings.budget) ?
-				<p role="status">{invalid}</p> : null}
-			<button disabled={blocked || sending || waiting} onClick={() => { report(""); confirm(""); review(true); }}>
-				{attempt ? "Review retry" : "Review & start"}
-			</button>
-		</div>
-		{viewer}
-		{settingAside && incomplete && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
-			confirmLabel="Set aside" disabled={!writable || sending} confirm={() => void separate()}>
-			Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
-			draft. Nothing is sent until you review and start a separate task.
-		</Confirmation>}
-		{reviewing && <Sheet title="Start this task?" close={close} actions={<>
-			<button className="secondary" onClick={close} disabled={sending}>Edit</button>
-			<button disabled={disabled || waiting} onClick={() => void start()}>{sending ? "Checking & starting…" : "Start task"}</button>
-		</>}>
-			{error && <p role="alert">{error}</p>}
-			{!writable && <p role="status">Reconnect and review before starting.</p>}
-			{check.loading && <p role="status">Checking agents, accounts and workflow…</p>}
-			{check.error && <p role="alert">{problem(check.error)}</p>}
-			{result && <div className="review-layout">
-				<WorkSummary brief={brief} options={result.options} host={host.label} preview={result.preview} groupCost={result.groupCost}
-					autoMerge={false} autoReview={result.options.defaults.autoReview} reviewers={result.options.defaults.reviewers} />
-				<WorkReadiness issues={result.issues} preview={result.preview} checked={checked} disabled={sending || !current}
-					consent={value => confirm(value && current ? result.identity : "")} />
-			</div>}
-			{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
-				onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}
-		</Sheet>}
+	const workflow = settings.workflowRef || "Default workflow";
+	const notices = <>
+		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
+		{!writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
+		{attempt && !sending && <>
+			<p role="status">{missing ? "No receipt yet. Retry only the identical request or prepare a separate draft." :
+				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
+			<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
+			{(incomplete || missing) && <button className="secondary" disabled={!writable} onClick={() => setAside(true)}>
+				{incomplete ? "Set aside launch" : "Prepare separate draft"}
+			</button>}
+		</>}
+		{access === "expired" && <p role="alert">File access expired. Remove and reselect unavailable files.</p>}
+		{config.loading && !options && <p role="status">Checking project settings…</p>}
+		{config.error && <p role="alert">{problem(config.error)}</p>}
+		{options && !options.agents.length && <p role="alert">No Chat agents available. Configure one on Desktop.</p>}
+		{error && !reviewing && <p role="alert">{error}</p>}
 	</>;
+	return <BriefEditor title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
+		subtitle={[!client && connection(host), projectLabel, host.label].filter(Boolean).join(" · ")}
+		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
+		brief={<DraftField scope={scope} label="Brief" />}
+		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
+			expired={access === "expired"} preview={open} pending={picking} status={pick}
+			change={next => { setFiles(next); report(""); }} />}
+		settingsSummary={types[settings.taskType] + " · " + workflow}
+		sections={launchSections({ mode: "direct", scope, settings, options, change: next => { change(next); report(""); } })}
+		edited={() => report("")}
+		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
+		more={hide => <>
+			<strong>{projectLabel} · {project}</strong>
+			<small>{host.label} · {host.address} · {connection(host)}</small>
+			<small>{types[settings.taskType]} · {workflow} · Chat</small>
+			<small>Close keeps this draft on your phone.</small>
+			<button className="ghost" disabled={!client || config.loading} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
+			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
+		</>}
+		actions={<button disabled={blocked || sending || waiting} onClick={event => {
+			protect(event.detail > 0);
+			report("");
+			confirm("");
+			review(true);
+		}}>
+			{attempt ? "Review retry" : "Review & start"}
+		</button>}>
+		{fix => <>
+			{!reviewing && viewer}
+			{discarding && <Confirmation title="Discard phone draft?" cancel={() => discard(false)} confirmLabel="Discard"
+				confirm={() => { clearDraft(); nav.back(); }}>This removes the brief, settings and selected files from this draft.</Confirmation>}
+			{settingAside && (incomplete || missing) && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
+				confirmLabel="Set aside" disabled={!writable || sending} confirm={() => void separate()}>
+				Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
+				draft. Nothing is sent until you review and start a separate task.
+			</Confirmation>}
+			{reviewing && <Sheet title="Start this task?" close={close} actions={<>
+				<button className="secondary" onClick={close} disabled={sending}>Edit</button>
+				<button disabled={disabled || waiting} onClick={() => void start()}>{sending ? "Checking & starting…" :
+					attempt ? "Retry identical request" : "Start task"}</button>
+			</>}>
+				{error && <p role="alert">{error}</p>}
+				{!writable && <p role="status">Reconnect and review before starting.</p>}
+				{check.loading && <p role="status">Checking agents, accounts and workflow…</p>}
+				{check.error && <p role="alert">{problem(check.error)}</p>}
+				{result && <div className="review-layout">
+					{problemField?.section && <button className="secondary" disabled={sending} onClick={() => {
+						close();
+						fix(problemField);
+						config.refresh();
+					}}>Fix {problemField.field} · {problemField.message}</button>}
+					<WorkSummary brief={brief} options={result.options} host={host.label + " · " + host.address}
+						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
+							local(file) && open({ ...address, file: file.id, name: file.name })} />}
+						preview={result.preview} groupCost={result.groupCost}
+						autoMerge={false} autoReview={result.options.defaults.autoReview} reviewers={result.options.defaults.reviewers} />
+					<WorkReadiness issues={result.issues} preview={result.preview} checked={checked} disabled={sending || !current}
+						consent={value => confirm(value && current ? result.identity : "")} />
+				</div>}
+				{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
+					onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}
+				{viewer}
+			</Sheet>}
+		</>}
+	</BriefEditor>;
 }
