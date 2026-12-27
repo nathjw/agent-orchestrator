@@ -162,9 +162,12 @@ export async function installDrafts(page, getWorkspace) {
 			if (!response.error) {
 				if (request.op === "open") response.workspace ??= sessionStorage.view ?? "";
 				if (request.migration) sessionStorage.view = request.migration;
-				for (const value of Object.values(request.changes ?? {})) {
+				for (const [key, value] of Object.entries(request.changes ?? {})) {
 					const field = value && JSON.parse(value);
 					if (typeof field?.start === "number") window.savedRange = [field.start, field.end];
+					if (JSON.parse(key)[5] === "answers") {
+						window.savedAnswerRanges = Object.values(field || {}).map(({ focus, selection }) => ({ focus, selection }));
+					}
 				}
 			}
 			this.onmessage({ data: JSON.stringify(response) });
