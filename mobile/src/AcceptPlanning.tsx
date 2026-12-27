@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
+import type { Host } from "./hosts";
 import { instance, title, useWriteState } from "./discovery";
 import { acceptanceBlock, current, impact, inspectResults, readRun, references, reviewKey, runBlocked, verifyFiles, type EvidenceCheck } from "./planning";
 import { readQueue } from "./queue";
@@ -10,8 +11,8 @@ import { useCommitView, useView } from "./Workspace";
 
 interface Receipt { requestId: string; revision: number; epoch: number }
 
-export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
-	lead: Session; task: Workflow; checks: EvidenceCheck[]; client?: PairedClient; stale: boolean; refresh: () => void;
+export function AcceptPlanning({ teamBlocked, host, lead, task, checks, client, stale, refresh }: {
+	teamBlocked?: boolean; host: Host; lead: Session; task: Workflow; checks: EvidenceCheck[]; client?: PairedClient; stale: boolean; refresh: () => void;
 }) {
 	const queue = useQueue();
 	const project = lead.projectId ?? "";
@@ -29,9 +30,10 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 	const block = client && client === unsupported ? "Acceptance unavailable on this host." : acceptanceBlock(lead, task, view);
 	const key = reviewKey(lead, task, view, checks);
 	const effect = impact(task, view);
-	const enabled = useWriteState(client) === "ready" && !pending && !stale && !block &&
+	const enabled = useWriteState(client) === "ready" && !pending && !stale && !block && !teamBlocked &&
 		(!project || queue?.ready) && checks.length === current(task).flatMap(references).length && !checks.some(c => c.error);
 	const changed = confirmation && (confirmation.key !== key || confirmation.client !== client);
+	useEffect(() => { if (changed || block || teamBlocked) show(undefined); }, [changed, block, teamBlocked]);
 	async function submit() {
 		if (!enabled || !client || !confirmation || changed || active.current) return;
 		const controller = new AbortController();
@@ -89,7 +91,7 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 		{error && <p role="alert">{error}</p>}
 		{retry && !pending && <p role="status">An earlier request may have arrived. Check the current result before retrying.</p>}
 		{block ? <p>{block}</p> : <button disabled={!enabled} onClick={() => client && show({ client, key })}>
-			{retry ? "Review acceptance again" : "Accept Planning result"}</button>}
+			{retry ? "Review acceptance again" : "Review acceptance"}</button>}
 		{confirmation && <Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
 			<button className="secondary" onClick={() => show(undefined)}>{pending ? "Close" : "Cancel"}</button>
 			<button disabled={!enabled || changed} onClick={submit}>{pending ? "Checking…" : "Accept result"}</button>
@@ -97,7 +99,20 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 			{pending ? <p role="status">Checking evidence and waiting for the host. Closing won’t withdraw your request.</p> :
 				changed ? <p role="alert">The reviewed delivery or queue changed. Close and review the latest result.</p> : <section className="acceptance">
 				<strong>{title(lead)} · {lead.id}</strong>
+				<small>{host.label} · {host.address} · {project}</small>
 				<small>Cycle {task.epoch} · Task revision {task.revision}</small>
+				<p className="task-status attention">Acceptance stops the team and completes this Planning task. It stays in Planning.</p>
+				{effect ? <>
+					<p>This can complete {effect.title} in {effect.lane || "Queue"} and release its queue slot. The host decides when eligible work starts.</p>
+					{effect.paused && <p>This lane is paused.</p>}
+					{effect.partial && <p>Only part of the queue is visible.</p>}
+					{effect.waiting.map(i => <div key={i.id}>
+						<strong>{i.title}</strong>
+						<small>{i.reason || "May become eligible next"} · {i.lane} · {i.id}</small>
+					</div>)}
+				</> : <p>No active queue item is linked.</p>}
+				<p>Proposals still require separate approval in Queue.</p>
+				{retry && <p>An earlier request may have arrived. This retry uses the original request ID.</p>}
 				{current(task).map(r => <div key={r.id}>
 					<strong>{r.summary}</strong>
 					<small>Delivery {r.id}</small>
@@ -106,14 +121,6 @@ export function AcceptPlanning({ lead, task, checks, client, stale, refresh }: {
 						ref.kind === "response" ? "Response " + ref.reference : ref.reference}
 						{ref.version && " · v" + ref.version}</small>)}
 				</div>)}
-				<p>Acceptance stops the team and completes this Planning task. It stays in Planning.</p>
-				{effect ? <>
-					<p>This can complete {effect.title} in {effect.lane} and release its queue slot. The host decides when eligible work starts.</p>
-					{effect.waiting.length > 0 && <p>Work waiting in this lane or on this task includes {effect.waiting.map(i => i.title).join(", ")}.</p>}
-					{effect.paused && <p>This lane is paused.</p>}
-					{effect.partial && <p>Only part of the queue is visible.</p>}
-				</> : <p>No active queue item is linked.</p>}
-				<p>Proposals still require separate approval in Queue.</p>
 			</section>}
 		</Sheet>}
 	</>;

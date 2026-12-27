@@ -1,14 +1,13 @@
 import { Reference } from "./Reference";
-import { Views } from "./Header";
+import { HeaderOptions, Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
-import { projectRun, type Card, type Run, type RunView } from "../../frontend/src/renderer/lib/workflow-run";
+import { projectRun, type Card, type Run, type RunView, type Step } from "../../frontend/src/renderer/lib/workflow-run";
 import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/workflow-history";
 import { CompanionChat } from "./Chat";
 import type { PairedClient, Session } from "./client";
-import { instance, taskRoute, title, useLive, type Task } from "./discovery";
+import { instance, taskRoute, useLive, type Task } from "./discovery";
 import { WorkflowFiles } from "./FileScreens";
 import type { Host } from "./hosts";
 import { launchEditor } from "./NewTask";
@@ -18,7 +17,6 @@ import { gateId, inspect, permitted, sameRun, type Inspection } from "./run";
 import { OldNotes, RunDecision } from "./RunDecision";
 import { context, Documents, Pins, RecordDetails } from "./RunEvidence";
 import { Companion, type Navigation } from "./Shell";
-import { Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useAppendDraft, useDraft, useView, type Scope } from "./Workspace";
 import "./run.css";
@@ -108,9 +106,11 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	const base = { project, instance: instance(lead), form: "run" };
 	const scope = { ...base, version: JSON.stringify([run.run, run.epoch, run.snapshot, ...(target.evidence ? [target.stepId, target.evidence] : [])]) };
 	const [tab, select] = useView<Tab>(scope, "tab", "Current");
-	const [side, show] = useView(scope, "beside", "");
-	const [zoom, enlarge] = useView(scope, "enlarged", "");
-	const [message, report] = useState("");
+	const [side, show] = useView(scope, "beside", "auto");
+	const [notice, setNotice] = useState<{ text: string; key?: string; revision?: number }>();
+	const report = (text: string, uncertain?: Step) => setNotice({ text, key: uncertain?.key, revision: uncertain?.revision });
+	const recorded = notice?.key && run.steps.find(s => s.effectKey === notice.key && s.revision === notice.revision)?.decision;
+	const message = recorded ? "Recorded answer · " + recorded.choice : notice?.text;
 	const [pages, setPages] = useState<HistoryPage[]>([]);
 	// Restore the historical window without checkpointing any host response.
 	const [savedBefore, remember] = useView<number | undefined>(scope, "before", undefined);
@@ -131,15 +131,16 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	const actions = target.evidence ? eligible.filter(c => target.runId === run.run &&
 		c.step?.key === target.stepId && c.step?.evidence === target.evidence && c.step?.revision === target.gateRevision) : eligible;
 	const slot = useContext(Companion);
-	const compared = actions.find(c => gateId(run, c.step!) === side);
+	const files = actions.filter(c => c.step?.candidate || c.step?.previous);
+	const compared = side && side !== "chat" ? files.find(c => gateId(run, c.step!) === side) ?? files[0] : undefined;
 	const chat = side === "chat" && lead.mode === "chat";
 	const pinned = !target.evidence && (target.runId || target.stepId || target.version);
 	const pane = !pinned && tab === "Current" && (compared || chat) && slot?.pane;
 	useLayoutEffect(() => {
 		if (!pane || !slot) return;
-		slot.show(() => () => show(""));
+		slot.show(() => () => show(chat ? "auto" : ""));
 		return () => slot.show(undefined);
-	}, [pane]);
+	}, [pane, chat]);
 	const restore = run.truncated && savedBefore && !pages.length ? savedBefore : undefined;
 	const cursor = restore ?? history.refreshBefore ?? history.gapBefore ?? history.run.olderBefore;
 	useEffect(() => {
@@ -159,19 +160,27 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 			if (history.refreshBefore === cursor) pin(undefined);
 		} catch { fail(true); } finally { wait(false); busy.current = null; }
 	}
+	const loadHistory = <>
+		{cursor && <button className="secondary" disabled={loading || !client} onClick={earlier}>
+			{loading ? "Loading…" : history.gapBefore || history.refreshBefore ? "Load missing history" : "Load earlier history"}</button>}
+		{error && <p role="alert">Earlier history unavailable. Try again on the original host.</p>}
+	</>;
 	const { headline } = current;
 	const focus = current.focus?.step;
 	const owner = !client ? "" : actions.length ? "Waiting for you" : current.ended ? "" :
 		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "Workflow host");
 	const historyOnly = !current.definitions.size || current.partial;
+	const deciding = actions.length > 0 && actions.every(c => c.step?.control === "decide");
 	const heading = <div className="run-heading" data-anchor="heading">
-		<small>{title(lead)} · {run.workflowRef}</small>
 		<h2 className={headline.tone}>{headline.title}</h2>
 		{owner && <strong>{owner}</strong>}
 		<p>{actions[0]?.step?.status !== "gate" && headline.reason} {(!current.actions.length || actions.length > 0) && headline.next} {headline.guidance}</p>
 		{current.queue.map(q => <p key={q}>{q}</p>)}
 	</div>;
-	const [, clearAnchor] = useView({ ...scope, form: "run/Current" }, "anchor", undefined);
+	// Never restore an old editor's scroll offset over a replacement question.
+	const currentScope = { ...scope, form: "run/Current", version: actions.length ?
+		JSON.stringify([scope.version, actions[0].step!.key, actions[0].step!.revision, actions[0].step!.evidence]) : scope.version };
+	const [, clearAnchor] = useView(currentScope, "anchor", undefined);
 	const follow = () => { clearAnchor(undefined); select("Current"); };
 	const match = (c: Card) => (!target.stepId || c.step?.effectKey === target.stepId) &&
 		(!target.version || [c.step?.candidate, c.step?.previous, c.step?.plan].some(d => d?.version === target.version));
@@ -185,10 +194,14 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	</ReadingPane>;
 	return <>
 		{!nav.foldedReply && <Views label="Run view" tabs={tabs} current={tab} select={select} />}
-		{tab !== "Current" && <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button>}
-		<ReadingPane scope={{ ...scope, form: "run/" + tab }} label="Workflow run">
+		{slot && tab === "Current" && lead.mode === "chat" && !nav.foldedReply && <HeaderOptions more>
+			<button className="ghost" onClick={() => show(chat ? "auto" : "chat")}>
+				<MessageSquareIcon />{chat ? "Close chat" : "Beside chat"}</button>
+		</HeaderOptions>}
+		<ReadingPane scope={tab === "Current" ? currentScope : { ...scope, form: "run/" + tab }} label="Workflow run">
 			<section className="run-view">
-				{tab === "Current" && heading}
+				{tab !== "Current" ? <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button> :
+					!deciding && heading}
 				{target.evidence && !actions.length && <div className="run-card">
 					<p role="status">This decision is no longer available. Check the recorded outcome or current work.</p>
 					<Reference host={host} project={project} target={target} />
@@ -196,40 +209,32 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 				</div>}
 				{message && <p role="status">{message}</p>}
 				{historyOnly && <p role="alert">History only · The pinned workflow map is unavailable or incomplete. Review on Desktop.</p>}
-				{cursor && <button className="secondary" disabled={loading || !client} onClick={earlier}>
-					{loading ? "Loading…" : history.gapBefore || history.refreshBefore ? "Load missing history" : "Load earlier history"}</button>}
-				{error && <p role="alert">Earlier history unavailable. Try again on the original host.</p>}
+				{tab !== "Current" && loadHistory}
 				{tab !== "Current" ? <History {...props} scope={{ ...scope, form: tab }} tab={tab} view={view} /> : <>
-					<OldNotes scope={base} inspection={{ task, run: history.run }} active={eligible.map(c => gateId(run, c.step!))} />
 					{actions.map(({ step: s }) => {
 						const step = s!;
 						const id = gateId(run, step);
 						const docs = { step, run: history.run, scope: { ...base, version: id } };
-						return <section className="run-card" key={id} data-anchor={id}>
-							<strong>{step.name}</strong>
-							<small>{context(step)}
-								{step.draft && " · " + (step.draft.limit - step.location!.round!) +
-									(step.draft.limit - step.location!.round! === 1 ? " revision left" : " revisions left")}</small>
-							<Pins step={step} />
-							{(step.candidate || step.previous) && <>
-								{pane && side === id ? createPortal(<>
-									<div className="bar"><strong>Draft {step.location?.round} · r{step.revision}</strong>
-										<button className="ghost" onClick={() => show("")}>Close</button></div>
-									<Documents {...docs} expanded />
-								</>, pane) : <>
-									<Documents {...docs} />
-									<div className="run-tools">
-										<button className="ghost" onClick={() => enlarge(id)}>Open comparison</button>
-										{slot && <button className="ghost" onClick={() => show(id)}>Beside notes</button>}
-									</div>
-								</>}
-								{zoom === id && <Sheet title="Pinned comparison" close={() => enlarge("")}>
-									<div className="run-reader"><Documents {...docs} expanded /></div>
-								</Sheet>}
-							</>}
-							<RunDecision key={id} {...{ inspection, client, lead, step, stale, refresh, report }} scope={base} />
+						const round = step.location?.round;
+						const paired = pane && compared?.step === step ? pane : undefined;
+						return <section className="run-gate" key={id} data-anchor={id}>
+							{step.control === "decide" && <small className="task-status attention">
+								Decision needed · {round && step.draft ? "Draft " + round + " of " + step.draft.limit : "Attempt " + step.attempt}
+							</small>}
+							<h2>{step.name}</h2>
+							{step.target && <p>{step.target}</p>}
+							{step.draft && round === step.draft.limit && <p className="task-status attention">This is the final draft. There is no further revision.</p>}
+							{(step.candidate || step.previous) && <Documents {...docs} pane={paired} beside={slot ? () => show(id) : undefined} />}
+							{step.control === "recheck" && <Pins step={step} />}
+							<RunDecision {...{ inspection, client, lead, step, stale, refresh, report, host }} scope={base}
+								expandDecision={paired ? () => show("") : undefined} />
+							{step.control === "decide" && <Pins step={step} />}
+							<small>{context(step)}</small>
 						</section>;
 					})}
+					{deciding && current.queue.map(q => <p key={q}>{q}</p>)}
+					{loadHistory}
+					<OldNotes scope={base} inspection={{ task, run: history.run }} active={eligible.map(c => gateId(run, c.step!))} />
 					{!historyOnly && current.actions.length > eligible.length && <p role="alert">A current request cannot be verified on this phone. Review on Desktop.</p>}
 					{!actions.length && current.current?.step && <RecordDetails card={current.current} {...props} />}
 					{run.blockers?.map((b, i) => <p key={i}>{b}</p>)}
@@ -248,7 +253,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 						</details>)}
 					{!historyOnly && <div><strong>Pinned sequence</strong><Sequence view={view} /></div>}
 					<details><summary>Run details and files</summary>
-						<p>Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
+						<p>{run.workflowRef} · Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
 						<p>Snapshot {run.snapshot}</p>
 						{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
 						<WorkflowFiles row={lead} client={client} host={host} run={history.run} />
@@ -257,8 +262,6 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 				<button className="secondary" disabled={!client || loading} onClick={refresh}>Refresh run</button>
 			</section>
 		</ReadingPane>
-		{slot && tab === "Current" && lead.mode === "chat" && <button className="ghost" onClick={() => show(chat ? "" : "chat")}>
-			<MessageSquareIcon />{chat ? "Close chat" : "Beside chat"}</button>}
 		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
 			handle={host.handle} stale={stale} nav={nav} />}
 	</>;

@@ -1,3 +1,4 @@
+import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,10 +13,11 @@ export async function inspections() {
 
 export function runHost(inspections, id = "river-200") {
 	const run = inspections["draft-two"];
-	const lab = window.runLab = { run, writes: [], inspections, reads: 0 };
+	const lab = window.runLab = { run, writes: [], inspections, reads: 0, recorded: 0 };
 	const gate = () => lab.run.steps.find(s => s.control);
 	lab.answer = (choice, notes) => {
 		const step = gate();
+		lab.recorded++;
 		lab.run.revision++;
 		Object.assign(step, { status: "settled", received: true, receipt: "accepted", control: undefined,
 			decision: { actor: "daemon-control", choice, notes } });
@@ -84,7 +86,11 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	const notes = page.getByLabel(/Decision notes/);
 	const draft = "Add a test for pinned maps.";
 	const choose = name => button(new RegExp("^" + name + " ")).first();
-	const compare = page.getByRole("group", { name: "Compare pinned drafts" });
+	const compare = page.getByRole(before ? "group" : "combobox", { name: "Compare pinned drafts" });
+	const open = button(/Draft 1 → 2/);
+	const dialog = page.getByRole("dialog");
+	const review = button("Review decision");
+	const confirm = button("Confirm decision");
 	const details = page.getByRole("region", { name: "Workflow run" });
 	const start = async (name, suffix = "") => {
 		await page.reload();
@@ -94,47 +100,139 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		}, [name, suffix]);
 		await button("Refresh run").click();
 	};
-	if (!before) await page.evaluate(() => window.runLab.checking = true);
+	const stress = async () => {
+		await cover();
+		await start("retargeted-draft", "-custom");
+		const long = "Continue with " + "an independently verified regional crossing ".repeat(5) + "after the field survey";
+		await page.evaluate(long => {
+			const run = window.runLab.run;
+			const gate = run.steps.find(s => s.control);
+			gate.choices = [long, "revise", "reject"];
+			run.topology.nodes.find(n => n.id === gate.location.node).choices = gate.choices;
+		}, long);
+		await button("Refresh run").click();
+		await page.setViewportSize({ width: 320, height: 680 });
+		await page.evaluate(() => { window.aoWindow = { scale: 1.5 }; window.dispatchEvent(new Event("ao-window")); });
+		await choose("Continue").click();
+		await notes.fill("Check this crossing");
+		await button(before ? "Review · " + long : "Review decision").click();
+		const phase = before ? "before" : "after";
+		await capture(phase + "-custom");
+		if (!before) {
+			await dialog.getByText(long, { exact: true }).waitFor();
+			const consequence = dialog.getByText(/depends on the workflow/);
+			await consequence.scrollIntoViewIfNeeded();
+			await capture("custom-risk");
+			assert.ok(await dialog.locator(".sheet-body").evaluate(el => {
+				el.scrollTop = el.scrollHeight;
+				return el.scrollTop > 0 && el.scrollWidth <= el.clientWidth;
+			}));
+			assert.ok(await confirm.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+			await page.setViewportSize({ width: 320, height: 275 });
+			await consequence.scrollIntoViewIfNeeded();
+			assert.ok(await consequence.evaluate(el => {
+				const r = el.getBoundingClientRect();
+				return el.contains(document.elementFromPoint(r.x + 4, r.y + r.height / 2));
+			}));
+			await confirm.click({ trial: true });
+			assert.deepEqual(await writes(), []);
+		}
+		await back();
+		await metrics(false);
+		await cover();
+	};
+	await page.evaluate(() => window.runLab.checking = true);
 	await button(/River Atlas/).press("Enter");
-	if (!before) {
-		await button(/^Choose view/).click();
-		await button("Needs you").click();
-		await page.waitForFunction(() => window.runLab.indexReads > 0);
-		await page.getByText("No matching tasks.").waitFor();
-		// Let attention finish against the checking row before the same refresh returns the ready row.
-		await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
-		await button("More").click();
-		await button("Refresh tasks").click();
-		await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
-		assert.equal(await page.evaluate(() => window.runLab.reads), 0);
-		await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
-	}
-	await button(before ? /Review offline storage/ : /Review in Run/).press("Enter");
+	await button(/^Choose view/).click();
+	await button("Needs you").click();
+	await page.waitForFunction(() => window.runLab.indexReads > 0);
+	await page.getByText("No matching tasks.").waitFor();
+	// Let attention finish against the checking row before the same refresh returns the ready row.
+	await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
+	await button("More").click();
+	await button("Refresh tasks").click();
+	await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
+	assert.equal(await page.evaluate(() => window.runLab.reads), 0);
+	await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
+	await button(/Review in Run/).press("Enter");
+	await choose("revise").click();
+	await notes.fill(draft);
+	const question = page.getByText("Is this specification ready to use?", { exact: true }).first();
+	await details.evaluate(el => { el.scrollTop = 0; });
 	if (before) {
-		await button("Run").press("Enter");
-		await page.getByText("Review decisions on Desktop.").waitFor();
-		await capture("before-run-cover");
-		await unfold();
-		await capture("before-run-expanded");
+		await compare.getByText("Changes").click();
+		await details.evaluate(el => { el.scrollTop = 0; });
+	}
+	await reviewLayout({ page, before, capture }, "decision", question);
+	if (before) {
+		await button("Beside notes").click();
+		await notes.focus();
+		await notes.evaluate(el => el.scrollIntoView({ block: "end" }));
+		await capture("before-notes-692");
+		await page.setViewportSize({ width: 692, height: 457 });
+		await metrics(true);
+		await capture("before-note-692-457");
+		await page.setViewportSize({ width: 351, height: 275 });
+		await metrics(true);
+		await capture("before-note-351-275");
+		await page.setViewportSize({ width: 692, height: 716 });
+		await metrics(false);
+		await button("Review · revise").click();
+		await capture("before-confirm-decision");
+		await back();
+		await back();
+		await stress();
 		return;
 	}
-	assert.match(await button(/^Choose view/).getAttribute("aria-label"), / · Run · /);
-	await compare.getByText("Previous").press("Enter");
-	await page.getByText("first version", { exact: true }).first().waitFor();
-	await compare.getByText("Changes").click();
+	await page.getByRole("region", { name: "Pinned evidence" }).waitFor();
 	await page.getByText(/Previous decision · revise/).waitFor();
+	await capture("after-notes-692");
+	await review.click();
+	await dialog.getByText(/to the writer for draft 3/).waitFor();
+	await capture("after-confirm-decision");
+	await back();
+	await button("Expand decision").click();
+	await button("Beside notes").click();
+	await button("Expand evidence").click();
+	await dialog.getByText(/Previous decision · revise/).waitFor();
+	await back();
+	await compare.focus();
+	await cover();
+	await dialog.getByText(/Previous decision · revise/).waitFor();
+	await back();
+	await open.click();
+	await unfold();
+	await page.locator(".companion .run-reader").waitFor();
+	assert.equal(await dialog.count(), 0);
+	await notes.focus();
+	await cover();
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), / · Run · team.design-first@1/);
+	const reads = await page.evaluate(() => window.runLab.reads);
+	await open.click();
+	await compare.selectOption("Previous");
+	await page.getByText("first version", { exact: true }).first().waitFor();
+	await compare.selectOption("Changes");
+	await dialog.getByText(/Previous decision · revise/).waitFor();
+	await capture("comparison-cover");
+	await back();
+	assert.equal(await page.evaluate(() => window.runLab.reads), reads);
 	await page.getByText(/Passes this file to the lead/).waitFor();
 	await capture("run-cover");
+	await choose("approve").click();
+	await review.click();
+	await dialog.getByText(/Passes this file to the lead for implementation/).waitFor();
+	await back();
 	await choose("revise").click();
-	assert.ok(await button("Review · revise").isDisabled());
+	await notes.fill("");
+	assert.ok(await review.isDisabled());
 	await notes.fill(draft);
 	await page.evaluate(() => { window.runLab.failDetail = true; window.change(); });
 	const detailError = page.getByText(/Couldn’t load task details/);
 	await detailError.waitFor();
-	assert.ok(await button("Review · revise").isDisabled());
+	assert.ok(await review.isDisabled());
 	await button("Refresh run").click();
 	await detailError.waitFor({ state: "hidden" });
-	await button("Review · revise").click({ trial: true });
+	await review.click({ trial: true });
 	assert.equal(await notes.inputValue(), draft);
 	assert.deepEqual(await writes(), []);
 	await notes.focus();
@@ -143,10 +241,40 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	for (let i = 0; i < 6; i++) await notes.press("Shift+ArrowRight");
 	await unfold();
 	assert.deepEqual(await notes.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 10, true]);
-	await button("Beside notes").click();
 	await page.getByRole("region", { name: "Pinned evidence" }).waitFor();
+	await page.setViewportSize({ width: 692, height: 716 });
+	for (const vertical of [true, false]) {
+		await metrics(false, { vertical, start: 338, end: 354 });
+		const bounds = await page.locator(".dual .run-reader, .dual .run-gate").evaluateAll(nodes =>
+			nodes.map(el => el.closest(".pane").getBoundingClientRect().toJSON()));
+		assert.equal(bounds.length, 2);
+		const [left, right] = bounds;
+		assert.ok(vertical ? left.right <= 338 && right.left >= 354 : right.bottom <= 338 && left.top >= 354);
+		assert.deepEqual(await notes.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 10, true]);
+	}
+	for (const [width, height, ime] of [[692, 457, true], [351, 275, true], [758, 351, false], [351, 758, false]]) {
+		await page.setViewportSize({ width, height });
+		await metrics(ime);
+		assert.deepEqual(await notes.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 10, true]);
+		assert.ok(await notes.evaluate(el => {
+			const r = el.getBoundingClientRect();
+			return el === document.elementFromPoint(r.x + 10, r.y + r.height / 2);
+		}));
+		if (ime) assert.ok(await review.evaluate(el => {
+			const r = el.getBoundingClientRect();
+			return el.contains(document.elementFromPoint(r.x + 8, r.bottom - 1)) && r.height >= 48;
+		}));
+		await capture("note-" + width + "-" + height);
+	}
+	await open.click();
+	assert.equal(await compare.inputValue(), "Changes");
+	await back();
+	assert.deepEqual(await notes.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]), [draft, 4, 10]);
+	assert.equal(await choose("revise").getAttribute("aria-pressed"), "true");
+	await unfold();
 	await notes.evaluate(el => el.scrollIntoView({ block: "end" }));
 	await capture("run-expanded");
+	await button("More").click();
 	await button("Beside chat").click();
 	await page.getByText("Check how storage limits affect saved maps.").waitFor();
 	await capture("run-chat");
@@ -183,27 +311,29 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			await button("Run").click();
 		}
 		assert.equal(await notes.inputValue(), draft);
-		assert.equal(await compare.getByText("Changes").getAttribute("aria-pressed"), "true");
-		await page.getByText(/Previous decision · revise/).waitFor();
+		await open.click();
+		assert.equal(await compare.inputValue(), "Changes");
+		await dialog.getByText(/Previous decision · revise/).waitFor();
+		await back();
 		if (offline) {
-			assert.ok(await button("Review · revise").isDisabled());
+			assert.ok(await review.isDisabled());
 			assert.deepEqual(await writes(), []);
 			await capture("offline-evidence");
 			await page.evaluate(() => {
 				window.runLab.offline = false;
 				window.dispatchEvent(new Event("ao-network"));
 			});
-			await button("Review · revise").click({ trial: true });
+			await review.click({ trial: true });
 		}
 		await unfold();
 		await page.locator(".companion .reply textarea").waitFor();
 	}
 	await back();
 	await cover();
-	await button("Open comparison").click();
-	await page.getByRole("dialog").getByText("Previous", { exact: true }).click();
+	await open.click();
+	await compare.selectOption("Previous");
 	await back();
-	assert.equal(await compare.getByText("Previous").getAttribute("aria-pressed"), "true");
+	assert.match(await open.innerText(), /Previous/);
 	assert.equal(await notes.inputValue(), draft);
 	await notes.focus();
 	await notes.press("Home");
@@ -228,28 +358,46 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: true }; window.dispatchEvent(new Event("ao-window")); });
 	assert.ok(await details.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 	await metrics(false);
-	await button("Review · revise").press("Enter");
-	await page.evaluate(() => window.runLab.answer("approve", "Ready to build"));
-	await button("Confirm · revise").click();
+	await review.press("Enter");
+	await page.evaluate(() => { window.runLab.answer("approve", "Ready to build"); window.change(); });
+	await dialog.waitFor({ state: "hidden" });
 	await page.getByText("Already answered · approve").waitFor();
 	assert.equal(await page.getByLabel(/Phone notes/).inputValue(), draft);
 	assert.deepEqual(await writes(), []);
+	await page.getByLabel(/Phone notes/).scrollIntoViewIfNeeded();
 	await capture("run-answered");
+	await start("draft-two", "-replaced");
+	await choose("revise").click();
+	await notes.fill("Only for this revision");
+	await review.click();
+	await page.evaluate(() => {
+		const run = window.runLab.run;
+		const gate = run.steps.find(s => s.control);
+		gate.revision = ++run.revision;
+		gate.evidence = "d".repeat(64);
+		window.change();
+	});
+	await dialog.waitFor({ state: "hidden" });
+	assert.equal(await notes.inputValue(), "");
+	assert.equal(await choose("revise").getAttribute("aria-pressed"), "false");
+	assert.deepEqual(await page.getByLabel(/Phone notes/).evaluateAll(rows => rows.map(el => el.value)), [draft, "Only for this revision"]);
+	assert.deepEqual(await writes(), []);
 	await start("draft-three");
 	await page.getByText(/Returns this file for Planning acceptance/).waitFor();
 	await page.getByText(/There is no further draft/).waitFor();
 	assert.equal(await notes.inputValue(), "");
+	assert.equal(await page.getByLabel(/Phone notes/).first().inputValue(), draft);
 	await choose("reject").click();
-	await button("Review · reject").click();
+	await review.click();
 	await page.evaluate(() => window.runLab.held = true);
-	await button("Confirm · reject").click();
+	await confirm.click();
 	await page.getByText(/task or decision changed/).waitFor();
 	assert.deepEqual(await writes(), []);
 	await start("retargeted-draft");
 	await choose("approve").click();
-	await button("Review · approve").click();
+	await review.click();
 	await page.evaluate(() => window.runLab.run.steps.at(-1).candidate.version = "replacement");
-	await button("Confirm · approve").click();
+	await confirm.click();
 	await page.getByText(/task or decision changed/).waitFor();
 	assert.deepEqual(await writes(), []);
 	await start("draft-three");
@@ -257,21 +405,25 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await notes.fill("Check the limit");
 	await page.evaluate(() => window.runLab.drop = true);
 	for (let i = 0; i < 2; i++) {
-		await button("Review · revise").click();
-		await button("Confirm · revise").evaluate(el => { el.click(); el.click(); });
-		await page.getByText(/Reply unconfirmed/).waitFor();
+		await review.click();
+		await dialog.getByText(/There is no further draft/).waitFor();
+		await confirm.evaluate(el => { el.click(); el.click(); });
+		await page.getByText(i === 0 ? /Reply unconfirmed/ : /Recorded answer · revise/).waitFor();
 		await page.evaluate(() => window.runLab.lost = true);
 	}
 	await page.getByText("Already answered · revise").waitFor();
 	const sent = await writes();
 	assert.equal(sent.length, 2);
 	assert.deepEqual(sent[0], sent[1]);
+	assert.equal(await page.evaluate(() => window.runLab.recorded), 1);
+	assert.equal(await page.getByLabel(/Phone notes/).first().inputValue(), draft);
+	await stress();
 	for (const choice of ["approve", "reject"]) {
 		await start("draft-three");
 		await choose(choice).click();
 		await notes.fill("");
-		await button("Review · " + choice).click();
-		await button("Confirm · " + choice).click();
+		await review.click();
+		await confirm.click();
 		await page.getByText("Decision recorded · " + choice).waitFor();
 		const [answer] = await writes();
 		assert.equal(answer.choice, choice);

@@ -1,10 +1,12 @@
 import { diffLines } from "diff";
-import { useMemo } from "react";
-import { BotIcon } from "../../packages/product-ui/src/icons";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
+import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { confirmed, targets } from "../../frontend/src/renderer/lib/workflow-activity";
 import type { Card, Run, Step } from "../../frontend/src/renderer/lib/workflow-run";
 import type { Session } from "./client";
 import { taskRoute, title } from "./discovery";
+import { Sheet } from "./Surface";
 import type { Navigation } from "./Shell";
 import { ReadingPane, useView, type Scope } from "./Workspace";
 
@@ -40,29 +42,64 @@ function Changes({ previous, current }: { previous: string; current: string }) {
 		</span>)}</div>;
 }
 
-export function Documents({ step, run, scope, expanded }: { step: Step; run: Run; scope: Scope; expanded?: boolean }) {
+export function Documents({ step, run, scope, pane, beside }: {
+	step: Step; run: Run; scope: Scope; pane?: HTMLElement; beside?: () => void;
+}) {
 	const { candidate, previous } = step;
-	const [tab, select] = useView(scope, "comparison", "Current");
 	const both = candidate && previous;
+	const [tab, select] = useView(scope, "comparison", both ? "Changes" : previous ? "Previous" : "Current");
+	const [mode, setMode] = useView<"focused" | "full" | undefined>(scope, "readingEvidence", undefined);
+	const opener = useRef<HTMLButtonElement>(null);
+	// Moving out of a sheet replaces its DOM. The next focus change can
+	// therefore arrive without a blur from the old reader.
+	useLayoutEffect(() => {
+		if (!pane || mode !== "focused") return;
+		const leave = (event: FocusEvent) => {
+			if (!pane.contains(event.target as Node)) setMode(undefined);
+		};
+		document.addEventListener("focusin", leave);
+		return () => document.removeEventListener("focusin", leave);
+	}, [pane, mode]);
 	const file = both && tab === "Previous" ? previous : candidate ?? previous;
 	if (!file) return null;
-	const content = <section>
-		{both && tab === "Changes" ? <Changes previous={previous.content} current={candidate.content} /> :
-			<div className="source">{file.content}</div>}
-		<details><summary>File versions</summary>
-			{candidate && <p>Current · {candidate.version}</p>}
-			{previous && <p>Previous · {previous.version}</p>}
-		</details>
-		{previous && run.steps.filter(s => s.decision && s.candidate?.version === previous.version).map(s =>
-			<div key={s.effectKey} className="source"><small>Previous decision · {s.decision!.choice}</small>
-				{s.decision!.notes && <p>{s.decision!.notes}</p>}</div>)}
-	</section>;
+	const round = step.location?.round;
+	const title = both && round && round > 1 ? "Draft " + (round - 1) + " → " + round :
+		both ? "Compare drafts" : candidate ? "Current file" : "Previous file";
+	const full = mode === "full" || (!pane && mode === "focused");
+	const feedback = previous && run.steps.filter(s => s.decision && s.candidate?.version === previous.version);
+	const reader = <div className="run-reader" onFocusCapture={() => { if (!full) setMode("focused"); }}>
+		<ReadingPane scope={{ ...scope, form: "compare/" + tab }} label="Pinned evidence">
+			<section>
+				<small>{title} · Step revision {step.revision}</small>
+				<div className="run-tools">
+					{both && <select aria-label="Compare pinned drafts" value={tab} onChange={e => select(e.target.value)}>
+						<option>Changes</option><option>Current</option><option>Previous</option>
+					</select>}
+					{!full && <button className="ghost" ref={opener} onClick={() => setMode("full")}>Expand evidence</button>}
+				</div>
+				{both && tab === "Changes" ? <Changes previous={previous.content} current={candidate.content} /> :
+					<div className="source">{file.content}</div>}
+				{feedback?.map(s =>
+					<div key={s.effectKey} data-anchor={s.effectKey}><strong>Previous decision · {s.decision!.choice}</strong>
+						{s.decision!.notes && <div className="prose">{s.decision!.notes}</div>}</div>)}
+				<details><summary>File versions</summary>
+					{candidate && <p>Current · {candidate.version}</p>}
+					{previous && <p>Previous · {previous.version}</p>}
+				</details>
+			</section>
+		</ReadingPane>
+	</div>;
 	return <>
-		{both && <div className="tabs" role="group" aria-label="Compare pinned drafts">
-			{["Current", "Previous", "Changes"].map(value => <button key={value} aria-pressed={tab === value}
-				onClick={() => select(value)}>{value}</button>)}
+		{pane ? !full && createPortal(reader, pane) : <div className="run-tools">
+			<button className="secondary compare-file" ref={opener} onClick={() => setMode("focused")}>
+				<FileTextIcon /><span>{title}{both && <small>{tab}{!!feedback?.length && " · Earlier feedback"}</small>}</span>
+			</button>
+			{beside && <button className="ghost" onClick={beside}>Beside notes</button>}
 		</div>}
-		{expanded ? <ReadingPane scope={{ ...scope, form: "compare/" + tab }} label="Pinned evidence">{content}</ReadingPane> : content}
+		{full && <Sheet title="Pinned evidence" close={() => {
+			setMode(undefined);
+			requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+		}}>{reader}</Sheet>}
 	</>;
 }
 

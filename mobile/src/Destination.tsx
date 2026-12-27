@@ -177,7 +177,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const recipient = row.taskParentId ? "Child · " + row.id : agent(row);
 	const finished = current === "Chat" && row === lead && (archived(row) || row.taskLifecycle === "completed") &&
 		restriction(row) === status.label;
-	const state = finished ? [current, status.label, "Read-only"] : [current, heading === row ? recipient : agent(heading), status.label];
+	const state = current === "Run" ? [current, lead.workflowRef] : planning ? [current, "Planning"] :
+		finished ? [current, status.label, "Read-only"] : [current, heading === row ? recipient : agent(heading), status.label];
 	const descriptions: Record<TaskTab, string | undefined> = {
 		Chat: recipient, Run: row.taskParentId ? "Lead workflow" : lead.workflowRef,
 		Changes: row.taskParentId ? "Lead task" : lead.prs.length === 1 ? "#" + lead.prs[0].number : undefined,
@@ -246,8 +247,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					{lead.workflowRef && <button className="secondary" onClick={() => nav.open(taskRoute(lead, { tab: "Run" }))}>
 						Workflow run · {lead.workflowRef}</button>}
 				</>}
-				{fullView && ["Details", "Summary", "Results"].includes(target.tab) && related?.filter(item =>
-					!planning || item.leadSessionId === target.sessionId).map(item =>
+				{fullView && !planning && ["Details", "Summary", "Results"].includes(target.tab) && related?.map(item =>
 					<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
 						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}
 						{target.tab === "Results" && " · " + describe(item, !!queue?.view?.queue.running).phase}
@@ -266,8 +266,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 						{unavailable && <p>Task agents unavailable.</p>}
 					</> :
 					target.tab === "Results" ? <Results recovery={recovery} row={row} host={host} client={client} nav={nav}
-						refreshTask={query.refresh} stale={!!query.error || !!query.loading || unavailable ||
-							agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
+						refreshTask={query.refresh} stale={!!query.error || !!query.loading}
+						teamBlocked={unavailable || agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
 				{fullView && (target.tab === "Summary" || target.tab === "Details") && <div className="task-utilities">{tools}</div>}
 			</section>
 		</ReadingPane>}

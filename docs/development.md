@@ -422,9 +422,12 @@ daemon without the endpoint needs an update for Inbox discovery.
 
 Open **Inbox → Needs you** to check the selected project for
 current decisions and receipt checks. **Run** follows the host inspection.
-**Activity** keeps journal order, and **Agents** opens the recorded assignment
-turn. **Follow current work** returns to the live controls. Compare pinned
-files inline or choose **Beside notes** or **Beside chat** on a wide display.
+Tap the task title for **Activity** in journal order or **Agents** for
+recorded assignments and turns. **Follow current work** returns to the live
+controls. Tap the pinned file or draft comparison to read it on a narrow
+display. On a wide display the comparison opens beside the decision.
+Use the evidence selector for changes, the current file or the previous
+file. Expand either side, or choose **More → Beside chat**.
 
 Only the live inspection can offer a decision. Confirmation checks the task
 and command again. A receipt check uses the original command identity with
@@ -441,11 +444,12 @@ two independent secondary credentials. Neither test needs a running daemon.
 
 In **Inbox → Needs you**, check open Planning leads for
 explicit deliveries. Open **Results** to inspect the current cycle and earlier
-output. Queue proposals open the existing item editor. **Request changes**
+output. The latest recommendation comes first. Queue proposals open
+the linked brief and require separate approval in Queue. **Request changes**
 appends an unsent draft to the lead conversation. For unversioned files,
 missing evidence or responses outside the bounded history, review on Desktop.
 
-**Accept Planning result** reviews all current deliveries together because the
+**Review acceptance** shows all current deliveries together because the
 host completes a task revision. Confirming checks the evidence, queue, holds
 and revision again. The device saves the request ID for an explicit retry of
 that revision after refresh. Only the host advances the queue. Run

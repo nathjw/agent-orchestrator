@@ -1,3 +1,4 @@
+import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 
 // Production bundle with isolated data-port replies. No daemon or accounts.
@@ -26,10 +27,10 @@ export function resultsHost() {
 		lab.delayQueue = true;
 	}
 	window.resultsReply = (op, args, tasks, reply) => {
-		const lead = { ...tasks[0], displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
+		const lead = { ...tasks.find(task => task.id === id), displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
 			status: "idle", artifactFiles: [], workflowRef: "team.research@2" };
 		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
-			taskAgentArchived: true, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
+			taskAgentArchived: true, taskAgentLocked: !!lab.locked, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
 		let body;
 		switch (op) {
 			case "getInbox":
@@ -46,7 +47,7 @@ export function resultsHost() {
 			case "getTaskWorkflow": body = { task }; break;
 			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
 			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
-				steps: lab.empty ? [{ name: "Reader", kind: "agent", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
+				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
 			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
 				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
 					id: "m1", revision: 1, turnId: "t1", sequence: 1, text: "Regional pack · 42 MB for the trial route." }] }; break;
@@ -77,7 +78,7 @@ export function resultsHost() {
 }
 
 export async function checkResults({ page, button, before, capture, back, cover, unfold }) {
-	const accept = button("Accept Planning result");
+	const accept = button(before ? "Accept Planning result" : "Review acceptance");
 	const confirm = button("Accept result");
 	const detail = page.getByRole("region", { name: "Task details" });
 	const evidence = button(/coverage.csv · v2/).first();
@@ -110,9 +111,9 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.reload();
 		// A delivery can advance after opening the pinned Inbox request.
 		await button(/Review Planning result/).click();
-		await accept.click({ trial: true });
-		await page.evaluate(() => window.resultLab.task.revision++);
-		await button("Refresh results").click();
+		await accept.click();
+		await page.evaluate(() => { window.resultLab.task.revision++; window.change(); });
+		await confirm.waitFor({ state: "hidden" });
 		await changed.waitFor();
 		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /report-2 .*9/);
 		assert.equal(await accept.count(), 0);
@@ -121,7 +122,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		assert.equal(await changed.count(), 0);
 		await page.getByText(/Lead · .*Revision 10$/).waitFor();
 		await accept.click();
-		await page.getByText("Delivery report-2").waitFor();
+		await page.getByRole("dialog").getByText("Delivery report-2").waitFor();
 		await back();
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
 		await back();
@@ -131,16 +132,22 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await button(/^Choose view/).click();
 		await button("Needs you").click();
 	}
+	// Match the revision reached through the Inbox change above.
+	if (before) await page.evaluate(() => window.resultLab.task.revision++);
 	await button(/Compare tile providers/).press("Enter");
-	if (before) await button("Results").click();
-	await evidence.waitFor();
-	if (before) {
-		await capture("before-results-cover");
-		await unfold();
-		await capture("before-results-expanded");
-		return;
+	if (before && !await accept.count()) {
+		await button(/^Choose view/).click();
+		await button("Results").click();
 	}
+	await evidence.waitFor();
 	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+	await reviewLayout({ page, before, capture }, "results", page.locator(".delivery").first().getByText(/^Trial regional/));
+	await accept.click();
+	await capture((before ? "before" : "after") + "-confirm-results");
+	if (before) return;
+	await back();
+	await detail.evaluate(el => { el.scrollTop = 0; });
+	await cover();
 	await capture("results-cover");
 	await unfold();
 	await capture("results-overview");
@@ -194,6 +201,9 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await back();
 	await accept.click();
 	await page.getByText(/Validate trail licence terms/).waitFor();
+	const dialog = page.getByRole("dialog");
+	for (const text of [/stops the team/, /release its queue slot/, /May become eligible next/, /separate approval in Queue/, /Delivery report-2/])
+		await dialog.getByText(text).waitFor();
 	await capture("results-confirm");
 	assert.ok(await page.getByRole("heading", { name: "Accept this Planning result?" }).evaluate(h => h === document.activeElement));
 	await page.keyboard.press("Tab");
@@ -208,7 +218,12 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await accept.click();
 	assert.ok(await confirm.evaluate(e => e.getBoundingClientRect().height >= 48 && e.getBoundingClientRect().right <= innerWidth));
 	await page.keyboard.press("Escape");
-	await page.evaluate(() => { window.resultLab.missing = true; });
+	await accept.click();
+	await page.evaluate(() => { window.resultLab.locked = true; window.change(); });
+	await confirm.waitFor({ state: "hidden" });
+	await page.getByText(/Agents are locked/).waitFor();
+	assert.ok(await accept.isDisabled());
+	await page.evaluate(() => { window.resultLab.locked = false; window.resultLab.missing = true; });
 	await button("Refresh results").click();
 	await page.getByText(/Original evidence unavailable/).waitFor();
 	assert.ok(await accept.isDisabled());
@@ -275,7 +290,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.getByText(/evidence or queue changed/).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
 	await accept.click();
-	await page.getByText("Delivery replacement").waitFor();
+	await page.getByRole("dialog").getByText("Delivery replacement").waitFor();
 	await confirm.evaluate(button => { button.click(); button.click(); });
 	await page.getByText("Accepted", { exact: true }).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);
