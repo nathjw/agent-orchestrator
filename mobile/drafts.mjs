@@ -103,7 +103,8 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await check(2);
 	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
 	await button("Save draft").click();
-	await page.getByText(/Draft · Revision 1/).first().waitFor();
+	await page.locator('.work-item [data-anchor="title"]').getByText("Draft", { exact: true }).waitFor();
+	await button(/^Choose view · Work item .*Revision 1/).waitFor();
 	assert.deepEqual(await page.evaluate(() => {
 		const { writes, drafts } = window.editorLab;
 		return [writes.length, drafts.size, writes[0].body.draft, writes[0].body.prompt.length];

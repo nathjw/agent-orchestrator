@@ -93,13 +93,18 @@ export function queueHost({ editor, management }) {
 			}
 			if (lab.fail) { reply({ status: 504, body: {} }); return true; }
 			body = { item };
-		} else if (["returnWorkQueueDraft", "moveWorkQueueItem", "cancelWorkQueueItem", "deleteWorkQueueItem"].includes(op)) {
+		} else if (["returnWorkQueueDraft", "moveWorkQueueItem", "cancelWorkQueueItem", "deleteWorkQueueItem", "retryWorkQueueItem"].includes(op)) {
 			const item = items.find(i => i.id === args.itemId);
 			const b = args.body ?? args;
 			lab.actions.push({ op, ...args });
 			const reject = () => { reply({ status: 409, body: {} }); return true; };
 			if (!item || item.revision !== b.revision) return reject();
-			if (op === "cancelWorkQueueItem") {
+			if (op === "retryWorkQueueItem") {
+				if (!item.error || item.phase !== "stopping") return reject();
+				Object.assign(item, { error: undefined, revision: item.revision + 1 });
+			} else if (op === "cancelWorkQueueItem" && item.canCancelFollowup) {
+				Object.assign(item, { canCancelFollowup: false, revision: item.revision + 1 });
+			} else if (op === "cancelWorkQueueItem") {
 				if (item.state !== "in_progress") return reject();
 				Object.assign(item, { cancelRequested: true, phase: "stopping", revision: item.revision + 1 });
 			} else if (item.state !== "pending") return reject();
@@ -169,24 +174,24 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await capture("queue-cover");
 	await row.focus();
 	await page.keyboard.press("Enter");
-	await button(/Open lead task/).waitFor();
+	await button("Lead").waitFor();
 	await capture("queue-detail");
 	await unfold();
 	await capture("queue-expanded");
-	await button(/Open lead task/).click();
+	await button("Lead").click();
 	await page.getByLabel(/^Message /).waitFor();
 	await button(/^Choose view/).click();
 	await button("Results").click();
 	await button(/View queue item/).click();
-	await button(/Open lead task/).waitFor();
+	await button("Lead").waitFor();
 	await back();
 	await button(/View queue item/).waitFor();
 	await back();
-	await button(/Open lead task/).waitFor();
+	await button("Lead").waitFor();
 	await button(/Verify trail permissions/).last().click();
 	await page.getByText("Prerequisites", { exact: true }).waitFor();
 	await back();
-	await button(/Open lead task/).waitFor();
+	await button("Lead").waitFor();
 	await back();
 	await row.waitFor();
 	assert.equal(await page.getByRole("heading", { name: "Lane overview" }).count(), 0);
@@ -252,8 +257,15 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	assert(await page.locator(".queue-row").count() <= 30);
 	await page.getByLabel("Search history").fill("959");
 	await button(/Review survey 959/).click();
-	await page.getByText("Completed · Revision 3").waitFor();
+	await page.locator('.work-item [data-anchor="title"]').getByText("Completed", { exact: true }).waitFor();
+	await button(/^Choose view · Work item .*Revision 3/).waitFor();
 	assert.equal(await button("Save draft").count(), 0);
+	await button("More").click();
+	assert.equal(await button("Delete work item").count(), 0);
+	await button("Cancel follow-up").click();
+	await page.getByRole("dialog").getByText(/successful outcome stays recorded/).waitFor();
+	await button("Go back").click();
+	assert.deepEqual(await page.evaluate(() => window.editorLab.actions), []);
 	await back();
 	await button("Close search").click();
 	await button(/^Choose view/).click();

@@ -122,6 +122,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		await metrics(false);
 		await returnTo(saved);
 	}
+	await button("More").click();
 	await button("Edit work item").tap();
 	const editor = page.getByRole("dialog", { name: "Edit work item", exact: true });
 	const inEditor = editor.getByRole("button", { name: /Preview Field report.md.*Saved on host/ });

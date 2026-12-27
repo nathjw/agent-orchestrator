@@ -313,14 +313,16 @@ it("follows the selected item through admission and refuses to retry a stale fai
 	await reply();
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item: failed });
-	fireEvent.click(button("Retry"));
+	more("Retry");
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Retry" }));
 	const admitted = { ...row, state: "in_progress", phase: "starting", revision: 5, prompt: "Go north" };
 	await reply({ item: admitted });
 	expect(calls).not.toContain("retryWorkQueueItem");
 	expect(calls.slice(-2).sort()).toEqual(["getProjectWorkQueue", "getWorkQueueItem"]);
 	await reply({ item: admitted }, 200, "getWorkQueueItem");
-	expect(screen.getByText("Starting · Revision 5")).toBeVisible();
+	expect(button(/Choose view · Work item.*Revision 5/)).toBeVisible();
+	expect(screen.getByText("Starting")).toBeVisible();
+	header("More");
 	expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
@@ -497,7 +499,7 @@ it("checks the whole position again when the scheduler admits the neighbour duri
 	await reply();
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item });
-	fireEvent.click(button("Move down"));
+	more("Move down");
 	expect(screen.getByRole("dialog")).toHaveTextContent(/may start immediately/);
 	fireEvent.click(button("Move item"));
 	await reply({ item });
@@ -513,7 +515,8 @@ it("disables item writes offline and refuses deletion when the host admitted it 
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item: { ...row, prompt: "Go north" } });
 	act(() => client.invalidate());
-	for (const action of ["Return to draft", "Move", "Delete work item"]) expect(button(action)).toBeDisabled();
+	header("More");
+	for (const action of ["Return to draft", "Move to lane or position", "Delete work item"]) expect(button(action)).toBeDisabled();
 	act(() => client.reconciled(client.version));
 	fireEvent.click(button("Delete work item"));
 	expect(screen.getByRole("dialog")).toHaveTextContent(row.title!);
@@ -530,7 +533,7 @@ it("reconciles a lost cancellation receipt without repeating the request or dele
 	await reply();
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item: running });
-	fireEvent.click(button("Cancel work"));
+	more("Cancel work");
 	const dialog = within(screen.getByRole("dialog"));
 	expect(dialog.getByText(/task agents and reviewers/)).toBeVisible();
 	const confirm = dialog.getByRole("button", { name: "Cancel work" });
@@ -544,7 +547,135 @@ it("reconciles a lost cancellation receipt without repeating the request or dele
 	await reply(snapshot, 200, "getProjectWorkQueue");
 	act(() => client.reconciled(client.version));
 	expect(screen.getByText(/Stopping the team/)).toBeVisible();
+	header("More");
 	expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();
 	expect(screen.queryByRole("button", { name: "Delete work item" })).toBeNull();
 	expect(calls.filter(op => op === "cancelWorkQueueItem")).toHaveLength(1);
+});
+
+it("reads inert Markdown and exposes the exact source, including whitespace and unsupported content", async () => {
+	const { reply, calls } = fixture();
+	const prompt = [
+		"## Plan", "", "One  **crossing**\nsecond line", "", "- first", "- second", "",
+		"~~~sh", "  echo '<b>test</b>'", "~~~", "",
+		"| Route | Status |", "| --- | --- |", "| North | Open |", "",
+		"<img src=x onerror=alert(1)>", "", "![remote](https://invalid.test/a.png)",
+		"https://invalid.test/auto <https://invalid.test/auto> [unsafe](javascript:alert(1))",
+		"[Map](https://invalid.test/explicit)  ", "",
+	].join("\n");
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, prompt } });
+	const article = screen.getByRole("article");
+	expect(article.querySelector("strong")?.textContent).toBe("crossing");
+	expect(article.querySelector("pre code")?.textContent).toBe("  echo '<b>test</b>'");
+	expect(article.querySelectorAll("li")).toHaveLength(2);
+	expect(article.querySelector("td")).toHaveTextContent("North");
+	expect(article.querySelector("a, img, script, b")).toBeNull();
+	expect(within(article).getAllByRole("button")).toHaveLength(1);
+	const count = calls.length;
+	fireEvent.click(button("Map"));
+	expect(screen.getByLabelText(/Address · select/)).toHaveValue("https://invalid.test/explicit");
+	fireEvent.click(button("Close Link destination"));
+	more("View source");
+	expect(screen.getByRole("dialog").querySelector(".literal")?.textContent).toBe(prompt);
+	expect(calls).toHaveLength(count);
+});
+
+it("keeps oversized text intact and distinguishes duplicate titles on both surfaces", async () => {
+	const { snapshot, reply } = fixture();
+	snapshot.items.push({ ...row, id: "second" });
+	await reply();
+	expect(button(/Collect samples.*second/)).toBeVisible();
+	fireEvent.click(button(/Collect samples.*first/));
+	const prompt = "**start**" + "x".repeat(102400) + "\nend";
+	await reply({ item: { ...row, prompt } });
+	const pane = within(screen.getByRole("region", { name: "Work item" }));
+	expect(pane.getByRole("article").textContent).toBe(prompt);
+	expect(pane.getByText(/Serial · first/)).toBeVisible();
+});
+
+it("declines a delete without a request and rechecks a newly linked dependent before any write", async () => {
+	const { reply, calls } = fixture();
+	const item = { ...row, prompt: "Keep this" };
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	const count = calls.length;
+	more("Delete work item");
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Collect samples · Revision 4.*cannot be undone/);
+	fireEvent.click(button("Cancel"));
+	expect(calls).toHaveLength(count);
+	more("Delete work item");
+	fireEvent.click(button("Delete item"));
+	await reply({ item: { ...item, dependents: [{ ...row, id: "two" }] } });
+	expect(calls).not.toContain("deleteWorkQueueItem");
+	expect(within(screen.getByRole("region", { name: "Work item" })).getByText(/Remove the links in Dependent work/)).toBeVisible();
+});
+
+it.each([{ createdAt: "replacement" }, { error: "Different failure" }, { dependencies: [active] }])(
+	"refuses a same-revision retry after a change to the reviewed operation %j", async patch => {
+		const { reply, calls } = fixture();
+		const failed = { ...row, prompt: "Check crossing", error: "Launch failed" };
+		await reply();
+		fireEvent.click(button(/Collect samples/));
+		await reply({ item: failed });
+		more("Retry");
+		fireEvent.click(button("Retry"));
+		await reply({ item: { ...failed, ...patch } });
+		expect(calls).not.toContain("retryWorkQueueItem");
+		expect(within(screen.getByRole("region", { name: "Work item" })).getByText(/item changed. Review the latest revision/)).toBeVisible();
+	});
+
+it("never substitutes a replacement for the selected row", async () => {
+	const { reply } = fixture();
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item: { ...row, createdAt: "tomorrow", prompt: "Replacement content" } });
+	expect(screen.getByText(/host replaced this item/)).toBeVisible();
+	expect(screen.queryByText("Replacement content")).toBeNull();
+	header("More");
+	expect(screen.queryByRole("button", { name: "Edit work item" })).toBeNull();
+});
+
+it("does not guess a final neighbour in a partial lane or move past a replaced target", async () => {
+	const { reply, snapshot, calls } = fixture();
+	const item = { ...row, prompt: "Collect" };
+	const next = { ...row, id: "second", position: 3, title: "Second" };
+	snapshot.items.push(next);
+	snapshot.hasMore = true;
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	header("More");
+	expect(button("Move down")).toBeDisabled();
+	expect(button("Move down")).toHaveAccessibleDescription(/Position unavailable/);
+	fireEvent.click(button("Move to lane or position"));
+	fireEvent.change(screen.getByLabelText("Place before"), { target: { value: "second" } });
+	fireEvent.click(button("Move item"));
+	await reply({ item });
+	snapshot.items[1].createdAt = "tomorrow";
+	await reply();
+	expect(calls).not.toContain("moveWorkQueueItem");
+	expect(within(screen.getByRole("region", { name: "Work item" })).getByText(/order changed/)).toBeVisible();
+});
+
+it("rechecks follow-up ownership and leaves completed history intact", async () => {
+	const { snapshot, reply, calls } = fixture();
+	snapshot.items = [{ ...followup }];
+	await reply();
+	choose("History");
+	fireEvent.click(button(/Released brief/));
+	const item = { ...followup, prompt: "Recorded outcome" };
+	await reply({ item });
+	header("More");
+	expect(screen.queryByRole("button", { name: "Delete work item" })).toBeNull();
+	fireEvent.click(button("Cancel follow-up"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/successful outcome stays recorded/);
+	fireEvent.click(button("Cancel follow-up"));
+	await reply({ item });
+	snapshot.items[0].canCancelFollowup = false;
+	await reply();
+	expect(calls).not.toContain("cancelWorkQueueItem");
+	expect(screen.getByText("Recorded outcome")).toBeVisible();
 });

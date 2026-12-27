@@ -5,7 +5,7 @@ import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
@@ -105,7 +105,7 @@ function Bubble({ message, turn, name, receipt, quote, open, handle, preview, ca
 		</div>
 		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
 			<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>)}
-		<div ref={content}><ChatMarkdown text={body} open={open} /></div>
+		<div ref={content}><Markdown text={body} open={open} /></div>
 		{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
 		{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
 			handle={handle} open={preview} />}
@@ -241,7 +241,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 	return <>
 		{reason && <small>Read-only · {reason}</small>}
-		<div className="thread">
+		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
@@ -273,7 +273,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 								item.activityKind.replace("_", " ") + " · " + item.status}</small>}
 						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 							client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
-							<ChatMarkdown text={text} open={visit} />
+							<Markdown text={text} open={visit} />
 						</>}
 					</article>;
 				})}

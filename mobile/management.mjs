@@ -8,6 +8,11 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	const tap = name => button(name).tap();
 	const confirm = (name, action) => dialog(name).getByRole("button", { name: action, exact: true }).tap();
 	const detail = page.getByLabel("Work item", { exact: true });
+	const more = async name => { await tap("More"); await tap(name); };
+	const revision = async (phase, number = "") => {
+		await detail.locator('[data-anchor="title"]').getByText(phase, { exact: true }).waitFor();
+		await button(new RegExp("^Choose view · Work item .*Revision " + number)).waitFor();
+	};
 	const status = pattern => detail.getByText(pattern).first().waitFor();
 	const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 	const checkReturnedRow = async (moved, scenario) => {
@@ -18,7 +23,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	};
 	const openQueue = async () => {
 		await tap(/River Atlas/);
-		if (!before) await button("Menu").click();
+		await button("Menu").click();
 		await tap("Queue");
 	};
 	const enter = async (anchor, focus = false) => {
@@ -29,22 +34,27 @@ export async function checkManagement({ page, button, before, capture, back, cov
 			await page.waitForFunction(id => JSON.parse(sessionStorage.getItem("view"))?.entries.some(([, v]) => v?.item === id && v.top > 0), anchor);
 		}
 		await row("contrast").tap();
-		await status(/Draft · Revision/);
+		await revision("Draft");
 	};
-	await enter();
-	for (const [size, resize] of [["compact", cover], ["expanded", unfold]]) {
-		await resize();
-		await capture((before ? "before-" : "") + "proposal-" + size);
-	}
-	await cover();
+	await openQueue();
+	await checkBrief({ page, button, row, detail, capture, before, back, settle });
 	if (before) {
 		await back();
+		await cover();
 		await row("crossings").tap();
 		await button(/Open lead task/).waitFor();
 		await capture("before-running");
 		return;
 	}
-	await tap("Review & approve");
+	await page.addInitScript(() => sessionStorage.clear());
+	await page.reload();
+	await enter();
+	for (const [size, resize] of [["compact", cover], ["expanded", unfold]]) {
+		await resize();
+		await capture("proposal-" + size);
+	}
+	await cover();
+	await tap("Review");
 	await dialog("Approve this work?").waitFor();
 	await capture("approval-compact");
 	await unfold();
@@ -61,9 +71,10 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await cover();
 	await back();
 	await row("crossings").tap();
-	await button(/Open lead task/).waitFor();
+	await button("Lead").waitFor();
+	await detail.getByText("Input needed", { exact: true }).filter({ visible: true }).waitFor();
 	await capture("running");
-	await tap("Cancel work");
+	await more("Cancel work");
 	await capture("cancel-team");
 	await page.keyboard.press("Tab");
 	assert(await button("Close Cancel running work?").evaluate(el => el === document.activeElement));
@@ -71,20 +82,33 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	assert(await button("Go back").evaluate(el => el === document.activeElement));
 	await confirm("Cancel running work?", "Cancel work");
 	await status(/Stopping the team/);
+	await tap("More");
 	assert.equal(await button("Delete work item").count(), 0);
+	await back();
 	await page.evaluate(() => {
-		Object.assign(window.editorLab.items[0], { state: "completed", phase: "completed", outcome: "cancelled", revision: 5 });
+		window.editorLab.items[0].error = "Manual intervention required: shutdown interrupted.";
 		window.change();
 	});
-	await status(/Cancelled · Revision 5/);
+	await status(/shutdown interrupted/);
+	await more("Retry");
+	await dialog("Retry this operation?").getByText(/continue shutdown/).waitFor();
+	await confirm("Retry this operation?", "Retry");
+	await status(/Retry requested/);
+	assert.deepEqual(await page.evaluate(() => window.editorLab.actions.map(a => [a.op, a.body.revision])),
+		[["cancelWorkQueueItem", 3], ["retryWorkQueueItem", 4]]);
+	await page.evaluate(() => {
+		Object.assign(window.editorLab.items[0], { state: "completed", phase: "completed", outcome: "cancelled", revision: 6 });
+		window.change();
+	});
+	await revision("Cancelled", 6);
 	await back();
 	await row("licences").tap();
 	await status(/Prerequisite cancelled/);
 	await back();
-	if (!before) await button(/^Choose view/).click();
+	await button(/^Choose view/).click();
 	await tap("History");
 	await row("crossings").waitFor();
-	if (!before) await button(/^Choose view/).click();
+	await button(/^Choose view/).click();
 	await tap("All work");
 	// Repeat the same CRUD journey at each width, starting with a fresh project.
 	// The previous page can checkpoint on unload. Reset in the new document
@@ -99,17 +123,17 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	});
 	await enter();
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
-	await tap("Continue phone edits");
+	await more("Continue phone edits");
 	await brief.fill("Saved phone edits");
 	await back();
-	await status(/Draft · Revision/);
+	await revision("Draft");
 	await back();
 	const copy = button(/Open phone copy.*contrast/);
 	const returnFromCopy = async () => {
 		await copy.tap();
 		assert.equal(await brief.inputValue(), "Saved phone edits");
 		await back();
-		await status(/Draft · Revision/);
+		await revision("Draft");
 		await back();
 		await settle();
 	};
@@ -143,13 +167,13 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await field("Title").fill("Review survey notes");
 		await brief.fill("Check the new survey notes.");
 		await tap("Save draft");
-		await status(/Draft · Revision 1/);
+		await revision("Draft", 1);
 		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Review survey notes").id);
 		if (move) {
-			await tap("Move");
+			await more("Move to lane or position");
 			await field("Destination lane").selectOption("lane-1");
 			await tap("Move item");
-			await status(/Research · /);
+			await button(/^Choose view · Work item · Research · Revision/).waitFor();
 		}
 		await back();
 		await row(id).waitFor();
@@ -167,7 +191,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		for (let i = 0; i < 12; i++) lab.items.push({ ...template, id: "tile-" + i, position: i + 3 });
 	});
 	await enter("tiles");
-	await tap("Move up");
+	await more("Move up");
 	await tap("Move item");
 	await page.waitForFunction(() => !!window.editorLab.release);
 	await back();
@@ -190,10 +214,10 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		if (scenario.endsWith("page two")) await fillResearch();
 		await page.evaluate(scenario => { window.editorLab.delayMove = scenario !== "page two"; }, scenario);
 		await enter(scenario === "page two" ? "crossings" : undefined, focused);
-		await tap("Move");
+		await more("Move to lane or position");
 		await field("Destination lane").selectOption("lane-1");
 		await tap("Move item");
-		if (scenario === "page two") await status(/Research · contrast/);
+		if (scenario === "page two") await button(/^Choose view · Work item · Research · Revision/).waitFor();
 		else await page.waitForFunction(() => !!window.editorLab.release);
 		await back();
 		if (scenario === "moved on") await tap("Search");
@@ -219,34 +243,35 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await resize();
 		await page.reload();
 		await enter();
-		await tap("Review & approve");
+		await tap("Review");
 		await dialog("Approve this work?").waitFor();
 		await button("Mark pending").evaluate(el => { el.click(); el.click(); });
 		await status(/Pending item saved/);
 		assert.equal(await page.evaluate(() => window.editorLab.writes.length), 1);
-		await tap("Move");
+		await more("Move to lane or position");
 		await field("Destination lane").selectOption("lane-1");
 		await field("Place before").selectOption("labels");
 		await dialog("Move work item").getByText(/lane paused/).waitFor();
 		await capture("move-" + layout);
 		await page.keyboard.press("Escape");
-		assert(await button("Move").evaluate(el => el === document.activeElement));
+		assert(await button("More").evaluate(el => el === document.activeElement));
 		await page.keyboard.press("Enter");
+		await button("Move to lane or position").press("Enter");
 		await field("Destination lane").selectOption("lane-1");
 		await field("Place before").selectOption("labels");
 		await tap("Move item");
-		await status(/Research · contrast/);
+		await button(/^Choose view · Work item · Research · Revision/).waitFor();
 		await back();
 		await capture("moved-" + layout);
 		assert.ok(await row("contrast").evaluate(el => el === document.activeElement));
 		await row("contrast").press("Enter");
-		await tap("Move down");
+		await more("Move down");
 		await tap("Move item");
-		await status(/Revision 6/);
+		await button(/Choose view · Work item .*Revision 6/).waitFor();
 		assert.equal(await page.evaluate(() => window.editorLab.actions.at(-1).body.afterId), "labels");
-		await tap("Move up");
+		await more("Move up");
 		await tap("Move item");
-		await status(/Revision 7/);
+		await button(/Choose view · Work item .*Revision 7/).waitFor();
 		await back();
 		await tap("More");
 		await tap("Manage lanes");
@@ -261,11 +286,11 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await tap("Attach files");
 		await button(/Preview Field report/).waitFor();
 		await tap("Save draft");
-		await status(/Draft · Revision 1/);
-		await tap("Edit work item");
+		await revision("Draft", 1);
+		await more("Edit work item");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Verify seasonal river closures.");
 		await tap("Save draft");
-		await status(/Draft · Revision 2/);
+		await revision("Draft", 2);
 		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Check route").id);
 		await back();
 		await settle();
@@ -289,27 +314,30 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		assert.equal(await page.evaluate(() => window.editorLab.items.filter(i => i.title === "Publish route").length), 1);
 		await back();
 		await row(id).tap();
-		await tap("Review & approve");
+		await tap("Review");
 		const approval = dialog("Approve this work?");
 		await approval.getByText(/lane paused/).waitFor();
 		await approval.getByText("Verify seasonal river closures.").waitFor();
 		await approval.getByText(/Field report.md/).waitFor();
 		await tap("Mark pending");
 		await status(/Pending item saved/);
-		await tap("Return to draft");
+		await more("Return to draft");
 		if (layout === "expanded") await capture("return-draft");
 		await confirm("Return to draft?", "Return to draft");
-		await status(/Draft · Revision 4/);
+		await revision("Draft", 4);
+		await tap("More");
 		assert(await button("Delete work item").isDisabled());
+		await button("Delete work item").getByText(/Open Dependent work/).waitFor();
+		await back();
 		await detail.getByRole("button", { name: /Publish route/ }).tap();
-		await tap("Edit work item");
+		await more("Edit work item");
 		await tap(/Remove prerequisite Check route/);
 		await tap("Review pending");
 		await tap("Save pending");
 		await status(/Pending item saved/);
 		await back();
-		await status(/Draft · Revision 4/);
-		await tap("Delete work item");
+		await revision("Draft", 4);
+		await more("Delete work item");
 		await dialog("Delete work item?").getByText("Check route").waitFor();
 		if (layout === "compact") await capture("delete-item");
 		await back();
@@ -317,6 +345,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 			window.aoWindow = { scale: 1.4, ime: false };
 			window.dispatchEvent(new Event("ao-window"));
 		});
+		await tap("More");
 		assert(await button("Move down").evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.offsetHeight >= 48));
 		await metrics(false);
 		await tap("Delete work item");
@@ -333,4 +362,124 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Check route")), false);
 	}
 	console.log("Compact and expanded queue management, approval conflict, recovery, keyboard, Back and cancellation passed");
+}
+
+async function checkBrief({ page, button, row, detail, capture, before, back, settle }) {
+	const prompt = "Check each **crossing** against the field notes. Flag seasonal closures and return a short report with the safest route.\n\n" +
+		"## What to check\n\n- Compare both approaches after rain.\n- Mark flooded crossings on the map.\n\n" +
+		"| Crossing | Status |\n| --- | --- |\n| North | Open |\n| South | Flooded |";
+	const prefix = before ? "before" : "after";
+	await page.evaluate(prompt => { window.editorLab.proposal.prompt = prompt; }, prompt);
+	await row("contrast").tap();
+	const brief = detail.locator('[data-anchor="brief"]');
+	await brief.waitFor();
+	await page.evaluate(() => document.fonts.ready);
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		await settle();
+		const metrics = await brief.evaluate(el => {
+			const range = document.createRange();
+			range.selectNodeContents(el.querySelector("p") ?? el);
+			const line = range.getClientRects()[0];
+			const pane = el.closest(".reading").getBoundingClientRect();
+			const hit = x => el.contains(document.elementFromPoint(x, line.top + line.height / 2));
+			return { y: line.y, visible: line.top >= pane.top && line.bottom <= pane.bottom && hit(line.left + 1) && hit(line.right - 1),
+				width: pane.width, bottom: pane.bottom };
+		});
+		console.log(prefix, width, metrics);
+		await capture(prefix + "-brief-" + width);
+		if (!before) {
+			assert.ok(metrics.visible && metrics.y <= 165 && metrics.width === width && metrics.bottom === height);
+			assert.ok(await detail.evaluate(el => {
+				const box = el.getBoundingClientRect();
+				return el.contains(document.elementFromPoint(box.left + box.width / 2, box.bottom - 1)) &&
+					!el.querySelector("button.danger") && el.scrollWidth === el.clientWidth;
+			}));
+			assert.equal(await button("Delete work item").count(), 0);
+			assert.equal(await brief.locator("strong").innerText(), "crossing");
+			assert.equal(await brief.locator("table tr").count(), 3);
+		}
+	}
+	if (!before) {
+		await button("More").tap();
+		await capture("brief-menu");
+		await button("View source").tap();
+		assert.equal(await page.getByRole("dialog").locator(".literal").textContent(), prompt);
+		await back();
+		await button("Review").tap();
+		const review = page.getByRole("dialog", { name: "Approve this work?" });
+		await review.waitFor();
+		assert.equal(await review.getByLabel("Brief to send").textContent(), prompt);
+		await back();
+		assert.equal(await page.getByRole("textbox", { name: "Brief", exact: true }).inputValue(), prompt);
+		await back();
+		assert.deepEqual(await page.evaluate(() => window.editorLab.writes), []);
+	}
+	await page.setViewportSize({ width: 351, height: 758 });
+	await back();
+	const title = "Improve contour contrast across the northern and western trail networks";
+	const large = (prompt + "\n\n" + "Check the route. ".repeat(4300)).slice(0, 70 * 1024);
+	await page.evaluate(({ title, large }) => Object.assign(window.editorLab.proposal, { title, prompt: large }), { title, large });
+	await row("contrast").tap();
+	const heading = detail.getByRole("heading", { name: title });
+	await heading.waitFor();
+	await settle();
+	const lines = await heading.evaluate(el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight));
+	console.log(prefix, "title lines", lines);
+	await capture(prefix + "-long");
+	if (before) return;
+	assert.equal(lines, 3);
+	assert.equal(await brief.locator("strong").innerText(), "crossing");
+	assert.ok((await brief.innerText()).length > 70000);
+	const jump = async name => {
+		await button(/^Choose view · Work item/).tap();
+		await button(name).tap();
+		await settle();
+	};
+	await jump("Saved files · 1");
+	assert.ok(await detail.evaluate(el => el.scrollTop > 10000));
+	const saved = button(/Preview Crossings.csv/);
+	const dependency = button(/Verify trail permissions/);
+	for (const opener of [saved, dependency]) {
+		if (opener === dependency) await jump("Dependent work · 1");
+		const top = (await opener.boundingBox()).y;
+		assert.ok(top >= 52 && top < 710);
+		await opener.tap();
+		if (opener === saved) {
+			await page.getByText(/North,Open,Use footbridge/).waitFor();
+			await capture("brief-file");
+		} else await detail.getByRole("heading", { name: "Verify trail permissions" }).waitFor();
+		await back();
+		await heading.waitFor();
+		await settle();
+		assert.ok(await opener.evaluate(el => el === document.activeElement));
+		assert.ok(Math.abs((await opener.boundingBox()).y - top) < 2);
+	}
+	await jump("Execution details");
+	await detail.getByText(/Project orchestrator · lab-1/).waitFor();
+	await settle();
+	assert.ok((await detail.getByText(/Project orchestrator · lab-1/).boundingBox()).y < 700);
+	await capture("brief-details");
+	await jump("Brief");
+	assert.ok(await detail.evaluate(el => el.scrollTop < 20));
+	await back();
+	await page.evaluate(() => {
+		const previous = window.editorLab.items.find(i => i.id === "export");
+		Object.assign(previous, { canCancelFollowup: true, leadSessionId: "river-199", outcome: "completed" });
+	});
+	await button("More").tap();
+	await button("Refresh queue").tap();
+	await button(/^Choose view/).tap();
+	await button("History").tap();
+	await row("export").tap();
+	await button("More").tap();
+	await button("Cancel follow-up").tap();
+	await page.getByRole("dialog", { name: "Cancel follow-up?" }).getByRole("button", { name: "Cancel follow-up", exact: true }).tap();
+	await detail.getByText(/Cancellation requested/).waitFor();
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	await detail.locator('[data-anchor="title"]').getByText("Completed", { exact: true }).waitFor();
+	await button("More").tap();
+	assert.equal(await button("Cancel follow-up").count(), 0);
+	assert.equal(await button("Delete work item").count(), 0);
+	await back();
 }
