@@ -66,13 +66,16 @@ function fixture() {
 	const project = { id: "lab", name: "River", kind: "scratch" as const, folderMissing: false, path: "", sessionPrefix: "lab" };
 	const calls: string[] = [];
 	const writes: unknown[] = [];
-	const replies: ((body: unknown, status?: number) => void)[] = [];
+	const replies: ((body: unknown, status?: number | string) => void)[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const msg = JSON.parse(raw);
 		if (msg.op === "cancel" || msg.op === "checkpoint") return;
 		calls.push(msg.op);
 		if (msg.op === "setProjectWorkQueueRunning" || msg.op === "updateWorkQueueLane") writes.push(msg.args.body);
-		replies.push((body, status = 200) => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, body, status }) })));
+		replies.push((body, status = 200) => {
+			const response = typeof status === "string" ? { failure: status } : { body, status };
+			port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, ...response }) }));
+		});
 	} };
 	const scope = { handle: "phone", generation: "one" };
 	const client = new PairedClient(port, scope, vi.fn());
@@ -83,7 +86,7 @@ function fixture() {
 	</Workspace>);
 	fireEvent.click(button(/River/));
 	fireEvent.click(button("Queue"));
-	async function reply(body: unknown = snapshot, status = 200, op = calls.at(-1)!) {
+	async function reply(body: unknown = snapshot, status: number | string = 200, op = calls.at(-1)!) {
 		await act(async () => replies[calls.lastIndexOf(op)](body, status));
 	}
 	return { calls, reply, snapshot, client, writes };
@@ -213,7 +216,7 @@ it("identifies an incompatible queue snapshot and refuses cross-project rows", a
 	expect(screen.queryByRole("button", { name: "Stop queue" })).toBeNull();
 });
 
-it("reconciles a lost combined reply and early invalidation without a second write", async () => {
+it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early invalidation without a second write", async failure => {
 	const { calls, reply, snapshot, client, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
@@ -221,14 +224,16 @@ it("reconciles a lost combined reply and early invalidation without a second wri
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "2" } });
 	fireEvent.click(button("Save changes"));
 	act(() => client.invalidate());
-	await reply({}, 504);
+	Object.assign(snapshot.lanes[0], { name: "North", maxConcurrency: 2 });
+	await reply({}, failure);
 	await act(async () => client.reconciled(client.version));
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	await reply({}, 503);
 	expect(button("Review again")).toBeDisabled();
 	fireEvent.click(button("Refresh lanes"));
-	Object.assign(snapshot.lanes[0], { name: "North", maxConcurrency: 2 });
 	await reply();
+	expect(client.laneUpdatesUnavailable).toBe(false);
+	expect(screen.queryByText(/Update AO on the host/)).toBeNull();
 	expect(screen.getByText("The host now matches your change.")).toBeVisible();
 	fireEvent.click(button("Review again"));
 	expect(button("Save changes")).toBeDisabled();

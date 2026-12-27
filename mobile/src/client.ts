@@ -148,7 +148,9 @@ export class HostError extends Error {
 	get unsupported() {
 		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
 			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
-			this.failure === "INCOMPATIBLE";
+			// Native decoding can fail after the lane PUT committed. Only an
+			// explicit missing route should disable further guarded edits.
+			this.failure === "INCOMPATIBLE" && this.operation !== "updateWorkQueueLane";
 	}
 }
 
