@@ -21,13 +21,13 @@ function references(refs: Reference[], handle: string, open: (target: Artifact) 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav, refreshTask, stale, recovery }: Props & { recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean }) {
+export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked }: Props & { teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean }) {
 	const project = row.projectId ?? "";
 	const scope = { project, instance: instance(row), form: "results" };
 	const { open, viewer } = useEvidence(scope, client);
 	const planning = row.taskType === "planning" && !row.taskParentId;
 	return <>
-		{planning && <PlanningResults key={scope.instance} lead={row} {...{ nav, client, refreshTask, stale, recovery }} />}
+		{planning && <PlanningResults key={scope.instance} lead={row} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked }} />}
 		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
 		{row.artifactFiles?.map(file => <button key={file.path} data-anchor={file.path} className="secondary result-file"
 			onClick={() => open({ handle: host.handle, project, sessionId: row.id, artifactId: file.id,

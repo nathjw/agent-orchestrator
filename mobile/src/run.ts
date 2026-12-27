@@ -57,7 +57,7 @@ export function gateId(run: Run, step: Step) {
 export function reviewId(lead: Session, { task, run }: Inspection, step: Step) {
 	return JSON.stringify([lead.projectId, instance(lead), task.revision, run.revision, run.workflowRef, gateId(run, step),
 		run.topology, step.name, step.location, step.choices, step.requireNotes, step.draft, step.target, step.subjects, step.candidate,
-		step.previous, step.detail, step.inputVersions, step.sourceEvidence, step.request]);
+		step.previous, step.detail, step.inputVersions, step.sourceEvidence, step.request, step.receipt, step.receiptId]);
 }
 
 export function validation(step: Step, choice: string, notes: string) {

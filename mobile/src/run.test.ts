@@ -59,7 +59,7 @@ it("requires a fresh identical task, gate and evidence before returning the exac
 	await expect(check({ getTaskWorkflow: { task: { ...task, revision: 8 } } })).rejects.toThrow();
 	await expect(check({ getSession: { session: { ...lead, createdAt: "replaced" } } })).rejects.toThrow();
 	await expect(check({ getTaskCostLimit: { ...state.getTaskCostLimit, stopPending: true } })).rejects.toThrow();
-	for (const patch of [{ detail: "changed" }, { attempt: 2 }, { revision: 1 }, { status: "settled" }])
+	for (const patch of [{ detail: "changed" }, { receipt: "accepted" as const }, { receiptId: "other" }, { attempt: 2 }, { revision: 1 }, { status: "settled" }])
 		await expect(check({ getWorkflowRun: { ...run, steps: [{ ...gate, ...patch }] } })).rejects.toThrow();
 });
 

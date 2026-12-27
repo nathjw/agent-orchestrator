@@ -322,13 +322,22 @@ select {
 .queue-reader .reader-tools { flex-wrap: nowrap; }
 .queue-reader article { line-height: 1.5; }
 
-.delivery { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--pad); gap: .625rem; }
+.delivery { gap: .5rem; }
+.delivery > strong { font-size: 1.125rem; line-height: 1.4; }
+.delivery[aria-label="Previous delivery"], .result-ref { border-top: 1px solid var(--border); padding-top: .625rem; }
+.result-ref button { padding: .375rem .25rem; text-align: start; }
+.result-ref .result-file { background: transparent; border: 0; }
+.result-ref .ghost { font-size: .9375rem; }
+.summary:has(.delivery), .acceptance, .decision-review { gap: .625rem; }
+/* At keyboard heights the review and its actions must scroll together. */
+.short .small .sheet-content:has(.acceptance, .decision-review) { overflow: auto; }
+.short .small .sheet-body:has(.acceptance, .decision-review) { flex: none; overflow: visible; }
 .delivery > strong, .result-ref blockquote { white-space: pre-wrap; }
 .result-ref blockquote { margin: .5rem 0; border-inline-start: 3px solid var(--border); padding-inline-start: .75rem; }
 .result-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
 .result-actions button { padding-inline: .375rem; font-size: .875rem; }
 .result-accepted { color: var(--green); }
-[data-anchor="result-state"] small, .acceptance small { display: block; }
+.acceptance small { display: block; }
 
 .nav-icon { display: flex; position: relative; }
 .nav-icon b {

@@ -3,7 +3,9 @@ import { HostError, type PairedClient, type Session, type Workflow } from "./cli
 import { canQuote, readPage } from "./conversation";
 import { archived, instance, title, valid } from "./discovery";
 import { versions, type Artifact } from "./Evidence";
-import { itemTitle, type Queue } from "./queue";
+import { commandOrder, type Step } from "../../frontend/src/renderer/lib/workflow-run";
+import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
+import { attention, itemTitle, type Queue } from "./queue";
 
 export type Delivery = components["schemas"]["DomainPlanningResult"];
 export type Reference = components["schemas"]["DomainPlanningReference"];
@@ -37,9 +39,22 @@ export async function readRun(api: PairedClient, task: Workflow, signal: AbortSi
 	return body;
 }
 
+// A refused delivery can be settled without being superseded. Only its
+// replacement on the same execution path can satisfy that submission.
+export function currentAgents(steps: Step[]) {
+	const latest = new Map<string, Step>();
+	for (const step of steps) {
+		if (step.kind !== "agent" || step.superseded || !step.path) continue;
+		const previous = latest.get(step.path);
+		if (!previous || commandOrder(step, previous) > 0) latest.set(step.path, step);
+	}
+	return steps.filter(s => s.kind === "agent" && !s.superseded && (!s.path || latest.get(s.path) === s));
+}
+
 export function runBlocked(run?: components["schemas"]["WorkflowInspection"]) {
 	return !run?.currentEpoch || !!run.exit || !!run.hold || !!run.blockers?.length ||
-		run.steps.some(s => s.control || s.status === "gate");
+		run.steps.some(s => !s.superseded && (s.control || s.status === "gate" || s.status === "missing evidence")) ||
+		currentAgents(run.steps).some(s => !confirmed(s));
 }
 
 export function acceptanceBlock(lead: Session, task: Workflow, queue?: Queue) {
@@ -66,7 +81,13 @@ export function impact(task: Workflow, queue?: Queue) {
 	const waiting = queue.items.filter(i => i.state === "pending" && !i.draft &&
 		(i.laneId === item.laneId || i.dependencies?.some(d => d.id === item.id)));
 	return { id: item.id, title: itemTitle(item), revision: item.revision, lane: lane?.name, paused: lane?.paused,
-		waiting: waiting.map(i => ({ id: i.id, title: itemTitle(i), revision: i.revision })), partial: queue.hasMore };
+		partial: queue.hasMore, waiting: waiting.map(i => {
+			const target = queue.lanes.find(l => l.id === i.laneId);
+			const outstanding = i.dependencies?.some(d => d.id !== item.id && (d.state !== "completed" || d.outcome !== "completed"));
+			const reason = attention(i) ? "Needs attention" : !target ? "Lane unavailable" : target.paused ? "Lane paused" :
+				outstanding ? "Other prerequisites remain" : undefined;
+			return { id: i.id, title: itemTitle(i), revision: i.revision, lane: target?.name, reason };
+		}) };
 }
 
 export interface EvidenceCheck {

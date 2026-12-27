@@ -1,16 +1,19 @@
-.run-view, .run-view section, .run-choices { gap: .75rem; }
+.run-view, .run-view section, .run-reader section, .run-choices { gap: .625rem; }
 .run-heading h2 { margin: .25rem 0; font-size: 1.25rem; }
 .run-heading strong, .run-heading .attention, .run-heading .blocked { color: var(--amber); }
-.run-card { border: 1px solid var(--amber); background: var(--card); border-radius: .875rem; padding: .875rem; }
+.run-card { border: 1px solid var(--border); background: var(--card); border-radius: .875rem; padding: .875rem; }
 .run-view .draft { padding: 0; }
-.run-view textarea { min-height: 6rem; }
+.run-view textarea { min-height: 6rem; font-size: 1rem; }
+.run-gate h2 { font-size: 1.125rem; line-height: 1.35; }
+.run-gate + .run-gate { border-top: 1px solid var(--border); padding-top: var(--pad); }
 .run-choices { display: grid; }
-.run-choices button { display: grid; gap: .125rem; text-align: left; justify-content: stretch; }
+.run-choices button, .compare-file { text-align: left; padding: .5rem .75rem; justify-content: start; }
+.run-choices button { display: grid; gap: .125rem; justify-content: stretch; }
 .run-choices button[aria-pressed=true] { border-color: var(--blue); background: var(--selected); }
-.run-choices small { font-weight: 400; }
+.run-choices small, .compare-file small { display: block; font-weight: 400; }
 .run-view summary, .run-reader summary, .companion summary { cursor: pointer; min-height: 48px; padding-block: .75rem; }
-.run-tools { display: flex; flex-wrap: wrap; }
-.run-tools button { flex: 1 0 8rem; padding: .375rem; }
+.run-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .375rem; }
+.run-tools button:not(.compare-file), .run-tools select { flex: 1 0 8rem; padding: .375rem; margin: 0; font-size: .9375rem; }
 .run-node { padding-inline-start: .625rem; border-inline-start: 2px solid var(--border); margin-top: .375rem; }
 .run-node summary { font-weight: 600; }
 .run-node small { display: block; font-weight: 400; }
@@ -18,5 +21,10 @@
 .run-added, .run-removed { display: block; padding: .5rem; }
 .run-added { background: color-mix(in srgb, var(--green) 10%, transparent); color: var(--green); }
 .run-removed { background: var(--red-bg); color: var(--red); }
-.sheet-body:has(> .run-reader) { display: flex; min-height: 0; }
-.run-reader { display: flex; flex-direction: column; width: 100%; }
+.sheet-body:has(> .run-reader) { display: flex; min-height: 0; padding: 0; }
+.run-reader { display: flex; flex-direction: column; width: 100%; flex: 1; min-height: 0; }
+.run-reader .reading { overscroll-behavior: contain; }
+.run-reader .reading > div, .reading > div:has(> .run-view, .delivery) {
+	max-width: 48rem; margin-inline: auto; padding: var(--pad) clamp(14px, 4vw, 20px);
+}
+.run-gate textarea { scroll-margin-block: .375rem 3.75rem; }

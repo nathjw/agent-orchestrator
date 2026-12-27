@@ -40,15 +40,39 @@ it("keeps design decisions, holds and non-Planning work outside acceptance", () 
 	expect(runBlocked({ currentEpoch: true, steps: [{ control: "decide" }] } as Parameters<typeof runBlocked>[0])).toBe(true);
 });
 
+it("requires confirmed submissions and ignores superseded attempts", () => {
+	const blocked = (step: object) => runBlocked({ currentEpoch: true, steps: [{ kind: "agent", ...step }] } as Parameters<typeof runBlocked>[0]);
+	expect(blocked({ receipt: "accepted", received: true })).toBe(false);
+	expect(blocked({ receipt: "failed", superseded: true })).toBe(false);
+	for (const step of [{}, { failed: true }, { receipt: "unknown" }, { received: true, status: "missing evidence" }])
+		expect(blocked(step)).toBe(true);
+});
+
+it("accepts a confirmed retry only for the same execution path", () => {
+	const failed = { kind: "agent", path: "$/reader/1", revision: 1, attempt: 1, status: "settled", failed: true };
+	const retry = { ...failed, revision: 2, attempt: 2, failed: false, received: true };
+	const blocked = (...steps: object[]) => runBlocked({ currentEpoch: true, steps } as Parameters<typeof runBlocked>[0]);
+	expect(blocked(failed, retry)).toBe(false);
+	expect(blocked(retry, failed)).toBe(false);
+	expect(blocked(failed, retry, { ...failed, path: "$/reader/2" })).toBe(true);
+	expect(blocked(failed, retry, { ...failed, revision: 3, attempt: 3 })).toBe(true);
+});
+
 it("describes queue neighbours and dependent work without including drafts or promising admission", () => {
-	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true }], items: [
+	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true },
+		{ id: "other", name: "Review", paused: false }], items: [
 		{ id: "origin", leadSessionId: lead.id, state: "in_progress", laneId: "lane" },
 		{ id: "draft", state: "pending", draft: true, laneId: "lane" },
 		{ id: "cross", state: "pending", laneId: "other", dependencies: [{ id: "origin" }] },
 		{ id: "same", state: "pending", laneId: "lane" },
 		{ id: "other", state: "pending", laneId: "other" },
 	] } as Queue;
-	expect(impact(task, queue)).toMatchObject({ paused: true, waiting: [{ id: "cross" }, { id: "same" }] });
+	expect(impact(task, queue)).toMatchObject({ paused: true, waiting: [
+		{ id: "cross", lane: "Review", reason: undefined }, { id: "same", reason: "Lane paused" },
+	] });
+	const reviewed = reviewKey(lead, task, queue, []);
+	queue.lanes[1].paused = true;
+	expect(reviewKey(lead, task, queue, [])).not.toBe(reviewed);
 	queue.queue.running = false;
 	expect(acceptanceBlock(lead, task, queue)).toMatch(/stopped/);
 });

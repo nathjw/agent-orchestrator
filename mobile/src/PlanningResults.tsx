@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
+import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { AcceptPlanning } from "./AcceptPlanning";
 import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
 import { useEvidence, type Artifact } from "./Evidence";
-import { current, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
-import { describe, type Queue } from "./queue";
+import { current, currentAgents, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
+import type { Host } from "./hosts";
+import { describe, itemTitle, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
@@ -22,10 +24,10 @@ export function Research({ run }: { run: Run }) {
 		{run.exit && <p className="attention">{run.exit.outcome === "insufficient" ? "Insufficient evidence" : run.exit.outcome}
 			{" · "}{run.exit.reason} {run.exit.guidance}</p>}
 		{run.truncated && <p>Partial run history. Check earlier evidence on Desktop.</p>}
-		{run.steps.map((step, i) => {
-			if (step.kind !== "agent") return null;
+		{currentAgents(run.steps).map((step, i) => {
 			if (step.failed || step.receipt === "failed") return <p key={i}>{step.name} · Submission failed</p>;
-			if (!step.detail || step.receipt && step.receipt !== "accepted") return null;
+			if (!confirmed(step)) return <p key={i}>{step.name} · No confirmed submission. Check Run.</p>;
+			if (!step.detail) return null;
 			try {
 				const data = JSON.parse(step.detail);
 				const findings = data?.findings ?? data?.claims;
@@ -52,6 +54,10 @@ function Feedback({ lead, client, nav, delivery }: Props & { delivery: Delivery 
 		active.current = controller;
 		try {
 			const project = lead.projectId ?? "";
+			const latest = await workflow(client, lead, controller.signal);
+			if (latest.lifecycle !== "open" || latest.operation ||
+				!current(latest).some(r => r.id === delivery.id && r.summary === delivery.summary && r.epoch === delivery.epoch))
+				throw new Error();
 			const chat = await checkDestination(client, { kind: "chat", draft: "reply", version: "1", project,
 				instance: instance(lead), owner: lead.id }, controller.signal, undefined, lead);
 			if (!acceptsMessages(chat)) throw new Error();
@@ -95,10 +101,11 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
 	const values = checks ?? history.value;
+	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
 	return <section className="delivery" aria-label={label}>
-		<small data-anchor={result.id}>{label} · Cycle {result.epoch} · {new Date(result.deliveredAt).toLocaleString()}</small>
-		<strong>{result.summary}</strong>
+		<strong data-anchor={result.id}>{result.summary}</strong>
+		<small>{label} · {result.id}{!checks && " · Cycle " + result.epoch} · {new Date(result.deliveredAt).toLocaleString()}</small>
 		{!checks && <button className="secondary" aria-expanded={expanded} onClick={() => expand(!expanded)}>
 			{expanded ? "Hide" : "Inspect"} evidence</button>}
 		<QueryState query={history} name="earlier evidence" />
@@ -112,16 +119,18 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 				{ref.group && <small>{ref.group}</small>}
 				{ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project ?
 					<button className="secondary result-file" onClick={() => open(file)}>
-						<FileTextIcon /><span>{ref.caption || ref.reference} · v{ref.version}<small>{ref.sessionId} · {ref.reference}</small></span>
+						<FileTextIcon /><span>{ref.caption || ref.reference} · v{ref.version}
+							<small>{supporting.has(ref) ? "Supporting evidence" : "Saved file"} · {ref.sessionId}{ref.caption && " · " + ref.reference}</small>
+						</span>
 					</button> :
-					ref.kind === "proposal" && ref.projectId === scope.project ?
+					ref.kind === "proposal" && ref.projectId === scope.project && item ?
 						<button className="secondary result-file" ref={focus === i ? trigger : undefined} onClick={() => {
 							remember(i);
-							nav.open(item ? itemRoute(item) : { kind: "item", item: ref.reference, revision: "" });
+							nav.open(itemRoute(item));
 						}}>
-							<span>Review proposal in Queue · {item?.title || ref.caption || ref.reference}
-								<small>{ref.sessionId} · {item?.draft ? "Draft · Separate approval required" :
-									item ? describe(item, !!queue?.view?.queue.running).phase : ref.reference}</small></span>
+							<FileTextIcon /><span>{itemTitle(item)}
+								<small>Review proposal in Queue · {ref.sessionId} · {item.draft ? "Draft · Separate approval required" :
+									describe(item, !!queue?.view?.queue.running).phase}</small></span>
 						</button> :
 						check?.response ? <small>{ref.caption || "Returned response"} · {ref.sessionId}</small> :
 							<small>{ref.sessionId} · {ref.caption || ref.kind} · {ref.reference}{ref.version && " · v" + ref.version}</small>}
@@ -142,7 +151,9 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 	</section>;
 }
 
-export function PlanningResults({ lead, nav, client, refreshTask, stale, recovery }: Props & { recovery?: React.ReactNode; refreshTask: () => void; stale: boolean }) {
+export function PlanningResults({ lead, nav, client, host, refreshTask, stale, recovery, teamBlocked }: Props & {
+	host: Host; recovery?: React.ReactNode; refreshTask: () => void; stale: boolean; teamBlocked?: boolean;
+}) {
 	const project = lead.projectId ?? "";
 	const scope = { project, instance: instance(lead), form: "deliveries" };
 	const queue = useQueue();
@@ -175,7 +186,13 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale, recover
 	const status = accepted ? "Accepted" : task?.operation ? "Task change pending" :
 		task?.lifecycle === "on_hold" ? "On hold" : task?.lifecycle === "archived" ? "Archived" :
 		task?.lifecycle === "completed" ? "Completed" : task && ready(task) ? "Output ready" : "No current delivery";
+	// Keep the inspection order when pairing each delivery with its evidence.
 	let offset = 0;
+	const deliveries = actual.map(result => {
+		const start = offset;
+		offset += references(result).length;
+		return { result, checks: checks.value?.slice(start, offset) ?? [] };
+	}).reverse();
 	return <>
 		<QueryState query={query} name="Planning deliveries" />
 		<QueryState query={checks} name="delivery evidence" />
@@ -184,26 +201,29 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale, recover
 		{task && <>
 			<div data-anchor="result-state">
 				<strong className={accepted ? "result-accepted" : task && ready(task) ? "task-status attention" : ""}>{status}</strong>
-				<small>Lead · {agent(lead)} · {lead.id} · Revision {task.revision}</small>
-				{task.waitReason && <p>{task.waitReason} · {task.nextAction}</p>}
+				{!changed && actual.length > 0 && <small> · Cycle {task.epoch}</small>}
 			</div>
-			{run.value && <Research run={run.value} />}
 			{!actual.length && !accepted && <p>A finished turn or a saved file alone doesn’t deliver a plan.</p>}
 			{task.outputReady && !actual.length && !accepted && <p role="alert">No matching delivery in this cycle. Refresh or check Desktop.</p>}
 			{changed && <>
 				<p role="status">The linked delivery changed. Open Results again to review the current revision.</p>
 				{recovery}
 			</>}
-			{!changed && actual.map(result => {
-				const start = offset;
-				offset += references(result).length;
-				return <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} feedback={task.lifecycle === "open"}
-					checks={checks.value?.slice(start, offset) ?? []} />;
-			})}
+			{!changed && deliveries.map(({ result, checks }) =>
+				<DeliveryCard key={result.id} {...{ result, lead, client, open, nav, checks }} feedback={task.lifecycle === "open"} />)}
+			{task.waitReason && <p>{task.waitReason} · {task.nextAction}</p>}
+			{run.value && <Research run={run.value} />}
+			{queue?.view?.items.filter(i => i.leadSessionId === lead.id).map(item =>
+				<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
+					View queue item · {itemTitle(item)} · {describe(item, !!queue.view?.queue.running).phase}
+				</button>)}
+			{teamBlocked && !accepted && actual.length > 0 &&
+				<p role="status">Check Team before accepting. Agents are locked, stopping or unavailable.</p>}
 			{checks.loading && <p role="status">Checking delivery evidence…</p>}
 			{actual.length > 0 && !accepted && !changed && (blocked && !run.loading ? <p>Check the current workflow run on Desktop before accepting.</p> :
-				<AcceptPlanning lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
+				<AcceptPlanning teamBlocked={teamBlocked} host={host} lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
 					stale={!!(stale || blocked || waiting || query.error || checks.error || run.error)} />)}
+			<small>Lead · {agent(lead)} · {lead.id} · Revision {task.revision}</small>
 			{earlier.map(result => <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} />)}
 		</>}
 		<button className="secondary" disabled={!client || waiting} onClick={refresh}>Refresh results</button>
