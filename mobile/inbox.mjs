@@ -1,3 +1,4 @@
+import { checkScan } from "./scan.mjs";
 import assert from "node:assert/strict";
 
 // Compose the real inspection fixtures with the existing Chat and Team ports.
@@ -62,17 +63,9 @@ export function inboxHost() {
 export async function checkInbox({ page, button, before, capture, back, cover, unfold }) {
 	const needs = n => page.locator("header").getByText("Needs you · " + n, { exact: true });
 	const calls = () => page.evaluate(() => window.inbox.calls);
-	if (before) {
-		await button(/River Atlas/).click();
-		await button(/Survey creek/).waitFor();
-		await capture("before-inbox-cover");
-		await button(/Survey creek/).click();
-		await unfold();
-		await page.getByRole("heading", { name: "Review offline storage limits" }).waitFor();
-		await capture("before-inbox-expanded");
-		return;
-	}
 	await needs(6).waitFor();
+	await checkScan({ page, button, before, capture }, "inbox");
+	if (before) return;
 	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").waitFor();
 	await back();
@@ -98,10 +91,19 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").waitFor();
 	await button("Needs you · 6").click();
-	await button(/Review tool request/).press("Enter");
+	const tool = button(/Review tool request/);
+	await page.setViewportSize({ width: 351, height: 360 });
+	const requests = page.getByRole("region", { name: "Needs you" });
+	await requests.evaluate(el => el.scrollTop = 114);
+	await tool.press("Enter");
 	await page.getByText("node verify.mjs markers.json").waitFor();
 	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
+	await unfold();
+	await page.setViewportSize({ width: 351, height: 360 });
 	await back();
+	await page.waitForFunction(() => document.querySelector('.master .reading').scrollTop === 114);
+	assert.ok(await tool.evaluate(el => el === document.activeElement));
+	await cover();
 	await button(/Queue blocked/).click();
 	await page.getByText("Launch failed", { exact: true }).waitFor();
 	await back();
@@ -159,6 +161,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/API budget/).waitFor();
 	await back();
 	await needs(4).waitFor();
+	assert.ok(await button("Project 1 · 1 open").evaluate(el => el === document.activeElement));
 	// Reopen the old notice after answering. The newer approval is unrelated
 	// and outside this transcript page. It must not become the message target.
 	await page.evaluate(() => window.inbox.replacement = true);

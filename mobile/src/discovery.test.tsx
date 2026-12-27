@@ -130,6 +130,37 @@ it("isolates colliding projects and tasks, late replies, restored filters and re
 	expect(screen.getByLabelText("Search tasks")).toHaveValue("Site");
 });
 
+it("shows duplicate IDs, keeps unique IDs accessible and resets a scoped search", async () => {
+	const home = paired();
+	render(home.view());
+	fireEvent.click(button(/Atlas/));
+	await home.respond("listSessions", { sessions: [task, { ...task, id: "same-2" },
+		{ ...task, id: "same-3", displayName: "Review zoning rules", taskLifecycle: "completed" }], nextCursor: "more" });
+	for (const id of ["same-1", "same-2"]) {
+		const row = button(new RegExp("Site plan.*" + id));
+		expect(row.querySelector(".row-id")).toBeNull();
+		expect(row).toHaveTextContent(id);
+	}
+	expect(button(/Review zoning rules.*same-3/).querySelector(".row-id")).toHaveTextContent("same-3");
+	header(/^Choose view/);
+	expect(screen.getByText("3+ matching tasks")).toBeVisible();
+	fireEvent.click(button("Active"));
+	expect(screen.getByRole("heading", { name: "Active" })).toBeVisible();
+	expect(screen.queryByText("Review zoning rules")).toBeNull();
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "SAME-2" } });
+	expect(screen.getAllByText("Site plan")).toHaveLength(1);
+	expect(button(/Site plan.*same-2/)).toBeVisible();
+	back();
+	expect(button("Clear filters")).toHaveTextContent("Active · SAME-2");
+	fireEvent.click(button("Clear filters"));
+	expect(screen.getAllByText("Site plan")).toHaveLength(2);
+	expect(button(/Review zoning rules/)).toHaveTextContent("Completed");
+	expect(home.calls.filter(c => c.op === "listSessions")).toHaveLength(1);
+	expect(home.calls.some(c => c.op === "getSession")).toBe(false);
+	home.client.close();
+});
+
 it("distinguishes empty, stale, removed and access-denied data and follows a rename by ID", async () => {
 	vi.useFakeTimers();
 	const { client, respond, view } = paired();

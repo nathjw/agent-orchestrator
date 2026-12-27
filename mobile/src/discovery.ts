@@ -16,6 +16,16 @@ export const title = (row: Session) => row.kind === "orchestrator" ? "Project or
 	row.terminalTitle || row.displayName || row.issueId || row.id;
 export const agent = (row: Session) => getAgentIdentity(row.harness ?? "").label;
 export const types = { implementation: "Implementation", planning: "Planning", pr_review: "PR review" };
+export function duplicateTitles(titles: string[]) {
+	const seen = new Set<string>();
+	const duplicates = new Set<string>();
+	for (const name of titles) {
+		if (seen.has(name)) duplicates.add(name);
+		seen.add(name);
+	}
+	return duplicates;
+}
+
 export const archived = (row: Session) => row.isTerminated || row.kanbanColumn === "archive" ||
 	row.taskLifecycle === "archived" || row.status === "terminated" || !!row.taskAgentArchived;
 

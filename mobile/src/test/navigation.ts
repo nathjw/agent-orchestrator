@@ -9,7 +9,7 @@ export function choose(name: string) {
 	fireEvent.click(within(screen.getByRole("dialog", { name: "Views" })).getByRole("button", { name }));
 }
 
-export function menu(name: string) {
+export function menu(name: string | RegExp) {
 	header("Menu");
 	fireEvent.click(within(screen.getByRole("dialog", { name: "Menu" })).getByRole("button", { name }));
 }

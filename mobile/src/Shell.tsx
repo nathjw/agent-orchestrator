@@ -50,9 +50,9 @@ function sameDrawerTarget(current: Record<string, unknown> | undefined, target: 
 	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
 }
 
-export function Shell({ tools, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete }: {
+export function Shell({ tools, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
 	tools?: (nav: Navigation) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
-	attentionCount?: number; otherCount?: number; incomplete?: boolean;
+	attentionCount?: number; otherCount?: number; incomplete?: boolean; partial?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
 	const scope = { project: project.id };
@@ -69,6 +69,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	const detail = route.detail;
 	const linkedQueue = detail?.kind === "settings" && detail.page === "queue";
 	const [searchOpen, search] = useView({ ...scope, form: linkedQueue ? "Queue" : route.page }, "searching", false);
+	const [, showActivity] = useView({ ...scope, form: "inbox" }, "activity", false);
 	const [lane, focusLane] = useQueueFocus(project.id);
 	const searching = (!detail || linkedQueue) && searchOpen;
 	const editor = detail?.kind === "brief";
@@ -197,11 +198,12 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		return () => { stop(); pane.removeEventListener("blur", stop); };
 	}, [route, detail, showDetail]);
 
+	const suffix = (partial ? "+" : "") + (incomplete ? "?" : "");
 	const count = attentionCount === undefined || incomplete && !attentionCount ? "count unavailable" :
-		attentionCount + " open in " + project.label + (incomplete ? ", count unconfirmed" : "");
-	const announcement = otherCount && attentionCount === 0 && !incomplete ? otherCount + " open in other projects" :
-		count + (otherCount ? ", " + otherCount + " in other projects" : "");
-	const badge = incomplete || attentionCount === undefined ? "?" : attentionCount || (otherCount ? "•" : "");
+		attentionCount + suffix + " open in " + project.label + (incomplete ? ", count unconfirmed" : "");
+	const announcement = otherCount && attentionCount === 0 && !incomplete && !partial ? otherCount + " open in other projects" :
+		count + (otherCount ? ", " + otherCount + suffix + " in other projects" : "");
+	const badge = incomplete || attentionCount === undefined ? "?" : partial ? Math.min(99, attentionCount) + "+" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
 	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
@@ -217,11 +219,15 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			const name = page === "Tasks" && !project.id ? "General Chat" : page;
 			return <button key={page} className="ghost" aria-label={page === "Inbox" ? "Inbox · " + announcement : name}
 				aria-current={route.page === page ? "page" : undefined}
-				onClick={() => leave(() => { trigger.current = null; save([{ page }]); })}>
+				onClick={() => leave(() => {
+					trigger.current = null;
+					if (page === "Inbox") showActivity(false);
+					save([{ page }]);
+				})}>
 				<Icon />{name}{page === "Inbox" && <small className={badge ? "attention" : undefined}>{badge || "0"}</small>}
 			</button>;
 		})}</nav>
-		{otherCount ? <small>{otherCount} open in other projects</small> : null}
+		{otherCount ? <small>{otherCount}{suffix} open in other projects</small> : null}
 		{tools?.({ ...navigation, open: next => {
 			if (sameDrawerTarget(detail, next)) return;
 			leave(() => navigation.open(next));

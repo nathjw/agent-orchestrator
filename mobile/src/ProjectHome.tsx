@@ -1,6 +1,6 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Inbox } from "./Inbox";
-import { useInbox, type Entry } from "./inboxModel";
+import { inboxCount, useInbox, type InboxQuery } from "./inboxModel";
 import { QueueList } from "./QueueList";
 import { QueueProvider } from "./useQueue";
 import { BotIcon, ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
@@ -58,13 +58,13 @@ function Orchestrator({ project, client, nav }: { project: string; client?: Pair
 	</ReadingPane>;
 }
 
-function Projects({ host, data, selected, choose, manage, refresh, entries }: Pick<Props, "data" | "host" | "manage"> & {
-	entries: Entry[]; selected?: string; choose: (project: string) => void; refresh: () => void;
+function Projects({ host, data, selected, choose, manage, refresh, inbox }: Pick<Props, "data" | "host" | "manage"> & {
+	inbox: InboxQuery; selected?: string; choose: (project: string) => void; refresh: () => void;
 }) {
 	const [search, set] = useView({ project: "" }, "project-search", "");
 	function attention(id: string) {
-		const count = entries.filter(e => e.project === id).length;
-		return count ? <span className="task-status attention"> · {count} open</span> : null;
+		const count = inbox.value?.rows.filter(e => e.project === id).length;
+		return count ? <span className="task-status attention"> · {inboxCount(inbox, count)} open</span> : null;
 	}
 	const active = data.projects.filter(p => !p.archivedAt);
 	const matches = active.filter(p => (p.name + " " + p.id).toLowerCase().includes(search.trim().toLowerCase()));
@@ -90,6 +90,20 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	const [destination, save] = useView<{ id: string; from?: string } | undefined>({ project: "" }, "destination", undefined);
 	const [switching, show] = useView({ project: "" }, "switch-project", false);
 	const id = destination?.id;
+	// Project links remount the whole Shell. Restore the opener once on
+	// explicit Back, never in response to later Inbox updates.
+	const returning = useRef<string | undefined>(undefined);
+	useLayoutEffect(() => {
+		const project = returning.current;
+		returning.current = undefined;
+		if (project === undefined) return;
+		const pane = document.querySelector<HTMLElement>('.master[aria-label="Inbox"]');
+		const link = Array.from(pane?.querySelectorAll<HTMLElement>(".inbox-other") ?? [])
+			.find(node => node.dataset.project === project);
+		const group = link?.closest("details");
+		if (group) group.open = true;
+		(link ?? pane)?.focus({ preventScroll: true });
+	}, [id]);
 	const current = data.projects.find(p => p.id === id && !p.archivedAt);
 	const label = id === "" ? "General Chat" : current?.name || current?.id;
 	const live = client?.scope.generation === data.generation && client.scope.handle === host.handle ? client : undefined;
@@ -99,7 +113,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	const own = entries.filter(e => e.project === id);
 	const counts = new Map<string, number>();
 	for (const e of entries) if (e.project !== id) counts.set(e.project, (counts.get(e.project) ?? 0) + 1);
-	const other = Array.from(counts, ([key, count]) => ({ id: key, count,
+	const other = Array.from(counts, ([key, count]) => ({ id: key, count: inboxCount(inbox, count),
 		label: key ? data.projects.find(p => p.id === key && !p.archivedAt)?.name || key : "General Chat" }));
 	const first = (label && own[0] || undefined) ?? entries.find(e => !e.project || data.projects.some(p => !p.archivedAt && p.id === e.project));
 	const initial = first?.project ?? (label ? id : data.projects.find(p => !p.archivedAt)?.id) ?? "";
@@ -118,7 +132,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	useBack(() => false, landing);
 	const refresh = () => live ? live.invalidate() : reconnect();
 	if (launch) return <Frame host={host}><main className="startup"><p role="status">Checking Inbox…</p></main></Frame>;
-	const projects = <Projects entries={entries} host={host} data={data} manage={() => { show(false); manage(); }} selected={id} refresh={refresh}
+	const projects = <Projects inbox={inbox} host={host} data={data} manage={() => { show(false); manage(); }} selected={id} refresh={refresh}
 		choose={next => { show(false); save({ id: next }); }} />;
 	const banner = (!live || warning) && <div className="offline" role="status">
 		<span>{warning} Last known data · {new Date(data.synced).toLocaleString()}</span>
@@ -140,8 +154,12 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	return <>
 		<QueueProvider key={id} project={id} client={live}>
 			<Shell host={host} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
-				incomplete={inbox.stale || !!inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
-				onExit={() => { save(destination?.from !== undefined ? { id: destination.from } : undefined); return true; }}
+				incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
+				onExit={() => {
+					if (destination?.from !== undefined) returning.current = id;
+					save(destination?.from !== undefined ? { id: destination.from } : undefined);
+					return true;
+				}}
 				tools={nav => <ProjectTools project={id} nav={nav} general={() => save({ id: "", from: id })} />}
 				screens={{
 					Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
