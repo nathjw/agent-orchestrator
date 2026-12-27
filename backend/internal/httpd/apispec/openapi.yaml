@@ -6384,6 +6384,122 @@ paths:
       summary: Edit a pending work item with optional workflow reader verification
       tags:
       - projects
+  /api/v1/projects/{projectId}/work-queue/items/{itemId}/attachment:
+    get:
+      operationId: downloadWorkQueueAttachment
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: itemId
+        required: true
+        schema:
+          type: string
+      - description: Exact item creation timestamp from getWorkQueueItem.
+        in: query
+        name: createdAt
+        required: true
+        schema:
+          description: Exact item creation timestamp from getWorkQueueItem.
+          format: date-time
+          type: string
+      - description: Reviewed item revision.
+        in: query
+        name: revision
+        required: true
+        schema:
+          description: Reviewed item revision.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Opaque path value from this item's saved attachment descriptor.
+        in: query
+        name: attachmentId
+        required: true
+        schema:
+          description: Opaque path value from this item's saved attachment descriptor.
+          maxLength: 255
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                enum:
+                - no-store
+                type: string
+              style: simple
+            Content-Disposition:
+              required: true
+              schema:
+                enum:
+                - attachment
+                type: string
+              style: simple
+            Content-Length:
+              required: true
+              schema:
+                format: int64
+                maximum: 1.6777216e+07
+                minimum: 1
+                type: integer
+              style: simple
+            ETag:
+              description: Quoted lowercase hex SHA-256 of the raw response bytes.
+              required: true
+              schema:
+                description: Quoted lowercase hex SHA-256 of the raw response bytes.
+                type: string
+              style: simple
+            X-Content-Type-Options:
+              required: true
+              schema:
+                enum:
+                - nosniff
+                type: string
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Download a verified saved file up to 16 MiB at the reviewed item revision
+      tags:
+      - projects
   /api/v1/projects/{projectId}/work-queue/items/{itemId}/cancel:
     post:
       operationId: cancelWorkQueueItem

@@ -179,9 +179,29 @@ type WorkQueueAttachment struct {
 
 // WorkQueueAttachmentPath binds both bytes and the approved file metadata.
 func WorkQueueAttachmentPath(content []byte, name, mime, ext string) string {
-	hash := sha256.Sum256(content)
+	return workQueueAttachmentPath(sha256.Sum256(content), name, mime, ext)
+}
+
+func workQueueAttachmentPath(hash [sha256.Size]byte, name, mime, ext string) string {
 	identity := sha256.Sum256([]byte(fmt.Sprintf("%x:%s:%s", hash, name, strings.ToLower(strings.TrimSpace(mime)))))
 	return fmt.Sprintf("attachment-%x%s", identity, ext)
+}
+
+// VerifiedFingerprint returns the raw byte digest only for the saved identity.
+func (a WorkQueueAttachment) VerifiedFingerprint(content []byte) (string, bool) {
+	_, ext, ok := strings.Cut(a.Path, ".")
+	if !ok || int64(len(content)) != a.Bytes || a.Bytes <= 0 {
+		return "", false
+	}
+	name := a.Name
+	if name == a.Path {
+		name = "" // saveAttachments supplies the canonical name for unnamed uploads.
+	}
+	hash := sha256.Sum256(content)
+	if workQueueAttachmentPath(hash, name, a.MimeType, "."+ext) != a.Path {
+		return "", false
+	}
+	return fmt.Sprintf("%x", hash), true
 }
 
 // WorkQueueAgent preserves the submitting agent's identity even after it is removed.

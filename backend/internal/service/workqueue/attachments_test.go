@@ -1,12 +1,18 @@
 package workqueue
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func TestQueueAttachmentsPersistEditReplayAndScope(t *testing.T) {
@@ -90,4 +96,77 @@ func TestQueueAttachmentCombinedBudgetAndFilenameIdentity(t *testing.T) {
 	if err != nil || len(descriptors) != 2 || descriptors[0].Path == descriptors[1].Path {
 		t.Fatal("files with different names lost their identity", descriptors, err)
 	}
+}
+
+func TestQueueAttachmentSnapshot(t *testing.T) {
+	ctx := t.Context()
+	s, st, _ := fixture(t)
+	s.d.Attachments = attachmentstore.New(t.TempDir())
+	lane := view(t, s).Lanes[0].ID
+	create := func(id string, content []byte) domain.WorkQueueItem {
+		t.Helper()
+		files := []AttachmentInput{{Content: content, MimeType: "text/plain", Ext: ".txt"}}
+		item, err := s.Create(ctx, "p", ItemInput{ClientRequestID: id, Title: "Check", LaneID: lane, Prompt: "Review", Attachments: &files})
+		require.NoError(t, err)
+		return item
+	}
+	read := func(ctx context.Context, row domain.WorkQueueItem) (AttachmentSnapshot, error) {
+		return s.ReadAttachment(ctx, "p", row.ID, AttachmentReview{CreatedAt: row.CreatedAt, Revision: row.Revision, AttachmentID: row.Attachments[0].Path})
+	}
+	refused := func(row domain.WorkQueueItem, code string) {
+		t.Helper()
+		out, err := read(ctx, row)
+		var typed *apierr.Error
+		require.ErrorAs(t, err, &typed)
+		require.Equal(t, code, typed.Code)
+		require.Zero(t, len(out.Content))
+		require.Empty(t, out.Fingerprint)
+	}
+
+	content := []byte("saved")
+	item := create("first", content)
+	twin := create("second", content)
+	require.Equal(t, item.Attachments, twin.Attachments)
+	owner, key := domain.SessionID(item.ID), item.Attachments[0].Path
+	require.Equal(t, key, item.Attachments[0].Name) // Unnamed upload.
+	out, err := read(ctx, item)
+	require.NoError(t, err)
+	require.Equal(t, content, out.Content)
+	require.Equal(t, fmt.Sprintf("%x", sha256.Sum256(content)), out.Fingerprint)
+	metadata := item.Attachments[0]
+	metadata.MimeType = "image/png"
+	_, verified := metadata.VerifiedFingerprint(content)
+	require.False(t, verified)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	out, err = read(cancelled, item)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, len(out.Content))
+
+	// Neither a matching session nor another queue owner can fill a pruned file.
+	require.NoError(t, s.d.Attachments.PutCanonical(ctx, owner, key, content))
+	queue := s.d.Attachments.ForWorkQueue()
+	require.NoError(t, queue.RemoveSession(ctx, owner))
+	refused(item, "WORK_QUEUE_ATTACHMENT_NOT_FOUND")
+	_, err = read(ctx, twin)
+	require.NoError(t, err)
+	for _, replacement := range []string{"longer!", "other"} {
+		require.NoError(t, queue.PutCanonical(ctx, owner, key, []byte(replacement)))
+		refused(item, "WORK_QUEUE_ATTACHMENT_CHANGED")
+		require.NoError(t, queue.RemoveSession(ctx, owner))
+	}
+
+	limit := create("limit", make([]byte, 16<<20))
+	out, err = read(ctx, limit)
+	require.NoError(t, err)
+	require.Len(t, out.Content, 16<<20)
+	refused(create("over", make([]byte, (16<<20)+1)), "WORK_QUEUE_ATTACHMENT_TOO_LARGE")
+
+	// A racing edit which retains the exact file still invalidates this read.
+	s.d.Store = attachmentMutationStore{Store: st, afterRead: func(ctx context.Context, row domain.WorkQueueItem) {
+		s.d.Store = st
+		_, err := s.Edit(ctx, "p", row.ID, ItemInput{Revision: row.Revision, LaneID: lane, Prompt: "Revised"})
+		require.NoError(t, err)
+	}}
+	refused(twin, "WORK_QUEUE_CHANGED")
 }
