@@ -218,33 +218,37 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				<PhoneCopies nav={nav} listed={listed} />
 				{view && state && <>
 					{partial && <small>Showing the first {view.items.length} items from the host. Counts and search cover these items only.</small>}
-					{browsing ? <>
-						{groups.length > 0 && <div className="queue-groups">
-							{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
-								<div className="queue-bar" data-anchor={"lane-" + lane.id}>
-									<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
-										aria-description={laneStatus(lane, active.length)} onClick={() => focusLane(focused ? undefined : lane)}>
-										<span role="heading" aria-level={2}>{lane.name}</span>
-										<small className={lane.paused ? "queue-alert" : ""}>{laneStatus(lane, active.length)}</small>
-									</button>
-									<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
-								</div>
-								{visible.length ? rows(visible, lane.id) : term ? <p>No matches.</p> :
-									<button className="secondary" disabled={incompatible} onClick={() => create(lane.id)}>New draft</button>}
-							</section>)}
-						</div>}
-						{!groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :
-							term ? <p>No matches.</p> : <section className="queue-empty">
-								<p>{partial ? "No active or pending work listed." : "No work in these lanes."}</p>
-								<button disabled={incompatible} onClick={() => create()}><PlusIcon />New work item</button>
-								<button className="ghost" onClick={() => show(true)}>Manage lanes</button>
-							</section>)}
-						{!!groups.length && !focus && !term && !!empty.length &&
-							<button className="task-row" onClick={() => show(true)}>
-								{empty.length} {partial ? (empty.length === 1 ? "lane" : "lanes") + " without listed work" : empty.length === 1 ? "empty lane" : "empty lanes"}<ChevronIcon direction="right" />
-							</button>}
-					</> : filtered.length ? rows(filtered, tab) :
-						<p>{term ? "No matches." : tab === "History" ? "No completed or cancelled items." : "No item alerts."}</p>}
+					{/* Keep modal confirmations outside size containment. Older Android
+					    WebViews can crash promoting a nested dialog to the top layer. */}
+					<section className="queue-work">
+						{browsing ? <>
+							{groups.length > 0 && <div className="queue-groups">
+								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
+									<div className="queue-bar" data-anchor={"lane-" + lane.id}>
+										<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
+											aria-description={laneStatus(lane, active.length)} onClick={() => focusLane(focused ? undefined : lane)}>
+											<span role="heading" aria-level={2}>{lane.name}</span>
+											<small className={lane.paused ? "queue-alert" : ""}>{laneStatus(lane, active.length)}</small>
+										</button>
+										<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
+									</div>
+									{visible.length ? rows(visible, lane.id) : term ? <p>No matches.</p> :
+										<button className="secondary" disabled={incompatible} onClick={() => create(lane.id)}>New draft</button>}
+								</section>)}
+							</div>}
+							{!groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :
+								term ? <p>No matches.</p> : <section className="queue-empty">
+									<p>{partial ? "No active or pending work listed." : "No work in these lanes."}</p>
+									<button disabled={incompatible} onClick={() => create()}><PlusIcon />New work item</button>
+									<button className="ghost" onClick={() => show(true)}>Manage lanes</button>
+								</section>)}
+							{!!groups.length && !focus && !term && !!empty.length &&
+								<button className="task-row" onClick={() => show(true)}>
+									{empty.length} {partial ? (empty.length === 1 ? "lane" : "lanes") + " without listed work" : empty.length === 1 ? "empty lane" : "empty lanes"}<ChevronIcon direction="right" />
+								</button>}
+						</> : filtered.length ? rows(filtered, tab) :
+							<p>{term ? "No matches." : tab === "History" ? "No completed or cancelled items." : "No item alerts."}</p>}
+					</section>
 				</>}
 			</section>
 		</ReadingPane>
