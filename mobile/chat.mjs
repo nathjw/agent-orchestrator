@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 // Installed in an isolated browser frame, with no real native or network calls.
-export function chatHost() {
+export function chatHost(screens) {
 	const messages = Array.from({ length: 180 }, (_, i) => ({
 		kind: "message", id: "m" + i, sequence: i + 1, role: i % 2 ? "assistant" : "user",
 		origin: i % 2 ? "provider" : "human", text: i % 2 ?
@@ -16,6 +16,7 @@ export function chatHost() {
 	messages.at(-3).text = "The **northern footbridge** is open. The lower ford is still underwater.\n\n" +
 		"```ts\nconst route = crossings.filter(point => point.status === 'open');\n```\n" +
 		"[Read the field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)";
+	if (screens) messages.at(-3).text += "\n\n| Crossing | Revision | Status | Required |\n|---|---|---|---|\n| North | 9f8b45fa12345678 | Superseded | Indirectly |";
 	const writes = [];
 	let turn = { id: "active", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
 	window.chatWrites = writes;
@@ -43,6 +44,10 @@ export function chatHost() {
 	};
 	window.chatReply = (op, args) => {
 		if (op === "getSessionConversation") {
+			if (screens && args.sessionId === "river-197") return {
+				sessionId: args.sessionId, conversationId: "export", mode: "chat", turns: [settled], controller: "ready",
+				messages: messages.slice(167, 179), activities: [], oldestSequence: 168, latestSequence: 179, hasMoreBefore: true,
+			};
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
 			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn],
@@ -55,6 +60,12 @@ export function chatHost() {
 			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md") };
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
+			if (screens) {
+				sessionStorage.sent = Number(sessionStorage.sent ?? 0) + 1;
+				messages.push({ kind: "message", id: "queued", role: "user", origin: "human", revision: 1,
+					sequence: messages.length + 1, text: args.text, clientMessageId: args.clientMessageId, turnId: "next" });
+				return { duplicate: false, state: "queued", turnId: "next" };
+			}
 			const quote = args.excerpts[0];
 			const source = messages.find(m => m.id === quote.messageId);
 			if (source.streaming || source.turnId !== settled.id || source.revision !== quote.revision ||

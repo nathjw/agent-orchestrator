@@ -125,6 +125,18 @@ project filter and compact spacing. The Android PR jobs retain only synthetic jo
 The Python suite also builds the production package ID with a short-lived test
 key and verifies the complete signed directory, then discards it.
 
+### Physical upgrade rehearsal
+
+For the [Find N6 handoff](development.md#find-n6-handoff-check), use only the
+disposable candidates from one run and a scratch pairing. Keep Windows Desktop
+closed. Clean-install the old APK, pair once, change spacing and a project
+filter, then leave a selected unsent brief. Verify the wrong signer is refused
+and the old app still opens. Install the higher-version APK over the old one
+without uninstalling or clearing storage. Confirm the same pairing reconnects,
+the filter, spacing, text and selection return and no send or approval occurred.
+Revoke the disposable device and remove the test app. Record versions and
+pass/fail only. A passing AVD upgrade leaves this physical check outstanding.
+
 ## Publisher interface
 
 Run the following steps on separate clean workers with the same trusted script

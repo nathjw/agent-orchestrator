@@ -86,6 +86,7 @@ jobs:
           npm --prefix mobile run build
           npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture
           timeout 60 node mobile/discovery.mjs --budget
+          node mobile/discovery.mjs --screens
           node mobile/adaptive.mjs
           node mobile/discovery.mjs --navigation
           node mobile/discovery.mjs
