@@ -41,6 +41,12 @@ export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
 } | undefined>(undefined);
 
+// Drawer destinations and the resolved project lead use scalar fields.
+// Compare both sets of keys so a group or evidence pin stays distinct.
+function sameDrawerTarget(current: Record<string, unknown> | undefined, target: Record<string, unknown>) {
+	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
+}
+
 export function Shell({ tools, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete }: {
 	tools?: (nav: Navigation) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	attentionCount?: number; otherCount?: number; incomplete?: boolean;
@@ -121,6 +127,11 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		},
 		replace: next => {
 			const parent = before.at(-1);
+			if (detail?.kind === "settings" && detail.page === "orchestrator" &&
+				sameDrawerTarget(parent?.detail, next)) {
+				save(before);
+				return;
+			}
 			if (next.kind === "task" && next.tab === "Chat" && parent?.detail?.kind === "task" &&
 				parent.detail.tab === "Chat" && parent.detail.instance === next.instance && parent.detail.agent === next.agent) {
 				// Pop the evidence screen, keeping any newly selected file version.
@@ -180,8 +191,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		})}</nav>
 		{otherCount ? <small>{otherCount} open in other projects</small> : null}
 		{tools?.({ ...navigation, open: next => {
-			if (detail?.kind === "settings" && next.kind === "settings" &&
-				detail.page === next.page && detail.group === next.group) return;
+			if (sameDrawerTarget(detail, next)) return;
 			leave(() => navigation.open(next));
 		} })}
 	</>;

@@ -163,6 +163,32 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByLabelText(/Reference/)).toHaveValue("Home / https://example.invalid / same");
 });
 
+it.each(["same Summary", "different instance", "Chat"])("returns through the right history after two orchestrator lookups from %s", async previous => {
+	const { respond, view, calls } = paired();
+	const lead = { ...task, kind: "orchestrator" as const };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task] });
+	async function openLead(row: Session) {
+		menu("Project orchestrator");
+		await respond("listSessions", { sessions: [row] });
+		await respond("getSession", { session: row });
+		expect(screen.getByText("Interface")).toBeVisible();
+	}
+	await openLead(lead);
+	if (previous === "Chat") choose("Chat");
+	await openLead(previous === "different instance" ? { ...lead, createdAt: "2026-02-01T00:00:00Z" } : lead);
+	expect(calls.filter(c => c.op === "listSessions" && c.args.kind === "orchestrator")).toHaveLength(2);
+	back();
+	if (previous !== "same Summary") {
+		await respond("getSession", { session: lead });
+		if (previous === "Chat") expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+		else expect(screen.getByText("Interface")).toBeVisible();
+		back();
+	}
+	expect(button(/Site plan/)).toBeVisible();
+});
+
 it("opens the orchestrator from the drawer and returns through a standalone conversation to the original project", async () => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" };
