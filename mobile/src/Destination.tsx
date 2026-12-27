@@ -171,7 +171,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	function select(tab: TaskTab) {
 		// A compact reply is still attached to the pinned evidence behind it.
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
-		if (tab === current && (fullView || nav.foldedReply)) return;
+		// Reopening Results explicitly releases a previous Inbox delivery pin.
+		if (tab === current && (nav.foldedReply || fullView && !target.result)) return;
 		const go = tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace;
 		go({ ...target, tab, gateRevision: undefined, evidence: undefined, pr: undefined, result: undefined,
 			turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined });

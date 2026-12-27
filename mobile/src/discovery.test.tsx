@@ -85,6 +85,19 @@ function paired(label = "Home", editor = false, saved = "") {
 }
 
 afterEach(() => vi.useRealTimers());
+it.each(["Settings", "Published workflows", "Usage & limits"])("keeps one Back step when reopening %s", async name => {
+	const { view, respond } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task] });
+	menu(name);
+	menu(name);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByRole("heading", { name })).toBeVisible();
+	back();
+	expect(button(/Site plan/)).toBeVisible();
+});
+
 it("isolates colliding projects and tasks, late replies, restored filters and reused session IDs", async () => {
 	const a = paired(), b = paired("Office");
 	const app = render(a.view());

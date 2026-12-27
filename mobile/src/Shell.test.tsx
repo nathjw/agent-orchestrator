@@ -203,6 +203,24 @@ it("restores the lead draft and recent diff position after scrolling hundreds of
 	expect(screen.getByRole("region", { name: "Patch" }).scrollTop).toBe(399);
 });
 
+it("keeps group usage in history when opening project usage from the drawer", () => {
+	const { port } = device();
+	const usage = { kind: "settings", page: "usage" } as const;
+	render(<Workspace port={port} handle={lab.handle}>
+		<Shell host={lab} project={{ id: "atlas", label: "Atlas" }}
+			tools={nav => <button onClick={() => nav.open(usage)}>Usage</button>}
+			screens={{ Inbox: {
+				list: nav => <button onClick={() => nav.open({ ...usage, group: "maps" })}>Group budget</button>,
+				detail: target => target.kind === "settings" && <p>{target.group ?? "All groups"}</p>,
+			} }} />
+	</Workspace>);
+	fireEvent.click(button("Group budget"));
+	menu("Usage");
+	expect(screen.getByText("All groups")).toBeVisible();
+	back();
+	expect(screen.getByText("maps")).toBeVisible();
+});
+
 it("distinguishes unknown, partial, other-project and clear counts without moving an open task", () => {
 	resize(351);
 	const { port, saved } = device();

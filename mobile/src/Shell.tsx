@@ -179,7 +179,11 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			</button>;
 		})}</nav>
 		{otherCount ? <small>{otherCount} open in other projects</small> : null}
-		{tools?.({ ...navigation, open: next => leave(() => navigation.open(next)) })}
+		{tools?.({ ...navigation, open: next => {
+			if (detail?.kind === "settings" && next.kind === "settings" &&
+				detail.page === next.page && detail.group === next.group) return;
+			leave(() => navigation.open(next));
+		} })}
 	</>;
 	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor}
 		searching={searching} search={search} count={"Inbox · " + announcement}
