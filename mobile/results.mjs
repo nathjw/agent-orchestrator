@@ -95,6 +95,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await changed.count(), 0);
 		await evidence.waitFor();
+		assert.match(await evidence.innerText(), /Supporting evidence · reader/);
 		await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
 		assert.equal(await accept.count(), 0);
 		assert.equal(await button("Request changes in Chat").count(), 0);

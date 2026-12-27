@@ -48,6 +48,16 @@ it("requires confirmed submissions and ignores superseded attempts", () => {
 		expect(blocked(step)).toBe(true);
 });
 
+it("accepts a confirmed retry only for the same execution path", () => {
+	const failed = { kind: "agent", path: "$/reader/1", revision: 1, attempt: 1, status: "settled", failed: true };
+	const retry = { ...failed, revision: 2, attempt: 2, failed: false, received: true };
+	const blocked = (...steps: object[]) => runBlocked({ currentEpoch: true, steps } as Parameters<typeof runBlocked>[0]);
+	expect(blocked(failed, retry)).toBe(false);
+	expect(blocked(retry, failed)).toBe(false);
+	expect(blocked(failed, retry, { ...failed, path: "$/reader/2" })).toBe(true);
+	expect(blocked(failed, retry, { ...failed, revision: 3, attempt: 3 })).toBe(true);
+});
+
 it("describes queue neighbours and dependent work without including drafts or promising admission", () => {
 	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true },
 		{ id: "other", name: "Review", paused: false }], items: [

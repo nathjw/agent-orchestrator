@@ -3,6 +3,7 @@ import { HostError, type PairedClient, type Session, type Workflow } from "./cli
 import { canQuote, readPage } from "./conversation";
 import { archived, instance, title, valid } from "./discovery";
 import { versions, type Artifact } from "./Evidence";
+import { commandOrder, type Step } from "../../frontend/src/renderer/lib/workflow-run";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { attention, itemTitle, type Queue } from "./queue";
 
@@ -38,10 +39,22 @@ export async function readRun(api: PairedClient, task: Workflow, signal: AbortSi
 	return body;
 }
 
+// A refused delivery can be settled without being superseded. Only its
+// replacement on the same execution path can satisfy that submission.
+export function currentAgents(steps: Step[]) {
+	const latest = new Map<string, Step>();
+	for (const step of steps) {
+		if (step.kind !== "agent" || step.superseded || !step.path) continue;
+		const previous = latest.get(step.path);
+		if (!previous || commandOrder(step, previous) > 0) latest.set(step.path, step);
+	}
+	return steps.filter(s => s.kind === "agent" && !s.superseded && (!s.path || latest.get(s.path) === s));
+}
+
 export function runBlocked(run?: components["schemas"]["WorkflowInspection"]) {
 	return !run?.currentEpoch || !!run.exit || !!run.hold || !!run.blockers?.length ||
-		run.steps.some(s => !s.superseded && (s.control || s.status === "gate" || s.status === "missing evidence" ||
-			s.kind === "agent" && !confirmed(s)));
+		run.steps.some(s => !s.superseded && (s.control || s.status === "gate" || s.status === "missing evidence")) ||
+		currentAgents(run.steps).some(s => !confirmed(s));
 }
 
 export function acceptanceBlock(lead: Session, task: Workflow, queue?: Queue) {

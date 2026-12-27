@@ -7,7 +7,7 @@ import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
 import { useEvidence, type Artifact } from "./Evidence";
-import { current, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
+import { current, currentAgents, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
 import type { Host } from "./hosts";
 import { describe, itemTitle, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
@@ -24,8 +24,7 @@ export function Research({ run }: { run: Run }) {
 		{run.exit && <p className="attention">{run.exit.outcome === "insufficient" ? "Insufficient evidence" : run.exit.outcome}
 			{" · "}{run.exit.reason} {run.exit.guidance}</p>}
 		{run.truncated && <p>Partial run history. Check earlier evidence on Desktop.</p>}
-		{run.steps.map((step, i) => {
-			if (step.kind !== "agent" || step.superseded) return null;
+		{currentAgents(run.steps).map((step, i) => {
 			if (step.failed || step.receipt === "failed") return <p key={i}>{step.name} · Submission failed</p>;
 			if (!confirmed(step)) return <p key={i}>{step.name} · No confirmed submission. Check Run.</p>;
 			if (!step.detail) return null;
@@ -102,7 +101,7 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
 	const values = checks ?? history.value;
-	const assigned = new Set(result.references.flatMap(ref => ref.supporting ?? []));
+	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
 	return <section className="delivery" aria-label={label}>
 		<strong data-anchor={result.id}>{result.summary}</strong>
@@ -121,7 +120,7 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 				{ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project ?
 					<button className="secondary result-file" onClick={() => open(file)}>
 						<FileTextIcon /><span>{ref.caption || ref.reference} · v{ref.version}
-							<small>{assigned.has(ref) ? "Assigned evidence" : "Saved file"} · {ref.sessionId}{ref.caption && " · " + ref.reference}</small>
+							<small>{supporting.has(ref) ? "Supporting evidence" : "Saved file"} · {ref.sessionId}{ref.caption && " · " + ref.reference}</small>
 						</span>
 					</button> :
 					ref.kind === "proposal" && ref.projectId === scope.project && item ?
