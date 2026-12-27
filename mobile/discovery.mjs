@@ -152,7 +152,7 @@ try {
 			else if (window.chatReply && (op.includes("Conversation") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
 			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
-				messages: [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] };
+				messages: files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
@@ -208,6 +208,9 @@ try {
 		await first.waitFor();
 		await capture("tasks-cover");
 		await first.tap();
+		await page.getByRole("region", { name: "Conversation" }).getByText("No messages yet.", { exact: true }).waitFor();
+		assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).inputValue(), "");
+		assert.ok(await button("Send message").isDisabled());
 		await button(/^Choose view/).click();
 		await button("Summary").click();
 		await page.getByText("Interface").waitFor();

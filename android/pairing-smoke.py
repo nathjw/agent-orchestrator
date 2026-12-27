@@ -88,6 +88,7 @@ health_checks = 0
 online = threading.Event()
 changed = threading.Event()
 ready = threading.Event()
+conversation_read = threading.Event()
 
 
 class Listener(BaseHTTPRequestHandler):
@@ -128,7 +129,7 @@ class Listener(BaseHTTPRequestHandler):
                                                   kind="scratch", folderMissing=False, sessionPrefix="lab", path="")])
         task = dict(id="lab-1", projectId="lab", kind="worker", mode="chat", taskType="planning",
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
-                    statusReadiness="ready", status="idle", prs=[], harness="codex",
+                    statusReadiness="ready", status="idle", interactionState="available", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
         if self.path.startswith("/api/v1/inbox?"):
             pending = dict(project="lab", kind="planning", ref="report", task=task["id"], agent=task["id"],
@@ -143,6 +144,7 @@ class Listener(BaseHTTPRequestHandler):
         if self.path == "/api/v1/sessions/lab-1":
             return self.reply(200, session=task)
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
+            conversation_read.set()
             return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
                               capabilities=[], messages=[], turns=[], activities=[], hasMoreBefore=False)
         if self.path == "/api/v1/sessions/lab-1/task-agents":
@@ -471,7 +473,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Review Planning result")
         destination("Tasks")
         tap(text("Survey creek crossings"))
-        text("No messages yet.")
+        # The WebView accessibility tree can omit static text inside the
+        # Conversation region. Check the authenticated read and its real
+        # editor here. The browser journey checks the empty-state copy.
+        if not conversation_read.wait(10):
+            raise RuntimeError("Missing authenticated conversation read")
+        find("reply editor", lambda n: n["class"] == "android.widget.EditText")
+        if control("Send message")["enabled"] != "false":
+            raise RuntimeError("Empty message can be sent")
         tap(text("Choose view · Survey creek crossings · Chat"))
         # WebView can expose aria-pressed choices as toggle buttons.
         tap(find("Summary", lambda n: "Summary" in (n["text"], n["content-desc"])))
