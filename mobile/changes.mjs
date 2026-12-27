@@ -1,3 +1,4 @@
+import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
 export function changesHost(sessionId = "river-199") {
@@ -90,7 +91,7 @@ export function changesHost(sessionId = "river-199") {
 }
 
 export async function checkChanges({ page, button, before, capture, back, cover, unfold, metrics }) {
-	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
+	const editor = page.getByRole("textbox", { name: /^Message / });
 	const diff = page.getByRole("region", { name: "Unified diff" });
 	const choose = button(/Choose changed file/);
 	const source = button(/Choose comparison and inspect PR details/);
@@ -111,11 +112,11 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await button("Reviews").click();
 		await source.click();
 		await button(/2. #35/).click();
-		await page.getByText("#35 · Route labels").waitFor();
+		await button(/Choose comparison.*#35 · Route labels/).waitFor();
 		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await page.reload();
-		await page.getByText("#35 · Route labels").waitFor();
+		await button(/Choose comparison.*#35 · Route labels/).waitFor();
 		await button(/^Choose view/).click();
 		assert.equal(await button("Reviews").getAttribute("aria-pressed"), "true");
 		await back();
@@ -148,23 +149,34 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await editor.fill("Please check the limit.");
 	await button(/^Choose view/).click();
 	await button("Changes").click();
+	await diff.waitFor();
+	await readerLayout({ page, before, capture }, "patch", diff);
+	if (!before) {
+		assert.ok(await page.getByText(/File list truncated/).isVisible());
+		assert.match(await choose.getAttribute("aria-label"), /1 of 304/);
+	}
+	await cover();
 	if (before) {
 		await capture("before-changes-cover");
 		await unfold();
 		await capture("before-changes-expanded");
-		return;
 	}
 	await diff.waitFor();
 	await capture("changes-cover");
 	await unfold();
 	await page.evaluate(() => { window.busy = true; });
+	if (!before) await button("More").click();
 	await button("Beside chat").click();
 	await editor.waitFor();
 	assert.equal(await editor.inputValue(), "Please check the limit.");
 	await capture("changes-expanded");
+	await page.setViewportSize({ width: 692, height: 716 });
+	await metrics(false);
+	await capture((before ? "before" : "after") + "-pair");
+	await unfold();
 	await button("Field report").click();
 	await page.getByText(/Revision 3/).waitFor();
-	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await page.getByRole("dialog", { name: before ? "File preview" : /Field report.md/ }).waitFor();
 	await back();
 	await page.getByText(/Revision 3/).waitFor({ state: "hidden" });
 	assert.ok(await editor.isVisible() && await diff.isVisible());
@@ -180,7 +192,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.waitForFunction(() => !document.querySelector(".dual") && document.querySelector(".ime"));
 	await button("Queue message").waitFor();
 	await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-	await capture("companion-keyboard");
+	await capture((before ? "before" : "after") + "-companion-keyboard");
+	if (before) return;
 	for (const control of [editor, button("Queue message")]) {
 		const bounds = await control.evaluate(el => {
 			const box = el.getBoundingClientRect(), pane = el.closest(".reply").getBoundingClientRect();
@@ -215,7 +228,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	// Closing a focused companion may remove it without a blur target.
 	await editor.focus();
 	await page.keyboard.press("Escape");
+	await button("More").click();
 	await button("Beside chat").waitFor();
+	await back();
 	assert.equal(await editor.isVisible(), false);
 	await cover();
 	await page.waitForFunction(() => !document.querySelector(".dual"));
@@ -237,6 +252,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Reviews").click();
 	await page.getByText(/Supporting · claude-code/).waitFor();
 	await page.getByText("Delivered to lead").waitFor();
+	await page.getByText("Delivery to lead unconfirmed").first().waitFor();
+	await page.getByText(/Other head/).waitFor();
 	await page.getByText(/Unresolved · src/).waitFor();
 	await capture("changes-reviews");
 	await page.getByText("Primary · codex · cancelled").waitFor();
@@ -248,7 +265,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await source.click();
 	await capture("changes-stack");
 	await button(/2. #35/).click();
-	await page.getByText("#35 · Route labels").waitFor();
+	await button(/Choose comparison.*#35 · Route labels/).waitFor();
 	await source.click();
 	await button(/1. #34/).click();
 	await source.click();
@@ -266,10 +283,15 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.getByText("old", { exact: true }).waitFor();
 	await choose.click();
 	await button("Next").click();
+	await button(/src\/area40.ts/).waitFor();
+	await page.getByRole("searchbox", { name: "Find changed file" }).fill("path40.ts");
 	await button(/src\/area40.ts/).click();
+	assert.match(await choose.getAttribute("aria-label"), /from src\/path40.ts · 45 of 304/);
 	await page.getByText(/Diff truncated/).waitFor();
+	await capture("renamed-patch");
 	await button("Next").click();
 	await diff.getByText("Route 120", { exact: true }).waitFor();
+	await button("More").click();
 	await button("Full screen").click();
 	await diff.evaluate(el => new Promise(resolve => {
 		el.addEventListener("scroll", () => resolve(), { once: true });
@@ -283,7 +305,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	assert.equal(await anchor(), saved);
 	await back();
+	await button("More").click();
 	await button("Full screen").waitFor();
+	await back();
 	await button(/^Choose view/).click();
 	await button("Reviews").click();
 	await button(/^Choose view/).click();
@@ -299,7 +323,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.evaluate(() => window.change());
 	await page.waitForFunction(n => window.observed.filter(op => op === "getSessionWorkspaceCommitSelection").length > n, reads);
 	assert.equal(await stackReads(), previous);
-	await page.locator(".changes").getByRole("button", { name: "Refresh", exact: true }).click();
+	await button("More").click();
+	await button("Refresh comparison").click();
 	await page.waitForFunction(n => window.observed.filter(op => op === "getPRStack").length > n, previous);
 	assert.equal(await stackReads(), previous + 1);
 	await page.evaluate(() => window.advance());
@@ -328,9 +353,14 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button(/Load 7e9812ef/).click();
 	await diff.getByText("new revision").waitFor();
 	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: false }; window.dispatchEvent(new Event("ao-window")); });
+	await button("More").click();
 	await button("Full screen").press("Enter");
 	await diff.waitFor();
 	assert.ok(await diff.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	assert.ok(await diff.locator(".patch").evaluate(el => {
+		el.scrollLeft = 60;
+		return el.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth;
+	}));
 	await page.keyboard.press("Escape");
 	await source.click();
 	await button(/Task workspace/).click();
@@ -352,9 +382,25 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Refresh file").click();
 	await diff.getByText(/maxDistance/).waitFor();
 	await page.evaluate(() => { window.offlineProvider = true; });
-	await button("Refresh").last().click();
+	await button("More").click();
+	await button("Refresh comparison").click();
 	await page.getByText(/Couldn’t load pull requests/).waitFor();
 	await diff.getByText(/maxDistance/).waitFor();
+	await unfold();
+	await button("More").click();
+	await button("Beside chat").click();
+	await editor.waitFor();
+	await button("Quote diff in Chat").click();
+	await page.waitForFunction(() => document.querySelector(".reply textarea")?.value.includes("Workspace · work"));
+	assert.ok(await diff.isVisible() && await editor.evaluate(el => el === document.activeElement));
+	await page.waitForFunction(() => {
+		const field = document.querySelector(".reply textarea");
+		return field.selectionStart === field.value.length && field.scrollTop > 0;
+	});
+	await capture("paired-quote");
+	await back();
+	await diff.waitFor();
+	assert.equal(await editor.isVisible(), false);
 	const allowed = ["getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];

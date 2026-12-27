@@ -304,7 +304,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	}
 	assert.equal(await page.getByLabel("Brief to send").innerText(), question);
 	await page.getByRole("dialog", { name: "Start this task?" }).getByRole("button", { name: /Preview Field report/ }).click();
-	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await page.getByRole("dialog", { name: /Field report.md/ }).waitFor();
 	await back();
 	await start.waitFor();
 	await unfold();

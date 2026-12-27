@@ -41,6 +41,8 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon,
 
 export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
+	split: boolean;
+	reply: (active: boolean) => void;
 	reveal?: () => void;
 } | undefined>(undefined);
 
@@ -86,6 +88,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	// In Chat the file is the companion. Only a companion reply uses the lead header.
 	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
 	const foldedReply = backToEvidence && !primaryChat;
+	const reader = detail?.kind === "task" && (detail.tab === "Changes" || detail.tab === "Results");
 	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
@@ -262,8 +265,8 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && <Companion.Provider value={size.split || compactReply ? {
-						pane, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
+					{detail && <Companion.Provider value={size.split || compactReply || reader ? {
+						pane, split: size.split, reply: setReply, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
 					} : undefined}>
 						{screen.detail?.(detail, navigation)}
 					</Companion.Provider>}

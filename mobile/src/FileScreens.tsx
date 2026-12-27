@@ -1,13 +1,16 @@
-import { FileTextIcon } from "../../packages/product-ui/src/icons";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { CompanionChat } from "./Chat";
+import { HeaderOptions } from "./Header";
+import { FileTextIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import type { PairedClient, Session } from "./client";
 import { instance } from "./discovery";
-import { DocumentText, sizeLabel, useEvidence, type Artifact } from "./Evidence";
+import { Evidence, PreviewContents, sizeLabel, useEvidence, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
-import type { Navigation } from "./Shell";
+import { Companion, type Navigation } from "./Shell";
 import { PlanningResults } from "./PlanningResults";
 import { Sheet } from "./Surface";
-import { ReadingPane, useView } from "./Workspace";
+import { useView } from "./Workspace";
 
 type Props = { row: Session; host: Host; client?: PairedClient };
 type Reference = components["schemas"]["DomainPlanningReference"];
@@ -21,20 +24,66 @@ function references(refs: Reference[], handle: string, open: (target: Artifact) 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked }: Props & { teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean }) {
+export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, open }: Props & {
+	teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
+	open: (file: Artifact) => void;
+}) {
 	const project = row.projectId ?? "";
-	const scope = { project, instance: instance(row), form: "results" };
-	const { open, viewer } = useEvidence(scope, client);
 	const planning = row.taskType === "planning" && !row.taskParentId;
 	return <>
-		{planning && <PlanningResults key={scope.instance} lead={row} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked }} />}
+		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked }} />}
 		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
 		{row.artifactFiles?.map(file => <button key={file.path} data-anchor={file.path} className="secondary result-file"
 			onClick={() => open({ handle: host.handle, project, sessionId: row.id, artifactId: file.id,
-				instance: scope.instance, path: file.path, fingerprint: file.sha256 })}>
+				instance: instance(row), path: file.path, fingerprint: file.sha256 })}>
 			<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · Saved versions</small></span>
 		</button>)}
-		{viewer}
+	</>;
+}
+
+// A delivered file normally sits beside its decision. Explicitly pairing it
+// with Chat gives the file the detail pane and leaves the decision mounted.
+export function ResultReader({ row, lead, host, client, nav, stale, file, select }: Props & {
+	lead: Session; nav: Navigation; stale: boolean; file: Artifact; select: (file?: Artifact) => void;
+}) {
+	const slot = useContext(Companion);
+	const scope = { project: row.projectId ?? "", instance: instance(row), form: "results" };
+	const [beside, show] = useView(scope, "beside", false);
+	const paired = beside && row.mode === "chat";
+	const visible = paired && (slot?.split || nav.route.reply);
+	const opener = useRef(document.activeElement);
+	function close() {
+		slot?.reply(false);
+		show(false);
+		select();
+	}
+	useLayoutEffect(() => {
+		if (!paired || !slot) return;
+		slot.show(() => close);
+		return () => slot.show(undefined);
+	}, [paired]);
+	useLayoutEffect(() => () => {
+		const button = opener.current;
+		if (button instanceof HTMLElement) queueMicrotask(() => button.focus({ preventScroll: true }));
+	}, []);
+	const action = slot && row.mode === "chat" && <button className="secondary" onClick={() => {
+		if (!slot.split) slot.reply(true);
+		show(true);
+	}}>{slot.split ? "Beside chat" : "Reply in Chat"}</button>;
+	return <>
+		<Evidence client={client} target={file} alongside={file.pinned && !paired} inline={paired}
+			action={visible ? undefined : action} select={next => {
+				if (!next) close();
+				else if ("sessionId" in next) select(next);
+			}} />
+		{paired && slot && <>
+			{!nav.foldedReply && <HeaderOptions more>
+				{!visible && action}
+				<button className="ghost" onClick={() => { slot.reply(false); show(false); }}>Close chat</button>
+			</HeaderOptions>}
+			<CompanionChat pane={slot.pane} {...{ row, lead, nav, stale }} handle={host.handle}
+				hidden={!visible} client={visible ? client : undefined} />
+		</>}
 	</>;
 }
 
@@ -43,7 +92,7 @@ export function WorkflowFiles({ row, host, client, run }: Props & { run: compone
 	const scope = { project, instance: instance(row), form: "workflow-files" };
 	const { open, viewer } = useEvidence(scope, client);
 	const [key, inspect] = useView<string | undefined>(scope, "document", undefined);
-	const [zoom, scale] = useView(scope, "zoom", 100);
+	const [tools, showTools] = useState(false);
 	const docs = run?.steps.flatMap(step => (["candidate", "previous", "plan"] as const).flatMap(field => {
 		const doc = step[field];
 		return doc ? [{ ...doc, title: step.name + " · " + field,
@@ -56,19 +105,15 @@ export function WorkflowFiles({ row, host, client, run }: Props & { run: compone
 			<FileTextIcon />{doc.title} · {doc.version}</button>)}
 		{references(run?.steps.flatMap(step => step.presented ?? []) ?? [], host.handle, open)}
 		{viewer}
-		{key && <Sheet title="Workflow document" close={() => inspect(undefined)}>
+		{key && <Sheet title={selected?.title || "Workflow document"} subtitle={selected?.version}
+			close={() => { inspect(undefined); showTools(false); }}
+			tools={selected && <button className="ghost" aria-label="Reading controls" aria-expanded={tools}
+				onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button>}>
 			<div className="reader">
 				{selected ? <>
-					<strong>{selected.title} · {selected.version}</strong>
 					{run?.truncated && <p role="alert">Partial evidence. Check Desktop before deciding.</p>}
-					<div className="reader-tools">
-						<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
-						{zoom}%
-						<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
-					</div>
-					<ReadingPane scope={{ ...scope, version: key }} label="File contents">
-						<div className="source" style={{ fontSize: zoom + "%" }}><DocumentText text={selected.content} markdown={false} /></div>
-					</ReadingPane>
+					<PreviewContents scope={{ ...scope, version: key }} name={selected.title} markdown tools={tools}
+						content={{ kind: "text", text: selected.content, truncated: false }} />
 				</> : <p role="status">This workflow version is unavailable.</p>}
 			</div>
 		</Sheet>}

@@ -250,7 +250,7 @@ export async function checkTeam(context) {
 	assert.deepEqual(await page.evaluate(() => window.teamMessages.map(({ sessionId, text }) => [sessionId, text])),
 		[["field", "Check the markers"]]);
 	await back();
-	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await page.getByRole("dialog", { name: /Field report.md/ }).getByText(/Revision 3/).waitFor();
 	await back();
 	await unfold();
 	await button(/^Choose view/).tap();

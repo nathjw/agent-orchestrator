@@ -70,9 +70,12 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 		{reports.map(({ primary, supporting }, i) => {
 			const panel = [...view?.panels.values() ?? []].find(p => p.split.review?.id === primary.id &&
 				p.split.review.pr === url && p.split.review.head === primary.targetSha);
+			const superseded = selected?.reviews.some(review => review.id === primary.id && review.comparison === "superseded");
 			return <section className="round" key={primary.id} data-anchor={primary.id}>
 				<small>Round {reports.length - i} · {head && primary.targetSha ? primary.targetSha === head ? "Selected head" : "Other head" :
 					"Revision unverified"} · {short(primary.targetSha)} · {observed(primary.createdAt)}</small>
+				{superseded && <small className="partial">Superseded feedback</small>}
+				{primary.targetSha && <details><summary>Review revision</summary>{primary.targetSha}</details>}
 				<Vote run={primary} />
 				{supporting.map(r => <Vote run={r} key={r.id} />)}
 				{panel?.branches.map(card => {

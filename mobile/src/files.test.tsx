@@ -5,7 +5,7 @@ import { FileComposer } from "./Attachments";
 import type { NativePort } from "./bridge";
 import { PairedClient, type FileScope } from "./client";
 import { artifactLink } from "../../packages/shared/artifacts/links";
-import { ArtifactLinks, artifactReference, type Artifact, useEvidence } from "./Evidence";
+import { ArtifactLinks, Evidence, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
 import { full, phone } from "./test/setup";
 import { Workspace } from "./Workspace";
@@ -228,7 +228,7 @@ function viewer(host: string, versions: number[], version = 2) {
 		if (op === "listSessionArtifactVersions") return { body: { path: target.path, versions: versions.map(v =>
 			({ version: v, fileFingerprint: String(v).repeat(64), size: 10 })) } };
 		return { body: { kind: "text", text: "# " + host + " v" + args.version +
-			"\n<script>throw 1</script><img src='https://example.invalid'>[go](javascript:alert(1))", truncated: true } };
+			"\n<script>throw 1</script><svg onload=alert(1)></svg><img src='https://example.invalid'>[go](javascript:alert(1))", truncated: true } };
 	}, host);
 	return { client, calls, view: <Workspace handle={host} port={checkpoint}><View client={client} target={target} /></Workspace> };
 }
@@ -402,4 +402,26 @@ it("pages only through the selected queue PDF and refuses external raster URLs",
 	expect(screen.queryByRole("img")).toBeNull();
 	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
 	expect(calls[1].args).toEqual({ ...calls[0].args, page: 2 });
+});
+
+it("keeps a delivered report pinned across reader modes without loading a replacement", async () => {
+	const target = { ...artifactReference(handle, link, 2)!, pinned: true, instance: JSON.stringify(["archived", "one"]),
+		fingerprint: "2".repeat(64) };
+	const active = viewer(handle, [3, 2]);
+	const view = (inline: boolean) => <Workspace handle={handle} port={checkpoint}>
+		<Evidence target={target} client={active.client} inline={inline} select={vi.fn()} />
+	</Workspace>;
+	const app = render(view(false));
+	await screen.findByText("home v2");
+	expect(screen.getByRole("dialog")).toHaveAccessibleName(/a #%2F.md.*Delivered version · v2/);
+	fireEvent.click(screen.getByRole("button", { name: "Reading controls" }));
+	expect(screen.queryByRole("combobox")).toBeNull();
+	fireEvent.click(screen.getByText("Source"));
+	for (const inline of [true, false, true]) {
+		app.rerender(view(inline));
+		expect(screen.getByText("# home v2")).toBeVisible();
+		expect(screen.getByRole("region").querySelector("script,svg,img,a,iframe")).toBeNull();
+	}
+	expect(active.calls.map(call => call.op)).toEqual(["getSession", "listSessionArtifactVersions", "previewVersion"]);
+	expect(active.calls.at(-1)?.args).toMatchObject({ version: 2, fingerprint: target.fingerprint });
 });

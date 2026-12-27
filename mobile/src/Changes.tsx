@@ -1,6 +1,6 @@
-import { Views } from "./Header";
+import { HeaderOptions, Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
-import { ArrowUpRightIcon, ChevronIcon, FileCodeIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { ArrowUpRightIcon, ChevronIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { CompanionChat } from "./Chat";
 import { HostError, type PairedClient, type Session } from "./client";
 import { instance, presentation, useLive } from "./discovery";
@@ -79,15 +79,19 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 			protect({ version: scope.version, fingerprint: file.fileFingerprint });
 	}, [file, workspaceMoved]);
 	const content = <div className="diff-reader">
+		{full && notice && <small className="partial">{notice}</small>}
 		<QueryState query={query} name="this patch" />
 		{query.error && <button className="secondary" disabled={!client} onClick={query.refresh}>Retry patch</button>}
 		{changed && !workspaceMoved && <p role="status">File changed. {held ? "Showing the saved comparison." : "Earlier content unavailable."}
 			<button className="ghost" onClick={() => { pin(undefined); protect(undefined); refresh(); }}>Refresh file</button></p>}
 		{workspaceMoved && !held && <p role="status">Load the latest workspace to inspect this file.</p>}
-		{file && <Diff {...{ file, lead, source, revision, nav, full, client, notice }}
+		{file && <Diff {...{ file, lead, source, revision, nav, client }}
 			scope={{ ...scope, version: JSON.stringify([scope.version, file.fileFingerprint]) }} />}
 	</div>;
-	return full ? <Sheet title={path} close={close}>{content}</Sheet> : content;
+	const subtitle = (source.url ? "PR #" + source.number : "Workspace") + " · " + short(revision.head || file?.fileFingerprint);
+	return full ? <Sheet title={path} subtitle={subtitle} close={close}>
+		{content}
+	</Sheet> : content;
 }
 
 function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Source) => void; refresh: () => void }) {
@@ -133,23 +137,44 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	useLayoutEffect(() => { if (!moved && !mismatch && pr) keep(pr); }, [pr, moved, mismatch]);
 	const revision = pin?.head || summary?.headSha;
 	const version = JSON.stringify([source.url, pin?.head, pin?.base, pin?.workspace]);
-	const file = list?.files.find(f => f.path === path);
+	const position = list?.files.findIndex(f => f.path === path) ?? -1;
+	const file = list?.files[position];
+	const count = list?.files.length;
 	const group = stack.value?.stack;
 	const status = summary && prStatus(summary, lead.scmStatus === "mergeable" && lead.prs.length === 1 &&
 		lead.prs[0].url === source.url && !notice && !props.stale);
 	const branch = lead.branchState?.branch || lead.branch;
 	const name = source.url ? "#" + source.number + " · " + (summary?.title || "Pull request") : "Task workspace";
 	const branches = source.url ? [summary?.sourceBranch, summary?.targetBranch].filter(Boolean).join(" → ") : branch;
-	const trigger = <button className="ghost change-source" onClick={() => show("source")}
-		aria-label={["Choose comparison and inspect PR details", name, branches, short(revision), status].filter(Boolean).join(" · ")}>
-		{source.url ? <GitPullRequestIcon /> : <GitBranchIcon />}
-		<span><strong>{name}</strong>
-			<small>{branches}{branches && " · "}{revision ? short(revision) : source.url ? "Head unavailable" : "Working files"}</small></span>
-		{status && <b className={status === "Merged" ? "merged" : ""}>{status}</b>}
-		<ChevronIcon direction="down" />
-	</button>;
+	const hasPatch = tab === "Files" && pin && !headOnly && path;
+	const context = revision ? short(revision) : source.url ? "Head unavailable" : pin?.workspace ? short(pin.workspace) : "Working files";
+	const unavailable = !list || !source.url && moved;
+	const label = [name, branches, context, status].filter(Boolean).join(" · ");
 	return <>
-		<div className="change-tools">{trigger}<button className="ghost" disabled={!client} onClick={refresh}>Refresh</button></div>
+		{!props.nav.foldedReply && <>
+			{source.url && <Views label="Review view" tabs={tabs} current={tab} select={select} />}
+			<HeaderOptions more>
+				<button className="ghost" onClick={() => show("source")}>Comparisons and PR stack</button>
+				{hasPatch && <button className="ghost" onClick={() => show("full")}>Full screen</button>}
+				<button className="ghost" disabled={!client} onClick={refresh}>Refresh comparison</button>
+			</HeaderOptions>
+		</>}
+		<div className="change-context">
+			{hasPatch && <button className="ghost change-file" onClick={() => show(unavailable ? "source" : "files")}
+				aria-label={[unavailable ? "Inspect pinned file" : "Choose changed file", path, file?.previousPath && "from " + file.previousPath, file && (position + 1) + " of " + count,
+					file && "+" + file.additions + " −" + file.deletions, context].filter(Boolean).join(" · ")}>
+				<span><strong>{path}</strong>
+					<small>{context}{file && <> · <Counts file={file} /> · {position + 1} of {count}</>}</small>
+				</span><ChevronIcon direction="down" />
+			</button>}
+			<button className="ghost change-source" onClick={() => show("source")}
+				aria-label={"Choose comparison and inspect PR details · " + label}>
+				{source.url ? <GitPullRequestIcon /> : <GitBranchIcon />}
+				<span><strong>{hasPatch ? source.url ? "#" + source.number : "Workspace" : name}</strong>
+					<small className={status === "Merged" ? "merged" : ""}>{!hasPatch && tab + " · " + context + (status ? " · " : "")}{status}</small></span>
+				<ChevronIcon direction="down" />
+			</button>
+		</div>
 		{notice && <div className="change-tools partial" role="status">{notice} {pin && "Pinned to " + short(pin.head)}
 			{loadHead && pr && <button className="ghost" disabled={!client} onClick={() => {
 				save({ head: pr.headSha, base: "" });
@@ -159,7 +184,6 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{!mismatch && latest && <button className="ghost" disabled={!client || !!query.error} onClick={() => adopt(latest)}>
 				Load {source.url ? short(latest.head) : "latest workspace"}</button>}</div>}
 		{source.url && !pr && <small>Provider details unavailable. Check the task on Desktop.</small>}
-		{source.url && !props.nav.foldedReply && <Views label="Review view" tabs={tabs} current={tab} select={select} />}
 		{tab === "Files" ? <>
 			<QueryState query={query} name="changed files" />
 			{list?.stale && <small className="partial">Stale file list · Host refreshing</small>}
@@ -167,17 +191,9 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{list?.degraded && <small className="partial">Partial workspace data</small>}
 			{list?.truncated && <small className="partial">File list truncated by host</small>}
 			{list && !list.files.length && <p>No changes in this comparison.</p>}
-			{pin && !headOnly && path && <>
-				<div className="change-tools">
-					<button className="ghost change-source" disabled={!list || !source.url && moved} onClick={() => show("files")} aria-label={"Choose changed file · " + path}>
-						<FileCodeIcon /><span>{path}<small>{file?.status} {file?.previousPath && "from " + file.previousPath}
-							{list && " · " + list.files.length + (list.files.length === 1 ? " file" : " files")}</small></span>{file && <Counts file={file} />}<ChevronIcon direction="down" />
-					</button>
-					<button className="ghost" onClick={() => show("full")}>Full screen</button>
-				</div>
+			{hasPatch && pin &&
 				<FileView full={sheet === "full"} close={() => show("")} {...props} key={version + path} revision={pin} path={path} scope={{ ...scope, version: JSON.stringify([version, path]) }}
-					notice={notice} refresh={refresh} />
-			</>}
+					notice={notice} refresh={refresh} />}
 		</> : <ReadingPane label={tab} scope={{ ...scope, version, form: tab }}>
 			<section className="review-details">
 				{tab === "Checks" ? summary ? <Checks pr={summary} /> : <p>Checks unavailable for this revision.</p> :
@@ -185,6 +201,10 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			</section>
 		</ReadingPane>}
 		{sheet === "source" && <Sheet title="Review changes" close={() => show("")}>
+			{source.url && <div className="review-tabs" role="group" aria-label="Review view">
+				{tabs.map(value => <button key={value} className="secondary" aria-pressed={value === tab}
+					onClick={() => { select(value); show(""); }}>{value}</button>)}
+			</div>}
 			<small>Read only · Merge and provider actions stay on Desktop.</small>
 			<button className="secondary" aria-pressed={!source.url} onClick={() => { show(""); choose(workspace); }}>
 				<GitBranchIcon />Task workspace · {branch || sessionId}</button>
@@ -203,11 +223,13 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 						{!own && " · Outside task"}</button>;
 				})}
 			</>}
-			<strong>{name}{group && pin && " · Reviewing pinned revision"}</strong>
+			<strong>{name}{status && <span className={status === "Merged" ? "merged" : ""}> · {status}</span>}{group && pin && " · Reviewing pinned revision"}</strong>
 			<p>{branches}</p>
+			{path && <p>File · {path}</p>}
 			{list && <strong>{list.summary.files} files · <Counts file={list.summary} /></strong>}
 			<p>Head · {revision || "Unavailable"}</p>
 			{!source.url && lead.branchState && <p>{lead.branchState.commits} commits · {lead.branchState.behind} behind · {lead.branchState.unpushed} unpushed</p>}
+			{pin?.workspace && <p>Workspace version · {pin.workspace}</p>}
 			{pin && <p>Base · {pin.base || "Unavailable"}</p>}
 			{summary && <>
 				<p>Mergeability · {[summary.mergeability?.state || "unknown", ...summary.mergeability?.reasons ?? []].join(" · ")}</p>
@@ -216,6 +238,8 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{pr && <ProviderLink pr={pr} client={client} />}
 		</Sheet>}
 		{sheet === "files" && list && <Sheet title="Changed files" close={() => show("")}>
+			<small>{path}{file?.previousPath && " · Renamed from " + file.previousPath}
+				{file && " · " + (position + 1) + " of " + list.files.length}{list.truncated && " · Partial list"}</small>
 			<FileList list={list} current={path} scope={{ ...scope, version }} choose={next => { setPath(next); show(""); }} />
 		</Sheet>}
 	</>;
@@ -250,11 +274,12 @@ export function Changes(props: Props) {
 	const [epoch, advance] = useState(0);
 	const slot = useContext(Companion);
 	const pane = beside && lead.mode === "chat" && slot?.pane;
+	const visible = pane && (slot?.split || nav.route.reply);
 	useLayoutEffect(() => {
-		if (!pane || !slot) return;
+		if (!visible || !slot) return;
 		slot.show(() => () => show(false));
 		return () => slot.show(undefined);
-	}, [pane]);
+	}, [visible]);
 	const query = useLive(client, scope.project, scope.instance, async (api, signal) => {
 		const { body } = await api.read("listSessionPRs", { sessionId: lead.id }, signal);
 		if (body.sessionId !== lead.id || !Array.isArray(body.prs) || body.prs.some(p => !p?.url || !Number.isSafeInteger(p.number))) throw new HostError("listSessionPRs");
@@ -282,8 +307,12 @@ export function Changes(props: Props) {
 		{linked && query.value && source?.url === linked.url && !pr && props.recovery}
 		{source && <Comparison {...props} key={source.url} stale={stale || !!query.error || !client} source={source} pr={pr} prs={prs} choose={choose}
 			scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
-		{slot && lead.mode === "chat" && <button className="ghost" onClick={() => show(!beside)}>
-			<MessageSquareIcon />{beside ? "Close chat" : "Beside chat"}</button>}
-		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />}
+		{slot && lead.mode === "chat" && !nav.foldedReply && <HeaderOptions more>
+			<button className="ghost" onClick={() => {
+				slot.reply(!slot.split);
+				show(!visible);
+			}}><MessageSquareIcon />{visible ? "Close chat" : slot.split ? "Beside chat" : "Reply in Chat"}</button>
+		</HeaderOptions>}
+		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={visible ? client : undefined} hidden={!visible} stale={stale} />}
 	</div>;
 }

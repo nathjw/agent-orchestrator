@@ -37,6 +37,7 @@ class ViewStore {
 	private listeners = new Set<() => void>();
 
 	readonly drafts: DraftStore;
+	readonly editors = new Map<string, HTMLTextAreaElement>();
 	private closed = false;
 	private deferred = false;
 	private notify = () => { for (const listener of this.listeners) listener(); };
@@ -371,6 +372,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	const store = useStore();
 	useLayoutEffect(() => {
 		const field = ref.current!;
+		if (editor) store.editors.set(id, field);
 		if (expanded || store.get("focus") === id) {
 			field.dataset.restoreFocus = "";
 			field.focus({ preventScroll: true });
@@ -391,6 +393,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 		window.addEventListener("resize", reveal);
 		window.addEventListener("ao-window", reveal);
 		return () => {
+			if (store.editors.get(id) === field) store.editors.delete(id);
 			window.removeEventListener("resize", reveal);
 			window.removeEventListener("ao-window", reveal);
 		};
@@ -505,7 +508,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			if (!pane.clientHeight || pane.scrollTop === restored) return;
 			// Chromium can clamp scrollTop before ResizeObserver runs while
 			// the grid switches between one and two panes. Keep the old anchor.
-			if (follow && restored !== undefined && pane.scrollTop < restored &&
+			if (restored !== undefined && pane.scrollTop < restored &&
 				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 &&
 				(width !== pane.clientWidth || height !== pane.clientHeight)) {
 				restore();
@@ -576,5 +579,15 @@ export function useAppendDraft() {
 		const text = (previous?.text ? previous.text + "\n\n" : "") + addition;
 		store.set(id, { text, start: text.length, end: text.length, direction: "none", top: 0 } satisfies Draft);
 		store.set("focus", id);
+		// The matching scoped reply can already be visible alongside a patch.
+		const editor = store.editors.get(id);
+		if (!editor?.getClientRects().length || document.querySelector("dialog[open]")) return false;
+		editor.focus({ preventScroll: true });
+		requestAnimationFrame(() => {
+			if (document.activeElement !== editor || editor.value !== text) return;
+			editor.setSelectionRange(text.length, text.length);
+			editor.scrollTop = editor.scrollHeight;
+		});
+		return true;
 	};
 }

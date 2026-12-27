@@ -162,7 +162,10 @@ async function journey(ref) {
 	await click("Choose view");
 	await click("Changes", '[aria-label="Task view"] button');
 	await content("maxDistance");
-	if (expanded) await click("Beside chat");
+	if (expanded) {
+		await click("More");
+		await click("Beside chat");
+	}
 	await click("Quote diff in Chat");
 	await wait("quoted revision", () => visible(editor).some(e => e.value.includes("4a7cd623") && e.value.includes("maxDistance")));
 	await click("Menu");
