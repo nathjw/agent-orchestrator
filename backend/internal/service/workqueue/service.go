@@ -45,6 +45,7 @@ type Store interface {
 	SetWorkQueueError(context.Context, domain.ProjectID, string, time.Time) error
 	ListWorkQueueLanes(context.Context, domain.ProjectID) ([]domain.WorkQueueLane, error)
 	CreateWorkQueueLane(context.Context, domain.WorkQueueLane) (domain.WorkQueueLane, error)
+	UpdateWorkQueueLane(context.Context, domain.WorkQueueLane, domain.WorkQueueLaneSettings) error
 	RenameWorkQueueLane(context.Context, domain.ProjectID, string, string) error
 	SetWorkQueueLanePaused(context.Context, domain.ProjectID, string, bool) error
 	SetWorkQueueLaneConcurrency(context.Context, domain.ProjectID, string, int) error
@@ -162,7 +163,7 @@ type ItemInput struct {
 	Revision        int64                     `json:"revision,omitempty"`
 }
 
-func (s *Service) project(ctx context.Context, id domain.ProjectID, write bool) (domain.ProjectRecord, error) {
+func (s *Service) checkProject(ctx context.Context, id domain.ProjectID, write bool) (domain.ProjectRecord, error) {
 	p, ok, err := s.d.Store.GetProject(ctx, string(id))
 	if err != nil {
 		return p, err
@@ -172,6 +173,14 @@ func (s *Service) project(ctx context.Context, id domain.ProjectID, write bool) 
 	}
 	if write && !p.ArchivedAt.IsZero() {
 		return p, apierr.Conflict("PROJECT_ARCHIVED", "Restore this project before changing its queue", nil)
+	}
+	return p, nil
+}
+
+func (s *Service) project(ctx context.Context, id domain.ProjectID, write bool) (domain.ProjectRecord, error) {
+	p, err := s.checkProject(ctx, id, write)
+	if err != nil {
+		return p, err
 	}
 	if err := s.d.Store.EnsureWorkQueue(ctx, id, s.d.NewID(), s.d.Now().UTC()); err != nil {
 		return p, err
@@ -490,6 +499,26 @@ func (s *Service) AddLaneWithConcurrency(ctx context.Context, project domain.Pro
 	out, err := s.d.Store.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: s.d.NewID(), ProjectID: project, Name: name, MaxConcurrency: maxConcurrency, CreatedAt: s.d.Now().UTC()})
 	s.WakeProject(project)
 	return out, changed(err)
+}
+
+// UpdateLane never initializes a missing queue or changes running jobs.
+func (s *Service) UpdateLane(ctx context.Context, reviewed domain.WorkQueueLane, next domain.WorkQueueLaneSettings) error {
+	if _, err := s.checkProject(ctx, reviewed.ProjectID, true); err != nil {
+		return err
+	}
+	next.Name = strings.TrimSpace(next.Name)
+	if err := next.Validate(); err != nil {
+		return invalid(err)
+	}
+	err := s.d.Store.UpdateWorkQueueLane(ctx, reviewed, next)
+	if errors.Is(err, domain.ErrWorkQueueConflict) {
+		return apierr.Conflict("WORK_QUEUE_LANE_CHANGED", "The lane changed or was deleted. Review the latest queue.", nil)
+	}
+	if err != nil {
+		return changed(err)
+	}
+	s.WakeProject(reviewed.ProjectID)
+	return nil
 }
 
 // RenameLane changes a lane display name.

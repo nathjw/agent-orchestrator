@@ -417,3 +417,62 @@ func TestAndroidQueueReaderBindings(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, pending, unchanged)
 }
+
+func TestAndroidQueueLaneUpdate(t *testing.T) {
+	_, _, phone, desktop := queueClients(t)
+	read := func() []domain.WorkQueueLane {
+		t.Helper()
+		var v domain.WorkQueueView
+		require.NoError(t, json.Unmarshal(phone("GET", "", "", 200), &v))
+		return v.Lanes
+	}
+	phone("POST", "/lanes", `{"name":"Build","maxConcurrency":1}`, 201)
+	lane := read()[1]
+	path := "/lanes/" + lane.ID
+	update := func(l domain.WorkQueueLane, changes string, status int) {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"id": l.ID, "projectId": l.ProjectID, "name": l.Name, "createdAt": l.CreatedAt, "maxConcurrency": l.MaxConcurrency, "paused": l.Paused})
+		require.NoError(t, err)
+		reply := phone("PUT", path+"/settings", `{"reviewed":`+string(body)+","+changes+"}", status)
+		if status == 409 {
+			require.Contains(t, string(reply), `"code":"WORK_QUEUE_LANE_CHANGED"`)
+		}
+	}
+	const save = `"name":"Checks","maxConcurrency":4`
+	for _, invalid := range []string{`"name":"Checks"`, `"maxConcurrency":4`, `"name":"Checks","maxConcurrency":101`, `"name":"  ","maxConcurrency":4`, `"name":"Lane 1","maxConcurrency":4`, save + `,"paused":false`} {
+		update(lane, invalid, 400)
+		require.Equal(t, lane, read()[1])
+	}
+	wrong := lane
+	wrong.ProjectID = "other"
+	update(wrong, save, 400)
+	wrong = lane
+	wrong.ID = read()[0].ID
+	update(wrong, save, 400)
+	phone("PUT", path+"/settings", `{"reviewed":{},"paused":true}`, 400)
+	for _, step := range []struct{ suffix, body string }{
+		{"", `{"name":"Review"}`}, {"/concurrency", `{"maxConcurrency":3}`}, {"/paused", `{"paused":true}`},
+	} {
+		// The Windows credential uses the existing single-field routes after the phone read.
+		desktop("PUT", path+step.suffix, step.body, 200)
+		current := read()[1]
+		require.NotEqual(t, lane, current)
+		update(lane, save, 409)
+		update(lane, `"paused":true`, 409)
+		require.Equal(t, current, read()[1])
+		lane = current
+	}
+	update(lane, save, 200)
+	saved := read()[1]
+	require.Equal(t, "Checks", saved.Name)
+	require.Equal(t, 4, saved.MaxConcurrency)
+	require.True(t, saved.Paused)
+	update(lane, `"paused":false`, 409)
+	update(saved, `"paused":false`, 200)
+	saved.Paused = false
+	require.Equal(t, saved, read()[1])
+	desktop("DELETE", path, "", 200)
+	update(saved, save, 409)
+	update(saved, `"paused":true`, 409)
+	require.Len(t, read(), 1)
+}

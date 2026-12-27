@@ -24,6 +24,10 @@ INSERT INTO work_queue_lanes(id,project_id,name,position,max_concurrency,created
 -- name: ListWorkQueueLanes :many
 SELECT * FROM work_queue_lanes WHERE project_id=? AND completed=FALSE ORDER BY position,id;
 
+-- name: UpdateWorkQueueLane :execrows
+UPDATE work_queue_lanes SET name=?, max_concurrency=?, paused=?
+WHERE id=? AND project_id=? AND completed=FALSE;
+
 -- name: RenameWorkQueueLane :execrows
 UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=? AND completed=FALSE;
 

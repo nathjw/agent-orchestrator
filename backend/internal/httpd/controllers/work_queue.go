@@ -29,6 +29,7 @@ type WorkQueueService interface {
 	Move(context.Context, domain.ProjectID, string, string, string, string, int64) error
 	AddLane(context.Context, domain.ProjectID, string) (domain.WorkQueueLane, error)
 	AddLaneWithConcurrency(context.Context, domain.ProjectID, string, int) (domain.WorkQueueLane, error)
+	UpdateLane(context.Context, domain.WorkQueueLane, domain.WorkQueueLaneSettings) error
 	RenameLane(context.Context, domain.ProjectID, string, string) error
 	SetLanePaused(context.Context, domain.ProjectID, string, bool) error
 	SetLaneConcurrency(context.Context, domain.ProjectID, string, int) error
@@ -51,6 +52,7 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Put("/projects/{projectId}/work-queue", c.running)
 	r.Post("/projects/{projectId}/work-queue/lanes", c.lane)
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
+	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}/settings", c.updateLane)
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}/paused", c.lanePaused)
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}/concurrency", c.laneConcurrency)
 	r.Delete("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
@@ -188,6 +190,36 @@ func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
 	err := c.Svc.RenameLane(r.Context(), p, id, in.Name)
 	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
 }
+
+func (c *WorkQueueController) updateLane(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	var in WorkQueueLaneUpdateRequest
+	if !queueDecode(w, r, &in) {
+		return
+	}
+	v := in.Reviewed
+	if v.ProjectID != queueProject(r) || v.ID != chi.URLParam(r, "laneId") ||
+		v.CreatedAt.IsZero() || v.Name == "" || v.MaxConcurrency < 1 || v.Paused == nil {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_LANE_REVIEW", "Provide the reviewed lane for this project", nil)
+		return
+	}
+	reviewed := domain.WorkQueueLane{ProjectID: v.ProjectID, ID: v.ID, CreatedAt: v.CreatedAt, Name: v.Name, MaxConcurrency: v.MaxConcurrency, Paused: *v.Paused}
+	var next domain.WorkQueueLaneSettings
+	switch {
+	case in.Paused != nil && in.Name == nil && in.MaxConcurrency == nil:
+		next = domain.WorkQueueLaneSettings{Name: v.Name, MaxConcurrency: v.MaxConcurrency, Paused: *in.Paused}
+	case in.Paused == nil && in.Name != nil && in.MaxConcurrency != nil:
+		next = domain.WorkQueueLaneSettings{Name: *in.Name, MaxConcurrency: *in.MaxConcurrency, Paused: *v.Paused}
+	default:
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_LANE_UPDATE", "Provide name and concurrency together or paused alone", nil)
+		return
+	}
+	err := c.Svc.UpdateLane(r.Context(), reviewed, next)
+	queueReply(w, r, 200, WorkQueueActionResponse{OK: err == nil}, err)
+}
+
 func (c *WorkQueueController) lanePaused(w http.ResponseWriter, r *http.Request) {
 	if !c.available(w, r) {
 		return

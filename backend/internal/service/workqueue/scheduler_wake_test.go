@@ -154,3 +154,27 @@ func TestScheduledProjectFilterPreservesEligibility(t *testing.T) {
 		t.Fatalf("global sweep: %v %v", rows, err)
 	}
 }
+
+func TestGuardedLaneWake(t *testing.T) {
+	s, _, _ := fixture(t)
+	lane := view(t, s).Lanes[0]
+	stale := lane
+	stale.Paused = true
+	next := domain.WorkQueueLaneSettings{Name: "Survey", MaxConcurrency: 1}
+	if err := s.UpdateLane(t.Context(), stale, next); err == nil || len(s.wake) != 0 {
+		t.Fatal("stale edit woke scheduler or succeeded", err)
+	}
+	if err := s.UpdateLane(t.Context(), lane, next); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.wake) != 1 {
+		t.Fatal("missing scheduler notification")
+	}
+	<-s.wake
+	if projects := s.takeWakeProjects(); !slices.Equal(projects, []domain.ProjectID{"p"}) {
+		t.Fatal(projects)
+	}
+	if err := s.UpdateLane(t.Context(), lane, next); err == nil || len(s.wake) != 0 {
+		t.Fatal("replay woke scheduler or succeeded", err)
+	}
+}

@@ -2338,6 +2338,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update name and concurrency together or pause alone if the reviewed lane still matches */
+        put: operations["updateWorkQueueLane"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/work-queue/raise": {
         parameters: {
             query?: never;
@@ -11200,6 +11217,21 @@ export interface components {
         };
         WorkQueueLaneResponse: {
             lane: components["schemas"]["WorkQueueLane"];
+        };
+        WorkQueueLaneReview: {
+            /** Format: date-time */
+            createdAt: string;
+            id: string;
+            maxConcurrency: number;
+            name: string;
+            paused: boolean;
+            projectId: string;
+        };
+        WorkQueueLaneUpdateRequest: {
+            maxConcurrency?: number;
+            name?: string;
+            paused?: boolean;
+            reviewed: components["schemas"]["WorkQueueLaneReview"];
         };
         WorkQueueLaunchRequest: {
             attempt: string;
@@ -20961,6 +20993,78 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["WorkQueueLanePauseRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkQueueActionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateWorkQueueLane: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                laneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkQueueLaneUpdateRequest"];
             };
         };
         responses: {

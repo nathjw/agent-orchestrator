@@ -152,6 +152,20 @@ type WorkQueueLane struct {
 	CreatedAt      time.Time `json:"createdAt"`
 }
 
+// WorkQueueLaneSettings excludes identity, order and creation time.
+type WorkQueueLaneSettings struct {
+	Name           string
+	MaxConcurrency int
+	Paused         bool
+}
+
+func (s WorkQueueLaneSettings) Validate() error {
+	if err := ValidateWorkQueueLaneName(s.Name); err != nil {
+		return err
+	}
+	return ValidateWorkQueueLaneConcurrency(s.MaxConcurrency)
+}
+
 // WorkQueueAttachment describes daemon-owned bytes retained before a lead exists.
 type WorkQueueAttachment struct {
 	Path     string `json:"path"`
