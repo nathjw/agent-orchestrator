@@ -82,14 +82,15 @@ export function RunDecision({ scope, lead, client, inspection, step, stale, refr
 			const hash = await digest(JSON.stringify([version, choice, draft.text]));
 			const attempt = receipt?.hash === hash ? receipt : { id: crypto.randomUUID(), hash };
 			const body = await verify(client, lead, reviewId(lead, inspection, step), step, choice, draft.text, attempt.id, signal);
-			if (attempt !== receipt) await commit(attempt, signal);
+			await commit(attempt, signal);
 			if (latest().text !== draft.text || signal.aborted) throw new HostError("getWorkflowRun", 409);
 			sent = true;
 			const { body: result } = await client.write("decideWorkflowGate", { sessionId: lead.id, ...body }, checked, signal);
 			if (!sameRun(run, result) || !(result.revision >= run.revision) || !Array.isArray(result.steps) ||
 				!lookup && !result.steps.some(s => s.effectKey === step.key && s.decision?.choice === choice &&
 					(s.decision.notes ?? "") === draft.text)) throw new Error();
-			if (latest().text === draft.text) clear(undefined);
+			if (signal.aborted || latest().text !== draft.text) return;
+			clear(undefined);
 			save(undefined);
 			choose(undefined);
 			index(notes().filter(n => n.version !== version));

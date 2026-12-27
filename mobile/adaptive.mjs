@@ -1,6 +1,7 @@
 // Exercise real layout, dialog focus and keyboard navigation under the shell CSP.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { installDrafts } from "./drafts.mjs";
 import { chromium } from "playwright";
 
 const browser = await chromium.launch();
@@ -58,6 +59,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
+	await installDrafts(page, () => saved ?? "");
 	await page.goto(origin + "/index.html");
 	const click = name => page.getByRole("button", { name, exact: typeof name === "string" }).click();
 	const change = async (width, height, scale = 1, hinge = null, ime = false) => {

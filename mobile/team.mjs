@@ -80,7 +80,9 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	const note = page.getByRole("textbox", { name: "Field notes" });
 	await note.fill("Check trail access");
 	await note.evaluate(el => el.setSelectionRange(2, 7));
-	await page.waitForFunction(() => sessionStorage.getItem("view")?.includes("[2,7]"));
+	await page.waitForFunction(() => window.savedAnswerRanges?.some(({ focus, selection }) =>
+		focus === "note" && selection?.[0] === 2 && selection[1] === 7));
+	assert.ok(!await page.evaluate(() => sessionStorage.view?.includes("Check trail access")));
 	await page.getByText("Which crossing should I mark?").evaluate(el => el.scrollIntoView({ block: "start" }));
 	await capture("question-compact");
 	await unfold();

@@ -5,7 +5,7 @@ import { checkLimits, documents, local, submitFiles, tooLong, validateSelection,
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
 import { Confirmation } from "./Surface";
-import { DraftField, useDraft, useView } from "./Workspace";
+import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
 export function dispose(address: Address, entries: FileEntry[]) {
 	for (const file of entries.filter(local)) void documents(address, "remove", file.id).catch(() => {});
@@ -24,7 +24,18 @@ function steerRefused(error: HostError, recovery: boolean) {
 		"CHAT_AUTH_REQUIRED"].includes(code));
 }
 
-function failure(error: unknown) {
+class PhoneSaveError extends Error {
+	constructor(field: "draft" | "request ID") {
+		super("Couldn’t save the " + field + " on this phone.");
+	}
+}
+
+function failure(error: unknown, files: FileEntry[] = []) {
+	if (error instanceof PhoneSaveError) {
+		const staged = files.filter(local).filter(file => file.staged).map(file => file.name);
+		return error.message + " Your message was not sent." +
+			(staged.length ? " Already staged on the host · " + staged.join(", ") : "");
+	}
 	if (error instanceof Error && error.message === "STALE_QUOTE" ||
 		error instanceof HostError && error.body?.code === "CHAT_EXCERPT_STALE")
 		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
@@ -139,8 +150,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
 		version: scope.version, form: scope.kind + "/" + scope.draft };
 	const [draft, setDraft] = useDraft(view);
-	const [files, change] = useView<FileEntry[]>(view, "files", []);
+	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save] = useView<{ id: string; hash: string; steer?: boolean } | undefined>(view, "intentId", undefined);
+	const durable = useSaveDrafts();
+	const commit = useCommitView<NonNullable<typeof attempt>>(view, "intentId");
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
 	const [pending, picking] = useState(false);
 	const [sending, lock] = useState(false);
@@ -168,8 +181,8 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	function clear() {
 		dispose(address, files);
 		change(undefined);
-		save(undefined);
 		setDraft(undefined);
+		save(undefined);
 		controls?.removeQuote();
 	}
 	const selection = files.map(f => local(f) ? f.id : f.path);
@@ -206,8 +219,14 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 		inform("");
 		lock(true);
 		try {
+			try { await durable(); }
+			catch {
+				if (!recovery) throw new PhoneSaveError("draft");
+				report("Couldn’t save the draft on this phone. Guidance receipt not checked.");
+				return;
+			}
 			const hash = await digest(payload);
-			if (controller.signal.aborted) return;
+			if (controller.signal.aborted || current.current !== payload) return;
 			const retry = attempt?.hash === hash;
 			if (recovery) {
 				const { body } = await client.write("steerSessionConversationTurn",
@@ -225,7 +244,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			}
 			const requestId = retry ? attempt.id : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, steer };
-			const remember = () => save({ hash, id: requestId, steer });
+			const remember = async () => {
+				try { await commit({ hash, id: requestId, steer }, controller.signal); }
+				catch { throw new PhoneSaveError("request ID"); }
+			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt,
 				chat: controls?.snapshot, quote, steer, beforeDelivery: remember, requestId }, entries => {
@@ -237,15 +259,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			controls?.echo({ ...echo, status: result.notice, activityId: result.activityId, turnId: result.turnId });
 			inform(result.notice);
 		} catch (error) {
-			if (controller.signal.aborted) {
-				controls?.echo();
-				report(failure(error));
-				return;
-			}
-			if (error instanceof HostError && (steer ? steerRefused(error, recovery) :
+			if (!controller.signal.aborted && error instanceof HostError && (steer ? steerRefused(error, recovery) :
 				error.body?.code === "CHAT_EXCERPT_STALE")) save(undefined);
 			controls?.echo();
-			report(failure(error));
+			report(failure(error, currentFiles()));
 		} finally {
 			if (!client.signal.aborted) client.invalidate();
 			active.current = null;

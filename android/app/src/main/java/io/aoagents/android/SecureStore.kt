@@ -30,7 +30,9 @@ internal fun deviceKey(): SecretKey {
 
 internal class SecureStore(context: Context) : HostStore {
     private val file = AtomicFile(File(context.noBackupFilesDir, "hosts.v1"))
-    private val codec = RegistryCipher(deviceKey())
+    private val key = deviceKey()
+    private val codec = RegistryCipher(key)
+    override val draftFiles = DraftFiles(File(context.noBackupFilesDir, "drafts.v1"), key)
 
     override fun read(): RegistryState {
         val bytes = try {
@@ -39,19 +41,28 @@ internal class SecureStore(context: Context) : HostStore {
             if (file.baseFile.exists()) throw error
             return RegistryState()
         }
-        return codec.open(bytes)
+        return codec.open(bytes).also(draftFiles::sweep)
     }
 
     override fun write(state: RegistryState) {
         val bytes = codec.seal(state)
-        val output = file.startWrite()
         try {
-            output.write(bytes)
-            file.finishWrite(output)
+            val output = file.startWrite()
+            try {
+                output.write(bytes)
+                file.finishWrite(output)
+            } catch (error: Exception) {
+                file.failWrite(output)
+                throw error
+            }
             // AtomicFile can report a failed rename only to logcat.
             check(file.readFully().contentEquals(bytes))
         } catch (error: Exception) {
-            file.failWrite(output)
+            // Reclaim failed writes only after verifying which index survived.
+            // If even the read fails, startup recovery will do this instead.
+            val durable = runCatching { file.readFully() }.getOrNull()
+            if (durable != null && durable.contentEquals(bytes)) return
+            if (durable != null) runCatching { draftFiles.sweep(codec.open(durable)) }
             throw error
         }
     }
@@ -73,9 +84,19 @@ internal class RegistryCipher(private val key: SecretKey) {
                 stream.writeInt(bytes.size)
                 stream.write(bytes)
             }
-            state.editor?.let {
-                stream.writeUTF(it.handle)
-                stream.writeUTF(it.view)
+            if (state.editor != null || state.hosts.any { it.drafts.isNotEmpty() }) {
+                stream.writeUTF(state.editor?.handle.orEmpty())
+                stream.writeUTF(state.editor?.view.orEmpty())
+                for (host in state.hosts) {
+                    stream.writeInt(host.drafts.size)
+                    for ((name, ref) in host.drafts) {
+                        val bytes = name.toByteArray()
+                        stream.writeInt(bytes.size)
+                        stream.write(bytes)
+                        stream.writeUTF(ref.file)
+                        stream.writeInt(ref.size)
+                    }
+                }
             }
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -99,7 +120,17 @@ internal class RegistryCipher(private val key: SecretKey) {
                 host.updated(workspace = ByteArray(size).also { stream.readFully(it) }.decodeToString())
             }
             val editor = if (stream.available() == 0) null else HostEditor(stream.readUTF(), stream.readUTF())
-            RegistryState(restored, active, editor)
+            if (stream.available() == 0) return@use RegistryState(restored, active, editor)
+            val indexed = restored.map { host ->
+                val fields = mutableMapOf<String, DraftRef>()
+                repeat(stream.readInt().also { require(it in 0..MAX_FIELDS) }) {
+                    val size = stream.readInt().also { require(it in 1..MAX_PATCH * 4) }
+                    val name = ByteArray(size).also { stream.readFully(it) }.decodeToString()
+                    fields[name] = DraftRef(stream.readUTF(), stream.readInt())
+                }
+                host.updated(drafts = fields)
+            }
+            RegistryState(indexed, active, editor)
         }
     }
 }

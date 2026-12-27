@@ -262,7 +262,7 @@ it.each(["full", "failed"])("blocks dispatch when recovery storage is %s", async
 	const { view, state, writes } = fixture(initial);
 	render(view);
 	await prepare();
-	expect(state.saved!.length).toBeLessThanOrEqual(131072);
+	expect((state.saved ?? "").length).toBeLessThanOrEqual(131072);
 	state.storageFailure = failure === "failed";
 	fireEvent.click(button("Start task"));
 	await screen.findByText(/Couldn’t save the launch ID/);

@@ -260,6 +260,31 @@ class MainActivity : Activity() {
                     operations.receive(origin.toString(), main, message.data.orEmpty()) { proxy.postMessage(it) }
                 }
             }
+            // Separate from cancellable probes. Drain accepted edits before a
+            // replacement Activity reads the pairing, even while backgrounded.
+            var queued = 0
+            WebViewCompat.addWebMessageListener(view, "aoDrafts", setOf(ORIGIN)) { sender, message, origin, main, proxy ->
+                if (sender !== browser || !main || origin.toString() != ORIGIN ||
+                    message.type != WebMessageCompat.TYPE_STRING) return@addWebMessageListener
+                val raw = message.data.orEmpty()
+                if (raw.length > MAX_PATCH || queued + raw.length > MAX_PATCH * 2) {
+                    proxy.postMessage(draftError(raw))
+                    return@addWebMessageListener
+                }
+                queued += raw.length
+                val context = applicationContext
+                worker.draft {
+                    val result = try {
+                        registry(context).draft(raw)
+                    } catch (_: Exception) {
+                        draftError(raw)
+                    }
+                    runOnUiThread {
+                        queued -= raw.length
+                        if (sender === browser) proxy.postMessage(result)
+                    }
+                }
+            }
             val channel = Bootstrap({ root.post(it) }, { root.removeCallbacks(timeout) }, ::dispatch,
                 retained?.view.orEmpty(), coldLaunch) { operations.generation }
             coldLaunch = false

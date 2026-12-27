@@ -4,7 +4,7 @@ import { activeTurn, checkDestination, identity, readPage, type Activity } from 
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
-import { useFieldFocus, useView, type Scope } from "./Workspace";
+import { useCommitView, useFieldFocus, useView, type Scope } from "./Workspace";
 
 interface Draft {
 	values: Answers;
@@ -109,8 +109,9 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const [review, setReview] = useState<{ id: string; client: PairedClient }>();
 	const [error, report] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [saved, saveReceipt] = useView<{ key: string; text: string } | undefined>({ project: scope.project, instance: instance(lead),
-		agent: scope.instance, form: "receipt", version: item.id }, "status", undefined);
+	const receiptScope = { project: scope.project, instance: instance(lead), agent: scope.instance, form: "receipt", version: item.id };
+	const [saved, saveReceipt] = useView<{ key: string; text: string } | undefined>(receiptScope, "status", undefined);
+	const commit = useCommitView<NonNullable<typeof saved>>(receiptScope, "status");
 	const receipt = saved?.key === key ? saved.text : undefined;
 	const setReceipt = (text?: string) => saveReceipt(text ? { key, text } : undefined);
 	const attempt = useRef<AbortController | undefined>(undefined);
@@ -158,7 +159,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				throw new HostError("request", 409);
 			const target = { sessionId: row.id, requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
-			setReceipt("Receipt unconfirmed. Check the current request before trying again.");
+			await commit({ key, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
 			if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, version, controller.signal);
 			else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, version, controller.signal);
 			setReceipt("Host accepted your response. Refreshing…");

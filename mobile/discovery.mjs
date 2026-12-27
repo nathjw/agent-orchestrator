@@ -6,6 +6,7 @@ import { chatHost, checkChat } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
+import { checkDrafts, installDrafts } from "./drafts.mjs";
 import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
 import { checkInbox, inboxHost } from "./inbox.mjs";
@@ -37,7 +38,8 @@ try {
 	const results = process.argv.includes("--results");
 	if (results) await page.addInitScript(resultsHost);
 	const management = process.argv.includes("--management");
-	const editor = management || process.argv.includes("--editor");
+	const drafts = process.argv.includes("--drafts");
+	const editor = drafts || management || process.argv.includes("--editor");
 	const queue = budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
@@ -169,13 +171,14 @@ try {
 	const cover = () => page.setViewportSize({ width: 390, height: 810 });
 	const unfold = () => page.setViewportSize({ width: 920, height: 780 });
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
+	await installDrafts(page);
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (budget) {
 		await checkBudget({ page, button, before, capture, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

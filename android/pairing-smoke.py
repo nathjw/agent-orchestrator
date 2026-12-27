@@ -127,6 +127,8 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
             return self.reply(200, sessions=[task])
+        if self.path == "/api/v1/sessions?active=true&kind=orchestrator&limit=1&project=lab":
+            return self.reply(200, sessions=[])
         if self.path == "/api/v1/sessions/lab-1":
             return self.reply(200, session=task)
         if self.path == "/api/v1/sessions/lab-1/task-agents":
@@ -333,7 +335,13 @@ def launch_candidate(name):
     adb("shell", "am", "start", "-W", "-S", "-n", component)
 
 
-def check_about(version):
+def open_settings(version):
+    tap(text("More"))
+    # The project lookup inserts a row above Settings. An early coordinate
+    # can hit General Chat by the time adb delivers the tap.
+    text("No active project orchestrator")
+    tap(find("Settings button", lambda n: n["class"] == "android.widget.Button" and
+             "Settings" in (n["text"], n["content-desc"])))
     label = "Agent Orchestrator · Android " + version
     find(label, lambda node: label in (node["text"], node["content-desc"]))
 
@@ -360,10 +368,23 @@ def check_upgrade():
         if search["focused"] == "true":
             key("TAB")
 
+    def phone_brief(restored):
+        tap(text("New task"))
+        if not restored:
+            # The first field is Title. WebView versions expose the Brief label differently.
+            tap(find("new task title", lambda n: n["class"] == "android.widget.EditText"))
+            key("TAB")
+            type_value("CheckRiver")
+        field = find("unsent task brief", lambda n: n["class"] == "android.widget.EditText" and
+                     n["text"] == "CheckRiver")
+        if field["focused"] == "true":
+            key("TAB")
+        key("BACK")
+        text("Survey creek crossings")
+
     check_filter("initial")
-    tap(text("More"))
-    tap(text("Settings"))
-    check_about("1.2.3-rc.1")
+    phone_brief(False)
+    open_settings("1.2.3-rc.1")
     regular = settings_padding()
     tap(text("Appearance and spacing"))
     tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
@@ -383,16 +404,15 @@ def check_upgrade():
     text("Changed project")
     tap(text("Tasks"))
     check_filter("restored")
+    phone_brief(True)
     text("Survey creek crossings")
-    tap(text("More"))
-    tap(text("Settings"))
-    check_about("1.2.3")
+    open_settings("1.2.3")
     restored = settings_padding()
     if abs(restored - compact) * 2 >= regular - compact:
         raise RuntimeError(f"Compact spacing was lost on update ({regular=} {compact=} {restored=})")
     if registrations != 1 or health_checks <= before:
         raise RuntimeError("Upgrade did not reuse the original pairing")
-    print("Release upgrade retained authenticated pairing, compact spacing and project filter")
+    print("Release upgrade retained authenticated pairing, compact spacing, project filter and unsent brief")
 
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.

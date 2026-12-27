@@ -3,6 +3,7 @@ import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
+import { delayed, phone } from "./test/setup";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { mergeHistory, type Message } from "./conversation";
@@ -23,7 +24,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture() {
-	const state = { chat: snapshot(), saved: "", page: undefined as Conversation | undefined };
+	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -43,7 +44,14 @@ function fixture() {
 		client.reconciled(0);
 		return client;
 	};
-	const view = (client?: PairedClient) => <Workspace handle="test" port={port} initial={state.saved}>
+	const storage: NativePort = { onmessage: null, postMessage(raw) {
+		const { id, op, workspace } = JSON.parse(raw);
+		state.saved = workspace;
+		if (op === "commitCheckpoint") queueMicrotask(() => storage.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, id, result: { error: state.full ? "STORAGE" : "" } }),
+		})));
+	} };
+	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Chat nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -52,6 +60,59 @@ function fixture() {
 const button = (name: string) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
+
+it("never releases a pending Send when local retry saves the quote and text", async () => {
+	const { calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	let rejectQuote!: () => void, saveText!: () => void;
+	delayed.set("test", new Promise((_, reject) => { rejectQuote = reject; }));
+	await act(async () => { fireEvent.click(button("Quote")); });
+	delayed.set("test", new Promise(resolve => { saveText = resolve; }));
+	await act(async () => { text("Wait for my tap"); });
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await act(async () => rejectQuote());
+	expect(screen.getByText(/Your message was not sent/)).toBeVisible();
+	expect(screen.queryByText("Submitting…")).toBeNull();
+	expect(JSON.stringify(phone.get("test"))).not.toContain("First reply");
+	delayed.delete("test");
+	fireEvent.click(await screen.findByText("Retry save"));
+	await act(async () => saveText());
+	await waitFor(() => expect(screen.queryByText("Brief not saved")).toBeNull());
+	expect(calls).toHaveLength(0);
+	expect(JSON.stringify(phone.get("test"))).toContain("Wait for my tap");
+	app.unmount();
+	act(() => client.reconciled(client.version));
+	render(view(client));
+	expect(await screen.findByLabelText("Message")).toHaveValue("Wait for my tap");
+	expect(button("Remove quote")).toBeEnabled();
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("sendSessionConversationMessage");
+	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
+});
+
+it("keeps Chat text independently when the request id cannot be committed", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByLabelText("Message");
+	text("Still on the phone");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	state.full = true;
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/Couldn’t save the request ID/);
+	expect(calls).toHaveLength(0);
+	expect(state.saved).not.toContain("Still on the phone");
+	app.unmount();
+	render(view(client));
+	expect(await screen.findByLabelText("Message")).toHaveValue("Still on the phone");
+	expect(calls).toHaveLength(0);
+});
 
 it("coalesces taps and IME submit, preserves edits through a late acknowledgement and reconciles the desktop copy", async () => {
 	const { state, calls, view, connect } = fixture();
