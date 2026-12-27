@@ -27,7 +27,7 @@ export function launchHost() {
 		if (op === "getAgentModels") return finish({ agentId: args.agent, customModelEntry: "direct", models: lab.alias ? [] : [
 			{ id: "atlas", label: "Atlas", isDefault: true, efforts: ["low", "high"] },
 			{ id: "stream", label: "Stream", efforts: ["low", "medium"] },
-		] });
+		].filter(model => model.id !== lab.unavailableModel) });
 		if (op === "listAgentAccounts") return finish({ accounts: [{ id: "survey", provider: "codex",
 			default: true, email: "survey@example.invalid", signedIn: true }] });
 		if (op === "getWorkflowCatalogue") return finish({ definitions: workflows, launchChecks: true, launchInputs: true });

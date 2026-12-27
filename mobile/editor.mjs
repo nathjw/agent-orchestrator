@@ -133,6 +133,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button(/Remove prerequisite Publish route/).click();
 	await section(/^Codex/);
 	await field("Lead agent").evaluate(el => el.scrollIntoView({ block: "center" }));
+	assert.ok(await field("Use memories").isDisabled());
 	await capture("editor-options");
 	const budget = field("Max cost · USD");
 	await budget.fill("4.5");
@@ -150,6 +151,22 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await field("Max cost · USD").fill("45");
 	await back();
 	await cover();
+	// The saved model disappears on the host between editing and promotion.
+	await page.evaluate(() => { window.launchLab.unavailableModel = "atlas"; });
+	await page.getByRole("dialog", { name: "Edit work item" }).getByRole("button", { name: "Review", exact: true }).click();
+	await page.getByRole("dialog", { name: "Approve this work?" }).getByText(/Model unavailable/).waitFor();
+	assert.ok(await button("Mark pending").isDisabled());
+	await back();
+	assert.ok(await button("Save draft").isEnabled());
+	await button(/^Fix Agent .*Model unavailable/).click();
+	assert.ok(await field("Model").evaluate(el => el === document.activeElement && el.value === "atlas" &&
+		el.selectedOptions[0].disabled));
+	await capture("editor-model-fix");
+	await page.evaluate(() => { delete window.launchLab.unavailableModel; });
+	await field("Model").selectOption("stream");
+	await back();
+	assert.equal(await button(/^Fix Agent/).count(), 0);
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
 	const long = "Compare contour lines in both themes.\n".repeat(900);
 	await brief.fill(long);
 	await brief.press("Control+Home");

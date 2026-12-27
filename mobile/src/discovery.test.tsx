@@ -46,9 +46,9 @@ function paired(label = "Home", editor = false, saved = "") {
 		const receiver = clientPort.onmessage!;
 		if (editor) {
 			const options: Record<string, object> = {
-				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: "codex", config: {}, reviewers: [] },
+				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
-				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" } })) },
+				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
 				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				getWorkflowCatalogue: { definitions: [], launchInputs: true, launchChecks: true },
@@ -679,6 +679,73 @@ it.each(["deleted", "tui"])("recovers a %s legacy edit read-only and discards on
 	expect(saved()).not.toContain("Earlier phone notes");
 	expect(saved()).not.toContain("attachment-host");
 	expect(calls.every(c => /^(get|list|previewLocal)/.test(c.op))).toBe(true);
+});
+
+it("disallows enabling unverified queue memories and explains Claude Code memory support", async () => {
+	await editQueue();
+	fireEvent.click(button(/^Codex · test/));
+	expect(screen.getByLabelText("Use memories")).toBeDisabled();
+	fireEvent.change(screen.getByLabelText("Lead agent"), { target: { value: "claude-code" } });
+	expect(screen.queryByLabelText("Use memories")).toBeNull();
+	expect(within(screen.getByRole("dialog", { name: "Settings" })).getByText(/Claude Code manages its own memories/)).toBeVisible();
+});
+
+it("allows a saved queue memory preference to be turned off without permitting a new opt-in", async () => {
+	const item = { ...draft, settings: { ...draft.settings, useMemories: true } };
+	const { calls, respond } = await editQueue(item);
+	fireEvent.click(button(/^Codex · test/));
+	const preference = screen.getByLabelText("Use memories");
+	expect(preference).toBeChecked();
+	fireEvent.click(preference);
+	expect(preference).not.toBeChecked();
+	expect(preference).toBeDisabled();
+	back();
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body)
+		.toMatchObject({ draft: true, settings: { useMemories: false } }));
+});
+
+it("shows a saved Claude Code flag as ignored in review and lets the user remove it", async () => {
+	const lead = { ...draft.settings.lead, agent: "claude-code" };
+	const item = { ...draft, settings: { ...draft.settings, lead, useMemories: true } };
+	const { respond } = await editQueue(item);
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Edit work item" })).getByRole("button", { name: "Review" }));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	const approval = within(await screen.findByRole("dialog", { name: "Approve this work?" }));
+	expect(approval.getByText(/Claude Code manages its own memories/)).toBeVisible();
+	back();
+	fireEvent.click(button(/^Claude Code · test/));
+	const preference = screen.getByLabelText("Saved AO memory preference");
+	expect(preference).toBeChecked();
+	fireEvent.click(preference);
+	expect(screen.queryByLabelText("Saved AO memory preference")).toBeNull();
+});
+
+it("keeps a missing model fixable after draft review while allowing an unapproved save", async () => {
+	const { calls, respond } = await editQueue();
+	const editor = within(screen.getByRole("dialog", { name: "Edit work item" }));
+	expect(editor.getByRole("button", { name: "Save draft" })).toBeEnabled();
+	fireEvent.click(editor.getByRole("button", { name: "Review" }));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	await respond("getWorkQueueItem", { item: draft });
+	const approval = within(await screen.findByRole("dialog", { name: "Approve this work?" }));
+	expect(approval.getByText(/Model unavailable/)).toBeVisible();
+	expect(approval.getByRole("button", { name: "Mark pending" })).toBeDisabled();
+	back();
+	expect(button("Save draft")).toBeEnabled();
+	fireEvent.click(button(/^Fix Agent .*Model unavailable/));
+	expect(screen.getByLabelText("Model")).toHaveFocus();
+	expect(screen.getByLabelText("Model")).toHaveValue("test");
+	back();
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
+	await respond("getWorkQueueItem", { item: draft });
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body)
+		.toMatchObject({ draft: true, settings: { lead: { agentConfig: { model: "test" } } } }));
 });
 
 it("preserves both reviewers’ permissions and memory flags when switching harnesses and back", async () => {

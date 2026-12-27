@@ -10,7 +10,7 @@ import { HeaderOptions, ScreenHeader } from "./Header";
 import { ItemActions } from "./ItemActions";
 import { QueueFeedback } from "./LaneEditor";
 import { Markdown } from "./Markdown";
-import { describe, eligibility, itemTitle, type Item } from "./queue";
+import { describe, eligibility, itemTitle, leadMemories, type Item } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { Sheet } from "./Surface";
@@ -156,7 +156,7 @@ function Settings({ item, lane }: { item: Item; lane: string }) {
 		{s.requestedOutput && <><dt>Output</dt><dd>{s.requestedOutput.replace("_", " ")}</dd></>}
 		<dt>Lead</dt><dd>{settingsLabel(s.lead?.agent, s.lead?.agentConfig)} · {s.mode === "chat" ? "Chat" : "Terminal"}</dd>
 		<dt>Cost limit</dt><dd>{s.maxCostUsd == null ? "Unlimited" : "$" + s.maxCostUsd}</dd>
-		<dt>Memories</dt><dd>{s.useMemories ? "On" : "Off"}</dd>
+		<dt>Lead memory</dt><dd>{leadMemories(s)}</dd>
 		{s.taskAgents?.map(a => <div key={a.name} className="queue-agent"><dt>{a.name}</dt><dd>{settingsLabel(a.harness, a.agentConfig)}</dd></div>)}
 		<dt>Auto Review</dt><dd>{s.autoReview ? "On" : "Off"}</dd>
 		{s.autoReview && <><dt>Reviewers</dt><dd>{[s.reviewer, ...s.additionalReviewers ?? []].map(r => settingsLabel(r?.harness, r?.agentConfig)).join(", ")}</dd></>}

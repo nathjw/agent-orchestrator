@@ -4,7 +4,7 @@ import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types, useLive } from "./discovery";
-import type { Item, Queue } from "./queue";
+import { leadMemories, type Item, type Queue } from "./queue";
 import { cycleTargets, dependencyLabel, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
@@ -49,11 +49,17 @@ export function queueSections({ form, view, change, scope, item, options, client
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },
 		{ name: "Agent", summary: getAgentIdentity(settings.worker || options?.defaults.worker || "Project default").label + " · " + model,
-			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · Memories " + (q.useMemories ? "on" : "off"),
+			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · " + leadMemories(q),
 			fields: <>
 				<AgentFields {...controls} />
-				<label className="choice"><input type="checkbox" checked={!!q.useMemories}
-					onChange={e => change({ settings: { ...q, useMemories: e.target.checked } })} />Use memories</label>
+				{/* The phone cannot verify the project or host memory directory. Only allow opting out. */}
+				{(settings.worker !== "claude-code" || q.useMemories) && <>
+					<label className="choice"><input type="checkbox" checked={!!q.useMemories} disabled={!q.useMemories}
+						onChange={() => change({ settings: { ...q, useMemories: false } })} />
+						{settings.worker === "claude-code" ? "Saved AO memory preference" : "Use memories"}</label>
+					<small>{settings.worker === "claude-code" ? "Claude Code ignores this saved preference." :
+						"Check the memory directory and enable memories on Desktop."}</small>
+				</>}
 				<small>Permissions · {q.lead.agentConfig?.permissions || options?.defaults.config.permissions || "Host default"}
 					{" · "}{q.taskAgents.length} task agents</small>
 			</> },
@@ -177,7 +183,7 @@ export function QueueReviewSummary({ review, host, attachments }: { review: Queu
 			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />
 		{workflow && <p>Workflow revision · {workflow.revision}</p>}
 		{group && <p>Task group · {group.id} · Revision {group.revision}</p>}
-		<p>Lead memories {s.useMemories ? "on" : "off"}</p>
+		<p>Lead · {leadMemories(s)}</p>
 		{s.taskAgents.map(a => <p key={a.name}>{[a.name, a.harness, a.agentConfig.model, a.agentConfig.effort,
 			a.agentConfig.permissions].filter(Boolean).join(" · ")}</p>)}
 	</>;

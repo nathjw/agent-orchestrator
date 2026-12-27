@@ -15,7 +15,7 @@ import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { WorkTitle, WorkReadiness } from "./WorkFields";
-import { workIssue, workOptions, type WorkSettings } from "./workSettings";
+import { workIssue, workOptions, type FieldIssue, type WorkSettings } from "./workSettings";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
 import "./queue-editor.css";
 
@@ -138,6 +138,8 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [dirty, mark] = useView(scope, "changed", false);
 	const [confirm, ask] = useState<"discard" | "reload" | "copy" | "recorded">();
 	const [review, show] = useState<QueueReview>();
+	// A host check can reject promotion while the same settings are valid for a draft.
+	const [reviewIssue, setReviewIssue] = useState<FieldIssue>();
 	const [consent, approve] = useState("");
 	const [busy, lock] = useState(false);
 	const [picking, pick] = useState(false);
@@ -190,7 +192,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	function dismiss() { show(undefined); approve(""); }
 	// Reconciliation gates Save. Submission checks the complete review identity
 	// again, so unrelated activity need not interrupt reading or clear consent.
-	useEffect(() => { dismiss(); }, [conflict, client]);
+	useEffect(() => { dismiss(); setReviewIssue(undefined); }, [conflict, client]);
 	function change(patch: Partial<QueueForm>) {
 		const next = { ...form, ...patch };
 		const { autoReview, additionalReviewers } = next.settings;
@@ -198,6 +200,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		if (!autoReview && additionalReviewers?.some(row => !row.harness))
 			next.settings = { ...next.settings, additionalReviewers: additionalReviewers.filter(row => row.harness) };
 		store(next);
+		setReviewIssue(undefined);
 		mark(true);
 		report("");
 	}
@@ -235,6 +238,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		const signal = controller.signal;
 		active.current = controller;
 		lock(true);
+		setReviewIssue(undefined);
 		report("");
 		const checked = client.version;
 		let sent = false;
@@ -247,8 +251,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				return;
 			}
 			if (result.issues.length) {
-				if (asDraft) report(result.issues.join(" "));
-				else { approve(""); show(result); }
+				// The review may have discovered a newer catalogue than the open editor.
+				if (result.fieldIssue?.section === "Agent" && !workIssue(brief, options, "queue")) config.refresh();
+				if (asDraft) {
+					if (result.fieldIssue?.section && result.issues.length === 1) setReviewIssue(result.fieldIssue);
+					else report(result.issues.join(" "));
+				} else { approve(""); show(result); }
 				return;
 			}
 			if (!asDraft && confirmed?.identity !== result.identity) {
@@ -356,7 +364,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	return <BriefEditor title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
 		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy}
 		edited={() => { mark(true); report(""); }}
-		issue={!missing && !error && !expired && (dirty || pending || item) ? reason : undefined}
+		issue={!missing && !error && !expired && (dirty || pending || item) ? reason ?? reviewIssue : undefined}
 		heading={<WorkTitle scope={scope} mode="queue" title={title} rename={rename} />}
 		brief={<DraftField scope={scope} original={latest?.prompt} label="Brief" />}
 		attachments={<AttachmentList stack files={files} address={address} preview={open} saved={openSaved}
@@ -397,7 +405,11 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			}}>{confirm === "copy" ? retired ? "Keep your edits and files. Save draft will create a new item with a fresh ID." :
 				"Keep your edits and clear approval. Reattach host files before saving." :
 				"Unsaved text, settings and file selections will be lost. Saved work stays on the host."}</Confirmation>}
-		{review && <Sheet title={pending ? "Keep work pending?" : "Approve this work?"} close={() => { if (!busy) dismiss(); }} actions={
+		{review && <Sheet title={pending ? "Keep work pending?" : "Approve this work?"} close={() => {
+			if (busy) return;
+			if (review.fieldIssue?.section) setReviewIssue(review.fieldIssue);
+			dismiss();
+		}} actions={
 			<button disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
 				onClick={() => void submit(false, review)}>{pending ? "Save pending" : "Mark pending"}</button>}>
 			<section className="review-layout">

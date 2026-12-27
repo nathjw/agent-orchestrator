@@ -1,13 +1,14 @@
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
-import { known, previewIssues, selection, validateWork, workOptions, type Brief, type Preview, type WorkOptions } from "./workSettings";
+import { known, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
 export interface LaunchReview {
 	options: WorkOptions;
 	preview?: Preview;
 	groupCost?: GroupCost;
 	issues: string[];
+	fieldIssue?: FieldIssue;
 	identity: string;
 }
 
@@ -55,8 +56,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	}
 	const { worker } = defaults;
 	const { workflow, account } = selection(s, options);
-	const invalid = validateWork(brief, options, queue ? queue.draft ? "draft" : "queue" : "direct");
-	if (invalid) return { options, issues: [invalid], identity: "" };
+	const invalid = workIssue(brief, options, queue ? queue.draft ? "draft" : "queue" : "direct");
+	if (invalid) return { options, issues: [invalid.message], fieldIssue: invalid, identity: "" };
 	const active = s.taskType === "implementation" && defaults.autoReview;
 	const preview = workflow ? (await api.read("previewWorkflow", {
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),

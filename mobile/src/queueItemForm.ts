@@ -96,10 +96,6 @@ export function dependencyLabel(view: Queue, id: string, item?: Item) {
 		id + (view.hasMore ? " · Outside loaded queue" : " · Missing");
 }
 
-export function queueIssue(form: QueueForm, view: Queue, item?: Item) {
-	return queueFieldIssue(form, view, item)?.message;
-}
-
 export function queueFieldIssue(form: QueueForm, view: Queue, item?: Item): FieldIssue | undefined {
 	if (!view.lanes.some(l => l.id === form.laneId)) return { section: "Lane", field: "Lane", message: "Choose an available lane." };
 	const blocked = cycleTargets(view, item?.id);
@@ -175,8 +171,11 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 	const group = review.options.groups.find(g => g.id === form.group);
 	if (group && body.taskGroup && group.revision !== body.taskGroup.revision)
 		throw new HostError("listTaskGroups", 409);
-	const invalid = queueIssue(form, view, current ?? undefined);
-	if (invalid) review.issues.push(invalid);
+	const invalid = queueFieldIssue(form, view, current ?? undefined);
+	if (invalid) {
+		review.issues.push(invalid.message);
+		review.fieldIssue ??= invalid;
+	}
 	const lane = view.lanes.find(l => l.id === form.laneId);
 	const dependencies = form.dependencyIds.map(id => {
 		const revision = view.items.find(row => row.id === id)?.revision;

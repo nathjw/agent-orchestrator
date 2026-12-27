@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { HostError, type PairedClient } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
-import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueIssue, queueProblem, reviewedBody,
+import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
 import { workIssue, type WorkOptions } from "./workSettings";
 
@@ -78,8 +78,8 @@ it("uses explicit queue defaults, current group references and safe Planning aut
 
 it("detects indirect cycles, shows waits and removes the last cancelled or missing link explicitly", () => {
 	expect([...cycleTargets(view, "base")]).toEqual(["base", "next", "last"]);
-	expect(queueIssue({ ...form, dependencyIds: ["last"] }, view, item)).toMatch(/cycle/);
-	expect(queueIssue({ ...form, dependencyIds: ["missing"] }, view, item)).toMatch(/missing/);
+	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)?.message).toMatch(/cycle/);
+	expect(queueFieldIssue({ ...form, dependencyIds: ["missing"] }, view, item)?.message).toMatch(/missing/);
 	expect(consequence(view, form, item)).toMatch(/Old · Lab · cancelled/);
 	const cleared = { ...form, dependencyIds: [] };
 	expect(bodyFor(cleared, brief, options, item).dependencyIds).toEqual([]);
