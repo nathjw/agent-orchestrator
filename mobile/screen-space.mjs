@@ -83,6 +83,7 @@ async function inspect(el, { label, marker }) {
 		window: [innerWidth, innerHeight], header: bars[0]?.offsetHeight ?? 0, headers: bars.length,
 		extra: scope.querySelectorAll(".frame > nav, footer, .primary > .bar, .primary > .tabs, .master > .tabs, nav[aria-label=Main]").length,
 		touch, overlaps, y: label === "Brief" ? range.getClientRects()[0]?.top : rect.top,
+		actionable: el.matches("button:enabled") && !el.closest('[aria-disabled="true" i], [inert]'),
 		left, width: right - left, visible: Math.max(0, bottom - top),
 		edges: exposed(el, { left, right, top, bottom }),
 		font: font(content), unscaled: unscaled(content), title: font(bars[0]?.querySelector("strong, h2")),
@@ -94,6 +95,7 @@ async function inspect(el, { label, marker }) {
 export async function measure(label, locator, before = false, marker) {
 	const m = await locator.evaluate(inspect, { label, marker });
 	const [width, height] = m.window;
+	const row = ["Tasks", "Inbox", "Queue", "Single", "Projects"].includes(label);
 	const min = { Chat: height === 457 ? .7 : .8, Reconnecting: .75, Completed: .9, Editor: .4 }[label];
 	const max = { Tasks: 96, Inbox: 96, Queue: 120, Single: 120, Brief: 165 }[label];
 	console.log(label, JSON.stringify(m));
@@ -105,10 +107,13 @@ export async function measure(label, locator, before = false, marker) {
 		assert.ok(m.title >= 16 && m.unscaled);
 		if (marker || label === "Editor") {
 			assert.ok(m.text);
-			assert.ok(m.font >= (["Tasks", "Inbox", "Queue", "Single"].includes(label) ? 15 : 16));
+			assert.ok(m.font >= (row ? 15 : 16));
 		}
 		if (max) assert.ok(m.y >= m.header && m.y <= max);
-		if (["Queue", "Single", "Tasks", "Inbox"].includes(label)) assert.ok(m.visible >= 48 && m.width >= 48);
+		if (row) {
+			assert.ok(m.actionable, label + " first row must be an enabled button");
+			assert.ok(m.visible >= 48 && m.width >= 48);
+		}
 		if (min) assert.ok(m.visible >= height * min);
 		if (label === "Chat") assert.equal(m.y, m.header);
 		if (label === "Completed") assert.equal(m.header, 52);

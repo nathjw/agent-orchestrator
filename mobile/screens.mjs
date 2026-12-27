@@ -81,7 +81,9 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	if (!before) {
 		await continuity({ page, button, field, draft, send, resize, capture });
 		await back();
-		await page.getByRole("dialog", { name: /Field report.md/ }).getByText(/Revision 3/).waitFor();
+		const reportDialog = page.getByRole("dialog", { name: /Field report.md/ });
+		await reportDialog.getByText(/Revision 2 · Northern track/).waitFor();
+		await reportDialog.getByText(/A newer saved version is available/).waitFor();
 		await back();
 		await pane.waitFor();
 		await back();
@@ -189,9 +191,17 @@ async function stress({ page, button, back, field, send, pane, draft, resize, ca
 		range.selectNodeContents(el);
 		return range.getClientRects().length === 1 && parseFloat(getComputedStyle(el).fontSize) >= 22;
 	}));
-	await table.evaluate(el => el.scrollLeft = el.scrollWidth);
+	await table.hover();
 	await settle(page);
-	assert.ok(await table.evaluate(el => el.scrollLeft > 0 && el.closest(".reading").scrollLeft === 0));
+	const readingPosition = () => pane.evaluate(el => [el.scrollLeft, el.scrollTop]);
+	const position = await readingPosition();
+	assert.equal(position[0], 0);
+	assert.equal(await table.evaluate(el => el.scrollLeft), 0);
+	await page.mouse.wheel(await table.evaluate(el => el.scrollWidth), 0);
+	await page.waitForFunction(el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1,
+		await table.elementHandle());
+	await settle(page);
+	assert.deepEqual(await readingPosition(), position);
 	await capture("large-light-table");
 	await button("More").click();
 	await button("Appearance").click();
@@ -215,7 +225,12 @@ async function stress({ page, button, back, field, send, pane, draft, resize, ca
 async function continuity({ page, button, field, draft, send, resize, capture }) {
 	const selected = () => field.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]);
 	await button("Read the field report").tap();
-	await page.locator(".companion").getByText(/Revision 3/).waitFor();
+	const companion = page.locator(".companion");
+	await companion.getByText(/Revision 3 · Northern track/).waitFor();
+	await button("Reading controls").click();
+	await companion.getByRole("combobox", { name: "Saved version" }).selectOption("2");
+	await companion.getByText(/Revision 2 · Northern track/).waitFor();
+	await button("Reading controls").click();
 	await field.focus();
 	await field.press("Control+Home");
 	for (let i = 0; i < 5; i++) await field.press("ArrowRight");
