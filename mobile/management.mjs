@@ -16,10 +16,14 @@ export async function checkManagement({ page, button, before, capture, back, cov
 			return el === document.activeElement && row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
 		}), scenario);
 	};
-	const enter = async anchor => {
+	const openQueue = async () => {
 		await tap(/River Atlas/);
 		if (!before) await button("Menu").click();
 		await tap("Queue");
+	};
+	const enter = async (anchor, focus = false) => {
+		await openQueue();
+		if (focus) await tap("Focus Build");
 		if (anchor) {
 			await row(anchor).evaluate(el => el.scrollIntoView({ block: "start" }));
 			await page.waitForFunction(id => JSON.parse(sessionStorage.getItem("view"))?.entries.some(([, v]) => v?.item === id && v.top > 0), anchor);
@@ -81,11 +85,78 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await tap("History");
 	await row("crossings").waitFor();
 	if (!before) await button(/^Choose view/).click();
-	await tap("Lanes");
+	await tap("All work");
 	// Repeat the same CRUD journey at each width, starting with a fresh project.
 	// The previous page can checkpoint on unload. Reset in the new document
 	// before the app restores its workspace, after that last write.
 	await page.addInitScript(() => sessionStorage.clear());
+	// A phone copy can be outside the search results or focused lane on entry.
+	await page.reload();
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		const template = items.find(i => i.id === "tiles");
+		for (let i = 0; i < 35; i++) items.push({ ...template, id: "note-" + i, title: "Survey " + i, laneId: "lane-1", position: i + 4 });
+	});
+	await enter();
+	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	await tap("Continue phone edits");
+	await brief.fill("Saved phone edits");
+	await back();
+	await status(/Draft · Revision/);
+	await back();
+	const copy = button(/Open phone copy.*contrast/);
+	const returnFromCopy = async () => {
+		await copy.tap();
+		assert.equal(await brief.inputValue(), "Saved phone edits");
+		await back();
+		await status(/Draft · Revision/);
+		await back();
+		await settle();
+	};
+	await tap("Search");
+	await field("Search lanes").fill("Survey");
+	await tap("Close search");
+	await tap(/Show more/);
+	await row("note-34").waitFor();
+	await returnFromCopy();
+	assert.ok(await button("Clear search · Survey").isVisible());
+	assert.ok(await row("note-34").isVisible());
+	assert.ok(await copy.evaluate(el => el === document.activeElement));
+	await tap("Clear search · Survey");
+	await tap("Focus Research");
+	await returnFromCopy();
+	assert.ok(await button(/^Choose view · Research/).isVisible());
+	assert.ok(await copy.evaluate(el => el === document.activeElement));
+	const fillResearch = () => page.evaluate(() => {
+		const { items } = window.editorLab;
+		const template = items.find(i => i.id === "labels");
+		for (let i = 0; i < 28; i++) items.push({ ...template, id: "label-" + i, position: 2 + i });
+	});
+	// A newly saved draft has no source row. Follow it to page two, even
+	// when the user moves it before returning to All work.
+	for (const move of [false, true]) {
+		await page.reload();
+		await fillResearch();
+		await openQueue();
+		await tap("Work item");
+		await field("Lane").selectOption(move ? "lane-0" : "lane-1");
+		await field("Title").fill("Review survey notes");
+		await brief.fill("Check the new survey notes.");
+		await tap("Save draft");
+		await status(/Draft · Revision 1/);
+		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Review survey notes").id);
+		if (move) {
+			await tap("Move");
+			await field("Destination lane").selectOption("lane-1");
+			await tap("Move item");
+			await status(/Research · /);
+		}
+		await back();
+		await row(id).waitFor();
+		await settle();
+		assert.equal(await row(id).locator(".queue-index").innerText(), "31");
+		await checkReturnedRow(row(id), move ? "new draft moved before Back" : "new draft");
+	}
 	// Move into the old anchor's position without changing the scroll offset.
 	await page.reload();
 	await page.evaluate(() => {
@@ -102,26 +173,23 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await back();
 	await row("tiles").waitFor();
 	await settle();
-	assert.match(await row("contrast").innerText(), /3 ·/);
+	assert.equal(await row("contrast").locator(".queue-index").innerText(), "3");
 	await page.evaluate(() => window.editorLab.release());
-	await row("contrast").filter({ hasText: "Revision 4" }).waitFor();
+	await page.locator('[data-anchor="contrast"][data-revision="4"]').waitFor();
 	await settle();
-	assert.match(await row("contrast").innerText(), /2 ·/);
+	assert.equal(await row("contrast").locator(".queue-index").innerText(), "2");
 	await checkReturnedRow(row("contrast"), "same lane");
 	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
 	await capture("moved-up-after-refresh");
 	// Exercise Back both before the new lane arrives and after the new
 	// position is known but outside the first page.
-	for (const scenario of ["delayed", "moved on", "page two"]) {
+	for (const scenario of ["delayed", "moved on", "page two", "focused delayed page two"]) {
+		const focused = scenario === "focused delayed page two";
+		if (focused) await page.setViewportSize({ width: 692, height: 716 });
 		await page.reload();
-		await page.evaluate(scenario => {
-			const lab = window.editorLab;
-			if (scenario === "page two") {
-				const template = lab.items.find(i => i.id === "labels");
-				for (let i = 0; i < 28; i++) lab.items.push({ ...template, id: "label-" + i, position: 2 + i });
-			} else lab.delayMove = true;
-		}, scenario);
-		await enter(scenario === "page two" ? "crossings" : undefined);
+		if (scenario.endsWith("page two")) await fillResearch();
+		await page.evaluate(scenario => { window.editorLab.delayMove = scenario !== "page two"; }, scenario);
+		await enter(scenario === "page two" ? "crossings" : undefined, focused);
 		await tap("Move");
 		await field("Destination lane").selectOption("lane-1");
 		await tap("Move item");
@@ -137,9 +205,13 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		if (scenario === "moved on") {
 			assert.ok(await field("Search lanes").evaluate(el => el === document.activeElement));
 		} else {
-			if (scenario === "page two") assert.match(await moved.innerText(), /31 ·/);
+			if (scenario.endsWith("page two")) assert.equal(await moved.locator(".queue-index").innerText(), "31");
+			if (focused) {
+				assert.equal(await page.locator(".queue-lane").count(), 1);
+				await button(/^Choose view · Research/).waitFor();
+			}
 			await checkReturnedRow(moved, scenario);
-			await capture(scenario === "page two" ? "moved-page-two" : "moved-after-refresh");
+			await capture(focused ? "focused-moved-page-two" : scenario === "page two" ? "moved-page-two" : "moved-after-refresh");
 		}
 		assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
 	}
@@ -176,12 +248,14 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await tap("Move item");
 		await status(/Revision 7/);
 		await back();
+		await tap("More");
+		await tap("Manage lanes");
 		await tap("New lane");
 		await field("Lane name").fill("Checks");
 		await tap("Create lane");
-		await tap("Checks lane options");
+		await dialog("Manage lanes").getByText("Checks", { exact: true }).tap();
 		await tap("Pause lane");
-		await page.locator(".queue-lane").filter({ hasText: "Checks" }).getByRole("button", { name: "New draft" }).tap();
+		await tap("New draft in Checks");
 		await field("Title").fill("Check route");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Check the river crossing.");
 		await tap("Attach files");
@@ -194,6 +268,8 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await status(/Draft · Revision 2/);
 		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Check route").id);
 		await back();
+		await settle();
+		await checkReturnedRow(row(id), "new draft after editing");
 		await tap("Work item");
 		await field("Title").fill("Publish route");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Share the verified route.");
@@ -247,10 +323,13 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await confirm("Delete work item?", "Delete item");
 		await status(/deleted on the host/);
 		await back();
-		await tap("Checks lane options");
+		await tap("More");
+		await tap("Manage lanes");
+		await dialog("Manage lanes").getByText("Checks", { exact: true }).tap();
 		await tap("Delete lane");
 		await confirm("Delete Checks?", "Delete lane");
-		await button("Checks lane options").waitFor({ state: "detached" });
+		await dialog("Manage lanes").getByText("Checks", { exact: true }).waitFor({ state: "detached" });
+		await back();
 		assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Check route")), false);
 	}
 	console.log("Compact and expanded queue management, approval conflict, recovery, keyboard, Back and cancellation passed");

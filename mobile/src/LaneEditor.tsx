@@ -28,16 +28,20 @@ export function QueueFeedback() {
 	return result && <p role={result.ok ? "status" : "alert"}>{result.message}</p>;
 }
 
-export function LaneSheets() {
+export function LaneSheets({ create }: { create: (lane: string) => void }) {
 	const { manage, show, draft, edit, set } = useLaneEditor();
-	const { query, state, project, view, ready, busy, submit, refresh, result, clear, client } = useQueue()!;
+	const { query, state, project, view, ready, busy, submit, refresh, result, clear, client, incompatible } = useQueue()!;
 	const [deleting, confirm] = useState(false);
 	const manager = manage && <Sheet title="Manage lanes" close={() => show(false)}
-		actions={<button disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon />New lane</button>}>
+		tools={<button className="ghost" aria-label="New lane" disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon /></button>}>
 		<p>Lanes run independently. Pause to prevent new starts while active work continues.</p>
-		{state?.lanes.map(({ lane, items, active }) => <button key={lane.id} className="task-row" onClick={() => edit(lane)}>
-			<span><strong>{lane.name}</strong><small>{lane.paused && "Paused · "}{items.length} items · {active.length} / {lane.maxConcurrency} active</small></span>
-		</button>)}
+		{view?.hasMore && <small>Counts cover listed work only.</small>}
+		{state?.lanes.map(({ lane, items, active }) => <div className="queue-bar managed-lane" key={lane.id}>
+			<button className="task-row" onClick={() => edit(lane)}>
+				<span><strong>{lane.name}</strong><small>{lane.paused && "Paused · "}{items.length === 1 ? "1 item" : items.length + " items"} · {active.length} / {lane.maxConcurrency} active</small></span>
+			</button>
+			<button className="ghost" disabled={incompatible} aria-label={"New draft in " + lane.name} onClick={() => create(lane.id)}><PlusIcon /></button>
+		</div>)}
 		{view && view.lanes.length >= 16 && <small>Maximum of 16 lanes reached.</small>}
 		{!draft && <QueueFeedback />}
 	</Sheet>;

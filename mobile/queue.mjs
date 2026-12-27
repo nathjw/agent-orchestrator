@@ -147,9 +147,12 @@ export function queueHost({ editor, management }) {
 
 export async function checkQueue({ page, button, before, back, capture, cover, unfold }) {
 	await button(/River Atlas/).click();
-	if (!before) await button("Menu").click();
+	await button("Menu").click();
 	await button("Queue").click();
 	const row = page.locator('[data-anchor="crossings"]');
+	await row.waitFor();
+	await checkBrowse({ page, button, before, capture, back });
+	await page.reload();
 	await row.waitFor();
 	await checkLaneConflict({ page, button, before, capture, row });
 	await cover();
@@ -214,9 +217,8 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await limit.fill("4");
 	await button("Save changes").click();
 	await page.getByRole("dialog").getByText("Verification", { exact: true }).waitFor();
-	await back();
 	await cover();
-	const options = button("Verification lane options");
+	const options = page.getByRole("dialog").getByText("Verification", { exact: true });
 	await options.click();
 	await button("Pause lane").click();
 	await options.click();
@@ -227,7 +229,9 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button("Delete lane").click();
 	await page.getByRole("dialog", { name: "Delete Verification?" }).getByRole("button", { name: "Delete lane" }).click();
 	await options.waitFor({ state: "detached" });
+	await back();
 	await button("Build lane options").click();
+	await button("Edit lane").click();
 	assert(await button("Delete lane").isDisabled());
 	await capture("queue-lane");
 	await page.keyboard.press("Escape");
@@ -253,17 +257,25 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await back();
 	await button("Close search").click();
 	await button(/^Choose view/).click();
-	await button("Lanes").click();
+	await button("All work").click();
 	await button(/^Choose view/).click();
 	await button(/Needs you/).click();
 	await button(/Prerequisite cancelled/).click();
 	await page.getByText("Prerequisites", { exact: true }).waitFor();
 	await back();
 	await button(/^Choose view/).click();
-	await button("Lanes").click();
+	await button("All work").click();
 	await button("More").click();
 	await button("Stop queue").click();
 	await page.getByRole("dialog").getByText(/Review survey 959 · river-199/).waitFor();
+	// WebView 124 crashes opening a top-layer dialog inside the queue's
+	// inline-size container. Keep confirmations outside the responsive list.
+	assert.ok(await page.getByRole("dialog").evaluate(dialog => {
+		for (let el = dialog.parentElement; el; el = el.parentElement) {
+			if (getComputedStyle(el).containerType !== "normal") return false;
+		}
+		return true;
+	}));
 	await capture("queue-stop");
 	await page.getByRole("dialog").getByRole("button", { name: "Stop queue" }).click();
 	await page.getByText("Stopping", { exact: true }).first().waitFor();
@@ -311,7 +323,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await resize(...size);
 		console.log("Queue first item", size.join("×"), Math.round((await row.boundingBox()).y));
 	}
-	if (!before) await button("More").click();
+	await button("More").click();
 	await button("Manage lanes").click();
 	await page.getByRole("dialog").getByText("Design", { exact: true }).click();
 	const sheet = page.getByRole("dialog", { name: "Edit lane" });
@@ -320,7 +332,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 	await sheet.getByLabel("Max concurrency").fill("4");
 	await page.evaluate(() => Object.assign(window.editorLab.lanes[2], { name: "Field design", maxConcurrency: 3, paused: true }));
 	await button("Save changes").click();
-	await sheet.getByText(before ? /This lane changed/ : "Lane changed on the host").waitFor();
+	await sheet.getByText("Lane changed on the host").waitFor();
 	const writes = () => page.evaluate(() => window.editorLab.laneWrites);
 	const side = before ? "before" : "after";
 	for (const size of [...sizes, [692, 457], [320, 275, 1.4]]) {
@@ -358,7 +370,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 	await resize(...sizes[0]);
 	await label.fill("Verification");
 	if (before) {
-		await button("Reload host values").click();
+		await button("Reload host").click();
 	} else {
 		assert.equal((await writes()).length, 1);
 		await button("Review again").click();
@@ -401,4 +413,158 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 	await button("Close Manage lanes").click();
 	await page.waitForFunction(() => !JSON.parse(sessionStorage.view).entries.some(([key, value]) =>
 		key.includes('"lanes"') && value));
+}
+
+async function checkBrowse({ page, button, before, capture, back }) {
+	const side = before ? "before" : "after";
+	const lanes = page.locator(".queue-lane");
+	const sizes = [[351, 758], [692, 716]];
+	async function resize(width, height, scale = 1, hinge = null) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(async metrics => {
+			window.aoWindow = metrics;
+			window.dispatchEvent(new Event("ao-window"));
+			await document.fonts.ready;
+			await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+		}, { scale, ime: height <= 457, hinge });
+	}
+	async function refresh() {
+		await button("More").click();
+		await button("Refresh queue").click();
+	}
+	async function measure(name, ids) {
+		for (const [width, height] of sizes) {
+			await resize(width, height);
+			const boxes = await lanes.evaluateAll(nodes => nodes.flatMap(node => {
+				const item = node.querySelector(".queue-row");
+				if (!item) return [];
+				const { top, left, right, width, bottom } = item.getBoundingClientRect();
+				const hit = [left + 4, right - 4].every(x => [top + 4, bottom - 4].every(y =>
+					item.contains(document.elementFromPoint(x, y))));
+				return [{ id: item.dataset.anchor, left, top, width, hit }];
+			}));
+			console.log(side, name, width, boxes);
+			assert.deepEqual(boxes.map(b => b.id), ids);
+			if (!before) {
+				assert.equal(await page.locator("header:visible").count(), 1);
+				assert.equal(await lanes.count(), ids.length);
+				assert.ok(boxes[0].top <= 120 && boxes[0].top >= 100 && boxes[0].hit);
+				if (width === 692) {
+					assert.ok(boxes.every(b => b.hit && b.top === boxes[0].top && b.width >= 310));
+					assert.equal(boxes[1].left - boxes[0].left - boxes[0].width, 18);
+				} else assert.ok(boxes.every(b => b.left >= 14 && b.left <= 16 && b.width === width - 2 * b.left));
+			}
+			await capture(side + "-" + name + "-" + width);
+		}
+	}
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		Object.assign(items[1], { title: "Cache offline map tiles for the northern and western trail networks", position: 2 });
+		Object.assign(items[2], { title: "Compare winter crossing reports", taskType: "planning" });
+		Object.assign(items[4], { title: "Validate trail licence terms", taskType: "planning", position: 2 });
+	});
+	await refresh();
+	await button(/Compare winter crossing reports/).waitFor();
+	await measure("queue", ["crossings", "licences"]);
+	await page.evaluate(() => {
+		const { items, lanes } = window.editorLab;
+		lanes.push({ ...lanes[0], id: "lane-3", name: "Field", position: 3 });
+		items.splice(4, 1);
+		for (const item of items.slice(1, 4)) Object.assign(item, { laneId: "lane-3", draft: true });
+	});
+	await refresh();
+	await button("Field lane options").waitFor();
+	await measure("distribution", ["crossings", "contrast"]);
+	if (!before) {
+		await button("2 empty lanes").click();
+		assert.equal(await page.locator("dialog .task-row").count(), 4);
+		await capture("manage-lanes");
+		await back();
+		await button("Focus Build").focus();
+		for (const next of ["Build lane options", /Survey creek crossings/, "Focus Field"]) {
+			await page.keyboard.press("Tab");
+			assert.ok(await button(next).evaluate(el => el === document.activeElement));
+		}
+		await page.keyboard.press("Enter");
+		assert.equal(await lanes.count(), 1);
+		assert.ok((await lanes.locator(".queue-row").first().boundingBox()).width >= 650);
+		await capture("focused-lane");
+		await back();
+		await button(/^Choose view/).click();
+		await page.getByRole("dialog").getByRole("button", { name: "Focus Research" }).click();
+		await button("New draft").waitFor();
+		await button("Show all work").click();
+		await button("Search").click();
+		const search = page.getByLabel("Search lanes");
+		await search.fill("contrast");
+		assert.equal(await lanes.count(), 1);
+		assert.ok((await lanes.locator(".queue-row").boundingBox()).width >= 650);
+		assert.equal(await button("More").count(), 0);
+		await resize(692, 457);
+		await capture("queue-search");
+		await button("Close search").click();
+		await button("Clear search · contrast").waitFor();
+		await button("Search").click();
+		assert.equal(await search.inputValue(), "contrast");
+		await button("Clear search").click();
+		assert.equal(await search.inputValue(), "");
+		await page.keyboard.press("Escape");
+		assert.ok(await button("Search").evaluate(el => el === document.activeElement));
+	}
+	await page.evaluate(() => {
+		const { items, lanes } = window.editorLab;
+		lanes[0].name = "Northern and western trail network coordination team";
+		items[0].title = "Survey creek crossings and compare the northern and western maps with last season’s field reports";
+		for (let i = 4; i < 16; i++) lanes.push({ ...lanes[0], id: "lane-" + i, name: "Team " + i, position: i });
+		const draft = items[1];
+		for (let i = 0; i < 160; i++) items.unshift({ ...draft, id: "extra-" + i, laneId: "lane-" + (i % 16),
+			title: "Check survey " + i, position: i + 10 });
+	});
+	await refresh();
+	await button("Team 15 lane options").waitFor();
+	await resize(320, 680, 1.4);
+	await capture(side + "-queue-stress");
+	if (before) return;
+	assert.equal(await lanes.count(), 16);
+	assert.ok(await page.locator(".reading:visible").evaluate(el => el.scrollWidth <= el.clientWidth));
+	await page.getByText(/Showing the first 1000 items/).waitFor();
+	await button("More").click();
+	await button("Manage lanes").click();
+	assert.ok(await button("New lane").isDisabled());
+	await back();
+	await resize(920, 780);
+	await capture("queue-16");
+	// In a grid the next lane can start above the previous lane's last
+	// visible row. Keep the leading lane's item at the same reading offset.
+	const anchor = page.locator('[data-anchor="extra-70"]');
+	await anchor.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await page.waitForFunction(() => JSON.parse(sessionStorage.view).entries.some(([, v]) => v?.item === "extra-70"));
+	const top = (await anchor.boundingBox()).y;
+	await resize(351, 758);
+	assert.ok(Math.abs((await anchor.boundingBox()).y - top) < 3);
+	await resize(920, 780);
+	assert.ok(Math.abs((await anchor.boundingBox()).y - top) < 3);
+	await page.locator(".reading:visible").evaluate(el => { el.scrollTop = 0; });
+	const names = await lanes.locator(".queue-bar [role=heading]").allTextContents();
+	assert.deepEqual(names, await page.evaluate(() => window.editorLab.lanes.map(l => l.name)));
+	for (const vertical of [true, false]) {
+		await resize(692, 716, 1, { vertical, start: 280, end: 300 });
+		const box = await page.locator(".master").boundingBox();
+		assert.equal(vertical ? box.x : box.y, vertical ? 300 : 352);
+	}
+	await resize(692, 716);
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		items.splice(0, items.length, ...items.filter(i => i.laneId === "lane-0"));
+	});
+	await refresh();
+	await button("15 empty lanes").waitFor();
+	assert.ok((await lanes.boundingBox()).width >= 650);
+	await page.evaluate(() => { window.editorLab.items.length = 0; });
+	await refresh();
+	await button("New work item").waitFor();
+	await button("Manage lanes").waitFor();
+	assert.equal(await lanes.count(), 0);
+	await capture("empty-queue");
+	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.editorLab.writes, window.editorLab.laneWrites]), [[], [], []]);
 }

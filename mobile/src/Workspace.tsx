@@ -427,7 +427,7 @@ export function useReadingAnchor(scope: Scope) {
 }
 
 export function ReadingPane({ scope, label, children, follow, messageId, ordered }: {
-	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; ordered?: boolean;
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; ordered?: boolean | "groups";
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
@@ -442,6 +442,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	useLayoutEffect(() => {
 		const pane = ref.current!;
 		let cached: HTMLElement[] | undefined;
+		let groups: HTMLElement[][] | undefined;
 		function rows() {
 			if (cached) return cached;
 			const anchors = Array.from(pane.querySelectorAll<HTMLElement>("[data-anchor]"));
@@ -449,10 +450,21 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			return anchors;
 		}
 		function firstVisible(y: number) {
-			const anchors = rows();
-			// Only flat vertical lists have monotonically increasing row bottoms.
-			// Nested sections and grids still need a document-order search.
-			if (!ordered) return anchors.find(node => node.getBoundingClientRect().bottom > y);
+			// Adjacent lanes restart at the same height. Search each ordered
+			// group in traversal order, including after a one-column reflow.
+			if (ordered === "groups") {
+				groups ??= Array.from(pane.querySelectorAll("[data-anchor-group]"),
+					group => Array.from(group.querySelectorAll<HTMLElement>("[data-anchor]")));
+				for (const group of groups) {
+					const row = firstAfter(group, y);
+					if (row) return row;
+				}
+				return;
+			}
+			if (!ordered) return rows().find(node => node.getBoundingClientRect().bottom > y);
+			return firstAfter(rows(), y);
+		}
+		function firstAfter(anchors: HTMLElement[], y: number) {
 			let low = 0, high = anchors.length;
 			while (low < high) {
 				const mid = (low + high) >>> 1;
@@ -534,7 +546,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		observer?.observe(pane);
 		observer?.observe(pane.firstElementChild!);
 		const mutations = new MutationObserver(() => {
-			cached = undefined;
+			cached = groups = undefined;
 			restore();
 		});
 		mutations.observe(pane, { childList: true, subtree: true, characterData: true,

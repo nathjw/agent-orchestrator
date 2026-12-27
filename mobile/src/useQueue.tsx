@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLive, useWriteState } from "./discovery";
 import type { PairedClient } from "./client";
-import { queueState, readQueue } from "./queue";
+import { useView } from "./Workspace";
+import { queueState, readQueue, type Lane } from "./queue";
 import { applyChange, type Outcome, type QueueChange } from "./queueActions";
 
 function useProjectQueue(project: string, client?: PairedClient) {
@@ -61,4 +62,9 @@ export function useQueue(subscribe = false) {
 		return () => count(n => n - 1);
 	}, [count, subscribe]);
 	return queue;
+}
+
+export function useQueueFocus(project: string) {
+	const [focus, set] = useView<Pick<Lane, "id" | "createdAt"> | undefined>({ project, form: "queue" }, "focus", undefined);
+	return [focus, (lane?: Lane) => set(lane && { id: lane.id, createdAt: lane.createdAt })] as const;
 }
