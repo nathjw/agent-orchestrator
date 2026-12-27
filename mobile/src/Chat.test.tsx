@@ -176,6 +176,28 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	app.unmount();
 });
 
+it("keeps a lost acknowledgement visible after a rejected oversized quote", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.messages = [message(1, "x".repeat(24577))];
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+	expect(screen.getByText(/Select a shorter quote/)).toBeVisible();
+	text("Send without quoting");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(503, {}));
+	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the destination before retrying/);
+	act(() => client.close());
+	app.unmount();
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+	expect(screen.getByText(/Previous attempt unconfirmed. Check the host/)).toBeVisible();
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("Send without quoting");
+	expect(calls).toHaveLength(1);
+});
+
 it("restores the quote and unsent text on recreation and never replays a lost receipt on reconnect", async () => {
 	const { state, calls, view, connect } = fixture();
 	const client = connect();
@@ -693,6 +715,7 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(500, {}));
 	act(() => client.reconciled(client.version));
+	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
 	expect(button(approval ? "Allow once" : "Review answer")).toBeDisabled();
 	expect(button("Queue message")).toBeDisabled();
 	fireEvent.keyDown(screen.getByLabelText(/^Message Codex/), { key: "Enter", ctrlKey: true });

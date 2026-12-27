@@ -6,6 +6,7 @@ export function teamHost() {
 	let lifecycle = "open", revision = 1, stopping = false, exited = false;
 	const writes = [];
 	window.teamWrites = writes;
+	window.teamMessages = [];
 	window.finishStop = () => { lifecycle = "on_hold"; stopping = false; revision++; };
 	let answered = false, permitted = false;
 	window.teamReply = (op, args, row) => {
@@ -44,7 +45,11 @@ export function teamHost() {
 				mode: "chat", controller: window.finished ? "ready" : "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
 				activities: window.finished ? [] : args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
 					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
-					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." }] };
+					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." +
+						(args.sessionId === agent.id ? " [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" : "") }] };
+			case "sendSessionConversationMessage":
+				window.teamMessages.push(args);
+				return { duplicate: false, state: "queued", turnId: "next" };
 			case "resolveSessionConversationInput": writes.push(op); answered = true; return {};
 			case "resolveSessionConversationApproval":
 				if (args.sessionId !== agent.id || args.decisionId !== "accept" || args.expected.activityId !== "permit" ||
@@ -231,6 +236,23 @@ export async function checkTeam(context) {
 	assert.equal(await message.inputValue(), "Agent draft");
 	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
 	assert.match(await message.getAttribute("aria-label"), /Child · .*field/);
+	await button("Field report").click();
+	await page.locator(".companion").getByText(/Revision 3/).waitFor();
+	await message.fill("Check the markers");
+	await cover();
+	await button("Back to evidence").waitFor();
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Survey assistant · Chat · Child · field/);
+	assert.equal(await button(/^Choose view/).getByRole("heading").innerText(), "Survey assistant");
+	await capture("chat-child-folded");
+	assert.deepEqual(await page.evaluate(() => window.teamMessages), []);
+	await button("Queue message").click();
+	await page.getByText("Queued for the next turn").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.teamMessages.map(({ sessionId, text }) => [sessionId, text])),
+		[["field", "Check the markers"]]);
+	await back();
+	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await back();
+	await unfold();
 	await button(/^Choose view/).tap();
 	await button(/^Return to lead/).tap();
 	assert.equal(await message.inputValue(), "Keep this lead draft");

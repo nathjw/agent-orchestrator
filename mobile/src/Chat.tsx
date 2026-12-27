@@ -230,7 +230,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
 	const interruptPending = locked || posting;
-	const feedback = waiting ? "Waiting for the turn to stop…" : problem || (retry ? "Interrupt unconfirmed. Review the turn in More." : "");
+	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
 	const reason = closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
@@ -285,7 +285,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		<EarlierDraft scope={{ ...view, version: "1" }} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
-				recipient, target, feedback, interrupt: canInterrupt && <button className="danger"
+				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
+				interrupt: canInterrupt && <button className="danger"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, client })}>
 					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
 		{viewer}

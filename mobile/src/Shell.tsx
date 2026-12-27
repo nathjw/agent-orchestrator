@@ -78,7 +78,10 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	// Keep both snapshots mounted offline. On recreation the saved route
 	// must enable the portal before its child can register a preview.
 	const compactReply = !size.split && route.reply;
-	const foldedReply = !!compactReply && !!preview;
+	const backToEvidence = !!compactReply && !!preview;
+	// In Chat the file is the companion. Only a companion reply uses the lead header.
+	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
+	const foldedReply = backToEvidence && !primaryChat;
 	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
@@ -153,9 +156,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	// In Chat the file is the companion. In Run and Changes the reply is.
-	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
-	const showSide = foldedReply && !primaryChat || !!preview && dual || compare && (dual || editing);
+	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
@@ -195,7 +196,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		count + (otherCount ? ", " + otherCount + " in other projects" : "");
 	const badge = incomplete || attentionCount === undefined ? "?" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
-	const backLabel = foldedReply || showSide && !dual ? "Back to evidence" : editor ? "Close" :
+	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
