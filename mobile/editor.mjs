@@ -41,14 +41,28 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		assert.ok(await pane.evaluate(el => el.scrollTop > 0));
 		await pane.evaluate(el => el.scrollTop = 0);
 		await settle();
+		const expandCopies = async () => {
+			await summary.click();
+			await settle();
+			for (const control of [summary, button("Continue phone draft · Orchestrator")]) {
+				assert.ok(await control.evaluate(el => {
+					const rect = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
+					return rect.top >= pane.top && rect.bottom <= pane.bottom;
+				}), "Phone copies should stay visible after expansion");
+			}
+		};
+		await expandCopies();
 		await summary.click();
 		await settle();
-		for (const control of [summary, button("Continue phone draft · Orchestrator")]) {
-			assert.ok(await control.evaluate(el => {
-				const rect = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
-				return rect.top >= pane.top && rect.bottom <= pane.bottom;
-			}), "Phone copies should stay visible after expansion");
-		}
+		// Back pins the row itself even when it was visible without scrolling.
+		const first = pane.locator(".queue-row").first();
+		await first.click();
+		await button(/Open lead task/).waitFor();
+		await back();
+		await settle();
+		assert.ok(await first.evaluate(el => el === document.activeElement));
+		assert.equal(await pane.evaluate(el => el.scrollTop), 0);
+		await expandCopies();
 		await cover();
 	}
 	await button(/Open phone copy.*survey/).click();

@@ -57,7 +57,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);
 	function advance(row: NonNullable<typeof item>, saved: boolean) {
 		setSavedRevision(saved ? String(row.revision) : undefined);
-		nav.replace({ kind: "item", item: row.id, revision: String(row.revision), createdAt: row.createdAt, edit: !saved && eligibility(row).editable });
+		nav.replace({ ...target, item: row.id, revision: String(row.revision), createdAt: row.createdAt, edit: !saved && eligibility(row).editable });
 	}
 	return <ReadingPane scope={scope} label="Work item">
 		<ScreenHeader title="Work item" state={item ? describe(item, !!queue?.view?.queue.running).phase + " · " + item.id : target.item}>
@@ -278,7 +278,7 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 		const draft = target.origin || target.lane || "new";
 		return <QueueEditor key={draft} host={context.host} lane={target.lane} close={nav.back}
 			address={{ handle: context.host.handle, scope: { project, instance: project, kind: "queue", owner: project, draft, version: "1" } }}
-			saved={row => nav.replace({ kind: "item", item: row.id, createdAt: row.createdAt, revision: String(row.revision) })} />;
+			saved={row => nav.replace({ kind: "item", fromCreation: true, item: row.id, createdAt: row.createdAt, revision: String(row.revision) })} />;
 	}
 	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
 	if (target.page === "queue") return <QueueList nav={nav} />;

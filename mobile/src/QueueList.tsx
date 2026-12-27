@@ -56,7 +56,9 @@ function QueueControl({ view }: { view: Queue }) {
 	</>;
 }
 
-function PhoneCopies({ nav, listed }: { nav: Navigation; listed: (id: string) => boolean }) {
+function PhoneCopies({ nav, listed, pin }: {
+	nav: Navigation; listed: (id: string) => boolean; pin: (node: HTMLElement) => void;
+}) {
 	const { project, client, view, query } = useQueue()!;
 	const [creations] = useCreations(project);
 	const [edits] = useQueueEdits(project);
@@ -74,7 +76,9 @@ function PhoneCopies({ nav, listed }: { nav: Navigation; listed: (id: string) =>
 	</>;
 	const copiesCount = creations.length + missing.length;
 	return copiesCount > 1 ? <details className="queue-copies" data-anchor-group="">
-		<summary data-anchor="phone-copies">Phone copies ({copiesCount})</summary>
+		<summary data-anchor="phone-copies" onClick={event => pin(event.currentTarget)}>
+			Phone copies ({copiesCount})
+		</summary>
 		{copies}
 	</details> : copies;
 }
@@ -124,12 +128,20 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	useLayoutEffect(() => {
 		const prior = previous.current;
 		previous.current = nav.route.detail;
-		// Only follow a row that was visible on entry. A recovery link can
-		// open a phone copy outside the current lane, filter or page.
+		// A creation has no source row. A recovery link also has none, but
+		// should leave the originating lane, filter and page intact.
 		const { page, detail, sourceAnchor, sourceCreated } = nav.route;
 		setReturnTo(page === "Queue" && !detail && prior?.kind === "item" &&
-			sourceAnchor === prior.item && sourceCreated === prior.createdAt ? prior : undefined);
+			(prior.fromCreation || sourceAnchor === prior.item && sourceCreated === prior.createdAt) ? prior : undefined);
 	}, [nav.route]);
+
+	// Back and disclosure toggles can both change the reading target without
+	// scrolling. Pin it before the pane observes the next layout change.
+	function pin(node: HTMLElement) {
+		const pane = node.closest(".reading");
+		if (pane) setAnchor({ item: node.dataset.anchor, top: pane.scrollTop,
+			offset: node.getBoundingClientRect().top - pane.getBoundingClientRect().top });
+	}
 
 	// The host acknowledges a move before the destination lane refreshes.
 	// Keep the item identity until that read finishes or the user moves on.
@@ -165,11 +177,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		if (target.current) {
 			const row = target.current;
 			row.scrollIntoView?.({ block: "nearest" });
-			// A reorder can put this row at the old anchor's offset without
-			// a scroll event. Pin it before the reading pane observes the move.
-			const pane = row.closest(".reading");
-			if (pane) setAnchor({ item: returnTo.item, top: pane.scrollTop,
-				offset: row.getBoundingClientRect().top - pane.getBoundingClientRect().top });
+			pin(row);
 			row.focus({ preventScroll: true });
 		}
 		setReturnTo(undefined);
@@ -222,7 +230,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				{!client && !view && <p>Reconnect to load the work queue.</p>}
 				<QueueFeedback />
 				{view && <QueueControl view={view} />}
-				<PhoneCopies nav={nav} listed={listed} />
+				<PhoneCopies nav={nav} listed={listed} pin={pin} />
 				{view && state && <>
 					{partial && <small>Showing the first {view.items.length} items from the host. Counts and search cover these items only.</small>}
 					{/* Keep modal confirmations outside size containment. Older Android

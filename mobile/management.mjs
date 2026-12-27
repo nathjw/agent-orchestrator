@@ -16,10 +16,13 @@ export async function checkManagement({ page, button, before, capture, back, cov
 			return el === document.activeElement && row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
 		}), scenario);
 	};
-	const enter = async (anchor, focus = false) => {
+	const openQueue = async () => {
 		await tap(/River Atlas/);
 		if (!before) await button("Menu").click();
 		await tap("Queue");
+	};
+	const enter = async (anchor, focus = false) => {
+		await openQueue();
 		if (focus) await tap("Focus Build");
 		if (anchor) {
 			await row(anchor).evaluate(el => el.scrollIntoView({ block: "start" }));
@@ -124,6 +127,36 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await returnFromCopy();
 	assert.ok(await button(/^Choose view · Research/).isVisible());
 	assert.ok(await copy.evaluate(el => el === document.activeElement));
+	const fillResearch = () => page.evaluate(() => {
+		const { items } = window.editorLab;
+		const template = items.find(i => i.id === "labels");
+		for (let i = 0; i < 28; i++) items.push({ ...template, id: "label-" + i, position: 2 + i });
+	});
+	// A newly saved draft has no source row. Follow it to page two, even
+	// when the user moves it before returning to All work.
+	for (const move of [false, true]) {
+		await page.reload();
+		await fillResearch();
+		await openQueue();
+		await tap("Work item");
+		await field("Lane").selectOption(move ? "lane-0" : "lane-1");
+		await field("Title").fill("Review survey notes");
+		await brief.fill("Check the new survey notes.");
+		await tap("Save draft");
+		await status(/Draft · Revision 1/);
+		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Review survey notes").id);
+		if (move) {
+			await tap("Move");
+			await field("Destination lane").selectOption("lane-1");
+			await tap("Move item");
+			await status(/Research · /);
+		}
+		await back();
+		await row(id).waitFor();
+		await settle();
+		assert.equal(await row(id).locator(".queue-index").innerText(), "31");
+		await checkReturnedRow(row(id), move ? "new draft moved before Back" : "new draft");
+	}
 	// Move into the old anchor's position without changing the scroll offset.
 	await page.reload();
 	await page.evaluate(() => {
@@ -154,14 +187,8 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		const focused = scenario === "focused delayed page two";
 		if (focused) await page.setViewportSize({ width: 692, height: 716 });
 		await page.reload();
-		await page.evaluate(scenario => {
-			const lab = window.editorLab;
-			if (scenario.endsWith("page two")) {
-				const template = lab.items.find(i => i.id === "labels");
-				for (let i = 0; i < 28; i++) lab.items.push({ ...template, id: "label-" + i, position: 2 + i });
-			}
-			lab.delayMove = scenario !== "page two";
-		}, scenario);
+		if (scenario.endsWith("page two")) await fillResearch();
+		await page.evaluate(scenario => { window.editorLab.delayMove = scenario !== "page two"; }, scenario);
 		await enter(scenario === "page two" ? "crossings" : undefined, focused);
 		await tap("Move");
 		await field("Destination lane").selectOption("lane-1");
