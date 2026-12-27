@@ -127,6 +127,8 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
             return self.reply(200, sessions=[task])
+        if self.path == "/api/v1/sessions?active=true&kind=orchestrator&limit=1&project=lab":
+            return self.reply(200, sessions=[])
         if self.path == "/api/v1/sessions/lab-1":
             return self.reply(200, session=task)
         if self.path == "/api/v1/sessions/lab-1/task-agents":
@@ -333,7 +335,13 @@ def launch_candidate(name):
     adb("shell", "am", "start", "-W", "-S", "-n", component)
 
 
-def check_about(version):
+def open_settings(version):
+    tap(text("More"))
+    # The project lookup inserts a row above Settings. An early coordinate
+    # can hit General Chat by the time adb delivers the tap.
+    text("No active project orchestrator")
+    tap(find("Settings button", lambda n: n["class"] == "android.widget.Button" and
+             "Settings" in (n["text"], n["content-desc"])))
     label = "Agent Orchestrator · Android " + version
     find(label, lambda node: label in (node["text"], node["content-desc"]))
 
@@ -376,9 +384,7 @@ def check_upgrade():
 
     check_filter("initial")
     phone_brief(False)
-    tap(text("More"))
-    tap(text("Settings"))
-    check_about("1.2.3-rc.1")
+    open_settings("1.2.3-rc.1")
     regular = settings_padding()
     tap(text("Appearance and spacing"))
     tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
@@ -400,9 +406,7 @@ def check_upgrade():
     check_filter("restored")
     phone_brief(True)
     text("Survey creek crossings")
-    tap(text("More"))
-    tap(text("Settings"))
-    check_about("1.2.3")
+    open_settings("1.2.3")
     restored = settings_padding()
     if abs(restored - compact) * 2 >= regular - compact:
         raise RuntimeError(f"Compact spacing was lost on update ({regular=} {compact=} {restored=})")
