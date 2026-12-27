@@ -24,7 +24,7 @@ function Lead({ id, nav }: { id: string; nav: Navigation }) {
 	const row = lead.value;
 	return <>
 		<QueryState query={lead} name="the lead task" />
-		<button disabled={!row || !!lead.error} onClick={() => row && nav.open(taskRoute(row, { tab: row.mode === "chat" ? "Chat" : "Summary" }))}>
+		<button disabled={!row || !!lead.error} onClick={() => row && nav.open(taskRoute(row))}>
 			Open lead task · {id}</button>
 		{row && <small>Lead · <TaskStatus row={row} />{row.taskOperationId && " · Operation pending"}</small>}
 	</>;

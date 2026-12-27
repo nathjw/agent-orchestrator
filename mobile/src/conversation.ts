@@ -103,9 +103,12 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 			}
 		}
 		if (requested && next.hasMoreBefore) await prepend();
+		// A returned response pins a specific message even when another
+		// message from the same turn is already on this page.
+		const matches = (item: Message | Activity) => anchor ? item.id === anchor : item.turnId === turnId;
 		while (remaining > 0 && next.hasMoreBefore && (anchor || turnId) &&
 			(!previous || sequence && next.oldestSequence! > sequence) &&
-			!next.messages.some(m => m.id === anchor || !!turnId && m.turnId === turnId) && !next.activities.some(a => a.id === anchor))
+			!next.messages.some(matches) && !next.activities.some(matches))
 			await prepend();
 		return next;
 	});

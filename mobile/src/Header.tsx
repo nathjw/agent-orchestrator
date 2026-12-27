@@ -41,12 +41,15 @@ export function HeaderOptions({ children, more = false }: { children: ReactNode;
 	}}>{children}</div>, target);
 }
 
-export function Views<T extends string>({ label, tabs, current, select }: {
+export function Views<T extends string>({ label, tabs, current, select, descriptions, children }: {
 	label: string; tabs: readonly T[]; current: T; select: (tab: T) => void;
+	descriptions?: Partial<Record<T, string>>; children?: ReactNode;
 }) {
-	return <HeaderOptions><div role="group" aria-label={label}>
+	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"}>
 		{tabs.map(tab => <button className="ghost" key={tab} aria-pressed={current === tab}
-			onClick={() => select(tab)}>{tab}</button>)}
+			aria-label={descriptions && tab} aria-description={descriptions?.[tab]}
+			onClick={() => select(tab)}>{tab}{descriptions?.[tab] && <small>{descriptions[tab]}</small>}</button>)}
+		{children}
 	</div></HeaderOptions>;
 }
 
@@ -71,15 +74,15 @@ function SearchField({ scope, label, value, change, close }: Search & { close: (
 	</>;
 }
 
-export function ScreenHeader({ title, state, info, search, action, children }: {
-	title: string; state?: string; info?: ReactNode; search?: Search;
+export function ScreenHeader({ title, state, info, search, action, children, compact }: {
+	title: string; state?: string; compact?: boolean; info?: ReactNode; search?: Search;
 	action?: { label: string; icon: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
 	const slots = useContext(SlotsContext);
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
-	const subtitle = [host.status !== "ONLINE" && connection(host), state, project !== title && project, host.label].filter(Boolean);
+	const subtitle = [host.status !== "ONLINE" && connection(host), state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
 	const overflow = width < (search ? 310 : 265);
 	return <>
 		{createPortal(search && slots.searching ?

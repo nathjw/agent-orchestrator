@@ -1,3 +1,4 @@
+import { Reference } from "./Reference";
 import { Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -178,7 +179,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	const linked = linkedRun && (target.stepId || target.version) && view.steps.find(match);
 	if (pinned) return <ReadingPane scope={{ ...scope, form: "pinned", version: JSON.stringify(target) }} label="Workflow reference">
 		<section className="run-view">{linkedRun && !target.stepId && !target.version ? heading : linked ? <><strong>{linked.title} · {linked.text}</strong><RecordDetails card={linked} {...props} /></> :
-			<p>Run {target.runId} · Step {target.stepId} · Version {target.version} · Check this reference in Activity or on Desktop.</p>}
+			<Reference host={host} project={project} target={target} reason="Check this reference in Activity or on Desktop." />}
 			<button onClick={() => { follow(); nav.replace(taskRoute(lead, { tab: "Run" })); }}>Follow current work</button>
 		</section>
 	</ReadingPane>;
@@ -190,6 +191,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 				{tab === "Current" && heading}
 				{target.evidence && !actions.length && <div className="run-card">
 					<p role="status">This decision is no longer available. Check the recorded outcome or current work.</p>
+					<Reference host={host} project={project} target={target} />
 					<button onClick={() => nav.replace(taskRoute(lead, { tab: "Run" }))}>Open latest run</button>
 				</div>}
 				{message && <p role="status">{message}</p>}
@@ -282,6 +284,8 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 			refresh={refresh} stale={props.stale || !!query.loading || !!query.error || !client} /> :
 			<section><strong>{lead.workflowRef}</strong>
 				{!query.loading && <p>{task?.waitReason || (query.error ? "Inspect this run on Desktop." : "No run available yet.")} {task?.nextAction}</p>}
+				{!query.loading && (props.target.runId || props.target.stepId || props.target.version) &&
+					<Reference host={props.host} project={lead.projectId ?? ""} target={props.target} />}
 				<button disabled={!client || query.loading} onClick={refresh}>Refresh run</button>
 			</section>}
 	</>;

@@ -54,7 +54,7 @@ export function destination(e: Entry): Detail | undefined {
 	const tab: TaskTab = gate ? "Run" : e.kind === "planning" ? "Results" : pr ? "Changes" :
 		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Summary";
 	return { kind: "task", sessionId: e.task, instance: JSON.stringify([e.task, e.created]), agent: e.agent,
-		agentInstance: e.agent !== e.task ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
+		agentInstance: e.agent !== e.task || e.agentCreated !== e.created ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
 		messageId: ["user_input", "approval", "automation"].includes(e.kind) ? e.ref : undefined,
 		runId: e.run, gateRevision: gate ? e.revision : undefined, stepId: gate ? e.ref : undefined, evidence: e.evidence,
 		result: e.kind === "planning" ? { id: e.ref, revision: e.revision! } : undefined };

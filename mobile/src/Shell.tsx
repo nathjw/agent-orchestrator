@@ -13,11 +13,11 @@ export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
-		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
+		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
-export type Route = { page: Destination; detail?: Detail; compare?: boolean; reply?: boolean };
+export type Route = { page: Destination; sourceAnchor?: string; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
@@ -119,7 +119,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		select: (next, row) => {
 			trigger.current = row;
 			setEditing(false);
-			save([{ page: route.page }, { page: route.page, detail: next }]);
+			save([{ page: route.page, sourceAnchor: row.dataset.anchor }, { page: route.page, detail: next }]);
 		},
 		open: next => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
@@ -132,12 +132,21 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				save(before);
 				return;
 			}
-			if (next.kind === "task" && next.tab === "Chat" && parent?.detail?.kind === "task" &&
-				parent.detail.tab === "Chat" && parent.detail.instance === next.instance && parent.detail.agent === next.agent) {
-				// Pop the evidence screen, keeping any newly selected file version.
-				setEditing(false);
-				save([...before.slice(0, -1), { ...parent, detail: next }]);
-				return;
+			if (next.kind === "task" && next.tab === "Chat") {
+				// Team can replace several child conversations. Return to the
+				// exact prior recipient once, retaining any explicit message pin.
+				for (let i = before.length - 1; i >= 0; i--) {
+					const prior = before[i].detail;
+					if (prior?.kind !== "task" || prior.tab !== "Chat" || prior.instance !== next.instance) break;
+					if (prior.agent === next.agent && prior.agentInstance === next.agentInstance) {
+						setEditing(false);
+						const selected = !next.turnId && !next.messageId && (prior.turnId || prior.messageId) ?
+							before[i] : { ...before[i], detail: next };
+						save([...before.slice(0, i), selected]);
+						return;
+					}
+					if (next.agent !== next.sessionId || prior.agent === prior.sessionId) break;
+				}
 			}
 			save([...before, { page: route.page, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
 		},
@@ -157,12 +166,15 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
-		if (!detail && trigger.current?.isConnected && trigger.current !== document.body) {
-			trigger.current.focus({ preventScroll: true });
-			trigger.current = null;
-		} else {
-			content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master")?.focus({ preventScroll: true });
-		}
+		// A recreated WebView has the saved route but no original DOM node.
+		// Match the exact instance in the still-mounted source list.
+		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
+		const source = !detail && route.sourceAnchor && pane ?
+			Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
+				.find(row => row.dataset.anchor === route.sourceAnchor) : undefined;
+		const opener = !detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : source;
+		(opener ?? pane)?.focus({ preventScroll: true });
+		if (!detail) trigger.current = null;
 	}, [route, detail, showDetail]);
 
 	const count = attentionCount === undefined || incomplete && !attentionCount ? "count unavailable" :

@@ -196,6 +196,7 @@ async function journey(ref) {
 	await click("Menu");
 	await click("Tasks", "nav button");
 	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
+	await wait("reopened conversation", () => visible('[aria-label="Conversation"] [data-anchor="accepted"]').length === 1);
 	await wait("original draft", () => visible(editor).some(e => e.value.includes("4a7cd623")));
 	// A failed open on Lab must not lock the user out of Linux.
 	window.unreadable = true;

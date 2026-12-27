@@ -93,6 +93,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await button("Refresh results").click();
 		const changed = page.getByText(/The linked delivery changed/);
 		await changed.waitFor();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /report-2 .*9/);
 		assert.equal(await accept.count(), 0);
 		await button(/^Choose view/).click();
 		await button("Results").click();
@@ -132,9 +133,14 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await cover();
 	await button(/Open returned response/).click();
 	await page.getByRole("region", { name: "Conversation" }).getByText(/Regional pack/).waitFor();
+	await button("More").tap();
+	await button("Copy task reference").tap();
+	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /Chat .*m1 .*t1 .*one/);
+	await back();
 	await back();
 	await button(/Source agent/).click();
 	await page.getByRole("heading", { name: "Coverage researcher" }).waitFor();
+	await page.getByText("Interface").waitFor();
 	await back();
 	await proposal.focus();
 	await capture("results-proposal");

@@ -2,7 +2,7 @@ import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
-import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
+import { agent, archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
 import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
 import { QueryState, TaskStatus } from "./TaskList";
@@ -165,15 +165,19 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 	}
 	const group = groups.value?.find(g => g.value.groupId === data?.lead.taskGroupId);
 	return <>
-		<h2>Task details</h2>
+		<div data-anchor="task">
+			<strong>Lead · {agent(lead)} · {lead.id}</strong>
+			<div><TaskStatus row={data?.lead ?? lead} /></div>
+		</div>
 		<QueryState query={state} name="task controls and budget" />
 		{data && <>
-			<TaskStatus row={data.lead} />
 			{data.lead.queueOwned && <small>Queue-owned task · Queue stops must be released from Queue.</small>}
 			{data.task.waitReason && <p>{data.task.waitReason} {data.task.nextAction}</p>}
+			<strong data-anchor="usage">Usage and limits</strong>
 			<Spend name="Task spend · USD" value={data.budget} />
 			<QueryState query={groups} name="group costs" />
 			{group && <Spend {...group} />}
+			<strong data-anchor="controls">Task controls</strong>
 			{refreshing && <p role="status">Shutdown or task change in progress · {data.task.operation?.phase.replaceAll("_", " ")}
 				{" "}Wait for the host to confirm.</p>}
 			{(stopped(data.budget) || data.lead.taskCostLimitReached) && <p>
