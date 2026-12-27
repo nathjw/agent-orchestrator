@@ -40,11 +40,13 @@ export function presentation(row: Session) {
 export type Task = Extract<Detail, { kind: "task" }>;
 type TaskTarget = Partial<Omit<Task, "kind" | "sessionId" | "instance" | "agent" | "agentInstance">>;
 
+export const hasChatPin = (target: TaskTarget) => !!(target.conversationId || target.turnId || target.messageId);
+
 export function taskRoute(lead: Session, target: TaskTarget = {}, child?: Session): Task {
 	const row = child ?? lead;
 	const tab = target.tab ?? (target.pr ? "Changes" : target.result ? "Results" :
 		target.runId || target.stepId || target.version || target.evidence || target.gateRevision ? "Run" :
-		target.conversationId || target.turnId || target.messageId || row.mode === "chat" ? "Chat" : "Summary");
+		hasChatPin(target) || row.mode === "chat" ? "Chat" : "Summary");
 	return { ...target, kind: "task", sessionId: lead.id, instance: instance(lead), agent: row.id,
 		agentInstance: child && instance(child), tab };
 }
@@ -56,8 +58,8 @@ export function listRoute(row: Session, decision: boolean, delivered: boolean) {
 // A restored or external link can outlive its destination. Never discard
 // an incompatible pin and open the latest conversation or review instead.
 export function supportsTarget(target: Task, row: Session) {
-	const { tab, turnId, messageId, runId, stepId, version, evidence, gateRevision, result, pr } = target;
-	if ((target.conversationId || turnId || messageId) && tab !== "Chat") return false;
+	const { tab, runId, stepId, version, evidence, gateRevision, result, pr } = target;
+	if (hasChatPin(target) && tab !== "Chat") return false;
 	if ((runId || stepId || version || evidence || gateRevision) && tab !== "Run") return false;
 	if ((evidence || gateRevision) && !(runId && stepId && evidence && gateRevision && !version)) return false;
 	if (result && (tab !== "Results" || row.taskType !== "planning" || row.taskParentId)) return false;

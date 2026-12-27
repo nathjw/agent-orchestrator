@@ -1,6 +1,7 @@
 import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
+import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
 import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
@@ -133,16 +134,16 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				return;
 			}
 			if (next.kind === "task" && next.tab === "Chat") {
-				// Team can replace several child conversations. Return to the
-				// exact prior recipient once, retaining any explicit message pin.
+				// Collapse child conversations on return to the lead. Keep a
+				// different prior pin behind the selected conversation for Back.
 				for (let i = before.length - 1; i >= 0; i--) {
 					const prior = before[i].detail;
 					if (prior?.kind !== "task" || prior.tab !== "Chat" || prior.instance !== next.instance) break;
 					if (prior.agent === next.agent && prior.agentInstance === next.agentInstance) {
 						setEditing(false);
-						const selected = !next.turnId && !next.messageId && (prior.turnId || prior.messageId) ?
-							before[i] : { ...before[i], detail: next };
-						save([...before.slice(0, i), selected]);
+						const keepPin = hasChatPin(prior) && (prior.messageId !== next.messageId ||
+							prior.turnId !== next.turnId || prior.conversationId !== next.conversationId);
+						save([...before.slice(0, keepPin ? i + 1 : i), { ...before[i], detail: next }]);
 						return;
 					}
 					if (next.agent !== next.sessionId || prior.agent === prior.sessionId) break;
@@ -166,15 +167,24 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
-		// A recreated WebView has the saved route but no original DOM node.
-		// Match the exact instance in the still-mounted source list.
 		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
-		const source = !detail && route.sourceAnchor && pane ?
-			Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
-				.find(row => row.dataset.anchor === route.sourceAnchor) : undefined;
-		const opener = !detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : source;
-		(opener ?? pane)?.focus({ preventScroll: true });
+		const opener = !detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
 		if (!detail) trigger.current = null;
+		// After recreation the list can arrive after Back. Only transfer focus
+		// while it remains on the pane, and only to the original instance.
+		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
+			.find(row => row.dataset.anchor === route.sourceAnchor);
+		const row = opener ?? (!detail && route.sourceAnchor ? source() : undefined);
+		(row ?? pane)?.focus({ preventScroll: true });
+		if (detail || row || !route.sourceAnchor || !pane) return;
+		const observer = new MutationObserver(() => {
+			const target = source();
+			if (target && document.activeElement === pane) target.focus({ preventScroll: true });
+		});
+		const stop = () => observer.disconnect();
+		observer.observe(pane, { childList: true, subtree: true });
+		pane.addEventListener("blur", stop, { once: true });
+		return () => { stop(); pane.removeEventListener("blur", stop); };
 	}, [route, detail, showDetail]);
 
 	const count = attentionCount === undefined || incomplete && !attentionCount ? "count unavailable" :

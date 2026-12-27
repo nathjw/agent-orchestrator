@@ -167,6 +167,19 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.getByText(/Message new-approval/).waitFor();
 	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
 	assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+	const thread = page.getByRole("region", { name: "Conversation" });
+	for (const view of ["Team", "Chat"]) {
+		assert.equal(await thread.count(), 0);
+		await button(/^Choose view/).tap();
+		await button(view).tap();
+		if (view === "Team") await button(/^Lead .*Open conversation/).tap();
+		await thread.getByText("Both routes are mapped.").waitFor();
+		await back();
+		await page.getByText(/Message new-approval/).waitFor();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+	}
+	assert.equal(await thread.count(), 0);
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
 	await back();
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();

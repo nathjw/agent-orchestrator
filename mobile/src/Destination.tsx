@@ -17,7 +17,7 @@ import { Chat } from "./Chat";
 import { WorkflowRun } from "./WorkflowRun";
 import { Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
-import { agent, archived, instance, presentation, supportsTarget, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
+import { agent, archived, hasChatPin, instance, presentation, supportsTarget, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
 import { HeaderOptions, ScreenHeader, Views } from "./Header";
 import type { Detail, Navigation, TaskTab } from "./Shell";
@@ -180,10 +180,11 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	function select(tab: TaskTab) {
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
 		// Only a deliberate selection can release a deep link.
-		if (tab === current && (nav.foldedReply || fullView && !target.result)) return;
-		const pinned = target.messageId || target.turnId || target.pr || target.result || target.runId || target.stepId || target.version;
+		const chatPin = hasChatPin(target);
+		if (tab === current && (nav.foldedReply || fullView && !target.result && !chatPin)) return;
+		const pinned = target.pr || target.result || target.runId || target.stepId || target.version;
 		const leadView = row?.taskParentId && (tab === "Run" || tab === "Changes");
-		const keepSource = leadView || tab === "Team" || tab === "Details" ||
+		const keepSource = chatPin || leadView || tab === "Team" || tab === "Details" ||
 			tab === "Changes" && target.tab === "Chat" || pinned && tab !== target.tab;
 		const go = keepSource ? nav.open : nav.replace;
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));

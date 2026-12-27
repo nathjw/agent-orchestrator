@@ -146,6 +146,10 @@ try {
 				const start = Number(args.cursor), end = start + args.limit;
 				body = args.kind === "orchestrator" ? { sessions: [] } : !args.active ? { sessions: [past] } :
 					{ sessions: tasks.slice(start, end), nextCursor: end < tasks.length ? String(end) : "" };
+				if (args.active && args.kind !== "orchestrator" && sessionStorage.delayTasks) {
+					window.releaseTasks = () => reply({ status: 200, body });
+					return;
+				}
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
@@ -246,6 +250,23 @@ try {
 		await back();
 		assert.deepEqual(await position(), anchor);
 		assert.ok(await selected.evaluate(el => el === document.activeElement));
+		// Recreate the WebView and go back before the task list has arrived.
+		for (const moveFocus of [false, true]) {
+			await selected.tap();
+			await page.getByRole("region", { name: "Conversation" }).waitFor();
+			await page.evaluate(() => sessionStorage.delayTasks = "1");
+			await page.reload();
+			await page.getByRole("region", { name: "Conversation" }).waitFor();
+			await back();
+			await list.waitFor();
+			assert.equal(await selected.count(), 0);
+			await page.waitForFunction(() => !!window.releaseTasks);
+			if (moveFocus) await button("Menu").focus();
+			await page.evaluate(() => { sessionStorage.removeItem("delayTasks"); window.releaseTasks(); });
+			await selected.waitFor();
+			assert.deepEqual(await position(), anchor);
+			assert.ok(await (moveFocus ? button("Menu") : selected).evaluate(el => el === document.activeElement));
+		}
 		await page.evaluate(() => window.change());
 		await page.getByLabel("Unread").waitFor();
 		const after = await position();
