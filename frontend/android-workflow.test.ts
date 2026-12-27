@@ -46,6 +46,37 @@ describe("required Android PR checks", () => {
 		}
 	});
 
+	it.runIf(process.platform === "linux")("retries only a wrapper timeout once before building candidates", () => {
+		const { steps } = workflow.jobs["android-upgrade"];
+		const prepare = steps.findIndex(step => step.run?.includes("android/gradlew -p android --version"));
+		expect(prepare).toBeGreaterThan(-1);
+		expect(prepare).toBeLessThan(steps.findIndex(step => step.run?.includes("bash android/candidates.sh")));
+		const cwd = mkdtempSync(join(tmpdir(), "ao wrapper-"));
+		try {
+			mkdirSync(join(cwd, "android"));
+			writeFileSync(join(cwd, "android/gradlew"), `#!/bin/bash
+				[[ "$*" == "-p android --version" ]] || exit 2
+				echo attempt >> trace
+				if [[ "$MODE" == success || "$MODE" == recover && $(wc -l < trace) == 2 ]]; then exit 0; fi
+				if [[ "$MODE" == checksum ]]; then echo "Verification of Gradle distribution failed" >&2
+				else echo "Caused by: java.net.SocketTimeoutException: Connect timed out" >&2; fi
+				exit 1
+			`, { mode: 0o755 });
+			for (const [mode, status, attempts] of [
+				["success", 0, 1], ["recover", 0, 2], ["timeout", 1, 2], ["checksum", 1, 1],
+			] as const) {
+				writeFileSync(join(cwd, "trace"), "");
+				const result = spawnSync("bash", ["-e", "-c", steps[prepare].run!], {
+					cwd, env: { MODE: mode, PATH: "/usr/bin:/bin" }, encoding: "utf8",
+				});
+				expect(result.status, mode).toBe(status);
+				expect(readFileSync(join(cwd, "trace"), "utf8"), mode).toBe("attempt\n".repeat(attempts));
+			}
+		} finally {
+			rmSync(cwd, { recursive: true, force: true });
+		}
+	});
+
 	it("keeps signing disposable", () => {
 		const candidates = readFileSync(new URL("../android/candidates.sh", import.meta.url), "utf8");
 		expect(candidates).toContain("keytool -genkeypair");
