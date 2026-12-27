@@ -383,7 +383,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 		};
 		// The parent sheet enters the top layer after its children mount.
 		// Hidden textareas cannot restore a scroll offset until then.
-		if (expanded) queueMicrotask(restore);
+		if (expanded || field.closest("dialog:not([open])")) queueMicrotask(restore);
 		else restore();
 		const reveal = () => requestAnimationFrame(() => {
 			if (document.activeElement === field && field.isConnected) field.scrollIntoView?.({ block: "nearest" });

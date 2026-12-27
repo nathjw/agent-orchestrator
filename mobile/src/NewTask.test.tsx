@@ -386,6 +386,32 @@ it.each([{ id: "other" }, { projectId: "other" }, { kind: "orchestrator" }, { ta
 	}
 );
 
+it("keeps the original request across reload when a retry becomes stale during checkpoint", async () => {
+	const first = fixture();
+	first.state.incompatible = first.state.noReceipt = true;
+	const { unmount } = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	const { clientRequestId } = first.writes()[0].args.body as { clientRequestId: string };
+	first.state.holdSave = true;
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(first.state.acknowledge).toBeDefined());
+	act(() => first.client.invalidate());
+	first.state.acknowledge!();
+	await screen.findByText(/host or launch settings changed/);
+	expect(first.writes()).toHaveLength(1);
+	unmount();
+
+	const second = fixture(first.state.saved);
+	render(second.view);
+	await waitFor(() => expect(second.replace).toHaveBeenCalledOnce());
+	expect(second.state.requests.find(r => r.op === "getTaskReceipt")?.args.clientRequestId).toBe(clientRequestId);
+	expect(second.writes()).toHaveLength(0);
+});
+
 it("requires a separate draft for a changed request after a missing receipt", async () => {
 	const { view, state, writes } = fixture();
 	state.incompatible = state.noReceipt = true;

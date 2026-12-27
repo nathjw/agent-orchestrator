@@ -84,6 +84,21 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button("Attach files").click();
 	await opener.waitFor();
 	await capture("launch-cover");
+	if (!before) {
+		await opener.click();
+		await contents.getByText(/Revision 3/).waitFor();
+		await page.reload();
+		await contents.getByText(/Revision 3/).waitFor();
+		assert.ok(await contents.evaluate(el => {
+			const rect = el.getBoundingClientRect();
+			return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+		}), "Restored file preview must be above the editor");
+		await back();
+		await viewer.waitFor({ state: "detached" });
+		const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+		await brief.click();
+		assert.equal(await brief.inputValue(), "Check both crossings against the survey.");
+	}
 	await button(before ? "Close" : "Close New task").click();
 	if (!before) await button("Menu").click();
 	await button("Queue").click();

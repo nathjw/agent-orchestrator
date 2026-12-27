@@ -141,6 +141,22 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await submit.waitFor();
 		assert.equal(await brief.inputValue(), question);
 		await field("Title · optional").fill("Compare creek crossings");
+		const long = Array.from({ length: 150 }, (_, i) => "Survey point " + i).join("\n");
+		await brief.fill(long);
+		await field("Title · optional").focus();
+		const offset = await brief.evaluate(el => {
+			el.scrollTop = (el.scrollHeight - el.clientHeight) / 2;
+			return el.scrollTop;
+		});
+		assert.ok(offset > 0);
+		await metrics(false);
+		await button("Close New task").click();
+		await button("New task").click();
+		await metrics(false);
+		assert.ok(await field("Title · optional").evaluate(el => el === document.activeElement));
+		assert.equal(await brief.inputValue(), long);
+		assert.equal(await brief.evaluate(el => el.scrollTop), offset);
+		await brief.fill(question);
 		await settings.click();
 		await field("Task type").selectOption("planning");
 		await field("Workflow").selectOption("field.open@1");

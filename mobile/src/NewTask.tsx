@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { BriefEditor } from "./BriefEditor";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
@@ -107,6 +107,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const [sending, send] = useState(false);
 	const active = useRef<AbortController | null>(null);
 	const { open, viewer } = useEvidence(scope, client);
+	// On recreation the editor must enter the top layer before its file preview.
+	const [editorOpen, setEditorOpen] = useState(false);
+	useLayoutEffect(() => setEditorOpen(true), []);
 	const state = useWriteState(client);
 	const writable = state === "ready";
 	const brief = { settings, files, title, prompt: draft.text };
@@ -269,7 +272,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		} catch (cause) {
 			if (signal.aborted) return;
 			const uncertain = submitted && needsReceipt(cause);
-			if (submitted && !uncertain) remember(undefined);
+			// Rejecting a retry cannot settle the original launch with a missing receipt.
+			if (submitted && !uncertain && !attempt) remember(undefined);
 			confirm("");
 			review(false);
 			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." : problem(cause));
@@ -325,7 +329,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			{attempt ? "Review retry" : "Review & start"}
 		</button>}>
 		{fix => <>
-			{!reviewing && viewer}
+			{editorOpen && !reviewing && viewer}
 			{discarding && <Confirmation title="Discard phone draft?" cancel={() => discard(false)} confirmLabel="Discard"
 				confirm={() => { clearDraft(); nav.back(); }}>This removes the brief, settings and selected files from this draft.</Confirmation>}
 			{settingAside && (incomplete || missing) && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
