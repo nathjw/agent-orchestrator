@@ -473,7 +473,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         tap(text("Survey creek crossings"))
         text("No messages yet.")
         tap(text("Choose view · Survey creek crossings · Chat"))
-        tap(control("Summary"))
+        # WebView can expose aria-pressed choices as toggle buttons.
+        tap(find("Summary", lambda n: "Summary" in (n["text"], n["content-desc"])))
         text("Interface")
         key("BACK")
         tap(text("Choose view · Tasks"))

@@ -214,7 +214,8 @@ class AdaptiveTest {
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         text("Compare tile providers").click()
         text("Choose view · Compare tile providers").click()
-        button("Results").click()
+        // WebView can expose aria-pressed choices as toggle buttons.
+        node(By.text("Results"), "Results").click()
         text("Offline map coverage")
         resize(expanded)
         button("Beside chat").click()
