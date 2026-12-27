@@ -137,8 +137,8 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 	const pinned = !target.evidence && (target.runId || target.stepId || target.version);
 	const pane = !pinned && tab === "Current" && (compared || chat) && slot?.pane;
 	useLayoutEffect(() => {
-		if (!pane || !slot) return;
-		slot.show(() => () => show(chat ? "auto" : ""));
+		if (!pane || !slot || !chat) return;
+		slot.show(() => () => show("auto"));
 		return () => slot.show(undefined);
 	}, [pane, chat]);
 	const restore = run.truncated && savedBefore && !pages.length ? savedBefore : undefined;
@@ -224,7 +224,8 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 							<h2>{step.name}</h2>
 							{step.target && <p>{step.target}</p>}
 							{step.draft && round === step.draft.limit && <p className="task-status attention">This is the final draft. There is no further revision.</p>}
-							{(step.candidate || step.previous) && <Documents {...docs} pane={paired} beside={slot ? () => show(id) : undefined} />}
+							{(step.candidate || step.previous) && <Documents {...docs} pane={paired}
+								beside={slot ? () => show(id) : undefined} dismiss={() => show("")} />}
 							{step.control === "recheck" && <Pins step={step} />}
 							<RunDecision {...{ inspection, client, lead, step, stale, refresh, report, host }} scope={base}
 								expandDecision={paired ? () => show("") : undefined} />

@@ -197,6 +197,11 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await dialog.getByText(/Previous decision · revise/).waitFor();
 	await back();
 	await compare.focus();
+	await back();
+	await page.locator(".companion .run-reader").waitFor({ state: "detached" });
+	assert.equal(await dialog.count(), 0);
+	await button("Beside notes").click();
+	await compare.focus();
 	await cover();
 	await dialog.getByText(/Previous decision · revise/).waitFor();
 	await back();
@@ -332,13 +337,26 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await cover();
 	await open.click();
 	await compare.selectOption("Previous");
+	// Resume editing as soon as Back closes the sheet, before the next frame.
+	await notes.evaluate(field => {
+		const observer = new MutationObserver(() => {
+			if (document.querySelector("dialog[open]")) return;
+			observer.disconnect();
+			field.focus();
+		});
+		observer.observe(document.body, { childList: true, subtree: true });
+	});
 	await back();
 	assert.match(await open.innerText(), /Previous/);
 	assert.equal(await notes.inputValue(), draft);
-	await notes.focus();
+	assert.ok(await notes.evaluate(async field => {
+		await new Promise(requestAnimationFrame);
+		return field === document.activeElement;
+	}));
 	await notes.press("Home");
 	for (let i = 0; i < 4; i++) await notes.press("ArrowRight");
 	for (let i = 0; i < 6; i++) await notes.press("Shift+ArrowRight");
+	assert.deepEqual(await notes.evaluate(el => [el.selectionStart, el.selectionEnd, el === document.activeElement]), [4, 10, true]);
 	await page.reload();
 	await notes.waitFor();
 	assert.deepEqual(await notes.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el === document.activeElement]), [draft, 4, 10, true]);

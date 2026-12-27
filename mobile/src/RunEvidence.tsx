@@ -1,5 +1,5 @@
 import { diffLines } from "diff";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { confirmed, targets } from "../../frontend/src/renderer/lib/workflow-activity";
@@ -7,7 +7,7 @@ import type { Card, Run, Step } from "../../frontend/src/renderer/lib/workflow-r
 import type { Session } from "./client";
 import { taskRoute, title } from "./discovery";
 import { Sheet } from "./Surface";
-import type { Navigation } from "./Shell";
+import { Companion, type Navigation } from "./Shell";
 import { ReadingPane, useView, type Scope } from "./Workspace";
 
 export function context(step: Step) {
@@ -42,14 +42,30 @@ function Changes({ previous, current }: { previous: string; current: string }) {
 		</span>)}</div>;
 }
 
-export function Documents({ step, run, scope, pane, beside }: {
-	step: Step; run: Run; scope: Scope; pane?: HTMLElement; beside?: () => void;
+export function Documents({ step, run, scope, pane, beside, dismiss }: {
+	step: Step; run: Run; scope: Scope; pane?: HTMLElement; beside?: () => void; dismiss: () => void;
 }) {
 	const { candidate, previous } = step;
 	const both = candidate && previous;
 	const [tab, select] = useView(scope, "comparison", both ? "Changes" : previous ? "Previous" : "Current");
 	const [mode, setMode] = useView<"focused" | "full" | undefined>(scope, "readingEvidence", undefined);
 	const opener = useRef<HTMLButtonElement>(null);
+	const show = useContext(Companion)?.show;
+	useLayoutEffect(() => {
+		if (!pane || !show) return;
+		// Back dismisses the reader. A fold only removes its pane, so the
+		// focused comparison continues in a sheet on the smaller window.
+		show(() => () => { setMode(undefined); dismiss(); });
+		return () => show(undefined);
+	}, [pane, show]);
+	const restoring = useRef(false);
+	useLayoutEffect(() => {
+		// Expand evidence remounts its opener. Restore it in this commit,
+		// before a user can focus the notes and start editing again.
+		if (!restoring.current) return;
+		restoring.current = false;
+		opener.current?.focus({ preventScroll: true });
+	}, [mode]);
 	// Moving out of a sheet replaces its DOM. The next focus change can
 	// therefore arrive without a blur from the old reader.
 	useLayoutEffect(() => {
@@ -97,8 +113,8 @@ export function Documents({ step, run, scope, pane, beside }: {
 			{beside && <button className="ghost" onClick={beside}>Beside notes</button>}
 		</div>}
 		{full && <Sheet title="Pinned evidence" close={() => {
+			restoring.current = true;
 			setMode(undefined);
-			requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
 		}}>{reader}</Sheet>}
 	</>;
 }
