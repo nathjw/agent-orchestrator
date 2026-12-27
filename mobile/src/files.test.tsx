@@ -96,6 +96,35 @@ function attachmentHost(paths: string[]) {
 	});
 }
 
+it("keeps an unconfirmed receipt visible through picker and validation errors after recreation", async () => {
+	const { client, calls } = attachmentHost([]);
+	const view = (initial?: string) => <Workspace port={checkpoint} handle={handle} initial={initial}>
+		<FileComposer client={client} {...address} /></Workspace>;
+	const first = render(view());
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Check this route" } });
+	const send = () => screen.getByRole("button", { name: "Send message" });
+	await waitFor(() => expect(send()).toBeEnabled());
+	fireEvent.click(send());
+	await screen.findByText(/Delivery uncertain/);
+	const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
+	first.unmount();
+	act(() => client.reconciled(client.version));
+	render(view(saved));
+	const receipt = /Previous attempt unconfirmed. Check the host/;
+	expect(await screen.findByText(receipt)).toBeVisible();
+	expect(screen.getByRole("textbox")).toHaveValue("Check this route");
+	picker("DENIED");
+	await waitFor(() => expect(send()).toBeEnabled());
+	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
+	expect(await screen.findByRole("alert")).toHaveTextContent("SVG is unsupported");
+	expect(screen.getByRole("alert")).toHaveTextContent(receipt);
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "x".repeat(102401) } });
+	expect(screen.getByRole("alert")).toHaveTextContent("Shorten the message");
+	expect(screen.getByRole("alert")).toHaveTextContent(receipt);
+	expect(send()).toBeDisabled();
+	expect(calls.filter(c => c.op === "sendSessionConversationMessage")).toHaveLength(1);
+});
+
 it.each(["draft", "checkpoint"])("reports what reached the host after a failed %s save", async stage => {
 	picker([file("one")]);
 	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md"]);

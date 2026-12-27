@@ -306,9 +306,9 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const recipient = controls?.recipient ?? scope.owner;
 	const target = controls?.target ?? recipient;
 	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
-	const failureText = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : error || picker.error;
-	const delivery = failureText || (attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "");
-	const status = [controls?.interruptStatus, delivery].filter(Boolean).join(" ") || controls?.feedback;
+	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
+	const delivery = error || (attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "");
+	const status = [controls?.interruptStatus, delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = attempt?.steer && !sending &&
 		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
 	const extras = <>
@@ -325,7 +325,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const discard = <button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>;
 	const composer = <section className={"reply" + (expanded ? " writing" : "")} aria-label="Reply">
 		<div className="reply-context">
-			{status && <p role={failureText ? "alert" : "status"}>{status}</p>}
+			{status && <p role={error || validation ? "alert" : "status"}>{status}</p>}
 			{count && <button className="ghost included" aria-label={count + " · " + (files[0]?.name ?? quote?.text)} onClick={() => review(true)}>
 				<strong>{count}</strong><span>{files[0]?.name ?? quote?.text}</span><ChevronIcon direction="right" />
 			</button>}

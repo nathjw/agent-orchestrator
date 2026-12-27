@@ -40,6 +40,7 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon,
 
 export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
+	reveal?: () => void;
 } | undefined>(undefined);
 
 // Drawer destinations and the resolved project lead use scalar fields.
@@ -249,7 +250,9 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && <Companion.Provider value={size.split || compactReply ? { pane, show: showPreview } : undefined}>
+					{detail && <Companion.Provider value={size.split || compactReply ? {
+						pane, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
+					} : undefined}>
 						{screen.detail?.(detail, navigation)}
 					</Companion.Provider>}
 				</div>

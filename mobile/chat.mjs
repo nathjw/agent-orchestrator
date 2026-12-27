@@ -112,6 +112,20 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
 	await page.getByRole("dialog").getByText(/Revision 3/).waitFor();
 	await back();
+	// An explicit tap while folded should open the linked version before Back.
+	await unfold();
+	await button("Read the field report").tap();
+	const companion = page.locator(".companion");
+	await companion.getByText(/Revision 3/).waitFor();
+	await companion.getByRole("combobox").selectOption("2");
+	await companion.getByText(/Revision 2/).waitFor();
+	await editor.focus();
+	await cover();
+	await button("Back to evidence").waitFor();
+	await button("Read the field report").tap();
+	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await back();
+	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
 	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);
 	await page.waitForFunction(() => !document.querySelector(".dual"));
 	await editor.fill("Review these routes.");

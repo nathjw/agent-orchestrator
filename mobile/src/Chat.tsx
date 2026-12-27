@@ -171,11 +171,14 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	useEffect(() => {
 		if (stopping && !locked && !stale) stop(undefined);
 	}, [locked, stopping, stale]);
+	// Keep Markdown memoized while routing taps through the current pane layout.
+	const openFile = useRef(open);
+	openFile.current = open;
 	const visit = useCallback((href: string) => {
 		const target = artifactReference(handle, href);
-		if (target) open(target);
+		if (target) openFile.current(target);
 		else inspect(href);
-	}, [handle, scope.version]);
+	}, [handle]);
 	const session = parseSessionLink(link);
 	const navigation = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => navigation.current?.abort(), [link]);
