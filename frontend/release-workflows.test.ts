@@ -166,6 +166,7 @@ describe("release workflow", () => {
       for (const file of files) await writeFile(path.join(directory, file), "fixture");
       await writeFile(path.join(temp, "gh"), [
         "#!/bin/bash",
+        'if [[ "$*" == "attestation trusted-root" ]]; then echo roots; exit 0; fi',
         'echo "${3##*/}"',
         '[[ "$*" == *"--source-ref $GITHUB_REF --source-digest $GITHUB_SHA" && "${3##*/}" != "$FAIL_FILE" ]]',
       ].join("\n"), { mode: 0o755 });

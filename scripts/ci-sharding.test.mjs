@@ -89,7 +89,7 @@ test('the frontend matrix covers every shard and rejects missing or repeated fil
   assert.throws(() => checkFiles(['a', 'b'], ['a']), /inventory mismatch/);
 });
 
-test('release verification checks every path and fails if any attestation fails', t => {
+test('release verification loads trust roots once and fails on missing roots or invalid attestations', t => {
   const release = readFileSync(new URL('../.github/workflows/releases.yml', import.meta.url), 'utf8');
   const step = release.split('name: Verify signed provenance for every release file')[1]
     .split('run: |')[1].split('\n      - name:')[0];
@@ -99,17 +99,29 @@ test('release verification checks every path and fails if any attestation fails'
   mkdirSync(join(dir, 'release'));
   for (const name of names) writeFileSync(join(dir, 'release', name), '');
   writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash
+if [[ $* == "attestation trusted-root" ]]; then
+  echo fetch >&2
+  [[ $FAIL == empty ]] && exit 0
+  echo roots
+  [[ $FAIL == fetch ]] && exit 1
+  exit 0
+fi
 [[ $1 == attestation && $2 == verify ]] || exit 1
-printf '%s\\n' "$(basename "$3")" >> "$RUNNER_TEMP/checked"
-[[ $3 != "$RUNNER_TEMP/release/$FAIL" ]]
+asset=$3
+printf '%s\\n' "$(basename "$asset")" >> "$RUNNER_TEMP/checked"
+while (( $# )) && [[ $1 != --custom-trusted-root ]]; do shift; done
+[[ -f $2 && $(cat "$2") == roots ]] || exit 1
+[[ $asset != "$RUNNER_TEMP/release/$FAIL" ]]
 `, { mode: 0o755 });
-  for (const fail of ['', 'two words']) {
+  for (const fail of ['', 'two words', 'fetch', 'empty']) {
     writeFileSync(join(dir, 'checked'), '');
     const result = spawnSync('bash', ['-e', '-c', step], {
       env: { PATH: dir + ':' + process.env.PATH, RUNNER_TEMP: dir, FAIL: fail },
       encoding: 'utf8',
     });
+    assert.equal(result.stderr.trim(), 'fetch');
     assert.equal(result.status === 0, !fail, result.stderr);
-    assert.deepEqual(readFileSync(join(dir, 'checked'), 'utf8').trim().split('\n').sort(), [...names].sort());
+    const checked = readFileSync(join(dir, 'checked'), 'utf8').split('\n').filter(Boolean);
+    assert.deepEqual(checked.sort(), ['fetch', 'empty'].includes(fail) ? [] : [...names].sort());
   }
 });

@@ -104,8 +104,10 @@ the signed APK independently. Android stays out of installer feeds.
 Once all selected builds pass, the publisher verifies the archives against the tag and adds
 the installer feeds and the tagged client and daemon scripts for Bash and PowerShell.
 The publisher uploads up to four missing assets at a time. Only this job can attest
-the complete set. It then verifies up to four files at a time against the workflow,
-ref and source commit. Any failure blocks publication. The publisher rechecks the
+the complete set. The publisher fetches Sigstore trusted roots once with
+`gh attestation trusted-root` and shares that file across up to four parallel
+verifiers. Each checks the bundle against the file, workflow, ref and source
+commit. Any failure blocks publication. The publisher rechecks the
 draft asset list and digests before publishing the
 [release](https://github.com/nathjw/agent-orchestrator/releases).
 
