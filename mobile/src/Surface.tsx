@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { XIcon } from "../../packages/product-ui/src/icons";
 import { useLeaveGuard, useAppearance } from "./Workspace";
 import { useWindow } from "./window";
@@ -22,6 +23,10 @@ export function useBack(back: () => boolean, enabled = true) {
 	});
 }
 
+// A retained companion may become hidden while its modal still owns focus.
+// Keep the outer sheet visible above both panes and nested sheets inside it.
+export const PortalSheets = createContext<(() => () => void) | undefined>(undefined);
+
 interface SheetProps {
 	title: string;
 	subtitle?: string;
@@ -39,6 +44,7 @@ interface SheetProps {
 }
 
 export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, done, guardEdits }: SheetProps) {
+	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const [confirm, setConfirm] = useState(false);
@@ -53,6 +59,7 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 			.find(row => row.dataset.anchor === returnAnchor)?.querySelector("button");
 		const previous = opener || document.activeElement;
 		const focused = dialog.querySelector<HTMLElement>("[data-restore-focus]");
+		const release = portal?.();
 		dialog.showModal();
 		(focused ?? dialog.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
 		return () => {
@@ -60,6 +67,7 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 			// first so the original opener is no longer inert when focused.
 			for (const nested of dialog.querySelectorAll<HTMLDialogElement>("dialog[open]")) nested.close();
 			dialog.close();
+			release?.();
 			if (previous instanceof HTMLElement && previous.isConnected) {
 				previous.focus({ preventScroll: true });
 				if (opener) opener.scrollIntoView?.({ block: "nearest" });
@@ -67,7 +75,7 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 		};
 	}, []);
 	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
-	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
+	const dialog = <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
@@ -84,6 +92,7 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
 		</div>
 	</dialog>;
+	return portal ? createPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>, document.body) : dialog;
 }
 
 export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, disabled, children }: {

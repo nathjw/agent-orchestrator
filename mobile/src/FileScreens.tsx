@@ -82,7 +82,7 @@ export function ResultReader({ row, lead, host, client, nav, stale, file, select
 				<button className="ghost" onClick={() => { slot.reply(false); show(false); }}>Close chat</button>
 			</HeaderOptions>}
 			<CompanionChat pane={slot.pane} {...{ row, lead, nav, stale }} handle={host.handle}
-				hidden={!visible} client={visible ? client : undefined} />
+				hidden={!visible} client={client} />
 		</>}
 	</>;
 }

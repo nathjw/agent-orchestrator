@@ -136,6 +136,11 @@ export function DocumentText({ text, markdown }: { text: string; markdown: boole
 	});
 }
 
+// Android issues a single-use, no-store URL per raster. Keep the actual
+// image with this response while its presentation moves between panes.
+type LoadedPreview = Extract<Preview, { kind: "text" }> |
+	(Exclude<Preview, { kind: "text" }> & { image: HTMLImageElement });
+
 function usePreview({ api, target, version, tools, onConflict }: {
 	api?: PairedClient; target: Target; version?: Version; tools?: boolean; onConflict?: () => void;
 }) {
@@ -150,7 +155,7 @@ function usePreview({ api, target, version, tools, onConflict }: {
 	const [page, turn] = useView(scope, "page", 1);
 	const key = JSON.stringify([target.handle, scope, page, local && target.scope, version?.size,
 		!local && !saved && target.artifactId]);
-	const [data, set] = useState<{ generation: string; key: string; value?: Preview; error?: string }>();
+	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview; error?: string }>();
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
 		if (!api || !local && !saved && !version) return;
@@ -166,7 +171,9 @@ function usePreview({ api, target, version, tools, onConflict }: {
 					fingerprint: version!.fileFingerprint, size: version!.size, page }, signal);
 			if (body.kind !== "text" && !/^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(body.src))
 				throw new Error("Invalid preview");
-			if (!signal.aborted && !client.signal.aborted) set({ generation: client.scope.generation, key, value: body });
+			if (signal.aborted || client.signal.aborted) return;
+			set({ generation: client.scope.generation, key,
+				value: body.kind === "text" ? body : { ...body, image: new Image() } });
 		}
 		load().catch(error => {
 			if (signal.aborted || api.signal.aborted) return;
@@ -184,11 +191,12 @@ function usePreview({ api, target, version, tools, onConflict }: {
 	if (!content) return <><p role="alert">{data.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></>;
 	const markdown = saved && target.download.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name);
 	return <PreviewContents {...{ scope, content, markdown, tools }} name={name} page={page} turn={turn}
-		offline={!api} expire={() => set({ generation: data.generation, key, error: "Preview expired." })} />;
+		offline={!api} expire={() => set(current => current === data ?
+			{ generation: data.generation, key, error: "Preview expired." } : current)} />;
 }
 
 export function PreviewContents({ scope, content, markdown, tools, name, page = 1, turn, offline, expire }: {
-	scope: Scope; content: Preview; markdown: boolean; tools?: boolean; name: string; page?: number;
+	scope: Scope; content: LoadedPreview; markdown: boolean; tools?: boolean; name: string; page?: number;
 	turn?: (value: number) => void; offline?: boolean; expire?: () => void;
 }) {
 	const [zoom, scale] = useView(scope, "zoom", 100);
@@ -217,8 +225,17 @@ export function PreviewContents({ scope, content, markdown, tools, name, page = 
 		<ReadingPane scope={turn ? { ...scope, agent: String(page) } : scope} label="File contents" ordered>
 			{content.kind === "text" ? <article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
 				<DocumentText text={content.text} markdown={markdown && !source} />
-			</article> : <img className="page-image" style={{ width: zoom + "%" }} alt={name + " · Page " + page}
-				src={content.src} onError={expire} />}
+			</article> : <div ref={node => {
+				if (!node) return;
+				const { image } = content;
+				image.className = "page-image";
+				image.alt = name + " · Page " + page;
+				image.style.width = zoom + "%";
+				image.onerror = expire ?? null;
+				if (!image.hasAttribute("src")) image.src = content.src;
+				if (image.parentNode !== node) node.replaceChildren(image);
+				return () => { image.onerror = null; };
+			}} />}
 		</ReadingPane>
 	</>;
 }
@@ -248,7 +265,7 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 	}
 	useEffect(() => {
 		if (file && pinned && (!file.fingerprint || !file.instance || !file.version)) choose(pinned);
-	}, [record, pinned]);
+	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready ? api : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });

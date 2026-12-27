@@ -477,7 +477,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			return anchors[low];
 		}
 		const top = () => pane.getBoundingClientRect().top;
-		let restored: number | undefined;
+		let lastTop: number | undefined;
 		let width = 0;
 		let height = 0;
 		let target = messageId;
@@ -495,26 +495,26 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				setAway(!!saved && pane.scrollHeight > pane.clientHeight + 1);
 				if (!saved) {
 					pane.scrollTop = pane.scrollHeight;
-					restored = pane.scrollTop;
+					lastTop = pane.scrollTop;
 					return;
 				}
 			}
 			if (!saved) return;
 			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
 			pane.scrollTop = row ? pane.scrollTop + row.getBoundingClientRect().top - top() - saved.offset : saved.top;
-			restored = pane.scrollTop;
+			lastTop = pane.scrollTop;
 		}
 		function save() {
-			if (!pane.clientHeight || pane.scrollTop === restored) return;
+			if (!pane.clientHeight || pane.scrollTop === lastTop) return;
 			// Chromium can clamp scrollTop before ResizeObserver runs while
 			// the grid switches between one and two panes. Keep the old anchor.
-			if (restored !== undefined && pane.scrollTop < restored &&
+			if (lastTop !== undefined && pane.scrollTop < lastTop &&
 				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 &&
 				(width !== pane.clientWidth || height !== pane.clientHeight)) {
 				restore();
 				return;
 			}
-			restored = undefined;
+			lastTop = pane.scrollTop;
 			if (follow) {
 				const bottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 				setAway(!bottom);

@@ -313,6 +313,6 @@ export function Changes(props: Props) {
 				show(!visible);
 			}}><MessageSquareIcon />{visible ? "Close chat" : slot.split ? "Beside chat" : "Reply in Chat"}</button>
 		</HeaderOptions>}
-		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={visible ? client : undefined} hidden={!visible} stale={stale} />}
+		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={client} hidden={!visible} stale={stale} />}
 	</div>;
 }

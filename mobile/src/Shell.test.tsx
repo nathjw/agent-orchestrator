@@ -251,3 +251,32 @@ it("distinguishes unknown, partial, other-project and clear counts without movin
 	expect(screen.getByText("Still here")).toBeVisible();
 	expect(saved()).toEqual(prior);
 });
+
+it("keeps the first manual scroll when a wider pane clamps it before resize observation", async () => {
+	const { port } = device();
+	let wide = false;
+	vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => wide ? 692 : 351);
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+	vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(() => wide ? 500 : 1000);
+	vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+		const height = wide ? 50 : 100;
+		const top = Number(this.dataset.anchor ?? 0) * height - (this.dataset.anchor ? this.closest(".reading")!.scrollTop : 0);
+		return { top, bottom: top + height } as DOMRect;
+	});
+	const view = () => <Workspace port={port} handle={lab.handle}>
+		<ReadingPane label="Report" scope={{ project: "atlas", instance: "one", form: "preview" }}>
+			{Array.from({ length: 10 }, (_, i) => <div key={i} data-anchor={i}>{i}</div>)}
+		</ReadingPane>
+	</Workspace>;
+	render(view());
+	const pane = screen.getByRole("region", { name: "Report" });
+	pane.scrollTop = 650;
+	fireEvent.scroll(pane);
+	wide = true;
+	pane.scrollTop = 200;
+	fireEvent.scroll(pane);
+	wide = false;
+	// Trigger the pane's reflow observer without remounting it.
+	await act(async () => { pane.firstElementChild!.lastElementChild!.textContent = "Last"; });
+	expect(pane.scrollTop).toBe(650);
+});

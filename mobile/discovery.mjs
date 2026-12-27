@@ -66,7 +66,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(files => {
+	await page.addInitScript(({ files, map }) => {
 		const handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: "ONLINE", address: "https://lab.invalid" };
 		window.aoBootstrap = { postMessage(raw) {
@@ -110,6 +110,7 @@ try {
 			tasks[6].taskLifecycle = "on_hold";
 		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
+		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
 			{ name: "Crossings.csv", id: "two", mimeType: "text/csv", bytes: 4532 },
@@ -177,6 +178,8 @@ try {
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
+			else if (op === "previewVersion" && args.path === "Map.pdf") body = { kind: "pdf", pages: 1,
+				src: "https://appassets.androidplatform.net/preview/" + "a".repeat(36), frameOnly: false };
 			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
 				text: "# Creek crossings\nRevision " + (args.version ?? 3) + " · Northern track\n\n" +
 				"## Field notes\nThe northern footbridge is open. The lower ford was underwater during the survey.\n\n" +
@@ -186,7 +189,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, files);
+	}, { files, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;

@@ -27,12 +27,27 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await viewer.getByRole("combobox").selectOption("2");
 	await contents.getByText(/Revision 2/).waitFor();
 	await button("Zoom in").click();
-	await contents.evaluate(el => { el.scrollTop = 1100; });
-	await page.waitForFunction(() => sessionStorage.getItem("view").includes("line-"));
 	const anchor = () => page.getByRole("region", { name: "File contents" }).evaluate(el => {
 		const y = el.getBoundingClientRect().top;
 		return [...el.querySelectorAll("[data-anchor]")].find(row => row.getBoundingClientRect().bottom > y)?.dataset.anchor;
 	});
+	// A reflow can clamp a manual scroll before the first ResizeObserver callback.
+	await page.setViewportSize({ width: 320, height: 758 });
+	await metrics(false);
+	await contents.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 50; });
+	await metrics(false);
+	const nearEnd = await anchor();
+	await unfold();
+	await metrics(false);
+	assert.ok(await contents.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 1));
+	await page.setViewportSize({ width: 320, height: 758 });
+	await metrics(false);
+	assert.equal(await anchor(), nearEnd);
+	await unfold();
+	await metrics(false);
+	await contents.evaluate(el => { el.scrollTop = 1100; });
+	await metrics(false);
+	await page.waitForFunction(() => sessionStorage.getItem("view").includes("line-"));
 	const line = await anchor();
 	assert.ok(line && line !== "line-0");
 	await page.reload();
@@ -83,6 +98,36 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	assert.equal(await anchor(), line);
 	await page.waitForFunction(() => document.querySelector(".reader .reading").scrollTop > 0);
 	await back();
+
+	// Android consumes each raster URL on its first read.
+	let requests = 0;
+	await page.route("https://appassets.androidplatform.net/preview/**", route => route.fulfill({
+		status: ++requests === 1 ? 200 : 404, headers: { "Cache-Control": "no-store" }, contentType: "image/png",
+		body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+	}));
+	await unfold();
+	await button(/Map.pdf/).click();
+	const image = page.getByRole("img", { name: /Map.pdf/ });
+	await image.evaluate(el => el.decode());
+	const loaded = await image.elementHandle();
+	const mapReads = await reads();
+	await button("Reading controls").click();
+	await button("Beside chat").click();
+	await reply.waitFor();
+	await page.getByRole("region", { name: "File contents" }).focus();
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
+	for (const resize of [cover, unfold, cover]) {
+		await resize();
+		await metrics(false);
+		assert.ok(await image.isVisible());
+		assert.ok(await loaded.evaluate(el => el.isConnected && el.naturalWidth > 0));
+	}
+	assert.equal(requests, 1);
+	assert.deepEqual(await reads(), mapReads);
+	await button("Close Map.pdf").click();
+	await button(/Map.pdf/).waitFor();
+	await page.reload();
 	await button(/^Choose view/).click();
 	await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: /^Message / });

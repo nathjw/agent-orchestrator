@@ -9,6 +9,7 @@ import { ArtifactLinks, Evidence, artifactReference, type Artifact, useEvidence 
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
 import { full, phone } from "./test/setup";
 import { Workspace } from "./Workspace";
+import { Companion } from "./Shell";
 
 const handle = "home";
 const scope: FileScope = { project: "lab", owner: "agent", instance: JSON.stringify(["agent", "1"]),
@@ -424,4 +425,43 @@ it("keeps a delivered report pinned across reader modes without loading a replac
 	}
 	expect(active.calls.map(call => call.op)).toEqual(["getSession", "listSessionArtifactVersions", "previewVersion"]);
 	expect(active.calls.at(-1)?.args).toMatchObject({ version: 2, fingerprint: target.fingerprint });
+});
+
+it("resolves the same delivered version again when Task files omits its version", async () => {
+	const delivered = { ...artifactReference(handle, link, 3)!, pinned: true, instance: JSON.stringify(["archived", "one"]),
+		fingerprint: "3".repeat(64) };
+	const { client, calls } = viewer(handle, [3, 2], 3);
+	const select = vi.fn();
+	const view = (target: Artifact) => <Workspace handle={handle} port={checkpoint}>
+		<Evidence target={target} client={client} select={select} />
+	</Workspace>;
+	const app = render(view(delivered));
+	await screen.findByText("home v3");
+	app.rerender(view({ ...delivered, version: undefined, pinned: undefined }));
+	expect(select).toHaveBeenCalledWith({ ...delivered, pinned: undefined });
+	app.rerender(view(select.mock.calls[0][0]));
+	await screen.findByText("home v3");
+	expect(screen.getByRole("dialog")).toHaveAccessibleName(/Saved · v3/);
+	expect(calls.filter(c => c.op === "listSessionArtifactVersions")).toHaveLength(1);
+});
+
+it("moves a single raster between a sheet, inline reader and companion portal", async () => {
+	const src = "https://appassets.androidplatform.net/preview/" + "b".repeat(36);
+	const { client, calls } = paired(() => ({ body: { kind: "image", src, pages: 1, frameOnly: false } }));
+	const target = { handle, scope, file: "one", name: "Map.png" };
+	const pane = document.createElement("div");
+	const slot = { pane, split: true, show: vi.fn(), reply: vi.fn() };
+	const view = (mode: string) => <Workspace handle={handle} port={checkpoint}>
+		<Companion.Provider value={slot}>
+			<Evidence target={target} client={client} select={vi.fn()} alongside={mode === "portal"} inline={mode === "inline"} />
+		</Companion.Provider>
+	</Workspace>;
+	const app = render(view("sheet"));
+	const image = await screen.findByRole("img");
+	expect(image).toHaveAttribute("src", src);
+	for (const mode of ["portal", "inline", "sheet"]) {
+		app.rerender(view(mode));
+		expect((mode === "portal" ? pane : document).querySelector("img")).toBe(image);
+	}
+	expect(calls.map(c => c.op)).toEqual(["previewLocal"]);
 });

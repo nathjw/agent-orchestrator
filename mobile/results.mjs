@@ -22,6 +22,9 @@ export function resultsHost() {
 	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [], syncs: 0 };
 	if (sessionStorage.getItem("cancelled")) {
 		task.planningResults[0].references.push(result.references[1]);
+		const entry = lab.leadFile = { id: "report", path: "trial.csv", size: 1842, sha256: "3".repeat(64) };
+		result.references.push({ kind: "artifact", projectId, sessionId: id, artifactId: entry.id,
+			reference: entry.path, version: 3, fingerprint: entry.sha256 });
 		for (const item of [origin, proposal])
 			Object.assign(item, { state: "completed", phase: "completed", draft: false, outcome: "cancelled" });
 		lab.delayQueue = true;
@@ -29,6 +32,7 @@ export function resultsHost() {
 	window.resultsReply = (op, args, tasks, reply) => {
 		const lead = { ...tasks.find(task => task.id === id), displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
 			status: "idle", artifactFiles: [], workflowRef: "team.research@2" };
+		if (lab.leadFile) lead.artifactFiles.push(lab.leadFile);
 		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
 			taskAgentArchived: true, taskAgentLocked: !!lab.locked, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
 		let body;
@@ -337,5 +341,15 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.match(await button(/View queue item/).innerText(), /Compare tile providers · Cancelled$/);
 	assert.match(await oldProposal.innerText(), /river-200 · Cancelled$/);
 	assert.equal(await previous.getByRole("alert").count(), 0);
+	// Open a delivered lead file, then select its unversioned Task files
+	// entry while the exact same version is still visible alongside.
+	await button(/trial.csv · v3/).click();
+	await page.getByRole("region", { name: "Alongside" }).getByText(/Cedar Ridge/).waitFor();
+	await button(/trial.csv.*Saved versions/).click();
+	const report = page.getByRole("dialog", { name: /trial.csv.*Saved · v3/ });
+	await report.getByText(/Cedar Ridge/).waitFor();
+	await report.getByRole("button", { name: "Reading controls" }).click();
+	assert.equal(await report.getByRole("combobox").inputValue(), "3");
+	await back();
 	console.log("Planning history, evidence, proposal, draft, resize, Back, conflict and lost receipts passed");
 }

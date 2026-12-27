@@ -177,7 +177,25 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Field report").click();
 	await page.getByText(/Revision 3/).waitFor();
 	await page.getByRole("dialog", { name: before ? "File preview" : /Field report.md/ }).waitFor();
-	await back();
+	if (!before) {
+		const reads = () => page.evaluate(() => window.calls.filter(op => op === "previewVersion"));
+		const opened = await reads();
+		for (const resize of [cover, unfold, cover]) {
+			await resize();
+			await metrics(false);
+			const preview = page.getByRole("dialog", { name: /Field report.md/ });
+			assert.ok(await preview.isVisible());
+			assert.equal(await preview.getByText(/Offline/).count(), 0);
+		}
+		assert.deepEqual(await reads(), opened);
+		await button("Reading controls").click();
+		await back();
+		await choose.click();
+		await page.getByRole("searchbox", { name: "Find changed file" }).waitFor();
+		await back();
+		await unfold();
+		await editor.waitFor();
+	} else await back();
 	await page.getByText(/Revision 3/).waitFor({ state: "hidden" });
 	assert.ok(await editor.isVisible() && await diff.isVisible());
 	assert.equal(await editor.inputValue(), "Please check the limit.");
