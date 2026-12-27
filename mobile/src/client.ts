@@ -7,8 +7,7 @@ declare global {
 
 type Schema = components["schemas"];
 type Path<K extends keyof operations> = operations[K]["parameters"]["path"];
-type QueueAction = "createWorkQueueLane" | "renameWorkQueueLane" | "setWorkQueueLaneConcurrency" |
-	"setWorkQueueLanePaused" | "setProjectWorkQueueRunning" | "retryWorkQueueItem" | "cancelWorkQueueItem";
+type QueueAction = "createWorkQueueLane" | "updateWorkQueueLane" | "setProjectWorkQueueRunning" | "retryWorkQueueItem" | "cancelWorkQueueItem";
 type QueueWrites = { [K in QueueAction]: Path<K> & { body: Input<K> } } &
 	{
 		deleteWorkQueueLane: Path<"deleteWorkQueueLane">;
@@ -149,7 +148,9 @@ export class HostError extends Error {
 	get unsupported() {
 		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
 			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
-			this.failure === "INCOMPATIBLE";
+			// Native decoding can fail after the lane PUT committed. Only an
+			// explicit missing route should disable further guarded edits.
+			this.failure === "INCOMPATIBLE" && this.operation !== "updateWorkQueueLane";
 	}
 }
 
@@ -208,6 +209,7 @@ export class PairedClient {
 	}
 	get version() { return this.revision; }
 	reconciled(version: number) { this.setReady(version === this.revision && !this.signal.aborted); }
+	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 
 	close() {

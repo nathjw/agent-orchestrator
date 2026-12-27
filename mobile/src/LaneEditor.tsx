@@ -30,7 +30,7 @@ export function QueueFeedback() {
 
 export function LaneSheets() {
 	const { manage, show, draft, edit, set } = useLaneEditor();
-	const { query, state, project, view, ready, busy, submit, refresh } = useQueue()!;
+	const { query, state, project, view, ready, busy, submit, refresh, result, clear, client } = useQueue()!;
 	const [deleting, confirm] = useState(false);
 	const manager = manage && <Sheet title="Manage lanes" close={() => show(false)}
 		actions={<button disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon />New lane</button>}>
@@ -43,47 +43,78 @@ export function LaneSheets() {
 	</Sheet>;
 	if (!draft) return manager;
 	const { lane, name, limit } = draft;
-	const current = view?.lanes.find(l => l.id === lane?.id);
-	const changed = !!lane && !!view && !sameLane(current, lane);
+	const current = lane && view?.lanes.find(l => l.id === lane.id && l.projectId === lane.projectId && l.createdAt === lane.createdAt);
+	const review = result?.laneReview;
+	const changed = lane && view && (!sameLane(current, lane) || !!review);
+	const unsupported = lane && (client?.laneUpdatesUnavailable || !lane.createdAt);
 	const dirty = name !== (lane?.name ?? "") || limit !== String(lane?.maxConcurrency ?? 2);
 	const scope = { project, form: "lane", instance: lane?.id };
 	const error = view && laneError(view, name.trim(), limit, lane?.id);
 	const block = current && view && deletionBlock(view, current);
-	const disabled = !ready || changed;
+	const disabled = !ready || !!changed;
+	const attempted = review?.edit;
+	const proposedPause = attempted && "paused" in attempted ? attempted.paused : current?.paused;
+	const matched = current && attempted && ("paused" in attempted ? current.paused === attempted.paused :
+		current.name === attempted.name && current.maxConcurrency === attempted.maxConcurrency);
+	function reviewAgain(host: Lane) {
+		clear();
+		// Keep only fields the user edited. Untouched fields follow the new comparison.
+		set({ lane: host, name: name === lane?.name ? host.name : name,
+			limit: limit === String(lane?.maxConcurrency) ? String(host.maxConcurrency) : limit });
+	}
 	function close() {
 		if (!busy) { confirm(false); set(undefined); }
 	}
 	return <>{manager}
 		<Sheet title={lane ? "Edit lane" : "New lane"} close={close} dirty={!busy && dirty}
-			actions={<button disabled={disabled || !!error || !dirty} onClick={async () => {
-				if (await submit({ kind: "save", lane, name: name.trim(), limit })) close();
+			actions={changed ? current && <>
+				<button className="secondary" disabled={!ready} onClick={() => edit(current)}>Reload host</button>
+				<button disabled={!ready || !!unsupported} onClick={() => reviewAgain(current)}>Review again</button>
+			</> : <button disabled={disabled || !!unsupported || !!error || !dirty} onClick={async () => {
+				const values = { name: name.trim(), limit };
+				if (await submit(lane ? { kind: "save", lane, ...values } : { kind: "create", ...values })) close();
 			}}>{lane ? "Save changes" : "Create lane"}</button>}>
 			<QueryState query={query} name="lanes" />
-			<QueueFeedback />
+			{unsupported ? <p role="alert">Update AO on the host to edit or pause lanes safely. You can still browse the queue.</p> :
+				!changed && <QueueFeedback />}
 			{query.error && <button className="secondary" onClick={refresh}>Refresh lanes</button>}
-			{changed && <p role="alert">{current ? "This lane changed on the host. Your edits are below." : "This lane was removed on the host."}</p>}
-			{current && view && <p>Host · {current.name} · Max {current.maxConcurrency} · {current.paused ? "Paused" : "Open"} · {laneState(view, current).active.length} active</p>}
-			{changed && current && <button className="secondary" onClick={() => edit(current)}>Reload host values</button>}
+			{changed && <section className="lane-comparison">
+				<strong role="alert">{!current ? "Lane deleted on the host" : review?.uncertain ?
+					"Lane update could not be confirmed" : "Lane changed on the host"}</strong>
+				{!current ? <p>“{lane.name}” no longer exists. You can copy your input below.</p> : <>
+					<p>{!ready ? "Waiting for the latest host values…" : review?.uncertain ?
+						(matched ? "The host now matches your change." : "Check the host values before trying again.") :
+						"Your changes haven’t been applied."}</p>
+					<div className="lane-values">
+						<div><small>{ready ? "Current on host" : "Last known on host"}</small><strong>{current.name}</strong>
+							Max {current.maxConcurrency} · {current.paused ? "Paused" : "Open"}</div>
+						<div><small>Your edit</small><strong>{name || "No name"}</strong>
+							Max {limit || "—"} · {proposedPause ? "Paused" : "Open"}</div>
+					</div>
+					<small>Reload host replaces your input. Review again keeps edited fields without saving.</small>
+				</>}
+			</section>}
+			{!changed && current && view && <p>Host · {current.name} · Max {current.maxConcurrency} · {current.paused ? "Paused" : "Open"} · {laneState(view, current).active.length} active</p>}
 			<fieldset className="lane-fields" disabled={busy}>
 				<TextField scope={scope} label="Lane name" value={name} change={name => set({ ...draft, name })} maxLength={120} />
 				<TextField scope={scope} label="Max concurrency" numeric value={limit} change={limit => set({ ...draft, limit })} maxLength={6} placeholder="1–100" />
 			</fieldset>
 			<small>1–100 active items. Parallel work can overlap up to this limit. Lowering it leaves active work running.</small>
 			{dirty && error && <p role="alert">{error}</p>}
-			{lane && <>
-				<button className="secondary" disabled={disabled || dirty} onClick={async () => {
+			{lane && !changed && <>
+				<button className="secondary" disabled={disabled || !!unsupported || dirty} onClick={async () => {
 					if (await submit({ kind: "pause", lane })) close();
 				}}>{lane.paused ? "Resume lane" : "Pause lane"}</button>
 				<small>Pausing stops new starts. Active work continues. The lane stays paused across queue restarts.</small>
 				<button className="danger" disabled={disabled || !!block || dirty} onClick={() => confirm(true)}>Delete lane</button>
 				{block && <small>{block}</small>}
 				{dirty && <small>Save or discard edits before other actions.</small>}
-				{deleting && <Confirmation title={"Delete " + lane.name + "?"} cancel={() => confirm(false)}
-					disabled={disabled || !!block} confirmLabel="Delete lane" confirm={async () => {
-						confirm(false);
-						if (await submit({ kind: "delete", lane })) close();
-					}}>Remove this empty lane. Completed and cancelled work stays in History.{block && " " + block}{changed && " The lane changed. Review it again."}</Confirmation>}
 			</>}
+			{lane && deleting && <Confirmation title={"Delete " + lane.name + "?"} cancel={() => confirm(false)}
+				disabled={disabled || !!block} confirmLabel="Delete lane" confirm={async () => {
+					confirm(false);
+					if (await submit({ kind: "delete", lane })) close();
+				}}>Remove this empty lane. Completed and cancelled work stays in History.{block && " " + block}{changed && " The lane changed. Review it again."}</Confirmation>}
 		</Sheet>
 	</>;
 }

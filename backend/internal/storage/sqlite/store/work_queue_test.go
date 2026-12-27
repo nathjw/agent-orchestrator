@@ -380,3 +380,45 @@ func TestWorkQueueAutoMergePersistsInFrozenSettingsWithoutChangingLegacyDefaults
 		t.Fatal("pending edit lost")
 	}
 }
+
+func TestGuardedLaneUpdate(t *testing.T) {
+	st, project := queueFixture(t)
+	ctx := t.Context()
+	original, err := st.CreateWorkQueueLane(ctx, domain.WorkQueueLane{ID: "second", ProjectID: project, Name: "Build", MaxConcurrency: 2, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteWorkQueueLane(ctx, project, original.ID); err != nil {
+		t.Fatal(err)
+	}
+	replacement := original
+	replacement.CreatedAt = original.CreatedAt.Add(time.Nanosecond)
+	if _, err := st.CreateWorkQueueLane(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	seq, err := st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := domain.WorkQueueLaneSettings{Name: "Survey", MaxConcurrency: 4}
+	if err := st.UpdateWorkQueueLane(ctx, original, next); !errors.Is(err, domain.ErrWorkQueueConflict) {
+		t.Fatal("accepted a different incarnation", err)
+	}
+	if err := st.UpdateWorkQueueLane(ctx, replacement, domain.WorkQueueLaneSettings{Name: "Invalid", MaxConcurrency: 0}); err == nil {
+		t.Fatal("invalid concurrency")
+	}
+	if err := st.UpdateWorkQueueLane(ctx, replacement, domain.WorkQueueLaneSettings{Name: "Lane 1", MaxConcurrency: 3}); err == nil {
+		t.Fatal("duplicate name")
+	}
+	if err := st.UpdateWorkQueueLane(ctx, replacement, next); err != nil {
+		t.Fatal(err)
+	}
+	events, err := st.EventsAfter(ctx, seq, 10)
+	if err != nil || len(events) != 1 {
+		t.Fatalf("expected one committed update, got %d events: %v", len(events), err)
+	}
+	lanes, err := st.ListWorkQueueLanes(ctx, project)
+	if err != nil || len(lanes) != 2 || lanes[1].Name != "Survey" || lanes[1].MaxConcurrency != 4 {
+		t.Fatal(lanes, err)
+	}
+}

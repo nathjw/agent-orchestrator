@@ -12,6 +12,9 @@ import (
 // ErrWorkQueueConflict fences stale edits and workflow transitions.
 var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again")
 
+// ErrWorkQueueProjectArchived rejects edits after a concurrent project archive.
+var ErrWorkQueueProjectArchived = errors.New("project archived before queue update")
+
 // ErrWorkQueueWorkflow identifies invalid queue workflow selections.
 var ErrWorkQueueWorkflow = errors.New("choose a compatible published workflow in this project")
 
@@ -150,6 +153,20 @@ type WorkQueueLane struct {
 	MaxConcurrency int       `json:"maxConcurrency"`
 	Position       int64     `json:"position"`
 	CreatedAt      time.Time `json:"createdAt"`
+}
+
+// WorkQueueLaneSettings excludes identity, order and creation time.
+type WorkQueueLaneSettings struct {
+	Name           string
+	MaxConcurrency int
+	Paused         bool
+}
+
+func (s WorkQueueLaneSettings) Validate() error {
+	if err := ValidateWorkQueueLaneName(s.Name); err != nil {
+		return err
+	}
+	return ValidateWorkQueueLaneConcurrency(s.MaxConcurrency)
 }
 
 // WorkQueueAttachment describes daemon-owned bytes retained before a lead exists.

@@ -131,8 +131,8 @@ android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueEditor|QueueManagement|QueueReaderBindings)$')
-(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -299,10 +299,29 @@ items outside the editable lanes. Search covers the host snapshot of up to
 also lists failed items and cancelled prerequisites for the selected project.
 
 Use **Manage lanes** or a lane’s options to change its name, concurrency or
-pause state. Rename and concurrency are separate host writes with no lane
-revision. The phone checks the current lane before each write, reports partial
-results and refreshes after an uncertain response. A change between that
-check and the host write can still race. Only the host admits or stops work.
+pause state. For an existing lane Android sends one `updateWorkQueueLane`
+request with the reviewed project, lane ID, creation time, name, concurrency
+and pause state. SQLite compares those values inside the write transaction.
+Name and concurrency commit together. Pause or resume uses the same guard
+as a separate action. A pause blocks new starts and lowering the limit
+leaves active work running. Neither stops the queue or cancels work.
+
+A changed, replaced or deleted lane returns HTTP 409
+(`WORK_QUEUE_LANE_CHANGED`). The phone reads the queue again and shows both
+copies. **Reload host** discards the phone edits. **Review again** retains
+edited fields and adopts current values for untouched fields. Saving or
+changing admission still takes a separate tap. For a deleted lane, copy
+the input before closing. An uncertain reply triggers a read, never an
+automatic retry. Matching values alone do not prove who wrote them.
+
+This is a current-value comparison. It cannot detect a change that has
+already been reversed. Legacy Desktop routes still write individual fields
+without a guard, so a later legacy write can overwrite a field. Android
+detects intervening legacy edits but cannot attribute them to a particular
+client. Older hosts remain browsable. Android requires the new route for
+edits and pause changes and never falls back to the legacy writes. Creation
+and confirmed deletion remain separate operations with their existing host
+checks, including keeping the final lane and refusing nonempty lanes.
 
 Run `node mobile/discovery.mjs --queue` after the production build for both
 layouts, selection recovery, keyboard and Back navigation, and the lane and

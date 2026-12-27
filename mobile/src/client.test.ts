@@ -274,3 +274,28 @@ it.each(["resumeAgent", "applyTaskCommand"] as const)("keeps a slow %s alive for
 	expect(f.ops()).toEqual([op]);
 	client.close();
 });
+
+it("keeps lane conflicts, uncertain delivery and missing support distinct on the paired connection", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const reviewed = { projectId: "same", id: "lane", name: "Build", createdAt: "2026-01-01T00:00:00.123456789Z",
+		maxConcurrency: 1, paused: false };
+	const send = () => client.write("updateWorkQueueLane", { projectId: "same", laneId: "lane",
+		body: { reviewed, name: "Checks", maxConcurrency: 2 } }, client.version);
+	const conflict = send();
+	f.reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
+	await expect(conflict).rejects.toMatchObject({ body: { code: "WORK_QUEUE_LANE_CHANGED" }, unsupported: false });
+	const lost = send();
+	f.deliver({ failure: "UNCERTAIN" });
+	await expect(lost).rejects.toMatchObject({ failure: "UNCERTAIN", unsupported: false });
+	expect(f.ops()).toEqual(["updateWorkQueueLane", "updateWorkQueueLane"]);
+	expect(client.laneUpdatesUnavailable).toBe(false);
+	const unavailable = send();
+	f.reply({ code: "ROUTE_NOT_FOUND" }, 404);
+	await expect(unavailable).rejects.toMatchObject({ unsupported: true });
+	expect(client.laneUpdatesUnavailable).toBe(true);
+	await expect(send()).rejects.toMatchObject({ unsupported: true });
+	expect(f.sent).toHaveLength(3);
+	client.close();
+});

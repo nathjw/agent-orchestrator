@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 export function queueHost({ editor, management }) {
 	const projectId = "lab-0";
 	const lanes = ["Build", "Research", "Design"].map((name, position) => ({
-		id: "lane-" + position, name, projectId, position, paused: position === 1, maxConcurrency: position ? 2 : 1,
+		id: "lane-" + position, name, projectId, position, createdAt: "2026-01-01T00:00:00Z", paused: position === 1, maxConcurrency: position ? 2 : 1,
 	}));
 	const queue = { projectId, running: true, revision: 1 };
 	const make = (id, title, extra = {}) => ({
@@ -35,7 +35,7 @@ export function queueHost({ editor, management }) {
 	proposal.raisedByAgent = { name: "Project orchestrator", sessionId: "lab-1" };
 	proposal.dependencies = [cancelled];
 	if (editor) waiting.dependencies.push(proposal);
-	const lab = window.editorLab = { defaults, proposal, items, writes: [], drafts, actions: [] };
+	const lab = window.editorLab = { defaults, proposal, items, lanes, laneWrites: [], writes: [], drafts, actions: [] };
 	const link = ({ id, title, state, laneId, draft, outcome }) => ({ id, title, state, laneId, draft, outcome });
 	function relations(row) {
 		const dependencies = row.dependencyIds?.map(id => link(items.find(i => i.id === id))) ?? row.dependencies?.map(link);
@@ -117,11 +117,19 @@ export function queueHost({ editor, management }) {
 			if (op === "returnWorkQueueDraft") body = { item };
 			if (lab.fail === "action") { reply({ status: 504, body: {} }); return true; }
 		} else if (op === "createWorkQueueLane") {
-			const created = { id: "added", position: 4, paused: false, projectId, ...args.body };
+			const created = { id: "added", createdAt: "2026-01-02T00:00:00Z", position: 4, paused: false, projectId, ...args.body };
 			lanes.push(created);
 			body = { lane: created };
-		} else if (["renameWorkQueueLane", "setWorkQueueLaneConcurrency", "setWorkQueueLanePaused"].includes(op)) {
-			Object.assign(lane, args.body);
+		} else if (op === "updateWorkQueueLane") {
+			const { reviewed, ...changes } = args.body;
+			lab.laneWrites.push(args);
+			if (lab.fail === "oldHost") { reply({ status: 404, body: { code: "ROUTE_NOT_FOUND" } }); return true; }
+			if (!lane || ["id", "projectId", "createdAt", "name", "maxConcurrency", "paused"].some(k => lane[k] !== reviewed[k])) {
+				reply({ status: 409, body: { code: "WORK_QUEUE_LANE_CHANGED" } });
+				return true;
+			}
+			Object.assign(lane, changes);
+			if (lab.fail === "lost") { reply({ status: 504, body: {} }); return true; }
 		} else if (op === "deleteWorkQueueLane") lanes.splice(lanes.indexOf(lane), 1);
 		else if (op === "setProjectWorkQueueRunning") {
 			queue.revision++;
@@ -139,6 +147,10 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button(/River Atlas/).click();
 	await button("Queue").click();
 	const row = page.locator('[data-anchor="crossings"]');
+	await row.waitFor();
+	await checkLaneConflict({ page, button, before, capture, row });
+	await cover();
+	await page.reload();
 	await row.waitFor();
 	if (before) {
 		await capture("before-queue-cover");
@@ -261,4 +273,110 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	assert.equal(await page.locator(".master").evaluate(el => el.scrollWidth > el.clientWidth), false);
 	assert(await button("Research lane options").evaluate(el => el.offsetHeight >= 48));
 	console.log("Queue navigation, history, CRUD, draft recreation, keyboard, Back and shutdown passed");
+}
+
+async function checkLaneConflict({ page, button, before, capture, row }) {
+	const sizes = [[351, 758], [692, 716]];
+	async function resize(width, height, scale = 1) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(async scale => {
+			window.aoWindow = { scale, ime: innerHeight <= 457 };
+			window.dispatchEvent(new Event("ao-window"));
+			await document.fonts.ready;
+			await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+		}, scale);
+	}
+	for (const size of sizes) {
+		await resize(...size);
+		console.log("Queue first item", size.join("×"), Math.round((await row.boundingBox()).y));
+	}
+	await button("Manage lanes").click();
+	await page.getByRole("dialog").getByText("Design", { exact: true }).click();
+	const sheet = page.getByRole("dialog", { name: "Edit lane" });
+	const label = sheet.getByLabel("Lane name", { exact: true });
+	await label.fill("Verification");
+	await sheet.getByLabel("Max concurrency").fill("4");
+	await page.evaluate(() => Object.assign(window.editorLab.lanes[2], { name: "Field design", maxConcurrency: 3, paused: true }));
+	await button("Save changes").click();
+	await sheet.getByText(before ? /This lane changed/ : "Lane changed on the host").waitFor();
+	const writes = () => page.evaluate(() => window.editorLab.laneWrites);
+	const side = before ? "before" : "after";
+	for (const size of [...sizes, [692, 457], [320, 275, 1.4]]) {
+		await resize(...size);
+		if (size[1] === 275) {
+			await label.fill("Verification of survey notes and crossing condition");
+			await label.press("End");
+			await label.press("s");
+			assert.match(await label.inputValue(), /conditions$/);
+			const body = sheet.locator(".sheet-body");
+			assert(await body.evaluate(el => el.scrollTop > 0));
+			await body.evaluate(el => { el.scrollTop = 0; });
+		}
+		const metrics = await sheet.evaluate(el => {
+			const body = el.querySelector(".sheet-body");
+			const values = el.querySelector(".lane-values");
+			const edges = [...el.querySelectorAll(".actions button")].map(button => {
+				const r = button.getBoundingClientRect();
+				const x = r.left + r.width / 2, y = r.top + r.height / 2;
+				return [r.width, r.height, [[r.left + 2, y], [r.right - 2, y], [x, r.top + 2], [x, r.bottom - 2]]
+					.every(([x, y]) => button.contains(document.elementFromPoint(x, y)))];
+			});
+			return { scroll: body.scrollWidth - body.clientWidth, edges, valuesBottom: values?.getBoundingClientRect().bottom,
+				bodyBottom: body.getBoundingClientRect().bottom };
+		});
+		console.log(side, size.join("×"), metrics);
+		if (!before) {
+			assert.equal(metrics.scroll, 0);
+			assert.equal(metrics.edges.length, 2);
+			assert(metrics.edges.every(([w, h, hit]) => w >= 48 && h >= 48 && hit));
+			if (size[1] > 457) assert(metrics.valuesBottom <= metrics.bodyBottom);
+		}
+		await capture(side + "-lane-" + size[0] + "x" + size[1]);
+	}
+	await resize(...sizes[0]);
+	await label.fill("Verification");
+	if (before) {
+		await button("Reload host values").click();
+	} else {
+		assert.equal((await writes()).length, 1);
+		await button("Review again").click();
+		assert.equal((await writes()).length, 1);
+		assert.equal(await label.inputValue(), "Verification");
+		await button("Save changes").click();
+		await page.getByRole("dialog").getByText("Verification", { exact: true }).click();
+		assert.equal((await writes()).length, 2);
+		assert.deepEqual((await writes())[1].body.reviewed, { id: "lane-2", projectId: "lab-0", createdAt: "2026-01-01T00:00:00Z",
+			name: "Field design", maxConcurrency: 3, paused: true });
+		await page.evaluate(() => { window.editorLab.lanes[2].maxConcurrency = 5; });
+		await button("Resume lane").click();
+		await button("Reload host").click();
+		assert(await button("Resume lane").isEnabled());
+		await page.evaluate(() => { window.editorLab.fail = "lost"; });
+		await button("Resume lane").click();
+		await sheet.getByText("The host now matches your change.").waitFor();
+		await capture("lane-lost");
+		await button("Reload host").click();
+		assert.equal((await writes()).length, 4);
+		await label.fill("Keep for another lane");
+		await page.evaluate(() => { window.editorLab.lanes.pop(); });
+		await button("Save changes").click();
+		await sheet.getByText("Lane deleted on the host").waitFor();
+		assert.equal(await label.inputValue(), "Keep for another lane");
+		await label.selectText();
+		assert(await label.evaluate(el => el.selectionEnd - el.selectionStart === el.value.length));
+		await capture("lane-deleted");
+		await button("Close Edit lane").click();
+		await button("Discard").click();
+		await page.getByRole("dialog").getByText("Build", { exact: true }).click();
+		await page.evaluate(() => { window.editorLab.fail = "oldHost"; });
+		await button("Pause lane").click();
+		await sheet.getByText(/Update AO on the host/).waitFor();
+		assert(await button("Pause lane").isDisabled());
+		await capture("lane-unsupported");
+		assert.equal((await writes()).length, 6);
+	}
+	await button("Close Edit lane").click();
+	await button("Close Manage lanes").click();
+	await page.waitForFunction(() => !JSON.parse(sessionStorage.view).entries.some(([key, value]) =>
+		key.includes('"lanes"') && value));
 }

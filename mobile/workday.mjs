@@ -201,7 +201,7 @@ async function journey(ref) {
 	await wait("intact draft after failed switch", () => visible(editor).some(e => e.value.includes("4a7cd623")));
 	const expected = ["spawnSession", "stageSessionAttachments", "sendSessionConversationMessage",
 		"resolveSessionConversationInput", "decideWorkflowGate", "moveWorkQueueItem", "editWorkQueueItem",
-		"createWorkQueueLane", "setWorkQueueLanePaused", "setProjectWorkQueueRunning"];
+		"createWorkQueueLane", "updateWorkQueueLane", "setProjectWorkQueueRunning"];
 	if (String(window.writes) !== String(expected)) throw new Error("Unexpected commands");
 	window.phase = "passed";
 }

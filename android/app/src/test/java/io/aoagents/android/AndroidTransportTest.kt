@@ -128,9 +128,15 @@ class AndroidTransportTest {
                 val created = queue("createWorkQueueLane",
                     mapOf("body" to mapOf("name" to "Survey", "maxConcurrency" to 2)), 201)
                 val lane = mapOf("laneId" to ((created["lane"] as Map<*, *>)["id"] as String))
-                queue("renameWorkQueueLane", lane + ("body" to mapOf("name" to "Field")))
-                queue("setWorkQueueLaneConcurrency", lane + ("body" to mapOf("maxConcurrency" to 4)))
-                queue("setWorkQueueLanePaused", lane + ("body" to mapOf("paused" to true)))
+                fun reviewed() = ((view()["lanes"] as List<*>).last() as Map<*, *>).filterKeys { it != "position" }
+                val originalLane = reviewed()
+                val edit = mapOf("reviewed" to originalLane, "name" to "Field", "maxConcurrency" to 4)
+                queue("updateWorkQueueLane", lane + ("body" to edit))
+                val stale = mapOf("reviewed" to originalLane, "paused" to true)
+                assertEquals("WORK_QUEUE_LANE_CHANGED", queue("updateWorkQueueLane", lane + ("body" to stale), 409)["code"])
+                fun pause(paused: Boolean) = queue("updateWorkQueueLane",
+                    lane + ("body" to mapOf("reviewed" to reviewed(), "paused" to paused)))
+                pause(true)
                 for (running in listOf(true, false)) {
                     val revision = (view()["queue"] as Map<*, *>)["revision"]!!
                     queue("setProjectWorkQueueRunning", mapOf("body" to mapOf("revision" to revision, "running" to running)), 202)
@@ -171,7 +177,7 @@ class AndroidTransportTest {
                 queue("cancelWorkQueueItem", second + ("body" to mapOf("revision" to revision(second))), 409)
                 queue("deleteWorkQueueItem", second + ("revision" to revision(second)))
                 queue("deleteWorkQueueItem", first + ("revision" to revision(first)))
-                queue("setWorkQueueLanePaused", lane + ("body" to mapOf("paused" to false)))
+                pause(false)
                 queue("deleteWorkQueueLane", lane)
                 assertEquals(1, (view()["lanes"] as List<*>).size)
                 send("7", "listTaskGroups", mapOf("projectId" to "lab"))

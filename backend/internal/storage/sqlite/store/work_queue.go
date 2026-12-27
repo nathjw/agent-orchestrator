@@ -148,6 +148,48 @@ func (s *Store) CreateWorkQueueLane(ctx context.Context, lane domain.WorkQueueLa
 	return lane, err
 }
 
+// UpdateWorkQueueLane serializes the comparison with legacy writers and claims.
+// Compare instants in Go so SQLite timestamp encodings need not match the wire.
+func (s *Store) UpdateWorkQueueLane(ctx context.Context, reviewed domain.WorkQueueLane, next domain.WorkQueueLaneSettings) error {
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "update queue lane", func(q *gen.Queries) error {
+		// Archiving a project retains its lanes. Check the project under the
+		// same lock and transaction as the lane comparison and update.
+		project, err := q.GetProject(ctx, reviewed.ProjectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrWorkQueueConflict
+		}
+		if err != nil {
+			return err
+		}
+		if project.ArchivedAt.Valid {
+			return domain.ErrWorkQueueProjectArchived
+		}
+		lanes, err := q.ListWorkQueueLanes(ctx, string(reviewed.ProjectID))
+		if err != nil {
+			return err
+		}
+		for _, row := range lanes {
+			if row.ID != reviewed.ID {
+				continue
+			}
+			if !row.CreatedAt.Equal(reviewed.CreatedAt) || row.Name != reviewed.Name ||
+				int(row.MaxConcurrency) != reviewed.MaxConcurrency || row.Paused != reviewed.Paused {
+				return domain.ErrWorkQueueConflict
+			}
+			n, err := q.UpdateWorkQueueLane(ctx, gen.UpdateWorkQueueLaneParams{
+				ProjectID: row.ProjectID, ID: row.ID, Name: next.Name, MaxConcurrency: int64(next.MaxConcurrency), Paused: next.Paused,
+			})
+			return queueChanged(n, err)
+		}
+		return domain.ErrWorkQueueConflict
+	})
+}
+
 // RenameWorkQueueLane changes only its display name.
 func (s *Store) RenameWorkQueueLane(ctx context.Context, project domain.ProjectID, id, name string) error {
 	if err := domain.ValidateWorkQueueLaneName(name); err != nil {

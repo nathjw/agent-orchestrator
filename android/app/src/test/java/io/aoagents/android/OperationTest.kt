@@ -302,16 +302,15 @@ class OperationTest {
         val root = "/api/v1/projects/lab/work-queue"
         val lane = """"projectId":"lab","laneId":"survey""""
         val create = """{"projectId":"lab","body":{"name":"Field","maxConcurrency":3}}"""
-        val rename = """{$lane,"body":{"name":"Field"}}"""
-        val limit = """{$lane,"body":{"maxConcurrency":3}}"""
-        val pause = """{$lane,"body":{"paused":true}}"""
+        val reviewed = """{"projectId":"lab","id":"survey","name":"North","createdAt":"2026-01-01T00:00:00.123456789Z","paused":false,"maxConcurrency":2}"""
+        val edit = """{$lane,"body":{"reviewed":$reviewed,"name":"Field","maxConcurrency":3}}"""
+        val pause = """{$lane,"body":{"reviewed":$reviewed,"paused":true}}"""
         val toggle = """{"projectId":"lab","body":{"revision":3,"running":false}}"""
         val retry = """{"projectId":"lab","itemId":"survey","body":{"revision":3}}"""
         for ((name, args, suffix) in listOf(
             Triple("createWorkQueueLane", create, "/lanes"),
-            Triple("renameWorkQueueLane", rename, "/lanes/survey"),
-            Triple("setWorkQueueLanePaused", pause, "/lanes/survey/paused"),
-            Triple("setWorkQueueLaneConcurrency", limit, "/lanes/survey/concurrency"),
+            Triple("updateWorkQueueLane", edit, "/lanes/survey/settings"),
+            Triple("updateWorkQueueLane", pause, "/lanes/survey/settings"),
             Triple("deleteWorkQueueLane", "{$lane}", "/lanes/survey"),
             Triple("setProjectWorkQueueRunning", toggle, ""),
             Triple("retryWorkQueueItem", retry, "/items/survey/retry")
@@ -319,20 +318,28 @@ class OperationTest {
             val op = operation(name, args)
             assertEquals(root + suffix, op.url.encodedPath)
             assertEquals(name == "deleteWorkQueueLane", op.delete)
-            assertEquals(name.startsWith("set") || name.startsWith("rename"), op.put)
+            assertEquals(name.startsWith("set") || name == "updateWorkQueueLane", op.put)
             if (op.delete) assertNull(op.post) else assertFalse(op.post!!.contains("3.0"))
             assertThrows(Exception::class.java) { operation(name, args.replace("lab", "../lab")) }
             assertThrows(Exception::class.java) { operation(name, args.replaceFirst("{", """{"method":"GET",""")) }
         }
         for (value in listOf("0", "101", "1.5", "null")) {
-            assertThrows(Exception::class.java) { operation("setWorkQueueLaneConcurrency", limit.replace("3", value)) }
+            assertThrows(Exception::class.java) { operation("updateWorkQueueLane", edit.replace(":3}", ":$value}")) }
             assertThrows(Exception::class.java) { operation("createWorkQueueLane", create.replace("3", value)) }
         }
-        assertThrows(Exception::class.java) { operation("renameWorkQueueLane", rename.replace("Field", "x".repeat(61))) }
+        assertTrue(operation("updateWorkQueueLane", edit).post!!.contains(reviewed))
+        for (bad in listOf(
+            edit.replaceFirst("lab", "other"), edit.replaceFirst("survey", ".."), edit.replaceFirst("survey", "else"),
+            edit.replace("false", "null"), edit.replace("2026-", "bad-"), edit.replace(":2}", ":101}"),
+            edit.replace("North", "x".repeat(61)), edit.replace(""","maxConcurrency":3""", ""),
+            edit.replace(""""name":"North"""", """"url":"bad","name":"North""""),
+            pause.replace(""""paused":true""", """"paused":true,"name":"Field"""")
+        )) assertThrows(Exception::class.java) { operation("updateWorkQueueLane", bad) }
+        assertThrows(Exception::class.java) { operation("updateWorkQueueLane", edit.replace("Field", "x".repeat(61))) }
         assertThrows(Exception::class.java) { operation("deleteWorkQueueLane", "{$lane}".replace("survey", "..")) }
         assertThrows(Exception::class.java) { operation("setProjectWorkQueueRunning", toggle.replace("3", "0")) }
         assertThrows(Exception::class.java) { operation("retryWorkQueueItem", retry.replace("3", "1.5")) }
-        assertThrows(Exception::class.java) { operation("setWorkQueueLanePaused", pause.replace("true", "1")) }
+        assertThrows(Exception::class.java) { operation("updateWorkQueueLane", pause.replace("true", "1")) }
     }
 
     @Test fun fixedRoutesBodiesAndBoundedFiles() {

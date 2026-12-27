@@ -1851,6 +1851,33 @@ func (q *Queries) UpdateWorkQueueItemWorkflow(ctx context.Context, arg UpdateWor
 	return result.RowsAffected()
 }
 
+const updateWorkQueueLane = `-- name: UpdateWorkQueueLane :execrows
+UPDATE work_queue_lanes SET name=?, max_concurrency=?, paused=?
+WHERE id=? AND project_id=? AND completed=FALSE
+`
+
+type UpdateWorkQueueLaneParams struct {
+	Name           string
+	MaxConcurrency int64
+	Paused         bool
+	ID             string
+	ProjectID      string
+}
+
+func (q *Queries) UpdateWorkQueueLane(ctx context.Context, arg UpdateWorkQueueLaneParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateWorkQueueLane,
+		arg.Name,
+		arg.MaxConcurrency,
+		arg.Paused,
+		arg.ID,
+		arg.ProjectID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const workQueueFollowupLane = `-- name: WorkQueueFollowupLane :one
 SELECT l.id FROM work_queue_lanes l JOIN work_queue_items i ON i.project_id=l.project_id
 WHERE i.id=? AND l.completed=FALSE AND l.paused=FALSE

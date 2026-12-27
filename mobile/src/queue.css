@@ -27,3 +27,11 @@
 .move-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }
 .move-buttons button { width: auto; gap: .25rem; flex: 1 0 auto; max-width: 100%; font-size: .875rem; padding-inline: .5rem; }
 .item-actions .queue-alert { color: var(--amber); }
+.lane-comparison { gap: .625rem; }
+.lane-comparison [role="alert"] { color: var(--amber); }
+.lane-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; }
+.lane-values > div { display: grid; align-content: start; gap: .125rem; padding: .75rem; background: var(--sidebar); border-radius: var(--radius); }
+.sheet-body:has(.lane-comparison) + .actions button { padding-inline: .375rem; }
+.sheet-body:has(.lane-comparison) { flex: 1 1 auto; min-height: 0; }
+.short .sheet-body:has(.lane-comparison) + .actions { flex-wrap: nowrap; padding: .375rem; }
+.short .sheet-body:has(.lane-comparison) + .actions button { flex: 1; padding: .25rem; }

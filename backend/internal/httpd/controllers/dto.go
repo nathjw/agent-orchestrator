@@ -4562,6 +4562,24 @@ type WorkQueueRunningRequest struct {
 	Revision int64 `json:"revision" minimum:"1"`
 }
 
+// WorkQueueLaneReview pins the lane incarnation and all editable fields.
+type WorkQueueLaneReview struct {
+	ID             string           `json:"id"`
+	ProjectID      domain.ProjectID `json:"projectId"`
+	CreatedAt      time.Time        `json:"createdAt"`
+	Name           string           `json:"name" maxLength:"60"`
+	MaxConcurrency int              `json:"maxConcurrency" minimum:"1" maximum:"100"`
+	Paused         *bool            `json:"paused" required:"true" nullable:"false"`
+}
+
+// WorkQueueLaneUpdateRequest changes name and concurrency together, or pause alone.
+type WorkQueueLaneUpdateRequest struct {
+	Reviewed       WorkQueueLaneReview `json:"reviewed"`
+	Name           *string             `json:"name,omitempty" nullable:"false" maxLength:"60"`
+	MaxConcurrency *int                `json:"maxConcurrency,omitempty" nullable:"false" minimum:"1" maximum:"100"`
+	Paused         *bool               `json:"paused,omitempty" nullable:"false"`
+}
+
 // WorkQueueLaneRequest renames a lane.
 type WorkQueueLaneRequest struct {
 	Name string `json:"name" maxLength:"60"`

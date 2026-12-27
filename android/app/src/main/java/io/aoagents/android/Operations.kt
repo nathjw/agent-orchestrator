@@ -14,6 +14,15 @@ private fun Map<*, *>.positive(key: String): Long {
     return n.toLong()
 }
 
+private fun Map<*, *>.laneSettings(): Map<*, *> {
+    val label = text("name")
+    require(label.isNotBlank() && label == label.trim() &&
+        label.codePointCount(0, label.length) <= 60 && label.none { it.isISOControl() })
+    val limit = positive("maxConcurrency")
+    require(limit <= 100)
+    return this + ("maxConcurrency" to limit)
+}
+
 private val taskKinds = setOf("implementation", "planning")
 private val chatAgents = setOf("codex", "claude-code", "opencode-v2", "deepseek-harness")
 
@@ -434,35 +443,30 @@ internal class Operation private constructor(
                     fields("projectId", "laneId")
                     Operation(route("${queue()}/lanes/${args.identifier("laneId")}"), delete = true)
                 }
-                "createWorkQueueLane", "renameWorkQueueLane", "setWorkQueueLaneConcurrency", "setWorkQueueLanePaused" -> {
-                    val create = name == "createWorkQueueLane"
-                    if (create) fields("projectId", "body") else fields("projectId", "laneId", "body")
+                "createWorkQueueLane" -> {
+                    fields("projectId", "body")
                     val body = args["body"] as Map<*, *>
-                    val path = "${queue()}/lanes" + if (create) "" else "/${args.identifier("laneId")}"
-                    val keys = when (name) {
-                        "createWorkQueueLane" -> setOf("name", "maxConcurrency")
-                        "renameWorkQueueLane" -> setOf("name")
-                        "setWorkQueueLaneConcurrency" -> setOf("maxConcurrency")
-                        else -> setOf("paused")
+                    require(body.keys == setOf("name", "maxConcurrency"))
+                    Operation(route("${queue()}/lanes"), json.toJson(body.laneSettings()))
+                }
+                "updateWorkQueueLane" -> {
+                    fields("projectId", "laneId", "body")
+                    val lane = args.identifier("laneId")
+                    val body = args["body"] as Map<*, *>
+                    val reviewed = body["reviewed"] as Map<*, *>
+                    require(reviewed.keys == setOf("projectId", "id", "createdAt", "name", "maxConcurrency", "paused"))
+                    require(reviewed.identifier("projectId") == args.identifier("projectId") && reviewed.identifier("id") == lane)
+                    require(reviewed["paused"] is Boolean && reviewed.text("createdAt").length in 20..40)
+                    java.time.Instant.parse(reviewed.text("createdAt"))
+                    val update = if ("paused" in body) {
+                        require(body.keys == setOf("reviewed", "paused") && body["paused"] is Boolean)
+                        body
+                    } else {
+                        require(body.keys == setOf("reviewed", "name", "maxConcurrency"))
+                        body.laneSettings()
                     }
-                    require(body.keys == keys)
-                    if ("name" in keys) {
-                        val label = body.text("name")
-                        require(label.isNotBlank() && label == label.trim() &&
-                            label.codePointCount(0, label.length) <= 60 && label.none { it.isISOControl() })
-                    }
-                    if ("paused" in keys) require(body["paused"] is Boolean)
-                    val payload = if ("maxConcurrency" in keys) {
-                        val limit = body.positive("maxConcurrency")
-                        require(limit <= 100)
-                        body + ("maxConcurrency" to limit)
-                    } else body
-                    val suffix = when (name) {
-                        "setWorkQueueLaneConcurrency" -> "/concurrency"
-                        "setWorkQueueLanePaused" -> "/paused"
-                        else -> ""
-                    }
-                    Operation(route(path + suffix), json.toJson(payload), put = !create)
+                    val payload = update + ("reviewed" to reviewed.laneSettings())
+                    Operation(route("${queue()}/lanes/$lane/settings"), json.toJson(payload), put = true)
                 }
                 "deleteWorkQueueItem" -> {
                     fields("projectId", "itemId", "revision")
