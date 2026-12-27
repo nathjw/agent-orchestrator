@@ -40,6 +40,7 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon,
 
 export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
+	reveal?: () => void;
 } | undefined>(undefined);
 
 // Drawer destinations and the resolved project lead use scalar fields.
@@ -78,7 +79,10 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	// Keep both snapshots mounted offline. On recreation the saved route
 	// must enable the portal before its child can register a preview.
 	const compactReply = !size.split && route.reply;
-	const foldedReply = !!compactReply && !!preview;
+	const backToEvidence = !!compactReply && !!preview;
+	// In Chat the file is the companion. Only a companion reply uses the lead header.
+	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
+	const foldedReply = backToEvidence && !primaryChat;
 	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
@@ -193,7 +197,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		count + (otherCount ? ", " + otherCount + " in other projects" : "");
 	const badge = incomplete || attentionCount === undefined ? "?" : attentionCount || (otherCount ? "•" : "");
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
-	const backLabel = showSide && !dual ? "Back to evidence" : editor ? "Close" :
+	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
@@ -230,7 +234,10 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}
 				onFocusCapture={event => {
-					if (size.split && content.current?.contains(event.target)) setReply(event.target.matches(".companion .chat :is(textarea,input)"));
+					if (size.split && content.current?.contains(event.target)) {
+						setReply(event.target.matches(".companion .chat :is(textarea,input)") ||
+							primaryChat && !!preview && event.target.matches(".primary .chat :is(textarea,input)"));
+					}
 				}}
 				onBlurCapture={event => { if (size.split && event.relatedTarget && content.current?.contains(event.relatedTarget)) setReply(false); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
@@ -243,7 +250,9 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && <Companion.Provider value={size.split || compactReply ? { pane, show: showPreview } : undefined}>
+					{detail && <Companion.Provider value={size.split || compactReply ? {
+						pane, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
+					} : undefined}>
 						{screen.detail?.(detail, navigation)}
 					</Companion.Provider>}
 				</div>

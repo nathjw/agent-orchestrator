@@ -1,15 +1,19 @@
 .chat, .thread { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.chat { min-height: 14rem; }
-.thread { position: relative; }
 .thread .reading { min-height: 0; overscroll-behavior: contain; }
-.thread .reading > div { display: flex; flex-direction: column; gap: 1rem; max-width: 50rem; margin: auto; }
+.thread .reading > div { display: flex; flex-direction: column; gap: .75rem; padding-inline: clamp(.875rem, 4vw, 1.25rem); max-width: 50rem; margin: auto; }
 .thread .reading > div > * { flex: none; }
-.thread article { line-height: 1.55; user-select: text; }
-.thread .human { background: var(--selected); align-self: flex-end; border-radius: 1rem 1rem .25rem 1rem; padding: .65rem .85rem; max-width: 92%; }
-.byline { display: flex; align-items: center; gap: .5rem; font-size: .875rem; }
+.thread article { font-size: 1rem; line-height: 1.5; user-select: text; }
+.thread .human { position: relative; background: var(--selected); align-self: flex-end; border-radius: 1rem 1rem .25rem 1rem; padding: .5rem .75rem; max-width: 92%; }
+.byline { display: flex; align-items: center; gap: .375rem; font-size: .8125rem; color: var(--muted-foreground); }
+.byline strong { font-weight: 600; }
+.byline small { font-size: inherit; }
+.byline svg { width: 1rem; height: 1rem; }
+.thread .human .byline:has(> strong:only-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .byline svg, .chat summary { color: var(--blue); }
-.byline button { margin-left: auto; }
+.byline button { margin-left: auto; padding: .25rem; min-height: 48px; margin-top: -.75rem; }
+.byline button + button { margin-left: 0; }
 .thread p { color: inherit; font-size: inherit; white-space: pre-wrap; }
+.literal { white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread article p + p { margin-top: .75rem; }
 .thread article small { display: block; }
 .thread article small svg { width: 1em; height: 1em; }
@@ -17,28 +21,47 @@
 .thread h3, .thread pre, .thread ul, .thread ol { margin-block: .5rem; }
 .thread pre, .thread .table-scroll { overflow-x: auto; border-radius: .5rem; background: var(--card); padding: .75rem; }
 .thread pre { white-space: pre; font-size: .9em; }
-.thread table { border-collapse: collapse; }
+.thread table { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
+.thread table code { white-space: nowrap; }
 .thread td, .thread th { border: 1px solid var(--border); padding: .4em; }
 .chat blockquote { margin: .35rem 0; padding-left: .75rem; border-left: 3px solid var(--blue); color: var(--muted-foreground); }
 .chat .chat-link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; max-width: 100%; }
 .thread summary { font-size: .875rem; min-height: 48px; padding-block: .75rem; }
 .thread details { border-block: 1px solid var(--border); }
-.thread .latest { position: absolute; bottom: .5rem; right: 1rem; width: auto; border-radius: 2rem; }
+.thread .latest { align-self: flex-end; width: auto; min-height: 48px; margin-right: .5rem; padding-block: .25rem; border-radius: 2rem; }
 .earlier { align-self: center; }
 .chat > :is(p,small) { padding: .4rem var(--pad); }
-.reply { margin: .4rem .7rem; padding: .5rem; gap: .375rem; max-height: 54%; overflow: auto; display: grid;
-	grid-template-columns: auto minmax(0,1fr); border: 1px solid var(--border); border-radius: 1rem; background: var(--card); }
-.reply :is(fieldset,.attachments) { display: contents; }
-.reply > *, .reply fieldset > *, .reply .attachments > * { grid-column: 1 / -1; }
-.reply .recipient { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reply .draft { font-size: 0; }
-.reply .draft textarea { font: 1rem/1.4 var(--font-family-base); min-height: 48px; max-height: 17dvh; margin: 0; padding: .55rem; resize: none; }
-.reply .quoted blockquote { max-height: 3em; overflow: auto; flex: 1; white-space: pre-wrap; }
-.reply .attachments > .secondary { grid-column: 1; order: 2; width: 48px; padding: .5rem; font-size: 0; gap: 0; }
-.send-actions { display: flex; gap: .35rem; }
-.reply .send-actions { grid-column: 2; order: 2; justify-content: flex-end; flex-wrap: wrap; }
-.reply .send-actions > button { width: auto; padding: .5rem .65rem; font-size: .875rem; flex: 0 0 auto; max-width: 100%; }
-.reply .file-chip small { display: inline; margin-left: .4em; }
+.reply { display: flex; flex-direction: column; flex: none; gap: 0; padding: 6px; max-height: 75%; }
+.reply-context { overflow-y: auto; overscroll-behavior: contain; }
+.reply-context p { padding: .25rem .5rem; font-size: .875rem; }
+.reply-context .included { width: 100%; gap: .5rem; padding: .25rem .5rem; text-align: start; font-size: .875rem; }
+.included strong { flex: none; }
+.included span { flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; color: var(--muted-foreground); }
+.quoted blockquote { flex: 1; white-space: pre-wrap; }
+.reply-line {
+	display: flex; flex: none; align-items: flex-end; gap: 4px;
+	background: var(--card); border-radius: 1.25rem; box-shadow: inset 0 0 0 1px var(--border);
+}
+.reply-line:focus-within { box-shadow: inset 0 0 0 2px var(--blue); }
+.reply-line .draft { flex: 1; padding: 0; }
+.reply-line textarea {
+	font: 1rem/1.5 var(--font-family-base); min-height: max(48px, 1.5rem + 12px); max-height: 22dvh;
+	border: 1px solid transparent; margin: 0; padding: 11px 0; background: transparent; outline: none; resize: none;
+}
+.reply-line textarea::placeholder { white-space: nowrap; text-overflow: ellipsis; }
+.reply-line button { flex: none; min-height: 48px; width: auto; min-width: 48px; padding: .25rem .875rem; border-radius: 1.25rem; }
+.reply-line .ghost { width: 48px; padding: 0; }
+.sheet-content:has(.writing) .file-heading small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.sheet-body:has(> .writing) { display: flex; padding: 0; min-height: 0; }
+.writing { flex: 1; max-height: none; }
+.writing .reply-context { max-height: 35%; }
+.writing .reply-line { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr auto; grid-template-rows: minmax(0, 1fr) auto; }
+.writing .reply-line .draft { grid-row: 1; grid-column: 1 / -1; height: 100%; padding: 4px .75rem 0; }
+.writing .reply-line button { justify-self: start; }
+.writing .draft textarea { height: 100%; max-height: none; }
+.short .reply-line textarea { padding-block: 6px; max-height: max(48px, 1.5rem + 14px); }
+.short .writing textarea { max-height: none; }
+.short .reply-line button { padding-inline: .5rem; }
 .beside-reader { display: flex; flex-direction: column; height: 100%; }
 .beside-reader .reader { display: flex; height: auto; min-height: 0; flex: 1; }
 .beside-reader .reader > .reading { border-top: 1px solid var(--border); border-left: none; min-height: 5rem; }
@@ -46,6 +69,7 @@
 	background: var(--card); padding: .875rem; border: 1px solid var(--border);
 	border-radius: .875rem; display: grid; gap: .625rem; overflow-wrap: anywhere;
 }
+.thread .attention { color: var(--amber); }
 .request.pending { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
 .working-directory { white-space: break-spaces; overflow-wrap: anywhere; user-select: text; }
 .request fieldset { margin: 0; padding: .5rem; }
@@ -59,20 +83,11 @@
 	margin: 0; background: var(--background); white-space: pre-wrap; overflow-wrap: anywhere;
 	padding: .75rem; border-radius: .5rem; user-select: text;
 }
+.answer-summary { white-space: pre-wrap; }
 .request [role="alert"] { color: var(--red); }
 
 .ime .chat:has(.answer-fields textarea:focus) .reply { display: none; }
 .usage-panel progress { width: 100%; accent-color: var(--blue); }
-
-/* Keep the primary action beside the attachment control in a narrow pane,
-   even when Android's keyboard and large text leave little height. */
-.reply .attachments > .secondary { align-self: start; }
-
-.ime .chat { min-height: 0; }
-.ime .reply { flex: none; max-height: calc(100% - .5rem); margin-block: .25rem; padding-block: .25rem; gap: .25rem; }
-.ime .reply .draft textarea { min-height: max(48px, 2rem); padding-block: .25rem; }
-.ime .reply :is(.send-actions > button, .attachments > .secondary) { min-height: 48px; padding-block: .25rem; }
-.ime .reply .send-actions { gap: .25rem; }
 
 .team-member { gap: .5rem; padding-block: .5rem; }
 .team-member .task-row { padding: .25rem 0; border: 0; }

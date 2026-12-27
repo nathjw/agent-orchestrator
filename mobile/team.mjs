@@ -6,6 +6,7 @@ export function teamHost() {
 	let lifecycle = "open", revision = 1, stopping = false, exited = false;
 	const writes = [];
 	window.teamWrites = writes;
+	window.teamMessages = [];
 	window.finishStop = () => { lifecycle = "on_hold"; stopping = false; revision++; };
 	let answered = false, permitted = false;
 	window.teamReply = (op, args, row) => {
@@ -44,7 +45,11 @@ export function teamHost() {
 				mode: "chat", controller: window.finished ? "ready" : "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
 				activities: window.finished ? [] : args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
 					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
-					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." }] };
+					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." +
+						(args.sessionId === agent.id ? " [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" : "") }] };
+			case "sendSessionConversationMessage":
+				window.teamMessages.push(args);
+				return { duplicate: false, state: "queued", turnId: "next" };
 			case "resolveSessionConversationInput": writes.push(op); answered = true; return {};
 			case "resolveSessionConversationApproval":
 				if (args.sessionId !== agent.id || args.decisionId !== "accept" || args.expected.activityId !== "permit" ||
@@ -72,7 +77,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	const row = button(/Survey creek/);
 	const views = button(/^Choose view/);
 	const chat = page.getByRole("region", { name: "Conversation" });
-	const message = page.getByRole("textbox", { name: "Message", exact: true });
+	const message = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	const sizes = [[351, 758], [692, 716]];
 	async function record(name, sizesToCheck = sizes) {
 		for (const [width, height] of sizesToCheck) {
@@ -147,7 +152,7 @@ export async function checkTeam(context) {
 	if (before) return;
 	await cover();
 	await button(/Survey creek/).click();
-	const message = page.getByRole("textbox", { name: "Message", exact: true });
+	const message = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await message.fill("Keep this lead draft");
 	await page.getByRole("radio", { name: "Footbridge" }).check();
 	const note = page.getByRole("textbox", { name: "Field notes" });
@@ -170,10 +175,18 @@ export async function checkTeam(context) {
 	await page.setViewportSize({ width: 365, height: 410 });
 	await note.focus();
 	assert.ok(await note.evaluate(el => el.getBoundingClientRect().width <= 365));
+	assert.equal(await message.isVisible(), false);
+	assert.equal(await page.locator(".reply textarea").inputValue(), "Keep this lead draft");
 	await cover();
 	await page.evaluate(() => { window.aoWindow = { scale: 1, ime: false }; window.dispatchEvent(new Event("ao-window")); });
 	await note.press("Tab");
-	assert.equal(await button("Send answer").evaluate(el => el === document.activeElement), true);
+	assert.equal(await button("Review answer").evaluate(el => el === document.activeElement), true);
+	await button("Review answer").press("Enter");
+	await page.getByRole("dialog").getByText("Check trail access").waitFor();
+	await capture("question-review");
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), []);
+	await back();
+	await button("Review answer").press("Enter");
 	await button("Send answer").press("Enter");
 	await page.getByText(/user input · resolved/).waitFor();
 	await button(/^Choose view/).click();
@@ -222,7 +235,24 @@ export async function checkTeam(context) {
 	await page.locator(".team-member").filter({ hasText: "Survey log" }).getByRole("button", { name: /Open conversation/ }).tap();
 	assert.equal(await message.inputValue(), "Agent draft");
 	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
-	assert.match(await page.locator(".recipient").innerText(), /Child · .*field/);
+	assert.match(await message.getAttribute("aria-label"), /Child · .*field/);
+	await button("Field report").click();
+	await page.locator(".companion").getByText(/Revision 3/).waitFor();
+	await message.fill("Check the markers");
+	await cover();
+	await button("Back to evidence").waitFor();
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Survey assistant · Chat · Child · field/);
+	assert.equal(await button(/^Choose view/).getByRole("heading").innerText(), "Survey assistant");
+	await capture("chat-child-folded");
+	assert.deepEqual(await page.evaluate(() => window.teamMessages), []);
+	await button("Queue message").click();
+	await page.getByText("Queued for the next turn").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.teamMessages.map(({ sessionId, text }) => [sessionId, text])),
+		[["field", "Check the markers"]]);
+	await back();
+	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await back();
+	await unfold();
 	await button(/^Choose view/).tap();
 	await button(/^Return to lead/).tap();
 	assert.equal(await message.inputValue(), "Keep this lead draft");

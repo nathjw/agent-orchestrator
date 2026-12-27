@@ -307,7 +307,13 @@ export function Evidence({ client, target, select, alongside, queue }: {
 }
 
 export function useEvidence(scope: Scope, client?: PairedClient, alongside = false, queue?: QueueSelection) {
-	const [target, open] = useView<Target | undefined>(scope, "evidence", undefined);
+	const [target, select] = useView<Target | undefined>(scope, "evidence", undefined);
+	const slot = useContext(Companion);
+	// Only an explicit open should leave a folded reply. Restoring or pinning a version stays put.
+	function open(next: Target) {
+		if (alongside) slot?.reveal?.();
+		select(next);
+	}
 	function openSaved(file: Saved) {
 		if (!queue) return;
 		const { handle, item, revision } = queue;
@@ -316,5 +322,5 @@ export function useEvidence(scope: Scope, client?: PairedClient, alongside = fal
 			attachmentId: file.path, bytes: file.bytes, name: file.name, mimeType: file.mimeType,
 		} });
 	}
-	return { open, openSaved, viewer: target && <Evidence queue={queue} alongside={alongside} client={client} target={target} select={open} /> };
+	return { open, openSaved, viewer: target && <Evidence queue={queue} alongside={alongside} client={client} target={target} select={select} /> };
 }

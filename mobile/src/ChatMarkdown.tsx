@@ -46,5 +46,5 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, open }: { text: s
 	if (text.length <= 102400 && text.split("\n", 2001).length <= 2000) {
 		try { return render(marked.lexer(text), open); } catch { /* literal fallback */ }
 	}
-	return <pre>{text}</pre>;
+	return <p className="literal">{text}</p>;
 });

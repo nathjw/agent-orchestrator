@@ -335,8 +335,8 @@ export function useDraft(scope: Scope, original = "") {
 	return useView<Draft>(scope, "draft", { text: original, start: 0, end: 0, direction: "none", top: 0 });
 }
 
-export function DraftField({ scope, label, original = "", readOnly = false, editor, submit }: {
-	editor?: RefObject<HTMLTextAreaElement | null>; submit?: () => void;
+export function DraftField({ scope, label, original = "", readOnly = false, editor, submit, placeholder, expanded }: {
+	editor?: RefObject<HTMLTextAreaElement | null>; submit?: () => void; placeholder?: string; expanded?: boolean;
 	scope: Scope; label: string; original?: string; readOnly?: boolean;
 }) {
 	const [draft, setDraft] = useDraft(scope, original);
@@ -344,32 +344,47 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	const ref = editor ?? internal;
 	const composing = useRef(false);
 	useLayoutEffect(() => {
-		if (!editor) return;
+		if (!editor || expanded) return;
 		const input = ref.current!;
 		const grow = () => {
 			const top = input.scrollTop;
-			input.style.height = "auto";
+			input.style.height = "0";
 			input.style.height = input.scrollHeight + 2 + "px";
 			input.scrollTop = top;
 		};
 		grow();
+		let width = input.clientWidth;
+		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+			if (entries[0].contentRect.width !== width) grow();
+			width = entries[0].contentRect.width;
+		}) : undefined;
+		observer?.observe(input);
 		window.addEventListener("resize", grow);
 		window.addEventListener("ao-window", grow);
 		return () => {
+			observer?.disconnect();
 			window.removeEventListener("resize", grow);
 			window.removeEventListener("ao-window", grow);
 		};
-	}, [draft.text, editor]);
+	}, [draft.text, editor, expanded]);
 	const id = key(scope, "draft");
 	const store = useStore();
 	useLayoutEffect(() => {
 		const field = ref.current!;
-		if (store.get("focus") === id) {
+		if (expanded || store.get("focus") === id) {
 			field.dataset.restoreFocus = "";
 			field.focus({ preventScroll: true });
 		}
-		field.setSelectionRange(draft.start, draft.end, draft.direction);
-		field.scrollTop = draft.top;
+		const restore = () => {
+			if (field.isConnected && field.value === draft.text) {
+				field.setSelectionRange(draft.start, draft.end, draft.direction);
+				field.scrollTop = draft.top;
+			}
+		};
+		// The parent sheet enters the top layer after its children mount.
+		// Hidden textareas cannot restore a scroll offset until then.
+		if (expanded) queueMicrotask(restore);
+		else restore();
 		const reveal = () => requestAnimationFrame(() => {
 			if (document.activeElement === field && field.isConnected) field.scrollIntoView?.({ block: "nearest" });
 		});
@@ -387,8 +402,8 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 			direction: input.selectionDirection, top: input.scrollTop };
 		if (JSON.stringify(next) !== JSON.stringify(store.get(id))) setDraft(next);
 	}
-	return <label className="draft">{label}
-		<textarea ref={ref} rows={editor ? 1 : undefined} readOnly={readOnly}
+	return <label className="draft">{!placeholder && label}
+		<textarea ref={ref} aria-label={placeholder ? label : undefined} placeholder={placeholder} rows={editor ? 1 : undefined} readOnly={readOnly}
 			onCompositionStart={() => { composing.current = true; }}
 			onCompositionEnd={() => { composing.current = false; }}
 			onKeyDown={e => {
@@ -397,7 +412,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 					e.preventDefault();
 					if (!e.repeat) submit();
 				}
-			}} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture}
+			}} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture} onBlur={editor ? capture : undefined}
 			onScroll={capture} onFocus={() => store.set("focus", id)} />
 	</label>;
 }
@@ -462,7 +477,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			const saved = store.get(id) as Anchor | undefined;
 			if (follow) {
-				setAway(!!saved);
+				setAway(!!saved && pane.scrollHeight > pane.clientHeight + 1);
 				if (!saved) {
 					pane.scrollTop = pane.scrollHeight;
 					restored = pane.scrollTop;
@@ -486,15 +501,33 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			restored = undefined;
 			if (follow) {
-				const bottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 22;
+				const bottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 				setAway(!bottom);
 				if (bottom) { store.set(id, undefined); return; }
 			}
+			remember();
+		}
+		function remember() {
 			const y = top();
 			const row = firstVisible(y);
 			const next = { item: row?.dataset.anchor, sequence: Number(row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
+		}
+		// Expanding a large step group or selecting text at the tail is an
+		// explicit reading action. Keep that position as the live head grows.
+		function hold(event: Event) {
+			if (!follow || !pane.clientHeight || store.get(id)) return;
+			if (event.type === "selectionchange") {
+				if (pane.querySelector("textarea:focus, input:focus")) return;
+				const selection = window.getSelection();
+				if (!selection || selection.isCollapsed || !pane.contains(selection.anchorNode)) return;
+			} else if (!(event.target instanceof Element && event.target.closest("summary"))) return;
+			remember();
+		}
+		if (follow) {
+			pane.addEventListener("click", hold, true);
+			document.addEventListener("selectionchange", hold);
 		}
 		restore();
 		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(restore) : undefined;
@@ -504,12 +537,15 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			cached = undefined;
 			restore();
 		});
-		mutations.observe(pane, { childList: true, subtree: true, characterData: true });
+		mutations.observe(pane, { childList: true, subtree: true, characterData: true,
+			...(follow && { attributeFilter: ["data-anchor"] }) });
 		pane.addEventListener("scroll", save);
 		return () => {
 			observer?.disconnect();
 			mutations.disconnect();
 			pane.removeEventListener("scroll", save);
+			pane.removeEventListener("click", hold, true);
+			document.removeEventListener("selectionchange", hold);
 		};
 	}, [store, id, follow, messageId, ordered]);
 	return <>

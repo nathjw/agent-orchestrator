@@ -33,11 +33,20 @@ interface Props {
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
-function Diagnostics({ rows }: { rows: Activity[] }) {
-	return <details data-anchor={rows[0].id} data-sequence={rows[0].sequence}>
-		<summary>{rows.length === 1 ? rows[0].activityKind.replace("_", " ") : rows.length + " steps"}
+function Diagnostics({ rows, scope }: { rows: Activity[]; scope: Scope }) {
+	// A page prepend can extend the same group at its leading edge.
+	const [open, save] = useView<string[]>(scope, "expandedSteps", []);
+	const expanded = rows.some(row => open.includes(row.id));
+	function disclose(next: boolean) {
+		if (next === expanded) return;
+		const remaining = open.filter(id => !rows.some(row => row.id === id));
+		if (next) remaining.push(rows[0].id);
+		save(remaining.length ? remaining : undefined);
+	}
+	return <details open={expanded} onToggle={event => disclose(event.currentTarget.open)}>
+		<summary data-anchor={rows[0].id} data-sequence={rows[0].sequence}>{rows.length === 1 ? rows[0].activityKind.replace("_", " ") : rows.length + " steps"}
 			{" · "}{rows.at(-1)?.status}</summary>
-		{rows.map(row => <div key={row.id}>
+		{rows.map((row, index) => <div key={row.id} data-anchor={expanded && index ? row.id : undefined} data-sequence={row.sequence}>
 			<strong>{row.summary}</strong>
 			{[row.detail?.command, row.detail?.text, row.detail?.output].map((s, i) =>
 				typeof s === "string" && s !== row.summary && <pre key={i} tabIndex={0}>{s}</pre>)}
@@ -63,8 +72,8 @@ function timeline(chat: Conversation) {
 	return rows;
 }
 
-function Bubble({ message, turn, name, quote, open, handle, preview, capture }: {
-	message: Message; turn?: Turn; name: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, turn, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; turn?: Turn; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -82,7 +91,7 @@ function Bubble({ message, turn, name, quote, open, handle, preview, capture }: 
 		<div className="byline">
 			{assistant && <BotIcon />}<strong>{human ? "You" : message.senderDisplayName || (assistant ? name : message.origin)}</strong>
 			{message.streaming && <small>Writing…</small>}
-			{human && turn?.state === "queued" && <small>Queued</small>}
+			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
 			{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 				onClick={e => {
 					// The host matches visible words. innerText preserves boundaries between rendered blocks.
@@ -129,9 +138,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [creations, list] = useCreations(scope.project);
 	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
 	const [echo, show] = useState<Echo>();
+	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
 	const [problem, report] = useState("");
-	const [confirm, ask] = useState<string>();
+	const [confirm, ask] = useState<{ turn: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const { open, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
@@ -144,20 +154,31 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [posting, setPosting] = useState(false);
 	const [acknowledged, acknowledge] = useState<string>();
 	const locked = !!stopping && turn?.id === stopping;
+	useEffect(() => {
+		if (confirm && (!eligible || confirm.client !== client || confirm.turn !== turn?.id)) ask(undefined);
+	}, [confirm, client, eligible, turn?.id]);
 	const waiting = posting || locked && acknowledged === stopping;
 	const retry = locked && !waiting;
 	const sent = echo && (recorded(chat, echo.id) ||
 		!!echo.turnId && chat.messages.some(m => m.turnId === echo.turnId && m.role === "user") ||
 		!!echo.activityId && chat.activities.some(a => a.id === echo.activityId));
-	useEffect(() => { if (sent) show(undefined); }, [sent]);
+	useEffect(() => {
+		if (sent) {
+			if (echo.status === "Message recorded") markRecorded(echo.id);
+			show(undefined);
+		}
+	}, [sent, echo]);
 	useEffect(() => {
 		if (stopping && !locked && !stale) stop(undefined);
 	}, [locked, stopping, stale]);
+	// Keep Markdown memoized while routing taps through the current pane layout.
+	const openFile = useRef(open);
+	openFile.current = open;
 	const visit = useCallback((href: string) => {
 		const target = artifactReference(handle, href);
-		if (target) open(target);
+		if (target) openFile.current(target);
 		else inspect(href);
-	}, [handle, scope.version]);
+	}, [handle]);
 	const session = parseSessionLink(link);
 	const navigation = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => navigation.current?.abort(), [link]);
@@ -179,7 +200,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const interrupting = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => interrupting.current?.abort(), []);
 	async function interrupt() {
-		if (!client || !confirm || !enabled || interrupting.current || waiting) return;
+		if (!client || confirm?.client !== client || !enabled || interrupting.current || waiting) return;
 		const controller = new AbortController();
 		interrupting.current = controller;
 		setPosting(true);
@@ -188,13 +209,13 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		report("");
 		try {
 			const latest = await checkDestination(client, scope, controller.signal, chat);
-			if (activeTurn(latest)?.id !== confirm || !acceptsMessages(latest)) {
+			if (activeTurn(latest)?.id !== confirm.turn || !acceptsMessages(latest)) {
 				report("The active turn changed. Review the latest reply.");
 				return;
 			}
-			stop(confirm);
+			stop(confirm.turn);
 			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, version, controller.signal);
-			acknowledge(confirm);
+			acknowledge(confirm.turn);
 		} catch (error) {
 			if (controller.signal.aborted) return;
 			if (error instanceof HostError && (error.status >= 400 && error.status < 500 || error.failure === "STALE" || error.unsupported))
@@ -211,15 +232,23 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
+	const interruptPending = locked || posting;
+	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
+	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
+	const target = [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
+	const reason = closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
+		(row.needsResume ? "Resume from task details" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
+			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 	return <>
+		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
-					if (Array.isArray(item)) return <Diagnostics key={item[0].id} rows={item} />;
+					if (Array.isArray(item)) return <Diagnostics key={item[0].id} rows={item} scope={view} />;
 					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
-						turn={turns.get(item.turnId ?? "")} open={visit}
+						turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 						capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 							// Back can close the loading sheet before the editor mounts.
 							if (!creations.some(c => c.draft === origin)) {
@@ -236,37 +265,37 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 						}} />;
 					const steer = item.detail?.event === "steer";
 					const decision = ["user_input", "approval"].includes(item.activityKind);
+					const request = decision && item.status === "pending";
 					const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
 					return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>
-						<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
-							item.activityKind.replace("_", " ") + " · " + item.status}</small>
+						{request ? <small className="attention">{item.activityKind === "approval" ? "Permission needed" : "Answer needed"}</small> :
+							<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
+								item.activityKind.replace("_", " ") + " · " + item.status}</small>}
 						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
-							client={eligible ? client : undefined} row={row} lead={lead} enabled={enabled} scope={scope} answers={answers} /> : <>
+							client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
 							<ChatMarkdown text={text} open={visit} />
 						</>}
 					</article>;
 				})}
 				{answers.previous}
-				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state} · {ended.errorMessage}</p>}
+				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p>}
 				{echo && !sent && <article className="human" data-anchor={echo.id}>
-					<small>You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
+					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
 				</article>}
 			</ReadingPane>
 		</div>
-		{closed && !props.readOnlyHeader && <small>Read-only · {restriction(lead) || restriction(row) ||
-			(row.needsResume ? "Resume from task details" : presentation(row).label + " · " + chat.controller)}</small>}
-		{waiting && <p role="status">Waiting for the turn to stop…</p>}
-		{problem && <p role="alert">{problem}</p>}
+		{closed && problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
-		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || locked || posting} closed={closed}
+		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
-				target: (row.taskParentId ? "Child · " : "") + name + " · " + title(row), interrupt: canInterrupt && <button className="danger"
-					disabled={!enabled || waiting} onClick={() => ask(turn.id)}>
+				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
+				interrupt: canInterrupt && <button className="danger"
+					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, client })}>
 					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
 		{viewer}
-		{confirm && <Confirmation title="Interrupt this turn?" cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
+		{confirm && <Confirmation title="Interrupt this turn?" disabled={!enabled || waiting} cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
 			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.
-			Work already done stays on the host. Send a new message to continue.
+			Work already done stays on the host. Send a new message to continue.<br />{target}
 		</Confirmation>}
 		{link && <Sheet title="Link destination" close={() => inspect("")} small>
 			<label>Select to copy<textarea readOnly value={link} onFocus={e => e.currentTarget.select()} /></label>

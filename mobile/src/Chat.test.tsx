@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { delayed, phone } from "./test/setup";
+import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { mergeHistory, type Message } from "./conversation";
@@ -52,7 +53,9 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		})));
 	} };
 	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
-		<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
+		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
+			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
+		</Frame>
 	</Workspace>;
 	return { state, calls, view, connect };
 }
@@ -65,7 +68,7 @@ it.each([
 	render(view(connect()));
 	expect(await screen.findByText(/isn’t in this page|no longer available/)).toBeVisible();
 	expect(screen.queryByText("First reply")).toBeNull();
-	expect(screen.queryByLabelText("Message")).toBeNull();
+	expect(screen.queryByLabelText(/^Message Codex · one/)).toBeNull();
 });
 
 it("finds the pinned response on an earlier page of the same turn", async () => {
@@ -78,7 +81,7 @@ it("finds the pinned response on an earlier page of the same turn", async () => 
 });
 
 const button = (name: string) => screen.getByRole("button", { name });
-const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+const text = (value: string) => fireEvent.change(screen.getByLabelText(/^Message Codex · one/), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
 
 it("never releases a pending Send when local retry saves the quote and text", async () => {
@@ -106,8 +109,10 @@ it("never releases a pending Send when local retry saves the quote and text", as
 	app.unmount();
 	act(() => client.reconciled(client.version));
 	render(view(client));
-	expect(await screen.findByLabelText("Message")).toHaveValue("Wait for my tap");
+	expect(await screen.findByLabelText(/^Message Codex · one/)).toHaveValue("Wait for my tap");
+	fireEvent.click(screen.getByRole("button", { name: /^Quote · First reply/ }));
 	expect(button("Remove quote")).toBeEnabled();
+	fireEvent.click(button("Close Included in reply"));
 	await waitFor(() => expect(button("Send message")).toBeEnabled());
 	expect(calls).toHaveLength(0);
 	fireEvent.click(button("Send message"));
@@ -120,7 +125,7 @@ it("keeps Chat text independently when the request id cannot be committed", asyn
 	const { state, calls, view, connect } = fixture();
 	const client = connect();
 	const app = render(view(client));
-	await screen.findByLabelText("Message");
+	await screen.findByLabelText(/^Message Codex · one/);
 	text("Still on the phone");
 	await waitFor(() => expect(button("Send message")).toBeEnabled());
 	state.full = true;
@@ -130,7 +135,7 @@ it("keeps Chat text independently when the request id cannot be committed", asyn
 	expect(state.saved).not.toContain("Still on the phone");
 	app.unmount();
 	render(view(client));
-	expect(await screen.findByLabelText("Message")).toHaveValue("Still on the phone");
+	expect(await screen.findByLabelText(/^Message Codex · one/)).toHaveValue("Still on the phone");
 	expect(calls).toHaveLength(0);
 });
 
@@ -140,8 +145,10 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	state.chat.turns = [running];
 	state.chat.controller = "busy";
 	const app = render(view(client));
-	const field = await screen.findByLabelText("Message");
-	expect(screen.queryByText("Steer")).toBeNull();
+	const field = await screen.findByLabelText(/^Message Codex · one/);
+	fireEvent.click(button("More"));
+	expect(screen.queryByRole("button", { name: "Steer current turn" })).toBeNull();
+	fireEvent.click(button("Close More"));
 	text("First line\nSecond line");
 	const submit = () => fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 	fireEvent.compositionStart(field);
@@ -154,7 +161,7 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	const queue = button("Queue message");
 	act(() => { submit(); fireEvent.click(queue); submit(); });
 	await waitFor(() => expect(calls).toHaveLength(1));
-	expect(calls[0].op).toBe("sendSessionConversationMessage");
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: { sessionId: "one" } });
 	const { clientMessageId, text: sent } = calls[0].args;
 	expect(sent).toBe("First line\nSecond line");
 	text("Keep this draft");
@@ -167,6 +174,28 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	expect(screen.getAllByText(/First line/)).toHaveLength(1);
 	expect(field).toHaveValue("Keep this draft");
 	app.unmount();
+});
+
+it("keeps a lost acknowledgement visible after a rejected oversized quote", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.messages = [message(1, "x".repeat(24577))];
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+	expect(screen.getByText(/Select a shorter quote/)).toBeVisible();
+	text("Send without quoting");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(503, {}));
+	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the destination before retrying/);
+	act(() => client.close());
+	app.unmount();
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+	expect(screen.getByText(/Previous attempt unconfirmed. Check the host/)).toBeVisible();
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("Send without quoting");
+	expect(calls).toHaveLength(1);
 });
 
 it("restores the quote and unsent text on recreation and never replays a lost receipt on reconnect", async () => {
@@ -183,8 +212,10 @@ it("restores the quote and unsent text on recreation and never replays a lost re
 	app.unmount();
 	const restored = connect();
 	const next = render(view(restored));
-	expect(await screen.findByLabelText("Message")).toHaveValue("North");
+	expect(await screen.findByLabelText(/^Message Codex · one/)).toHaveValue("North");
+	fireEvent.click(screen.getByRole("button", { name: /^Quote · First reply/ }));
 	expect(button("Remove quote")).toBeEnabled();
+	fireEvent.click(button("Close Included in reply"));
 	expect(calls).toHaveLength(1);
 	next.rerender(view());
 	expect(button("Send message")).toBeDisabled();
@@ -192,7 +223,7 @@ it("restores the quote and unsent text on recreation and never replays a lost re
 	state.chat.latestSequence = 2;
 	next.rerender(view(restored));
 	await screen.findByText("Message recorded");
-	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("");
 	expect(screen.queryByRole("button", { name: "Remove quote" })).toBeNull();
 	expect(screen.getAllByText("North")).toHaveLength(1);
 	expect(calls).toHaveLength(1);
@@ -231,6 +262,7 @@ it.each([
 	render(view(client));
 	await screen.findByText("First reply");
 	text("Go north");
+	fireEvent.click(button("More"));
 	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
 	fireEvent.click(button("Steer current turn"));
 	fireEvent.click(button("Send guidance"));
@@ -250,7 +282,7 @@ it.each([
 	await waitFor(() => expect(calls).toHaveLength(3));
 	expect(calls[2].args).toEqual(calls[1].args);
 	await act(async () => calls[2].respond(202, { providerTurnId: "live" }));
-	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("");
 });
 
 it("refuses a replaced turn between interrupt confirmation and dispatch", async () => {
@@ -258,6 +290,7 @@ it("refuses a replaced turn between interrupt confirmation and dispatch", async 
 	state.chat.turns = [running];
 	render(view(connect()));
 	await screen.findByText("First reply");
+	fireEvent.click(button("More"));
 	fireEvent.click(button("Interrupt"));
 	state.chat.turns = [{ ...running, id: "replacement" }];
 	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
@@ -288,11 +321,11 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	app.rerender(view());
 	state.chat = snapshot("other");
 	app.rerender(view(client));
-	await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue(""));
+	await waitFor(() => expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue(""));
 	app.rerender(view());
 	state.chat = snapshot();
 	app.rerender(view(client));
-	await waitFor(() => expect(screen.getByLabelText("Message")).toHaveValue("Private"));
+	await waitFor(() => expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("Private"));
 });
 
 it("shows queued sources and their guidance once each after a steer batch", async () => {
@@ -316,10 +349,12 @@ it("warns about queued messages from other clients even when none are visible", 
 	render(view(connect()));
 	await screen.findByText("First reply");
 	text("Change direction");
+	fireEvent.click(button("More"));
 	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
 	fireEvent.click(button("Steer current turn"));
 	expect.soft(screen.getByRole("dialog")).toHaveTextContent(/send.*queued messages.*Desktop.*now/i);
 	fireEvent.click(button("Cancel"));
+	fireEvent.click(button("More"));
 	fireEvent.click(button("Interrupt"));
 	expect(screen.getByRole("dialog")).toHaveTextContent(/cancel.*queued.*Desktop/i);
 });
@@ -352,8 +387,9 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	}
 	await screen.findByText(/Remove the quote/);
 	expect(calls).toHaveLength(stage === "host" ? 1 : 0);
-	expect(screen.getByLabelText("Message")).toHaveValue("With quote");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("With quote");
 	act(() => client.reconciled(client.version));
+	fireEvent.click(screen.getByRole("button", { name: /^Quote · First reply/ }));
 	fireEvent.click(button("Remove quote"));
 	expect(button("Retry · Send message")).toBeEnabled();
 });
@@ -370,6 +406,7 @@ it.each([
 	const draft = code === "CHAT_RESET_COMMAND_BLOCKED" ? "/clear" : "Go west";
 	text(draft);
 	const steer = async () => {
+		fireEvent.click(button("More"));
 		await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
 		fireEvent.click(button("Steer current turn"));
 		fireEvent.click(button("Send guidance"));
@@ -378,7 +415,7 @@ it.each([
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(status, { code }));
 	act(() => client.reconciled(client.version));
-	expect(screen.getByLabelText("Message")).toHaveValue(draft);
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue(draft);
 	expect(screen.queryByText("Check guidance receipt")).toBeNull();
 	text("Go west");
 	await steer();
@@ -387,7 +424,7 @@ it.each([
 	expect(calls[1].args.recoverOnly).toBeUndefined();
 	expect(calls[1].args.clientMessageId).not.toBe(calls[0].args.clientMessageId);
 	await act(async () => calls[1].respond(202, { providerTurnId: "live" }));
-	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("");
 });
 
 it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconnect without replay after %s", async outcome => {
@@ -397,6 +434,7 @@ it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconn
 	const app = render(view(client));
 	await screen.findByText("First reply");
 	text("Continue");
+	fireEvent.click(button("More"));
 	fireEvent.click(button("Interrupt"));
 	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
 	await waitFor(() => expect(calls).toHaveLength(1));
@@ -407,6 +445,7 @@ it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconn
 	render(view(restored));
 	await screen.findByText("First reply");
 	expect(calls).toHaveLength(1);
+	fireEvent.click(button("More"));
 	fireEvent.click(button("Retry interrupt"));
 	if (outcome === "successor") state.chat.turns = [{ ...running, id: "replacement" }];
 	fireEvent.click(button("Interrupt"));
@@ -421,7 +460,7 @@ it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconn
 	await act(async () => calls[1].respond(204, {}));
 	act(() => restored.reconciled(restored.version));
 	await waitFor(() => expect(button("Send message")).toBeEnabled());
-	expect(screen.getByLabelText("Message")).toHaveValue("Continue");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("Continue");
 });
 
 it("offers an earlier task draft for manual copying without adopting its delivery or files", async () => {
@@ -437,7 +476,7 @@ it("offers an earlier task draft for manual copying without adopting its deliver
 	expect(screen.getByLabelText("Select to copy")).toHaveValue("Earlier notes");
 	expect(screen.getByLabelText("Select to copy")).toHaveAttribute("readonly");
 	expect(screen.getByText(/survey.txt/)).toBeVisible();
-	expect(screen.getByLabelText("Message")).toHaveValue("");
+	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("");
 	expect(button("Send message")).toBeDisabled();
 	expect(screen.queryByText(/Previous attempt/)).toBeNull();
 	expect(calls).toHaveLength(0);
@@ -469,15 +508,19 @@ function answer() {
 	fireEvent.click(screen.getByLabelText("Coast"));
 	fireEvent.click(screen.getByLabelText("Ridge"));
 	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Save both" } });
+	fireEvent.click(button("Review answer"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("North");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Save both");
 }
 
 it("validates structured answers, guards duplicate submission and retains lost receipts across recreation", async () => {
 	const { view, calls, state, connect } = pending();
 	const first = connect();
 	const app = render(view(first));
-	fireEvent.click(await screen.findByText("Send answer"));
+	fireEvent.click(await screen.findByText("Review answer"));
 	expect(screen.getByRole("alert")).toHaveTextContent("Instructions is required");
 	answer();
+	expect(calls).toHaveLength(0);
 	const submit = button("Send answer");
 	act(() => { fireEvent.click(submit); fireEvent.click(submit); });
 	await waitFor(() => expect(calls).toHaveLength(1));
@@ -488,7 +531,8 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	const next = connect();
 	const restored = render(view(next));
 	await screen.findByText(/Receipt unconfirmed/);
-	expect(button("Send answer")).toBeDisabled();
+	expect(button("Review answer")).toBeDisabled();
+	expect(screen.queryByText("Send answer")).toBeNull();
 	expect(screen.getByLabelText("Instructions")).toHaveValue("Save both");
 	state.chat.activities[0].status = "resolved";
 	state.chat.activities[0].detail = { ...form, resolvedBy: "provider" };
@@ -522,7 +566,8 @@ it("isolates a replacement request, even when Desktop wins during preflight", as
 	expect(screen.getByLabelText("Instructions")).toHaveValue("");
 	expect(screen.getByLabelText("North")).not.toBeChecked();
 	app.rerender(view());
-	expect(button("Send answer")).toBeDisabled();
+	expect(button("Review answer")).toBeDisabled();
+	expect(screen.queryByText("Send answer")).toBeNull();
 	expect(calls).toHaveLength(0);
 });
 
@@ -655,5 +700,48 @@ it("keeps the same permission review through an unrelated change but drops it on
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull(), { timeout: 2500 });
 	act(() => client.reconciled(client.version));
 	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it.each([false, true])("blocks a pending request during an unconfirmed interrupt (permission %s)", async approval => {
+	const { view, connect, calls } = pending(approval);
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	text("Keep this reply");
+	fireEvent.click(button("More"));
+	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button("Interrupt"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(500, {}));
+	act(() => client.reconciled(client.version));
+	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
+	expect(button(approval ? "Allow once" : "Review answer")).toBeDisabled();
+	expect(button("Queue message")).toBeDisabled();
+	fireEvent.keyDown(screen.getByLabelText(/^Message Codex/), { key: "Enter", ctrlKey: true });
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this reply");
+	expect(calls.map(call => call.op)).toEqual(["interruptSessionConversationTurn"]);
+});
+
+it.each(["Steer current turn", "Interrupt", "Review answer"])("drops %s review across reconnect without replay", async action => {
+	const { view, connect, calls, state } = pending();
+	state.chat.capabilities = ["steer"];
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Do not send on resume");
+	if (action === "Review answer") answer();
+	else {
+		fireEvent.click(button("More"));
+		fireEvent.click(button(action));
+	}
+	expect(screen.getByRole("dialog")).toBeVisible();
+	act(() => client.close());
+	app.rerender(view());
+	expect(screen.queryByRole("dialog")).toBeNull();
+	app.rerender(view(connect()));
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Do not send on resume");
 	expect(calls).toHaveLength(0);
 });

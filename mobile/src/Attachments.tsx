@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
-import { ChevronIcon, FileTextIcon, PaperclipIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
 import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
-import { Confirmation } from "./Surface";
+import { HeaderOptions } from "./Header";
+import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
 export function dispose(address: Address, entries: FileEntry[]) {
@@ -90,10 +91,7 @@ export function AttachmentRows<T extends FileEntry>({ files, preview, remove, di
 	});
 }
 
-export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true }: {
-	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; change: (files: FileEntry[]) => void;
-	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean;
-}) {
+function usePicker(address: Address, files: FileEntry[], change: (files: FileEntry[]) => void, status: (value: boolean) => void) {
 	const [error, report] = useState("");
 	const controller = useRef<AbortController | null>(null);
 	useEffect(() => () => controller.current?.abort(), []);
@@ -118,6 +116,14 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 			status(false);
 		}
 	}
+	return { pick, error, cancel: () => controller.current?.abort() };
+}
+
+export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true }: {
+	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; change: (files: FileEntry[]) => void;
+	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean;
+}) {
+	const { pick, error, cancel } = usePicker(address, files, change, status);
 	return <section className="attachments" aria-label="Attachments">
 		<AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name }) : saved?.(file)}
 			disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
@@ -125,7 +131,7 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 				dispose(address, [file]);
 			}} />
 		{pending ? <div className="row"><p role="status">Preparing files…</p>
-			<button className="ghost" onClick={() => controller.current?.abort()}>Cancel</button></div> :
+			<button className="ghost" onClick={cancel}>Cancel</button></div> :
 			allowPick && <button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
 				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}</button>}
 		{error && <p role="alert">{error}</p>}
@@ -141,7 +147,11 @@ interface ChatControls {
 	editor: RefObject<HTMLTextAreaElement | null>;
 	echo: (value?: Echo) => void;
 	interrupt?: ReactNode;
+	interruptStatus?: string;
 	target: string;
+	recipient: string;
+	feedback?: string;
+	clearFeedback: () => void;
 }
 export async function digest(payload: string) {
 	const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
@@ -172,8 +182,14 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const [pending, picking] = useState(false);
 	const [sending, lock] = useState(false);
 	const [error, report] = useState("");
-	const [notice, inform] = useState("");
-	const [guiding, confirmGuidance] = useState<string>();
+	const [expanded, expand] = useState(false);
+	const [reviewing, review] = useState(false);
+	const picker = usePicker(address, files, next => { change(next); report(""); }, picking);
+	const [guiding, confirmGuidance] = useState<{ turn: string; client: PairedClient }>();
+	useEffect(() => {
+		if (!files.length && !controls?.quote && !closed) review(false);
+		if (closed) expand(false);
+	}, [files.length, controls?.quote, closed]);
 	const [discarding, confirmDiscard] = useState(false);
 	const active = useRef<AbortController | null>(null);
 	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => client?.writable ?? false);
@@ -192,6 +208,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const steerable = running && controls.snapshot.capabilities?.includes("steer");
 	const busy = running || controls?.snapshot.controller === "busy";
 	const label = busy ? "Queue message" : "Send message";
+	useEffect(() => {
+		if (guiding && (closed || disabled || guiding.client !== client || guiding.client.signal.aborted ||
+			!steerable || guiding.turn !== running.id)) confirmGuidance(undefined);
+	}, [guiding, closed, disabled, client, writable, steerable, running?.id]);
 	function clear() {
 		dispose(address, files);
 		change(undefined);
@@ -214,23 +234,22 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			if (hash === attempt.hash && current.current === payload) clear();
 			else save(undefined);
 			report("");
-			inform("Message recorded");
-			controls.echo();
+			controls.echo({ id: attempt.id, text: "", steer: !!attempt.steer, status: "Message recorded" });
 		});
 		return () => { live = false; };
 	}, [controls?.snapshot, sending, attempt, payload]);
-	if (closed && !quote && !prompt && !files.length && !pending && !sending) return null;
+	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt) return null;
 	const readOnly = !!closed;
 	const oversized = tooLong(prompt, true, files);
 	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && !files.length;
 	async function send(steer = false) {
 		const recovery = !!attempt?.steer;
-		if (!client || active.current || (recovery ? !writable || !steer : blocked)) return;
+		if (!client || active.current || (recovery ? !writable || disabled || !steer : blocked)) return;
 		const controller = new AbortController();
 		active.current = controller;
+		controls?.clearFeedback();
 		report("");
-		inform("");
 		lock(true);
 		try {
 			try { await durable(); }
@@ -249,7 +268,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 				if (controller.signal.aborted) return;
 				if (retry && current.current === payload) clear();
 				else save(undefined);
-				inform("Guidance accepted");
+				controls?.echo({ id: attempt.id, text: "", steer: true, status: "Guidance accepted", activityId: body.activityId });
 				return;
 			}
 			if (retry && steer) {
@@ -268,10 +287,11 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 					if (!controller.signal.aborted) change(entries);
 				}, controller.signal);
 			if (controller.signal.aborted) return;
-			if (current.current === payload) clear();
-			else save(undefined);
+			if (current.current === payload) {
+				clear();
+				expand(false);
+			} else save(undefined);
 			controls?.echo({ ...echo, status: result.notice, activityId: result.activityId, turnId: result.turnId });
-			inform(result.notice);
 		} catch (error) {
 			if (!controller.signal.aborted && error instanceof HostError && (steer ? steerRefused(error, recovery) :
 				error.body?.code === "CHAT_EXCERPT_STALE")) save(undefined);
@@ -283,47 +303,80 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			lock(false);
 		}
 	}
-	return <section className={"composer" + (controls ? " reply" : "")}>
-		<fieldset disabled={sending && !controls}>
-			{!controls && <legend>Reply</legend>}
-			{closed && <p role="status">Chat is closed. Select unsent text to copy it or remove files below.</p>}
-			<small className="recipient">{controls ? controls.target : scope.project || "General Chat"} / {scope.owner}</small>
-			{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
-				<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
-			<DraftField scope={view} editor={controls?.editor} submit={controls && (() => send())} readOnly={readOnly} label="Message" />
-			<AttachmentList address={address} files={files} preview={open} allowPick={!readOnly} disabled={sending} pending={pending} status={picking}
-				checking={state === "checking"} expired={state === "expired"} change={next => { change(next); report(""); }} />
-		</fieldset>
+	const recipient = controls?.recipient ?? scope.owner;
+	const target = controls?.target ?? recipient;
+	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
+	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
+	const delivery = error || (attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "");
+	const status = [controls?.interruptStatus, delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
+	const guidanceReceipt = attempt?.steer && !sending &&
+		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
+	const extras = <>
+		{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
+			<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
+		<AttachmentRows files={files} preview={file => {
+			if (local(file)) open({ ...address, file: file.id, name: file.name });
+		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={file => {
+			change(files.filter(f => f !== file));
+			dispose(address, [file]);
+			report("");
+		}} />
+	</>;
+	const discard = <button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>;
+	const composer = <section className={"reply" + (expanded ? " writing" : "")} aria-label="Reply">
+		<div className="reply-context">
+			{status && <p role={error || validation ? "alert" : "status"}>{status}</p>}
+			{count && <button className="ghost included" aria-label={count + " · " + (files[0]?.name ?? quote?.text)} onClick={() => review(true)}>
+				<strong>{count}</strong><span>{files[0]?.name ?? quote?.text}</span><ChevronIcon direction="right" />
+			</button>}
+			{guidanceReceipt}
+			{sending && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
+			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
+		</div>
+		<div className="reply-line">
+			<button className="ghost" aria-label={picker.error ? "Retry selection" : "Attach files"}
+				disabled={sending || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
+			<DraftField scope={view} editor={controls?.editor} submit={() => send()} label={"Message " + target}
+				placeholder={"Message " + recipient} expanded={expanded} />
+			<button aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
+				disabled={blocked || attempt?.steer} onClick={() => send()}>{busy ? "Queue" : "Send"}</button>
+		</div>
+	</section>;
+	return <>
+		{readOnly ? <button className="ghost" onClick={() => review(true)}>
+			{attempt ? "Unconfirmed delivery" : "Unsent draft"} · View phone copy
+		</button> : <>
+			<HeaderOptions more>
+				<button className="ghost" onClick={() => expand(true)}>Expand reply</button>
+				{!attempt?.steer && steerable && !quote && <button className="ghost" aria-label="Steer current turn" disabled={blocked}
+					onClick={() => client && confirmGuidance({ turn: running.id, client })}>Steer current turn</button>}
+				{controls?.interrupt}
+				{attempt?.steer && discard}
+			</HeaderOptions>
+			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}>{composer}</Sheet> : composer}
+		</>}
+		{reviewing && (readOnly || count) && <Sheet title={readOnly ? "Phone copy" : "Included in reply"} close={() => review(false)}>
+			{readOnly && <>
+				<p>Chat is closed. Select unsent text to copy it or remove files below.</p>
+				{status && <p role="status">{status}</p>}
+				{prompt && <label>Select to copy<textarea readOnly value={prompt} /></label>}
+			</>}
+			{extras}
+			{readOnly && <>{guidanceReceipt}{discard}</>}
+		</Sheet>}
 		{viewer}
-		{guiding && <Confirmation title="Steer this turn?" confirmLabel="Send guidance"
+		{guiding && !readOnly && <Confirmation title="Steer this turn?" disabled={blocked} confirmLabel="Send guidance"
 			cancel={() => confirmGuidance(undefined)} confirm={() => {
 				confirmGuidance(undefined);
-				if (!steerable || running.id !== guiding || quote || blocked) report("The turn changed. Review your draft.");
+				if (!steerable || running.id !== guiding.turn || client !== guiding.client || quote || blocked) report("The turn changed. Review your draft.");
 				else void send(true);
 			}}>
 			Send this draft and any eligible queued messages, including those from Desktop or other devices, to the running agent now.
+			<br />{target}
 		</Confirmation>}
-		{oversized && <p role="alert">{chatLengthError}</p>}
-		{(readOnly || attempt?.steer) && <>
-			<button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>
-			{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
-				confirm={() => { clear(); confirmDiscard(false); }}>
-				Your unsaved edits and file selections will be lost. {attempt?.steer && "Guidance already delivered will stay on the host."}
-			</Confirmation>}
-		</>}
-		{state === "expired" && <p role="alert">{failure(new Error("STALE"))}</p>}
-		{error && <p role="alert">{error}</p>}
-		{notice && <p role="status">{notice}</p>}
-		{!writable && <small>Waiting for a verified connection. Your draft stays here.</small>}
-		{attempt && !error && !sending && <small>Previous attempt unconfirmed. Check the host before sending.</small>}
-		{sending ? <div className="row"><p role="status">Submitting…</p>
-			<button className="ghost" onClick={() => active.current?.abort()}>Cancel</button></div> :
-			<div className="send-actions">
-				{controls?.interrupt}
-				{attempt?.steer ? <button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button> :
-					steerable && !quote && <button className="secondary" aria-label="Steer current turn" disabled={blocked}
-						onClick={() => confirmGuidance(running.id)}>Steer</button>}
-				<button disabled={blocked || attempt?.steer} onClick={() => send()}>{error && !attempt?.steer && "Retry · "}{label}</button>
-			</div>}
-	</section>;
+		{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
+			confirm={() => { clear(); confirmDiscard(false); review(false); }}>
+			Your unsaved edits and file selections will be lost. {attempt?.steer && "Guidance already delivered will stay on the host."}
+		</Confirmation>}
+	</>;
 }

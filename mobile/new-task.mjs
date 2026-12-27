@@ -195,7 +195,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await button("Check original receipt").click();
 	await button("Review retry").click();
 	await start.click();
-	await field("Message").waitFor();
+	await page.getByRole("textbox", { name: /^Message / }).waitFor();
 	const [first, retry] = await writes();
 	assert.deepEqual(first, retry);
 	assert.deepEqual(first.ids, ["one", "two"]);
@@ -236,7 +236,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.equal(sent[2].body.workflowPanelKey, "panel");
 	assert.ok(!await page.evaluate(() => sessionStorage.getItem("view").includes("new-review")));
 	await page.reload();
-	await field("Message").waitFor();
+	await page.getByRole("textbox", { name: /^Message / }).waitFor();
 	assert.deepEqual(await writes(), []);
 	await back();
 	assert.equal(await brief.count(), 0);

@@ -106,7 +106,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const fields = approval ? undefined : question(detail);
 	const access = approval ? permission(detail) : undefined;
 	const draft = answers.drafts[key] ?? { values: {} };
-	const [review, setReview] = useState<{ id: string; client: PairedClient }>();
+	const [review, setReview] = useState<{ id?: string; client: PairedClient; detail: string; answer?: Answers }>();
 	const [error, report] = useState("");
 	const [busy, setBusy] = useState(false);
 	const receiptScope = { project: scope.project, instance: instance(lead), agent: scope.instance, form: "receipt", version: item.id };
@@ -121,24 +121,35 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		item.turnId === activeTurn(chat)?.id && Number.isSafeInteger(item.revision);
 	const eligible = current && !busy && !receipt;
 	const allowed = enabled && eligible;
-	const decision = eligible && review && review.client === client ? access?.decisions.find(d => d.id === review.id) : undefined;
+	const reviewing = eligible && review && review.client === client && review.detail === JSON.stringify(detail);
+	const decision = reviewing ? access?.decisions.find(d => d.id === review.id) : undefined;
+	const answer = reviewing && fields && review.answer;
 	useEffect(() => {
 		// A first tap can arrive before the mount effect runs. Only discard
 		// the review this render actually saw become invalid.
-		if (review && !decision) setReview(current => current === review ? undefined : current);
+		if (review && !decision && !answer) setReview(current => current === review ? undefined : current);
 		if (!pending && saved) setReceipt(undefined);
-	}, [review, decision?.id, pending, saved]);
-	const context = <small>{title(lead)} · {lead.id}<br />{agent(row)} · {row.id}{row.taskParentId && " · " + title(row)}</small>;
+	}, [review, decision?.id, answer, pending, saved]);
+	const context = <small>{title(lead)} · {lead.id}{row.taskParentId ? <><br />Child · {agent(row)} · {title(row)} · {row.id}</> :
+		" · " + agent(row)}</small>;
+	const evidence = access?.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>;
 	const action = access && <>
 		<strong>{access.tool}</strong>
 		<pre tabIndex={0}>{access.command}</pre>
 		<small>Working directory</small><code className="working-directory">{access.cwd}</code>
 		{access.reason && <p>{access.reason}</p>}
-		{access.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>}
+		{evidence && <details><summary>Tool input</summary>{evidence}</details>}
 	</>;
+	function reviewAnswer() {
+		if (!client || !allowed || !fields) return;
+		const result = validate(fields, draft.values);
+		if (result.errors.length) { report(result.errors.join(" ")); return; }
+		report("");
+		setReview({ client, detail: JSON.stringify(detail), answer: result.content });
+	}
 	async function submit() {
-		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!fields && !decision)) return;
-		const result = fields && validate(fields, draft.values);
+		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!answer && !decision)) return;
+		const result = answer && fields ? validate(fields, answer) : undefined;
 		if (result?.errors.length) { report(result.errors.join(" ")); return; }
 		const version = client.version;
 		const controller = new AbortController();
@@ -180,7 +191,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	if (!pending) return <section className="request">
 		<strong>{prompt}</strong>
 		<small>{string(detail?.decision) ?? string(detail?.action) ?? item.status}{by && " · " + by}</small>
-		{!!detail?.content && <pre>{JSON.stringify(detail.content, null, 2)}</pre>}
+		{!!detail?.content && <details><summary>View answer</summary><pre>{JSON.stringify(detail.content, null, 2)}</pre></details>}
 	</section>;
 	return <section className="request pending" aria-label={approval ? "Permission request" : "Agent question"}>
 		{context}
@@ -193,12 +204,27 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 						{fields.map(field => <AnswerField key={field.name} field={field} draft={draft} prompt={prompt} scope={{ ...answers.scope, version: key }}
 							edit={next => { answers.update(key, next); report(""); }} />)}
 					</fieldset>
-					<button disabled={!allowed} onClick={submit}>Send answer</button>
+					<button disabled={!allowed} onClick={reviewAnswer}>Review answer</button>
+					{answer && <Sheet title="Review answer" close={() => setReview(undefined)} small>
+						{context}<strong>{prompt}</strong>
+						{fields.map(({ name, label, options }) => {
+							const value = answer[name];
+							if (value === undefined) return null;
+							const choices = Array.isArray(value) ? value : [value];
+							return <div key={name}><small>{label}</small>
+								{choices.map(choice => <p key={String(choice)} className="answer-summary">
+									{typeof choice === "boolean" ? choice ? "Yes" : "No" :
+										options?.find(option => option.value === choice)?.label ?? choice}
+								</p>)}
+							</div>;
+						})}
+						<button disabled={!allowed} onClick={submit}>Send answer</button>
+					</Sheet>}
 				</>}
 				{action}
 				{access && <div className="actions">{access.decisions.map(option =>
 					<button key={option.id} className={option.allow ? "" : "danger"} disabled={!allowed}
-						onClick={() => client && setReview({ id: option.id, client })}>{option.label}</button>)}</div>}
+						onClick={() => client && setReview({ id: option.id, client, detail: JSON.stringify(detail) })}>{option.label}</button>)}</div>}
 				{decision && <Sheet title={decision.label + "?"} close={() => setReview(undefined)} small>
 					{context}{action}<p>This applies only to the displayed request.</p>
 					<button disabled={!allowed} onClick={submit}>{decision.label}</button>

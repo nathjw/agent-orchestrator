@@ -151,7 +151,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await page.getByText("Check how storage limits affect saved maps.").waitFor();
 	await capture("run-chat");
 	// An active reply alongside a decision stays in front across a fold.
-	const reply = page.getByRole("textbox", { name: "Message", exact: true });
+	const reply = page.getByRole("textbox", { name: /^Message / });
 	for (const offline of [false, true]) {
 		await reply.fill("Preserve this reply");
 		await reply.press("End");
@@ -161,7 +161,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 				window.runLab.offline = true;
 				window.disconnect();
 			});
-			await page.getByText(/Waiting for a verified connection/).waitFor();
+			await page.getByText(/Last known data/).waitFor();
 		}
 		await cover();
 		await page.waitForFunction(() => !document.querySelector(".dual"));

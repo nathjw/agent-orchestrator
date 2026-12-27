@@ -43,13 +43,24 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await resize(692, 716);
 	}
 	await task.click();
-	const input = page.getByRole("textbox", { name: "Message", exact: true });
+	const input = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await input.fill("Use the footbridge.");
 	const chat = page.getByRole("region", { name: "Conversation" });
 	for (const [width, height] of [...sizes, [692, 457], [320, 680]]) {
 		await resize(width, height, 1, height === 457);
 		await measure("Chat", chat, before);
 		await screenshot("chat");
+		if (!before) {
+			assert.equal(await input.getAttribute("aria-label"), "Message Codex · Survey creek crossings · river-200");
+			assert.equal((await page.locator(".reply").boundingBox()).height, 60);
+			for (const el of [button("Attach files"), input, button("Queue message")]) {
+				assert.ok(await el.evaluate(node => {
+					const r = node.getBoundingClientRect();
+					return r.height === 48 && r.width >= 48 && [r.top + 2, r.bottom - 2].every(y =>
+						node.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+				}));
+			}
+		}
 	}
 	await resize(351, 758);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
@@ -168,7 +179,11 @@ export async function measure(label, locator, before = false) {
 		assert.ok(metrics.touch && metrics.edges);
 		if (label === "Tasks") assert.ok(metrics.y <= 96);
 		if (label === "Queue") assert.ok(metrics.y <= 120);
-		if (label === "Chat") assert.equal(metrics.y, metrics.header);
+		if (label === "Chat") {
+			assert.equal(metrics.y, metrics.header);
+			assert.ok(metrics.visible / metrics.window[1] >= (metrics.window[1] === 457 ? .7 : .8));
+		}
+		if (label === "Reconnecting") assert.ok(metrics.visible / metrics.window[1] >= .75);
 		if (label === "Completed") {
 			assert.equal(metrics.header, 52);
 			assert.ok(metrics.visible / metrics.window[1] >= .9);

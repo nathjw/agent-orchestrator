@@ -19,6 +19,20 @@ export function chatHost() {
 	const writes = [];
 	let turn = { id: "active", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
 	window.chatWrites = writes;
+	window.inspectionUpdate = () => messages.push({ ...messages[1], id: "update", sequence: messages.length + 1,
+		text: "Review in progress." });
+	window.inspection = () => {
+		const steps = Array.from({ length: 64 }, (_, i) => ({
+			kind: "activity", activityKind: "command", id: "step" + i, sequence: messages.length + i + 1,
+			status: "completed", summary: "Check waypoint " + i, detail: { output: "Crossing " + i + " is open." },
+		}));
+		const first = { ...messages[1], id: "long", sequence: steps.at(-1).sequence + 1,
+			senderDisplayName: "Survey team · " + "Northern region ".repeat(6),
+			text: "A full report follows.\n\n" + "The northern footbridge is marked and open. ".repeat(120) +
+				"\n\n| Check | Revision | Status | Required |\n|---|---|---|---|\n| Android | 9f8b45fa12345678 | Superseded | Indirectly |" };
+		messages.push(...steps, first, { ...messages[1], id: "last", sequence: first.sequence + 1, text: "All checks accounted for." });
+		window.burstEvents();
+	};
 	window.burst = () => {
 		const last = messages.at(-1);
 		for (let n = 0; n < 100; n++) {
@@ -33,7 +47,8 @@ export function chatHost() {
 			const page = messages.slice(Math.max(0, before - 12), before);
 			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn],
 				capabilities: ["steer"], controller: turn.state === "running" ? "busy" : "ready",
-				messages: page, activities: [], oldestSequence: page[0].sequence, latestSequence: messages.length,
+				messages: page.filter(m => m.kind === "message"), activities: page.filter(m => m.kind === "activity"),
+				oldestSequence: page[0].sequence, latestSequence: messages.length,
 				hasMoreBefore: page[0].sequence > 1 };
 		}
 		if (op === "stageSessionAttachments")
@@ -62,7 +77,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();
-	const editor = page.getByRole("textbox", { name: "Message", exact: true });
+	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await editor.fill("Use the bridge and keep the ford marked closed.");
 	if (before) {
 		await capture("before-compact");
@@ -83,12 +98,63 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Read the field report").click();
 	await page.locator(".companion").getByText(/Revision 3/).waitFor();
 	await editor.focus();
-	await capture("chat-expanded");
-	await back();
+	await capture("chat-evidence");
+	await editor.evaluate(el => el.setSelectionRange(2, 9));
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
 	await cover();
+	await button("Back to evidence").waitFor();
+	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 2, 9]);
+	await editor.press("Control+Enter");
+	assert.ok(await button("Queue message").isDisabled());
+	await back();
+	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
+	await page.getByRole("dialog").getByText(/Revision 3/).waitFor();
+	await back();
+	// An explicit tap while folded should open the linked version before Back.
+	await unfold();
+	await button("Read the field report").tap();
+	const companion = page.locator(".companion");
+	await companion.getByText(/Revision 3/).waitFor();
+	await companion.getByRole("combobox").selectOption("2");
+	await companion.getByText(/Revision 2/).waitFor();
+	await editor.focus();
+	await cover();
+	await button("Back to evidence").waitFor();
+	await button("Read the field report").tap();
+	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await back();
+	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
+	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);
 	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await editor.fill("Review these routes.");
+	await editor.press("End");
+	await editor.press("Enter");
+	await editor.pressSequentially("Include distances.");
+	assert.equal(await editor.inputValue(), "Review these routes.\nInclude distances.");
+	assert.ok((await editor.boundingBox()).height > 48);
+	await editor.fill("Long line of survey data.\n".repeat(80));
+	await editor.press("Control+End");
+	await editor.press("x");
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".reply textarea");
+		return el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 16;
+	});
+	await editor.press("Shift+ArrowLeft");
+	await button("More").click();
+	await button("Expand reply").click();
+	assert.ok((await editor.boundingBox()).height > 500);
+	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd)]), [true, "x"]);
+	await capture("chat-writing");
+	await back();
+	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd)]), [true, "x"]);
+	await editor.fill("Use the bridge and keep the ford marked closed.");
 	await pane.evaluate(el => { el.scrollTop = 0; });
 	await button(/Latest/).waitFor();
+	const latest = await button(/Latest/).boundingBox();
+	const reading = await pane.boundingBox();
+	assert.ok(reading.y + reading.height <= latest.y && latest.y + latest.height <= (await editor.boundingBox()).y);
 	const initial = await anchor();
 	await button("Earlier messages").click();
 	await pane.locator('[data-anchor="m156"]').waitFor();
@@ -125,6 +191,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	const quote = pane.locator('[data-anchor="m177"]').getByText("Quote");
 	await page.evaluate(() => window.getSelection().removeAllRanges());
 	await quote.click();
+	await button(/^Quote · /).click();
 	assert.equal((await page.locator(".quoted blockquote").textContent()).replace(/\s+/g, " "),
 		"The northern footbridge is open. The lower ford is still underwater. " +
 		"const route = crossings.filter(point => point.status === 'open'); Read the field report");
@@ -138,9 +205,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	const activeQuote = pane.locator('[data-anchor="m179"]').getByText("Quote");
 	assert.equal(await activeQuote.count(), 0);
 	await quote.click();
+	await button(/^Quote · /).click();
 	assert.equal(await page.locator(".quoted blockquote").textContent(), "northern footbridge");
+	await back();
 	await button("Attach files").click();
+	await button(/2 files/).click();
 	await button(/Preview Field report/).waitFor();
+	await capture("chat-included");
+	await back();
 	await unfold();
 	await page.evaluate(() => {
 		window.aoWindow = { scale: 1.4, ime: true };
@@ -152,9 +224,11 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
+	await button("More").click();
 	await button("Interrupt").click();
 	await back();
 	assert.equal(await page.evaluate(() => window.chatWrites.length), 0);
+	await button("More").click();
 	await button("Interrupt").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Interrupt", exact: true }).click();
 	await button("Send message").waitFor();
@@ -166,5 +240,46 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(writes[1].args.excerpts, [{ conversationId: "field", messageId: "m177", revision: 1, text: "northern footbridge" }]);
 	assert.match(writes[1].args.text, /attachment-one.md/);
 	assert.equal(await editor.inputValue(), "");
+	await page.evaluate(() => window.inspection());
+	const table = pane.locator(".table-scroll");
+	await table.waitFor();
+	assert.ok(await table.evaluate(el => el.scrollWidth > el.clientWidth && el.parentElement.scrollWidth === el.parentElement.clientWidth &&
+		[...el.querySelectorAll("td")].every(td => td.offsetHeight < 48)));
+	await table.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+	assert.ok(await table.evaluate(el => el.scrollLeft > 0));
+	if (await button(/Latest/).isVisible()) await button(/Latest/).click();
+	await page.waitForFunction(() => {
+		const pane = document.querySelector(".thread .reading");
+		return pane.scrollHeight - pane.scrollTop - pane.clientHeight < 2;
+	});
+	await pane.locator('[data-anchor="last"] p').evaluate(el => {
+		const range = new Range();
+		range.selectNodeContents(el);
+		window.getSelection().removeAllRanges();
+		window.getSelection().addRange(range);
+	});
+	const selected = await anchor();
+	await page.evaluate(() => { window.inspectionUpdate(); window.burstEvents(); });
+	await pane.getByText("Review in progress.").waitFor();
+	assert.deepEqual(await anchor(), selected);
+	assert.equal(await page.evaluate(() => window.getSelection().toString()), "All checks accounted for.");
+	await page.evaluate(() => window.getSelection().removeAllRanges());
+	await button(/Latest/).click();
+	await table.scrollIntoViewIfNeeded();
+	await capture("chat-table");
+	const steps = pane.getByText("64 steps · completed");
+	await steps.click();
+	const details = pane.locator("details[open]");
+	await details.getByText("Check waypoint 63", { exact: true }).waitFor();
+	assert.deepEqual(await details.locator("strong").allTextContents(), Array.from({ length: 64 }, (_, i) => "Check waypoint " + i));
+	await details.getByText("Check waypoint 32").evaluate(el => el.scrollIntoView({ block: "center" }));
+	const offset = await anchor();
+	await page.evaluate(() => { window.burst(); window.burstEvents(); });
+	await pane.locator('[data-anchor="update"]').getByText(/97 98 99/).waitFor();
+	assert.deepEqual(await anchor(), offset);
+	await unfold();
+	await cover();
+	assert.equal(await details.count(), 1);
+	assert.equal(await page.evaluate(() => window.chatWrites.length), 2);
 	console.log("Paged chat, live revisions, anchor, fold, selection, evidence, interrupt, quote and attached send passed");
 }

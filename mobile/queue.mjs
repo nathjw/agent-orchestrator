@@ -171,7 +171,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await unfold();
 	await capture("queue-expanded");
 	await button(/Open lead task/).click();
-	await page.getByLabel("Message", { exact: true }).waitFor();
+	await page.getByLabel(/^Message /).waitFor();
 	await button(/^Choose view/).click();
 	await button("Results").click();
 	await button(/View queue item/).click();
