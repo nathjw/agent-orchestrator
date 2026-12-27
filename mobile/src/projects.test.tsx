@@ -26,9 +26,9 @@ function setup() {
 			receiver.onmessage!(new MessageEvent("message", { data: JSON.stringify({ v: 1, ...value }) }));
 		});
 	}
-	async function connected(label: string) {
+	async function connected(label: string, hosts = initial.hosts) {
 		await respond(port, { id: probes().at(-1)!.id, generation: String(probes().length).repeat(36),
-			result: { ...initial, error: "" } });
+			result: { ...initial, hosts, error: "" } });
 		expect(operations.at(-1)?.op).toBe("events");
 		await respond(api, { ...operations.at(-1), event: { type: "cursor", seq: "0" } });
 		await act(() => vi.advanceTimersByTimeAsync(500));
@@ -38,6 +38,24 @@ function setup() {
 	}
 	return { host, initial, port, api, app, probes, respond, connected, operations, control };
 }
+
+it.each([{ failure: "IDENTITY" }, { status: 421, body: {} }])("keeps live identity failure %j in host settings", async failure => {
+	const { host, api, respond, connected, operations } = setup();
+	const other = { ...host, label: "Office", address: "https://office.invalid", handle: "b".repeat(36) };
+	await connected("First", [host, other]);
+	await respond(api, { ...operations.findLast(op => op.op === "events"), ...failure });
+	const reason = "Host identity changed. Verify the address.";
+	expect(screen.getByText(reason)).toBeVisible();
+	fireEvent.click(screen.getByLabelText("Settings for Lab"));
+	expect(screen.getByRole("banner")).toHaveTextContent("Check connection");
+	expect(screen.getByText(reason)).toBeVisible();
+	expect(screen.queryByText("Verified", { selector: "p" })).toBeNull();
+	header("Close");
+	fireEvent.click(screen.getByLabelText("Settings for Office"));
+	expect(screen.getByRole("banner")).toHaveTextContent("OfficeVerified");
+	expect(screen.getByText("Verified", { selector: "p" })).toBeVisible();
+	expect(screen.queryByText(reason)).toBeNull();
+});
 
 it("keeps a revocation storage warning after a successful in-memory host refresh", async () => {
 	const { host, initial, port, api, probes, respond, connected, operations } = setup();

@@ -48,7 +48,7 @@ export function presentation(row: Session) {
 }
 
 export type Task = Extract<Detail, { kind: "task" }>;
-type TaskTarget = Partial<Omit<Task, "kind" | "sessionId" | "instance" | "agent" | "agentInstance">>;
+type TaskTarget = Partial<Omit<Task, "kind" | "sessionId" | "instance" | "agent" | "agentInstance" | "orchestrator">>;
 
 export const hasChatPin = (target: TaskTarget) => !!(target.conversationId || target.turnId || target.messageId);
 
@@ -58,7 +58,7 @@ export function taskRoute(lead: Session, target: TaskTarget = {}, child?: Sessio
 		target.runId || target.stepId || target.version || target.evidence || target.gateRevision ? "Run" :
 		hasChatPin(target) || row.mode === "chat" ? "Chat" : "Summary");
 	return { ...target, kind: "task", sessionId: lead.id, instance: instance(lead), agent: row.id,
-		agentInstance: child && instance(child), tab };
+		agentInstance: child && instance(child), orchestrator: lead.kind === "orchestrator" || undefined, tab };
 }
 
 export function listRoute(row: Session, decision: boolean, delivered: boolean) {

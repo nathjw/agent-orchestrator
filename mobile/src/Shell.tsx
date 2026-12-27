@@ -13,7 +13,7 @@ const destinations = ["Inbox", "Tasks", "Queue"] as const;
 type Destination = typeof destinations[number];
 export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
-	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
+	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
 		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
@@ -54,7 +54,7 @@ function sameDrawerTarget(current: Record<string, unknown> | undefined, target: 
 
 export function Shell({ tools, chooser, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete, partial }: {
 	chooser?: { content: ReactNode; close: () => void; searching: boolean; search: (open: boolean) => void };
-	tools?: (nav: Navigation) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+	tools?: (nav: Navigation, current?: string) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	attentionCount?: number; otherCount?: number; incomplete?: boolean; partial?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
@@ -227,7 +227,8 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
 	const backLabel = backToEvidence || showSide && !dual ? "Back to evidence" : editor ? "Close" :
 		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
-	const tool = detail?.kind === "settings" ? detail.page : undefined;
+	const tool = detail?.kind === "settings" ? detail.page :
+		detail?.kind === "task" && detail.orchestrator ? "orchestrator" : undefined;
 	const drawer = <>
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
 			aria-current={chooser ? "page" : undefined}
@@ -256,7 +257,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			if (sameDrawerTarget(detail, next)) return;
 			const menu = content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]");
 			leave(() => navigation.open(next, menu ?? undefined));
-		} })}
+		} }, chooser ? undefined : tool)}
 	</>;
 	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor}
 		searching={chooser?.searching ?? searching} search={chooser?.search ?? search} count={"Inbox · " + announcement}

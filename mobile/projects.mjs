@@ -99,6 +99,27 @@ export async function checkProjects({ page, button, back, before, capture }) {
 	}
 	await button(/^Choose view · Tasks/).waitFor();
 	if (!before) {
+		await resize(351, 758);
+		await choose();
+		const pane = page.getByRole("region", { name: "Projects" });
+		const target = button("Project 40");
+		await target.evaluate(el => el.scrollIntoView({ block: "end" }));
+		const offset = await pane.evaluate(el => el.scrollTop);
+		assert.ok(offset > 0);
+		await page.waitForFunction(top => JSON.parse(sessionStorage.view).entries.some(([, value]) => value?.top === top), offset);
+		await page.reload();
+		await target.waitFor();
+		await resize(351, 758);
+		assert.equal(await pane.evaluate(el => el.scrollTop), offset);
+		await target.click();
+		await choose();
+		assert.equal(await target.getAttribute("aria-pressed"), "true");
+		assert.equal(await pane.evaluate(el => el.scrollTop), 0);
+		assert.ok((await target.boundingBox()).y <= 96);
+		const request = button(/^River Atlas.*1 request/);
+		assert.ok((await request.boundingBox()).y < 180);
+		await request.click();
+
 		await open("Settings");
 		const manage = button(/^Manage hosts/);
 		await manage.click();

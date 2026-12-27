@@ -1,7 +1,7 @@
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { CheckIcon, ChevronIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, connection } from "./Header";
-import { ReadingPane, useView } from "./Workspace";
+import { ReadingPane, useClearView, useView } from "./Workspace";
 import { inboxCount, type InboxQuery } from "./inboxModel";
 import type { SnapshotData } from "./foreground";
 import type { Host } from "./hosts";
@@ -37,6 +37,7 @@ export function Projects({ host, counts, active, name, selected, missing, choose
 	inbox: InboxQuery; choose: (project: string) => void; manage: () => void; refresh: () => void;
 	search: ReturnType<typeof useProjectSearch>;
 }) {
+	const clear = useClearView();
 	const term = search.query.trim().toLowerCase();
 	const priority = (id: string) => id === selected ? 2 : counts.has(id) ? 1 : 0;
 	const rows = active.map(p => ({ id: p.id, label: name(p), missingFolder: p.folderMissing }));
@@ -46,7 +47,10 @@ export function Projects({ host, counts, active, name, selected, missing, choose
 	function row(id: string, label: string, missingFolder = false) {
 		const count = counts.get(id);
 		const current = selected === id;
-		return <button key={id} data-anchor={id} className="task-row" aria-pressed={current} onClick={() => choose(id)}>
+		return <button key={id} data-anchor={id} className="task-row" aria-pressed={current} onClick={() => {
+			if (!current) clear(scope, "anchor");
+			choose(id);
+		}}>
 			{id ? <WorkspaceIcon name="folder" /> : <MessageSquareIcon />}
 			<span><strong>{label}</strong>
 				{count && <small className="task-status attention">{inboxCount(inbox, count)} {count === 1 && !inbox.value?.more ? "request" : "requests"}</small>}

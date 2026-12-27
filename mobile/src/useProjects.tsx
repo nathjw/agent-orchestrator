@@ -77,7 +77,8 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	}, []);
 
 	return {
-		pause, client, writable, failure, data: data?.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? data : undefined,
+		pause, client, writable, failure: connectionFailure(failure),
+		data: data?.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? data : undefined,
 		bind(value?: string) {
 			setFailure(undefined);
 			if (!document.hidden) bind(value);
@@ -85,13 +86,21 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	};
 }
 
+function connectionFailure(failure?: HostError): { status: Host["status"]; reason: string } | undefined {
+	if (!failure) return;
+	if (failure.failure === "IDENTITY" || failure.status === 421) {
+		return { status: "IDENTITY", reason: "Host identity changed. Verify the address." };
+	}
+	const reason = failure.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
+		failure.failure === "LIMIT" ? "The host response is too large for this phone." :
+		failure.status === 401 || failure.status === 403 ? "Access denied. Check this phone’s pairing." :
+		"Live updates unavailable.";
+	return { status: "OFFLINE", reason };
+}
+
 export function ProjectStatus({ feed }: { feed: ReturnType<typeof useProjects> }) {
 	const { data, client, writable, failure } = feed;
-	const reason = failure?.unsupported ? `This host doesn’t support ${failure.operation}. Update AO on the host.` :
-		failure?.failure === "LIMIT" ? "The host response is too large for this phone." :
-		failure?.failure === "IDENTITY" || failure?.status === 421 ? "Host identity changed. Verify the address." :
-		failure?.status === 401 || failure?.status === 403 ? "Access denied. Check this phone’s pairing." :
-		failure ? "Live updates unavailable." : "";
+	const reason = failure?.reason;
 	if (!data && !client && !reason) return null;
 	return <div role="status">
 		{reason && <p>{reason}</p>}

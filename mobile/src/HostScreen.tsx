@@ -338,9 +338,11 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		field?.scrollIntoView?.({ block: "nearest" });
 	}, [size, main, showing]);
 
-	const disconnected = feed.failure && selected?.status === "ONLINE";
+	const disconnected = selected?.status === "ONLINE" ? feed.failure : undefined;
 	const displayed = selected && { ...selected, label: hostIdentity(selected, hosts),
-		status: disconnected ? "OFFLINE" as const : selected.status };
+		status: disconnected?.status ?? selected.status };
+	const frameHost = visibleHandle === active ? displayed : editing;
+	const editorMessage = editing && (editing.handle === active && disconnected ? disconnected.reason : messages[editing.status]);
 	const fields = { label: draft.label.trim(), address: draft.address.trim(), trusted: draft.trusted };
 	const canSubmit = !!fields.label && !!recoverableAddress(fields.address) && (fields.trusted || !requiresTrust(fields.address, editing));
 	const progress = busy === "pair" ? "Pairing and checking access…" :
@@ -393,7 +395,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				</> : <>
 					<h1 tabIndex={-1}>Host settings</h1>
 					<small>{editing.label} · <bdi>{editing.address}</bdi></small>
-					{error !== messages[editing.status] && <p>{messages[editing.status]}</p>}
+					{error !== editorMessage && <p>{editorMessage}</p>}
 					<form onSubmit={e => { e.preventDefault(); if (canSubmit) void run({ op: "save", handle: editing.handle, ...fields }); }}>
 						<HostFields draft={draft} original={editing} disabled={editingLocked} update={patch => setDraft({ ...draft, ...patch })} />
 						{status}
@@ -428,7 +430,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				}}
 				reconnect={() => run({ op: "reconnect", handle: active })}
 				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
-			<Frame host={editing ?? (pairing ? undefined : displayed)} dual={wide} editor={showing && !!hosts.length}
+			<Frame host={frameHost} dual={wide} editor={showing && !!hosts.length}
 				back={showing && hosts.length ? { label: "Close", run: back } :
 					!draftsUnavailable && managing && feed.data ? { label: "Return to workspace", run: back } : undefined}>
 				<main ref={setMain} className={spansFold ? "hosts folded" : "hosts"}>

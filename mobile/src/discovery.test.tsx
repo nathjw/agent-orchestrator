@@ -258,6 +258,26 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByLabelText(/Reference/)).toHaveValue("Home / https://example.invalid / same");
 });
 
+it("marks only Project orchestrator current after resolving it from Queue", async () => {
+	const { respond, view } = paired();
+	const lead = { ...task, kind: "orchestrator" };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	menu("Queue");
+	await respond("getProjectWorkQueue", queue);
+	menu("Project orchestrator");
+	await respond("listSessions", { sessions: [lead] });
+	await respond("getSession", { session: lead });
+	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+	header("Menu");
+	const drawer = within(screen.getByRole("dialog", { name: "Menu" }));
+	expect(drawer.getAllByRole("button", { current: "page" })).toHaveLength(1);
+	expect(drawer.getByRole("button", { name: "Project orchestrator" })).toHaveAttribute("aria-current", "page");
+	back();
+	back();
+	expect(button(/^Choose view · Queue/)).toBeVisible();
+});
+
 it.each(["same Chat", "different instance", "Summary"])("returns through the right history after two orchestrator lookups from %s", async previous => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" as const };

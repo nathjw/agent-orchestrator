@@ -28,13 +28,12 @@ interface Props {
 	warning: string;
 }
 
-function ProjectTools({ project, nav, general, switching }: {
-	project: string; nav: Navigation; general: () => void; switching: boolean;
+function ProjectTools({ project, nav, general, current }: {
+	project: string; nav: Navigation; general: () => void; current?: string;
 }) {
 	const guard = useLeaveGuard();
-	const detail = nav.route.detail;
 	function link(page: string, label: string, icon: React.ReactNode) {
-		return <button className="ghost" aria-current={!switching && detail?.kind === "settings" && detail.page === page ? "page" : undefined}
+		return <button className="ghost" aria-current={current === page ? "page" : undefined}
 			onClick={() => nav.open({ kind: "settings", page })}>{icon}{label}</button>;
 	}
 	return <div className="project-tools">
@@ -160,7 +159,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 				save(destination?.from !== undefined ? { id: destination.from } : undefined);
 				return true;
 			}}
-			tools={nav => <ProjectTools project={id} nav={nav} switching={switching} general={() => { closeProjects(); save({ id: "", from: id }); }} />}
+			tools={(nav, tool) => <ProjectTools project={id} nav={nav} current={tool} general={() => { closeProjects(); save({ id: "", from: id }); }} />}
 			screens={{
 				Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
 					other={other} switchProject={(next, inboxSource) => save({ id: next, from: id, inboxSource })} />, detail },
