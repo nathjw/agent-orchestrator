@@ -14,6 +14,11 @@ export function savedHost({ filename, pin }) {
 		window.queueReply = (op, args, reply) => {
 			if (op !== "downloadWorkQueueAttachment") return original(op, args, reply);
 			lab.downloads.push(args);
+			if (lab.conflict) {
+				lab.conflict = false;
+				reply({ status: 409, body: { code: "WORK_QUEUE_ATTACHMENT_CHANGED" } });
+				return true;
+			}
 			const text = "# Field survey\nReview the proposed route before authorising work.\n\n## Creek crossings\n" +
 				"- Check clearance at the north bridge.\n- Avoid the flooded ford.\n\n" +
 				"**Record** each closure and the nearest safe alternative.\n\n" +
@@ -165,11 +170,24 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 		assert.ok(await review.isVisible());
 	}
 	if (before) return;
+	// The server can detect a changed file before the foreground stream
+	// changes. A refresh may still return the same revision and descriptor.
+	const reads = () => page.evaluate(() => window.calls.filter(op => op === "getWorkQueueItem").length);
+	const prior = await reads();
+	await page.evaluate(() => { window.editorLab.conflict = true; });
+	await saved.tap();
+	await page.getByText(/The item or saved file changed/).waitFor();
+	await metrics(false);
+	assert.ok(await reads() > prior);
+	assert.equal(await button("Retry preview").count(), 0);
+	await inspect(7);
+	await returnTo(saved);
+	assert.ok(await review.isVisible());
 	await open();
 	await contents.evaluate(el => el.scrollTop = 620);
 	await page.waitForFunction(() => JSON.parse(sessionStorage.view).entries.some(([, value]) =>
 		value?.item?.startsWith("line-") && value.top > 500));
-	await inspect(7);
+	await inspect(8);
 	await page.reload();
 	await button("Recheck preview").waitFor();
 	await inspect(0);

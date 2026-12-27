@@ -18,12 +18,13 @@ export interface Artifact {
 	pinned?: boolean; instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
-interface QueueFile { handle: string; generation?: string; download: QueueDownload }
+interface QueueFile { handle: string; generation?: string; download: QueueDownload; invalid?: boolean }
 interface QueueSelection {
 	handle: string;
 	item?: Pick<Item, "id" | "projectId" | "revision" | "createdAt" | "attachments">;
 	revision: number;
 	files?: FileEntry[];
+	refresh: () => void;
 }
 type Target = Artifact | LocalFile | QueueFile;
 
@@ -135,7 +136,9 @@ export function DocumentText({ text, markdown }: { text: string; markdown: boole
 	});
 }
 
-function Reader({ api, target, version, tools = true }: { api: PairedClient; target: Target; version?: Version; tools?: boolean }) {
+function Reader({ api, target, version, tools = true, onConflict }: {
+	api: PairedClient; target: Target; version?: Version; tools?: boolean; onConflict?: () => void;
+}) {
 	const local = "file" in target;
 	const saved = "download" in target;
 	const name = local ? target.name : saved ? target.download.name : target.path;
@@ -163,7 +166,14 @@ function Reader({ api, target, version, tools = true }: { api: PairedClient; tar
 				throw new Error("Invalid preview");
 			if (!signal.aborted && !api.signal.aborted) set({ page, value: body });
 		}
-		load().catch(error => { if (!signal.aborted) set({ page, error: errorLabel(error, saved) }); });
+		load().catch(error => {
+			if (signal.aborted || api.signal.aborted) return;
+			if (onConflict && error instanceof HostError && error.status === 409) {
+				onConflict();
+				return;
+			}
+			set({ page, error: errorLabel(error, saved) });
+		});
 		return () => controller.abort();
 	}, [api, page, attempt]);
 	if (!data || data.page !== page) return <p role="status">Loading preview…</p>;
@@ -243,7 +253,7 @@ function QueueReader({ client, target, queue, select }: {
 	if (!mounted) return null;
 	const d = target.download;
 	const offline = !client || client.scope.handle !== target.handle || client.signal.aborted;
-	const stale = !matches(target, queue);
+	const stale = target.invalid || !matches(target, queue);
 	const large = d.bytes > 16 * 1048576;
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
 	return <Sheet title={d.name} subtitle={"Item revision " + d.revision + " · " + sizeLabel(d.bytes)}
@@ -257,7 +267,12 @@ function QueueReader({ client, target, queue, select }: {
 				large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
 				!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 					<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
-				<Reader api={client} key={JSON.stringify([client.scope, d])} target={target} tools={tools} />}
+				<Reader api={client} key={JSON.stringify([client.scope, d])} target={target} tools={tools} onConflict={() => {
+					// An integrity conflict may leave the descriptor unchanged. Keep
+					// this selection invalid across refreshes until the user reopens it.
+					select({ ...target, invalid: true });
+					queue?.refresh();
+				}} />}
 		</div>
 	</Sheet>;
 }

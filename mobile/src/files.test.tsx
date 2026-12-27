@@ -265,18 +265,17 @@ it("accounts for UTF-8 Chat references before staging and checks the exact stage
 });
 
 const spec = { name: "Field report.md", path: "attachment-" + "a".repeat(64) + ".md", mimeType: "text/markdown", bytes: 70042 };
-function QueuePreview({ client, files = [spec], revision = 3, selected = spec }: {
-	client?: PairedClient; files?: typeof spec[]; revision?: number; selected?: typeof spec;
+function QueuePreview({ client, files = [spec], revision = 3, selected = spec, refresh = () => {} }: {
+	client?: PairedClient; files?: typeof spec[]; revision?: number; selected?: typeof spec; refresh?: () => void;
 }) {
 	const item = { id: "plan", projectId: "lab", revision, createdAt: "2026-01-01T00:00:00.000001Z", attachments: [selected] };
-	const { openSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files });
+	const { openSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files, refresh });
 	return <><button onClick={() => openSaved(selected)}>Read</button>{viewer}</>;
 }
 
 it.each([
 	[{ status: 404, body: { code: "WORK_QUEUE_ATTACHMENT_NOT_FOUND" } }, /expired/],
 	[{ status: 501 }, /Update AO/],
-	[{ status: 409 }, /changed/],
 	[{ status: 0, failure: "DENIED" }, /Unsupported/],
 	[{ status: 0, failure: "STALE" }, /changed/],
 ] as const)("explains saved attachment failures and rechecks only the pinned file %j", async (error, message) => {
@@ -294,6 +293,30 @@ it.each([
 	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
 	expect(calls[1].args).toEqual(calls[0].args);
 });
+
+it.each(["WORK_QUEUE_CHANGED", "WORK_QUEUE_ATTACHMENT_CHANGED"])(
+	"retires the saved selection and refreshes on %s without waiting for an event", async code => {
+		const refresh = vi.fn();
+		const { client, calls } = paired(() => ({ status: 409, body: { code } }));
+		const view = (revision: number) => <Workspace handle={handle} port={checkpoint}>
+			<QueuePreview client={client} revision={revision} refresh={refresh} />
+		</Workspace>;
+		const app = render(view(3));
+		fireEvent.click(screen.getByText("Read"));
+		expect(await screen.findByRole("alert")).toHaveTextContent("changed");
+		expect(screen.queryByText("Retry preview")).toBeNull();
+		expect(refresh).toHaveBeenCalledTimes(1);
+		// An integrity conflict can leave the item revision unchanged.
+		const revision = code === "WORK_QUEUE_CHANGED" ? 4 : 3;
+		app.rerender(view(revision));
+		expect(screen.queryByText("Recheck preview")).toBeNull();
+		expect(calls).toHaveLength(1);
+		fireEvent.click(screen.getByRole("button", { name: "Close Field report.md" }));
+		fireEvent.click(screen.getByText("Read"));
+		await screen.findByRole("alert");
+		expect(calls.map(c => c.args.revision)).toEqual([3, revision]);
+	},
+);
 
 it("drops stale replies on removal, host change, item change and revocation", async () => {
 	const messages: Record<string, unknown>[] = [];

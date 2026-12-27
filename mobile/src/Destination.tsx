@@ -60,7 +60,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
-		{ handle: context.host.handle, item: item ?? undefined, revision: item?.revision ?? 0 });
+		{ handle: context.host.handle, item: item ?? undefined, revision: item?.revision ?? 0, refresh: query.refresh });
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);
 	function advance(row: NonNullable<typeof item>, saved: boolean) {
 		setSavedRevision(saved ? String(row.revision) : undefined);

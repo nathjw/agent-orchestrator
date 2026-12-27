@@ -151,7 +151,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		String(latest.revision) !== version || JSON.stringify([latest.id, latest.createdAt]) !== instance);
 	const item = !creating && !conflict ? latest ?? undefined : undefined;
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
-		{ handle: address.handle, item, revision: Number(version), files });
+		{ handle: address.handle, item, revision: Number(version), files, refresh });
 	const settings = workFields(form);
 	const brief = { title, prompt: draft.text, files, settings };
 	const config = useLive(client, project, "queue-options/" + settings.worker,
