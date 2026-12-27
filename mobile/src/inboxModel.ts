@@ -108,11 +108,13 @@ export function useInbox(client?: PairedClient, project?: string) {
 			for (const entry of body.entries) rows.set(entryKey(entry), entry);
 			more = body.hasMore;
 		}
-		return { rows: [...rows.values()], more: more && pages < 1000, generation: api.scope.generation };
+		return { rows: [...rows.values()], more: more && pages < 1000 };
 	}, { hostWide: !activity });
 	function move(to: number) { set(to); query.refresh(); }
-	const value = query.value;
-	return { ...query, stale: !client || !!query.error || value?.generation !== client.scope.generation || first > 1,
+	// A later window has a partial count, but its individual requests can
+	// still be current. Keep cached rows in Inbox without applying them to Tasks.
+	const current = !!client && !client.signal.aborted && query.verifiedOn === client.signal;
+	return { ...query, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
 		previous: first > 1 ? () => move(first - 1) : undefined, more: () => move(pages + 1) };
 }
 

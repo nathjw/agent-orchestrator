@@ -150,6 +150,23 @@ it("explains an older host without advertising an empty Inbox", async () => {
 	home.client.close();
 });
 
+it("distinguishes same-named queue blockers and budget stops by visible item or group ID", async () => {
+	const items: Entry[] = ["maps", "trails"].map(item => ({ project: "same", title: "Retry downloads",
+		kind: "item", ref: item, item, revision: 3, created: time }));
+	const groups: Entry[] = ["field", "office"].map(group => ({ project: "same", title: "Operations",
+		kind: "group_cost", ref: group, group }));
+	const home = fixture("Home", [...items, ...groups]);
+	render(home.view());
+	await screen.findAllByText("Retry downloads");
+	for (const entry of [...items, ...groups]) {
+		const row = button(new RegExp(entry.title + ".*" + entry.ref));
+		expect(row.querySelector(".row-id")).toBeNull();
+		expect(row).toHaveTextContent(entry.ref);
+		expect(destination(entry)).toMatchObject(entry.item ? { item: entry.item } : { group: entry.group });
+	}
+	home.client.close();
+});
+
 it("pins each route to the owner, message, inspection, delivery, group, item or pull request", () => {
 	expect(destination({ ...result, kind: "approval", chat: true, agent: "child", ref: "request" })).toMatchObject({
 		tab: "Chat", agent: "child", agentInstance: JSON.stringify(["child", time]), messageId: "request", sessionId: "lead",

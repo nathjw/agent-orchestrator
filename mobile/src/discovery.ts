@@ -88,7 +88,9 @@ export interface Query<T> {
 export function useLive<T>(client: PairedClient | undefined, project: string, key: string,
 	read: (client: PairedClient, signal: AbortSignal, previous?: T) => Promise<T>,
 	{ projectEventsOnly = false, epoch = 0, watch = true, hostWide = false }: { hostWide?: boolean; projectEventsOnly?: boolean; epoch?: number; watch?: boolean } = {}) {
-	const [snapshot, set] = useState<Query<T> & { key: string }>({ key });
+	// The last successful connection survives an in-flight refresh but is
+	// cleared on failure, even if we keep the snapshot for offline reading.
+	const [snapshot, set] = useState<Query<T> & { key: string; verifiedOn?: AbortSignal }>({ key });
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
 	latest.current = read;
@@ -109,7 +111,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 				const value = await latest.current(client, signal, previous);
 				if (signal.aborted || client.signal.aborted) return;
 				previous = value;
-				set({ key, value, synced: Date.now() });
+				set({ key, value, synced: Date.now(), verifiedOn: client.signal });
 			} catch (cause) {
 				if (signal.aborted || client.signal.aborted) return;
 				const error = cause instanceof HostError ? cause : new HostError("read");

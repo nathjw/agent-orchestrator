@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Inbox } from "./Inbox";
+import { Inbox, type InboxSource } from "./Inbox";
 import { inboxCount, useInbox, type InboxQuery } from "./inboxModel";
 import { QueueList } from "./QueueList";
 import { QueueProvider } from "./useQueue";
@@ -87,22 +87,27 @@ function Projects({ host, data, selected, choose, manage, refresh, inbox }: Pick
 
 export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
-	const [destination, save] = useView<{ id: string; from?: string } | undefined>({ project: "" }, "destination", undefined);
+	const [destination, save] = useView<{ id: string; from?: string; inboxSource?: InboxSource } | undefined>({ project: "" }, "destination", undefined);
 	const [switching, show] = useView({ project: "" }, "switch-project", false);
 	const id = destination?.id;
 	// Project links remount the whole Shell. Restore the opener once on
 	// explicit Back, never in response to later Inbox updates.
-	const returning = useRef<string | undefined>(undefined);
+	const returning = useRef<{ project: string; source: InboxSource } | undefined>(undefined);
 	useLayoutEffect(() => {
-		const project = returning.current;
+		const opener = returning.current;
 		returning.current = undefined;
-		if (project === undefined) return;
+		if (!opener) return;
 		const pane = document.querySelector<HTMLElement>('.master[aria-label="Inbox"]');
+		if (opener.source === "views") {
+			pane?.focus({ preventScroll: true });
+			return;
+		}
 		const link = Array.from(pane?.querySelectorAll<HTMLElement>(".inbox-other") ?? [])
-			.find(node => node.dataset.project === project);
+			.find(node => node.dataset.project === opener.project);
 		const group = link?.closest("details");
 		if (group) group.open = true;
 		(link ?? pane)?.focus({ preventScroll: true });
+		link?.scrollIntoView?.({ block: "nearest" });
 	}, [id]);
 	const current = data.projects.find(p => p.id === id && !p.archivedAt);
 	const label = id === "" ? "General Chat" : current?.name || current?.id;
@@ -156,14 +161,14 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			<Shell host={host} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 				incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
 				onExit={() => {
-					if (destination?.from !== undefined) returning.current = id;
+					if (destination?.inboxSource) returning.current = { project: id, source: destination.inboxSource };
 					save(destination?.from !== undefined ? { id: destination.from } : undefined);
 					return true;
 				}}
 				tools={nav => <ProjectTools project={id} nav={nav} general={() => save({ id: "", from: id })} />}
 				screens={{
 					Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
-						other={other} switchProject={next => save({ id: next, from: id })} />, detail },
+						other={other} switchProject={(next, inboxSource) => save({ id: next, from: id, inboxSource })} />, detail },
 					Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
 					Queue: id ? { list: nav => <QueueList nav={nav} />, detail } : undefined,
 				}} />

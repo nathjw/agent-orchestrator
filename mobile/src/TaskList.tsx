@@ -43,6 +43,20 @@ function taskRequests(project: string, entries: Entry[] = []) {
 	return pending;
 }
 
+// Only the Inbox entry can tie a request to a particular PR. Without
+// that pin, prefer a single live PR or summarize ambiguous candidates.
+function prCue(prs: Session["prs"], label: string, number?: number) {
+	if (number) return "PR #" + number;
+	if (!prs.length) return;
+	const live = prs.filter(pr => pr.state === "open" || pr.state === "draft");
+	if (live.length > 1) return live.length + " live PRs";
+	if (live.length) return "PR #" + live[0].number;
+	if (prs.length > 1) return prs.length + " PRs";
+	const pr = prs[0];
+	return pr.state === "merged" ? <span className="merged">{label !== "Merged" && "Merged "}PR #{pr.number}</span> :
+		"PR #" + pr.number;
+}
+
 function matches(row: Session, filters: Filters, status: ReturnType<typeof presentation>, request?: Entry) {
 	const term = filters.search.trim().toLowerCase();
 	return (!filters.group || row.taskGroupId === filters.group) && (!filters.type || row.taskType === filters.type) &&
@@ -78,7 +92,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
-	const pending = taskRequests(project, attention.value?.rows);
+	const pending = taskRequests(project, attention.currentRows);
 	const duplicates = duplicateTitles(rows.map(title));
 	const visible = rows.flatMap(row => {
 		const status = presentation(row);
@@ -169,18 +183,16 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
 				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
 				const name = title(row);
-				const { label, tone, merged } = status;
-				const mergedPR = merged && !action && row.prs.find(pr => pr.state === "merged");
-				const pr = entry?.number ?? row.prs[0]?.number;
+				const { label, tone } = status;
 				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);
-				const cue = mergedPR ? <span className="merged">{label !== "Merged" && "Merged "}PR #{mergedPR.number}</span> :
-					pr ? "PR #" + pr : group || types[row.taskType] || "Chat";
+				const cue = prCue(row.prs, action || label, entry?.number) || group || types[row.taskType] || "Chat";
+				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
 				return <button className="task-row" key={id} data-anchor={id} onClick={event => open(row, entry, event.currentTarget)}
 					aria-pressed={selected?.kind === "task" && selected.instance === id}>
 					<span className="task-copy">
 						<strong title={name}>{name}</strong>
 						<small>
-							<span className={"task-status " + (action ? "attention" : mergedPR && label !== "Merged" ? "" : tone)}>{action || label}</span>
+							<span className={"task-status " + color}>{action || label}</span>
 							{" · "}{cue}
 							{name !== row.id && <span className={duplicates.has(name) ? undefined : "row-id"}> · {row.id}</span>}
 						</small>

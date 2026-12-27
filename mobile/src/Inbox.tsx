@@ -31,8 +31,10 @@ function ProjectLink({ other, choose }: { other: Other; choose: (id: string) => 
 	}}>{other.label} · {other.count} open <ChevronIcon direction="right" /></button>;
 }
 
+export type InboxSource = "views" | "list";
+
 export function Inbox({ project, client, attention, nav, other, switchProject }: {
-	project: string; client?: PairedClient; attention: InboxQuery; nav: Navigation; other: Other[]; switchProject: (id: string) => void;
+	project: string; client?: PairedClient; attention: InboxQuery; nav: Navigation; other: Other[]; switchProject: (id: string, source: InboxSource) => void;
 }) {
 	const scope = { project, form: "inbox" };
 	const prepareComparison = useOpenComparison();
@@ -51,7 +53,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const unseen = events.filter(unread).length;
 	const needsLabel = "Needs you · " + inboxCount(attention, requests.length);
 	const activityLabel = "Activity · " + inboxCount(updates, unseen) + " unread";
-	const links = other.map(item => <ProjectLink key={item.id} other={item} choose={switchProject} />);
+	const links = (source: InboxSource) => other.map(item =>
+		<ProjectLink key={item.id} other={item} choose={id => switchProject(id, source)} />);
 	const duplicates = duplicateTitles(rows.map(e => e.title || e.ref));
 	// A historical needs_input notification identifies the session only.
 	// An unrelated pending request must never supply its message pin.
@@ -70,7 +73,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 					<button className="ghost" aria-pressed={!activity} onClick={() => select(false)}>{needsLabel}</button>
 					<button className="ghost" aria-pressed={activity} onClick={() => select(true)}>{activityLabel}</button>
 				</div>
-				{other.length > 0 && <div role="group" aria-label="Other projects"><strong>Other projects</strong>{links}</div>}
+				{other.length > 0 && <div role="group" aria-label="Other projects"><strong>Other projects</strong>{links("views")}</div>}
 				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
 			</HeaderOptions>
 			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
@@ -89,8 +92,9 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				const key = entryKey(e);
 				const detail = destination(e);
 				const subject = e.title || e.ref;
-				const actor = e.agent !== e.task || duplicates.has(subject) ? e.agent : undefined;
-				const cue = [actor, e.number && "PR #" + e.number, e.revision && "r" + e.revision,
+				const owner = e.task ?? e.item ?? e.group;
+				const actor = e.agent !== e.task ? e.agent : undefined;
+				const cue = [actor, duplicates.has(subject) && owner, e.number && "PR #" + e.number, e.revision && "r" + e.revision,
 					activity && e.updated && new Date(e.updated).toLocaleString(), !detail && "History only"].filter(Boolean).join(" · ");
 				return <button key={key} data-anchor={key} className="task-row inbox-row" disabled={!detail && !activity}
 					aria-pressed={!!detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
@@ -101,7 +105,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 							<span className={"task-status " + (activity ? "" : "attention")}>{labels[e.kind]}</span>
 							{cue && " · " + cue}
 							{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
-							{e.task && actor !== e.task && <span className="row-id"> · {e.task}</span>}
+							{owner && !duplicates.has(subject) && <span className="row-id"> · {owner}</span>}
 						</small>
 					</span>
 					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
@@ -110,8 +114,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 			{query.previous && <button className="secondary" disabled={!client || query.loading} onClick={query.previous}>Earlier pages</button>}
 			{query.value?.more && <button className="secondary" disabled={!client || query.loading} onClick={query.more}>
 				Partial count · Load more {activity ? "activity" : "requests"}</button>}
-			{!activity && (other.length === 1 ? links : other.length > 1 &&
-				<details className="other-projects"><summary>{other.length} other projects need you</summary>{links}</details>)}
+			{!activity && (other.length === 1 ? links("list") : other.length > 1 &&
+				<details className="other-projects"><summary>{other.length} other projects need you</summary>{links("list")}</details>)}
 		</ReadingPane>
 	</>;
 }
