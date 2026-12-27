@@ -71,7 +71,7 @@ export async function catalogue(api: PairedClient, projectId: string, signal: Ab
 	const types = taskTypes.types.map(t => t.type).filter(supported);
 	const workflows = body.definitions.filter((d): d is Definition =>
 		d.published && !d.family?.archived && !d.inspectionIssue && !d.needsDeliverable && supported(d.taskType) &&
-		types.includes(d.taskType) && /^[^\s@]+@[1-9]\d*$/.test(d.ref))
+		types.includes(d.taskType) && typeof d.ref === "string" && d.ref.length <= 256 && /^[^\s@]+@[1-9]\d*$/.test(d.ref))
 		.sort((a, b) => workflowName(a).localeCompare(workflowName(b)) || b.ref.localeCompare(a.ref, "en", { numeric: true }));
 	return { types, workflows };
 }
@@ -141,17 +141,26 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	if (mode !== "direct" && !title.trim()) return { message: "Enter a title." };
 	if (title.length > (mode === "direct" ? 100 : 120)) return { message: "Shorten the title." };
 	if (tooLong(prompt, false, files)) return { message: "Shorten the brief to 100 KiB or less." };
-	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
-		return { section: "Agent", field: "Max cost · USD", message: "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank." };
+	let costIssue: FieldIssue | undefined;
+	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9)) {
+		costIssue = { section: "Agent", field: "Max cost · USD",
+			message: "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank." };
+		// Only direct launch prioritises the workflow and required inputs over cost.
+		if (mode !== "direct") return costIssue;
+	}
 	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
 	if (s.workflowRef && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Choose another published version or Default." };
+	const missing = minimum(workflow) - files.length;
+	const fileIssue = { message: "Attach " + missing + " more " + (missing === 1 ? "file." : "files.") };
+	if (mode === "direct" && missing > 0) return { ...fileIssue, field: "Attachments" };
+	if (costIssue) return costIssue;
 	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return { section: "Task", field: "Expected output", message: "Choose an available Planning output." };
 	if (s.group && !group) return { section: "Task", field: "Task group", message: "Choose an available group." };
 	if (mode === "draft") return !prompt.trim() && !workflow ? { message: "Enter a brief." } : undefined;
 	if (!agent || agent.installation.state === "not_installed") return { section: "Agent", field: "Lead agent", message: "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses." };
 	if (options.agentError) return { section: "Agent", field: "Lead agent", message: options.agentError };
 	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
-	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return { section: "Agent", field: "Lead agent", message: "Select a signed-in account or sign in on Desktop under Host settings → Harnesses." };
+	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return { section: "Agent", field: mode === "direct" ? "Account" : "Lead agent", message: "Select a signed-in account or sign in on Desktop under Host settings → Harnesses." };
 	// The harness can resolve a project alias. A saved picker selection must
 	// still be present in the current catalog.
 	const inheritedAlias = !s.model && options.customModelEntry === "direct";
@@ -159,9 +168,7 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 		return { section: "Agent", field: "Model", message: "Model unavailable. Choose another model or update this harness on Desktop." };
 	if (effort && model && !model.efforts?.includes(effort)) return { section: "Agent", field: "Effort", message: "Choose an available effort for this model." };
 	if (!prompt.trim()) return { message: "Enter a brief." };
-	if (minimum(workflow) > files.length)
-		return { message: "Attach " + (minimum(workflow) - files.length) + " more " + (minimum(workflow) - files.length === 1 ? "file." : "files.") };
-	return undefined;
+	return missing > 0 ? fileIssue : undefined;
 }
 
 export function previewIssues(preview?: Preview, draft = false) {

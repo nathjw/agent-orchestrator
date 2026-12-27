@@ -133,6 +133,10 @@ it("targets the exact hidden queue field without changing the workflow or title 
 	const invalid = updateFields(form, { ...brief.settings, budget: "0.5" });
 	expect(workIssue({ ...brief, settings: workFields(invalid) }, catalogue, "draft"))
 		.toMatchObject({ section: "Agent", field: "Max cost · USD" });
+	expect(workIssue({ ...brief, settings: workFields(invalid) }, catalogue, "queue"))
+		.toMatchObject({ section: "Agent", field: "Max cost · USD" });
+	expect(workIssue({ ...brief, settings: workFields(invalid) }, catalogue, "direct"))
+		.toMatchObject({ section: "Task", field: "Workflow" });
 	expect(invalid.settings.workflowRef).toBe("lab.review@2");
 	expect(queueFieldIssue({ ...invalid, laneId: "missing" }, view, item)).toMatchObject({ section: "Lane", field: "Lane" });
 	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)).toMatchObject({ section: "Prerequisites" });

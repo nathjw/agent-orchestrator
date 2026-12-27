@@ -454,20 +454,27 @@ both layouts, stale evidence, lost replies, draft restoration and Back.
 
 #### Android New task
 
-Start from a project or choose a published version under **Menu**. Review checks
-the project, lead, files and ordered reviewers again before sending. A changed
+Choose **New task** in Tasks or select an exact version under **Menu → Published
+workflows**. Each published entry and research follow-up keeps its own phone
+draft. A withdrawn version stays pinned until you choose another workflow.
+Use **Expand brief** for full-width writing. **Settings** opens the task type,
+workflow, inputs and group. Check the lead, account, budget and project review
+policy in the other sections. **Review & start** checks the project, lead, files
+and ordered reviewers. Only **Start task** submits the reviewed request. A changed
 publisher requires fresh consent. The host rechecks project defaults and workflow
 reader bindings after upload. A device API-key login uses the reviewed host
 default. Explicit account choices still require a subscription. Before sending,
 Android confirms that it saved the request ID and comparison hashes with the
 draft in the encrypted registry. Opening an interrupted
 draft looks up its receipt without sending anything. Retry an unchanged launch
-with the same ID. If a receipt stays incomplete, inspect Tasks on the host
-before choosing **Set aside launch**. This keeps the draft and permits a
-separate task. The original request may still complete.
+with the same ID. Inspect Tasks on the host before choosing **Prepare separate
+draft** for a missing receipt or **Set aside launch** for an incomplete one.
+This keeps the draft and permits a separate task. The original request may still complete.
 
 Run `node mobile/discovery.mjs --launch` after building the mobile app to exercise
-the two research modes, design approval, publisher changes and lost replies.
+the two research modes, withdrawn versions, reviewer and publisher changes,
+lost replies and the visible Brief height with one file. Use the same base
+bundle and `--baseline` procedure as the Queue editor to compare sizes.
 
 #### Android chat
 

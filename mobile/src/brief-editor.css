@@ -72,3 +72,10 @@
 	background: var(--sidebar);
 }
 .editor-notices .fix-setting { padding: .25rem; text-align: left; font-size: .9375rem; }
+.brief-files:has(> button small) { grid-template-columns: auto minmax(0, 1fr); }
+.brief-files > button:has(small) { justify-self: end; text-align: right; }
+.brief-files > button small { display: block; font-weight: 400; line-height: 1.125rem; }
+@container (max-width: 18rem) {
+	.brief-files:has(> button small) { grid-template-columns: 1fr; }
+	.brief-files > button:has(small) { justify-self: start; text-align: left; }
+}
