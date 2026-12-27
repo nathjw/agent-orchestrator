@@ -3,6 +3,7 @@ import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
+import { delayed, phone } from "./test/setup";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { mergeHistory, type Message } from "./conversation";
@@ -59,6 +60,41 @@ function fixture() {
 const button = (name: string) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
+
+it("never releases a pending Send when local retry saves the quote and text", async () => {
+	const { calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	let rejectQuote!: () => void, saveText!: () => void;
+	delayed.set("test", new Promise((_, reject) => { rejectQuote = reject; }));
+	await act(async () => { fireEvent.click(button("Quote")); });
+	delayed.set("test", new Promise(resolve => { saveText = resolve; }));
+	await act(async () => { text("Wait for my tap"); });
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await act(async () => rejectQuote());
+	expect(screen.getByText(/Your message was not sent/)).toBeVisible();
+	expect(screen.queryByText("Submitting…")).toBeNull();
+	expect(JSON.stringify(phone.get("test"))).not.toContain("First reply");
+	delayed.delete("test");
+	fireEvent.click(await screen.findByText("Retry save"));
+	await act(async () => saveText());
+	await waitFor(() => expect(screen.queryByText("Brief not saved")).toBeNull());
+	expect(calls).toHaveLength(0);
+	expect(JSON.stringify(phone.get("test"))).toContain("Wait for my tap");
+	app.unmount();
+	act(() => client.reconciled(client.version));
+	render(view(client));
+	expect(await screen.findByLabelText("Message")).toHaveValue("Wait for my tap");
+	expect(button("Remove quote")).toBeEnabled();
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("sendSessionConversationMessage");
+	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
+});
 
 it("keeps Chat text independently when the request id cannot be committed", async () => {
 	const { state, calls, view, connect } = fixture();

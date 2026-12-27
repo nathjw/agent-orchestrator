@@ -7,7 +7,7 @@ import { PairedClient, type FileScope } from "./client";
 import { artifactLink } from "../../packages/shared/artifacts/links";
 import { ArtifactLinks, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
-import { phone } from "./test/setup";
+import { full, phone } from "./test/setup";
 import { Workspace } from "./Workspace";
 
 const handle = "home";
@@ -86,16 +86,50 @@ it("blocks expired grants after recreation without losing the draft", async () =
 	expect(screen.getByText("Send message")).toBeDisabled();
 });
 
-it("keeps staged identities on retry and omits the removed same-name file from the message", async () => {
-	picker([file("one"), file("two")]);
-	const { client, calls } = paired(op => {
+function attachmentHost(paths: string[]) {
+	return paired(op => {
 		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
 			status: "idle", activity: { state: "idle" }, prs: [], interactionState: "available", statusReadiness: "ready" } } };
 		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [], mode: "chat", conversationId: "one", turns: [], activities: [] } };
-		if (op === "stageSessionAttachments") return { body: { sessionId: "agent",
-			paths: [".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"] } };
+		if (op === "stageSessionAttachments") return { body: { sessionId: "agent", paths } };
 		return { status: 503, body: {} };
 	});
+}
+
+it.each(["draft", "checkpoint"])("reports what reached the host after a failed %s save", async stage => {
+	picker([file("one")]);
+	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md"]);
+	const storage: NativePort = { onmessage: null, postMessage(raw) {
+		const { op, id } = JSON.parse(raw);
+		if (op === "commitCheckpoint") queueMicrotask(() => storage.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ v: 1, id, result: { error: "STORAGE" } }),
+		})));
+	} };
+	render(<Workspace port={storage} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
+	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
+	fireEvent.click(screen.getByText("Attach files"));
+	await waitFor(() => expect(screen.getByText("Send message")).toBeEnabled());
+	if (stage === "draft") full.add(handle);
+	fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Read the map" } });
+	fireEvent.click(screen.getByText("Send message"));
+	const status = await screen.findByText(/Delivery uncertain|Couldn’t save the (draft|request ID)/);
+	expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(stage === "draft" ? 0 : 1);
+	expect(calls.some(c => c.op === "sendSessionConversationMessage")).toBe(false);
+	expect(status).toHaveTextContent("Your message was not sent.");
+	if (stage === "checkpoint") {
+		expect(status).toHaveTextContent("Couldn’t save the request ID");
+		expect(status).toHaveTextContent("a.md");
+		expect(status).toHaveTextContent(/staged on the host/i);
+	} else {
+		expect(status).toHaveTextContent("Couldn’t save the draft");
+		expect(status).not.toHaveTextContent(/staged/i);
+	}
+	expect(screen.getByLabelText("Message")).toHaveValue("Read the map");
+});
+
+it("keeps staged identities on retry and omits the removed same-name file from the message", async () => {
+	picker([file("one"), file("two")]);
+	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"]);
 	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
 	await waitFor(() => expect(screen.getByText("Attach files")).toBeEnabled());
 	fireEvent.click(screen.getByText("Attach files"));

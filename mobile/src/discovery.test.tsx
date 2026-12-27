@@ -293,7 +293,7 @@ it("cancels a delayed Back when the empty editor gains a brief", async () => {
 	delayed.set("Home", new Promise(resolve => { release = resolve; }));
 	const { calls } = await openQueue();
 	back();
-	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Typed after Back" } });
+	await act(async () => { fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Typed after Back" } }); });
 	await act(async () => { delayed.delete("Home"); release(); });
 	expect(screen.getByLabelText("Brief")).toHaveValue("Typed after Back");
 	await act(async () => back());

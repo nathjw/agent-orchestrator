@@ -96,7 +96,10 @@ it("schedules the next edit after migration fails and keeps both copies availabl
 	await Promise.resolve();
 	expect(jobs).toHaveLength(2);
 	expect(jobs[1].changes).toEqual({ [west]: JSON.stringify(draft("First")), [east]: JSON.stringify(draft("Second")) });
+	// User actions remain blocked until the new phone copy is confirmed.
+	await expect(store.durable()).rejects.toThrow();
 	jobs[1].resolve();
+	await Promise.resolve();
 	await store.durable();
 	expect(store.legacy).toBe(false);
 	expect(store.unsaved).toEqual([]);

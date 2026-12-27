@@ -18,12 +18,12 @@ vi.mock("../draftBridge", () => ({
 		const entries = phone.get(handle) ?? {};
 		phone.set(handle, entries);
 		ready({ workspace, entries, async write(changes) {
+			if (delayed.has(handle)) await delayed.get(handle);
 			if (full.has(handle)) throw new Error("Storage full");
 			for (const [key, value] of Object.entries(changes)) {
 				if (value) entries[key] = value;
 				else delete entries[key];
 			}
-			if (delayed.has(handle)) await delayed.get(handle);
 		} });
 	},
 }));

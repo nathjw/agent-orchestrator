@@ -15,7 +15,8 @@ export function draftField(name: string) {
 export class DraftStore {
 	readonly values = new Map<string, unknown>();
 	private dirty = new Set<string>();
-	private pending = new Set<Promise<void>>();
+	private pending = 0;
+	private waiters = new Set<(saved: boolean) => void>();
 	private latest = new Map<string, number>();
 	private failed = new Set<string>();
 	private revision = 0;
@@ -41,7 +42,7 @@ export class DraftStore {
 
 	get legacy() { return this.migrating; }
 
-	get atRisk() { return !!(this.dirty.size || this.pending.size || this.failed.size); }
+	get atRisk() { return !!(this.dirty.size || this.pending || this.failed.size); }
 
 	set(key: string, value: unknown) {
 		if (this.closed) return;
@@ -57,13 +58,14 @@ export class DraftStore {
 	}
 
 	private flush() {
-		if (!this.dirty.size || this.migrating && this.pending.size) return;
+		if (!this.dirty.size || this.migrating && this.pending) return;
 		const migration = this.migrating;
 		const keys = migration ? [...new Set([...this.failed, ...this.dirty])] : [...this.dirty];
 		this.dirty.clear();
 		const version = this.revision;
 		const changes = Object.fromEntries(keys.map(key => [key, JSON.stringify(this.values.get(key)) ?? ""]));
-		const job = this.session.write(changes, migration ? this.snapshot() : "").then(() => {
+		this.pending++;
+		void this.session.write(changes, migration ? this.snapshot() : "").then(() => {
 			if (migration) this.migrating = false;
 			for (const key of keys) if ((this.latest.get(key) ?? Infinity) <= version) {
 				this.failed.delete(key);
@@ -74,26 +76,47 @@ export class DraftStore {
 				this.dismiss();
 			}
 		}, () => {
-			for (const key of keys) if (migration || (this.latest.get(key) ?? Infinity) <= version) this.failed.add(key);
+			const rejected = keys.filter(key => migration || (this.latest.get(key) ?? Infinity) <= version);
+			if (!rejected.length) return;
+			for (const key of rejected) this.failed.add(key);
 			if (migration) {
 				// An edit made during the failed write belongs to the retry.
 				// Leave the scheduling queue empty for the next keystroke.
 				for (const key of this.dirty) this.failed.add(key);
 				this.dirty.clear();
 			}
-			if (this.failed.size && (!this.notified || this.warning) && !this.closed) this.show(this.warning?.leave);
+			// End all actions waiting on this failure before offering local
+			// retry. A later success must never revive an earlier Send.
+			this.finishWaiters(false);
+			if ((!this.notified || this.warning) && !this.closed) this.show(this.warning?.leave);
 		}).finally(() => {
-			this.pending.delete(job);
+			this.pending--;
 			if (migration && !this.migrating) this.flush();
+			if (!this.pending) this.finishWaiters(true);
 			if (!this.closed && !this.atRisk) this.settled?.();
 		});
-		this.pending.add(job);
+	}
+
+	private finishWaiters(saved: boolean) {
+		for (const finish of this.waiters) finish(saved);
+		this.waiters.clear();
 	}
 
 	async durable() {
+		// Only local retry may wait through a failure already reported.
+		if (this.failed.size) {
+			if (!this.warning && !this.closed) this.show();
+			throw new Error("Phone copy unavailable");
+		}
+		await this.waitForWrites();
+	}
+
+	private async waitForWrites() {
 		this.flush();
-		while (this.pending.size) await Promise.all(this.pending);
-		if (this.failed.size && !this.warning && !this.closed) this.show();
+		while (this.pending) {
+			const saved = await new Promise<boolean>(resolve => this.waiters.add(resolve));
+			if (!saved) throw new Error("Phone copy unavailable");
+		}
 		if (this.failed.size || this.migrating || this.closed) throw new Error("Phone copy unavailable");
 	}
 
@@ -111,7 +134,7 @@ export class DraftStore {
 
 	guard = (leave: () => void) => {
 		if (this.failed.size) this.show(leave);
-		else if (this.pending.size || this.dirty.size) {
+		else if (this.pending || this.dirty.size) {
 			// The callback may clear a form that was pristine when Back was
 			// pressed. Only that revision can still authorize the action.
 			const revision = this.revision;
@@ -122,7 +145,7 @@ export class DraftStore {
 
 	async retry() {
 		for (const key of this.failed) this.dirty.add(key);
-		try { await this.durable(); } catch { return false; }
+		try { await this.waitForWrites(); } catch { return false; }
 		return true;
 	}
 
