@@ -24,14 +24,15 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=15)
 
 
-def find(description, predicate):
+def find(description, predicate, *, index=0, **expected):
     for _ in range(6):
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
-        for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
-            if node.get("package") == package and predicate(node.attrib):
-                return node.attrib
+        tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
+        matches = [node.attrib for node in tree.iter("node") if node.get("package") == package and predicate(node.attrib)]
+        if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
+            return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
     for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
@@ -386,14 +387,17 @@ def check_upgrade():
         tap(control("Close search"))
 
     def phone_brief(restored):
+        # WebView versions expose the Brief label differently. Match the
+        # second editor (after Title) before checking its focus or contents.
+        def brief(description, **expected):
+            return find(description, lambda n: n["class"] == "android.widget.EditText", index=1, **expected)
+
         tap(text("New task"))
         if not restored:
-            # The first field is Title. WebView versions expose the Brief label differently.
-            tap(find("new task title", lambda n: n["class"] == "android.widget.EditText"))
-            key("TAB")
+            tap(brief("new task brief"))
+            brief("focused task brief", focused="true")
             type_value("CheckRiver")
-        field = find("unsent task brief", lambda n: n["class"] == "android.widget.EditText" and
-                     n["text"] == "CheckRiver")
+        field = brief("restored task brief" if restored else "unsent task brief", text="CheckRiver")
         if field["focused"] == "true":
             key("TAB")
         key("BACK")
