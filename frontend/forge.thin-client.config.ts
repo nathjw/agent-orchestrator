@@ -2,6 +2,7 @@ import type { ForgeConfig } from "@electron-forge/shared-types";
 import { VitePlugin } from "@electron-forge/plugin-vite";
 import { FusesPlugin } from "@electron-forge/plugin-fuses";
 import { FuseV1Options, FuseVersion } from "@electron/fuses";
+import { compileMacIcon, macIconCatalog } from "./scripts/mac-icon";
 
 // No upstream helpers/resources, signing credentials, publishers, update feed,
 // daemon, ACP runtime, tmux, cloudflared or native execution dependencies.
@@ -26,8 +27,13 @@ const config: ForgeConfig = {
 		icon: "assets/icon",
 		extendInfo: { CFBundleDisplayName: "Agent Orchestrator", CFBundleIconName: "AppIcon" },
 		win32metadata: { FileDescription: "Agent Orchestrator", ProductName: "Agent Orchestrator" },
-		extraResource: ["assets/icon.png", ...(process.platform === "darwin" ? ["assets/Assets.car"] : [])],
+		extraResource: ["assets/icon.png", ...(process.platform === "darwin" ? [macIconCatalog] : [])],
 		ignore: (file) => file !== "" && file !== "/package.json" && !file.startsWith("/.vite"),
+	},
+	hooks: {
+		prePackage: async (_config, platform) => {
+			if (platform === "darwin") compileMacIcon();
+		},
 	},
 	rebuildConfig: { onlyModules: [] },
 	makers: [],

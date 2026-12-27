@@ -1,7 +1,6 @@
-import type { SVGProps } from "react";
 import { cn } from "../lib/utils";
 import type { OrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { OrchestratorIcon } from "./icons";
+import { AOMascot } from "./AOMascot";
 
 // The ring cuts the dot out of the surface the button sits on. On a filled
 // button the dot takes the label colour, since the accent is the fill.
@@ -16,14 +15,15 @@ const SURFACE = {
  * unseen badge: solid accent for a reply the user has not seen, a quiet
  * breathing dot while the orchestrator works.
  */
-export function OrchestratorReplyIcon({ reply, surface, ...props }: SVGProps<SVGSVGElement> & {
+export function OrchestratorReplyIcon({ reply, surface, className }: {
+	className: string;
 	reply: OrchestratorReplyState;
 	surface: keyof typeof SURFACE;
 }) {
 	const tone = SURFACE[surface];
 	return (
 		<span className="relative inline-flex">
-			<OrchestratorIcon aria-hidden="true" {...props} />
+			<AOMascot className={className} />
 			{reply ? (
 				<span
 					aria-hidden="true"

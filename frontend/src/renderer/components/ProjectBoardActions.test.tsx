@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import logo from "../../../assets/ao-logo.svg";
 import type { ProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { TooltipProvider } from "./ui/tooltip";
@@ -18,6 +19,13 @@ const actions: ProjectOrchestratorAction = {
 };
 
 describe("ProjectBoardActions", () => {
+	it("uses the shared app mark on the Orchestrator button", () => {
+		render(<TooltipProvider><ProjectBoardActions actions={actions} placement="header" /></TooltipProvider>);
+		const mark = screen.getByRole("button", { name: /orchestrator/i }).querySelector("img");
+		expect(mark).toHaveAttribute("src", logo);
+		expect(mark).toHaveAttribute("aria-hidden", "true");
+	});
+
 	it("keeps New task the one filled header action on a board", () => {
 		render(
 			<TooltipProvider>

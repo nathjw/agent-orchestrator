@@ -791,9 +791,16 @@ Chat rendering uses `gemoji`. After updating that dependency, run `npm run emoji
 to regenerate the daemon search alias table, and commit it with the lockfile.
 The shared chat-find fixtures verify that search offsets match rendered prose.
 
-## Desktop artwork
+## App artwork
 
-`assets/brand/ruto.svg` and `assets/brand/AO.icon` are the source artwork for the desktop icons and mascot. On macOS with Xcode/Icon Composer, `swift scripts/generate-brand-assets.swift` regenerates the artwork, icon catalog and raster formats. Keep generated `frontend/assets/icon.*` and `Assets.car` with their sources when changing the brand.
+Desktop and mobile share the flat Key Crew SVG in `frontend/assets/ao-logo.svg`. Edit that file and regenerate the desktop, Android launcher, renderer, QR and monochrome tray images from the repository root. Only regeneration needs Sharp.
+
+```sh
+npm install --no-save --ignore-scripts sharp@0.35.5
+node scripts/generate-brand-assets.mjs
+```
+
+Commit the generated images with the SVG. The Android build uses the desktop PNG. When packaging on macOS, Forge uses `iconutil` and Xcode’s `actool` to compile the flat ICNS artwork into the AppIcon catalog for the app and its launcher. The compiled catalog stays out of source control.
 
 ## Prompt and guide verification
 
