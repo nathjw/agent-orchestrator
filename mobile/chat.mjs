@@ -61,7 +61,7 @@ export function chatHost() {
 export async function checkChat({ page, button, before, capture, back, cover, unfold }) {
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).click();
-	await button("Chat").click();
+	if (before) await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: "Message", exact: true });
 	await editor.fill("Use the bridge and keep the ford marked closed.");
 	if (before) {

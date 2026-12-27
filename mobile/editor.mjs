@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 export async function checkEditor({ page, button, before, back, capture, cover, unfold, metrics }) {
 	await button(/River Atlas/).click();
+	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	const proposal = page.locator('[data-anchor="contrast"]');
 	const field = name => page.getByLabel(name, { exact: true });
@@ -36,6 +37,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await back();
 	if (!before) {
 		await page.evaluate(() => { window.editorLab.defaults.mode = "tui"; });
+		if (!before) await button("More").click();
 		await button("Refresh queue").click();
 		await button("Continue phone draft · Orchestrator").click();
 		await button("Refresh settings").waitFor();
@@ -258,6 +260,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(await field("Title").inputValue(), "Unsent");
 	await button("Discard").click();
 	await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
+	await button("More").click();
 	await button("Work item").click();
 	assert.equal(await field("Title").inputValue(), "");
 	// A definitive reader conflict permits fresh review of the same brief and files.

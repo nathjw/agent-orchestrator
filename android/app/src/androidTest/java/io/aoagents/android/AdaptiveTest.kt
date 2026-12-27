@@ -213,7 +213,8 @@ class AdaptiveTest {
         check(context.packageName == "io.aoagents.android.fixture")
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         text("Compare tile providers").click()
-        text("Results").click()
+        text("Choose view · Compare tile providers").click()
+        button("Results").click()
         text("Offline map coverage")
         resize(expanded)
         button("Beside chat").click()
@@ -281,12 +282,20 @@ class AdaptiveTest {
         check(node(edited, "compact chat").visibleBounds.right <= 1080)
         device.pressBack()
         text("Tune map contrast")
+        button("Menu").click()
         button("Queue").click()
         text("Maps · 1 draft")
         button("Retry interrupted downloads").click()
         text("Maps · Draft")
         resize(expanded)
+        check(device.wait(Until.gone(By.text("Maps · 1 draft")), 5000))
+        button("More").click()
+        button("Show list").click()
+        text("Maps · 1 draft")
+        button("More").click()
         button("Hide list").click()
+        check(device.wait(Until.gone(By.text("Maps · 1 draft")), 5000))
+        button("More").click()
         button("Show list").click()
         val row = button("Retry interrupted downloads").visibleBounds
         val edit = button("Edit brief")
@@ -298,18 +307,21 @@ class AdaptiveTest {
         device.pressBack()
         resize("reset")
         button("Edit brief")
-        button("More").click()
         resize(expanded)
-        check(button("Queue").visibleBounds.right > 1400)
-        val fullWidth = button("Tasks").visibleBounds.width()
+        check(button("More").visibleBounds.right > 1400)
+        button("Menu").click()
         button("Test separating fold").click()
-        // Tasks stays in the accessibility tree while the bar moves to one pane.
-        // Its old center hits More once the fold takes effect.
-        val foldedTasks = Condition<UiDevice, UiObject2?> { screen ->
-            screen.findObject(By.clazz("android.widget.Button").text("Tasks"))
-                ?.takeIf { it.visibleBounds.width() in 1..(fullWidth / 2) }
+        // The header and the drawer must stay entirely on one safe side.
+        val folded = Condition<UiDevice, Boolean> { screen ->
+            val menu = screen.findObject(By.clazz("android.widget.Button").text("Menu"))?.visibleBounds
+            val more = screen.findObject(By.clazz("android.widget.Button").text("More"))?.visibleBounds
+            menu != null && more != null && (more.right in 1..1090 || menu.left >= 1170)
         }
-        checkNotNull(device.wait(foldedTasks, 10_000)) { "Tasks did not move into the folded pane" }.click()
+        check(device.wait(folded, 10_000)) { "Header did not move into the folded pane" }
+        button("Menu").click()
+        val tasks = button("Tasks")
+        check(tasks.visibleBounds.right <= 1090 || tasks.visibleBounds.left >= 1170)
+        tasks.click()
         text("Compare tile providers").click()
         text("Reply to lead")
         check(text("Tune map contrast").visibleBounds.right <= 1090)

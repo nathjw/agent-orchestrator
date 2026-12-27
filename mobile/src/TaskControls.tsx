@@ -1,3 +1,4 @@
+import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
@@ -53,7 +54,7 @@ export function Usage({ project, client, nav, group }: { group?: string; project
 		} catch { if (!controller.signal.aborted) report("Can’t open this task on the selected host."); }
 	}
 	return <section>
-		<h2>Usage &amp; limits</h2>
+		<ScreenHeader title="Usage &amp; limits" />
 		<p>Reported USD. Running calls can exceed a limit. Manage shared limits on Desktop.</p>
 		<QueryState query={groups} name="group costs" />
 		{group && groups.value && !groups.value.some(g => g.value.groupId === group) && <p>Group {group} is no longer available.</p>}

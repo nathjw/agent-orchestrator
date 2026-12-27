@@ -1,0 +1,164 @@
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { Appearance, Sheet } from "./Surface";
+import { useView, type Scope } from "./Workspace";
+import type { Host } from "./hosts";
+import { useWindow } from "./window";
+
+export function connection(host: Host) {
+	return host.status === "ONLINE" ? "Verified" : host.status === "STALE" ? "Not checked" :
+		host.status === "OFFLINE" ? "Offline" : "Check connection";
+}
+
+type Panel = "Menu" | "Views" | "More";
+interface Slots {
+	title: HTMLElement;
+	views: HTMLElement | null;
+	more: HTMLElement | null;
+	choose: (panel?: Panel) => void;
+	project: string;
+	host: Host;
+	width: number;
+	searching: boolean;
+	search: (value: boolean) => void;
+}
+
+const SlotsContext = createContext<Slots | null>(null);
+
+// Keep the list mounted for its live snapshot and scroll anchor. Only the
+// foreground route may contribute controls, including in a two-pane layout.
+export function HeaderScope({ active, children }: { active: boolean; children: ReactNode }) {
+	const slots = useContext(SlotsContext);
+	return <SlotsContext.Provider value={active ? slots : null}>{children}</SlotsContext.Provider>;
+}
+
+export function HeaderOptions({ children, more = false }: { children: ReactNode; more?: boolean }) {
+	const slots = useContext(SlotsContext);
+	const target = more ? slots?.more : slots?.views;
+	return target && createPortal(<div onClick={event => {
+		if ((event.target as Element).closest("button")) slots?.choose();
+	}}>{children}</div>, target);
+}
+
+export function Views<T extends string>({ label, tabs, current, select }: {
+	label: string; tabs: readonly T[]; current: T; select: (tab: T) => void;
+}) {
+	return <HeaderOptions><div role="group" aria-label={label}>
+		{tabs.map(tab => <button className="ghost" key={tab} aria-pressed={current === tab}
+			onClick={() => select(tab)}>{tab}</button>)}
+	</div></HeaderOptions>;
+}
+
+interface Search {
+	scope: Scope; label: string; value: string; change: (value: string) => void;
+}
+
+function SearchField({ scope, label, value, change, close }: Search & { close: () => void }) {
+	const [range, save] = useView<number[]>(scope, "selection", []);
+	const field = useRef<HTMLInputElement>(null);
+	useLayoutEffect(() => {
+		const input = field.current!;
+		if (document.querySelector("dialog[open]")) return;
+		input.focus({ preventScroll: true });
+		if (range.length) input.setSelectionRange(range[0], range[1]);
+	}, []);
+	return <>
+		<input ref={field} type="search" maxLength={160} aria-label={label} placeholder={label} autoComplete="off"
+			value={value} onChange={e => change(e.target.value)}
+			onSelect={e => save([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])} />
+		<button className="ghost" aria-label="Close search" onClick={close}><XIcon /></button>
+	</>;
+}
+
+export function ScreenHeader({ title, state, info, search, action, children }: {
+	title: string; state?: string; info?: ReactNode; search?: Search;
+	action?: { label: string; icon: ReactNode; disabled?: boolean; run: () => void };
+	children?: ReactNode;
+}) {
+	const slots = useContext(SlotsContext);
+	if (!slots) return null;
+	const { project, host, width, choose } = slots;
+	const subtitle = [host.status !== "ONLINE" && connection(host), state, project !== title && project, host.label].filter(Boolean);
+	const overflow = width < (search ? 310 : 265);
+	return <>
+		{createPortal(search && slots.searching ?
+			<SearchField {...search} close={() => slots.search(false)} /> : <>
+				<button className="context" aria-label={"Choose view · " + title + " · " + subtitle.join(" · ")}
+					onClick={() => choose("Views")}>
+					<span>
+						<strong role="heading" aria-level={1}>{title}</strong>
+						<small>{subtitle.map((part, i) => <span key={i}>{i > 0 && " · "}<bdi>{part}</bdi></span>)}</small>
+					</span>
+					<ChevronIcon direction="down" />
+				</button>
+				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
+					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">
+						<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
+					</svg>
+				</button>}
+				{action && !overflow && <button className="ghost" aria-label={action.label}
+					disabled={action.disabled} onClick={action.run}>{action.icon}</button>}
+			</>, slots.title)}
+		<HeaderOptions><strong>{title}</strong>{info}</HeaderOptions>
+		{action && (overflow || slots.searching) && <HeaderOptions more>
+			<button className="ghost" disabled={action.disabled} onClick={action.run}>{action.icon}{action.label}</button>
+		</HeaderOptions>}
+		{children}
+	</>;
+}
+
+export function Frame({ host, project, children, dual, drawer, badge, count, back, editor, more, searching, search }: {
+	host?: Host; project?: string; children: ReactNode; dual?: boolean; drawer?: ReactNode; badge?: ReactNode;
+	count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
+	searching?: boolean; search?: (value: boolean) => void;
+}) {
+	const [appearance, showAppearance] = useView({ project: "" }, "appearance", false);
+	const [panel, choose] = useState<Panel>();
+	const [title, setTitle] = useState<HTMLDivElement | null>(null);
+	const [options, setOptions] = useState<HTMLDivElement | null>(null);
+	const size = useWindow();
+	const spanning = dual && size.split;
+	const bar = spanning && !size.horizontal ? size.safe : undefined;
+	const wasSearching = useRef(searching);
+	useLayoutEffect(() => {
+		if (wasSearching.current && !searching) {
+			title?.querySelector<HTMLButtonElement>('[aria-label="Search"]')?.focus({ preventScroll: true });
+		}
+		wasSearching.current = searching;
+	}, [searching, title]);
+	const slots = drawer && host && title && project && search ? {
+		title, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
+		choose, project, host, width: size.width / size.scale, searching: !!searching, search,
+	} : null;
+	return <div className={"frame" + (drawer || back ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
+		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
+		<header style={bar}>
+			{drawer && !editor && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
+				<span className="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
+					<path d="M3 6h18M3 12h18M3 18h18" /></svg>{badge}</span>
+			</button>}
+			{back && <button className="ghost" aria-label={back.label} onClick={back.run}>
+				{editor ? <XIcon /> : <ChevronIcon direction="right" style={{ transform: "rotate(180deg)" }} />}
+			</button>}
+			<div className="header-slot" ref={setTitle}>
+				{!drawer && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
+					{host && <small>{connection(host)}</small>}</span></div>}
+			</div>
+			{!editor && <button className="ghost" aria-label="More" onClick={() => choose("More")}><MoreHorizontalIcon /></button>}
+		</header>
+		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
+		{panel && <Sheet title={panel} panel={panel === "Menu" ? "drawer" : "options"} close={() => choose(undefined)}>
+			<div className="panel-list" onClick={event => {
+				if ((event.target as Element).closest("button")) choose(undefined);
+			}}>
+				{panel === "Menu" ? drawer : <>
+					<div ref={setOptions} className="panel-options" />
+					{panel === "Views" && host && <small>{project} · {host.label} · {connection(host)}<br />{host.address}</small>}
+					{panel === "More" && <>{more}<button className="ghost" onClick={() => showAppearance(true)}>Appearance</button></>}
+				</>}
+			</div>
+		</Sheet>}
+		{appearance && <Appearance close={() => showAppearance(false)} />}
+	</div>;
+}

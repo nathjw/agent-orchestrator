@@ -97,11 +97,13 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	if (!before) await page.evaluate(() => window.runLab.checking = true);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
+		await button(/^Choose view/).click();
 		await button("Needs you").click();
 		await page.waitForFunction(() => window.runLab.indexReads > 0);
 		await page.getByText("No matching tasks.").waitFor();
 		// Let attention finish against the checking row before the same refresh returns the ready row.
 		await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
+		await button("More").click();
 		await button("Refresh tasks").click();
 		await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
 		assert.equal(await page.evaluate(() => window.runLab.reads), 0);
@@ -172,7 +174,13 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			await reply.press("Control+Enter");
 			assert.equal(await page.evaluate(() => window.calls.includes("sendSessionConversationMessage")), false);
 		}
-		await back();
+		if (offline) await back();
+		else {
+			await button(/^Choose view/).click();
+			assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
+			assert.equal(await page.getByRole("group", { name: "Run view" }).count(), 0);
+			await button("Run").click();
+		}
 		assert.equal(await notes.inputValue(), draft);
 		assert.equal(await compare.getByText("Changes").getAttribute("aria-pressed"), "true");
 		await page.getByText(/Previous decision · revise/).waitFor();
@@ -203,11 +211,13 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await page.reload();
 	await notes.waitFor();
 	assert.deepEqual(await notes.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el === document.activeElement]), [draft, 4, 10, true]);
+	await button(/^Choose view/).click();
 	await button("Agents").click();
 	await details.locator("summary").first().click();
 	await button(/^Assigned turn/).first().press("Enter");
 	await page.getByText(/Assigned turn .*completed/).waitFor();
 	await back();
+	await button(/^Choose view/).click();
 	await button("Activity").click();
 	await details.locator("summary").first().click();
 	await button("Refresh run").click();

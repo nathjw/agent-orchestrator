@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 export async function checkFiles({ page, button, before, capture, back, cover, unfold }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
+	if (!before) await button(/^Choose view/).click();
 	await button("Results").click();
 	await page.getByText(/Field report.md/).waitFor();
 	if (before) {
@@ -36,6 +37,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await cover();
 	await page.waitForFunction(() => document.querySelector(".reader .reading").scrollTop > 0);
 	await back();
+	if (!before) await button(/^Choose view/).click();
 	await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: "Message", exact: true });
 	await editor.fill("Please compare both crossings.");
@@ -74,6 +76,8 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button("Attach files").click();
 	await opener.waitFor();
 	await capture("launch-cover");
+	await button("Close").click();
+	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	await button("New draft").click();
 	await page.getByLabel("Title", { exact: true }).fill("Verify trail access");

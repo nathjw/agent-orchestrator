@@ -113,6 +113,7 @@ export AO_CAPTURE="$(mktemp -d)"
 timeout 45 python3 android/pairing-smoke.py --contracts
 timeout 60 node mobile/discovery.mjs --budget
 node mobile/adaptive.mjs
+node mobile/discovery.mjs --navigation
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
@@ -278,9 +279,11 @@ device, Desktop or existing daemon is needed for this check.
 
 #### Android task discovery
 
-After pairing, choose a project by name or ID. Use the header to switch projects
-or manage hosts. **More** opens the existing project orchestrator, general Chat
-sessions and settings. Opening a row reads its summary. It never starts or
+After pairing, choose a project by name or ID. Open **Menu** to switch projects,
+manage hosts or go to the project orchestrator, General Chat and settings.
+Tap the title to change views. **More** includes refresh and appearance.
+Ordinary live Chat tasks open in Chat. Requests for workflow decisions and
+Planning results open their review views. Opening a row never starts or
 resumes an agent. The local unread dot uses the session update time since the
 first task list visit on this pairing or the last explicit row selection.
 
@@ -418,7 +421,7 @@ both layouts, stale evidence, lost replies, draft restoration and Back.
 
 #### Android New task
 
-Start from a project or choose a published version under **More**. Review checks
+Start from a project or choose a published version under **Menu**. Review checks
 the project, lead, files and ordered reviewers again before sending. A changed
 publisher requires fresh consent. The host rechecks project defaults and workflow
 reader bindings after upload. A device API-key login uses the reviewed host
@@ -436,7 +439,7 @@ the two research modes, design approval, publisher changes and lost replies.
 #### Android chat
 
 Open Chat from a task, agent or existing project orchestrator, or choose
-General Chat in More. Select settled response text and tap **Quote** to attach a
+General Chat in **Menu**. Select settled response text and tap **Quote** to attach a
 structured excerpt. Enter inserts a newline. Ctrl+Enter or Command+Enter
 submits an ordinary message, which can queue behind a running turn. **Steer**
 delivers guidance and eligible queued messages to the running agent now.
@@ -549,6 +552,21 @@ route stack and the task **instance** plus agent, form and revision as applicabl
 for `useView`, `DraftField` and `ReadingPane`. Mark message or file rows with
 stable `data-anchor` IDs. Keep confirmations local to the open sheet. A render,
 restored route or layout event must never trigger a host action or mark content read.
+
+Use one `ScreenHeader` from `mobile/src/Header.tsx` on the active screen.
+Pass the title, short state, optional search and primary action. Use `Views`
+for available routes and `HeaderOptions` for filters or secondary actions
+(`more`). Keep their predicates, live data and confirmations in the owning
+screen. The controls render into `Frame` through portals. The background list
+retains its reader and subscriptions while `HeaderScope` suppresses its controls.
+Use `Sheet` for a blocking editor with its own heading and Close.
+
+Keep the standard header at 52 px. A detail uses the whole safe region until
+the user chooses **More → Show list** where both panes fit. Exercise the
+cover, inner, keyboard and separating hinge cases with
+`node mobile/discovery.mjs --navigation` after a production build.
+Use `AO_CAPTURE` for screenshots and `--baseline` with the base bundle for
+the comparison.
 
 #### Phone pairing and two-device check
 

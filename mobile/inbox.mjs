@@ -60,7 +60,7 @@ export function inboxHost() {
 }
 
 export async function checkInbox({ page, button, before, capture, back, cover, unfold }) {
-	const needs = n => button("Needs you · " + n);
+	const needs = n => page.locator("header").getByText("Needs you · " + n, { exact: true });
 	const calls = () => page.evaluate(() => window.inbox.calls);
 	if (before) {
 		await button(/River Atlas/).click();
@@ -73,7 +73,9 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		return;
 	}
 	await needs(6).waitFor();
+	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").waitFor();
+	await back();
 	assert.deepEqual(await calls(), ["listProjects", "getInbox", "getInbox"]);
 	await capture("inbox-cover");
 	const channel = page.locator(".inbox-announce");
@@ -87,13 +89,15 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.waitForFunction(() => window.inbox.calls.filter(op => op === "getInbox").length === 4);
 	assert.deepEqual((await calls()).slice(3).sort(), ["getInbox", "getInbox", "listProjects"]);
 	assert.deepEqual(await page.evaluate(() => window.speech), []);
+	await button(/^Choose view/).click();
 	await button("Activity · 4 unread").press("Enter");
 	await capture("inbox-activity");
 	await button(/Input requested/).click();
 	await page.getByText("Which crossing should I mark?").waitFor();
 	await back();
+	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").waitFor();
-	await needs(6).click();
+	await button("Needs you · 6").click();
 	await button(/Review tool request/).press("Enter");
 	await page.getByText("node verify.mjs markers.json").waitFor();
 	await back();
@@ -119,7 +123,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		window.runLab.run = window.runLab.inspections["draft-three"];
 		window.dispatchEvent(new Event("ao-network"));
 	});
-	await needs(5).waitFor();
+	await page.locator('header [aria-description^="Inbox · 5 open"]').waitFor();
 	await page.getByText(/decision is no longer available/).waitFor();
 	assert.equal(await page.getByLabel("Phone notes · select to copy").inputValue(), "Keep this note");
 	assert.equal(await page.evaluate(() => window.speech.filter(text => text.startsWith("5 open")).length), 1);
@@ -130,11 +134,13 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
+	await button("More").click();
 	await button("Refresh Inbox").click();
 	await page.getByText(/Couldn’t load human requests/).waitFor();
 	await needs("5?").waitFor();
 	assert.equal(await page.getByText("All caught up").count(), 0);
 	await page.evaluate(() => window.inbox.failed = false);
+	await button("More").click();
 	await button("Refresh Inbox").click();
 	await needs(5).waitFor();
 	await button(/Answer question/).click();
@@ -152,8 +158,10 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	// Reopen the old notice after answering. The newer approval is unrelated
 	// and outside this transcript page. It must not become the message target.
 	await page.evaluate(() => window.inbox.replacement = true);
+	await button("More").click();
 	await button("Refresh Inbox").click();
 	await button(/Another request/).waitFor();
+	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();
 	await button(/Input requested/).click();
 	await page.getByText(/user input · resolved/).waitFor();

@@ -1,3 +1,4 @@
+import { header, menu, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -85,7 +86,7 @@ function fixture() {
 			client={client} warning="" data={{ ...scope, projects: [project], synced: 100 }} manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>);
 	fireEvent.click(button(/River/));
-	fireEvent.click(button("Queue"));
+	menu("Queue");
 	async function reply(body: unknown = snapshot, status: number | string = 200, op = calls.at(-1)!) {
 		await act(async () => replies[calls.lastIndexOf(op)](body, status));
 	}
@@ -184,25 +185,33 @@ it("gates duplicate stops and lost replies until a verified read, never replays 
 	const { calls, reply, snapshot } = fixture();
 	snapshot.items.push(active);
 	await reply();
-	fireEvent.click(button("Stop queue"));
+	more("Stop queue");
 	const stop = within(screen.getByRole("dialog")).getByRole("button", { name: "Stop queue" });
 	act(() => { fireEvent.click(stop); fireEvent.click(stop); });
 	await reply();
 	expect(calls.at(-1)).toBe("setProjectWorkQueueRunning");
 	await reply({}, 408);
+	header("More");
 	expect(button("Stop queue")).toBeDisabled();
+	fireEvent.click(button("Close More"));
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	await reply({}, 503);
+	header("More");
 	expect(button("Stop queue")).toBeDisabled();
-	fireEvent.click(button("Refresh queue"));
+	fireEvent.click(button("Close More"));
+	more("Refresh queue");
 	snapshot.queue.running = false;
 	snapshot.items[1].phase = "stopping";
 	await reply();
+	header("More");
 	expect(button("Start queue")).toBeDisabled();
+	fireEvent.click(button("Close More"));
 	snapshot.items[1].phase = "paused";
-	fireEvent.click(button("Refresh queue"));
+	more("Refresh queue");
 	await reply();
+	header("More");
 	expect(button("Start queue")).toBeEnabled();
+	fireEvent.click(button("Close More"));
 	expect(calls.filter(c => c === "setProjectWorkQueueRunning")).toHaveLength(1);
 });
 
@@ -210,9 +219,10 @@ it("identifies an incompatible queue snapshot and refuses cross-project rows", a
 	const { reply } = fixture();
 	await reply({ ...view, lanes: [{ ...lane, paused: undefined }] });
 	expect(screen.getByRole("alert")).toHaveTextContent("Update AO");
-	fireEvent.click(button("Refresh queue"));
+	more("Refresh queue");
 	await reply({ ...view, items: [{ ...row, projectId: "other" }] });
 	expect(screen.queryByText(row.title!)).toBeNull();
+	header("More");
 	expect(screen.queryByRole("button", { name: "Stop queue" })).toBeNull();
 });
 
@@ -289,7 +299,9 @@ it("retries a queue error with the reviewed intent and revision, without startin
 	await reply({ queue: snapshot.queue }, 202);
 	await reply();
 	expect(screen.queryByRole("button", { name: "Retry queue" })).toBeNull();
+	header("More");
 	expect(button("Start queue")).toBeEnabled();
+	fireEvent.click(button("Close More"));
 });
 
 it.each(["Start queue", "Retry queue"])("rechecks %s when Desktop moves the only pending item out of a paused lane", async action => {
@@ -302,7 +314,8 @@ it.each(["Start queue", "Retry queue"])("rechecks %s when Desktop moves the only
 	function confirmAction() {
 		fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: action }));
 	}
-	fireEvent.click(button(action));
+	if (action === "Retry queue") fireEvent.click(button(action));
+	else more(action);
 	if (action === "Retry queue") expect(screen.getByRole("dialog")).toHaveTextContent(/can start eligible work/i);
 	snapshot.items[0].laneId = "open";
 	snapshot.items[0].revision++;
@@ -311,7 +324,8 @@ it.each(["Start queue", "Retry queue"])("rechecks %s when Desktop moves the only
 	expect(writes).toEqual([]);
 	await reply();
 	expect(screen.getByText(/queue changed/i)).toBeVisible();
-	fireEvent.click(button(action));
+	if (action === "Retry queue") fireEvent.click(button(action));
+	else more(action);
 	confirmAction();
 	await reply();
 	expect(writes).toEqual([{ running: true, revision: 3 }]);
@@ -333,7 +347,7 @@ it("reviews follow-up leads separately from lane slots and rejects a stale stop 
 	snapshot.items = [{ ...followup }];
 	await reply();
 	expect(queueState(snapshot).lanes[0].active).toHaveLength(0);
-	fireEvent.click(button("Stop queue"));
+	more("Stop queue");
 	const dialog = screen.getByRole("dialog");
 	expect(dialog).toHaveTextContent(/0 active.*1 follow-up/);
 	expect(dialog).toHaveTextContent(/Released brief · lab-1/);
@@ -349,15 +363,19 @@ it("distinguishes unconfirmed follow-up shutdown from a failed stop without occu
 	snapshot.items = [{ ...followup }];
 	await reply();
 	expect(screen.getByText("Stop unconfirmed")).toBeVisible();
+	header("More");
 	expect(button("Start queue")).toBeEnabled();
-	fireEvent.click(button("Start queue"));
+	fireEvent.click(button("Close More"));
+	more("Start queue");
 	expect(screen.getByRole("dialog")).toHaveTextContent(/Released brief · lab-1/);
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 	snapshot.items[0].error = "Manual intervention required: Follow-up stop failed: timeout";
-	fireEvent.click(button("Refresh queue"));
+	more("Refresh queue");
 	await reply();
 	expect(screen.getByText("Restart blocked")).toBeVisible();
+	header("More");
 	expect(button("Start queue")).toBeDisabled();
+	fireEvent.click(button("Close More"));
 	expect(screen.getByText(/Follow-up stop failed/)).toBeVisible();
 	expect(queueState(snapshot).alerts).toEqual(snapshot.items);
 	expect(eligibility(snapshot.items[0]).retry).toBe(false);
@@ -399,8 +417,10 @@ it("keeps shutdown unconfirmed when truncated history has no visible follow-up o
 	await reply();
 	expect(screen.getByText("Stop unconfirmed")).toBeVisible();
 	expect(screen.getByText(/can’t confirm whether unlisted follow-up teams stopped/i)).toBeVisible();
+	header("More");
 	expect(button("Start queue")).toBeEnabled();
-	fireEvent.click(button("Start queue"));
+	fireEvent.click(button("Close More"));
+	more("Start queue");
 	expect(screen.getByRole("dialog")).toHaveTextContent(/unlisted follow-up teams may be affected/i);
 });
 
@@ -409,7 +429,8 @@ it.each(["Stop queue", "Retry queue"])("warns and invalidates %s when the host s
 	snapshot.hasMore = true;
 	if (action === "Retry queue") snapshot.queue.error = "Admission paused";
 	await reply();
-	fireEvent.click(button(action));
+	if (action === "Retry queue") fireEvent.click(button(action));
+	else more(action);
 	const dialog = screen.getByRole("dialog");
 	expect(dialog).toHaveTextContent(/unlisted follow-up teams may be affected/i);
 	snapshot.hasMore = false;
@@ -422,7 +443,7 @@ it("requires a new confirmation if the latest snapshot is truncated", async () =
 	const { reply, snapshot, writes } = fixture();
 	snapshot.queue.running = false;
 	await reply();
-	fireEvent.click(button("Start queue"));
+	more("Start queue");
 	snapshot.hasMore = true;
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start queue" }));
 	await reply();

@@ -12,6 +12,7 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	};
 	await resize(351, 758);
 	await button(/River Atlas/).click();
+	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	await button("Work item").click();
 	await field("Title").fill("West trail");
@@ -87,8 +88,10 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await check(2);
 	assert.deepEqual(await brief.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1]);
 	await back();
+	if (!before) await button("Menu").click();
 	await button(/Switch project or host/).click();
 	await button(/^Project 1 /).first().click();
+	if (!before) await button("Menu").click();
 	await button(/Switch project or host/).click();
 	await button(/River Atlas/).click();
 	await button("Work item").click();

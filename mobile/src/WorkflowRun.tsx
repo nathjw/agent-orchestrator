@@ -1,3 +1,4 @@
+import { Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
@@ -182,9 +183,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 		</section>
 	</ReadingPane>;
 	return <>
-		<div className="tabs" role="group" aria-label="Run view">
-			{tabs.map(t => <button key={t} aria-pressed={tab === t} onClick={() => select(t)}>{t}</button>)}
-		</div>
+		{!nav.foldedReply && <Views label="Run view" tabs={tabs} current={tab} select={select} />}
 		{tab !== "Current" && <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button>}
 		<ReadingPane scope={{ ...scope, form: "run/" + tab }} label="Workflow run">
 			<section className="run-view">
@@ -257,7 +256,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 			</section>
 		</ReadingPane>
 		{slot && tab === "Current" && lead.mode === "chat" && <button className="ghost" onClick={() => show(chat ? "" : "chat")}>
-			<MessageSquareIcon />{chat ? "Show tasks" : "Beside chat"}</button>}
+			<MessageSquareIcon />{chat ? "Close chat" : "Beside chat"}</button>}
 		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
 			handle={host.handle} stale={stale} nav={nav} />}
 	</>;

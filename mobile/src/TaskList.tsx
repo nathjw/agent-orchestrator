@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { useEffect, useState } from "react";
+import { ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
-import { agent, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
+import { agent, archived, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
 import type { InboxQuery } from "./inboxModel";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
+import { HeaderOptions, ScreenHeader, Views } from "./Header";
 import { Sheet } from "./Surface";
 import type { Navigation } from "./Shell";
 
@@ -44,14 +45,6 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const scope = { project, form: "tasks" };
 	const [filters, save] = useView(scope, "filters", defaults);
 	const [sheet, show] = useView(scope, "sheet", false);
-	const [selection, select] = useView<number[]>(scope, "selection", []);
-	const search = useRef<HTMLInputElement>(null);
-	useLayoutEffect(() => {
-		if (selection.length && !nav.route.detail && !sheet) {
-			search.current?.focus({ preventScroll: true });
-			search.current?.setSelectionRange(selection[0], selection[1]);
-		}
-	}, []);
 	const groups = useLive(project ? client : undefined, project, "groups", async (api, signal) => {
 		const { body } = await api.read("listTaskGroups", { projectId: project }, signal);
 		return new Map(body.groups.filter(g => g.projectId === project).map(g => [g.id, g.name]));
@@ -106,33 +99,20 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		nav.select(taskRoute(row, decision(row) ? { tab: "Run" } : delivered(row) ? { tab: "Results" } : undefined), trigger);
+		nav.select(taskRoute(row, decision(row) ? { tab: "Run" } : delivered(row) ? { tab: "Results" } :
+			row.mode === "chat" && !archived(row) ? { tab: "Chat" } : undefined), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
 	const groupLabel = (id: string) => names?.get(id) ?? id;
 	return <>
-		<div className="bar">
-			<h1>{project ? "Tasks" : "General Chat"}</h1>
-			{project && <button className="ghost" onClick={() => nav.open({ kind: "brief" })}>New task</button>}
-			<button className="ghost" disabled={!client} onClick={refresh} aria-label="Refresh tasks">
-				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
-					<path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6" />
-				</svg>
-			</button>
-		</div>
-		<div className="task-tools">
-			<input type="search" maxLength={160} placeholder="Search title or ID" aria-label="Search tasks" autoComplete="off"
-				ref={search} value={filters.search} onChange={e => update({ search: e.target.value })}
-				onFocus={e => select([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])}
-				onSelect={e => select([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])}
-				onBlur={() => select(undefined)} />
-			<button className="secondary" onClick={() => show(true)}>Filters</button>
-		</div>
-		<div className="tabs statuses" role="group" aria-label="Task status">
-			{["All", "Needs you", "Active", "Archived"].map(status =>
-				<button key={status} aria-pressed={filters.status === status} onClick={() => update({ status })}>{status}</button>)}
-		</div>
+		<ScreenHeader title={project ? "Tasks" : "General Chat"} state={filters.status !== "All" ? filters.status : undefined}
+			search={{ scope, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
+			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } : undefined}>
+			<Views label="Task status" tabs={statuses} current={filters.status} select={status => update({ status })} />
+			<HeaderOptions><button className="ghost" onClick={() => show(true)}>Filters</button></HeaderOptions>
+			<HeaderOptions more><button className="ghost" disabled={!client} onClick={refresh}>Refresh tasks</button></HeaderOptions>
+		</ScreenHeader>
 		{active && <button className="ghost clear" aria-label="Clear filters" onClick={() => update(defaults)}>
 			<XIcon /><span>{[filters.status, types[filters.type as Session["taskType"]], groupLabel(filters.group), filters.search]
 				.filter(Boolean).join(" · ")}</span></button>}

@@ -83,7 +83,10 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const evidence = button(/coverage.csv · v2/).first();
 	const proposal = button(/Review proposal in Queue/);
 	await button(/River Atlas/).press("Enter");
-	if (!before) await button("Needs you").click();
+	if (!before) {
+		await button(/^Choose view/).click();
+		await button("Needs you").click();
+	}
 	await button(/Compare tile providers/).press("Enter");
 	if (before) await button("Results").click();
 	await evidence.waitFor();
@@ -227,6 +230,8 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);
 	await unfold();
 	await page.evaluate(() => { window.aoWindow = { scale: 1 }; window.dispatchEvent(new Event("ao-window")); });
+	await button("More").click();
+	await button("Show list").click();
 	await page.getByText("No matching tasks.").waitFor();
 	// Hold the byte download open while a different project invalidates
 	// the foreground connection. The second case changes reviewed work.

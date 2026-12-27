@@ -1,3 +1,4 @@
+import { more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -265,7 +266,7 @@ it.each(["lost", "malformed"])("warns in the picker when a host switch reply is 
 	const entry = ["notes", "saved on Home"];
 	const workspace = JSON.stringify({ v: 1, handle: other.handle, entries: [entry] });
 	await reply({ ...two, active: other.handle, workspace });
-	fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+	more("Appearance");
 	const checkpoint = sent.find(x => x.op === "checkpoint")!;
 	expect(checkpoint.handle).toBe(other.handle);
 	expect(JSON.parse(checkpoint.workspace).entries).toContainEqual(entry);
@@ -285,7 +286,7 @@ it("keeps a delayed reconnect error out of another host’s settings", async () 
 	expect(screen.getByLabelText("Host name")).toHaveValue("Home");
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(screen.queryByText(/This phone was revoked/)).toBeNull();
-	fireEvent.click(screen.getByRole("button", { name: "Paired hosts" }));
+	fireEvent.click(screen.getByRole("button", { name: "Close" }));
 	expect(screen.getByText(/This phone was revoked/)).toBeVisible();
 });
 

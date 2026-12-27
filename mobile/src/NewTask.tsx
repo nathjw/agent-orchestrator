@@ -1,3 +1,4 @@
+import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { AttachmentList, digest, dispose } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
@@ -27,7 +28,7 @@ export function PublishedWorkflows({ project, client, nav, host }: Props) {
 	const query = useLive(client, project, "published", (api, signal) => catalogue(api, project, signal));
 	return <ReadingPane scope={{ project, form: "published" }} label="Published workflows">
 		<section>
-			<h1>Published workflows</h1>
+			<ScreenHeader title="Published workflows" />
 			<p>{host.label} · {project} · Select a version for New task. Edit definitions on Desktop.</p>
 			{query.error && <p role="alert">{problem(query.error)}</p>}
 			{query.loading && <p role="status">Checking published versions…</p>}
@@ -233,7 +234,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	return <>
 		<ReadingPane scope={scope} label="New task">
 			<section className="new-task">
-				<h1>New task</h1>
+				<ScreenHeader title="New task" />
 				{origin && <p>Unsent research draft. Select supporting files again before starting.</p>}
 				<small>{host.label} · {project} · Chat</small>
 				{attempt && <section className="workflow-info">

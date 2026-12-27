@@ -1,12 +1,13 @@
 import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronIcon, FileTextIcon, MessageSquareIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import { ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
-import { Appearance, useBack } from "./Surface";
+import { Frame, HeaderScope, connection } from "./Header";
+import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
 import { useWindow } from "./window";
 import type { Host } from "./hosts";
 
-const destinations = ["Inbox", "Tasks", "Queue", "More"] as const;
+const destinations = ["Inbox", "Tasks", "Queue"] as const;
 type Destination = typeof destinations[number];
 export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results";
 export type Detail =
@@ -19,6 +20,7 @@ export type Detail =
 export type Route = { page: Destination; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
+	foldedReply?: boolean;
 	select: (detail: Detail, row: HTMLElement) => void;
 	open: (detail: Detail) => void;
 	replace: (detail: Detail) => void;
@@ -28,58 +30,10 @@ export interface Navigation {
 interface Screen {
 	list: (navigation: Navigation) => ReactNode;
 	detail?: (detail: Detail, navigation: Navigation) => ReactNode;
-	overview?: () => ReactNode;
 	beside?: (detail: Detail, navigation: Navigation) => ReactNode;
 }
 
-interface FrameProps {
-	host?: Host;
-	project?: string;
-	switchContext?: () => void;
-	nav?: ReactNode;
-	children: ReactNode;
-	dual?: boolean;
-}
-
-export function Frame({ host, project, switchContext, nav, children, dual }: FrameProps) {
-	const [appearance, setAppearance] = useView({ project: "" }, "appearance", false);
-	const size = useWindow();
-	const spanning = dual && size.split;
-	const short = size.short || size.ime;
-	const bar = spanning && !size.horizontal ? size.safe : undefined;
-	const connection = host?.status === "ONLINE" ? "Verified" : host?.status === "STALE" ? "Not checked" :
-		host?.status === "OFFLINE" ? "Offline" : "Check connection";
-	const context = <>
-		<img src={logo} alt="" width="34" height="34" />
-		<span><strong>{project || "Agent Orchestrator"}</strong>{host && <small>
-			<b>{host.label}</b> · {connection}
-		</small>}</span>
-	</>;
-	return <div className={"frame" + (switchContext ? " browsing" : "") + (short ? " short" : "") + (size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
-		<header style={bar}>
-			{switchContext ? <button className="context" aria-label={"Switch project or host · " + project + " · " + host?.label + " · " + connection} onClick={switchContext}>{context}<ChevronIcon direction="down" /></button>
-				: <div className="context">{context}</div>}
-			<button className="ghost" aria-label="Appearance" onClick={() => setAppearance(true)}>
-				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-					<circle cx="12" cy="12" r="9" /><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z" />
-				</svg>
-			</button>
-		</header>
-		{children}
-		{nav && <nav style={bar} aria-label="Main">{nav}</nav>}
-		{appearance && <Appearance close={() => setAppearance(false)} />}
-	</div>;
-}
-
-export function Tabs<T extends string>({ tabs, current, select }: {
-	tabs: readonly T[]; current: T; select: (tab: T) => void;
-}) {
-	return <div className="tabs" role="group" aria-label="Task view">
-		{tabs.map(tab => <button key={tab} aria-pressed={current === tab} onClick={() => select(tab)}>{tab}</button>)}
-	</div>;
-}
-
-const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon, More: MoreHorizontalIcon,
+const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon,
 	Queue: () => <svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 		<path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12" /></svg> };
 
@@ -87,8 +41,8 @@ export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
 } | undefined>(undefined);
 
-export function Shell({ host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete }: {
-	host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
+export function Shell({ tools, host, project, screens, switchContext, needsAttention, onExit, banner, attentionCount, otherCount, incomplete }: {
+	tools?: (nav: Navigation) => ReactNode; host: Host; project: { id: string; label: string }; screens: Partial<Record<Destination, Screen>>;
 	attentionCount?: number; otherCount?: number; incomplete?: boolean;
 	switchContext?: () => void; needsAttention?: boolean; onExit?: () => boolean; banner?: ReactNode;
 }) {
@@ -96,11 +50,18 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	const available = destinations.filter(page => screens[page]);
 	// A foreground refresh can change attention counts without navigating.
 	const [home] = useState<Destination>(() => needsAttention && screens.Inbox ? "Inbox" : screens.Tasks ? "Tasks" : available[0]);
-	const [history, save, currentHistory] = useView<Route[]>(scope, "history", [{ page: home }]);
-	const [collapsed, collapse] = useView(scope, "collapsed", false);
+	const [stored, save, currentHistory] = useView<Route[]>(scope, "history", [{ page: home }]);
+	// The old More landing becomes the project root. Preserve any pinned
+	// detail stack above it and explicit Show/Hide list preferences.
+	const history = stored.map(entry => screens[entry.page] ? entry : { ...entry, page: home });
+	const [collapsed, collapse] = useView(scope, "collapsed", true);
 	const route = history.at(-1) ?? { page: home };
 	const screen = screens[route.page] ?? screens[home]!;
 	const detail = route.detail;
+	const linkedQueue = detail?.kind === "settings" && detail.page === "queue";
+	const [searchOpen, search] = useView({ ...scope, form: linkedQueue ? "Queue" : route.page }, "searching", false);
+	const searching = (!detail || linkedQueue) && searchOpen;
+	const editor = detail?.kind === "brief";
 	const compare = !!(route.compare && screen.beside);
 	const size = useWindow();
 	const [editing, setEditing] = useView(scope, "editing", false);
@@ -110,17 +71,22 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	// Keep both snapshots mounted offline. On recreation the saved route
 	// must enable the portal before its child can register a preview.
 	const compactReply = !size.split && route.reply;
-	const foldedReply = compactReply && !!preview;
-	const overview = !detail && size.split && screen.overview;
-	const dual = !!overview || !!detail && (compare || !!preview || !collapsed) && size.split;
+	const foldedReply = !!compactReply && !!preview;
+	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
+	const dual = !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
 	function setReply(reply: boolean) {
-		if (reply === !!route.reply || currentHistory() !== history) return;
+		if (reply === !!route.reply || currentHistory() !== stored) return;
 		save([...before, { ...route, reply }]);
 	}
 	const guard = useLeaveGuard();
+	function leave(action: () => void, switching = false) {
+		if ((detail || switching) && guard) guard(action);
+		else action();
+	}
 	function back() {
+		if (searching) { search(false); return true; }
 		if (!guard) return pop();
 		let handled = true;
 		guard(() => { handled = pop(); });
@@ -141,7 +107,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 	}
 	useBack(back);
 	const navigation: Navigation = {
-		route, back: pop,
+		route, back: pop, foldedReply: foldedReply || !!(compare && !size.split && editing),
 		// A master-list selection starts a new detail stack, even when the
 		// other pane is several levels deep in a previous task.
 		select: (next, row) => {
@@ -167,7 +133,7 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
 	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
-	const showDetail = !!overview || !!detail && (!showSide || dual);
+	const showDetail = !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
 	useLayoutEffect(() => {
@@ -188,49 +154,62 @@ export function Shell({ host, project, screens, switchContext, needsAttention, o
 		}
 	}, [route, detail, showDetail]);
 
-	const count = attentionCount === undefined ? incomplete ? "count unavailable" : "" :
-		attentionCount + " open in " + project.label + (otherCount ? ", " + otherCount + " in other projects" : "") +
-		(incomplete ? ", count unconfirmed" : "");
-	return <Frame host={host} project={project.label} switchContext={switchContext && guard ? () => guard(switchContext) : switchContext} dual={dual}
-		nav={available.map(page => {
+	const count = attentionCount === undefined || incomplete && !attentionCount ? "count unavailable" :
+		attentionCount + " open in " + project.label + (incomplete ? ", count unconfirmed" : "");
+	const announcement = otherCount && attentionCount === 0 && !incomplete ? otherCount + " open in other projects" :
+		count + (otherCount ? ", " + otherCount + " in other projects" : "");
+	const badge = incomplete || attentionCount === undefined ? "?" : attentionCount || (otherCount ? "•" : "");
+	const shortBadge = typeof badge === "number" && badge > 99 ? "99+" : badge;
+	const backLabel = showSide && !dual ? "Back to evidence" : editor ? "Close" :
+		route.page === "Queue" && detail?.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back";
+	const drawer = <>
+		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
+			aria-label={["Switch project or host", project.label, host.label, connection(host), host.address].join(" · ")}>
+			<img src={logo} alt="" width="32" height="32" />
+			<span><strong>{project.label}</strong><small>{host.label} · {connection(host)}</small>
+				<small>{host.address}</small></span><ChevronIcon direction="down" />
+		</button>
+		<nav aria-label="Main">{available.map(page => {
 			const Icon = icons[page];
-			return <button key={page} aria-label={page === "Inbox" && count ? "Inbox · " + count : undefined} aria-current={route.page === page ? "page" : undefined}
-				onClick={() => { trigger.current = null; save([{ page }]); }}><span className="nav-icon"><Icon />
-					{page === "Inbox" && (attentionCount || otherCount || incomplete) ? <b aria-hidden="true">
-						{incomplete ? "?" : attentionCount || "•"}</b> : null}</span>{page}</button>;
-		})}>
+			const name = page === "Tasks" && !project.id ? "General Chat" : page;
+			return <button key={page} className="ghost" aria-label={page === "Inbox" ? "Inbox · " + announcement : name}
+				aria-current={route.page === page ? "page" : undefined}
+				onClick={() => leave(() => { trigger.current = null; save([{ page }]); })}>
+				<Icon />{name}{page === "Inbox" && <small className={badge ? "attention" : undefined}>{badge || "0"}</small>}
+			</button>;
+		})}</nav>
+		{otherCount ? <small>{otherCount} open in other projects</small> : null}
+		{tools?.({ ...navigation, open: next => leave(() => navigation.open(next)) })}
+	</>;
+	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor}
+		searching={searching} search={search} count={"Inbox · " + announcement}
+		badge={shortBadge ? <b aria-hidden="true">{shortBadge}</b> : null}
+		back={detail && { label: backLabel, run: back }}
+		more={canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
+			{collapsed ? "Show list" : "Hide list"}</button>}>
 		<div className="workspace">
-			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{count}</span>
+			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			<div ref={content} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}
 				onFocusCapture={event => {
-					if (size.split) setReply(event.target.matches(".companion .chat :is(textarea,input)"));
+					if (size.split && content.current?.contains(event.target)) setReply(event.target.matches(".companion .chat :is(textarea,input)"));
 				}}
-				onBlurCapture={event => { if (size.split && event.relatedTarget) setReply(false); }}>
+				onBlurCapture={event => { if (size.split && event.relatedTarget && content.current?.contains(event.relatedTarget)) setReply(false); }}>
 				<div className="pane master" hidden={!showList} tabIndex={-1} role="region" aria-label={route.page}>
-					{screen.list(navigation)}
+					<HeaderScope active={!detail}>{screen.list(navigation)}</HeaderScope>
 				</div>
 				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
 					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
 					onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
-					{showSide && !dual && <button className="ghost back-to-evidence" onClick={back}>Back to evidence</button>}
 					{compare && detail && screen.beside?.(detail, navigation)}
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{overview && overview()}
-					{detail && <>
-						<div className="bar">
-							<button className="ghost" onClick={back}><ChevronIcon direction="right" />{route.page === "Queue" && detail.kind === "item" && !before.at(-1)?.detail ? "Back to lanes" : "Back"}</button>
-							{size.split && !compare && !preview && <button className="ghost" onClick={() => collapse(!collapsed)}>
-								{collapsed ? "Show list" : "Hide list"}</button>}
-						</div>
-						<Companion.Provider value={size.split || compactReply ? { pane, show: showPreview } : undefined}>
-							{screen.detail?.(detail, navigation)}
-						</Companion.Provider>
-					</>}
+					{detail && <Companion.Provider value={size.split || compactReply ? { pane, show: showPreview } : undefined}>
+						{screen.detail?.(detail, navigation)}
+					</Companion.Provider>}
 				</div>
 			</div>
 		</div>

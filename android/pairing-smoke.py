@@ -45,6 +45,17 @@ def text(value):
     return find(value, lambda node: value.lower() in (node["text"] + node["content-desc"]).lower())
 
 
+def control(label):
+    return find(label, lambda n: n["class"] == "android.widget.Button" and
+                label in (n["text"], n["content-desc"]))
+
+
+def destination(label):
+    tap(control("Menu"))
+    tap(find(label, lambda n: n["class"] == "android.widget.Button" and
+             any(value == label or value.startswith(label + " · ") for value in (n["text"], n["content-desc"]))))
+
+
 def pairing_button(enabled):
     state = "enabled" if enabled else "disabled"
     return find(state + " pairing button", lambda n: n["class"] == "android.widget.Button" and
@@ -131,6 +142,9 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, sessions=[])
         if self.path == "/api/v1/sessions/lab-1":
             return self.reply(200, session=task)
+        if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
+            return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
+                              capabilities=[], messages=[], turns=[], activities=[], hasMoreBefore=False)
         if self.path == "/api/v1/sessions/lab-1/task-agents":
             return self.reply(200, agents=[])
         if self.path != "/healthz":
@@ -227,7 +241,7 @@ def secondary(emulator):
                 text("Pair a host")
                 pair(reverse, (Path(scratch) / "pairing").read_text())
                 tap(text("Lab 0"))
-                tap(text("Inbox"))
+                destination("Inbox")
                 text("Needs you · 1")
                 text("Workflow decision")
                 key("HOME")
@@ -247,8 +261,9 @@ def secondary(emulator):
                 adb("shell", "am", "start", "-W", "-n", component)
                 # Assert the fresh count exactly. A partial or stale count
                 # ("0+" or "0?") cannot satisfy this check.
-                find("fresh empty Inbox", lambda n: "Needs you · 0" in (n["text"], n["content-desc"]))
-                tap(text("Queue"))
+                find("fresh empty Inbox", lambda n: any("Needs you · 0 · " in label or label == "Needs you · 0"
+                                                        for label in (n["text"], n["content-desc"])))
+                destination("Queue")
             elif api(phone, inbox)["entries"]:
                 raise RuntimeError("Stale attention")
             for count, running in enumerate((True, False), 1):
@@ -257,6 +272,7 @@ def secondary(emulator):
                     action = "Start queue" if running else "Stop queue"
                     def button():
                         return find(action, lambda n: n["text"] == action and n["enabled"] == "true")
+                    tap(control("More"))
                     tap(button())
                     text("Start the queue?" if running else "Stop the queue?")
                     tap(button())
@@ -336,12 +352,7 @@ def launch_candidate(name):
 
 
 def open_settings(version):
-    tap(text("More"))
-    # The project lookup inserts a row above Settings. An early coordinate
-    # can hit General Chat by the time adb delivers the tap.
-    text("No active project orchestrator")
-    tap(find("Settings button", lambda n: n["class"] == "android.widget.Button" and
-             "Settings" in (n["text"], n["content-desc"])))
+    destination("Settings")
     label = "Agent Orchestrator · Android " + version
     find(label, lambda node: label in (node["text"], node["content-desc"]))
 
@@ -354,19 +365,18 @@ def settings_padding():
 
 
 def check_upgrade():
-    tap(text("Tasks"))
+    destination("Tasks")
     text("Survey creek crossings")
+    tap(control("Search"))
     tap(find("task search", lambda n: n["class"] == "android.widget.EditText"))
     find("focused search", lambda n: n["class"] == "android.widget.EditText" and n["focused"] == "true")
     type_value("creek")
 
     def check_filter(phase):
-        search = find(phase + " project search filter",
-                      lambda n: n["class"] == "android.widget.EditText" and n["text"] == "creek")
-        # Even with a hardware keyboard, WebView can report the IME as
-        # visible while search has focus. Tab to Filters to restore the nav.
-        if search["focused"] == "true":
-            key("TAB")
+        find(phase + " project search filter",
+             lambda n: n["class"] == "android.widget.EditText" and n["text"] == "creek")
+        # Leave search mode with the filter applied.
+        tap(control("Close search"))
 
     def phone_brief(restored):
         tap(text("New task"))
@@ -400,9 +410,11 @@ def check_upgrade():
         raise RuntimeError("Expected Android to reject the foreign certificate")
     print("Android rejected the wrong signer")
     launch_candidate("new")
+    tap(control("Menu"))
     text("Verified")
     text("Changed project")
-    tap(text("Tasks"))
+    tap(control("Tasks"))
+    tap(control("Search"))
     check_filter("restored")
     phone_brief(True)
     text("Survey creek crossings")
@@ -443,10 +455,12 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         adb("shell", "am", "force-stop", package)
         online.set()
         adb("shell", "am", "start", "-W", "-n", component)
+        tap(control("Menu"))
         text("Verified")
         text("First project")
         ready.set()
         text("Changed project")
+        key("BACK")
         if registrations != 1 or health_checks < 2:
             raise RuntimeError("Unexpected registration or health check count")
         print("Independent pairing survived failed health and cold restart")
@@ -455,11 +469,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             check_upgrade()
             sys.exit(0)
         text("Review Planning result")
-        tap(text("Tasks"))
+        destination("Tasks")
         tap(text("Survey creek crossings"))
+        text("No messages yet.")
+        tap(text("Choose view · Survey creek crossings · Chat"))
+        tap(control("Summary"))
         text("Interface")
         key("BACK")
+        tap(text("Choose view · Tasks"))
         text("Archived")
+        key("BACK")
         key("BACK")
         tap(text("Manage hosts"))
         tap(text("Pair another host"))

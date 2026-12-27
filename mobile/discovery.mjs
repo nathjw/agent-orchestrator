@@ -1,3 +1,4 @@
+import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -29,8 +30,9 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
+	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
-	const chat = budget || process.argv.includes("--chat");
+	const chat = navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -43,7 +45,7 @@ try {
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
 	const editor = saved || drafts || management || process.argv.includes("--editor");
-	const queue = budget || editor || process.argv.includes("--queue");
+	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
@@ -177,8 +179,8 @@ try {
 	await installDrafts(page);
 	await page.goto(origin + "/index.html");
 	await page.getByText("River Atlas", { exact: true }).waitFor();
-	if (budget) {
-		await checkBudget({ page, button, before, capture, cover, unfold });
+	if (navigation || budget) {
+		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
 		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
@@ -202,17 +204,23 @@ try {
 		assert.equal(await page.locator(".task-row").count(), 1);
 		await projects.fill("river");
 		await button(/River Atlas/).press("Enter");
-		const first = button(/Survey creek/);
+		const first = page.locator(".master").getByRole("button", { name: /Survey creek/ });
 		await first.waitFor();
 		await capture("tasks-cover");
 		await first.tap();
+		await button(/^Choose view/).click();
+		await button("Summary").click();
 		await page.getByText("Interface").waitFor();
 		await capture("summary-cover");
 		await unfold();
-		await first.waitFor();
+		assert.equal(await page.locator(".master").isVisible(), false);
+		await button("More").click();
+		await button("Show list").click();
+		await page.locator(".master").getByRole("button", { name: /Survey creek/ }).waitFor();
 		await capture("tasks-expanded");
 		await back();
 		assert.ok(await first.evaluate(el => el === document.activeElement));
+		await button("Menu").click();
 		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
 		await page.getByRole("dialog", { name: "Projects & hosts" }).waitFor();
 		await back();
@@ -231,6 +239,7 @@ try {
 		assert.ok(Math.abs(after[1] - anchor[1]) < 1); // scrollTop rounds to device pixels.
 		await button("Load more").click();
 		await button(/Survey route 79/).waitFor();
+		await button("Search").click();
 		const search = page.getByLabel("Search tasks");
 		await search.fill("river-38");
 		await button(/Survey route 162/).waitFor();
@@ -244,13 +253,17 @@ try {
 		await button(/Survey route 162/).waitFor();
 		assert.deepEqual(await search.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
 		await unfold();
+		await button("Close search").click();
 		await button("Clear filters").click();
+		await button(/^Choose view/).click();
 		await button("Filters").click();
 		await page.getByRole("combobox", { name: "Group" }).selectOption("park");
 		await page.getByRole("combobox", { name: "Task type" }).selectOption("planning");
 		await button("Show tasks").click();
+		await button(/^Choose view/).click();
 		await button("Archived").click();
 		await button(/Retire paper maps/).click();
+		await button(/^Choose view/).click();
 		await button("Changes").click();
 		await page.getByText(/PR #7 · merged/).waitFor();
 		await cover();
@@ -266,19 +279,24 @@ try {
 		await button("Clear filters").click();
 		await page.evaluate(() => window.change());
 		await button(/A very long title/).click();
+		await button(/^Choose view/).click();
+		await button("Summary").click();
 		await page.getByText("Interface").waitFor();
 		assert.equal(await page.evaluate(() => document.body.scrollWidth <= innerWidth), true);
 		await back();
-		await button("More").click();
+		await button("Menu").click();
 		await button("Settings").click();
 		await button("Appearance and spacing").click();
 		await page.getByLabel("Compact spacing").check();
 		await page.keyboard.press("Escape");
 		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+		await button("Menu").click();
 		await button("Tasks").click();
 		await unfold();
 		await metrics(false, { vertical: false, start: 370, end: 410 });
 		await button(/A very long title/).click();
+		await button(/^Choose view/).click();
+		await button("Summary").click();
 		await page.getByText("Interface").waitFor();
 		await page.evaluate(() => window.disconnect());
 		await page.getByText(/Last known data/).waitFor();

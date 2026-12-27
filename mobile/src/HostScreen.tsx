@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { useProjects, ProjectStatus } from "./useProjects";
 import { ProjectHome } from "./ProjectHome";
 import type { PairedClient } from "./client";
-import { Frame } from "./Shell";
+import { Frame } from "./Header";
 import { Workspace, type LeaveGuard } from "./Workspace";
 import { Confirmation, useBack } from "./Surface";
 import { useWindow } from "./window";
@@ -14,7 +14,6 @@ const empty: Fields = { label: "", address: "", trusted: false };
 const paths = {
 	server: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1M7 17h1",
 	shield: "M12 2 3 6v6c0 5 5 8 9 10 4-2 9-5 9-10V6zM8 12l3 3 5-6",
-	back: "M20 12H4m7-7-7 7 7 7",
 	plus: "M5 12h14M12 5v14",
 	settings: "M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
 };
@@ -357,7 +356,6 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				{hosts.length > 0 && <button className="secondary" disabled={!!busy} onClick={() => navigate("pair")}><Icon name="plus" />Pair another host</button>}
 			</section>
 			<section className="detail" ref={detail}>
-				{showing && !!hosts.length && <button className="ghost back" onClick={back}><Icon name="back" />Paired hosts</button>}
 				{pairing ? <UnpairedHostView model={{
 					title: "Pair a host",
 					description: "Use the host’s secondary address on your LAN, VPN or phone tunnel. A Desktop loopback forward only works on that computer.",
@@ -407,7 +405,8 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 				client={feed.client} manage={() => manage(true)}
 				reconnect={() => run({ op: "reconnect", handle: active })}
 				warning={error || (feed.failure ? "Live updates unavailable." : "")} /> :
-			<Frame host={displayed} dual={wide}>
+			<Frame host={displayed} dual={wide} editor={showing && !!hosts.length}
+				back={showing && hosts.length ? { label: "Close", run: back } : undefined}>
 				<main ref={setMain} className={spansFold ? "hosts folded" : "hosts"}>
 					{layout}
 				</main>

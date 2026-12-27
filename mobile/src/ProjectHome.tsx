@@ -1,12 +1,13 @@
 import { useLayoutEffect, useState } from "react";
 import { Inbox } from "./Inbox";
 import { useInbox, type Entry } from "./inboxModel";
-import { QueueList, LaneOverview } from "./QueueList";
+import { QueueList } from "./QueueList";
 import { QueueProvider } from "./useQueue";
 import { BotIcon, ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { Frame, Shell, type Navigation, type Detail, type Route } from "./Shell";
+import { Frame, ScreenHeader } from "./Header";
+import { Shell, type Navigation, type Detail, type Route } from "./Shell";
 import { Sheet, useBack } from "./Surface";
-import { ReadingPane, useView } from "./Workspace";
+import { ReadingPane, useLeaveGuard, useView } from "./Workspace";
 import { sessions, taskRoute, useLive } from "./discovery";
 import { QueryState, TaskList } from "./TaskList";
 import { Destination, Reference } from "./Destination";
@@ -25,28 +26,34 @@ interface Props {
 	warning: string;
 }
 
-function More({ project, client, nav, switchProject, general }: {
-	project: string; client?: PairedClient; nav: Navigation; switchProject: () => void; general: () => void;
+function ProjectTools({ project, nav, general }: {
+	project: string; nav: Navigation; general: () => void;
 }) {
+	const guard = useLeaveGuard();
+	return <>
+		{project && <>
+			<button className="ghost" onClick={() => nav.open({ kind: "settings", page: "orchestrator" })}>
+				<BotIcon />Project orchestrator</button>
+			<button className="ghost" onClick={() => guard ? guard(general) : general()}><MessageSquareIcon />General Chat</button>
+			<button className="ghost" onClick={() => nav.open({ kind: "settings", page: "workflows" })}>
+				<FileTextIcon />Published workflows</button>
+			<button className="ghost" onClick={() => nav.open({ kind: "settings", page: "usage" })}>Usage &amp; limits</button>
+		</>}
+		<button className="ghost" onClick={() => nav.open({ kind: "settings", page: "preferences" })}>Settings</button>
+	</>;
+}
+
+// Opening the drawer must not subscribe to another list or fetch a project lead.
+function Orchestrator({ project, client, nav }: { project: string; client?: PairedClient; nav: Navigation }) {
 	const lead = useLive(project ? client : undefined, project, "orchestrator", (api, signal) =>
 		sessions(api, signal, project, false, 1, undefined, true));
 	const row = lead.value?.rows[0];
-	return <ReadingPane scope={{ project, form: "more" }} label="Workspace">
-		<section>
-			<h1>Workspace</h1>
-			<button className="secondary" onClick={switchProject}>Projects &amp; hosts</button>
-			{project && <>
-				<QueryState query={lead} name="the project orchestrator" />
-				{row && <button className="secondary" onClick={() => nav.open(taskRoute(row))}>
-					<BotIcon />Project orchestrator</button>}
-				{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
-				<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "workflows" })}>
-					<FileTextIcon />Published workflows</button>
-				<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "usage" })}>Usage &amp; limits</button>
-				<button className="secondary" onClick={general}><MessageSquareIcon />General Chat</button>
-			</>}
-			<button className="secondary" onClick={() => nav.open({ kind: "settings", page: "preferences" })}>Settings</button>
-		</section>
+	useLayoutEffect(() => { if (row) nav.replace(taskRoute(row)); }, [row]);
+	return <ReadingPane scope={{ project, form: "orchestrator" }} label="Project orchestrator">
+		<ScreenHeader title="Project orchestrator" />
+		<QueryState query={lead} name="the project orchestrator" />
+		{!client && <p>Reconnect to check the project orchestrator.</p>}
+		{lead.value && !row && <p>No active project orchestrator. Start one on Desktop.</p>}
 	</ReadingPane>;
 }
 
@@ -126,6 +133,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		</main>
 	</Frame>;
 	const detail = (target: Detail, nav: Navigation) =>
+		target.kind === "settings" && target.page === "orchestrator" ? <Orchestrator project={id} nav={nav} client={live} /> :
 		<Destination key={target.kind} project={id} host={host} client={live} target={target} nav={nav} manage={manage} />;
 	const switchProject = () => show(true);
 	return <>
@@ -133,13 +141,12 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			<Shell host={host} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 				incomplete={inbox.stale || !!inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
 				onExit={() => { save(destination?.from !== undefined ? { id: destination.from } : undefined); return true; }}
+				tools={nav => <ProjectTools project={id} nav={nav} general={() => save({ id: "", from: id })} />}
 				screens={{
 					Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
 						other={other} switchProject={next => save({ id: next, from: id })} />, detail },
 					Tasks: { list: nav => <TaskList attention={inbox} nav={nav} project={id} client={live} />, detail },
-					Queue: id ? { list: nav => <QueueList nav={nav} />, overview: () => <LaneOverview />, detail } : undefined,
-					More: { list: nav => <More nav={nav} project={id} client={live} switchProject={switchProject}
-						general={() => save({ id: "", from: id })} />, detail },
+					Queue: id ? { list: nav => <QueueList nav={nav} />, detail } : undefined,
 				}} />
 		</QueueProvider>
 		{switching && <Sheet title="Projects & hosts" close={() => show(false)}>{projects}</Sheet>}

@@ -205,7 +205,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		effort: "medium", accountId: "survey", maxCostUsd: 24, taskGroup: { group: { id: "map", revision: 1 } },
 		workflowRef: "field.documents@2", workflowReaderKey: "b".repeat(64), clientRequestId: first.body.clientRequestId });
 	await cover();
-	await button("More").click();
+	await button("Menu").click();
 	await button("Published workflows").click();
 	await button("Use field.design@2").waitFor();
 	await unfold();
