@@ -281,7 +281,10 @@ device, Desktop or existing daemon is needed for this check.
 
 After pairing, choose a project by name or ID. Open **Menu** to switch projects,
 manage hosts or go to the project orchestrator, General Chat and settings.
-Tap the title to change views. **More** includes refresh and appearance.
+Tap the title for status, type and group filters and the count of matching
+tasks. **Search** replaces the header. Close it to keep the query, or clear
+the filters to see the full list. Duplicate titles show their IDs together
+with the state. **More** includes refresh and appearance.
 Ordinary live Chat tasks open in Chat. Requests for workflow decisions and
 Planning results open their review views. Opening a row never starts or
 resumes an agent. The local unread dot uses the session update time since the
@@ -292,7 +295,11 @@ group and lifecycle filters run on loaded pages. Empty results search ahead
 up to five pages at a time. Use **Load more** to continue. General Chat uses
 the unscoped worker query and retains only projectless Chat sessions. The
 production browser check uses an isolated native port fixture with 60 projects,
-163 tasks, live reordering, an archived PR and a cold reload.
+163 tasks, live reordering, an archived PR and a cold reload. The default
+and `--inbox` journeys measure the first row and visible buttons at 351 × 758
+and 692 × 716, then scroll at 160% text scale without additional host reads.
+Use `AO_CAPTURE` for screenshots and `--baseline` with a base bundle in
+`mobile/.cache/base` to compare the same fixtures.
 
 #### Android Queue
 
@@ -377,7 +384,9 @@ isolated data at both widths.
 On a cold start, the selected host opens **Needs you** for an active project
 with requests, or **Tasks** when clear. A warm return keeps the current view.
 The Inbox shows the project count separately from links to other projects on
-that host. **Activity** tracks recent updates for the current project. Opening
+that host. Tap the Inbox title for other projects and **Activity**. The
+current project’s requests appear before links to other projects. **Activity**
+tracks recent updates for the current project. Opening
 an update marks that version seen on this device. Older projects’ read marks
 can expire to make room for drafts and decision receipts. AO keeps the active
 window in memory and gives it priority when saving. Only the host can resolve

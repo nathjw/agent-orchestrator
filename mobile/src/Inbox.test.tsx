@@ -1,6 +1,6 @@
-import { header, more } from "./test/navigation";
+import { header, menu, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Workspace, useActivityMarks, useCommitView, useDraft, useView } from "./Workspace";
 import { ProjectHome } from "./ProjectHome";
@@ -20,6 +20,7 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const host = { handle, label: handle, address: "https://lab.invalid", status: "ONLINE" as const };
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
 	const calls: string[] = [];
+	const attention = { hasMore: false, status: 200 };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
@@ -28,15 +29,16 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 		calls.push(op);
 		const body = op === "getInbox" ? args.view === "activity" ?
 			{ entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
-			{ entries, hasMore: false } :
+			{ entries, hasMore: attention.hasMore } :
 			op === "listSessions" ? { sessions: [] } : { groups: [] };
-		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, status: 200, body }) })));
+		const status = op === "getInbox" && args.view === "attention" ? attention.status : 200;
+		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, status, body }) })));
 	} };
 	const client = new PairedClient(port, scope, vi.fn());
 	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={port}>
 		<ProjectHome {...{ data, host, client, cold }} warning="" manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>;
-	return { calls, view, client, saved: () => saved };
+	return { attention, calls, view, client, saved: () => saved };
 }
 
 it("keeps colliding task and project IDs isolated by pairing and restores Activity on recreation", async () => {
@@ -46,7 +48,7 @@ it("keeps colliding task and project IDs isolated by pairing and restores Activi
 	expect(await screen.findByText("Check design")).toBeVisible();
 	header(/^Choose view/);
 	expect(button("Needs you · 1")).toBeVisible();
-	expect(button("other · 1 open")).toBeVisible();
+	expect(within(screen.getByRole("dialog")).getByRole("button", { name: "other · 1 open" })).toBeVisible();
 	fireEvent.click(button(/^Activity ·/));
 	await screen.findByText("No recent activity");
 	app.rerender(two.view());
@@ -86,6 +88,83 @@ it("lands in Tasks when clear, keeps a warm search and starts a fresh launch at 
 	expect(restarted.calls).toEqual(["getInbox", "getInbox"]);
 	home.client.close();
 	restarted.client.close();
+});
+
+it("keeps partial project counts, then shows other projects when this one clears", async () => {
+	const entries = [gate, { ...result, project: "other" }];
+	const home = fixture("Home", entries);
+	home.attention.hasMore = true;
+	render(home.view());
+	await screen.findByText("Check design");
+	expect(button("Menu")).toHaveTextContent("1+");
+	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 1+");
+	expect(button("other · 1+ open")).toBeVisible();
+	entries.shift();
+	more("Refresh Inbox");
+	await screen.findByText("Needs you · 0+");
+	expect(screen.queryByText("All caught up")).toBeNull();
+	expect(button(/Partial count/)).toBeVisible();
+	home.attention.hasMore = false;
+	more("Refresh Inbox");
+	expect(await screen.findByText("All caught up")).toBeVisible();
+	expect(button("Menu")).toHaveTextContent("•");
+	fireEvent.click(button("other · 1 open"));
+	expect(await screen.findByText("Review report")).toBeVisible();
+	act(() => { expect(window.aoBack?.()).toBe(true); });
+	expect(button("other · 1 open")).toHaveFocus();
+	home.client.close();
+});
+
+it("keeps manual PR feedback in Needs you and routine jobs in Activity across drawer visits", async () => {
+	const review: Entry = { ...result, kind: "review", number: 32, prUrl: "https://example.invalid/pull/32", title: "Improve map contrast" };
+	const activity: Entry[] = [{ ...review, kind: "ci_pending", ref: "checks", status: "unread", updated: time },
+		{ ...review, kind: "automation", ref: "auto", status: "unread", updated: time, chat: true, prUrl: undefined }];
+	const home = fixture("Home", [review], "", activity);
+	render(home.view());
+	await screen.findByText("Improve map contrast");
+	expect(button(/Review PR feedback/)).toHaveTextContent("PR #32");
+	expect(destination(review)).toMatchObject({ tab: "Changes", pr: { url: review.prUrl, number: 32, checks: false } });
+	expect(screen.queryByText("Checks running")).toBeNull();
+	expect(screen.queryByText("Automated instruction")).toBeNull();
+	header(/^Choose view/);
+	fireEvent.click(await screen.findByRole("button", { name: "Activity · 2 unread" }));
+	expect(screen.getByText("Checks running")).toBeVisible();
+	expect(screen.getByText("Automated instruction")).toBeVisible();
+	menu("Tasks");
+	menu(/^Inbox ·/);
+	await screen.findByText("Review PR feedback");
+	header(/^Choose view/);
+	expect(await screen.findByRole("button", { name: "Activity · 2 unread" })).toBeVisible();
+	home.client.close();
+});
+
+it("explains an older host without advertising an empty Inbox", async () => {
+	const home = fixture("Home", []);
+	home.attention.status = 501;
+	render(home.view());
+	await screen.findByText(/No tasks/);
+	menu(/^Inbox · count unavailable/);
+	expect(await screen.findByText(/Update AO on the host to load human requests/)).toBeVisible();
+	expect(button(/^Choose view/)).toHaveTextContent("Needs you · ?");
+	expect(screen.queryByText("All caught up")).toBeNull();
+	home.client.close();
+});
+
+it("distinguishes same-named queue blockers and budget stops by visible item or group ID", async () => {
+	const items: Entry[] = ["maps", "trails"].map(item => ({ project: "same", title: "Retry downloads",
+		kind: "item", ref: item, item, revision: 3, created: time }));
+	const groups: Entry[] = ["field", "office"].map(group => ({ project: "same", title: "Operations",
+		kind: "group_cost", ref: group, group }));
+	const home = fixture("Home", [...items, ...groups]);
+	render(home.view());
+	await screen.findAllByText("Retry downloads");
+	for (const entry of [...items, ...groups]) {
+		const row = button(new RegExp(entry.title + ".*" + entry.ref));
+		expect(row.querySelector(".row-id")).toBeNull();
+		expect(row).toHaveTextContent(entry.ref);
+		expect(destination(entry)).toMatchObject(entry.item ? { item: entry.item } : { group: entry.group });
+	}
+	home.client.close();
 });
 
 it("pins each route to the owner, message, inspection, delivery, group, item or pull request", () => {

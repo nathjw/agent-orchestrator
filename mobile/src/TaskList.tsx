@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
-import { agent, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
+import { duplicateTitles, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
-import type { InboxQuery } from "./inboxModel";
+import { labels, type Entry, type InboxQuery } from "./inboxModel";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { HeaderOptions, ScreenHeader, Views } from "./Header";
-import { Sheet } from "./Surface";
 import type { Navigation } from "./Shell";
 
 const statuses = ["All", "Needs you", "Active", "On hold", "Completed", "Archived"];
@@ -29,11 +28,39 @@ export function TaskStatus({ row }: { row: Session }) {
 		{merged && label !== "Merged" && <span className="merged"> · Merged PR</span>}</span>;
 }
 
-function matches(row: Session, filters: Filters, delivered = false) {
-	const { needs, closed } = presentation(row);
+const decision = (entry?: Entry) => entry?.kind === "gate" || entry?.kind === "inspection";
+
+// Join only requests for this project and instance. Keep Run and Results
+// ahead of ordinary conversation entry when several agents need attention.
+function taskRequests(project: string, entries: Entry[] = []) {
+	const pending = new Map<string, Entry>();
+	for (const e of entries) {
+		if (e.project !== project || !e.task) continue;
+		const id = JSON.stringify([e.task, e.created]);
+		const current = pending.get(id);
+		if (!current || decision(e) || e.kind === "planning" && !decision(current)) pending.set(id, e);
+	}
+	return pending;
+}
+
+// Only the Inbox entry can tie a request to a particular PR. Without
+// that pin, prefer a single live PR or summarize ambiguous candidates.
+function prCue(prs: Session["prs"], label: string, number?: number) {
+	if (number) return "PR #" + number;
+	if (!prs.length) return;
+	const live = prs.filter(pr => pr.state === "open" || pr.state === "draft");
+	if (live.length > 1) return live.length + " live PRs";
+	if (live.length) return "PR #" + live[0].number;
+	if (prs.length > 1) return prs.length + " PRs";
+	const pr = prs[0];
+	return pr.state === "merged" ? <span className="merged">{label !== "Merged" && "Merged "}PR #{pr.number}</span> :
+		"PR #" + pr.number;
+}
+
+function matches(row: Session, filters: Filters, status: ReturnType<typeof presentation>, request?: Entry) {
 	const term = filters.search.trim().toLowerCase();
 	return (!filters.group || row.taskGroupId === filters.group) && (!filters.type || row.taskType === filters.type) &&
-		(filters.status !== "Needs you" || needs || delivered) && (filters.status !== "Active" || !closed) &&
+		(filters.status !== "Needs you" || status.needs || request) && (filters.status !== "Active" || !status.closed) &&
 		(filters.status !== "On hold" || row.taskLifecycle === "on_hold") &&
 		(filters.status !== "Completed" || row.taskLifecycle === "completed") &&
 		(!term || [title(row), row.displayName, row.id, row.issueId, ...row.prs.map(pr => "#" + pr.number)]
@@ -44,12 +71,12 @@ interface Props { attention: InboxQuery; project: string; client?: PairedClient;
 export function TaskList({ project, client, nav, attention }: Props) {
 	const scope = { project, form: "tasks" };
 	const [filters, save] = useView(scope, "filters", defaults);
-	const [sheet, show] = useView(scope, "sheet", false);
 	const groups = useLive(project ? client : undefined, project, "groups", async (api, signal) => {
 		const { body } = await api.read("listTaskGroups", { projectId: project }, signal);
 		return new Map(body.groups.filter(g => g.projectId === project).map(g => [g.id, g.name]));
 	});
-	const needsQueue = !!project && filters.status === "Needs you";
+	const needs = filters.status === "Needs you";
+	const needsQueue = !!project && needs;
 	const queue = useQueue(needsQueue);
 	const alerts = needsQueue ? queue?.state?.alerts.filter(i =>
 		(!filters.type || i.taskType === filters.type) && (!filters.group || i.taskGroupId === filters.group) &&
@@ -65,14 +92,20 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
-	const pending = attention.value?.rows.filter(e => e.project === project);
-	const needs = (row: Session, kinds: string[]) => !presentation(row).closed && row.statusReadiness === "ready" &&
-		!!pending?.some(e => e.task === row.id && e.created === row.createdAt && kinds.includes(e.kind));
-	const decision = (row: Session) => needs(row, ["gate", "inspection"]);
-	const delivered = (row: Session) => needs(row, ["planning"]);
-	const visible = rows.filter(row => matches(row, filters, decision(row) || delivered(row)));
+	const pending = taskRequests(project, attention.currentRows);
+	const duplicates = duplicateTitles(rows.map(title));
+	const visible = rows.flatMap(row => {
+		const status = presentation(row);
+		const id = instance(row);
+		const entry = row.statusReadiness === "ready" && !status.closed ? pending.get(id) : undefined;
+		return matches(row, filters, status, entry) ? [{ row, id, status, entry }] : [];
+	});
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
+	const partial = more || needs && attention.value?.more;
+	const unknown = !client || query.error || needs && attention.stale ||
+		query.value && query.value.generation !== client.scope.generation;
+	const count = query.value ? visible.length + (partial ? "+" : "") + (unknown ? "?" : "") : unknown ? "?" : "…";
 	const [batch, setBatch] = useState(0);
 	function loadMore() {
 		setPages(pages + 1);
@@ -92,68 +125,77 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	function refresh() {
 		client?.invalidate();
 	}
-	function open(row: Session, trigger: HTMLButtonElement) {
+	function open(row: Session, entry: Entry | undefined, trigger: HTMLButtonElement) {
 		const id = readKey(row);
 		const updated = Date.parse(row.updatedAt);
 		if (Number.isFinite(updated)) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		nav.select(listRoute(row, decision(row), delivered(row)), trigger);
+		// Tasks follows current work. Only Inbox links pin a specific request.
+		nav.select(listRoute(row, decision(entry), entry?.kind === "planning"), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
 	const groupLabel = (id: string) => names?.get(id) ?? id;
+	const view = filters.status === "All" ? project ? "Tasks" : "General Chat" : filters.status;
+	const summary = [filters.status !== "All" && filters.status, types[filters.type as Session["taskType"]],
+		groupLabel(filters.group), filters.search].filter(Boolean).join(" · ");
 	return <>
-		<ScreenHeader title={project ? "Tasks" : "General Chat"} state={filters.status !== "All" ? filters.status : undefined}
-			search={{ scope, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
+		<ScreenHeader title={view} info={<small>{count} matching tasks{summary && " · " + summary}</small>}
+			search={{ scope, exclusive: true, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
 			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } : undefined}>
 			<Views label="Task status" tabs={statuses} current={filters.status} select={status => update({ status })} />
-			<HeaderOptions><button className="ghost" onClick={() => show(true)}>Filters</button></HeaderOptions>
+			<HeaderOptions>
+				{project && <>
+					<label>Task type<select value={filters.type} onChange={e => update({ type: e.target.value })}>
+						<option value="">All types</option>
+						{Object.entries(types).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
+					<label>Group<select value={filters.group} onChange={e => update({ group: e.target.value })}>
+						<option value="">All groups</option>
+						{[...new Set([...(names?.keys() ?? []), ...rows.map(row => row.taskGroupId), filters.group])]
+							.map(id => id && <option key={id} value={id}>{groupLabel(id)}</option>)}</select></label>
+					<QueryState query={groups} name="groups" />
+				</>}
+				{active && <button className="ghost" onClick={() => update(defaults)}>Clear filters</button>}
+				{project && <button className="ghost">Show tasks</button>}
+			</HeaderOptions>
 			<HeaderOptions more><button className="ghost" disabled={!client} onClick={refresh}>Refresh tasks</button></HeaderOptions>
 		</ScreenHeader>
-		{active && <button className="ghost clear" aria-label="Clear filters" onClick={() => update(defaults)}>
-			<XIcon /><span>{[filters.status, types[filters.type as Session["taskType"]], groupLabel(filters.group), filters.search]
-				.filter(Boolean).join(" · ")}</span></button>}
-		{sheet && <Sheet title="Filter tasks" close={() => show(false)} actions={<>
-			<button className="secondary" onClick={() => update(defaults)}>Clear filters</button>
-			<button onClick={() => show(false)}>Show tasks</button>
-		</>}>
-			<label>Status<select value={filters.status} onChange={e => update({ status: e.target.value })}>
-				{statuses.map(s => <option key={s}>{s}</option>)}</select></label>
-			{project && <>
-				<label>Task type<select value={filters.type} onChange={e => update({ type: e.target.value })}>
-					<option value="">All types</option>
-					{Object.entries(types).map(([id, label]) => <option value={id} key={id}>{label}</option>)}</select></label>
-				<label>Group<select value={filters.group} onChange={e => update({ group: e.target.value })}>
-					<option value="">All groups</option>
-					{[...new Set([...(names?.keys() ?? []), ...rows.map(row => row.taskGroupId), filters.group])]
-						.map(id => id && <option key={id} value={id}>{groupLabel(id)}</option>)}</select></label>
-				<QueryState query={groups} name="groups" />
-			</>}
-		</Sheet>}
-		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list">
+		{active && <button className="ghost clear" aria-label="Clear filters" aria-description={summary} onClick={() => update(defaults)}>
+			<XIcon /><span>{summary}</span></button>}
+
+		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list" ordered>
 			<QueryState query={query} name="tasks" />
-			{!client && !query.value && <p>Reconnect to load this list.</p>}
+			{!client && <p>{query.value ? "Offline · Reconnect to update these tasks." : "Reconnect to load this list."}</p>}
+			{client && query.error && !query.error.unsupported && <p>Use More → Refresh tasks to check again.</p>}
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
-			{filters.status === "Needs you" && <QueryState query={attention} name="Inbox" />}
-			{filters.status === "Needs you" && attention.previous && <button className="secondary" onClick={attention.previous}>Earlier requests</button>}
-			{filters.status === "Needs you" && attention.value?.more && <button className="secondary" onClick={attention.more}>Check more requests</button>}
-			{query.value && !visible.length && (filters.status !== "Needs you" || attention.value && !attention.stale && !attention.loading && !attention.value.more) && !query.loading && !query.error &&
+			{needs && <QueryState query={attention} name="Inbox" />}
+			{needs && attention.previous && <button className="secondary" disabled={!client || attention.loading} onClick={attention.previous}>Earlier requests</button>}
+			{needs && attention.value?.more && <button className="secondary" disabled={!client || attention.loading} onClick={attention.more}>Check more requests</button>}
+			{query.value && !visible.length && !alerts?.length && !unknown && !query.loading &&
+				(!needs || !attention.loading && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
 				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
-					project ? "No tasks in this project." : "No general Chat sessions."}</p>}
-			{visible.map(row => {
-				const id = instance(row);
+					project ? "No tasks in this project. Use New task to get started." : "No general Chat sessions."}</p>}
+			{visible.map(({ row, id, status, entry }) => {
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
-				return <button className="task-row" key={id} data-anchor={id} onClick={event => open(row, event.currentTarget)}
+				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
+				const name = title(row);
+				const { label, tone } = status;
+				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);
+				const cue = prCue(row.prs, action || label, entry?.number) || group || types[row.taskType] || "Chat";
+				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
+				return <button className="task-row" key={id} data-anchor={id} onClick={event => open(row, entry, event.currentTarget)}
 					aria-pressed={selected?.kind === "task" && selected.instance === id}>
 					<span className="task-copy">
-						<strong>{title(row)}</strong>
-						<small>{[row.id, row.taskGroupId && groupLabel(row.taskGroupId), agent(row)].filter(Boolean).join(" · ")}</small>
-						<small>{decision(row) ? <span className="task-status attention">Review in Run</span> : delivered(row) ? <span className="task-status attention">Review Planning result</span> : <TaskStatus row={row} />} · {row.prs.length ? "PR #" + row.prs[0].number :
-							row.workflowRef || types[row.taskType] || "Chat"}</small>
+						<strong title={name}>{name}</strong>
+						<small>
+							<span className={"task-status " + color}>{action || label}</span>
+							{" · "}{cue}
+							{name !== row.id && <span className={duplicates.has(name) ? undefined : "row-id"}> · {row.id}</span>}
+						</small>
 					</span>
 					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
 				</button>;

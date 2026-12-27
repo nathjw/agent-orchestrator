@@ -1,9 +1,10 @@
 import { choose, header, menu, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { delayed, full, phone } from "./test/setup";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
+import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
 import { TaskControls } from "./TaskControls";
@@ -30,12 +31,13 @@ function paired(label = "Home", editor = false, saved = "") {
 	const host = { label, handle: label, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle: label, generation: "g" };
 	const data = { ...scope, projects: [project], synced: 100 };
+	const inbox = { manual: false };
 	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number) => void }[] = [];
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
 		if (request.op === "cancel") return;
-		if (request.op === "getInbox") {
+		if (request.op === "getInbox" && !inbox.manual) {
 			queueMicrotask(() => clientPort.onmessage?.(new MessageEvent("message", { data: JSON.stringify({
 				...request, status: 200, body: { entries: [], hasMore: false },
 			}) })));
@@ -81,7 +83,7 @@ function paired(label = "Home", editor = false, saved = "") {
 			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
-	return { view, client, host, port, respond, calls, saved: () => saved };
+	return { view, client, host, port, respond, calls, inbox, saved: () => saved };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -128,6 +130,96 @@ it("isolates colliding projects and tasks, late replies, restored filters and re
 	back();
 	expect(screen.getByLabelText("Search tasks")).toBeVisible();
 	expect(screen.getByLabelText("Search tasks")).toHaveValue("Site");
+});
+
+it("shows duplicate IDs, keeps unique IDs accessible and resets a scoped search", async () => {
+	const home = paired();
+	render(home.view());
+	fireEvent.click(button(/Atlas/));
+	await home.respond("listSessions", { sessions: [task, { ...task, id: "same-2" },
+		{ ...task, id: "same-3", displayName: "Review zoning rules", taskLifecycle: "completed" }], nextCursor: "more" });
+	for (const id of ["same-1", "same-2"]) {
+		const row = button(new RegExp("Site plan.*" + id));
+		expect(row.querySelector(".row-id")).toBeNull();
+		expect(row).toHaveTextContent(id);
+	}
+	expect(button(/Review zoning rules.*same-3/).querySelector(".row-id")).toHaveTextContent("same-3");
+	header(/^Choose view/);
+	expect(screen.getByText("3+ matching tasks")).toBeVisible();
+	fireEvent.click(button("Active"));
+	expect(screen.getByRole("heading", { name: "Active" })).toBeVisible();
+	expect(screen.queryByText("Review zoning rules")).toBeNull();
+	header("Search");
+	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "SAME-2" } });
+	expect(screen.getAllByText("Site plan")).toHaveLength(1);
+	expect(button(/Site plan.*same-2/)).toBeVisible();
+	back();
+	expect(button("Clear filters")).toHaveTextContent("Active · SAME-2");
+	fireEvent.click(button("Clear filters"));
+	expect(screen.getAllByText("Site plan")).toHaveLength(2);
+	expect(button(/Review zoning rules/)).toHaveTextContent("Completed");
+	expect(home.calls.filter(c => c.op === "listSessions")).toHaveLength(1);
+	expect(home.calls.some(c => c.op === "getSession")).toBe(false);
+	home.client.close();
+});
+
+it.each(["open", "draft"])("pairs the task state with its %s PR ahead of a merged PR", async state => {
+	const home = paired();
+	render(home.view());
+	fireEvent.click(button(/Atlas/));
+	const merged = { number: 41, state: "merged", review: "approved" };
+	const live = { number: 42, state, review: "none", ci: "failing" };
+	await home.respond("listSessions", { sessions: [
+		{ ...task, displayStatus: "Fixing CI failures", prs: [merged, live] },
+		{ ...task, id: "same-2", displayName: "Two live PRs", prs: [live, merged, { ...live, number: 43 }] },
+	] });
+	const row = button(/Site plan/);
+	expect(row).toHaveTextContent("Fixing CI failures · PR #42");
+	expect(row.querySelector(".merged")).toBeNull();
+	expect(button(/Two live PRs/)).toHaveTextContent("2 live PRs");
+	home.client.close();
+});
+
+it("drops a cached manual merge when the session refresh succeeds but Inbox fails", async () => {
+	vi.useFakeTimers();
+	const home = paired();
+	home.inbox.manual = true;
+	render(home.view());
+	fireEvent.click(button(/Atlas/));
+	const pr = { number: 34, state: "open", url: "https://example.invalid/pull/34", review: "approved" };
+	await home.respond("getInbox", { hasMore: false, entries: [{
+		kind: "merge", task: task.id, created: task.createdAt, agent: task.id, agentCreated: task.createdAt,
+		title: task.displayName, project: task.projectId, ref: pr.url, prUrl: pr.url, number: pr.number,
+	}] });
+	await home.respond("listSessions", { sessions: [{ ...task, prs: [pr] }] });
+	expect(button(/Site plan/)).toHaveTextContent("Manual merge · PR #34");
+	home.client.invalidate();
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	await home.respond("getInbox", {}, 503);
+	await home.respond("listSessions", { sessions: [{ ...task, displayStatus: "Merged", prs: [{ ...pr, state: "merged" }] }] });
+	expect(button(/Site plan/)).toHaveTextContent("Merged · PR #34");
+	expect(button(/Site plan/)).not.toHaveTextContent("Manual merge");
+	home.client.invalidate();
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	expect(button(/Site plan/)).not.toHaveTextContent("Manual merge");
+	home.client.close();
+});
+
+it("keeps last-known Inbox rows out of Tasks while the replacement connection is loading", async () => {
+	const first = paired(), next = paired();
+	first.inbox.manual = next.inbox.manual = true;
+	const hook = renderHook(client => useInbox(client), { initialProps: first.client });
+	const entry = { project: "same", title: "Check queue", kind: "queue", ref: "queue" };
+	await first.respond("getInbox", { hasMore: false, entries: [entry] });
+	expect(hook.result.current.currentRows).toEqual([entry]);
+	hook.rerender(next.client);
+	expect(hook.result.current.value?.rows).toEqual([entry]);
+	expect(hook.result.current.currentRows).toBeUndefined();
+	expect(hook.result.current.stale).toBe(true);
+	await next.respond("getInbox", { hasMore: false, entries: [] });
+	expect(hook.result.current.currentRows).toEqual([]);
+	first.client.close();
+	next.client.close();
 });
 
 it("distinguishes empty, stale, removed and access-denied data and follows a rename by ID", async () => {

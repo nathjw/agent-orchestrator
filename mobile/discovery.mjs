@@ -1,3 +1,4 @@
+import { checkScan } from "./scan.mjs";
 import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
@@ -95,6 +96,19 @@ try {
 			displayName: titles[i] ?? "Survey route " + i, prs: i === 1 ? [{ number: 34, state: "open", review: "none", ci: "passing" }] : [],
 			workflowRef: i === 0 ? "Field research v2" : undefined,
 		}));
+		if (!files) {
+			const offline = "Review offline storage limits for the northern walking tracks";
+			["Survey creek crossings and flag missing footbridges after rain",
+				"Add elevation profiles to the printable route summary",
+				offline, "Fix route export on older phones with a slow connection",
+				"Check trail access rules near the eastern park boundary",
+				"Improve contour labels on high contrast walking maps",
+				"Restore the selected campsite after switching map layers", offline]
+				.forEach((name, i) => tasks[i].displayName = name);
+			tasks[3].taskLifecycle = tasks[5].taskLifecycle = "completed";
+			tasks[3].prs = [{ number: 38, state: "merged", review: "approved" }];
+			tasks[6].taskLifecycle = "on_hold";
+		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
@@ -191,9 +205,8 @@ try {
 		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
-		await capture("before-cover");
-		await unfold();
-		await capture("before-expanded");
+		await button(/River Atlas/).click();
+		await checkScan({ page, button, before, capture }, "tasks");
 	} else {
 		const projects = page.getByLabel("Search projects");
 		await projects.focus();
@@ -211,6 +224,7 @@ try {
 		await button(/River Atlas/).press("Enter");
 		const first = page.locator(".master").getByRole("button", { name: /Survey creek/ });
 		await first.waitFor();
+		await checkScan({ page, button, before, capture }, "tasks");
 		await capture("tasks-cover");
 		await first.tap();
 		await page.getByRole("region", { name: "Conversation" }).getByText("No messages yet.", { exact: true }).waitFor();
@@ -237,7 +251,13 @@ try {
 		await page.getByRole("dialog", { name: "Projects & hosts" }).waitFor();
 		await back();
 		const list = page.getByRole("region", { name: "Task list" });
-		await list.evaluate(el => { el.scrollTop = 920; });
+		const calls = await page.evaluate(() => window.calls.length);
+		await list.evaluate(el => {
+			const row = el.querySelectorAll("[data-anchor]")[11];
+			el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top + 13;
+		});
+		await metrics(false);
+		assert.equal(await page.evaluate(() => window.calls.length), calls);
 		const position = () => list.evaluate(el => {
 			const top = el.getBoundingClientRect().top;
 			const first = [...el.querySelectorAll("[data-anchor]")].find(node => node.getBoundingClientRect().bottom > top);
@@ -248,6 +268,7 @@ try {
 		await selected.tap();
 		await page.getByRole("region", { name: "Conversation" }).waitFor();
 		await back();
+		await metrics(false);
 		assert.deepEqual(await position(), anchor);
 		assert.ok(await selected.evaluate(el => el === document.activeElement));
 		// Recreate the WebView and go back before the task list has arrived.
@@ -264,6 +285,7 @@ try {
 			if (moveFocus) await button("Menu").focus();
 			await page.evaluate(() => { sessionStorage.removeItem("delayTasks"); window.releaseTasks(); });
 			await selected.waitFor();
+			await metrics(false);
 			assert.deepEqual(await position(), anchor);
 			assert.ok(await (moveFocus ? button("Menu") : selected).evaluate(el => el === document.activeElement));
 		}
@@ -287,11 +309,17 @@ try {
 		await page.reload();
 		await button(/Survey route 162/).waitFor();
 		assert.deepEqual(await search.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
+		const match = button(/Survey route 162 .*river-38/);
+		await match.tap();
+		await page.getByRole("region", { name: "Conversation" }).waitFor();
 		await unfold();
+		await back();
+		assert.equal(await search.inputValue(), "river-38");
+		assert.ok(await match.evaluate(el => document.activeElement === el));
 		await button("Close search").click();
 		await button("Clear filters").click();
 		await button(/^Choose view/).click();
-		await button("Filters").click();
+		await page.getByRole("group", { name: "Task status" }).waitFor();
 		await page.getByRole("combobox", { name: "Group" }).selectOption("park");
 		await page.getByRole("combobox", { name: "Task type" }).selectOption("planning");
 		await button("Show tasks").click();

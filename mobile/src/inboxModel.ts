@@ -9,13 +9,30 @@ export const labels: Record<Entry["kind"], string> = {
 	gate: "Workflow decision", inspection: "Check original receipt", planning: "Review Planning result",
 	approval: "Review tool request", user_input: "Answer question", waiting_input: "Input needed", blocked: "Agent blocked",
 	setup: "Setup failed", recovery: "Recovery required", item: "Queue blocked", queue: "Check queue",
-	cost: "Task budget stop", group_cost: "Group budget stop", merge: "Manual merge", review: "Review changes requested",
+	cost: "Task budget stop", group_cost: "Group budget stop", merge: "Manual merge", review: "Review PR feedback",
 	ci_pending: "Checks running", ci_failing: "Checks failing", ci_passing: "Checks passed",
 	automation: "Automated instruction", active: "Working", idle: "Idle", exited: "Agent exited", needs_input: "Input requested",
 	review_completed: "Review completed", review_changes_requested: "Review changes requested",
 	pr_closed_unmerged: "PR closed", pr_merged: "PR merged", ready_to_merge: "Ready to merge",
 	work_queue_start_failed: "Queue launch failed", work_queue_failed: "Queue failure",
 };
+
+// Describe the next step without inferring any permission to act. The
+// destination rechecks the referenced version before offering controls.
+export const nextStep: Partial<Record<Entry["kind"], string>> = {
+	gate: "Review before the run continues", inspection: "Check whether the action ran",
+	planning: "Accept or request changes", approval: "Allow or decline the tool",
+	user_input: "The agent is waiting for your reply", waiting_input: "Check the conversation", blocked: "Check what’s missing",
+	setup: "Inspect the setup error", recovery: "Check the interrupted operation",
+	item: "Check what’s preventing progress", queue: "Review queue controls",
+	cost: "Check the task limit", group_cost: "Review group usage",
+	merge: "Review before merging", review: "Check manual feedback",
+};
+
+export function inboxCount(query: InboxQuery, count: number) {
+	if (!query.value) return query.loading && !query.error ? "…" : "?";
+	return count + (query.value.more ? "+" : "") + (query.stale ? "?" : "");
+}
 
 export const entryKey = (e: Entry) => e.status ? JSON.stringify([e.project, "notice", e.ref]) :
 	JSON.stringify([e.project, e.task, e.created, e.agent, e.agentCreated, e.kind, e.run, e.ref, e.evidence, e.revision]);
@@ -91,11 +108,13 @@ export function useInbox(client?: PairedClient, project?: string) {
 			for (const entry of body.entries) rows.set(entryKey(entry), entry);
 			more = body.hasMore;
 		}
-		return { rows: [...rows.values()], more: more && pages < 1000, generation: api.scope.generation };
+		return { rows: [...rows.values()], more: more && pages < 1000 };
 	}, { hostWide: !activity });
 	function move(to: number) { set(to); query.refresh(); }
-	const value = query.value;
-	return { ...query, stale: !client || !!query.error || value?.generation !== client.scope.generation || first > 1,
+	// A later window has a partial count, but its individual requests can
+	// still be current. Keep cached rows in Inbox without applying them to Tasks.
+	const current = !!client && !client.signal.aborted && query.verifiedOn === client.signal;
+	return { ...query, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
 		previous: first > 1 ? () => move(first - 1) : undefined, more: () => move(pages + 1) };
 }
 
