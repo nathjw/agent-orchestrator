@@ -353,9 +353,27 @@ A host revision change, deletion or admission blocks the edit. Compare both
 copies before reloading or preparing a separate draft. Files already on the
 host belong to their original item and must be selected again for a copy.
 
+The title and Brief stay mounted while **Expand brief** and **Done** change
+the available writing area. **Settings** opens the same controls as the
+summaries beside the brief. Tap a setting error to focus its field.
+**More → Discard** removes the phone copy after confirmation. For an existing
+pending item, choose **Review pending**, then **Save pending**.
+
+`mobile/src/BriefEditor.tsx` owns the adaptive sheet, focus mode and settings
+navigation. Supply the heading, scoped `DraftField`, attachments, live
+`SettingSection` summaries and controls, notices, menu and actions. The caller
+owns the draft keys, validation, previews, review identity, consent and writes.
+`WorkTitle`, `TaskFields` and `AgentFields` in `WorkFields.tsx` are shared with
+direct launch. Its optional title, accounts and launch confirmation remain
+specific to New task.
+
 Run `node mobile/discovery.mjs --editor` on the production build for the
 phone and unfolded layouts, dependencies, file preview, interruptions and
-publisher changes. The Android QueueEditor route test uses the authenticated
+publisher changes. It measures the visible Brief with one file at 351 × 758
+and 692 × 716 and exercises a 70 KiB brief with eight files. Compare the
+same draft using `--editor --baseline` with the main bundle in
+`mobile/.cache/base` and `AO_CAPTURE` set to a synthetic capture directory.
+The Android QueueEditor route test uses the authenticated
 secondary and temporary SQLite with separate phone and Desktop credentials.
 
 Run `node mobile/discovery.mjs --drafts` for the two 70,760-byte phone drafts,
@@ -365,7 +383,7 @@ after a failed write. The browser simulates the native port outside the page.
 commits, restart, stale sessions and independent pairings. The emulator upgrade
 journey also checks an unsent New task brief.
 
-Choose **Review & approve** on a proposal or in the editor, then **Mark pending**
+Choose **Review** on a proposal or in the editor, then **Mark pending**
 to approve the reviewed version. **Return to draft** removes execution eligibility
 while the item is still pending. Approval is never restored from device storage.
 A missing receipt for a pending create allows an explicit identical retry or a

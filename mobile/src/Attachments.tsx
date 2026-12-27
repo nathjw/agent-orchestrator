@@ -119,21 +119,22 @@ function usePicker(address: Address, files: FileEntry[], change: (files: FileEnt
 	return { pick, error, cancel: () => controller.current?.abort() };
 }
 
-export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true }: {
+export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true, stack }: {
 	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; change: (files: FileEntry[]) => void;
-	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean;
+	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean; stack?: boolean;
 }) {
 	const { pick, error, cancel } = usePicker(address, files, change, status);
+	const rows = <AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name }) : saved?.(file)}
+		disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
+			change(files.filter(f => f !== file));
+			dispose(address, [file]);
+		}} />;
 	return <section className="attachments" aria-label="Attachments">
-		<AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name }) : saved?.(file)}
-			disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
-				change(files.filter(f => f !== file));
-				dispose(address, [file]);
-			}} />
+		{stack && files.length ? <div className="attachment-stack">{rows}</div> : rows}
 		{pending ? <div className="row"><p role="status">Preparing files…</p>
 			<button className="ghost" onClick={cancel}>Cancel</button></div> :
 			allowPick && <button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
-				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}</button>}
+				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}{stack && files.length > 1 && <small aria-hidden="true">({files.length})</small>}</button>}
 		{error && <p role="alert">{error}</p>}
 	</section>;
 }

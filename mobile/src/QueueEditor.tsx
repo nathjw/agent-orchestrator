@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
+import { BriefEditor } from "./BriefEditor";
 import { HostError } from "./client";
 import { useLive } from "./discovery";
 import { sizeLabel, useEvidence } from "./Evidence";
@@ -7,15 +8,15 @@ import { local, validateSelection, type Address, type FileEntry } from "./files"
 import { useQueueEdits } from "./FileScreens";
 import type { Host } from "./hosts";
 import { eligibility, readItem, type Item, type Queue } from "./queue";
-import { consequence, formFor, queueIssue, queueProblem, reviewedBody, reviewQueue, updateFields, workFields,
+import { consequence, formFor, queueFieldIssue, queueProblem, reviewedBody, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
-import { Prerequisites, QueueReviewSummary, ReviewFields } from "./QueueFields";
+import { queueSections, QueueReviewSummary } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
-import { Choice, WorkFields, WorkReadiness } from "./WorkFields";
-import { validateWork, workOptions } from "./workSettings";
-import { DraftField, ReadingPane, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
+import { WorkTitle, WorkReadiness } from "./WorkFields";
+import { workIssue, workOptions, type WorkSettings } from "./workSettings";
+import { DraftField, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
 import "./queue-editor.css";
 
 interface Props {
@@ -129,7 +130,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [draft, setDraft] = useDraft(scope, latest?.prompt);
 	const [title, rename] = useView(scope, "title", latest?.title ?? "");
 	const [files, select] = useView<FileEntry[]>(scope, "files", latest?.attachments ?? []);
-	const [expanded, expand] = useView(scope, "options", false);
+	const [taskType, switchTask] = useState<WorkSettings["taskType"]>();
 	const [attempt, remember] = useView<Attempt | undefined>(scope, "intentId", undefined);
 	const durable = useSaveDrafts();
 	const checkpoint = useCommitView<Attempt>(scope, "intentId");
@@ -162,8 +163,8 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		(api, signal) => readItem(api, project, "wq-" + attempt!.id, signal), { epoch });
 	const found = creating && attempt && !retired ? receipt.value : undefined;
 	const remote = creating && files.some(f => !local(f));
-	const reason = queueIssue(form, view, item) || (remote ? "Reattach or remove files owned by the original item." :
-		options && validateWork(brief, options, form.draft ? "draft" : "queue"));
+	const reason = queueFieldIssue(form, view, item) ?? (remote ? { message: "Reattach or remove files owned by the original item." } :
+		options && workIssue(brief, options, form.draft ? "draft" : "queue"));
 	const blocked = !!missing || !ready || stale || !options || !!reason || config.loading || !!config.error ||
 		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (receipt.loading || receipt.value !== null || receipt.error));
 	const key = JSON.stringify([form, brief, client?.scope]);
@@ -209,7 +210,6 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		setDraft(undefined);
 		remember(undefined);
 		anchor(undefined);
-		expand(undefined);
 		mark(undefined);
 	}
 	function leave() {
@@ -310,69 +310,37 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	}
 	const pending = !form.draft;
 	const comparison = found ?? (conflict ? latest : undefined);
+	const laneName = view.lanes.find(l => l.id === form.laneId)?.name || form.laneId || "Choose lane";
+	const state = creating ? "Phone only" : (pending ? "Pending" : "Draft") + " · r" + version;
 	const actions = <>
-		<button className="ghost" disabled={busy || picking} onClick={() => ask("discard")}>Discard</button>
 		<button className={pending || form.copy ? undefined : "secondary"} disabled={blocked || !!attempt?.pending}
 			onClick={() => void submit(!pending)}>{busy ? "Checking…" : pending ? "Review pending" : "Save draft"}</button>
-		{!pending && !form.copy && <button disabled={blocked} onClick={() => void submit(false)}>Review &amp; approve</button>}
+		{!pending && !form.copy && <button disabled={blocked} onClick={() => void submit(false)}>Review</button>}
 	</>;
-	return <Sheet guardEdits title={creating ? "New work item" : "Edit work item"} close={leave} actions={actions}>
-		<ReadingPane scope={scope} label="Work item editor">
-			<section className="queue-editor">
-				<div className="queue-bar"><small>{host.label} · {project}{item && " · Revision " + version}</small>
-					<strong>{creating ? "Phone only" : pending ? "Pending" : "Draft"}</strong></div>
-				{item?.raisedByAgent && <small>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</small>}
-				{(conflict || found) && <section className="queue-conflict" tabIndex={-1}>
-					<strong className="queue-alert">{found ? "Create recorded on host" : latest ? "This item changed" : "Item deleted on the host"}</strong>
-					<div className="work-grid">
-						{comparison && <HostCopy item={comparison} view={view} />}
-						<section>
-							<small>Phone copy{!found && " · Based on revision " + version}</small>
-							<strong>{title}</strong><p className="queue-brief" tabIndex={0}>{draft.text}</p>
-							<small>{view.lanes.find(l => l.id === form.laneId)?.name || form.laneId} · {settings.workflowRef || "Default"}
-								{" · "}{settings.worker} · {form.category}</small>
-						</section>
-					</div>
-					<div className="work-grid">
-						{found ? <button className="secondary" onClick={() => ask("recorded")}>Use recorded item</button> :
-							latest && <button className="secondary" onClick={() => ask("reload")}>Use latest</button>}
-						<button onClick={() => ask("copy")}>Copy my edits</button>
-					</div>
-				</section>}
-				{form.copy && <p>Separate unapproved draft. Files saved on the original stay there.</p>}
-				{!client && <p role="status">Offline. Edits stay on this phone. Reconnect to save.</p>}
-				<QueryState query={query} name="the queue" />
-				<QueryState query={config} name="agent and workflow choices" />
-				{(config.error || query.error || stale || error) && <button className="secondary" onClick={refresh}>Refresh</button>}
-				<fieldset disabled={busy} onChangeCapture={() => { mark(true); report(""); }}>
-					<div className="work-grid">
-						<Choice label="Lane" value={form.laneId} rows={view.lanes.map(l => [l.id, l.name + (l.paused ? " · Paused" : "")])}
-							change={laneId => change({ laneId })} />
-						<Choice label="Category" value={form.category} rows={[["feature", "Feature"], ["bug", "Bug"], ["chore", "Chore"], ["other", "Other"]]}
-							change={category => change({ category: category as QueueForm["category"] })} />
-					</div>
-					<WorkFields scope={scope} mode="queue" settings={settings} options={options} title={title} rename={rename}
-						change={next => change(updateFields(form, next))} expanded={expanded} toggle={() => expand(!expanded)}
-						extra={<>
-							<label className="choice"><input type="checkbox" checked={form.parallelisable}
-								onChange={e => change({ parallelisable: e.target.checked })} />Parallelisable · Allow overlap within lane limits</label>
-							<Prerequisites scope={scope} form={form} view={view} item={item} change={change} />
-						</>} review={<ReviewFields form={form} change={change} options={options} client={client} />}>
-						<AttachmentList files={files} address={address} preview={open} saved={openSaved} change={next => { select(next); mark(true); }}
-							disabled={busy} checking={access === "checking"} expired={expired} pending={picking} status={pick} />
-					</WorkFields>
-				</fieldset>
-				<small>{settings.worker} · {settings.model || "Default model"} · {settings.budget ? "$" + settings.budget + " USD" : "Unlimited"}
-					{form.settings.autoReview && " · Auto Review"}{form.settings.autoMerge && " · Auto Merge"}</small>
-				<p>{pending ? "Saving keeps this work eligible. " + consequence(view, form, item) :
-					"Drafts can’t start until a person approves them."}</p>
-				<small>Back keeps unsaved edits on this phone.</small>
-			</section>
-		</ReadingPane>
-		{!review && viewer}
-		{(conflict || found) && <button className="secondary compare-edits" onClick={event =>
-			event.currentTarget.parentElement?.querySelector<HTMLElement>(".queue-conflict")?.focus()}>
-			{found ? "Review recorded item" : "Review host changes"}</button>}
+	const notices = <>
+		{(conflict || found) && <section className="queue-conflict" tabIndex={-1}>
+			<strong className="queue-alert">{found ? "Create recorded on host" : latest ? "This item changed" : "Item deleted on the host"}</strong>
+			<div className="work-grid">
+				{comparison && <HostCopy item={comparison} view={view} />}
+				<section>
+					<small>Phone copy{!found && " · Based on revision " + version}</small>
+					<strong>{title}</strong><p className="queue-brief" tabIndex={0}>{draft.text}</p>
+					<small>{view.lanes.find(l => l.id === form.laneId)?.name || form.laneId} · {settings.workflowRef || "Default"}
+						{" · "}{settings.worker} · {form.category}</small>
+				</section>
+			</div>
+			<div className="work-grid">
+				{found ? <button className="secondary" onClick={() => ask("recorded")}>Use recorded item</button> :
+					latest && <button className="secondary" onClick={() => ask("reload")}>Use latest</button>}
+				<button onClick={() => ask("copy")}>Copy my edits</button>
+			</div>
+		</section>}
+		{item?.settings?.workflowPublisher && <p>Publisher · @{item.settings.workflowPublisher.login}. Confirm the current publisher again at Review.</p>}
+		{form.copy && <p>Separate unapproved draft. Files saved on the original stay there.</p>}
+		{!client && <p role="status">Offline. Edits stay on this phone. Reconnect to save.</p>}
+		<QueryState query={query} name="the queue" />
+		<QueryState query={config} name="agent and workflow choices" />
+		{(config.error || query.error || stale || error) && <button className="secondary" onClick={refresh}>Refresh</button>}
 		{retired && <>
 			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>
@@ -383,8 +351,36 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			receipt.error ? "Can’t check the previous save. Reconnect or refresh." : "Checking the previous save…"}</p>}
 		{attempt?.pending && !found && !retired && !busy && receipt.value === null &&
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>}
-		{(missing || error || expired || reason && (dirty || pending || !!item)) && <p role="alert">{missing || error ||
-			(expired ? "Remove unavailable files and select them again." : reason)}</p>}
+		{(missing || error || expired) && <p role="alert">{missing || error || "Remove unavailable files and select them again."}</p>}
+	</>;
+	return <BriefEditor title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
+		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy}
+		edited={() => { mark(true); report(""); }}
+		issue={!missing && !error && !expired && (dirty || pending || item) ? reason : undefined}
+		heading={<WorkTitle scope={scope} mode="queue" title={title} rename={rename} />}
+		brief={<DraftField scope={scope} original={latest?.prompt} label="Brief" />}
+		attachments={<AttachmentList stack files={files} address={address} preview={open} saved={openSaved}
+			change={next => { select(next); mark(true); report(""); }} disabled={busy}
+			checking={access === "checking"} expired={expired} pending={picking} status={pick} />}
+		sections={queueSections({ form, view, scope, item, change, options, client, switchTask })}
+		more={hide => <>
+			<strong>{host.label} · {project}</strong>
+			<small>{host.address}</small>
+			{title && <small>{title}</small>}
+			<small>{laneName} · {state}</small>
+			{item?.raisedByAgent && <small>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</small>}
+			<small>{pending ? "Saving keeps this work eligible. " + consequence(view, form, item) :
+				"Drafts can’t start until a person approves them."}</small>
+			<small>Back keeps unsaved edits on this phone.</small>
+			<button className="ghost danger" disabled={busy || picking} onClick={() => { hide(); ask("discard"); }}>Discard</button>
+		</>}>
+		{!review && viewer}
+		{taskType && <Confirmation title="Change task type?" confirmLabel="Change type" cancel={() => switchTask(undefined)}
+			confirm={() => {
+				change(updateFields(form, { ...settings, taskType, workflowRef: "", output: "" }));
+				switchTask(undefined);
+			}}>This replaces {settings.workflowRef} with the default workflow and clears the expected output.
+			{taskType === "planning" && " Planning also turns off Auto Review and Auto Merge."}</Confirmation>}
 		{confirm && <Confirmation title={confirm === "copy" ? "Prepare a separate draft?" : "Discard phone copy?"}
 			confirmLabel={confirm === "copy" ? "Prepare draft" : "Discard"} cancel={() => ask(undefined)} confirm={() => {
 				ask(undefined);
@@ -405,10 +401,10 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			<button disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
 				onClick={() => void submit(false, review)}>{pending ? "Save pending" : "Mark pending"}</button>}>
 			<section className="review-layout">
-				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution." :
+				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution. It may start immediately." :
 					"Mark pending authorizes the host to run this exact brief. It may start immediately when eligible."}</p>
 				{item?.raisedByAgent && <p>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</p>}
-				<QueueReviewSummary review={review} host={host.label} attachments={
+				<QueueReviewSummary review={review} host={host.label + " · " + host.address} attachments={
 					<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
 						local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
 				} />
@@ -418,7 +414,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			</section>
 			{viewer}
 		</Sheet>}
-	</Sheet>;
+	</BriefEditor>;
 }
 
 function HostCopy({ item, view }: { item: Item; view: Queue }) {

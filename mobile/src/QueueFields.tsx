@@ -2,21 +2,72 @@ import { useState, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
-import { useLive } from "./discovery";
+import type { SettingSection } from "./BriefEditor";
+import { types, useLive } from "./discovery";
 import type { Item, Queue } from "./queue";
-import { cycleTargets, dependencyLabel, rolePreferences, type QueueForm, type QueueReview } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
 import { Sheet } from "./Surface";
-import { Choice, TextField, WorkSummary } from "./WorkFields";
+import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
-import type { WorkOptions } from "./workSettings";
+import { outputs, selection, type WorkOptions, type WorkSettings } from "./workSettings";
 
 interface Fields {
 	form: QueueForm;
 	change: (patch: Partial<QueueForm>) => void;
 }
 
+export function queueSections({ form, view, change, scope, item, options, client, switchTask }: Fields & {
+	scope: Scope; view: Queue; item?: Item; options?: WorkOptions; client?: PairedClient;
+	switchTask: (type: WorkSettings["taskType"]) => void;
+}): SettingSection[] {
+	const q = form.settings;
+	const settings = workFields(form);
+	const selected = options && selection(settings, options);
+	const controls = { scope, settings, options, mode: "queue" as const, change: (next: WorkSettings) => {
+		if (settings.taskType !== next.taskType && settings.workflowRef) switchTask(next.taskType);
+		else change(updateFields(form, next));
+	} };
+	const lane = view.lanes.find(l => l.id === form.laneId);
+	const ids = form.dependencyIds;
+	const reviewers = [q.reviewer, ...q.additionalReviewers ?? []].map(r =>
+		r.harness ? getAgentIdentity(r.harness).label : "Choose reviewer");
+	const model = selected?.model?.label || selected?.model?.id || selected?.modelId || settings.model || "Default";
+	return [
+		{ name: "Lane", summary: "Lane · " + (lane?.name || form.laneId || "Choose lane"),
+			detail: [form.category, form.parallelisable ? "Parallelisable" : "Serial", lane?.paused && "Paused"].filter(Boolean).join(" · "),
+			fields: <>
+				<Choice label="Lane" value={form.laneId} rows={view.lanes.map(l => [l.id, l.name + (l.paused ? " · Paused" : "")])}
+					change={laneId => change({ laneId })} />
+				<Choice label="Category" value={form.category} rows={[["feature", "Feature"], ["bug", "Bug"], ["chore", "Chore"], ["other", "Other"]]}
+					change={category => change({ category: category as QueueForm["category"] })} />
+				<label className="choice"><input type="checkbox" checked={form.parallelisable}
+					onChange={e => change({ parallelisable: e.target.checked })} />Parallelisable · Allow overlap within lane limits</label>
+			</> },
+		{ name: "Task", summary: types[settings.taskType],
+			detail: [settings.workflowRef || "Default workflow", settings.taskType === "planning" &&
+				(settings.output ? outputs[settings.output] : "No output preference"), selected?.group?.name || settings.group || "No group"]
+				.filter(Boolean).join(" · "),
+			fields: <TaskFields {...controls} /> },
+		{ name: "Agent", summary: getAgentIdentity(settings.worker || options?.defaults.worker || "Project default").label + " · " + model,
+			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · Memories " + (q.useMemories ? "on" : "off"),
+			fields: <>
+				<AgentFields {...controls} />
+				<label className="choice"><input type="checkbox" checked={!!q.useMemories}
+					onChange={e => change({ settings: { ...q, useMemories: e.target.checked } })} />Use memories</label>
+				<small>Permissions · {q.lead.agentConfig?.permissions || options?.defaults.config.permissions || "Host default"}
+					{" · "}{q.taskAgents.length} task agents</small>
+			</> },
+		{ name: "Prerequisites", summary: "Prerequisites · " + ids.length,
+			detail: ids.length ? dependencyLabel(view, ids[0], item) + (ids.length > 1 ? " +" + (ids.length - 1) : "") : "None",
+			fields: <Prerequisites scope={scope} form={form} view={view} item={item} change={change} /> },
+		{ name: "Reviewers", summary: "Reviewers · " + (q.autoReview ? reviewers.join(", ") : "Off"),
+			detail: "Auto Review " + (q.autoReview ? "on" : "off") + " · Auto Merge " + (q.autoMerge ? "on" : "off"),
+			fields: <ReviewFields form={form} change={change} options={options} client={client} /> },
+	];
+}
+
 export function Prerequisites({ scope, view, item, form, change }: Fields & { scope: Scope; view: Queue; item?: Item }) {
-	const [open, show] = useView(scope, "dependencies", false);
+	const [open, show] = useState(false);
 	const [query, search] = useView(scope, "search", "");
 	const [limit, more] = useState(30);
 	const selected = form.dependencyIds;
@@ -86,8 +137,8 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 	const extra = q.additionalReviewers ?? [];
 	const patch = (next: Partial<typeof q>) => change({ settings: { ...q, ...next } });
 	return <>
-		<small>Permissions · {q.lead.agentConfig?.permissions || options?.defaults.config.permissions || "Host default"}
-			{" · "}Memories {q.useMemories ? "on" : "off"} · {q.taskAgents.length} task agents</small>
+		{q.taskType === "planning" ? <p>Planning results require acceptance. PR automation stays off.</p> :
+			<small>Publisher · Confirm the host account at Review if a workflow requires a combined review.</small>}
 		{q.taskType !== "planning" && <>
 			<label className="choice"><input type="checkbox" checked={q.autoReview}
 				onChange={e => patch({ autoReview: e.target.checked })} />Auto Review eligible PR revisions</label>
@@ -113,9 +164,10 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 
 export function QueueReviewSummary({ review, host, attachments }: { review: QueueReview; host: string; attachments: ReactNode }) {
 	const { body, options, brief, preview, groupCost } = review;
+	const { group, workflow } = selection(brief.settings, options);
 	const s = body.settings;
 	return <>
-		<strong>{review.lane} · {body.category} · {body.parallelisable ? "Parallelisable" : "Serial"}</strong>
+		<strong>Lane · {review.lane} · {body.laneId} · {body.category} · {body.parallelisable ? "Parallelisable" : "Serial"}</strong>
 		<p>{review.effect}</p>
 		{!review.dependencies.length && <small>No prerequisites</small>}
 		{s.taskType !== "planning" && <p>The lead can push changes and open or update a pull request.
@@ -123,6 +175,8 @@ export function QueueReviewSummary({ review, host, attachments }: { review: Queu
 		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
 		<WorkSummary attachments={attachments} brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
 			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />
+		{workflow && <p>Workflow revision · {workflow.revision}</p>}
+		{group && <p>Task group · {group.id} · Revision {group.revision}</p>}
 		<p>Lead memories {s.useMemories ? "on" : "off"}</p>
 		{s.taskAgents.map(a => <p key={a.name}>{[a.name, a.harness, a.agentConfig.model, a.agentConfig.effort,
 			a.agentConfig.permissions].filter(Boolean).join(" · ")}</p>)}

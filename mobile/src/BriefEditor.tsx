@@ -1,0 +1,120 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import { Sheet } from "./Surface";
+import { useWindow } from "./window";
+import type { FieldIssue } from "./workSettings";
+import "./brief-editor.css";
+
+export interface SettingSection {
+	name: NonNullable<FieldIssue["section"]>;
+	summary: string;
+	detail: string;
+	fields: ReactNode;
+}
+
+interface Props {
+	title: string;
+	subtitle: string;
+	label: string;
+	close: () => void;
+	heading: ReactNode;
+	brief: ReactNode;
+	attachments: ReactNode;
+	sections: SettingSection[];
+	issue?: FieldIssue;
+	notices: ReactNode;
+	actions: ReactNode;
+	more: (close: () => void) => ReactNode;
+	disabled: boolean;
+	edited: () => void;
+	children: ReactNode;
+}
+
+// Keep the writing controls in place. Only the summaries participate in
+// the adaptive split. A single modal owns the actual settings at every size.
+export function BriefEditor({ title, subtitle, label, close, heading, brief, attachments, sections, issue,
+	notices, actions, more, disabled, edited, children }: Props) {
+	const size = useWindow();
+	const [focused, focus] = useState(false);
+	const [menu, show] = useState(false);
+	const [settings, configure] = useState<SettingSection["name"] | "">();
+	const pane = useRef<HTMLDivElement>(null);
+	const fields = useRef<HTMLDivElement>(null);
+	const opener = useRef<HTMLButtonElement>(null);
+	const wasOpen = useRef(false);
+	const split = size.split && !size.separated && !size.ime && !size.short && size.scale <= 1.15;
+	const compact = size.short || size.ime;
+	const toggle = () => {
+		focus(!focused);
+		pane.current?.querySelector<HTMLTextAreaElement>(".draft textarea")?.focus({ preventScroll: true });
+	};
+	useLayoutEffect(() => {
+		// Resizing can remove the summary that opened the sheet.
+		if (wasOpen.current && settings === undefined && document.activeElement === document.body)
+			opener.current?.focus();
+		wasOpen.current = settings !== undefined;
+		if (!settings || !fields.current) return;
+		const section = fields.current;
+		const target = settings === issue?.section && issue?.field ?
+			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === issue.field) : undefined;
+		const input = target?.querySelector<HTMLElement>("input, select") ?? section.querySelector<HTMLElement>("select, input, button");
+		input?.focus({ preventScroll: true });
+		(target ?? section).scrollIntoView?.({ block: "start" });
+	}, [settings]);
+	useLayoutEffect(() => {
+		const active = document.activeElement;
+		if (active && (fields.current?.contains(active) || pane.current?.contains(active)))
+			active.scrollIntoView?.({ block: "nearest" });
+	}, [size, focused]);
+	const summaries = (sheet: boolean) => sections.map(({ name, summary, detail, fields: controls }) => {
+		const open = sheet && settings === name;
+		return <div key={name}>
+			<button className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
+				onClick={() => configure(open ? "" : name)}>
+				<span>{summary}<small>{detail}</small>
+					{issue?.section === name && <small role="alert">{issue.message}</small>}</span>
+				<ChevronIcon direction={open ? "down" : "right"} />
+			</button>
+			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
+		</div>;
+	});
+	return <Sheet panel="editor" title={focused ? "Brief" : title} subtitle={subtitle} guardEdits={!focused}
+		close={focused ? toggle : close} done={focused} actions={!focused && actions} tools={!focused && <>
+			<button className="ghost" aria-label="Expand brief" onClick={toggle}>
+				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+					<path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7" />
+				</svg>
+			</button>
+			<button className="ghost" aria-label="More" onClick={() => show(true)}><MoreHorizontalIcon /></button>
+		</>}>
+		<div ref={pane} role="region" aria-label={label} className={"brief-editor" + (focused ? " focused" : compact ? " compact" : "")}>
+			<fieldset disabled={disabled} onChangeCapture={edited}>
+				<div className="brief-title" hidden={focused}>{heading}</div>
+				<div className={split && !focused ? "writing-area split" : "writing-area"}>
+					<div className="writing-column">
+						{brief}
+						<div hidden={focused} className="brief-files">
+							{attachments}
+							<button className="ghost" ref={opener} onClick={() => configure("")}>Settings</button>
+						</div>
+					</div>
+					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}</aside>}
+				</div>
+			</fieldset>
+		</div>
+		<div className="editor-notices" hidden={focused}>
+			{notices}
+			{issue && (issue.section ? <button className="ghost fix-setting" aria-label={"Fix " + issue.section + " · " + issue.message}
+				onClick={() => configure(issue.section)}>
+				<span role="alert">{issue.message}</span><ChevronIcon direction="right" />
+			</button> : <p role="alert">{issue.message}</p>)}
+		</div>
+		{menu && <Sheet panel="options" title="More" close={() => show(false)}>
+			<div className="panel-list">{more(() => show(false))}</div>
+		</Sheet>}
+		{settings !== undefined && <Sheet title="Settings" close={() => configure(undefined)}>
+			<div className="brief-settings">{summaries(true)}</div>
+		</Sheet>}
+		{children}
+	</Sheet>;
+}

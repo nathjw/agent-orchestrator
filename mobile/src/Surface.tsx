@@ -33,11 +33,12 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "drawer" | "options";
+	panel?: "drawer" | "options" | "editor";
+	done?: boolean;
 	guardEdits?: boolean;
 }
 
-export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, done, guardEdits }: SheetProps) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const [confirm, setConfirm] = useState(false);
@@ -65,14 +66,17 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 			}
 		};
 	}, []);
-	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
+	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
+	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
+		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
 			<div className={subtitle ? "bar file-heading" : "bar"}>
-				<h2 tabIndex={-1} id={titleId}>{subtitle ? <><bdi>{title}</bdi><small>{subtitle}</small></> : title}</h2>
+				{panel === "editor" && exit}
+				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
-				<button className="ghost" aria-label={"Close " + title} onClick={dismiss}><XIcon /></button>
+				{panel !== "editor" && exit}
 			</div>
 			<div className="sheet-body">{children}</div>
 			{actions && <div className="actions">{actions}</div>}

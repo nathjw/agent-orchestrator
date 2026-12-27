@@ -26,10 +26,8 @@ export function Choice({ label, value, change, rows, wide }: {
 	</label>;
 }
 
-export function TextField({ scope, label, value, change, maxLength, numeric, placeholder }: {
-	scope: Scope; label: string; value: string; change: (text: string) => void; maxLength: number; numeric?: boolean; placeholder?: string;
-}) {
-	const input = useRef<HTMLInputElement>(null);
+function useTextSelection<T extends HTMLInputElement | HTMLTextAreaElement>(scope: Scope, label: string) {
+	const input = useRef<T>(null);
 	const focus = useFieldFocus(scope, label);
 	const [range, save] = useView<number[]>(scope, label + "-range", []);
 	useLayoutEffect(() => {
@@ -38,33 +36,53 @@ export function TextField({ scope, label, value, change, maxLength, numeric, pla
 		input.current?.focus({ preventScroll: true });
 		if (range.length) input.current?.setSelectionRange(range[0], range[1]);
 	}, []);
+	return { ref: input, onFocus: focus.capture, onSelect: () => {
+		const field = input.current!;
+		save([field.selectionStart ?? 0, field.selectionEnd ?? 0]);
+	} };
+}
+
+export function TextField({ scope, label, value, change, maxLength, numeric, placeholder }: {
+	scope: Scope; label: string; value: string; change: (text: string) => void; maxLength: number; numeric?: boolean; placeholder?: string;
+}) {
+	const selection = useTextSelection<HTMLInputElement>(scope, label);
 	return <label data-anchor={label}>{label}
-		<input autoComplete="off" ref={input} value={value} onFocus={focus.capture} maxLength={maxLength}
+		<input autoComplete="off" {...selection} value={value} maxLength={maxLength}
 			inputMode={numeric ? "numeric" : "text"} placeholder={placeholder ?? (numeric ? "Unlimited" : undefined)}
-			onSelect={e => save([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])}
 			onChange={e => change(e.target.value)} />
 	</label>;
 }
 
 const label = (id: string) => id ? getAgentIdentity(id).label : "Not configured";
 
-// The owner supplies the file controls, persistence and action. A queue editor
-// can render these fields without mounting a direct launch or its confirmation.
-export function WorkFields({ mode, scope, settings: s, title, rename, change, options, children, original, extra, review, expanded, toggle }: {
-	mode: "direct" | "queue"; scope: Scope; settings: WorkSettings; title: string; rename: (title: string) => void;
-	change: (next: WorkSettings) => void; options?: WorkOptions; children: ReactNode; original?: string; extra?: ReactNode; review?: ReactNode; expanded?: boolean; toggle?: () => void;
+interface Controls {
+	mode: "direct" | "queue";
+	scope: Scope;
+	settings: WorkSettings;
+	options?: WorkOptions;
+	change: (next: WorkSettings) => void;
+}
+
+export function WorkTitle({ scope, mode, title, rename }: Pick<Controls, "scope" | "mode"> & {
+	title: string; rename: (title: string) => void;
 }) {
+	if (mode === "queue") return <QueueTitle scope={scope} value={title} change={rename} />;
+	return <TextField scope={scope} label="Title · optional" maxLength={100} value={title} change={rename} />;
+}
+
+// Wrap a long queue title without adding line breaks to the single-line value.
+function QueueTitle({ scope, value, change }: { scope: Scope; value: string; change: (text: string) => void }) {
+	const selection = useTextSelection<HTMLTextAreaElement>(scope, "Title");
+	return <textarea {...selection} autoComplete="off" aria-label="Title" data-anchor="Title" rows={1}
+		placeholder="Title" maxLength={120} value={value}
+		onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }}
+		onChange={e => change(e.target.value.replace(/[\r\n]+/g, " "))} />;
+}
+
+export function TaskFields({ mode, settings: s, change, options }: Controls) {
 	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
 	const selected = options && selection(s, options);
-	const { defaults } = options ?? {};
-	const account = options?.accounts.find(a => a.default);
-	const text = <>
-		<TextField scope={scope} label={mode === "queue" ? "Title" : "Title · optional"} maxLength={mode === "queue" ? 120 : 100}
-			value={title} change={rename} />
-		<div data-anchor="brief"><DraftField scope={scope} label="Brief" original={original} /></div>
-		{children}
-	</>;
-	const fields = <>
+	return <>
 		<div className="work-grid">
 			<Choice label="Task type" value={s.taskType} rows={(options?.types ?? []).map(t => [t, types[t]])}
 				change={taskType => patch({ taskType: taskType as WorkSettings["taskType"], workflowRef: "", output: "" })} />
@@ -73,7 +91,10 @@ export function WorkFields({ mode, scope, settings: s, title, rename, change, op
 					.map(w => [w.ref, workflowName(w) + " · " + w.ref] as [string, string])]}
 				change={workflowRef => patch({ workflowRef })} />
 		</div>
-		{selected?.workflow && <WorkflowInfo definition={selected.workflow} />}
+		{selected?.workflow && <>
+			<WorkflowInfo definition={selected.workflow} />
+			{mode === "queue" && <small>Workflow revision · {selected.workflow.revision}</small>}
+		</>}
 		<div className="work-grid">
 			{s.taskType === "planning" && <Choice label="Expected output" value={s.output}
 				rows={[["", "No preference"], ...(options?.outputs ?? []).map(o => [o, outputs[o]] as [string, string])]}
@@ -81,36 +102,50 @@ export function WorkFields({ mode, scope, settings: s, title, rename, change, op
 			<Choice label="Task group" value={s.group} rows={[["", "No group"],
 				...(options?.groups ?? []).map(g => [g.id, g.name] as [string, string])]} change={group => patch({ group })} />
 		</div>
-		{extra}
-		{toggle ? <button className="secondary options-toggle" data-anchor="agent" aria-expanded={expanded} onClick={toggle}>
-			{s.taskType === "planning" ? "Agent & budget" : "Agent, budget & review"}<span>{expanded ? "−" : "+"}</span></button> :
-			<h2 data-anchor="agent">Agent &amp; budget</h2>}
-		{(!toggle || expanded) && <><div className="work-grid">
-			<Choice label="Lead agent" value={s.worker}
-				rows={[["", "Project · " + label(defaults?.defaultWorker ?? "")], ...(options?.agents ?? []).map(a =>
-					[a.id, label(a.id) + (a.installation.state === "not_installed" ? " · Install on Desktop" : ""),
-						a.installation.state === "not_installed"] as [string, string, boolean])]}
-				change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
-			{mode === "direct" && <Choice label="Account" wide value={s.account}
-				rows={[["", account ? "Default · " + (account.email || account.id) : "Host default"],
-					...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName,
-						!a.signedIn && (a.device && a.loggedIn ? "Default only" : "Sign in on Desktop")]
-						.filter(Boolean).join(" · "), !a.signedIn] as [string, string, boolean])]}
-				change={account => patch({ account })} />}
-			<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaults?.config.model ||
-				options?.models.find(m => m.isDefault)?.label || "Provider")],
-				...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
-				change={model => patch({ model, effort: "" })} />
-			<Choice label="Effort" value={s.effort} rows={[["", "Default"],
-				...(selected?.model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
-			<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
-		</div>
-		{review}</>}
-		{mode === "direct" && s.taskType === "implementation" && defaults &&
-			<p>Auto Review {defaults.autoReview ? "on" : "off"} · Manual merge</p>}
 	</>;
-	return mode === "queue" ? <><section className="work-fields">{text}</section><section className="work-fields">{fields}</section></> :
-		<section className="work-fields">{text}{fields}</section>;
+}
+
+export function AgentFields({ mode, scope, settings: s, change, options }: Controls) {
+	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
+	const selected = options && selection(s, options);
+	const { defaults } = options ?? {};
+	const account = options?.accounts.find(a => a.default);
+	return <div className="work-grid">
+		<Choice label="Lead agent" value={s.worker}
+			rows={[["", "Project · " + label(defaults?.defaultWorker ?? "")], ...(options?.agents ?? []).map(a =>
+				[a.id, label(a.id) + (a.installation.state === "not_installed" ? " · Install on Desktop" : ""),
+					a.installation.state === "not_installed"] as [string, string, boolean])]}
+			change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
+		{mode === "direct" && <Choice label="Account" wide value={s.account}
+			rows={[["", account ? "Default · " + (account.email || account.id) : "Host default"],
+				...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName,
+					!a.signedIn && (a.device && a.loggedIn ? "Default only" : "Sign in on Desktop")]
+					.filter(Boolean).join(" · "), !a.signedIn] as [string, string, boolean])]}
+			change={account => patch({ account })} />}
+		<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaults?.config.model ||
+			options?.models.find(m => m.isDefault)?.label || "Provider")],
+			...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
+			change={model => patch({ model, effort: "" })} />
+		<Choice label="Effort" value={s.effort} rows={[["", "Default"],
+			...(selected?.model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
+		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
+	</div>;
+}
+
+export function WorkFields({ title, rename, children, original, ...props }: Controls & {
+	title: string; rename: (title: string) => void; children: ReactNode; original?: string;
+}) {
+	const { scope, mode, settings, options } = props;
+	return <section className="work-fields">
+		<WorkTitle scope={scope} mode={mode} title={title} rename={rename} />
+		<div data-anchor="brief"><DraftField scope={scope} label="Brief" original={original} /></div>
+		{children}
+		<TaskFields {...props} />
+		<h2 data-anchor="agent">Agent &amp; budget</h2>
+		<AgentFields {...props} />
+		{mode === "direct" && settings.taskType === "implementation" && options &&
+			<p>Auto Review {options.defaults.autoReview ? "on" : "off"} · Manual merge</p>}
+	</section>;
 }
 
 export function WorkSummary({ attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {

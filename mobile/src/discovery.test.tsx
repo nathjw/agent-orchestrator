@@ -688,12 +688,13 @@ it("preserves both reviewers’ permissions and memory flags when switching harn
 		reviewer: { harness: "codex", agentConfig: { ...primary, model: "original", effort: "high" } },
 		additionalReviewers: [{ harness: "claude-code", agentConfig: { ...support, model: "backup", effort: "low" } }] } };
 	const { calls, respond } = await editQueue(item);
-	fireEvent.click(button(/Agent, budget/));
+	fireEvent.click(button(/Reviewers ·/));
 	for (const [label, away, back] of [["Primary reviewer", "claude-code", "codex"], ["Supporting reviewer 1", "codex", "claude-code"]]) {
 		fireEvent.change(screen.getByLabelText(label), { target: { value: away } });
 		expect(screen.getByLabelText(label)).toHaveValue(away);
 		fireEvent.change(screen.getByLabelText(label), { target: { value: back } });
 	}
+	back();
 	fireEvent.click(button("Save draft"));
 	await respond("getProjectWorkQueue", { ...queue, items: [item] });
 	await respond("getWorkQueueItem", { item });
@@ -705,7 +706,7 @@ it("preserves both reviewers’ permissions and memory flags when switching harn
 
 it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", async mode => {
 	const { calls, respond } = await editQueue();
-	fireEvent.click(button(/Agent, budget/));
+	fireEvent.click(button(/Reviewers ·/));
 	const auto = screen.getByLabelText(/Auto Review eligible/);
 	fireEvent.click(auto);
 	fireEvent.click(button("Add supporting reviewer"));
@@ -713,9 +714,14 @@ it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", 
 	fireEvent.click(button("Add supporting reviewer"));
 	expect(button("Save draft")).toBeDisabled();
 	if (mode === "disable") fireEvent.click(auto);
-	else fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "planning" } });
+	else {
+		fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: /^Implementation/ }));
+		fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "planning" } });
+		fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: /Reviewers ·/ }));
+	}
 	expect(screen.queryByLabelText("Supporting reviewer 2")).toBeNull();
 	expect(button("Save draft")).toBeEnabled();
+	back();
 	fireEvent.click(button("Save draft"));
 	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
 	await respond("getWorkQueueItem", { item: draft });
@@ -821,9 +827,11 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
 	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
 	checkRecovery();
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Edit work item" })).getByRole("button", { name: "More" }));
 	fireEvent.click(button("Discard"));
 	back();
 	checkRecovery();
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Edit work item" })).getByRole("button", { name: "More" }));
 	fireEvent.click(button("Discard"));
 	fireEvent.click(within(screen.getByRole("dialog", { name: "Discard phone copy?" })).getByText("Discard"));
 	expect(port.postMessage).toHaveBeenCalledWith(expect.stringContaining('"op":"remove"'));
@@ -859,6 +867,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
 	expect(button("Save draft")).toBeDisabled();
 	expect(button(/Remove plan.md/)).toBeEnabled();
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Edit work item" })).getByRole("button", { name: "More" }));
 	fireEvent.click(button("Discard"));
 	fireEvent.click(within(screen.getByRole("dialog", { name: "Discard phone copy?" })).getByText("Discard"));
 	const messages = vi.mocked(port.postMessage).mock.calls.map(([raw]) => JSON.parse(raw));
@@ -894,6 +903,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	fireEvent.click(button(/Open phone copy.*second/));
 	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
 	expect(screen.getByLabelText("Brief")).toHaveValue("Second edit");
+	fireEvent.click(within(screen.getByRole("dialog", { name: "Edit work item" })).getByRole("button", { name: "More" }));
 	fireEvent.click(button("Discard"));
 	fireEvent.click(within(screen.getByRole("dialog", { name: "Discard phone copy?" })).getByText("Discard"));
 	expect(screen.getAllByRole("button", { name: /Open phone copy/ })).toHaveLength(1);

@@ -2,7 +2,7 @@ import { HostError, type PairedClient, type QueueBody } from "./client";
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
-import { initialSettings, known, supported, type Brief, type WorkOptions, type WorkSettings } from "./workSettings";
+import { initialSettings, known, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
 
 type Settings = Item["settings"];
 export interface QueueForm {
@@ -97,15 +97,20 @@ export function dependencyLabel(view: Queue, id: string, item?: Item) {
 }
 
 export function queueIssue(form: QueueForm, view: Queue, item?: Item) {
-	if (!view.lanes.some(l => l.id === form.laneId)) return "Choose an available lane.";
+	return queueFieldIssue(form, view, item)?.message;
+}
+
+export function queueFieldIssue(form: QueueForm, view: Queue, item?: Item): FieldIssue | undefined {
+	if (!view.lanes.some(l => l.id === form.laneId)) return { section: "Lane", field: "Lane", message: "Choose an available lane." };
 	const blocked = cycleTargets(view, item?.id);
 	const ids = form.dependencyIds;
-	if (ids.length > 1000 || new Set(ids).size !== ids.length) return "Choose up to 1,000 distinct prerequisites.";
-	if (ids.some(id => blocked.has(id))) return "This would create a dependency cycle. Remove the linked item.";
-	if (!view.hasMore && ids.some(id => !view.items.some(i => i.id === id))) return "Remove missing prerequisites before saving.";
-	if (form.settings.autoReview && !form.settings.reviewer.harness) return "Choose a primary reviewer.";
-	if (form.settings.additionalReviewers?.some(row => !known(row.harness)))
-		return "Choose a supporting reviewer or remove the empty slot.";
+	if (ids.length > 1000 || new Set(ids).size !== ids.length) return { section: "Prerequisites", message: "Choose up to 1,000 distinct prerequisites." };
+	if (ids.some(id => blocked.has(id))) return { section: "Prerequisites", message: "This would create a dependency cycle. Remove the linked item." };
+	if (!view.hasMore && ids.some(id => !view.items.some(i => i.id === id))) return { section: "Prerequisites", message: "Remove missing prerequisites before saving." };
+	if (form.settings.autoReview && !form.settings.reviewer.harness) return { section: "Reviewers", field: "Primary reviewer", message: "Choose a primary reviewer." };
+	const invalid = form.settings.additionalReviewers?.findIndex(row => !known(row.harness)) ?? -1;
+	if (invalid >= 0)
+		return { section: "Reviewers", field: "Supporting reviewer " + (invalid + 1), message: "Choose a supporting reviewer or remove the empty slot." };
 	return undefined;
 }
 

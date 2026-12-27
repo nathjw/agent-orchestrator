@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export async function checkEditor({ page, button, before, back, capture, cover, unfold, metrics }) {
 	await button(/River Atlas/).click();
-	if (!before) await button("Menu").click();
+	await button("Menu").click();
 	await button("Queue").click();
 	const proposal = page.locator('[data-anchor="contrast"]');
 	const field = name => page.getByLabel(name, { exact: true });
@@ -30,7 +30,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		sessionStorage.view = JSON.stringify(workspace);
 	});
 	await page.reload();
-	if (!before) {
+	{
 		const pane = page.getByRole("region", { name: "Queue briefs" });
 		const summary = page.getByText("Phone copies (2)");
 		await summary.waitFor();
@@ -69,11 +69,11 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await brief.waitFor();
 	assert.equal(await brief.inputValue(), "Check each crossing against the latest field report.");
 	assert(await brief.evaluate(el => el.readOnly));
-	await capture(before ? "editor-before-recovery" : "editor-recovery");
+	await capture("editor-recovery");
 	await back();
-	if (!before) {
+	{
 		await page.evaluate(() => { window.editorLab.defaults.mode = "tui"; });
-		if (!before) await button("More").click();
+		await button("More").click();
 		await button("Refresh queue").click();
 		await button("Continue phone draft · Orchestrator").click();
 		await button("Refresh settings").waitFor();
@@ -88,21 +88,42 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		await page.reload();
 	}
 	await proposal.click();
-	if (before) {
-		await brief.scrollIntoViewIfNeeded();
-		await capture("editor-before-cover");
-		await unfold();
-		await brief.scrollIntoViewIfNeeded();
-		await capture("editor-before-expanded");
-		return;
-	}
 	await button("More").click();
 	await button("Edit work item").click();
 	await brief.waitFor();
-	await field("Task type").selectOption("implementation");
-	await capture("editor-cover");
+	await page.getByRole("region", { name: "Attachments" }).getByRole("button", { name: /Preview Crossings.csv/ }).waitFor();
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(() => document.fonts.ready.then(() => true));
+		await settle();
+		const visible = await brief.evaluate(el => {
+			let { left, right, top, bottom } = el.getBoundingClientRect();
+			for (let parent = el.parentElement; parent && parent.tagName !== "DIALOG"; parent = parent.parentElement) {
+				if (getComputedStyle(parent).overflowY === "visible") continue;
+				const r = parent.getBoundingClientRect();
+				top = Math.max(top, r.top);
+				bottom = Math.min(bottom, r.bottom);
+			}
+			const edges = [left + 3, right - 3].every(x => [top + 3, bottom - 3].every(y => document.elementFromPoint(x, y) === el));
+			return { height: Math.round(bottom - top), edges };
+		});
+		console.log(width, height, "visible Brief", visible);
+		if (!before) {
+			assert.ok(visible.edges && visible.height >= .4 * height);
+			assert.ok((await field("Title").boundingBox()).width >= width - 40);
+			assert.equal(await page.getByLabel("Execution settings").isVisible(), width === 692);
+			const ratio = (await brief.boundingBox()).width / (await field("Title").boundingBox()).width;
+			assert.ok(width === 692 ? ratio > .55 && ratio < .65 : ratio > .98);
+		}
+		await capture("editor-" + (before ? "before-" : "after-") + width);
+	}
+	if (before) return;
+	const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+	const section = name => settings.getByRole("button", { name }).click();
 	await unfold();
-	await capture("editor-expanded");
+	await button(/^Implementation.*Default workflow/).click();
+	await field("Task type").selectOption("implementation");
+	await section(/^Prerequisites/);
 	await button("Choose").click();
 	await field("Search prerequisites").fill("Research");
 	assert(await page.getByRole("checkbox", { name: /Would create a cycle/ }).isDisabled());
@@ -110,10 +131,24 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.getByRole("checkbox", { name: /Survey creek/ }).check();
 	await back();
 	await button(/Remove prerequisite Publish route/).click();
-	await button(/Agent, budget/).click();
+	await section(/^Codex/);
 	await field("Lead agent").evaluate(el => el.scrollIntoView({ block: "center" }));
 	await capture("editor-options");
+	const budget = field("Max cost · USD");
+	await budget.fill("4.5");
+	await budget.press("Shift+ArrowLeft");
+	await page.setViewportSize({ width: 692, height: 457 });
+	await metrics(true);
+	assert.deepEqual(await budget.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd]), [true, 2, 3]);
+	await metrics(false);
+	await back();
+	assert.ok(await button("Save draft").isDisabled());
+	await cover();
+	await capture("editor-invalid");
+	await button(/whole USD limit/).click();
+	assert.ok(await field("Max cost · USD").evaluate(el => el === document.activeElement));
 	await field("Max cost · USD").fill("45");
+	await back();
 	await cover();
 	const long = "Compare contour lines in both themes.\n".repeat(900);
 	await brief.fill(long);
@@ -176,17 +211,28 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await cover();
 	await button("Research lane options").click();
 	await button("New draft").click();
+	await button("Settings").click();
+	await section(/^Lane ·/);
 	assert.equal(await field("Lane").inputValue(), "lane-1");
+	await back();
 	await field("Title").fill("Check trail access");
 	await brief.fill("Check public access to the planned route.");
+	await button("Settings").click();
+	await section(/^Lane ·/);
 	await field("Category").selectOption("chore");
+	await section(/^Implementation/);
 	await field("Task type").selectOption("planning");
 	await field("Workflow").selectOption("field.open@1");
 	await field("Expected output").selectOption("plan");
 	await field("Task group").selectOption("map");
+	await field("Task type").selectOption("implementation");
+	await button("Cancel").click();
+	assert.equal(await field("Workflow").inputValue(), "field.open@1");
+	await back();
 	await page.evaluate(() => { window.editorLab.fail = "upload"; });
 	await button("Save draft").click();
 	await page.getByText(/No receipt found/).waitFor();
+	await capture("editor-lost-save");
 	await brief.fill("Check public access and show any seasonal restrictions.");
 	await button("Save draft").click();
 	await page.waitForFunction(() => window.editorLab.writes.length === 3);
@@ -310,15 +356,18 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.getByText(/Stopping the team/).waitFor();
 	await back();
 	await button("Work item").click();
+	await stressWriting({ page, field, brief, button, capture, metrics, back });
 	await field("Title").fill("Unsent");
 	await page.evaluate(() => {
 		window.aoWindow = { scale: 1.45, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
 	assert(await field("Title").evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+	await page.locator("dialog.editor").getByRole("button", { name: "More" }).click();
 	await button("Discard").click();
 	await back();
 	assert.equal(await field("Title").inputValue(), "Unsent");
+	await page.locator("dialog.editor").getByRole("button", { name: "More" }).click();
 	await button("Discard").click();
 	await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
 	await button("More").click();
@@ -327,22 +376,25 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	// A definitive reader conflict permits fresh review of the same brief and files.
 	await field("Title").fill("Review evidence");
 	await brief.fill("Compare the reports.");
+	await button("Settings").click();
+	await section(/^Implementation/);
 	await field("Task type").selectOption("planning");
 	await field("Workflow").selectOption("field.documents@2");
+	await back();
 	await button("Attach files").click();
 	await button(/Preview Field report/).waitFor();
-	await button("Review & approve").click();
+	await button("Review").click();
 	await page.evaluate(() => { window.editorLab.fail = "oldHost"; });
 	await button("Mark pending").click();
 	await page.getByText(/Update AO on the host to verify workflow readers/).waitFor();
 	assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Review evidence")), false);
-	await button("Review & approve").click();
+	await button("Review").click();
 	await page.evaluate(() => { window.editorLab.fail = "readers"; });
 	await button("Mark pending").click();
 	await page.getByText(/Workflow readers changed/).waitFor();
 	assert.equal(await brief.inputValue(), "Compare the reports.");
 	await page.evaluate(() => { window.editorLab.fail = ""; });
-	await button("Review & approve").click();
+	await button("Review").click();
 	await button("Mark pending").click();
 	await button("More").click();
 	await button("Return to draft").waitFor();
@@ -352,4 +404,101 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.notEqual(approved.body.clientRequestId, rejected.body.clientRequestId);
 	assert.deepEqual(approved.ids, ["one", "two"]);
 	console.log("Queue editor, conflict recovery, create receipt, launcher checks, folds and Back passed");
+}
+
+async function stressWriting({ page, field, brief, button, capture, metrics, back }) {
+	const text = "Check each crossing against the field notes. Flag seasonal closures and give a safe route.\n".repeat(820).slice(0, 70 * 1024);
+	const title = "Improve contour contrast and verify the crossings on the northern and western trail networks before the field survey";
+	assert.equal(Buffer.byteLength(text), 70 * 1024);
+	const writes = await page.evaluate(() => {
+		window.editorLab.selection = Array.from({ length: 8 }, (_, i) => ({
+			name: "Survey " + (i + 1) + ".md", mimeType: "text/markdown", id: "sample-" + i, bytes: 817,
+		}));
+		return window.editorLab.writes.length;
+	});
+	await page.setViewportSize({ width: 351, height: 758 });
+	await field("Title").fill(title);
+	await brief.fill(text);
+	assert.ok((await field("Title").boundingBox()).height > 48);
+	await button("Attach files").click();
+	const last = button(/Preview Survey 8.*Ready/);
+	await last.scrollIntoViewIfNeeded();
+	assert.ok(await button("Attach files").isDisabled());
+	assert.ok(await button("Settings").isVisible());
+	await brief.press("Control+End");
+	await brief.press("Shift+ArrowLeft");
+	const intact = async () => {
+		assert.equal(await brief.count(), 1);
+		assert.deepEqual(await brief.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd,
+			el.selectionDirection, el.scrollTop > 0]), [true, text.length - 1, text.length, "backward", true]);
+	};
+	await intact();
+	await capture("editor-stress");
+	await page.setViewportSize({ width: 920, height: 780 });
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.35, ime: false };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await intact();
+	assert.equal(await page.getByLabel("Execution settings").count(), 0);
+	await page.setViewportSize({ width: 351, height: 758 });
+	await metrics(false);
+	await button("Expand brief").click();
+	await intact();
+	assert.ok((await brief.boundingBox()).height > 650);
+	await page.setViewportSize({ width: 692, height: 716 });
+	await metrics(false);
+	await intact();
+	await capture("editor-focus");
+	await button("Done").click();
+	await intact();
+	assert.equal(await field("Title").inputValue(), title.slice(0, 120));
+	await page.setViewportSize({ width: 692, height: 457 });
+	await metrics(true);
+	await intact();
+	assert.equal(await page.getByLabel("Execution settings").count(), 0);
+	await brief.press("ArrowRight");
+	await brief.press("x");
+	assert.ok((await brief.inputValue()) === text + "x");
+	const height = (await brief.boundingBox()).height;
+	console.log("692 457 keyboard Brief", Math.round(height));
+	assert.ok(height > 145);
+	await capture("editor-keyboard");
+	await button("Expand brief").click();
+	await back();
+	assert.ok(await brief.evaluate(el => el === document.activeElement));
+	await brief.press("Control+Enter");
+	assert.ok(await button("Review").isEnabled());
+	assert.equal(await page.getByRole("dialog", { name: "Approve this work?" }).count(), 0);
+	for (const hinge of [{ vertical: true, start: 340, end: 352 }, { vertical: false, start: 350, end: 366 }]) {
+		await page.setViewportSize({ width: 692, height: 716 });
+		await metrics(false, hinge);
+		for (const control of [brief, button("Save draft"), button("Expand brief")]) {
+			const r = await control.boundingBox();
+			assert.ok(hinge.vertical ? r.x + r.width <= hinge.start || r.x >= hinge.end :
+				r.y + r.height <= hinge.start || r.y >= hinge.end);
+		}
+	}
+	await page.setViewportSize({ width: 320, height: 275 });
+	await metrics(true);
+	await brief.press("Control+End");
+	await brief.press("y");
+	assert.ok(await brief.evaluate(el => {
+		const { x, y, width, height } = el.getBoundingClientRect();
+		return document.elementFromPoint(x + width / 2, y + height - 8) === el;
+	}));
+	assert.ok(await button("Save draft").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+	await page.setViewportSize({ width: 351, height: 758 });
+	await metrics(false);
+	await button("Review").click();
+	const review = page.getByRole("dialog", { name: "Approve this work?" });
+	assert.equal(await review.getByLabel("Brief to send").textContent(), text + "xy");
+	assert.equal(await review.getByRole("button", { name: /Preview Survey/ }).count(), 8);
+	assert.equal(await review.getByRole("button", { name: /Remove Survey/ }).count(), 0);
+	await capture("editor-review");
+	await back();
+	assert.equal(await page.evaluate(() => {
+		delete window.editorLab.selection;
+		return window.editorLab.writes.length;
+	}), writes);
 }
