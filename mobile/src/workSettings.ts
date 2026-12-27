@@ -141,13 +141,19 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	if (mode !== "direct" && !title.trim()) return { message: "Enter a title." };
 	if (title.length > (mode === "direct" ? 100 : 120)) return { message: "Shorten the title." };
 	if (tooLong(prompt, false, files)) return { message: "Shorten the brief to 100 KiB or less." };
+	let costIssue: FieldIssue | undefined;
+	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9)) {
+		costIssue = { section: "Agent", field: "Max cost · USD",
+			message: "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank." };
+		// Only direct launch prioritises the workflow and required inputs over cost.
+		if (mode !== "direct") return costIssue;
+	}
 	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
 	if (s.workflowRef && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Choose another published version or Default." };
 	const missing = minimum(workflow) - files.length;
 	const fileIssue = { message: "Attach " + missing + " more " + (missing === 1 ? "file." : "files.") };
 	if (mode === "direct" && missing > 0) return { ...fileIssue, field: "Attachments" };
-	if (s.budget && !(mode !== "direct" && s.budget === "0") && (!/^[1-9]\d*$/.test(s.budget) || Number(s.budget) > 1e9))
-		return { section: "Agent", field: "Max cost · USD", message: "Use a whole USD limit from " + (mode === "direct" ? 1 : 0) + " to 1,000,000,000 or leave it blank." };
+	if (costIssue) return costIssue;
 	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return { section: "Task", field: "Expected output", message: "Choose an available Planning output." };
 	if (s.group && !group) return { section: "Task", field: "Task group", message: "Choose an available group." };
 	if (mode === "draft") return !prompt.trim() && !workflow ? { message: "Enter a brief." } : undefined;
