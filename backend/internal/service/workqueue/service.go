@@ -172,7 +172,7 @@ func (s *Service) checkProject(ctx context.Context, id domain.ProjectID, write b
 		return p, apierr.NotFound("PROJECT_NOT_FOUND", "Project not found")
 	}
 	if write && !p.ArchivedAt.IsZero() {
-		return p, apierr.Conflict("PROJECT_ARCHIVED", "Restore this project before changing its queue", nil)
+		return p, changed(domain.ErrWorkQueueProjectArchived)
 	}
 	return p, nil
 }
@@ -565,6 +565,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueProjectArchived) {
+		return apierr.Conflict("PROJECT_ARCHIVED", "Restore this project before changing its queue", nil)
+	}
 	if errors.Is(err, domain.ErrTaskGroupBudget) {
 		return apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
 	}

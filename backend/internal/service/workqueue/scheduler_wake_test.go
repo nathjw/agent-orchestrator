@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 // Hold one project inside Reconcile while another can finish every sweep.
@@ -155,7 +158,32 @@ func TestScheduledProjectFilterPreservesEligibility(t *testing.T) {
 	}
 }
 
+// Archive between the service's active-project check and the SQLite transaction.
+type archiveBeforeLaneUpdate struct{ *sqlite.Store }
+
+func (st archiveBeforeLaneUpdate) UpdateWorkQueueLane(ctx context.Context, lane domain.WorkQueueLane, next domain.WorkQueueLaneSettings) error {
+	if _, err := st.ArchiveProject(ctx, string(lane.ProjectID), time.Now()); err != nil {
+		return err
+	}
+	return st.Store.UpdateWorkQueueLane(ctx, lane, next)
+}
+
 func TestGuardedLaneWake(t *testing.T) {
+	t.Run("archive after project check", func(t *testing.T) {
+		s, st, _ := fixture(t)
+		lane := view(t, s).Lanes[0]
+		s.d.Store = archiveBeforeLaneUpdate{st}
+		err := s.UpdateLane(t.Context(), lane, domain.WorkQueueLaneSettings{Name: "Survey", MaxConcurrency: 1})
+		var problem *apierr.Error
+		if !errors.As(err, &problem) || problem.Code != "PROJECT_ARCHIVED" {
+			t.Errorf("expected project archive conflict, got %v", err)
+		}
+		lanes, err := st.ListWorkQueueLanes(t.Context(), lane.ProjectID)
+		if err != nil || !slices.Equal(lanes, []domain.WorkQueueLane{lane}) || len(s.wake) != 0 {
+			t.Fatalf("archived lane %v, wake count %d, read error %v", lanes, len(s.wake), err)
+		}
+	})
+
 	s, _, _ := fixture(t)
 	lane := view(t, s).Lanes[0]
 	stale := lane

@@ -12,6 +12,9 @@ import (
 // ErrWorkQueueConflict fences stale edits and workflow transitions.
 var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again")
 
+// ErrWorkQueueProjectArchived rejects edits after a concurrent project archive.
+var ErrWorkQueueProjectArchived = errors.New("project archived before queue update")
+
 // ErrWorkQueueWorkflow identifies invalid queue workflow selections.
 var ErrWorkQueueWorkflow = errors.New("choose a compatible published workflow in this project")
 

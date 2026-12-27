@@ -73,6 +73,7 @@ function failure(error: unknown, operation: string) {
 		if (error.body?.code === "WORK_ITEM_NOT_FOUND") return "This item was deleted on the host.";
 		if (error.operation === "moveWorkQueueItem" && error.body?.code === "INVALID_JSON")
 			return "Update AO on the host to support guarded Move down.";
+		if (error.body?.code === "PROJECT_ARCHIVED") return "Restore this project before changing its queue.";
 		if (error.body?.code === "WORK_QUEUE_LANE_NAME_TAKEN") return "That lane name is already in use.";
 		if (error.body?.code === "WORK_QUEUE_REPLACEMENT_REQUIRED") return "This launch needs replacement. Review it on Desktop.";
 		if (error.body?.code === "WORK_QUEUE_DELIVERY_UNKNOWN") return "Delivery is uncertain. Verify the original receipt on Desktop.";

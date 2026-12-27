@@ -157,6 +157,18 @@ func (s *Store) UpdateWorkQueueLane(ctx context.Context, reviewed domain.WorkQue
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "update queue lane", func(q *gen.Queries) error {
+		// Archiving a project retains its lanes. Check the project under the
+		// same lock and transaction as the lane comparison and update.
+		project, err := q.GetProject(ctx, reviewed.ProjectID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrWorkQueueConflict
+		}
+		if err != nil {
+			return err
+		}
+		if project.ArchivedAt.Valid {
+			return domain.ErrWorkQueueProjectArchived
+		}
 		lanes, err := q.ListWorkQueueLanes(ctx, string(reviewed.ProjectID))
 		if err != nil {
 			return err
