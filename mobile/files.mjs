@@ -40,10 +40,15 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	if (!before) await button(/^Choose view/).click();
 	await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
+	// Home alone starts at the last visual line when the reply wraps.
+	await page.setViewportSize({ width: 320, height: 758 });
 	await editor.fill("Please compare both crossings.");
-	await editor.press("Home");
+	await editor.press("Control+Home");
 	await editor.press("ArrowRight");
 	await editor.press("Shift+ArrowRight");
+	const selection = () => editor.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]);
+	assert.deepEqual(await selection(), ["Please compare both crossings.", 1, 2]);
+	await cover();
 	await button("Attach files").press("Enter");
 	await button(/2 files/).click();
 	const opener = button(/Preview Field report/);
@@ -62,8 +67,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	});
 	await cover();
 	await back();
-	assert.deepEqual(await editor.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]),
-		["Please compare both crossings.", 1, 2]);
+	assert.deepEqual(await selection(), ["Please compare both crossings.", 1, 2]);
 	assert.equal(await opener.evaluate(el => el === document.activeElement), true);
 	await page.keyboard.press("Tab");
 	assert.equal(await button(/Remove Field report/).evaluate(el => el === document.activeElement), true);

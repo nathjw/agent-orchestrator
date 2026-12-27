@@ -40,7 +40,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	if (before) await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await editor.fill("Use the northern footbridge.");
-	await editor.press("Home");
+	await editor.press("Control+Home");
 	await editor.press("Shift+ArrowRight");
 	const prefix = before ? "before-" : "after-";
 	for (const [name, width, height, scale] of [["compact", 360, 275, 1.4], ["expanded", 920, 350, 1]]) {

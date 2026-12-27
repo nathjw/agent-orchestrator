@@ -177,7 +177,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const input = page.getByRole("textbox", { name: /^Message / });
 	assert.match(await input.inputValue(), /report-2[\s\S]+Please revise/);
 	await input.fill("Keep this phone draft");
-	await input.press("Home");
+	await input.press("Control+Home");
 	await input.press("ArrowRight");
 	await input.press("ArrowRight");
 	for (let i = 0; i < 4; i++) await input.press("Shift+ArrowRight");
