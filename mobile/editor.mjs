@@ -29,7 +29,28 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		sessionStorage.view = JSON.stringify(workspace);
 	});
 	await page.reload();
-	if (!before) await page.getByText("Phone copies (2)").click();
+	if (!before) {
+		const pane = page.getByRole("region", { name: "Queue briefs" });
+		const summary = page.getByText("Phone copies (2)");
+		const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+		await summary.waitFor();
+		await page.setViewportSize({ width: 351, height: 400 });
+		await settle();
+		await pane.evaluate(el => el.scrollTop = el.scrollHeight);
+		await settle();
+		assert.ok(await pane.evaluate(el => el.scrollTop > 0));
+		await pane.evaluate(el => el.scrollTop = 0);
+		await settle();
+		await summary.click();
+		await settle();
+		for (const control of [summary, button("Continue phone draft · Orchestrator")]) {
+			assert.ok(await control.evaluate(el => {
+				const rect = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
+				return rect.top >= pane.top && rect.bottom <= pane.bottom;
+			}), "Phone copies should stay visible after expansion");
+		}
+		await cover();
+	}
 	await button(/Open phone copy.*survey/).click();
 	await brief.waitFor();
 	assert.equal(await brief.inputValue(), "Check each crossing against the latest field report.");

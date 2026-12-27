@@ -87,6 +87,43 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	// The previous page can checkpoint on unload. Reset in the new document
 	// before the app restores its workspace, after that last write.
 	await page.addInitScript(() => sessionStorage.clear());
+	// A phone copy can be outside the search results or focused lane on entry.
+	await page.reload();
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		const template = items.find(i => i.id === "tiles");
+		for (let i = 0; i < 35; i++) items.push({ ...template, id: "note-" + i, title: "Survey " + i, laneId: "lane-1", position: i + 4 });
+	});
+	await enter();
+	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	await tap("Continue phone edits");
+	await brief.fill("Saved phone edits");
+	await back();
+	await status(/Draft · Revision/);
+	await back();
+	const copy = button(/Open phone copy.*contrast/);
+	const returnFromCopy = async () => {
+		await copy.tap();
+		assert.equal(await brief.inputValue(), "Saved phone edits");
+		await back();
+		await status(/Draft · Revision/);
+		await back();
+		await settle();
+	};
+	await tap("Search");
+	await field("Search lanes").fill("Survey");
+	await tap("Close search");
+	await tap(/Show more/);
+	await row("note-34").waitFor();
+	await returnFromCopy();
+	assert.ok(await button("Clear search · Survey").isVisible());
+	assert.ok(await row("note-34").isVisible());
+	assert.ok(await copy.evaluate(el => el === document.activeElement));
+	await tap("Clear search · Survey");
+	await tap("Focus Research");
+	await returnFromCopy();
+	assert.ok(await button(/^Choose view · Research/).isVisible());
+	assert.ok(await copy.evaluate(el => el === document.activeElement));
 	// Move into the old anchor's position without changing the scroll offset.
 	await page.reload();
 	await page.evaluate(() => {

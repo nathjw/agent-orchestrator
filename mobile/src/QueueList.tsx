@@ -64,7 +64,7 @@ function PhoneCopies({ nav, listed }: { nav: Navigation; listed: (id: string) =>
 	// path for copies outside this view, including removed and paged items.
 	const missing = view && !query.error ? edits.filter(e => !listed(e.item)) : [];
 	const copies = <>
-		{creations.map(c => <button key={c.draft} className="secondary"
+		{creations.map(c => <button key={c.draft} className="secondary" disabled={!view}
 			onClick={() => nav.open({ kind: "brief", lane: c.lane, origin: c.draft })}>
 			Continue phone draft · {view?.lanes.find(l => l.id === c.lane)?.name || (c.draft === "orchestrator" ? "Orchestrator" : project)}
 		</button>)}
@@ -73,7 +73,10 @@ function PhoneCopies({ nav, listed }: { nav: Navigation; listed: (id: string) =>
 			Open phone copy · {e.item} · Revision {e.revision}</button>)}
 	</>;
 	const copiesCount = creations.length + missing.length;
-	return copiesCount > 1 ? <details className="queue-copies"><summary>Phone copies ({copiesCount})</summary>{copies}</details> : copies;
+	return copiesCount > 1 ? <details className="queue-copies" data-anchor-group="">
+		<summary data-anchor="phone-copies">Phone copies ({copiesCount})</summary>
+		{copies}
+	</details> : copies;
 }
 
 const pageSize = 30;
@@ -121,7 +124,11 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	useLayoutEffect(() => {
 		const prior = previous.current;
 		previous.current = nav.route.detail;
-		setReturnTo(nav.route.page === "Queue" && !nav.route.detail && prior?.kind === "item" ? prior : undefined);
+		// Only follow a row that was visible on entry. A recovery link can
+		// open a phone copy outside the current lane, filter or page.
+		const { page, detail, sourceAnchor, sourceCreated } = nav.route;
+		setReturnTo(page === "Queue" && !detail && prior?.kind === "item" &&
+			sourceAnchor === prior.item && sourceCreated === prior.createdAt ? prior : undefined);
 	}, [nav.route]);
 
 	// The host acknowledges a move before the destination lane refreshes.

@@ -398,7 +398,7 @@ const queue = { queue: { projectId: project.id, running: false, revision: 1 }, l
 async function openQueue(initial = "") {
 	const api = paired("Home", true, initial);
 	api.client.reconciled(0);
-	render(api.view());
+	const app = render(api.view());
 	if (initial) {
 		await screen.findByText("Brief not saved");
 		fireEvent.click(button("Keep editing"));
@@ -408,8 +408,26 @@ async function openQueue(initial = "") {
 	await api.respond("getProjectWorkQueue", { ...queue, defaults: draft.settings });
 	fireEvent.click(button("Work item"));
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
-	return api;
+	return { ...api, app };
 }
+
+it("requires a queue snapshot to resume a phone draft offline", async () => {
+	const { app, view, calls } = await openQueue();
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Draft on this phone" } });
+	await act(async () => back());
+	app.rerender(view(undefined, false));
+	fireEvent.click(button(/Continue phone draft/));
+	expect(screen.getByLabelText("Brief")).toHaveValue("Draft on this phone");
+	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Edited offline" } });
+	await act(async () => back());
+	expect(JSON.stringify(phone.get("Home"))).toContain("Edited offline");
+
+	app.unmount();
+	render(view(undefined, false));
+	expect(await screen.findByText(/Reconnect to load the work queue/)).toBeVisible();
+	expect(button(/Continue phone draft/)).toBeDisabled();
+	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+});
 
 it("cancels a delayed Back when the empty editor gains a brief", async () => {
 	let release!: () => void;
