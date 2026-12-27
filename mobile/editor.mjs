@@ -183,7 +183,19 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await brief.fill("Save map tiles offline.");
 	await button("Review pending").click();
 	const check = page.getByRole("checkbox", { name: /Use @field-review/ });
+	const csv = page.getByRole("dialog", { name: "Keep work pending?" }).getByRole("button", { name: /Preview Crossings.csv/ });
+	const inspect = async checked => {
+		const writes = await page.evaluate(() => window.editorLab.writes.length);
+		await csv.click();
+		await page.getByText("North,Open,Use footbridge").waitFor();
+		await back();
+		assert.ok(await csv.evaluate(el => document.activeElement === el));
+		assert.equal(await check.isChecked(), checked);
+		assert.equal(await page.evaluate(() => window.editorLab.writes.length), writes);
+	};
+	await inspect(false);
 	await check.check();
+	await inspect(true);
 	await capture("editor-pending");
 	await page.evaluate(() => window.unrelated());
 	await page.waitForFunction(() => document.querySelector("dialog dialog .actions button:disabled"));

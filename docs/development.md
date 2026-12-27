@@ -115,6 +115,7 @@ timeout 60 node mobile/discovery.mjs --budget
 node mobile/adaptive.mjs
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
+node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
@@ -488,6 +489,13 @@ no remote undo or receipt lookup. Removing a file drops its message reference.
 After an interrupted upload the host may retain unreferenced bytes.
 
 ##### Saved queue attachments
+
+On Android, tap **Saved on host** in the brief, editor or approval review.
+**Reading controls** opens zoom and Markdown source controls. Back returns
+to the file row. Preview does not upload files or authorize work. After a
+connection change, explicitly recheck the pinned file. Run the production
+browser journey with `node mobile/discovery.mjs --saved` for the three entry
+points, draft recovery and a concurrent edit.
 
 Use `downloadWorkQueueAttachment` on the same verified host as
 `getWorkQueueItem`. The read needs no lead, staging or approval.

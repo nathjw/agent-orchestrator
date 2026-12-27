@@ -240,6 +240,23 @@ it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early 
 	expect(writes).toHaveLength(1);
 });
 
+it("refreshes the open item on an attachment conflict without a live update", async () => {
+	const { calls, reply } = fixture();
+	const item = { ...row, prompt: "Go north", attachments: [
+		{ path: "attachment-" + "a".repeat(64) + ".md", name: "Map.md", mimeType: "text/markdown", bytes: 7 },
+	] };
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	fireEvent.click(button(/Preview Map.md/));
+	await reply({ code: "WORK_QUEUE_CHANGED" }, 409);
+	expect(calls.at(-1)).toBe("getWorkQueueItem");
+	await reply({ item: { ...item, revision: 5, prompt: "Go south" } });
+	fireEvent.click(button("Close Map.md"));
+	expect(screen.getByText("Go south")).toBeVisible();
+	expect(calls.filter(op => op === "downloadWorkQueueAttachment")).toHaveLength(1);
+});
+
 it("follows the selected item through admission and refuses to retry a stale failure", async () => {
 	const { calls, reply, snapshot } = fixture();
 	const failed = { ...row, error: "Launch failed", prompt: "Go north" };

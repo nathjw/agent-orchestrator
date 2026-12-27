@@ -24,6 +24,9 @@ export function useBack(back: () => boolean, enabled = true) {
 
 interface SheetProps {
 	title: string;
+	subtitle?: string;
+	returnAnchor?: string;
+	tools?: ReactNode;
 	children: ReactNode;
 	actions?: ReactNode;
 	close: () => void;
@@ -33,7 +36,7 @@ interface SheetProps {
 	guardEdits?: boolean;
 }
 
-export function Sheet({ title, children, actions, close, dirty, discard, small, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, guardEdits }: SheetProps) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const [confirm, setConfirm] = useState(false);
@@ -42,7 +45,11 @@ export function Sheet({ title, children, actions, close, dirty, discard, small, 
 	const dismiss = () => dirty ? setConfirm(true) : guard && guardEdits ? guard(close) : close();
 	useLayoutEffect(() => {
 		const dialog = ref.current!;
-		const previous = document.activeElement;
+		// A restored sheet has no focused opener. Only look in its invoking
+		// surface, since the same file can appear in several nested sheets.
+		const opener = returnAnchor && Array.from(dialog.parentElement!.querySelectorAll<HTMLElement>("[data-anchor]"))
+			.find(row => row.dataset.anchor === returnAnchor)?.querySelector("button");
+		const previous = opener || document.activeElement;
 		const focused = dialog.querySelector<HTMLElement>("[data-restore-focus]");
 		dialog.showModal();
 		(focused ?? dialog.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
@@ -51,14 +58,18 @@ export function Sheet({ title, children, actions, close, dirty, discard, small, 
 			// first so the original opener is no longer inert when focused.
 			for (const nested of dialog.querySelectorAll<HTMLDialogElement>("dialog[open]")) nested.close();
 			dialog.close();
-			if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+			if (previous instanceof HTMLElement && previous.isConnected) {
+				previous.focus({ preventScroll: true });
+				if (opener) opener.scrollIntoView?.({ block: "nearest" });
+			}
 		};
 	}, []);
 	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-modal="true" className={small ? "sheet small" : "sheet"}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
-			<div className="bar">
-				<h2 tabIndex={-1} id={titleId}>{title}</h2>
+			<div className={subtitle ? "bar file-heading" : "bar"}>
+				<h2 tabIndex={-1} id={titleId}>{subtitle ? <><bdi>{title}</bdi><small>{subtitle}</small></> : title}</h2>
+				{tools}
 				<button className="ghost" aria-label={"Close " + title} onClick={dismiss}><XIcon /></button>
 			</div>
 			<div className="sheet-body">{children}</div>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
-import { FileTextIcon, PaperclipIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { ChevronIcon, FileTextIcon, PaperclipIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
-import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry } from "./files";
+import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
 import { Confirmation } from "./Surface";
@@ -65,8 +65,33 @@ function failure(error: unknown, files: FileEntry[] = []) {
 	return "Delivery uncertain. Check the destination before retrying. Staged files may already be on the host.";
 }
 
-export function AttachmentList({ files, address, preview, change, disabled, checking, expired, pending, status, allowPick = true }: {
-	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; change: (files: FileEntry[]) => void;
+export function AttachmentRows<T extends FileEntry>({ files, preview, remove, disabled, checking, expired }: {
+	files: T[]; preview: (file: T) => void; remove?: (file: T) => void;
+	disabled?: boolean; checking?: boolean; expired?: boolean;
+}) {
+	return files.map((file, i) => {
+		const label = file.name + " · " + (i + 1) + " of " + files.length + " · " + sizeLabel(file.bytes);
+		const detail = local(file) ? checking ? "Checking access…" : expired ? "Check access" :
+			file.staged ? "Staged on host" : "Ready" : "Saved on host";
+		const id = local(file) ? file.id : file.path;
+		return <div className="row file-chip" key={id} data-anchor={local(file) ? undefined : id}>
+			<button className="ghost" aria-label={"Preview " + label + " · " + detail}
+				disabled={disabled || local(file) && (checking || expired)}
+				onClick={event => {
+					event.currentTarget.focus({ preventScroll: true });
+					preview(file);
+				}}>
+				<FileTextIcon /><span><bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small></span>
+				{!local(file) && <ChevronIcon direction="right" />}
+			</button>
+			{remove && <button className="ghost" disabled={disabled} aria-label={"Remove " + label}
+				onClick={() => remove(file)}><XIcon /></button>}
+		</div>;
+	});
+}
+
+export function AttachmentList({ files, address, preview, saved, change, disabled, checking, expired, pending, status, allowPick = true }: {
+	files: FileEntry[]; address: Address; preview: (file: LocalFile) => void; saved?: (file: Saved) => void; change: (files: FileEntry[]) => void;
 	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean;
 }) {
 	const [error, report] = useState("");
@@ -94,22 +119,11 @@ export function AttachmentList({ files, address, preview, change, disabled, chec
 		}
 	}
 	return <section className="attachments" aria-label="Attachments">
-		{files.map((file, i) => {
-			const label = file.name + " · " + (i + 1) + " of " + files.length + " · " + sizeLabel(file.bytes);
-			const detail = local(file) ? checking ? "Checking access…" : expired ? "Check access" :
-				file.staged ? "Staged on host" : "Ready" : "Saved on host · Preview on Desktop";
-			const content = <><FileTextIcon /><span><bdi>{file.name}</bdi><small>{sizeLabel(file.bytes)} · {detail}</small></span></>;
-			return <div className="row file-chip" key={local(file) ? file.id : file.path}>
-				{local(file) ? <button className="ghost" aria-label={"Preview " + label + " · " + detail}
-					disabled={checking || expired || disabled || pending}
-					onClick={() => preview({ ...address, file: file.id, name: file.name })}>{content}</button> :
-					<div>{content}</div>}
-				<button className="ghost" disabled={disabled || pending} aria-label={"Remove " + label} onClick={() => {
-					change(files.filter(f => f !== file));
-					dispose(address, [file]);
-				}}><XIcon /></button>
-			</div>;
-		})}
+		<AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name }) : saved?.(file)}
+			disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
+				change(files.filter(f => f !== file));
+				dispose(address, [file]);
+			}} />
 		{pending ? <div className="row"><p role="status">Preparing files…</p>
 			<button className="ghost" onClick={() => controller.current?.abort()}>Cancel</button></div> :
 			allowPick && <button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>

@@ -591,6 +591,28 @@ internal class Operation private constructor(
                     val action = if (steer) "steer" else "messages"
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/$action"), json.toJson(body))
                 }
+                "downloadWorkQueueAttachment" -> {
+                    fields("projectId", "itemId", "createdAt", "revision", "attachmentId", "name", "mimeType", "bytes", "page")
+                    val created = args.text("createdAt")
+                    require(created.matches(Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)""")))
+                    java.time.OffsetDateTime.parse(created)
+                    val id = args.text("attachmentId")
+                    require(id.length <= 255 && id.matches(Regex("attachment-[a-f0-9]{64}([.][A-Za-z0-9_-]+)+")))
+                    val filename = args.text("name")
+                    val mime = args.text("mimeType")
+                    require(filename.toByteArray().size in 1..255 && filename !in setOf(".", "..") &&
+                        filename.none { it.isISOControl() || it == '/' || it == '\\' })
+                    require(mime.toByteArray().size <= 255 && mime.none { it.isISOControl() })
+                    val size = args.positive("bytes")
+                    if (size > PREVIEW_LIMIT) fail(Status.LIMIT)
+                    val page = args.positive("page")
+                    require(page <= 2000)
+                    val url = route("${item()}/attachment").newBuilder()
+                        .addQueryParameter("createdAt", created)
+                        .addQueryParameter("revision", args.positive("revision").toString())
+                        .addQueryParameter("attachmentId", id).build()
+                    Operation(url, preview = Preview(filename, page.toInt() - 1, null, size.toInt(), QueueFile(id, mime)))
+                }
                 "listSessionArtifactVersions", "previewVersion" -> {
                     val path = args.text("path")
                     require(path.length in 1..1024 && path.split('/').all {

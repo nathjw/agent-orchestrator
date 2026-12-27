@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AttachmentList, digest, dispose } from "./Attachments";
+import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
 import { HostError } from "./client";
 import { useLive } from "./discovery";
 import { sizeLabel, useEvidence } from "./Evidence";
@@ -146,11 +146,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [missing, disable] = useState("");
 	useEffect(() => disable(""), [client]);
 	const active = useRef<AbortController | null>(null);
-	const { open, viewer } = useEvidence(scope, client);
 	const creating = lane !== undefined || !!form.copy;
 	const conflict = !creating && (!latest || !eligibility(latest).editable || !!latest.draft !== form.draft ||
 		String(latest.revision) !== version || JSON.stringify([latest.id, latest.createdAt]) !== instance);
 	const item = !creating && !conflict ? latest ?? undefined : undefined;
+	const { open, openSaved, viewer } = useEvidence(scope, client, false,
+		{ handle: address.handle, item, revision: Number(version), files, refresh });
 	const settings = workFields(form);
 	const brief = { title, prompt: draft.text, files, settings };
 	const config = useLive(client, project, "queue-options/" + settings.worker,
@@ -357,7 +358,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 								onChange={e => change({ parallelisable: e.target.checked })} />Parallelisable · Allow overlap within lane limits</label>
 							<Prerequisites scope={scope} form={form} view={view} item={item} change={change} />
 						</>} review={<ReviewFields form={form} change={change} options={options} client={client} />}>
-						<AttachmentList files={files} address={address} preview={open} change={next => { select(next); mark(true); }}
+						<AttachmentList files={files} address={address} preview={open} saved={openSaved} change={next => { select(next); mark(true); }}
 							disabled={busy} checking={access === "checking"} expired={expired} pending={picking} status={pick} />
 					</WorkFields>
 				</fieldset>
@@ -368,7 +369,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				<small>Back keeps unsaved edits on this phone.</small>
 			</section>
 		</ReadingPane>
-		{viewer}
+		{!review && viewer}
 		{(conflict || found) && <button className="secondary compare-edits" onClick={event =>
 			event.currentTarget.parentElement?.querySelector<HTMLElement>(".queue-conflict")?.focus()}>
 			{found ? "Review recorded item" : "Review host changes"}</button>}
@@ -407,11 +408,15 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution." :
 					"Mark pending authorizes the host to run this exact brief. It may start immediately when eligible."}</p>
 				{item?.raisedByAgent && <p>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</p>}
-				<QueueReviewSummary review={review} host={host.label} />
+				<QueueReviewSummary review={review} host={host.label} attachments={
+					<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
+						local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
+				} />
 				{error && <p role="alert">{error}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
 					disabled={blocked} consent={value => approve(value ? review.identity : "")} />
 			</section>
+			{viewer}
 		</Sheet>}
 	</Sheet>;
 }

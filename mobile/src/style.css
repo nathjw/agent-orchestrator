@@ -253,7 +253,13 @@ select {
 .attachments { gap: .5rem; }
 .result-file, .file-chip > :first-child { text-align: left; justify-content: start; }
 .file-chip > :first-child { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; padding: .625rem; }
-.file-chip > :last-child { flex: none; }
+.file-chip > :first-child span { flex: 1; }
+.file-chip > :nth-child(2) { flex: none; }
+.file-heading { min-height: 52px; gap: .25rem; padding-right: .25rem; background: var(--sidebar); }
+.file-heading h2 { margin-block: 0; flex: 1; font-size: 1rem; line-height: 1.25; }
+.file-heading bdi { display: block; max-height: 3.75em; overflow-y: auto; }
+.file-heading small { display: block; font-size: .8125rem; font-weight: 400; }
+.file-heading .ghost { flex: none; }
 .sheet-body:has(> .reader) { display: flex; padding: 0; min-height: 0; }
 .reader { display: flex; flex-direction: column; width: 100%; gap: .375rem; padding-top: .625rem; }
 .reader > :not(.reading) { margin-inline: var(--pad); flex: none; }
@@ -279,6 +285,13 @@ select {
 	.reader .version { display: block; }
 	.reader-tools { flex-wrap: wrap; }
 }
+
+.reader.queue-reader { display: flex; height: auto; padding-top: 0; }
+.queue-reader > .reading { border: none; min-height: 6rem; flex-basis: 6rem; }
+.queue-reader > :is(p, small) { margin-top: .75rem; }
+.queue-reader > button { width: auto; }
+.queue-reader .reader-tools { flex-wrap: nowrap; }
+.queue-reader article { line-height: 1.5; }
 
 .delivery { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--pad); gap: .625rem; }
 .delivery > strong, .result-ref blockquote { white-space: pre-wrap; }

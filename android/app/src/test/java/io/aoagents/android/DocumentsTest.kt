@@ -1,6 +1,9 @@
 package io.aoagents.android
 
+import okhttp3.Headers
 import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +25,58 @@ class DocumentsTest {
             remaining -= n
             return n
         }
+    }
+
+    @Test fun verifyQueueIdentityAndEntireBodyBeforePreview() {
+        val previews = Previews(Documents(temp.root)) { _, output, page, pdf ->
+            output.write(1)
+            if (pdf) { assertEquals(1, page); 2 } else { assertEquals(0, page); 1 }
+        }
+        val text = "x".repeat(96 * 1024)
+        fun read(expected: String, actual: String = expected, name: String = "notes.md", mime: String = "text/markdown",
+            tag: String = expected.encodeUtf8().sha256().hex(), length: Int = expected.length,
+            work: Work = Work(), page: Int = 0, etag: String = "\"$tag\""): Map<String, Any> {
+            val key = "${expected.encodeUtf8().sha256().hex()}:$name:$mime".encodeUtf8().sha256().hex()
+            val file = QueueFile("attachment-$key.bin", mime.uppercase())
+            val spec = Preview(name.ifEmpty { file.id }, page, null, expected.length, file)
+            val headers = Headers.headersOf("Content-Length", length.toString(), "ETag", etag,
+                "Content-Type", "application/octet-stream")
+            return previews.download(spec, Buffer().writeUtf8(actual), work, headers)
+        }
+        assertEquals(text, read(text + "a")["text"])
+        assertEquals(true, read(text + "a")["truncated"])
+        assertEquals(false, read(text)["truncated"])
+        assertEquals("unnamed", read("unnamed", name = "", mime = "")["text"])
+        assertThrows(Failure::class.java) { read(text + "a", text + "b") }
+        assertThrows(Failure::class.java) { read("abc", "ab") }
+        assertThrows(Failure::class.java) { read("abc", "abcd") }
+        assertThrows(Failure::class.java) { read("abc", length = 2) }
+        assertThrows(Failure::class.java) { read("abc", etag = "W/\"${"a".repeat(64)}\"") }
+        assertThrows(Failure::class.java) { read("abc", "xyz", tag = "xyz".encodeUtf8().sha256().hex()) }
+        assertThrows(Failure::class.java) { read("abc", work = Work().apply { cancel() }) }
+        assertThrows(Failure::class.java) { read("<svg/>", name = "a.svg", mime = "image/svg+xml") }
+        assertEquals("image", read("GIF89a", name = "a.gif", mime = "image/gif")["kind"])
+        assertEquals("pdf", read("%PDF-1.7", name = "a.pdf", mime = "application/pdf", page = 1)["kind"])
+        previews.clear()
+        assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun queueJpgAliasPreservesSavedMimeAndChecksContent() {
+        val previews = Previews(Documents(temp.root)) { _, output, _, _ -> output.write(1); 1 }
+        fun download(bytes: ByteArray, declared: String = "image/jpg"): Map<String, Any> {
+            val digest = bytes.toByteString().sha256().hex()
+            val key = "$digest:photo.jpg:image/jpg".encodeUtf8().sha256().hex()
+            val file = QueueFile("attachment-$key.jpg", declared)
+            val headers = Headers.headersOf("Content-Length", bytes.size.toString(), "ETag", "\"$digest\"",
+                "Content-Type", "application/octet-stream")
+            return previews.download(Preview("photo.jpg", 0, null, bytes.size, file), Buffer().write(bytes), Work(), headers)
+        }
+        val jpeg = byteArrayOf(-1, -40, -1, -32)
+        try {
+            assertEquals("image", download(jpeg)["kind"])
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) { download(jpeg, "image/jpeg") }.status)
+            assertEquals(Status.DENIED, assertThrows(Failure::class.java) { download("GIF89a".toByteArray()) }.status)
+        } finally { previews.clear() }
     }
 
     @Test fun exactLimitsAndCancellationReleaseUnnamedFiles() {

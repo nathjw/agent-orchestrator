@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
@@ -111,7 +111,7 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 	</>;
 }
 
-export function QueueReviewSummary({ review, host }: { review: QueueReview; host: string }) {
+export function QueueReviewSummary({ review, host, attachments }: { review: QueueReview; host: string; attachments: ReactNode }) {
 	const { body, options, brief, preview, groupCost } = review;
 	const s = body.settings;
 	return <>
@@ -121,7 +121,7 @@ export function QueueReviewSummary({ review, host }: { review: QueueReview; host
 		{s.taskType !== "planning" && <p>The lead can push changes and open or update a pull request.
 			{s.autoMerge && " The host can merge it when checks pass."}</p>}
 		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
-		<WorkSummary brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
+		<WorkSummary attachments={attachments} brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
 			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />
 		<p>Lead memories {s.useMemories ? "on" : "off"}</p>
 		{s.taskAgents.map(a => <p key={a.name}>{[a.name, a.harness, a.agentConfig.model, a.agentConfig.effort,

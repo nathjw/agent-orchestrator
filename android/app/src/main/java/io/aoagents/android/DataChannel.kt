@@ -56,6 +56,7 @@ internal class DataChannel(
         if (name == "cancel" && args.isEmpty()) {
             val old = jobs.remove(id)
             old?.cancel()
+            previews?.clear(id)
             if (stream === old) stream = null
             return
         }
@@ -69,7 +70,7 @@ internal class DataChannel(
         val events = name == "events"
         val activeRequests = jobs.size - if (stream == null) 0 else 1
         if (events && stream != null || !events && activeRequests >= 4) return reject()
-        val work = Work()
+        val work = Work(id)
         jobs[id] = work
         if (events) stream = work
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.

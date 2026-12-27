@@ -53,13 +53,15 @@ export function queueHost({ editor, management }) {
 			return true;
 		}
 		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000).map(relations), lanes, hasMore: items.length > 1000 };
-		else if (op === "getWorkQueueItem") {
+		else if (op === "downloadWorkQueueAttachment" && args.mimeType === "text/csv") {
+			body = { kind: "text", text: "Location,Status,Notes\nNorth,Open,Use footbridge", truncated: false };
+		} else if (op === "getWorkQueueItem") {
 			const row = items.find(i => i.id === args.itemId);
 			if (!row) { reply({ status: 404, body: { code: "WORK_ITEM_NOT_FOUND" } }); return true; }
 			body = { item: drafts.has(row.id) ? relations(row) : { ...relations(row), settings: { ...defaults, taskType: row.taskType,
 				workflowRef: row === active ? "field.research@2" : row.id === "tiles" ? "field.design@2" : undefined },
 				prompt: "Check each crossing against the field notes. Flag seasonal closures and return a short report with the safest route.",
-				attachments: [{ name: "Crossings.csv", bytes: 4532, mimeType: "text/csv", path: "crossings" }],
+				attachments: row.attachments ?? [{ name: "Crossings.csv", bytes: 4532, mimeType: "text/csv", path: "attachment-" + "c".repeat(64) + ".csv" }],
 				...(row.prompt && { prompt: row.prompt }) } };
 		} else if (op === "createFileDraft" || op === "createPendingItem" || op === "editWorkQueueItem") {
 			lab.writes.push(args);

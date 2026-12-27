@@ -113,8 +113,8 @@ export function WorkFields({ mode, scope, settings: s, title, rename, change, op
 		<section className="work-fields">{text}{fields}</section>;
 }
 
-export function WorkSummary({ brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
-	brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost; autoMerge: boolean; autoReview: boolean;
+export function WorkSummary({ attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
+	attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost; autoMerge: boolean; autoReview: boolean;
 	reviewers: WorkOptions["defaults"]["reviewers"];
 }) {
 	const { settings: s, files } = brief;
@@ -125,7 +125,7 @@ export function WorkSummary({ brief, options, host, preview, groupCost, autoMerg
 		<small>{host} · {options.project} · Chat</small>
 		<p className="launch-brief" tabIndex={0} aria-label="Brief to send">{brief.prompt}</p>
 		{files.length > 0 && <section><strong>Files to send to {options.project}</strong>
-			{files.map((f, i) => <bdi key={i}>{f.name} · {f.bytes.toLocaleString()} bytes</bdi>)}</section>}
+			{attachments ?? files.map((f, i) => <bdi key={i}>{f.name} · {f.bytes.toLocaleString()} bytes</bdi>)}</section>}
 		<dl>
 			<dt>Task</dt><dd>{types[s.taskType]}{group && " · " + group.name}</dd>
 			{workflow ? <><dt>Workflow</dt><dd>{workflow.ref}</dd></> : <><dt>Workflow</dt><dd>Default</dd></>}

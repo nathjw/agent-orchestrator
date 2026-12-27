@@ -8,7 +8,9 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Parcel
 import android.webkit.WebResourceResponse
+import okhttp3.Headers
 import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.CharBuffer
@@ -20,7 +22,25 @@ import java.util.concurrent.TimeUnit
 internal const val PREVIEW_LIMIT = 16 * 1024 * 1024
 private const val TEXT_LIMIT = 96 * 1024
 
-internal data class Preview(val name: String, val page: Int, val fingerprint: String, val size: Int)
+internal data class Preview(val name: String, val page: Int, val fingerprint: String?, val size: Int,
+    val queue: QueueFile? = null)
+
+internal data class QueueFile(val id: String, val mime: String) {
+    // Mirror WorkQueueAttachment.VerifiedFingerprint. The strong ETag pins
+    // the raw bytes. The saved key also pins the original upload metadata.
+    fun fingerprint(headers: Headers, name: String, size: Int): String {
+        val tag = headers.values("ETag").singleOrNull() ?: fail(Status.STALE)
+        if (!tag.matches(Regex("\"[a-f0-9]{64}\"")) ||
+            headers.values("Content-Length").singleOrNull() != size.toString() ||
+            headers.values("Content-Type").singleOrNull() != "application/octet-stream" ||
+            headers["Transfer-Encoding"] != null || headers["Content-Encoding"] != null) fail(Status.STALE)
+        val raw = tag.substring(1, 65)
+        val original = if (name == id) "" else name
+        val identity = "$raw:$original:${mime.trim().lowercase()}".encodeUtf8().sha256().hex()
+        if (id.substringBefore('.') != "attachment-$identity") fail(Status.STALE)
+        return raw
+    }
+}
 
 internal fun textPreview(bytes: ByteArray, truncated: Boolean): Map<String, Any> {
     val chars = CharBuffer.allocate(bytes.size)
@@ -34,7 +54,11 @@ internal class Previews(private val files: Documents,
     private var ticket = ""
     private var rendered: RandomAccessFile? = null
 
-    @Synchronized fun clear() {
+    private var owner: String? = null
+
+    @Synchronized fun clear(id: String? = null) {
+        if (id != null && owner != id) return
+        owner = null
         ticket = ""
         rendered?.close()
         rendered = null
@@ -46,6 +70,7 @@ internal class Previews(private val files: Documents,
         val output = rendered ?: return null
         if (url != ticket) return null
         rendered = null
+        owner = null
         ticket = ""
         output.seek(0)
         val stream = object : java.io.InputStream() {
@@ -58,7 +83,10 @@ internal class Previews(private val files: Documents,
                 "Content-Security-Policy" to "default-src 'none'; sandbox"), stream)
     }
 
-    fun download(spec: Preview, source: BufferedSource, work: Work): Map<String, Any> {
+    fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers): Map<String, Any> {
+        work.check()
+        if (spec.size !in 0..PREVIEW_LIMIT) fail(Status.LIMIT)
+        val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: spec.fingerprint
         scratch(files.dir).use { file ->
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(32768)
@@ -73,8 +101,8 @@ internal class Previews(private val files: Documents,
                 file.write(buffer, 0, n)
             }
             val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (size != spec.size || hash != spec.fingerprint) fail(Status.STALE)
-            return preview(file, spec.name, spec.page, work, disposable = true)
+            if (size != spec.size || hash != expected) fail(Status.STALE)
+            return preview(file, spec.name, spec.page, work, disposable = true, declared = spec.queue?.mime)
         }
     }
 
@@ -82,7 +110,7 @@ internal class Previews(private val files: Documents,
         preview(file, name, page, work, disposable = false)
 
     private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
-        disposable: Boolean): Map<String, Any> {
+        disposable: Boolean, declared: String? = null): Map<String, Any> {
         work.check()
         val length = file.length()
         if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
@@ -91,6 +119,12 @@ internal class Previews(private val files: Documents,
         while (prefix.hasRemaining()) {
             work.check()
             if (file.channel.read(prefix, prefix.position().toLong()) <= 0) fail(Status.STALE)
+        }
+        if (declared != null) {
+            // The saved key binds the original MIME. Only the content check
+            // uses the canonical name for the host's JPEG alias.
+            val type = declared.substringBefore(';').trim()
+            checkedMime(name, if (type.equals("image/jpg", ignoreCase = true)) "image/jpeg" else type, bytes)
         }
         val mime = mediaType(bytes)
         if (mime == null) {
@@ -127,6 +161,7 @@ internal class Previews(private val files: Documents,
                 work.check()
                 clear()
                 ticket = "$ORIGIN/preview/" + UUID.randomUUID()
+                owner = work.id
                 rendered = output
                 return mapOf("kind" to if (pdf) "pdf" else "image", "pages" to pages, "src" to ticket,
                     "frameOnly" to (mime == "image/gif" || mime == "image/webp" || mime == "image/png"))

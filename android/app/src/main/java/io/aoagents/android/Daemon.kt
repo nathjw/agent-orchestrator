@@ -33,7 +33,7 @@ internal fun destination(raw: String, trusted: Boolean): HttpUrl {
     return url
 }
 
-internal class Work {
+internal class Work(val id: String = "") {
     @Volatile var cancelled = false
         private set
     @Volatile private var current: Call? = null
@@ -129,6 +129,9 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("X-AO-Expected-Host-ID", host.identity)
             .header("X-Request-Id", requestId)
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
+        if (operation.preview?.queue != null) {
+            request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
+        }
         if (operation.delete) request.delete()
         operation.post?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
@@ -161,7 +164,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             }
             if (operation.preview != null && response.isSuccessful) {
                 if (status != 200) fail(Status.STALE)
-                val body = requireNotNull(previews).download(operation.preview, source, work)
+                val body = requireNotNull(previews).download(operation.preview, source, work, response.headers)
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Bound decompressed bytes, including chunked responses without Content-Length.

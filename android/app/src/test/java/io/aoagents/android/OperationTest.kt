@@ -14,6 +14,29 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun queueFilePinsExactItemAndOnlySendsReviewParameters() {
+        val op = "downloadWorkQueueAttachment"
+        val created = "2026-01-01T01:02:03.123456789+10:00"
+        val id = "attachment-" + "1".repeat(64) + ".md"
+        val args = """{"projectId":"lab","itemId":"wq-1","createdAt":"$created","revision":3,"attachmentId":"$id","name":"Field report.md","mimeType":"text/markdown","bytes":70042,"page":1}"""
+        val read = operation(op, args)
+        assertNull(read.post)
+        assertNull(read.upload)
+        assertFalse(read.delete)
+        assertEquals("/api/v1/projects/lab/work-queue/items/wq-1/attachment", read.url.encodedPath)
+        assertEquals(3, read.url.querySize)
+        assertEquals(created, read.url.queryParameter("createdAt"))
+        assertEquals("3", read.url.queryParameter("revision"))
+        assertEquals(id, read.url.queryParameter("attachmentId"))
+        assertEquals(70042, read.preview!!.size)
+        for (bad in listOf(args.replace("lab", ".."), args.replace("wq-1", "a/b"), args.replace(created, "yesterday"),
+            args.replace(":3,", ":0,"), args.replace(id, "../$id"), args.replace("Field", "/Field"),
+            args.replace("70042", "0"), args.replace("70042", "16777217"), args.replace(":1}", ":2001}"),
+            args.replace("}", ""","url":"https://example.invalid"}"""))) {
+            assertThrows(Exception::class.java) { operation(op, bad) }
+        }
+    }
+
     @Test fun inboxIsBoundedAndReadOnly() {
         val args = """{"view":"activity","project":"lab","page":1}"""
         val read = operation("getInbox", args)

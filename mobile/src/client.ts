@@ -35,6 +35,8 @@ type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"
 export interface FileScope {
 	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "launch" | "queue";
 }
+export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
+	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
 export type Preview = { kind: "text"; text: string; truncated: boolean } |
 	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean };
 interface Upload {
@@ -112,6 +114,7 @@ interface Reads {
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
+	downloadWorkQueueAttachment: QueueDownload & { page: number };
 	previewLocal: { scope: FileScope; file: string; page: number };
 	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & { active: boolean };
 	getSession: Path<"getSession">;
@@ -130,7 +133,7 @@ export interface Writes {
 type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
-	K extends "previewVersion" | "previewLocal" ? Preview :
+	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
@@ -256,12 +259,13 @@ export class PairedClient {
 				this.signal.removeEventListener("abort", cancel);
 				signal?.removeEventListener("abort", cancel);
 			};
+			const release = () => {
+				try { this.port.postMessage(JSON.stringify({ ...envelope, op: "cancel", args: {} })); } catch { /* detached */ }
+			};
 			const cancel = () => {
 				const sent = this.pending.has(id);
 				finish();
-				if (sent) {
-					try { this.port.postMessage(JSON.stringify({ ...envelope, op: "cancel", args: {} })); } catch { /* detached */ }
-				}
+				if (sent) release();
 				reject(new DOMException("Cancelled", "AbortError"));
 			};
 			const arm = () => {
@@ -270,7 +274,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
-					["previewVersion", "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					["previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {
@@ -282,12 +286,15 @@ export class PairedClient {
 				const status = typeof reply.status === "number" ? reply.status : 0;
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
+					// The native raster may still be waiting for its single image request.
+					if (op === "downloadWorkQueueAttachment" && "src" in reply.body)
+						signal?.addEventListener("abort", release, { once: true });
 					resolve({ status, requestId: requestId ?? "", body: reply.body as Reply<K> });
 					return;
 				}
 				const error = new HostError(op, status, reply.body as Schema["APIError"], requestId,
 					typeof reply.failure === "string" ? reply.failure : undefined);
-				if (error.unsupported) this.missing.add(op);
+				if (error.unsupported && op !== "downloadWorkQueueAttachment") this.missing.add(op);
 				reject(error);
 				if (status === 401 || status === 421 || ["IDENTITY", "STORAGE", "OFFLINE"].includes(error.failure ?? "")) this.lost(error);
 			};
