@@ -98,7 +98,7 @@ and a writable SDK. Set `JAVA_HOME` and `ANDROID_HOME`, and put
 `$ANDROID_HOME/cmdline-tools/latest/bin` and `$ANDROID_HOME/platform-tools` on PATH.
 Use the Gradle 8.13 wrapper with Android Gradle Plugin 8.11.1 and Kotlin 2.2.21.
 The app compiles and targets API 36 with Build Tools 35.0.0. From a clean
-repository root, run the Android job locally with the following commands.
+repository root, run the Android checks locally with the following commands.
 
 ```sh
 npm ci --ignore-scripts
@@ -161,6 +161,20 @@ python3 -m unittest discover -s scripts -p 'test_android_release.py'
 bash android/emulator-smoke.sh
 ```
 
+PR CI runs four jobs in parallel. The browser job builds both web entries
+directly with npm. Each of the other jobs builds its own APKs and boots a
+fresh offline AVD. To repeat just one device suite, pass its name to
+`bash android/emulator-smoke.sh` after preparing its inputs.
+
+| Suite | Required inputs |
+| --- | --- |
+| `pairing` | Debug APK and `AO_ANDROID_FIXTURE` for the authenticated secondary |
+| `adaptive` | Fixture APK and instrumentation APK built after the workday check |
+| `upgrade` | `AO_ANDROID_CANDIDATES` from the disposable release build |
+
+Without arguments the script runs all suites on one AVD, omitting upgrade
+when `AO_ANDROID_CANDIDATES` is unset.
+
 The separate `io.aoagents.android.fixture` APK uses the same shell with a test
 entry. Its independent disposable pairing opens sample tasks and queue items
 after restart. Never use it with a real host. The fixture instrumentation APK
@@ -191,10 +205,10 @@ The API-only `--contracts` variant cuts the connection after the queue
 commits a start. Both consumers must see the new state on readback without
 another write. The emulator variant uses the normal acknowledgement.
 
-The required Frontend aggregate includes Android. Run
+The required Frontend aggregate checks all four Android jobs. Run
 `npm --prefix frontend test -- android-workflow.test.ts` to exercise failed, skipped and
-cancelled results against its shell checks. The seven-day `android-journeys`
-artifact contains synthetic PNGs and numeric JSON reports only. A failing
+cancelled results against its shell checks. The seven-day `android-*-journeys`
+artifacts contain synthetic PNGs and numeric JSON reports only. A failing
 installed-client check reports fixed markers. Never upload logcat, pairing
 screens, accessibility dumps, device data or candidate keys.
 

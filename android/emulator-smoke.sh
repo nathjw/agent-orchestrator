@@ -2,6 +2,12 @@
 # Run on a Linux x86_64 host with KVM and the API 35 Google APIs image.
 set -euo pipefail
 cd "$(dirname "$0")"
+suite=${1-all}
+case "$suite" in
+  all|pairing|adaptive) ;;
+  upgrade) : "${AO_ANDROID_CANDIDATES:?Set AO_ANDROID_CANDIDATES for the upgrade suite}" ;;
+  *) echo "Usage: $0 [all|pairing|upgrade|adaptive]" >&2; exit 2 ;;
+esac
 # sdkmanager installs adb here, but the runner may omit it from PATH.
 export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
@@ -44,10 +50,17 @@ phase() {
   fi
   return "$result"
 }
-phase install 120 bash smoke.sh
-phase pairing 240 python3 pairing-smoke.py
-phase secondary 240 python3 -u pairing-smoke.py --live
-if [[ -n ${AO_ANDROID_CANDIDATES:-} ]]; then
+if [[ $suite == all || $suite == pairing ]]; then
+  phase install 120 bash smoke.sh
+  phase pairing 240 python3 pairing-smoke.py
+  phase secondary 240 python3 -u pairing-smoke.py --live
+else
+  # The candidate and fixture tests install their own APKs on a fresh AVD.
+  phase offline 120 bash smoke.sh --offline-only
+fi
+if [[ $suite == upgrade || ( $suite == all && -n ${AO_ANDROID_CANDIDATES:-} ) ]]; then
   phase upgrade 300 python3 -u pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"
 fi
-phase adaptive 420 python3 -u pairing-smoke.py --adaptive
+if [[ $suite == all || $suite == adaptive ]]; then
+  phase adaptive 420 python3 -u pairing-smoke.py --adaptive
+fi

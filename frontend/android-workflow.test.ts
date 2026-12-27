@@ -10,8 +10,9 @@ type Step = { if?: string; uses?: string; run?: string; with?: Record<string, un
 type Job = { name: string; steps: Step[]; needs: string[]; if?: string };
 const source = readFileSync(new URL("../.github/workflows/pr.yml", import.meta.url), "utf8");
 const workflow = load(source) as { on: string; permissions: unknown; jobs: Record<string, Job> };
-const { frontend, android } = workflow.jobs;
-const report = android.steps.at(-1)!;
+const { frontend } = workflow.jobs;
+const androidJobs = ["android-browser", "android-pairing", "android-adaptive", "android-upgrade"];
+const commands = (id: string) => workflow.jobs[id].steps.flatMap(step => step.run?.trim().split("\n") ?? []);
 
 describe("required Android PR checks", () => {
 	it.runIf(process.platform === "linux")("uses the SDK adb and stops if device discovery fails", () => {
@@ -35,71 +36,145 @@ describe("required Android PR checks", () => {
 		expect(workflow.permissions).toEqual({ contents: "read" });
 		expect(source).not.toMatch(/\bsecrets\b|\bwrite-all\b/);
 		for (const job of Object.values(workflow.jobs)) expect(job).not.toHaveProperty("permissions");
-		for (const step of android.steps) {
-			if (step.uses) expect(step.uses).toMatch(/^actions\/[\w-]+@[a-f0-9]{40}$/);
+		for (const id of androidJobs) {
+			const { steps } = workflow.jobs[id];
+			for (const step of steps) {
+				if (step.uses) expect(step.uses).toMatch(/^actions\/[\w-]+@[a-f0-9]{40}$/);
+			}
+			expect(steps[0].uses).toMatch(/^actions\/checkout@/);
+			expect(steps[0].with?.["persist-credentials"]).toBe(false);
 		}
-		expect(android.steps[0].uses).toMatch(/^actions\/checkout@/);
-		expect(android.steps[0].with?.["persist-credentials"]).toBe(false);
 	});
 
-	it("keeps signing disposable and exercises upgrades on the offline emulator", () => {
-		const read = (name: string) => readFileSync(new URL("../android/" + name, import.meta.url), "utf8");
-		const candidates = read("candidates.sh");
+	it("keeps signing disposable", () => {
+		const candidates = readFileSync(new URL("../android/candidates.sh", import.meta.url), "utf8");
 		expect(candidates).toContain("keytool -genkeypair");
 		expect(candidates).toContain("--test-only");
 		expect(candidates).toContain("cmp ");
 		expect(candidates).not.toMatch(/gh release|git tag|--ks-pass pass:/);
-		const emulator = read("emulator-smoke.sh");
-		expect(emulator).toContain('pairing-smoke.py --upgrade "$AO_ANDROID_CANDIDATES"');
-		expect(emulator).toContain("pairing-smoke.py --live");
-		expect(emulator).toContain("pairing-smoke.py --adaptive");
 	});
 
-	it("uploads only synthetic screenshots and JSON reports, including on failure", () => {
-		expect(android.steps.filter(step => step.uses?.includes("upload-artifact"))).toEqual([report]);
+	it.runIf(process.platform === "linux")("runs each emulator suite offline and preserves the combined local run", () => {
+		const sdk = mkdtempSync(join(tmpdir(), "ao sdk-"));
+		const stub = (path: string, script: string) =>
+			writeFileSync(join(sdk, path), "#!/bin/bash\nset -e\n" + script, { mode: 0o755 });
+		try {
+			for (const dir of ["platform-tools", "cmdline-tools/latest/bin", "emulator"]) {
+				mkdirSync(join(sdk, dir), { recursive: true });
+			}
+			stub("cmdline-tools/latest/bin/avdmanager", `
+				read -r answer
+				mkdir "$ANDROID_AVD_HOME/ao.avd"
+				echo hw.keyboard=no > "$ANDROID_AVD_HOME/ao.avd/config.ini"
+			`);
+			stub("emulator/emulator", "exit 0");
+			stub("platform-tools/adb", `
+				case "$*" in
+					"shell getprop "*|"shell settings get global airplane_mode_on") echo 1 ;;
+					"shell dumpsys webviewupdate") echo "Current WebView package" ;;
+					"shell cmd connectivity airplane-mode enable") echo offline >> "$TRACE" ;;
+					"install "*) echo install >> "$TRACE" ;;
+					"exec-out uiautomator "*) echo 'package="io.aoagents.android.debug" text="Pair a host" text="No host paired."' ;;
+				esac
+			`);
+			stub("platform-tools/python3", 'echo "$*" >> "$TRACE"');
+			const trace = join(sdk, "trace");
+			const run = (suite: string[], candidates = "") => {
+				writeFileSync(trace, "");
+				const result = spawnSync("bash", ["android/emulator-smoke.sh", ...suite], {
+					cwd: join(import.meta.dirname, ".."),
+					env: { ANDROID_HOME: sdk, PATH: "/usr/bin:/bin", TRACE: trace, AO_ANDROID_CANDIDATES: candidates },
+					encoding: "utf8", timeout: 5000,
+				});
+				expect(result.status, result.stderr).toBe(0);
+				return readFileSync(trace, "utf8").trim().split("\n");
+			};
+			const pairing = ["install", "pairing-smoke.py", "-u pairing-smoke.py --live"];
+			const upgrade = "-u pairing-smoke.py --upgrade candidates";
+			const adaptive = "-u pairing-smoke.py --adaptive";
+			expect(run(["pairing"])).toEqual(["offline", ...pairing]);
+			expect(run(["upgrade"], "candidates")).toEqual(["offline", upgrade]);
+			expect(run(["adaptive"])).toEqual(["offline", adaptive]);
+			expect(run([])).toEqual(["offline", ...pairing, adaptive]);
+			expect(run([], "candidates")).toEqual(["offline", ...pairing, upgrade, adaptive]);
+		} finally {
+			rmSync(sdk, { recursive: true, force: true });
+		}
+	});
+
+	it.each(androidJobs)("%s only uploads synthetic screenshots and JSON reports, including on failure", id => {
+		const { steps } = workflow.jobs[id];
+		const report = steps.at(-1)!;
+		expect(steps.filter(step => step.uses?.includes("upload-artifact"))).toEqual([report]);
 		expect(report.uses).toMatch(/^actions\/upload-artifact@[a-f0-9]{40}$/);
 		expect(report.if).toBe("always()");
 		expect(report.with).toEqual({
-			name: "android-journeys",
+			name: "${{ github.job }}-journeys",
 			path: "${{ runner.temp }}/android-report/*.json\n${{ runner.temp }}/android-report/*.png\n",
 			"retention-days": 7,
 			"if-no-files-found": "warn",
 		});
 	});
 
-	it("requires the mobile checks, Android build and emulator", () => {
-		for (const job of [android, frontend]) {
+	it("runs independent jobs and keeps each emulator with its inputs", () => {
+		for (const id of androidJobs) {
+			expect(workflow.jobs[id]).not.toHaveProperty("if");
+			expect(workflow.jobs[id]).not.toHaveProperty("needs");
+		}
+		for (const id of [...androidJobs, "frontend"]) {
+			const job = workflow.jobs[id];
 			expect(job).not.toHaveProperty("continue-on-error");
 			for (const step of job.steps) {
 				expect(step).not.toHaveProperty("continue-on-error");
-				if (step !== report) expect(step).not.toHaveProperty("if");
+				if (!step.uses?.includes("upload-artifact")) expect(step).not.toHaveProperty("if");
 			}
 		}
-		expect(android).not.toHaveProperty("if");
-		expect(android.steps.map(step => step.run)).toEqual(expect.arrayContaining([
-			"npm ci --ignore-scripts",
-			"npm --prefix mobile run typecheck",
-			"npm --prefix mobile test",
-			"android/gradlew -p android lintDebug testDebugUnitTest assembleDebug assembleFixture",
-			expect.stringMatching(/\ntimeout \d+ python3 android\/pairing-smoke\.py --contracts\n/),
-			expect.stringMatching(/\ntimeout \d+ node mobile\/discovery\.mjs --budget\n/),
-			expect.stringMatching(/\ntimeout \d+ node mobile\/workday\.mjs\nandroid\/gradlew -p android assembleFixtureAndroidTest\n/),
-			expect.stringMatching(/\nnode mobile\/adaptive\.mjs\n/),
-			expect.stringMatching(/\nnode mobile\/discovery\.mjs --launch\n/),
-			expect.stringMatching(/\nnode mobile\/discovery\.mjs --results\n/),
-			expect.stringContaining("test_android_release.py"),
-			expect.stringContaining('bash android/candidates.sh "$RUNNER_TEMP/candidates"'),
-			expect.stringMatching(/export AO_ANDROID_CANDIDATES="\$RUNNER_TEMP\/candidates"\nbash android\/emulator-smoke\.sh\s*$/),
-		]));
+		const browser = commands("android-browser");
+		expect(browser).toContainEqual(expect.stringMatching(/^npm ci --ignore-scripts/));
+		expect(browser).toContain("npm --prefix mobile run typecheck");
+		expect(browser).toContain("npm --prefix mobile test");
+		expect(browser).toContain("npm --prefix mobile run build");
+		expect(browser).toContain("npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture");
+		expect(browser).toContain("node mobile/adaptive.mjs");
+		expect(browser.join("\n")).not.toMatch(/sdkmanager|gradlew|emulator-smoke/);
+		expect(browser).toContain("node mobile/discovery.mjs");
+		expect(browser).toContainEqual(expect.stringMatching(/^timeout \d+ node mobile\/discovery\.mjs --budget$/));
+		for (const flag of ["files", "chat", "changes", "team", "launch", "queue", "editor", "management", "results"]) {
+			expect(browser).toContain("node mobile/discovery.mjs --" + flag);
+		}
+		const pairing = commands("android-pairing");
+		expect(pairing).toContainEqual(expect.stringContaining("AO_ANDROID_FIXTURE="));
+		expect(pairing).toContainEqual(expect.stringMatching(/^timeout \d+ python3 android\/pairing-smoke\.py --contracts$/));
+		expect(pairing).toContain("android/gradlew -p android lintDebug testDebugUnitTest assembleDebug");
+		const adaptive = commands("android-adaptive");
+		expect(adaptive.filter(line => /assembleFixture|AO_WORKFLOW_TEST_INSPECTIONS|go test|workday\.mjs/.test(line))).toEqual([
+			"android/gradlew -p android assembleFixture",
+			expect.stringContaining("AO_WORKFLOW_TEST_INSPECTIONS="),
+			expect.stringContaining("go test -count=1"),
+			expect.stringMatching(/^timeout \d+ node mobile\/workday\.mjs$/),
+			"android/gradlew -p android assembleFixtureAndroidTest",
+		]);
+		expect(adaptive).toContain("node mobile/discovery.mjs --run");
+		expect(adaptive).toContain("node mobile/discovery.mjs --inbox");
+		const upgrade = commands("android-upgrade");
+		expect(upgrade).toContain('bash android/candidates.sh "$AO_ANDROID_CANDIDATES"');
+		expect(upgrade).toContainEqual(expect.stringContaining("test_android_release.py"));
+		for (const suite of ["pairing", "adaptive", "upgrade"]) {
+			const runs = commands("android-" + suite);
+			expect(runs).toContainEqual(expect.stringContaining("system-images;android-35;google_apis;x86_64"));
+			expect(runs.at(-1)).toBe("bash android/emulator-smoke.sh " + suite);
+		}
 		expect(frontend.name).toBe("Frontend");
-		expect(frontend.needs).toEqual(["frontend-build", "frontend-tests", "journeys", "android"]);
+		expect(frontend.needs).toEqual(["frontend-build", "frontend-tests", "journeys", ...androidJobs]);
 		expect(frontend.if).toBe("always()");
 	});
 
-	it.runIf(process.platform === "linux").each(["success", "failure", "skipped", "cancelled"])("runs the aggregate with Android %s", result => {
-		const gate = frontend.steps[0].run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g,
-			(_, job) => job === "android" ? result : "success");
-		const check = spawnSync("bash", ["-e", "-c", gate]);
-		expect(check.status).toBe(result === "success" ? 0 : 1);
+	it.runIf(process.platform === "linux").each(androidJobs)("requires success from %s", id => {
+		for (const result of ["success", "failure", "skipped", "cancelled"]) {
+			const gate = frontend.steps[0].run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g,
+				(_, job) => job === id ? result : "success");
+			const check = spawnSync("bash", ["-e", "-c", gate]);
+			expect(check.status).toBe(result === "success" ? 0 : 1);
+		}
 	});
 });
