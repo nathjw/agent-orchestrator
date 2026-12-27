@@ -49,6 +49,13 @@ export function laneState(view: Queue, lane: Lane) {
 }
 
 export function queueState(view: Queue) {
+	const titles = new Set<string>();
+	const duplicates = new Set<string>();
+	for (const item of view.items) {
+		const title = itemTitle(item);
+		if (titles.has(title)) duplicates.add(title);
+		titles.add(title);
+	}
 	const active = view.items.filter(i => i.state === "in_progress");
 	// An owner can retain its team through a confirmed pause. The queue
 	// snapshot exposes no pause receipt and can omit older owners entirely.
@@ -59,7 +66,7 @@ export function queueState(view: Queue) {
 	const shutdown = stopping || !!followupFailure;
 	const blocked = !!followupFailure || stopping && active.some(i => i.error && i.phase !== "paused" && !retryingShutdown(i));
 	return {
-		active, shutdown, stopping, followups, followupFailure,
+		duplicates, active, shutdown, stopping, followups, followupFailure,
 		label: view.queue.running ? "Running" : blocked ? "Restart blocked" : stopping ? "Stopping" :
 			followups.length || view.hasMore ? "Stop unconfirmed" : "Stopped",
 		pending: view.items.filter(i => eligibility(i).executable).length,

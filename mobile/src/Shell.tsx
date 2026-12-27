@@ -24,7 +24,7 @@ export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
 	select: (detail: Detail, row: HTMLElement) => void;
-	open: (detail: Detail) => void;
+	open: (detail: Detail, source?: HTMLElement) => void;
 	replace: (detail: Detail) => void;
 	compare: () => void;
 	back: () => boolean;
@@ -129,9 +129,12 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			setEditing(false);
 			save([{ page: route.page, sourceAnchor: row.dataset.anchor, sourceCreated: row.dataset.created }, { page: route.page, detail: next }]);
 		},
-		open: next => {
+		open: (next, source) => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
-			save([...history, { page: route.page, detail: next }]);
+			// Only the current navigation owns a detail opener. The original
+			// queue selection stays on its separate history entry.
+			const parent = { ...route, sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
+			save([...before, parent, { page: route.page, detail: next }]);
 		},
 		replace: next => {
 			const parent = before.at(-1);
@@ -181,9 +184,9 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		// while it remains on the pane, and only to the original instance.
 		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
 			.find(row => row.dataset.anchor === route.sourceAnchor && (!route.sourceCreated || row.dataset.created === route.sourceCreated));
-		const row = opener ?? (!detail && route.sourceAnchor ? source() : undefined);
+		const row = opener ?? (route.sourceAnchor ? source() : undefined);
 		(row ?? pane)?.focus({ preventScroll: true });
-		if (detail || row || !route.sourceAnchor || !pane) return;
+		if (row || !route.sourceAnchor || !pane) return;
 		const observer = new MutationObserver(() => {
 			const target = source();
 			if (target && document.activeElement === pane) target.focus({ preventScroll: true });

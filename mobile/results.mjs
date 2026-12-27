@@ -168,7 +168,9 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const top = await detail.evaluate(e => e.scrollTop);
 	await proposal.press("Enter");
 	await page.getByRole("heading", { name: "Tune map contrast" }).waitFor();
+	await button("More").click();
 	await button("Edit work item").waitFor();
+	await back();
 	await back();
 	await accept.waitFor();
 	await page.waitForFunction(top => Math.abs(document.querySelector('[aria-label="Task details"]').scrollTop - top) < 2, top);

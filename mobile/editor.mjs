@@ -57,7 +57,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		// Back pins the row itself even when it was visible without scrolling.
 		const first = pane.locator(".queue-row").first();
 		await first.click();
-		await button(/Open lead task/).waitFor();
+		await button("Lead").waitFor();
 		await back();
 		await settle();
 		assert.ok(await first.evaluate(el => el === document.activeElement));
@@ -96,6 +96,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		await capture("editor-before-expanded");
 		return;
 	}
+	await button("More").click();
 	await button("Edit work item").click();
 	await brief.waitFor();
 	await field("Task type").selectOption("implementation");
@@ -152,7 +153,8 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		for (let i = 0; i < 27; i++) items.push({ ...template, id: "tile-" + i, position: i + 2 });
 	});
 	await button("Save draft").click();
-	await page.getByText(/Draft · Revision 1/).first().waitFor();
+	await page.locator('.work-item [data-anchor="title"]').getByText("Draft", { exact: true }).waitFor();
+	await button(/^Choose view · Work item .*Revision 1/).waitFor();
 	const first = await page.evaluate(() => window.editorLab.writes);
 	assert.equal(first.length, 1);
 	assert.equal(first[0].body.draft, true);
@@ -226,7 +228,8 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(await brief.inputValue(), "Keep the selected files.");
 	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
 	await button("Save draft").click();
-	await page.getByText(/Draft · Revision 1/).first().waitFor();
+	await page.locator('.work-item [data-anchor="title"]').getByText("Draft", { exact: true }).waitFor();
+	await button(/^Choose view · Work item .*Revision 1/).waitFor();
 	const retry = await page.evaluate(() => window.editorLab.writes);
 	assert.equal(retry.length, 1);
 	assert.notEqual(retry[0].body.clientRequestId, retiredID);
@@ -234,6 +237,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(retry[0].body.draft, true);
 	await back();
 	await page.locator('[data-anchor="tiles"]').click();
+	await button("More").click();
 	await button("Edit work item").click();
 	await brief.fill("Save map tiles offline.");
 	await button("Review pending").click();
@@ -272,6 +276,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(saved.body.revision, 3);
 	await back();
 	await page.locator('[data-anchor="licences"]').click();
+	await button("More").click();
 	await button("Edit work item").click();
 	await brief.fill("Keep this on the phone if the host admits work.");
 	const count = await page.evaluate(() => {
@@ -286,7 +291,9 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert(await button("Review pending").isDisabled());
 	assert.equal(await page.evaluate(() => window.editorLab.writes.length), count);
 	await back();
-	await page.getByText("Working · Revision 4").waitFor();
+	await page.locator('.work-item [data-anchor="title"]').getByText("Working", { exact: true }).waitFor();
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	await button("More").click();
 	await button("Cancel work").click();
 	await page.getByRole("dialog", { name: "Cancel running work?" }).getByRole("button", { name: "Cancel work" }).click();
 	await page.getByText(/Stopping the team/).waitFor();
@@ -294,6 +301,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(cancellation.op, "cancelWorkQueueItem");
 	assert.equal(cancellation.itemId, "licences");
 	assert.equal(cancellation.body.revision, 4);
+	await button("More").click();
 	await button("Continue phone edits").click();
 	await button("Copy my edits").waitFor();
 	assert.equal(await brief.inputValue(), "Keep this on the phone if the host admits work.");
@@ -336,6 +344,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.evaluate(() => { window.editorLab.fail = ""; });
 	await button("Review & approve").click();
 	await button("Mark pending").click();
+	await button("More").click();
 	await button("Return to draft").waitFor();
 	const [rejected, approved] = await page.evaluate(() => window.editorLab.writes.slice(-2));
 	assert.equal(rejected.body.workflowReaderKey, "b".repeat(64));

@@ -479,7 +479,7 @@ async function editQueue(item = draft) {
 	await api.respond("getProjectWorkQueue", { ...queue, items: [item] });
 	fireEvent.click(queueRow(/Plan/, 7));
 	await api.respond("getWorkQueueItem", { item });
-	fireEvent.click(button("Edit work item"));
+	more("Edit work item");
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Local edits" } });
 	return { ...api, app };
@@ -518,7 +518,7 @@ it("keeps a FileComposer text edit and its pointer across Back after upgrade", a
 	fireEvent.click(queueRow(/Plan/, 7));
 	await respond("getWorkQueueItem", { item: draft });
 	for (let i = 0; i < 2; i++) {
-		fireEvent.click(button("Continue phone edits"));
+		more("Continue phone edits");
 		await waitFor(() => expect(button("Attach files")).toBeEnabled());
 		expect(screen.getByLabelText("Brief")).toHaveValue("Earlier phone notes");
 		back();
@@ -550,7 +550,7 @@ it.each(["deleted", "tui"])("recovers a %s legacy edit read-only and discards on
 			expect(screen.queryByLabelText("Brief")).toBeNull();
 			await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
 		} else {
-			fireEvent.click(button("Continue phone edits"));
+			more("Continue phone edits");
 			expect(screen.queryByText(/host item was deleted/)).toBeNull();
 		}
 		expect(screen.getByLabelText("Brief")).toHaveValue("Earlier phone notes");
@@ -577,6 +577,7 @@ it.each(["deleted", "tui"])("recovers a %s legacy edit read-only and discards on
 	expect(JSON.parse(postMessage.mock.calls[0][0])).toMatchObject({ handle: "Home", op: "remove", file: "one", scope });
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
 	if (mode === "tui") {
+		header("More");
 		expect(screen.queryByRole("button", { name: "Continue phone edits" })).toBeNull();
 		fireEvent.click(button("Edit work item"));
 		expect(screen.getByText(/Can’t safely edit/)).toBeVisible();
@@ -723,7 +724,7 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
 	fireEvent.click(queueRow(/Remote title/, 8));
 	await respond("getWorkQueueItem", { item: latest });
-	fireEvent.click(button("Continue phone edits"));
+	more("Continue phone edits");
 	checkRecovery();
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
 	await respond("getWorkQueueItem", { item: { ...latest, revision: 9 } });
@@ -790,7 +791,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	await respond("getProjectWorkQueue", { ...queue, items: [draft, second] });
 	fireEvent.click(queueRow(/Another/, 7));
 	await respond("getWorkQueueItem", { item: second });
-	fireEvent.click(button("Edit work item"));
+	more("Edit work item");
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second edit" } });
 	await act(async () => back());
@@ -862,7 +863,8 @@ it("advances to the saved revision and keeps the confirmation through the live r
 	expect(calls.filter(c => c.op === "getWorkQueueItem")).toHaveLength(3);
 	await respond("getWorkQueueItem", { item });
 	expect(screen.getByText(/Draft saved/)).toBeVisible();
-	expect(screen.getByText("Draft · Revision 8")).toBeVisible();
+	expect(button(/Choose view · Work item.*Revision 8/)).toBeVisible();
+	expect(within(screen.getByRole("region", { name: "Work item" })).getByText("Draft")).toBeVisible();
 	expect(screen.getByText("Local edits")).toBeVisible();
 	expect(screen.queryByText(/revision is unavailable/)).toBeNull();
 });

@@ -80,14 +80,14 @@ function SearchField({ scope, label, value, change, close, exclusive }: Search &
 
 export function ScreenHeader({ title, state, info, search, action, children, compact }: {
 	title: string; state?: string; compact?: boolean; info?: ReactNode; search?: Search;
-	action?: { label: string; icon: ReactNode; disabled?: boolean; run: () => void };
+	action?: { label: string; icon?: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
 	const slots = useContext(SlotsContext);
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
 	const subtitle = [host.status !== "ONLINE" && connection(host), state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
-	const overflow = width < (search ? 310 : 265);
+	const overflow = width < (search ? 310 : action && !action.icon ? 320 : 265);
 	return <>
 		{createPortal(search && slots.searching ?
 			<SearchField {...search} close={() => slots.search(false)} /> : <>
@@ -104,8 +104,8 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 						<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
 					</svg>
 				</button>}
-				{action && !overflow && <button className="ghost" aria-label={action.label}
-					disabled={action.disabled} onClick={action.run}>{action.icon}</button>}
+				{action && !overflow && <button className={action.icon ? "ghost" : "ghost text-action"} aria-label={action.label}
+					disabled={action.disabled} onClick={action.run}>{action.icon ?? action.label}</button>}
 			</>, slots.title)}
 		<HeaderOptions><strong>{title}</strong>{info}</HeaderOptions>
 		{action && (overflow || slots.searching) && <HeaderOptions more>

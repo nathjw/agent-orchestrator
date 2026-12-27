@@ -165,11 +165,12 @@ async function journey(ref) {
 	await click("Menu");
 	await click("Queue", "nav button");
 	await click("Improve contour contrast", '[data-anchor="contrast"] strong');
-	await click("Move");
+	await click("More");
+	await click("Move to lane or position");
 	await fill("dialog select", "lane-1");
 	await click("Move item");
 	await content("Moved to Research");
-	await click("Review & approve");
+	await click("Review");
 	await click("Mark pending");
 	await content("Pending item saved");
 	await click("Back to lanes");

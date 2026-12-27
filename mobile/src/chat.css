@@ -12,20 +12,8 @@
 .byline svg, .chat summary { color: var(--blue); }
 .byline button { margin-left: auto; padding: .25rem; min-height: 48px; margin-top: -.75rem; }
 .byline button + button { margin-left: 0; }
-.thread p { color: inherit; font-size: inherit; white-space: pre-wrap; }
-.literal { white-space: pre-wrap; overflow-wrap: anywhere; }
-.thread article p + p { margin-top: .75rem; }
 .thread article small { display: block; }
 .thread article small svg { width: 1em; height: 1em; }
-.thread ul, .thread ol { padding-left: 1.35rem; }
-.thread h3, .thread pre, .thread ul, .thread ol { margin-block: .5rem; }
-.thread pre, .thread .table-scroll { overflow-x: auto; border-radius: .5rem; background: var(--card); padding: .75rem; }
-.thread pre { white-space: pre; font-size: .9em; }
-.thread table { border-collapse: collapse; overflow-wrap: normal; word-break: normal; }
-.thread table code { white-space: nowrap; }
-.thread td, .thread th { border: 1px solid var(--border); padding: .4em; }
-.chat blockquote { margin: .35rem 0; padding-left: .75rem; border-left: 3px solid var(--blue); color: var(--muted-foreground); }
-.chat .chat-link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; max-width: 100%; }
 .thread summary { font-size: .875rem; min-height: 48px; padding-block: .75rem; }
 .thread details { border-block: 1px solid var(--border); }
 .thread .latest { align-self: flex-end; width: auto; min-height: 48px; margin-right: .5rem; padding-block: .25rem; border-radius: 2rem; }

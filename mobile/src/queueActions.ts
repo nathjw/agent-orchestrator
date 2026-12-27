@@ -1,7 +1,8 @@
 import { HostError, type PairedClient } from "./client";
-import { deletionBlock, eligibility, laneError, laneState, queueState, readItem, readQueue, type Item, type Lane, type Queue } from "./queue";
+import { deletionBlock, eligibility, laneError, laneState, queueState, readItem, readQueue, type Item, type Lane, type Queue, type Summary } from "./queue";
 
 export type ItemChange =
+	| { kind: "retry"; item: Item }
 	| { kind: "remove"; item: Item }
 	| { kind: "cancel"; item: Item }
 	| { kind: "draft"; item: Item }
@@ -11,17 +12,27 @@ export function placement(view: Queue, item: Item, laneId: string) {
 	const lane = view.lanes.find(l => l.id === laneId);
 	const rows = lane ? laneState(view, lane).items : [];
 	const pending = rows.filter(i => i.state === "pending");
-	const index = pending.findIndex(i => i.id === item.id);
+	const index = pending.findIndex(i => sameItem(item, i));
 	const partial = view.hasMore && !view.items.some(i => i.state === "completed");
 	const snapshot = JSON.stringify([view.queue.running, view.queue.revision, lane, partial,
-		rows.map(i => [i.id, i.revision, i.position, i.state, i.draft, i.dependencies])]);
+		rows.map(i => [i.id, i.createdAt, i.revision, i.position, i.state, i.draft, i.dependencies])]);
 	return { lane, pending, index, partial, snapshot };
 }
 
-export function sameItem(item: Item, current?: Item | null) {
-	return !!current && current.id === item.id && current.createdAt === item.createdAt && current.revision === item.revision &&
-		current.state === item.state && current.laneId === item.laneId && !!current.draft === !!item.draft &&
-		current.leadSessionId === item.leadSessionId && !!current.cancelRequested === !!item.cancelRequested;
+export function sameItem(item: Item, current?: Item | Summary | null) {
+	return !!current && current.projectId === item.projectId && current.id === item.id && current.createdAt === item.createdAt &&
+		current.revision === item.revision && current.state === item.state && current.laneId === item.laneId && !!current.draft === !!item.draft &&
+		current.outcome === item.outcome && current.leadSessionId === item.leadSessionId && !!current.cancelRequested === !!item.cancelRequested;
+}
+
+export function sameRequest(item: Item, current: Item) {
+	return sameItem(item, current) && item.phase === current.phase && item.error === current.error &&
+		JSON.stringify([item.dependencyIds, item.dependencies, item.dependents]) ===
+		JSON.stringify([current.dependencyIds, current.dependencies, current.dependents]);
+}
+
+export function canCancelFollowup(item: Item, view: Queue) {
+	return item.state === "completed" && view.items.some(i => sameItem(item, i) && i.canCancelFollowup);
 }
 
 export type QueueChange =
@@ -30,8 +41,7 @@ export type QueueChange =
 	| { kind: "save"; lane: Lane; name: string; limit: string }
 	| { kind: "pause"; lane: Lane }
 	| { kind: "delete"; lane: Lane }
-	| { kind: "toggle"; view: Queue; retry?: boolean }
-	| { kind: "retry"; id: string; revision: number };
+	| { kind: "toggle"; view: Queue; retry?: boolean };
 
 export function sameLane(current: Lane | undefined, original: Lane) {
 	return current?.id === original.id && current.projectId === original.projectId &&
@@ -115,14 +125,22 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			const itemId = change.item.id;
 			const item = await readItem(client, projectId, itemId, signal);
 			if (!item) throw new Changed("This item was deleted on the host.");
-			if (!sameItem(change.item, item)) throw new Changed(item.state === "in_progress" ? "Work was admitted or changed. Check the lead and status." :
+			if (change.kind === "remove" && item.dependents?.length)
+				throw new Changed("Remove the links in Dependent work before deleting this item.");
+			if (!sameRequest(change.item, item)) throw new Changed(item.state === "in_progress" ? "Work was admitted or changed. Check the lead and status." :
 				item.state === "completed" ? "Work finished. History retained." : "The item changed. Review the latest revision.");
 			const path = { projectId, itemId };
 			const revision = item.revision;
+			if (change.kind === "retry") {
+				if (!eligibility(item).retry) throw new Changed();
+				step = "Retry";
+				if (!(await client.write("retryWorkQueueItem", { ...path, body: { revision } }, version, signal)).body.ok) throw new Error();
+				return { ok: true, message: "Retry requested. Check the host status." };
+			}
 			if (change.kind === "cancel") {
 				if (item.state === "completed") {
 					const view = await readQueue(client, projectId, signal);
-					if (!view.items.some(i => i.id === item.id && i.revision === revision && i.canCancelFollowup)) throw new Changed();
+					if (!canCancelFollowup(item, view)) throw new Changed();
 				} else if (item.state !== "in_progress" || item.cancelRequested) throw new Changed();
 				step = "Cancellation";
 				if (!(await client.write("cancelWorkQueueItem", { ...path, body: { revision } }, version, signal)).body.ok) throw new Error();
@@ -130,7 +148,6 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			}
 			if (!eligibility(item).editable) throw new Changed();
 			if (change.kind === "remove") {
-				if (item.dependents?.length) throw new Changed("Remove the links in Dependent work before deleting this item.");
 				step = "Deletion";
 				if (!(await client.write("deleteWorkQueueItem", { ...path, revision }, version, signal)).body.ok) throw new Error();
 				return { ok: true, message: "Work item deleted." };
@@ -148,24 +165,16 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			const { laneId, beforeId, afterId } = change;
 			const view = await readQueue(client, projectId, signal);
 			const target = placement(view, item, laneId);
+			const neighbour = target.index + 1;
 			if (!target.lane || change.snapshot !== target.snapshot ||
-				JSON.stringify(change.item.dependencies) !== JSON.stringify(item.dependencies) ||
+				afterId && (target.index < 0 || target.pending[neighbour]?.id !== afterId ||
+					target.pending[neighbour + 1]?.id !== beforeId || target.partial && !beforeId) ||
 				beforeId && !target.pending.some(i => i.id === beforeId && i.id !== itemId))
 				throw new Changed("The lane or order changed. Choose a position again.");
 			step = "Move";
 			if (!(await client.write("moveWorkQueueItem", { ...path, body: { laneId, revision, beforeId, afterId } }, version, signal)).body.ok)
 				throw new Error();
 			return { ok: true, message: "Moved to " + target.lane.name + "." };
-		}
-		if (change.kind === "retry") {
-			const item = await readItem(client, projectId, change.id, signal);
-			if (!item || item.revision !== change.revision || !eligibility(item).retry) throw new Changed();
-			step = "Retry";
-			const { body } = await client.write("retryWorkQueueItem", {
-				projectId, itemId: item.id, body: { revision: item.revision },
-			}, version, signal);
-			if (!body.ok) throw new Error();
-			return { ok: true, message: "Retry requested. Check the host status below." };
 		}
 		if (change.kind === "pause" || change.kind === "save") {
 			const lane = change.lane;

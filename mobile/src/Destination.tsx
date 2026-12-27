@@ -9,7 +9,7 @@ import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
 import { useState } from "react";
 import { QueueEditor } from "./QueueEditor";
-import { ArtifactLinks, useEvidence } from "./Evidence";
+import { useEvidence } from "./Evidence";
 import { Team } from "./Team";
 import { TaskControls, Usage } from "./TaskControls";
 import { Changes } from "./Changes";
@@ -63,25 +63,24 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			fromCreation, edit: !saved && eligibility(row).editable });
 	}
 	return <ReadingPane scope={scope} label="Work item">
-		<ScreenHeader title="Work item" state={item ? describe(item, !!queue?.view?.queue.running).phase + " · " + item.id : target.item}>
-			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
-				onClick={queue?.refresh ?? query.refresh}>Refresh item</button></HeaderOptions>
-		</ScreenHeader>
+		{!item && <ScreenHeader title="Work item" state={target.item} />}
+		<HeaderOptions more>
+			{(editable && item || editing && latest !== undefined) && <button className="ghost" onClick={() => nav.replace({ ...target, edit: true })}>
+				{editing ? "Continue phone edits" : "Edit work item"}</button>}
+		</HeaderOptions>
 		<QueryState query={query} name="this work item" />
 		{editable && savedRevision === target.revision && revision === savedRevision && <p role="status">{latest?.draft ? "Draft" : "Pending item"} saved · Revision {target.revision}</p>}
-		{item || deleted || replaced ? <section className="summary">
-			{(editable && item || editing) && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>
-				{editing ? "Continue phone edits" : "Edit work item"}</button>}
+		{item || deleted || replaced ? <section className="summary work-item">
+			{(deleted || replaced || conflict) && <div role="alert">
+				{deleted ? "This item was deleted on the host." : replaced ? "The host replaced this item." : "The host item changed."}
+				{editing ? " Your unsaved phone copy is still available." : " Go back and select a current queue row."}
+				{editing && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>Recover phone copy</button>}
+			</div>}
 			{item && <>
-				<ItemInfo preview={openSaved} item={item} nav={nav} stale={stale} showBrief
+				<ItemInfo preview={openSaved} item={item} nav={nav} stale={stale} scope={scope} handle={context.host.handle} open={open}
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
-				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
 				{viewer}
 			</>}
-			{(deleted || conflict) && <p role="alert">
-				{deleted ? "This item was deleted on the host." : replaced ? "The host replaced this item." : "The host item changed."}
-				{conflict && " Your unsaved phone copy is still available."}
-			</p>}
 			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!!query.error || !!query.loading}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
@@ -91,7 +90,12 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					else nav.back();
 				}}
 				reload={() => latest && advance(latest, false)} saved={row => advance(row, true)} />}
-		</section> : !query.loading && <Reference {...context} target={target} reason="This revision is unavailable. Check the queue on Desktop." />}
+		</section> : !query.loading && <>
+			<Reference {...context} target={target} reason="This revision is unavailable. Go back to the queue or check the original reference on Desktop." />
+			{latest && <button className="secondary" onClick={() => nav.open(itemRoute(latest))}>Open revision {latest.revision}</button>}
+		</>}
+		<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
+			onClick={queue?.refresh ?? query.refresh}>Refresh item</button></HeaderOptions>
 	</ReadingPane>;
 }
 
