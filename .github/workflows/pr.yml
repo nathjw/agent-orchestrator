@@ -198,6 +198,15 @@ jobs:
       - *android-java
       - *android-capture
       - *android-sdk
+      # Maven retries do not cover the wrapper download. Warm the shared
+      # distribution cache before the disposable builds in fresh exports.
+      - name: Prepare pinned Gradle distribution
+        run: |
+          if ! output=$(android/gradlew -p android --version 2>&1); then
+            printf '%s\n' "$output"
+            [[ "$output" == *java.net.SocketTimeoutException* ]] || exit 1
+            android/gradlew -p android --version
+          fi
       # Each release build installs dependencies in a fresh Git export.
       - run: echo "AO_ANDROID_CANDIDATES=$RUNNER_TEMP/candidates" >> "$GITHUB_ENV"
       - name: Build and independently verify disposable release candidates

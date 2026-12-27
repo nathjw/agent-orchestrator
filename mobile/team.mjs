@@ -1,3 +1,4 @@
+import { measure } from "./navigation.mjs";
 import assert from "node:assert/strict";
 
 // All data stays inside the isolated browser fixture.
@@ -10,9 +11,12 @@ export function teamHost() {
 	window.teamReply = (op, args, row) => {
 		const lead = { ...row, status: answered ? "idle" : "needs_input", taskLifecycle: lifecycle, needsResume: exited,
 			interactionState: lifecycle === "on_hold" ? "blocked" : "available" };
+		if (window.sampleTitle) lead.displayName = window.sampleTitle;
+		if (window.locked) lead.taskAgentLocked = true;
+		if (window.finished) Object.assign(lead, { taskLifecycle: "completed", status: "idle" });
 		const agent = { ...lead, id: "field", displayName: "Survey assistant", taskParentId: lead.id, status: permitted ? "idle" : "needs_input" };
-		const worker = { ...agent, id: "reader", displayName: "Map reader", status: "idle", interactionState: "workflow" };
-		const turn = { id: "survey-1", state: "running", requestedAt: "2026-10-14T10:00:00Z" };
+		const worker = { ...agent, id: "reader", displayName: "Survey assistant II", status: "idle", interactionState: "workflow" };
+		const turn = { id: "survey-1", state: window.finished ? "completed" : "running", requestedAt: "2026-10-14T10:00:00Z" };
 		const question = { kind: "activity", activityKind: "user_input", sequence: 2, turnId: turn.id, revision: 1,
 			id: "input", requestId: "q1", status: answered ? "resolved" : "pending", summary: "Which crossing should I mark?",
 			detail: { inputMode: "form", schema: { type: "object", properties: {
@@ -37,8 +41,8 @@ export function teamHost() {
 					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
 				] }] };
 			case "getSessionConversation": return { sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
-				mode: "chat", controller: "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
-				activities: args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
+				mode: "chat", controller: window.finished ? "ready" : "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
+				activities: window.finished ? [] : args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
 					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
 					text: args.sessionId === lead.id ? "Both routes are mapped." : "I found the old survey markers." }] };
 			case "resolveSessionConversationInput": writes.push(op); answered = true; return {};
@@ -64,18 +68,87 @@ export function teamHost() {
 	};
 }
 
-export async function checkTeam({ page, button, before, capture, back, cover, unfold }) {
+async function taskViews({ page, button, before, capture, back, metrics }) {
+	const row = button(/Survey creek/);
+	const views = button(/^Choose view/);
+	const chat = page.getByRole("region", { name: "Conversation" });
+	const message = page.getByRole("textbox", { name: "Message", exact: true });
+	const sizes = [[351, 758], [692, 716]];
+	async function record(name, sizesToCheck = sizes) {
+		for (const [width, height] of sizesToCheck) {
+			await page.setViewportSize({ width, height });
+			await metrics(height === 457);
+			if (name === "completed") await measure("Completed", chat, before);
+			await capture("task-" + (before ? "before-" : "after-") + name + "-" + width + "-" + height);
+		}
+	}
+	await row.tap();
+	await chat.getByText("Both routes are mapped.").waitFor();
+	await message.fill("Keep this lead draft");
+	await record("conversation", [...sizes, [692, 457]]);
+	await metrics(false);
+	await views.tap();
+	const chooser = page.getByRole("dialog", { name: "Views" });
+	await chooser.getByText("Survey creek crossings").waitFor();
+	await chooser.getByText(/River Atlas · Linux lab · Verified/).waitFor();
+	assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
+	await record("views");
+	await button("Team").tap();
+	await page.getByText(/survey · finished · completed/).waitFor();
+	await record("team");
+	await back();
+	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await page.evaluate(() => { window.locked = true; });
+	await views.tap();
+	await button("Details").tap();
+	await page.getByText("Agent locked", { exact: true }).waitFor();
+	assert.equal(await button("Put on hold").count(), 0);
+	await record("details");
+	await back();
+	await chat.waitFor();
+	await page.evaluate(() => {
+		window.locked = false;
+		window.sampleTitle = "Survey creek crossings and compare every reported access restriction on the northern trail before the autumn field trip";
+	});
+	await button("More").tap();
+	await button("Refresh details").tap();
+	await page.getByRole("heading", { name: /autumn field trip/ }).waitFor();
+	await views.tap();
+	await chooser.getByText(/autumn field trip/).waitFor();
+	await record("long-title", [[320, 680]]);
+	assert.equal(await chooser.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+	await back();
+	await message.fill("");
+	await views.tap();
+	await button("Summary").tap();
+	await page.getByText("Interface").waitFor();
+	await record("summary");
+	if (!before) {
+		await button("Copy task reference").tap();
+		await page.getByLabel(/Reference · select/).waitFor();
+		await back();
+	}
+	await back();
+	assert.ok(await row.evaluate(el => el === document.activeElement));
+	await page.evaluate(() => { window.sampleTitle = ""; window.finished = true; });
+	await row.tap();
+	await chat.getByText("Both routes are mapped.").waitFor();
+	assert.equal(await message.count(), 0);
+	await record("completed");
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), []);
+	await back();
+	await page.evaluate(() => { window.finished = false; });
+}
+
+export async function checkTeam(context) {
+	const { page, button, before, capture, back, cover, unfold } = context;
 	await button(/River Atlas/).click();
+	await taskViews(context);
+	if (before) return;
+	await cover();
 	await button(/Survey creek/).click();
-	if (before) await button("Chat").click();
 	const message = page.getByRole("textbox", { name: "Message", exact: true });
 	await message.fill("Keep this lead draft");
-	if (before) {
-		await capture("before-compact");
-		await unfold();
-		await capture("before-expanded");
-		return;
-	}
 	await page.getByRole("radio", { name: "Footbridge" }).check();
 	const note = page.getByRole("textbox", { name: "Field notes" });
 	await note.fill("Check trail access");
@@ -105,6 +178,7 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await page.getByText(/user input · resolved/).waitFor();
 	await button(/^Choose view/).click();
 	await button("Team").click();
+	await page.getByText("Reports · 2").click();
 	await page.getByText("Checked the northern approach.").waitFor();
 	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
 		await page.getByText(text, { exact: true }).waitFor();
@@ -145,9 +219,18 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await button(/^Choose view/).click();
 	await button("Team").click();
-	await button(/Open conversation · Survey assistant/).click();
+	await page.locator(".team-member").filter({ hasText: "Survey log" }).getByRole("button", { name: /Open conversation/ }).tap();
 	assert.equal(await message.inputValue(), "Agent draft");
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
+	assert.match(await page.locator(".recipient").innerText(), /Child · .*field/);
+	await button(/^Choose view/).tap();
+	await button(/^Return to lead/).tap();
+	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await back();
+	const original = button(/Survey creek/);
+	assert.ok(await original.evaluate(el => el === document.activeElement));
+	await original.tap();
+	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await page.evaluate(() => { window.overBudget = true; });
 	await button(/^Choose view/).click();
 	await button("Details").click();
@@ -166,6 +249,8 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await capture("stopping-expanded");
 	await page.evaluate(() => window.finishStop());
 	await button("Check task state").click();
+	await page.getByText("Releasing a hold does not resume the agent.").waitFor();
+	assert.equal(await button("Resume agent").count(), 0);
 	await button("Move to active").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Move to active" }).click();
 	await button("Resume agent").waitFor();

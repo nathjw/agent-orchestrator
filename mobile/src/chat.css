@@ -73,3 +73,10 @@
 .ime .reply .draft textarea { min-height: max(48px, 2rem); padding-block: .25rem; }
 .ime .reply :is(.send-actions > button, .attachments > .secondary) { min-height: 48px; padding-block: .25rem; }
 .ime .reply .send-actions { gap: .25rem; }
+
+.team-member { gap: .5rem; padding-block: .5rem; }
+.team-member .task-row { padding: .25rem 0; border: 0; }
+.team-member .task-row > span { flex: 1; }
+.team-member .task-row small:last-child { color: var(--blue); }
+.team-member summary { min-height: 48px; padding-block: .75rem; color: var(--blue); }
+.missing-target { overflow: auto; padding: var(--pad); }

@@ -77,8 +77,8 @@ function proposalRevisions(results: Delivery[], queue?: Queue) {
 		.map(ref => linkedProposal(ref, queue)?.revision);
 }
 
-function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
-	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[];
+function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Props & {
+	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[]; feedback?: boolean;
 }) {
 	const queue = useQueue();
 	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "history", version: result.id };
@@ -129,18 +129,20 @@ function DeliveryCard({ lead, nav, result, open, client, checks }: Props & {
 				{owner && (owner.id !== lead.id || ref.kind === "response") ?
 					<button className="ghost" ref={focus === i ? trigger : undefined} onClick={() => {
 						remember(i);
-						nav.open(taskRoute(lead, ref.kind === "response" ? { tab: "Chat", messageId: ref.reference } :
+						nav.open(taskRoute(lead, ref.kind === "response" ? {
+							tab: "Chat", messageId: ref.reference, conversationId: ref.conversationId, turnId: ref.turnId,
+						} :
 							{ tab: "Summary" }, owner.id === lead.id ? undefined : owner));
 					}}>
 						<MessageSquareIcon />{ref.kind === "response" ? "Open returned response" : "Source agent"} · {owner.id}</button> : null}
 				{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
 			</div>;
 		})}
-		{checks && lead.taskLifecycle === "open" && <Feedback lead={lead} nav={nav} client={client} delivery={result} />}
+		{feedback && lead.taskLifecycle === "open" && <Feedback lead={lead} nav={nav} client={client} delivery={result} />}
 	</section>;
 }
 
-export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props & { refreshTask: () => void; stale: boolean }) {
+export function PlanningResults({ lead, nav, client, refreshTask, stale, recovery }: Props & { recovery?: React.ReactNode; refreshTask: () => void; stale: boolean }) {
 	const project = lead.projectId ?? "";
 	const scope = { project, instance: instance(lead), form: "deliveries" };
 	const queue = useQueue();
@@ -149,7 +151,11 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 	const task = query.value;
 	const actual = task ? current(task) : [];
 	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
-	const changed = pin && (pin.revision !== task?.revision || !actual.some(result => result.id === pin.id));
+	const accepted = task?.completionReason === "accepted" && ["completed", "archived"].includes(task.lifecycle);
+	// Inbox pins the last declaration in this cycle. Acceptance can advance
+	// the task revision several times without adding a new declaration.
+	const changed = pin && (actual.at(-1)?.id !== pin.id ||
+		pin.revision !== task?.revision && !(accepted && task.revision > pin.revision));
 	const earlier = task?.planningResults?.filter(r => !actual.includes(r)).reverse() ?? [];
 	const run = useLive(task?.workflowRun ? client : undefined, project, JSON.stringify([task?.workflowRun, task?.epoch]),
 		(api, signal) => readRun(api, task!, signal));
@@ -165,7 +171,6 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 		checks.refresh();
 	}
 	const blocked = task?.workflowRun && runBlocked(run.value);
-	const accepted = task?.completionReason === "accepted" && ["completed", "archived"].includes(task.lifecycle);
 	const waiting = checks.loading || query.loading || run.loading || queue?.query.loading;
 	const status = accepted ? "Accepted" : task?.operation ? "Task change pending" :
 		task?.lifecycle === "on_hold" ? "On hold" : task?.lifecycle === "archived" ? "Archived" :
@@ -185,13 +190,17 @@ export function PlanningResults({ lead, nav, client, refreshTask, stale }: Props
 			{run.value && <Research run={run.value} />}
 			{!actual.length && !accepted && <p>A finished turn or a saved file alone doesn’t deliver a plan.</p>}
 			{task.outputReady && !actual.length && !accepted && <p role="alert">No matching delivery in this cycle. Refresh or check Desktop.</p>}
-			{actual.map(result => {
+			{changed && <>
+				<p role="status">The linked delivery changed. Open Results again to review the current revision.</p>
+				{recovery}
+			</>}
+			{!changed && actual.map(result => {
 				const start = offset;
 				offset += references(result).length;
-				return <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} checks={checks.value?.slice(start, offset) ?? []} />;
+				return <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} feedback={task.lifecycle === "open"}
+					checks={checks.value?.slice(start, offset) ?? []} />;
 			})}
 			{checks.loading && <p role="status">Checking delivery evidence…</p>}
-			{changed && !accepted && <p role="status">The linked delivery changed. Open Results again to review the current revision.</p>}
 			{actual.length > 0 && !accepted && !changed && (blocked && !run.loading ? <p>Check the current workflow run on Desktop before accepting.</p> :
 				<AcceptPlanning lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
 					stale={!!(stale || blocked || waiting || query.error || checks.error || run.error)} />)}

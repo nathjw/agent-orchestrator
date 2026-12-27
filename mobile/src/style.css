@@ -184,6 +184,10 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 .panel-list .attention { color: var(--amber); }
 .panel-list > small, .panel-options strong, .panel-options small { display: block; padding: .25rem .625rem; }
 .panel-options [role=group] { padding-block: .375rem; border-bottom: 1px solid var(--border); }
+.described-views button { flex-wrap: wrap; gap: .25rem .75rem; }
+.described-views button small { margin-left: auto; padding: 0; text-align: end; }
+.task-utilities { display: flex; flex-wrap: wrap; border-top: 1px solid var(--border); }
+.task-utilities button { flex: 1 1 9rem; padding-inline: .25rem; font-size: .9375rem; }
 .sheet.small { background: transparent; display: grid; grid-template-rows: minmax(0, 1fr); place-items: safe center; padding: var(--pad); }
 .sheet-content { height: 100%; display: flex; flex-direction: column; background: var(--background); }
 .small .sheet-content { width: min(100%, 28rem); height: auto; max-height: 100%; border-radius: var(--radius); padding: .5rem; }

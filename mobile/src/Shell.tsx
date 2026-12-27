@@ -1,6 +1,7 @@
 import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
+import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
 import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
@@ -13,11 +14,11 @@ export type TaskTab = "Summary" | "Team" | "Details" | "Chat" | "Run" | "Changes
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
-		sessionId: string; agentInstance?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
+		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
-export type Route = { page: Destination; detail?: Detail; compare?: boolean; reply?: boolean };
+export type Route = { page: Destination; sourceAnchor?: string; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
@@ -119,7 +120,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		select: (next, row) => {
 			trigger.current = row;
 			setEditing(false);
-			save([{ page: route.page }, { page: route.page, detail: next }]);
+			save([{ page: route.page, sourceAnchor: row.dataset.anchor }, { page: route.page, detail: next }]);
 		},
 		open: next => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
@@ -132,12 +133,21 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 				save(before);
 				return;
 			}
-			if (next.kind === "task" && next.tab === "Chat" && parent?.detail?.kind === "task" &&
-				parent.detail.tab === "Chat" && parent.detail.instance === next.instance && parent.detail.agent === next.agent) {
-				// Pop the evidence screen, keeping any newly selected file version.
-				setEditing(false);
-				save([...before.slice(0, -1), { ...parent, detail: next }]);
-				return;
+			if (next.kind === "task" && next.tab === "Chat") {
+				// Collapse child conversations on return to the lead. Keep a
+				// different prior pin behind the selected conversation for Back.
+				for (let i = before.length - 1; i >= 0; i--) {
+					const prior = before[i].detail;
+					if (prior?.kind !== "task" || prior.tab !== "Chat" || prior.instance !== next.instance) break;
+					if (prior.agent === next.agent && prior.agentInstance === next.agentInstance) {
+						setEditing(false);
+						const keepPin = hasChatPin(prior) && (prior.messageId !== next.messageId ||
+							prior.turnId !== next.turnId || prior.conversationId !== next.conversationId);
+						save([...before.slice(0, keepPin ? i + 1 : i), { ...before[i], detail: next }]);
+						return;
+					}
+					if (next.agent !== next.sessionId || prior.agent === prior.sessionId) break;
+				}
 			}
 			save([...before, { page: route.page, detail: next, compare: next.kind === "task" && next.tab !== "Chat" && compare }]);
 		},
@@ -157,12 +167,24 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 			previous.current.compare !== route.compare;
 		previous.current = route;
 		if (!changed) return;
-		if (!detail && trigger.current?.isConnected && trigger.current !== document.body) {
-			trigger.current.focus({ preventScroll: true });
-			trigger.current = null;
-		} else {
-			content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master")?.focus({ preventScroll: true });
-		}
+		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
+		const opener = !detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
+		if (!detail) trigger.current = null;
+		// After recreation the list can arrive after Back. Only transfer focus
+		// while it remains on the pane, and only to the original instance.
+		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
+			.find(row => row.dataset.anchor === route.sourceAnchor);
+		const row = opener ?? (!detail && route.sourceAnchor ? source() : undefined);
+		(row ?? pane)?.focus({ preventScroll: true });
+		if (detail || row || !route.sourceAnchor || !pane) return;
+		const observer = new MutationObserver(() => {
+			const target = source();
+			if (target && document.activeElement === pane) target.focus({ preventScroll: true });
+		});
+		const stop = () => observer.disconnect();
+		observer.observe(pane, { childList: true, subtree: true });
+		pane.addEventListener("blur", stop, { once: true });
+		return () => { stop(); pane.removeEventListener("blur", stop); };
 	}, [route, detail, showDetail]);
 
 	const count = attentionCount === undefined || incomplete && !attentionCount ? "count unavailable" :

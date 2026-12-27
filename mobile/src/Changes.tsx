@@ -13,7 +13,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useClearView, useView, type Scope } from "./Workspace";
 import "./changes.css";
 
-type Props = { lead: Session; client?: PairedClient; handle: string; stale: boolean; nav: Navigation; refreshTask: () => void };
+type Props = { recovery?: React.ReactNode; lead: Session; client?: PairedClient; handle: string; stale: boolean; nav: Navigation; refreshTask: () => void };
 type Context = Props & { source: Source; scope: Scope; epoch: number };
 const workspace = { url: "", number: 0 };
 const tabs = ["Files", "Checks", "Reviews"] as const;
@@ -279,6 +279,7 @@ export function Changes(props: Props) {
 			<summary>Reported links · {query.value.linkedPrs.length} untracked</summary>
 			{query.value.linkedPrs.map(ref => <ProviderLink key={ref.url} pr={ref} client={client} />)}
 		</details>}
+		{linked && query.value && source?.url === linked.url && !pr && props.recovery}
 		{source && <Comparison {...props} key={source.url} stale={stale || !!query.error || !client} source={source} pr={pr} prs={prs} choose={choose}
 			scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
 		{slot && lead.mode === "chat" && <button className="ghost" onClick={() => show(!beside)}>

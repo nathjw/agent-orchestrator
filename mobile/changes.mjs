@@ -103,6 +103,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		const checks = button(/Checks failing/);
 		await checks.click();
 		await page.getByText("in progress").waitFor();
+		await button("More").tap();
+		await button("Copy task reference").tap();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /Changes .*34 .*Checks/);
+		await back();
 		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await source.click();
@@ -140,9 +144,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await page.reload();
 	}
 	await button(/Trail search filters/).press("Enter");
-	if (before) await button("Chat").click();
+	await page.getByRole("region", { name: "Conversation" }).getByText(/Both filters are in place/).waitFor();
 	await editor.fill("Please check the limit.");
-	if (!before) await button(/^Choose view/).click();
+	await button(/^Choose view/).click();
 	await button("Changes").click();
 	if (before) {
 		await capture("before-changes-cover");

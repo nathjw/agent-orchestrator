@@ -146,13 +146,18 @@ try {
 				const start = Number(args.cursor), end = start + args.limit;
 				body = args.kind === "orchestrator" ? { sessions: [] } : !args.active ? { sessions: [past] } :
 					{ sessions: tasks.slice(start, end), nextCursor: end < tasks.length ? String(end) : "" };
+				if (args.active && args.kind !== "orchestrator" && sessionStorage.delayTasks) {
+					window.releaseTasks = () => reply({ status: 200, body });
+					return;
+				}
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
 			else if (window.chatReply && (op.includes("Conversation") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
-			else if (op === "getSessionConversation") body = { sessionId: tasks[0].id, controller: "ready",
+			else if (op === "getSessionConversation") body = { sessionId: args.sessionId, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
-				messages: files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
+				messages: args.sessionId === past.id ? [{ kind: "message", id: "old", role: "assistant", text: "The archive is complete." }] :
+					files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
@@ -214,6 +219,10 @@ try {
 		await button(/^Choose view/).click();
 		await button("Summary").click();
 		await page.getByText("Interface").waitFor();
+		assert.equal(await page.getByLabel(/Reference · select/).count(), 0);
+		await button("Copy task reference").tap();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /river-200 \/ Summary/);
+		await back();
 		await capture("summary-cover");
 		await unfold();
 		assert.equal(await page.locator(".master").isVisible(), false);
@@ -235,6 +244,29 @@ try {
 			return [first.dataset.anchor, first.getBoundingClientRect().top - top];
 		});
 		const anchor = await position();
+		const selected = list.getByRole("button", { name: /Survey route 12 / });
+		await selected.tap();
+		await page.getByRole("region", { name: "Conversation" }).waitFor();
+		await back();
+		assert.deepEqual(await position(), anchor);
+		assert.ok(await selected.evaluate(el => el === document.activeElement));
+		// Recreate the WebView and go back before the task list has arrived.
+		for (const moveFocus of [false, true]) {
+			await selected.tap();
+			await page.getByRole("region", { name: "Conversation" }).waitFor();
+			await page.evaluate(() => sessionStorage.delayTasks = "1");
+			await page.reload();
+			await page.getByRole("region", { name: "Conversation" }).waitFor();
+			await back();
+			await list.waitFor();
+			assert.equal(await selected.count(), 0);
+			await page.waitForFunction(() => !!window.releaseTasks);
+			if (moveFocus) await button("Menu").focus();
+			await page.evaluate(() => { sessionStorage.removeItem("delayTasks"); window.releaseTasks(); });
+			await selected.waitFor();
+			assert.deepEqual(await position(), anchor);
+			assert.ok(await (moveFocus ? button("Menu") : selected).evaluate(el => el === document.activeElement));
+		}
 		await page.evaluate(() => window.change());
 		await page.getByLabel("Unread").waitFor();
 		const after = await position();
@@ -265,13 +297,17 @@ try {
 		await button("Show tasks").click();
 		await button(/^Choose view/).click();
 		await button("Archived").click();
-		await button(/Retire paper maps/).click();
+		await button(/Retire paper maps/).tap();
+		await page.getByText("The archive is complete.").waitFor();
+		assert.equal(await page.getByLabel("Message", { exact: true }).count(), 0);
 		await button(/^Choose view/).click();
 		await button("Changes").click();
 		await page.getByText(/PR #7 · merged/).waitFor();
 		await cover();
 		await page.reload();
 		await page.getByText(/PR #7 · merged/).waitFor();
+		await back();
+		await page.getByText("The archive is complete.").waitFor();
 		await back();
 		await button(/Retire paper maps/).waitFor();
 		assert.ok(await button("Clear filters").evaluate(el => el.textContent.includes("Parks")));

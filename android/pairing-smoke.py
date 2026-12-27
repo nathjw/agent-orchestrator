@@ -24,14 +24,15 @@ def adb(*args):
     return subprocess.check_output(["adb", *args], text=True, timeout=15)
 
 
-def find(description, predicate):
+def find(description, predicate, *, index=0, **expected):
     for _ in range(6):
         xml = adb("exec-out", "uiautomator", "dump", "/dev/tty")
         if "</hierarchy>" not in xml:
             continue
-        for node in ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>").iter("node"):
-            if node.get("package") == package and predicate(node.attrib):
-                return node.attrib
+        tree = ElementTree.fromstring(xml.split("</hierarchy>")[0] + "</hierarchy>")
+        matches = [node.attrib for node in tree.iter("node") if node.get("package") == package and predicate(node.attrib)]
+        if len(matches) > index and all(matches[index].get(k) == v for k, v in expected.items()):
+            return matches[index]
     # Fixed accessibility markers only. Never print the tree or form values.
     for marker in ("Pair a host", "Paired hosts", "Discard changes?", "Host settings", "Starting…",
                    "Needs you · 0?", "Needs you · 0+", "Needs you · 0", "Needs you · 1", "Last known", "Workflow decision", "Activity ·",
@@ -131,23 +132,28 @@ class Listener(BaseHTTPRequestHandler):
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
                     statusReadiness="ready", status="idle", interactionState="available", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
+        # A delivered plan opens Results. Keep the authenticated Chat check
+        # on an ordinary task while the Inbox has a separate pending delivery.
+        plan = dict(task, id="lab-2", displayName="Compare trail maps")
         if self.path.startswith("/api/v1/inbox?"):
-            pending = dict(project="lab", kind="planning", ref="report", task=task["id"], agent=task["id"],
-                           title=task["displayName"], created=task["createdAt"], agentCreated=task["createdAt"], revision=2)
+            pending = dict(project="lab", kind="planning", ref="report", task=plan["id"], agent=plan["id"],
+                           title=plan["displayName"], created=plan["createdAt"], agentCreated=plan["createdAt"], revision=2)
             return self.reply(200, entries=[pending] if "view=attention" in self.path else [], hasMore=False)
         if self.path == "/api/v1/projects/lab/task-groups":
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
-            return self.reply(200, sessions=[task])
+            return self.reply(200, sessions=[task, plan])
         if self.path == "/api/v1/sessions?active=true&kind=orchestrator&limit=1&project=lab":
             return self.reply(200, sessions=[])
         if self.path == "/api/v1/sessions/lab-1":
             return self.reply(200, session=task)
+        if self.path == "/api/v1/sessions/lab-2":
+            return self.reply(200, session=plan)
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
             conversation_read.set()
             return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
                               capabilities=[], messages=[], turns=[], activities=[], hasMoreBefore=False)
-        if self.path == "/api/v1/sessions/lab-1/task-agents":
+        if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
         if self.path != "/healthz":
             return self.reply(404)
@@ -381,14 +387,17 @@ def check_upgrade():
         tap(control("Close search"))
 
     def phone_brief(restored):
+        # WebView versions expose the Brief label differently. Match the
+        # second editor (after Title) before checking its focus or contents.
+        def brief(description, **expected):
+            return find(description, lambda n: n["class"] == "android.widget.EditText", index=1, **expected)
+
         tap(text("New task"))
         if not restored:
-            # The first field is Title. WebView versions expose the Brief label differently.
-            tap(find("new task title", lambda n: n["class"] == "android.widget.EditText"))
-            key("TAB")
+            tap(brief("new task brief"))
+            brief("focused task brief", focused="true")
             type_value("CheckRiver")
-        field = find("unsent task brief", lambda n: n["class"] == "android.widget.EditText" and
-                     n["text"] == "CheckRiver")
+        field = brief("restored task brief" if restored else "unsent task brief", text="CheckRiver")
         if field["focused"] == "true":
             key("TAB")
         key("BACK")
@@ -472,6 +481,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             sys.exit(0)
         text("Review Planning result")
         destination("Tasks")
+        text("Compare trail maps")
+        text("Review Planning result")
         tap(text("Survey creek crossings"))
         # The WebView accessibility tree can omit static text inside the
         # Conversation region. Check the authenticated read and its real

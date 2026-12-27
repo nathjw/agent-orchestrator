@@ -23,10 +23,13 @@ interface Props {
 	handle: string;
 	row: Session;
 	lead: Session;
+	conversationId?: string;
 	messageId?: string;
 	turnId?: string;
 	nav: Navigation;
 	stale: boolean;
+	recovery?: ReactNode;
+	readOnlyHeader?: boolean;
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
@@ -170,7 +173,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			if (parent && (!valid(parent) || parent.id !== target.taskParentId || (parent.projectId ?? "") !== scope.project)) throw new Error();
 			if (client.signal.aborted || controller.signal.aborted) return;
 			inspect("");
-			nav.open(taskRoute(parent || target, { tab: target.mode === "chat" ? "Chat" : "Summary" }, parent ? target : undefined));
+			nav.open(taskRoute(parent || target, {}, parent ? target : undefined));
 		} catch { if (!controller.signal.aborted) report("This conversation isn’t available here."); }
 	}
 	const interrupting = useRef<AbortController | undefined>(undefined);
@@ -250,14 +253,14 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				</article>}
 			</ReadingPane>
 		</div>
-		{closed && <small>{title(row)} · Read-only · {restriction(lead) || restriction(row) ||
+		{closed && !props.readOnlyHeader && <small>Read-only · {restriction(lead) || restriction(row) ||
 			(row.needsResume ? "Resume from task details" : presentation(row).label + " · " + chat.controller)}</small>}
 		{waiting && <p role="status">Waiting for the turn to stop…</p>}
 		{problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || locked || posting} closed={closed}
 			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
-				target: name + " · " + title(row), interrupt: canInterrupt && <button className="danger"
+				target: (row.taskParentId ? "Child · " : "") + name + " · " + title(row), interrupt: canInterrupt && <button className="danger"
 					disabled={!enabled || waiting} onClick={() => ask(turn.id)}>
 					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
 		{viewer}
@@ -283,16 +286,25 @@ export function Chat(props: Props) {
 	const query = useConversation(client, scope, props.messageId || (!turnId ? anchor?.item : undefined),
 		props.messageId || turnId ? undefined : anchor?.sequence, turnId);
 	const chat = query.value;
-	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id : undefined);
+	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id ??
+		chat?.activities.find(a => a.turnId === turnId)?.id : undefined);
+	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
+	const missing = chat && (messageId ? ![...chat.messages, ...chat.activities].some(item =>
+		item.id === messageId && (!turnId || item.turnId === turnId)) : !!turnId);
 	return <div className="chat">
 		<QueryState query={query} name="conversation" />
 		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}
+		{query.error && !chat && props.recovery}
 		{chat && <>
-			{turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
-			{messageId && !chat.messages.some(m => m.id === messageId) && !chat.activities.some(a => a.id === messageId) && <p>Message {messageId} isn’t in this page.</p>}
-			<Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
+			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
+			{changed || missing ? <section className="missing-target">
+				<p role="status">{changed ? "The linked conversation is no longer available." :
+					(messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
+				{!changed && chat.hasMoreBefore && <button disabled={!client || query.loading} onClick={query.earlier}>Earlier messages</button>}
+				{props.recovery}
+			</section> : <Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
 				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={identity(chat)} chat={chat} stale={props.stale || !!query.error}
-				scope={{ ...scope, version: identity(chat) }} />
+				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;
 }

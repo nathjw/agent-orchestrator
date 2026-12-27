@@ -118,6 +118,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		await capture("before-run-expanded");
 		return;
 	}
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), / · Run · /);
 	await compare.getByText("Previous").press("Enter");
 	await page.getByText("first version", { exact: true }).first().waitFor();
 	await compare.getByText("Changes").click();
@@ -216,6 +217,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await details.locator("summary").first().click();
 	await button(/^Assigned turn/).first().press("Enter");
 	await page.getByText(/Assigned turn .*completed/).waitFor();
+	await page.getByRole("region", { name: "Conversation" }).getByText("Check how storage limits affect saved maps.").waitFor();
 	await back();
 	await button(/^Choose view/).click();
 	await button("Activity").click();

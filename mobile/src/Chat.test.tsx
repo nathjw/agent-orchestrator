@@ -23,7 +23,7 @@ function snapshot(id = "main"): Conversation {
 		settings: {}, branchedFromEarlierMessage: false, nativeForkAvailableAfterSequence: 0, continueTurnId: "" };
 }
 
-function fixture() {
+function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
 	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -52,10 +52,30 @@ function fixture() {
 		})));
 	} };
 	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
-		<Chat nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
+		<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
 	</Workspace>;
 	return { state, calls, view, connect };
 }
+
+it.each([
+	{ messageId: "absent" }, { turnId: "old-turn" }, { messageId: "1", turnId: "old-turn" },
+	{ messageId: "1", conversationId: "different" },
+])("keeps the current thread hidden when a pinned destination changed %j", async pin => {
+	const { view, connect } = fixture(pin);
+	render(view(connect()));
+	expect(await screen.findByText(/isn’t in this page|no longer available/)).toBeVisible();
+	expect(screen.queryByText("First reply")).toBeNull();
+	expect(screen.queryByLabelText("Message")).toBeNull();
+});
+
+it("finds the pinned response on an earlier page of the same turn", async () => {
+	const { state, view, connect } = fixture({ messageId: "1", turnId: "report", conversationId: "main" });
+	state.page = { ...snapshot(), messages: [{ ...message(1, "Pinned reply"), turnId: "report" }] };
+	state.chat = { ...snapshot(), messages: [{ ...message(3, "Later reply"), turnId: "report" }],
+		hasMoreBefore: true, oldestSequence: 3, latestSequence: 3 };
+	render(view(connect()));
+	expect(await screen.findByText("Pinned reply")).toBeVisible();
+});
 
 const button = (name: string) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });

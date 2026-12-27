@@ -84,15 +84,37 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const proposal = button(/Review proposal in Queue/);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
-		// A delivery can advance after opening the pinned Inbox request.
 		await button("Menu").click();
 		await button(/^Inbox ·/).click();
+		await button(/Review Planning result/).click();
+		// Accept directly from the Inbox pin. Only the acceptance revision advances.
+		const changed = page.getByText(/The linked delivery changed/);
+		await accept.click();
+		await confirm.click();
+		await page.getByText("Accepted", { exact: true }).waitFor();
+		assert.equal(await changed.count(), 0);
+		await evidence.waitFor();
+		await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+		assert.equal(await accept.count(), 0);
+		assert.equal(await button("Request changes in Chat").count(), 0);
+		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 1);
+		await page.evaluate(() => {
+			const task = window.resultLab.task;
+			task.revision++;
+			task.planningResults.push({ ...task.planningResults[1], id: "replacement" });
+		});
+		await button("Refresh results").click();
+		await changed.waitFor();
+		assert.equal(await evidence.count(), 0);
+		await back();
+		await page.reload();
+		// A delivery can advance after opening the pinned Inbox request.
 		await button(/Review Planning result/).click();
 		await accept.click({ trial: true });
 		await page.evaluate(() => window.resultLab.task.revision++);
 		await button("Refresh results").click();
-		const changed = page.getByText(/The linked delivery changed/);
 		await changed.waitFor();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /report-2 .*9/);
 		assert.equal(await accept.count(), 0);
 		await button(/^Choose view/).click();
 		await button("Results").click();
@@ -132,9 +154,14 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await cover();
 	await button(/Open returned response/).click();
 	await page.getByRole("region", { name: "Conversation" }).getByText(/Regional pack/).waitFor();
+	await button("More").tap();
+	await button("Copy task reference").tap();
+	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /Chat .*m1 .*t1 .*one/);
+	await back();
 	await back();
 	await button(/Source agent/).click();
 	await page.getByRole("heading", { name: "Coverage researcher" }).waitFor();
+	await page.getByText("Interface").waitFor();
 	await back();
 	await proposal.focus();
 	await capture("results-proposal");

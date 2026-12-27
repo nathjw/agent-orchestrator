@@ -125,7 +125,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 			change(undefined);
 		}
 		remember(undefined);
-		nav.replace(taskRoute(row, { tab: row.mode === "chat" ? "Chat" : "Summary" }));
+		nav.replace(taskRoute(row));
 		client?.invalidate();
 	}
 

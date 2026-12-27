@@ -9,7 +9,7 @@ import { Team } from "./Team";
 import { TaskControls } from "./TaskControls";
 import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
-import { presentation, taskRoute } from "./discovery";
+import { instance, listRoute, presentation, supportsTarget, taskRoute, type Task } from "./discovery";
 import { Destination } from "./Destination";
 import { Shell, type Detail, type Navigation } from "./Shell";
 
@@ -117,7 +117,10 @@ it("isolates colliding projects and tasks, late replies, restored filters and re
 	await a.respond("getSession", { session: task });
 	expect(screen.queryByText("Site plan")).toBeNull();
 	choose("Summary");
-	expect(screen.getByLabelText(/Reference/)).toHaveValue("Office / https://example.invalid / same / same-1 / Summary");
+	expect(screen.queryByLabelText(/Reference/)).toBeNull();
+	fireEvent.click(button("Copy task reference"));
+	expect(screen.getByLabelText(/Reference/)).toHaveValue("Office / https://example.invalid / same / same-1 / Summary / " + instance(task));
+	back();
 	app.rerender(a.view());
 	await a.respond("getSession", { session: { ...task, createdAt: "2026-02-01T00:00:00Z" } });
 	expect(screen.getByText(/no longer available/)).toBeVisible();
@@ -163,7 +166,7 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByLabelText(/Reference/)).toHaveValue("Home / https://example.invalid / same");
 });
 
-it.each(["same Summary", "different instance", "Chat"])("returns through the right history after two orchestrator lookups from %s", async previous => {
+it.each(["same Chat", "different instance", "Summary"])("returns through the right history after two orchestrator lookups from %s", async previous => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" as const };
 	render(view());
@@ -173,16 +176,16 @@ it.each(["same Summary", "different instance", "Chat"])("returns through the rig
 		menu("Project orchestrator");
 		await respond("listSessions", { sessions: [row] });
 		await respond("getSession", { session: row });
-		expect(screen.getByText("Interface")).toBeVisible();
+		expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
 	}
 	await openLead(lead);
-	if (previous === "Chat") choose("Chat");
+	if (previous === "Summary") choose("Summary");
 	await openLead(previous === "different instance" ? { ...lead, createdAt: "2026-02-01T00:00:00Z" } : lead);
 	expect(calls.filter(c => c.op === "listSessions" && c.args.kind === "orchestrator")).toHaveLength(2);
 	back();
-	if (previous !== "same Summary") {
+	if (previous !== "same Chat") {
 		await respond("getSession", { session: lead });
-		if (previous === "Chat") expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+		if (previous === "different instance") expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
 		else expect(screen.getByText("Interface")).toBeVisible();
 		back();
 	}
@@ -200,6 +203,8 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 	await respond("listSessions", { sessions: [lead] });
 
 	await respond("getSession", { session: lead });
+	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
+	choose("Summary");
 	expect(screen.getByText("Interface")).toBeVisible();
 	header(/^Choose view/);
 	expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
@@ -260,6 +265,57 @@ it("separates human input from routine automation, unknown activity and closed w
 const child = { ...task, id: "research", taskParentId: task.id, displayName: "Research agent" };
 const second = { ...task, id: "same-2", displayName: "Second plan" };
 
+it.each([
+	["chat", task, "Chat"],
+	["completed", { ...task, taskLifecycle: "completed" }, "Chat"],
+	["archived", { ...task, isTerminated: true }, "Chat"],
+	["locked", { ...task, taskAgentLocked: true }, "Chat"],
+	["terminal history", { ...task, mode: "tui", isTerminated: true }, "Summary"],
+] as const)("opens %s in %s", (_, row, tab) => {
+	expect(taskRoute(row)).toMatchObject({ tab, agent: task.id, instance: instance(task) });
+});
+
+it.each([
+	[true, true, "Run"], [true, false, "Run"], [false, true, "Results"], [false, false, "Chat"],
+] as const)("routes decision=%s delivery=%s to %s", (decision, delivered, tab) => {
+	expect(listRoute(task, decision, delivered).tab).toBe(tab);
+});
+
+it.each([
+	[{ turnId: "assigned" }, "Chat"], [{ messageId: "input" }, "Chat"],
+	[{ tab: "Summary" }, "Summary"], [{ runId: "run", stepId: "step", version: "v2" }, "Run"],
+	[{ runId: "run", stepId: "gate", evidence: "digest", gateRevision: 8 }, "Run"],
+	[{ result: { id: "delivery", revision: 7 } }, "Results"],
+	[{ pr: { number: 8, url: "https://example.invalid/pull/8", checks: true } }, "Changes"],
+] as const)("preserves %j ahead of defaults", (pin, tab) => {
+	const route = taskRoute(task, pin);
+	expect(route).toMatchObject({ ...pin, tab });
+	expect(supportsTarget(route, task)).toBe(true);
+});
+
+it.each([
+	{ agentInstance: undefined }, { agentInstance: instance({ ...child, createdAt: "earlier" }) },
+	{ instance: "" }, { instance: instance(second) },
+])("refuses missing or replaced task/child instances %j", async patch => {
+	const { host, port, client, respond, calls } = paired();
+	const target: Task = { ...taskRoute(task, { turnId: "assigned" }, child), ...patch };
+	expect(taskRoute(task, {}, child)).toMatchObject({ tab: "Chat", agent: child.id, agentInstance: instance(child) });
+	render(<Workspace handle={host.handle} port={port}><Destination project="same" target={target}
+		nav={{ route: { page: "Inbox", detail: target } } as Navigation} host={host} client={client} manage={vi.fn()} /></Workspace>);
+	if (calls.some(c => c.op === "getSession")) await respond("getSession", { session: task });
+	if (calls.some(c => c.op === "listTaskAgents")) await respond("listTaskAgents", { agents: [child] });
+	expect(await screen.findByText(/no longer available/)).toBeVisible();
+	expect(screen.getByLabelText<HTMLTextAreaElement>(/Reference/).value).toContain("assigned");
+	expect(calls.some(c => c.op === "getSessionConversation")).toBe(false);
+});
+
+it.each([
+	{ tab: "Chat", version: "v3" }, { tab: "Run", turnId: "t" }, { tab: "Run", evidence: "digest" },
+	{ tab: "Summary", messageId: "m" }, { tab: "Chat", result: { id: "r", revision: 4 } },
+] as const)("does not discard changed target %j", pin => {
+	expect(supportsTarget(taskRoute(task, pin), task)).toBe(false);
+});
+
 async function openAgent() {
 	const { respond, view } = paired();
 	render(view());
@@ -275,6 +331,23 @@ async function openAgent() {
 	expect(screen.getByRole("heading", { name: "Research agent" })).toBeVisible();
 	return respond;
 }
+
+it("opens terminal history with Desktop guidance and no chat or automatic reference field", async () => {
+	const { view, respond, calls } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	const terminal = { ...task, mode: "tui" };
+	await respond("listSessions", { sessions: [terminal] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: terminal });
+	await respond("listTaskAgents", { agents: [] });
+	expect(screen.getByText(/Use Desktop to interact/)).toBeVisible();
+	expect(screen.queryByLabelText(/Reference/)).toBeNull();
+	header(/^Choose view/);
+	expect(button("Summary")).toHaveAttribute("aria-pressed", "true");
+	expect(screen.queryByRole("button", { name: "Chat" })).toBeNull();
+	expect(calls.some(c => c.op === "getSessionConversation")).toBe(false);
+});
 
 it.each([task, second])("returns directly to the selected row after switching from an agent to $id and folding", async selected => {
 	const width = window.innerWidth;
@@ -965,7 +1038,7 @@ it("restores a legacy More detail on its own host with explicit panes and appear
 	const initial = JSON.stringify({ v: 1, handle: "Home", entries: [
 		entry("", "destination", { id: project.id }), entry("", "theme", "light"), entry("", "compact", true),
 		entry(project.id, "collapsed", false),
-		entry(project.id, "history", [{ page: "More" }, { page: "More", detail: taskRoute(task) }]),
+		entry(project.id, "history", [{ page: "More" }, { page: "More", detail: taskRoute(task, { tab: "Summary" }) }]),
 	] });
 	const { view, respond, saved } = paired("Home", false, initial);
 	const width = window.innerWidth;

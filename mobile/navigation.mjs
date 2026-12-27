@@ -20,51 +20,13 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		const { width, height } = page.viewportSize();
 		await capture("navigation-" + (before ? "before-" : "after-") + name + "-" + width + "-" + height);
 	};
-	async function measure(label, locator) {
-		await settle();
-		const metrics = await locator.evaluate(el => {
-			let { top, bottom, left, right } = el.getBoundingClientRect();
-			for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-				if (getComputedStyle(parent).overflowY === "visible") continue;
-				const box = parent.getBoundingClientRect();
-				top = Math.max(top, box.top);
-				bottom = Math.min(bottom, box.bottom);
-			}
-			top = Math.max(0, top);
-			bottom = Math.min(innerHeight, bottom);
-			const hit = (node, x, y) => node.contains(document.elementFromPoint(x, y));
-			const controls = [...document.querySelectorAll("header button")].map(button => {
-				const r = button.getBoundingClientRect();
-				return r.width >= 48 && r.height >= 48 && [r.left + 2, r.right - 2].every(x =>
-					[r.top + 2, r.bottom - 2].every(y => hit(button, x, y)));
-			});
-			return {
-				window: [innerWidth, innerHeight], header: document.querySelector("header").offsetHeight,
-				headers: document.querySelectorAll("header").length,
-				extra: document.querySelectorAll(".frame > nav, footer, .primary > .bar, .primary > .tabs, .master > .tabs").length,
-				touch: controls.length >= 3 && controls.every(Boolean),
-				y: Math.round(top), visible: Math.round(bottom - top),
-				edges: [top + 2, bottom - 2].every(y => hit(el, (left + right) / 2, y)),
-			};
-		});
-		console.log(label, JSON.stringify(metrics));
-		if (!before) {
-			assert.equal(metrics.headers, 1);
-			assert.ok(metrics.header >= 48 && metrics.header <= 56);
-			assert.equal(metrics.extra, 0);
-			assert.ok(metrics.touch && metrics.edges);
-			if (label === "Tasks") assert.ok(metrics.y <= 96);
-			if (label === "Queue") assert.ok(metrics.y <= 120);
-			if (label === "Chat") assert.equal(metrics.y, metrics.header);
-		}
-	}
 	const sizes = [[351, 758], [692, 716]];
 	await button(/River Atlas/).click();
 	const task = page.locator(".master .task-row").first();
 	await task.waitFor();
 	for (const size of sizes) {
 		await resize(...size);
-		await measure("Tasks", task);
+		await measure("Tasks", task, before);
 		await screenshot("tasks");
 	}
 	if (!before) {
@@ -81,15 +43,25 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await resize(692, 716);
 	}
 	await task.click();
-	if (before) await button("Chat").click();
 	const input = page.getByRole("textbox", { name: "Message", exact: true });
 	await input.fill("Use the footbridge.");
 	const chat = page.getByRole("region", { name: "Conversation" });
 	for (const [width, height] of [...sizes, [692, 457], [320, 680]]) {
 		await resize(width, height, 1, height === 457);
-		await measure("Chat", chat);
+		await measure("Chat", chat, before);
 		await screenshot("chat");
 	}
+	await resize(351, 758);
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
+	assert.equal(await input.inputValue(), "Use the footbridge.");
+	assert.ok(await button("Queue message").isDisabled());
+	await measure("Reconnecting", chat, before);
+	await screenshot("reconnecting");
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
+	await page.getByText(/Last known data/).waitFor({ state: "hidden" });
+	await button("Queue message").click({ trial: true });
+	assert.equal(await input.inputValue(), "Use the footbridge.");
 	await input.focus();
 	await input.evaluate(el => el.setSelectionRange(1, 6));
 	await resize(320, 275, 1.4, true);
@@ -136,13 +108,13 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		assert.ok(await menu.evaluate(el => el === document.activeElement));
 		await resize(351, 758);
 		await menu.click();
-	}
+	} else await button("Menu").click();
 	await button("Queue").click();
 	const item = page.locator('[data-anchor="crossings"]');
 	await item.waitFor();
 	for (const size of sizes) {
 		await resize(...size);
-		await measure("Queue", item);
+		await measure("Queue", item, before);
 		await screenshot("queue");
 	}
 	if (before) return;
@@ -156,4 +128,50 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	await back();
 	await item.waitFor();
 	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.chatWrites]), [[], []]);
+}
+
+export async function measure(label, locator, before = false) {
+	await locator.evaluate(async () => {
+		await document.fonts.ready;
+		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	});
+	const metrics = await locator.evaluate(el => {
+		let { top, bottom, left, right } = el.getBoundingClientRect();
+		for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+			if (getComputedStyle(parent).overflowY === "visible") continue;
+			const box = parent.getBoundingClientRect();
+			top = Math.max(top, box.top);
+			bottom = Math.min(bottom, box.bottom);
+		}
+		top = Math.max(0, top);
+		bottom = Math.min(innerHeight, bottom);
+		const hit = (node, x, y) => node.contains(document.elementFromPoint(x, y));
+		const controls = [...document.querySelectorAll("header button")].map(button => {
+			const r = button.getBoundingClientRect();
+			return r.width >= 48 && r.height >= 48 && [r.left + 2, r.right - 2].every(x =>
+				[r.top + 2, r.bottom - 2].every(y => hit(button, x, y)));
+		});
+		return {
+			window: [innerWidth, innerHeight], header: document.querySelector("header").offsetHeight,
+			headers: document.querySelectorAll("header").length,
+			extra: document.querySelectorAll(".frame > nav, footer, .primary > .bar, .primary > .tabs, .master > .tabs").length,
+			touch: controls.length >= 3 && controls.every(Boolean),
+			y: Math.round(top), visible: Math.round(bottom - top),
+			edges: [top + 2, bottom - 2].every(y => hit(el, (left + right) / 2, y)),
+		};
+	});
+	console.log(label, JSON.stringify(metrics));
+	if (!before) {
+		assert.equal(metrics.headers, 1);
+		assert.ok(metrics.header >= 48 && metrics.header <= 56);
+		assert.equal(metrics.extra, 0);
+		assert.ok(metrics.touch && metrics.edges);
+		if (label === "Tasks") assert.ok(metrics.y <= 96);
+		if (label === "Queue") assert.ok(metrics.y <= 120);
+		if (label === "Chat") assert.equal(metrics.y, metrics.header);
+		if (label === "Completed") {
+			assert.equal(metrics.header, 52);
+			assert.ok(metrics.visible / metrics.window[1] >= .9);
+		}
+	}
 }

@@ -100,6 +100,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button("Needs you · 6").click();
 	await button(/Review tool request/).press("Enter");
 	await page.getByText("node verify.mjs markers.json").waitFor();
+	assert.match(await button(/^Choose view/).getAttribute("aria-label"), /Chat · Child · field/);
 	await back();
 	await button(/Queue blocked/).click();
 	await page.getByText("Launch failed", { exact: true }).waitFor();
@@ -125,6 +126,8 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	});
 	await page.locator('header [aria-description^="Inbox · 5 open"]').waitFor();
 	await page.getByText(/decision is no longer available/).waitFor();
+	const gate = await page.evaluate(() => window.runLab.inspections["draft-two"].steps.find(s => s.control));
+	assert.ok((await page.getByLabel(/Reference · select/).inputValue()).includes(gate.evidence));
 	assert.equal(await page.getByLabel("Phone notes · select to copy").inputValue(), "Keep this note");
 	assert.equal(await page.evaluate(() => window.speech.filter(text => text.startsWith("5 open")).length), 1);
 	await back();
@@ -160,7 +163,24 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.evaluate(() => window.inbox.replacement = true);
 	await button("More").click();
 	await button("Refresh Inbox").click();
-	await button(/Another request/).waitFor();
+	await button(/Another request/).tap();
+	await page.getByText(/Message new-approval/).waitFor();
+	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+	assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 0);
+	const thread = page.getByRole("region", { name: "Conversation" });
+	for (const view of ["Team", "Chat"]) {
+		assert.equal(await thread.count(), 0);
+		await button(/^Choose view/).tap();
+		await button(view).tap();
+		if (view === "Team") await button(/^Lead .*Open conversation/).tap();
+		await thread.getByText("Both routes are mapped.").waitFor();
+		await back();
+		await page.getByText(/Message new-approval/).waitFor();
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+	}
+	assert.equal(await thread.count(), 0);
+	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
+	await back();
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();
 	await button(/Input requested/).click();

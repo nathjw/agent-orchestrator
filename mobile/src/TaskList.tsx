@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
-import { agent, archived, instance, presentation, sessions, taskRoute, title, types, useLive, type Page, type Query } from "./discovery";
+import { agent, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
 import type { InboxQuery } from "./inboxModel";
 import { useQueue } from "./useQueue";
@@ -65,7 +65,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
 	const rows = query.value?.rows ?? [];
-	const pending = filters.status === "Needs you" ? attention.value?.rows.filter(e => e.project === project) : [];
+	const pending = attention.value?.rows.filter(e => e.project === project);
 	const needs = (row: Session, kinds: string[]) => !presentation(row).closed && row.statusReadiness === "ready" &&
 		!!pending?.some(e => e.task === row.id && e.created === row.createdAt && kinds.includes(e.kind));
 	const decision = (row: Session) => needs(row, ["gate", "inspection"]);
@@ -99,8 +99,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		nav.select(taskRoute(row, decision(row) ? { tab: "Run" } : delivered(row) ? { tab: "Results" } :
-			row.mode === "chat" && !archived(row) ? { tab: "Chat" } : undefined), trigger);
+		nav.select(listRoute(row, decision(row), delivered(row)), trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
