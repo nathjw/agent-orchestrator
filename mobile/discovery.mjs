@@ -13,6 +13,7 @@ import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
 import { checkFiles } from "./files.mjs";
+import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
 import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
 
@@ -39,7 +40,9 @@ try {
 	if (results) await page.addInitScript(resultsHost);
 	const management = process.argv.includes("--management");
 	const drafts = process.argv.includes("--drafts");
-	const editor = drafts || management || process.argv.includes("--editor");
+	const saved = process.argv.includes("--saved");
+	if (saved) await page.addInitScript(savedHost, savedSpec);
+	const editor = saved || drafts || management || process.argv.includes("--editor");
 	const queue = budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
@@ -75,7 +78,7 @@ try {
 			if (op === "reconnect") host.status = window.runLab?.offline ? "OFFLINE" : "ONLINE";
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
-			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: "b".repeat(36) });
+			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: window.savedGeneration ?? "b".repeat(36) });
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
 		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
@@ -178,7 +181,7 @@ try {
 		await checkBudget({ page, button, before, capture, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await capture("before-cover");

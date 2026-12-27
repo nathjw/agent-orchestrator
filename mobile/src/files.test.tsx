@@ -263,3 +263,89 @@ it("accounts for UTF-8 Chat references before staging and checks the exact stage
 	await waitFor(() => expect(calls.filter(c => c.op === "sendSessionConversationMessage")).toHaveLength(2));
 	expect(new TextEncoder().encode(String(calls.at(-1)?.args.text))).toHaveLength(102400);
 });
+
+const spec = { name: "Field report.md", path: "attachment-" + "a".repeat(64) + ".md", mimeType: "text/markdown", bytes: 70042 };
+function QueuePreview({ client, files = [spec], revision = 3, selected = spec }: {
+	client?: PairedClient; files?: typeof spec[]; revision?: number; selected?: typeof spec;
+}) {
+	const item = { id: "plan", projectId: "lab", revision, createdAt: "2026-01-01T00:00:00.000001Z", attachments: [selected] };
+	const { openSaved, viewer } = useEvidence({ project: "lab" }, client, false, { handle, revision, item, files });
+	return <><button onClick={() => openSaved(selected)}>Read</button>{viewer}</>;
+}
+
+it.each([
+	[{ status: 404, body: { code: "WORK_QUEUE_ATTACHMENT_NOT_FOUND" } }, /expired/],
+	[{ status: 501 }, /Update AO/],
+	[{ status: 409 }, /changed/],
+	[{ status: 0, failure: "DENIED" }, /Unsupported/],
+	[{ status: 0, failure: "STALE" }, /changed/],
+] as const)("explains saved attachment failures and rechecks only the pinned file %j", async (error, message) => {
+	let first = true;
+	const { client, calls } = paired(() => first ? error : { body: { kind: "text", truncated: true,
+		text: "# Actual spec\n<script>throw 1</script>\n<img src='https://example.invalid'>[go](javascript:alert(1))" } });
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	expect(await screen.findByRole("alert")).toHaveTextContent(message);
+	first = false;
+	fireEvent.click(screen.getByText("Retry preview"));
+	await screen.findByText("Actual spec");
+	expect(screen.getByRole("alert")).toHaveTextContent("96 KiB");
+	expect(screen.getByRole("dialog").querySelector("script,img,a,iframe")).toBeNull();
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
+	expect(calls[1].args).toEqual(calls[0].args);
+});
+
+it("drops stale replies on removal, host change, item change and revocation", async () => {
+	const messages: Record<string, unknown>[] = [];
+	const port: NativePort = { onmessage: null, postMessage: raw => messages.push(JSON.parse(raw)) };
+	const client = new PairedClient(port, { handle, generation: "one" }, vi.fn());
+	const other = paired(() => ({}), "other");
+	const view = (api: PairedClient, files = [spec], revision = 3) =>
+		<Workspace handle={handle} port={checkpoint}><QueuePreview client={api} files={files} revision={revision} /></Workspace>;
+	const app = render(view(client));
+	fireEvent.click(screen.getByText("Read"));
+	expect(messages[0].args).toEqual({ projectId: "lab", itemId: "plan", revision: 3, createdAt: "2026-01-01T00:00:00.000001Z",
+		attachmentId: spec.path, name: spec.name, mimeType: spec.mimeType, bytes: spec.bytes, page: 1 });
+	app.rerender(view(client, []));
+	expect(messages[1]).toMatchObject({ op: "cancel", id: messages[0].id });
+	await act(async () => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...messages[0], status: 200,
+		body: { kind: "text", truncated: false, text: "Retired content" } }) })));
+	expect(screen.queryByText("Retired content")).toBeNull();
+	app.rerender(view(client, [spec], 4));
+	expect(screen.getByRole("alert")).toHaveTextContent("changed");
+	app.rerender(view(other.client));
+	expect(screen.getByRole("status")).toHaveTextContent("Offline");
+	expect(other.calls).toHaveLength(0);
+	client.close();
+	app.rerender(view(client));
+	expect(screen.getByRole("status")).toHaveTextContent("Offline");
+	const next = new PairedClient(port, { handle, generation: "two" }, vi.fn());
+	app.rerender(view(next));
+	expect(messages).toHaveLength(2);
+	fireEvent.click(screen.getByText("Recheck preview"));
+	expect(messages[2]).toMatchObject({ generation: "two", args: messages[0].args });
+});
+
+it("keeps oversized saved files out of the transport", () => {
+	const { client, calls } = paired(() => ({}));
+	const big = { ...spec, bytes: 16777217 };
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[big]} selected={big} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	expect(screen.getByRole("alert")).toHaveTextContent("16 MiB");
+	expect(calls).toHaveLength(0);
+});
+
+it("pages only through the selected queue PDF and refuses external raster URLs", async () => {
+	const pdf = { ...spec, name: "maps.pdf", mimeType: "application/pdf", path: spec.path.replace(".md", ".pdf") };
+	const src = "https://appassets.androidplatform.net/preview/" + "a".repeat(36);
+	const { client, calls } = paired((_, args) => ({ body: { kind: "pdf", pages: 2,
+		src: args.page === 1 ? src : "https://example.invalid/maps.pdf" } }));
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} files={[pdf]} selected={pdf} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	expect(await screen.findByRole("img")).toHaveAttribute("src", src);
+	fireEvent.click(screen.getByText("Next"));
+	await screen.findByRole("alert");
+	expect(screen.queryByRole("img")).toBeNull();
+	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
+	expect(calls[1].args).toEqual({ ...calls[0].args, page: 2 });
+});

@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { PaperclipIcon } from "../../packages/product-ui/src/icons";
+import { AttachmentRows } from "./Attachments";
+import type { Saved } from "./files";
 import type { components } from "../../frontend/src/api/schema";
 import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
@@ -33,8 +34,8 @@ function settingsLabel(agent?: string, config?: components["schemas"]["AgentConf
 	return [agent || "Default", config?.model, config?.effort, config?.permissions].filter(Boolean).join(" · ");
 }
 
-export function ItemInfo({ item, nav, showBrief, stale, review }: {
-	item: Item; nav: Navigation; showBrief: boolean; stale: boolean; review: () => void;
+export function ItemInfo({ item, nav, showBrief, stale, review, preview }: {
+	item: Item; nav: Navigation; showBrief: boolean; stale: boolean; review: () => void; preview: (file: Saved) => void;
 }) {
 	const queue = useQueue();
 	const group = queue?.state?.lanes.find(g => g.lane.id === item.laneId);
@@ -69,9 +70,7 @@ export function ItemInfo({ item, nav, showBrief, stale, review }: {
 		{queue && <QueueFeedback />}
 		{queue?.view && <ItemActions key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} review={review} />}
 		{showBrief && <p className="queue-brief" data-anchor="brief">{item.prompt}</p>}
-		{item.attachments?.map(file => <div className="hint" key={file.path} data-anchor={file.path}>
-			<PaperclipIcon /><span>{file.name}<br /><small>{file.mimeType} · {file.bytes} bytes · Saved on host</small></span>
-		</div>)}
+		<AttachmentRows files={item.attachments ?? []} preview={preview} />
 		{links("Prerequisites", item.dependencies)}
 		{links("Dependent work", item.dependents)}
 		{!item.dependencies?.length && !item.dependents?.length && <small>No prerequisites or dependent work</small>}

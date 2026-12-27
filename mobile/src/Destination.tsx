@@ -59,7 +59,8 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const stale = !!query.error || !!query.loading || !current || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
-	const { open, viewer } = useEvidence(scope, client);
+	const { open, openSaved, viewer } = useEvidence(scope, client, false,
+		{ handle: context.host.handle, item: item ?? undefined, revision: item?.revision ?? 0 });
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);
 	function advance(row: NonNullable<typeof item>, saved: boolean) {
 		setSavedRevision(saved ? String(row.revision) : undefined);
@@ -73,7 +74,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			{(editable && item || editing) && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>
 				{editing ? "Continue phone edits" : "Edit work item"}</button>}
 			{item && <>
-				<ItemInfo item={item} nav={nav} stale={stale} showBrief
+				<ItemInfo preview={openSaved} item={item} nav={nav} stale={stale} showBrief
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				<ArtifactLinks text={item.prompt} handle={context.host.handle} open={open} />
 				{viewer}
