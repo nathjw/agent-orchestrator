@@ -107,7 +107,8 @@ func TestQueueAttachmentCombinedBudgetAndFilenameIdentity(t *testing.T) {
 func TestQueueAttachmentSnapshot(t *testing.T) {
 	ctx := t.Context()
 	s, st, _ := fixture(t)
-	s.d.Attachments = attachmentstore.New(t.TempDir())
+	root := t.TempDir()
+	s.d.Attachments = attachmentstore.New(root)
 	lane := view(t, s).Lanes[0].ID
 	create := func(t *testing.T, id string, content []byte) domain.WorkQueueItem {
 		t.Helper()
@@ -192,18 +193,27 @@ func TestQueueAttachmentSnapshot(t *testing.T) {
 	})
 
 	// Desktop can commit an edit between the ownership lookup and file open.
-	for _, mode := range []string{"retain", "replace"} {
+	for _, mode := range []string{"retain", "replace", "remove-last"} {
 		t.Run(mode, func(t *testing.T) {
 			row := create(t, mode, content)
 			s.d.Store = attachmentMutationStore{Store: st, afterRead: func(ctx context.Context, item domain.WorkQueueItem) {
 				s.d.Store = st
 				edit := ItemInput{Revision: item.Revision, LaneID: lane, Prompt: "Revised"}
-				if mode == "replace" {
+				switch mode {
+				case "replace":
 					files := attachmentBytes("plan.txt", "other")
 					edit.Attachments = &files
+				case "remove-last":
+					edit.Attachments = &[]AttachmentInput{}
 				}
 				_, err := s.Edit(ctx, "p", item.ID, edit)
 				require.NoError(t, err)
+				if mode == "remove-last" {
+					// Force a generic directory-open error after pruning without
+					// relying on the timing of the store's final directory check.
+					ownerDir := filepath.Join(root, "work-queue", "attachments", item.ID)
+					require.NoError(t, os.WriteFile(ownerDir, nil, 0600))
+				}
 			}}
 			refused(t, row, "WORK_QUEUE_CHANGED")
 		})

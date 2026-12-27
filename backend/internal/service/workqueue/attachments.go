@@ -183,18 +183,19 @@ func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, 
 	if file.Bytes > maxAttachmentPreviewBytes {
 		return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Saved attachment exceeds the 16 MiB preview limit", nil)
 	}
-	fileError := func(err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
+	fileError := func(cause error) error {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// An edit can commit and prune the old file between lookup and open.
+		// Pruning the last file can invalidate an open owner directory,
+		// so even a generic I/O error can be the result of a committed edit.
 		if _, err := lookup(); err != nil {
 			return err
 		}
-		return missing
+		if errors.Is(cause, fs.ErrNotExist) {
+			return missing
+		}
+		return cause
 	}
 	f, info, err := s.d.Attachments.ForWorkQueue().Open(ctx, domain.SessionID(id), file.Path)
 	if err != nil {
