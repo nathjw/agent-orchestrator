@@ -54,10 +54,10 @@ export function Views<T extends string>({ label, tabs, current, select, descript
 }
 
 interface Search {
-	scope: Scope; label: string; value: string; change: (value: string) => void;
+	scope: Scope; label: string; value: string; exclusive?: boolean; change: (value: string) => void;
 }
 
-function SearchField({ scope, label, value, change, close }: Search & { close: () => void }) {
+function SearchField({ scope, label, value, change, close, exclusive }: Search & { close: () => void }) {
 	const [range, save] = useView<number[]>(scope, "selection", []);
 	const field = useRef<HTMLInputElement>(null);
 	useLayoutEffect(() => {
@@ -67,9 +67,13 @@ function SearchField({ scope, label, value, change, close }: Search & { close: (
 		if (range.length) input.setSelectionRange(range[0], range[1]);
 	}, []);
 	return <>
-		<input ref={field} type="search" maxLength={160} aria-label={label} placeholder={label} autoComplete="off"
+		<input ref={field} className={exclusive ? "exclusive-search" : undefined} type="search" maxLength={160} aria-label={label} placeholder={label} autoComplete="off"
 			value={value} onChange={e => change(e.target.value)}
 			onSelect={e => save([e.currentTarget.selectionStart ?? 0, e.currentTarget.selectionEnd ?? 0])} />
+		{exclusive && value && <button className="ghost" aria-label="Clear search" onClick={() => {
+			change("");
+			field.current?.focus();
+		}}>Clear</button>}
 		<button className="ghost" aria-label="Close search" onClick={close}><XIcon /></button>
 	</>;
 }

@@ -446,6 +446,12 @@ it("copies and retries a second brief after a failed legacy migration", async ()
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 });
 
+function queueRow(title: RegExp, revision: number) {
+	const row = button(title);
+	expect(row).toHaveAttribute("data-revision", String(revision));
+	return row;
+}
+
 async function editQueue(item = draft) {
 	const api = paired("Home", true);
 	api.client.reconciled(0);
@@ -453,7 +459,7 @@ async function editQueue(item = draft) {
 	fireEvent.click(button(/Atlas/));
 	menu("Queue");
 	await api.respond("getProjectWorkQueue", { ...queue, items: [item] });
-	fireEvent.click(button(/Plan.*Revision 7/));
+	fireEvent.click(queueRow(/Plan/, 7));
 	await api.respond("getWorkQueueItem", { item });
 	fireEvent.click(button("Edit work item"));
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
@@ -491,7 +497,7 @@ it("keeps a FileComposer text edit and its pointer across Back after upgrade", a
 	fireEvent.click(button(/Atlas/));
 	menu("Queue");
 	await respond("getProjectWorkQueue", { ...queue, items: [draft] });
-	fireEvent.click(button(/Plan.*Revision 7/));
+	fireEvent.click(queueRow(/Plan/, 7));
 	await respond("getWorkQueueItem", { item: draft });
 	for (let i = 0; i < 2; i++) {
 		fireEvent.click(button("Continue phone edits"));
@@ -517,7 +523,7 @@ it.each(["deleted", "tui"])("recovers a %s legacy edit read-only and discards on
 	const live = { ...draft, settings: { ...draft.settings, mode: "tui" } };
 	await respond("getProjectWorkQueue", mode === "deleted" ? queue : { ...queue, items: [live] });
 	if (mode === "tui") {
-		fireEvent.click(button(/Plan.*Revision 7/));
+		fireEvent.click(queueRow(/Plan/, 7));
 		await respond("getWorkQueueItem", { item: live });
 	}
 	async function reopen() {
@@ -649,6 +655,7 @@ it("recovers an orchestrator capture under TUI defaults without disturbing other
 	back();
 	menu("Queue");
 	await respond("getProjectWorkQueue", unsupported);
+	fireEvent.click(screen.getByText("Phone copies (2)"));
 	fireEvent.click(button("Continue phone draft · Orchestrator"));
 	expect(screen.getByLabelText("Brief")).toHaveValue("Check access");
 	fireEvent.click(button("Discard"));
@@ -696,7 +703,7 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	await respond("getWorkQueueItem", { item: latest });
 	back();
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
-	fireEvent.click(button(/Remote title.*Revision 8/));
+	fireEvent.click(queueRow(/Remote title/, 8));
 	await respond("getWorkQueueItem", { item: latest });
 	fireEvent.click(button("Continue phone edits"));
 	checkRecovery();
@@ -733,7 +740,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	expect(button(/Remove plan.md/)).toBeEnabled();
 	expect(button("Attach files")).toBeEnabled();
 	back();
-	expect(screen.queryByRole("button", { name: /Plan.*Revision 7/ })).toBeNull();
+	expect(screen.queryByRole("button", { name: /Plan/ })).toBeNull();
 	fireEvent.click(button(/Open phone copy.*brief.*Revision 7/));
 	expect(calls.at(-1)).toMatchObject({ op: "getWorkQueueItem", args: { projectId: project.id, itemId: draft.id } });
 	expect(screen.queryByLabelText("Brief")).toBeNull();
@@ -763,7 +770,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	const second = { ...draft, id: "second", title: "Another" };
 	more("Refresh queue");
 	await respond("getProjectWorkQueue", { ...queue, items: [draft, second] });
-	fireEvent.click(button(/Another.*Revision 7/));
+	fireEvent.click(queueRow(/Another/, 7));
 	await respond("getWorkQueueItem", { item: second });
 	fireEvent.click(button("Edit work item"));
 	await waitFor(() => expect(button("Attach files")).toBeEnabled());
@@ -772,6 +779,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	back();
 	more("Refresh queue");
 	await respond("getProjectWorkQueue", queue);
+	fireEvent.click(screen.getByText("Phone copies (2)"));
 	fireEvent.click(button(/Open phone copy.*second/));
 	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
 	expect(screen.getByLabelText("Brief")).toHaveValue("Second edit");

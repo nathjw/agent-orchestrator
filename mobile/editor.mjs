@@ -29,6 +29,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		sessionStorage.view = JSON.stringify(workspace);
 	});
 	await page.reload();
+	if (!before) await page.getByText("Phone copies (2)").click();
 	await button(/Open phone copy.*survey/).click();
 	await brief.waitFor();
 	assert.equal(await brief.inputValue(), "Check each crossing against the latest field report.");
@@ -120,7 +121,8 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.deepEqual(first[0].ids, ["one", "two"]);
 	await back();
 	await cover();
-	await page.locator(".queue-lane").filter({ has: page.getByRole("heading", { name: "Research" }) }).getByText("New draft").click();
+	await button("Research lane options").click();
+	await button("New draft").click();
 	assert.equal(await field("Lane").inputValue(), "lane-1");
 	await field("Title").fill("Check trail access");
 	await brief.fill("Check public access to the planned route.");

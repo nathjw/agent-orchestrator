@@ -3,6 +3,7 @@ import { ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/pro
 import logo from "../../frontend/assets/ao-logo.svg";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
+import { useQueueFocus } from "./useQueue";
 import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
 import { useWindow } from "./window";
@@ -18,7 +19,7 @@ export type Detail =
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
-export type Route = { page: Destination; sourceAnchor?: string; detail?: Detail; compare?: boolean; reply?: boolean };
+export type Route = { page: Destination; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
@@ -68,6 +69,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	const detail = route.detail;
 	const linkedQueue = detail?.kind === "settings" && detail.page === "queue";
 	const [searchOpen, search] = useView({ ...scope, form: linkedQueue ? "Queue" : route.page }, "searching", false);
+	const [lane, focusLane] = useQueueFocus(project.id);
 	const searching = (!detail || linkedQueue) && searchOpen;
 	const editor = detail?.kind === "brief";
 	const compare = !!(route.compare && screen.beside);
@@ -98,6 +100,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 	}
 	function back() {
 		if (searching) { search(false); return true; }
+		if (lane && (linkedQueue || !detail && route.page === "Queue")) { focusLane(); return true; }
 		if (!guard) return pop();
 		let handled = true;
 		guard(() => { handled = pop(); });
@@ -124,7 +127,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		select: (next, row) => {
 			trigger.current = row;
 			setEditing(false);
-			save([{ page: route.page, sourceAnchor: row.dataset.anchor }, { page: route.page, detail: next }]);
+			save([{ page: route.page, sourceAnchor: row.dataset.anchor, sourceCreated: row.dataset.created }, { page: route.page, detail: next }]);
 		},
 		open: next => {
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
@@ -177,7 +180,7 @@ export function Shell({ tools, host, project, screens, switchContext, needsAtten
 		// After recreation the list can arrive after Back. Only transfer focus
 		// while it remains on the pane, and only to the original instance.
 		const source = () => pane && Array.from(pane.querySelectorAll<HTMLElement>("button[data-anchor]"))
-			.find(row => row.dataset.anchor === route.sourceAnchor);
+			.find(row => row.dataset.anchor === route.sourceAnchor && (!route.sourceCreated || row.dataset.created === route.sourceCreated));
 		const row = opener ?? (!detail && route.sourceAnchor ? source() : undefined);
 		(row ?? pane)?.focus({ preventScroll: true });
 		if (detail || row || !route.sourceAnchor || !pane) return;

@@ -18,6 +18,7 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await field("Title").fill("West trail");
 	await brief.fill(body(1));
 	await back();
+	if (!before) await button("Build lane options").click();
 	await button("New draft").first().click();
 	await field("Title").fill("East trail");
 	await brief.fill(body(2));
@@ -97,6 +98,7 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await button("Work item").click();
 	await check(1);
 	await back();
+	if (!before) await button("Build lane options").click();
 	await button("New draft").first().click();
 	await check(2);
 	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);

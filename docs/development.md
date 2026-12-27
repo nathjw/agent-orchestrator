@@ -296,14 +296,20 @@ production browser check uses an isolated native port fixture with 60 projects,
 
 #### Android Queue
 
-Open **Queue** inside a project. The list follows project changes and keeps
-items with occupied slots first. **History** includes completed and cancelled
-items outside the editable lanes. Search covers the host snapshot of up to
-1,000 items, including title, ID and the brief preview. **Needs you** in Tasks
-also lists failed items and cancelled prerequisites for the selected project.
+Open **Queue** inside a project. Populated lanes follow host order with
+occupied slots first. Tap a lane name to focus it. Back returns to all lanes.
+The header title opens **All work**, **Needs you**, **History** and individual
+lanes. History includes completed and cancelled items. Search covers the
+selected view in the loaded snapshot of up to 1,000 items, including title,
+ID and the brief preview. **Needs you** in Tasks also lists failed items and
+cancelled prerequisites for the selected project.
 
-Use **Manage lanes** or a lane’s options to change its name, concurrency or
-pause state. For an existing lane Android sends one `updateWorkQueueLane`
+Open **More** to refresh, manage lanes or review a queue start or stop.
+**Manage lanes** includes empty lanes. Its header plus adds a lane and each
+lane’s plus opens a draft there. Tap a lane in the manager to edit it.
+
+A lane’s options also open the editor for name, concurrency and pause state.
+For an existing lane Android sends one `updateWorkQueueLane`
 request with the reviewed project, lane ID, creation time, name, concurrency
 and pause state. SQLite compares those values inside the write transaction.
 Name and concurrency commit together. Pause or resume uses the same guard

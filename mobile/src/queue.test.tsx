@@ -1,4 +1,4 @@
-import { header, menu, more } from "./test/navigation";
+import { choose, header, menu, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -93,10 +93,44 @@ function fixture() {
 	return { calls, reply, snapshot, client, writes };
 }
 
+it("keeps incomplete counts honest, including empty lanes, and exposes the first dependency in order", async () => {
+	const { snapshot, reply, writes } = fixture();
+	snapshot.hasMore = true;
+	snapshot.lanes.push({ ...lane, id: "south", name: "South" });
+	snapshot.items[0].dependencies = [{ ...active, title: "Route survey" }, { ...active, id: "another", title: "Second requirement" }];
+	await reply();
+	expect(button(/Collect samples/)).toHaveTextContent("Requires Route survey and 1 more");
+	expect(button("1 lane without listed work")).toBeVisible();
+	expect(screen.getByText(/Counts and search/)).toBeVisible();
+	choose("Needs you (0 listed)");
+	expect(screen.getByText("No item alerts.")).toBeVisible();
+	choose("All work");
+	expect(button("Focus Field")).toBeVisible();
+	expect(writes).toEqual([]);
+});
+
+it("keeps a lane selection bound to its creation across refreshes and leaves a replacement alone", async () => {
+	const { snapshot, reply, writes } = fixture();
+	await reply();
+	fireEvent.click(button("Focus Field"));
+	snapshot.lanes[0].name = "Renamed";
+	more("Refresh queue");
+	await reply();
+	expect(button(/^Choose view · Renamed/)).toBeVisible();
+	snapshot.lanes[0].createdAt = "tomorrow";
+	more("Refresh queue");
+	await reply();
+	expect(screen.queryByRole("button", { name: /Collect samples/ })).toBeNull();
+	fireEvent.click(button(/Lane unavailable · Show all work/));
+	expect(button(/Collect samples/)).toBeVisible();
+	expect(writes).toEqual([]);
+});
+
 it("keeps old hosts browsable without falling back to any unguarded lane write", async () => {
 	const { calls, reply, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "3" } });
 	fireEvent.click(button("Save changes"));
@@ -113,6 +147,7 @@ it("keeps old hosts browsable without falling back to any unguarded lane write",
 	fireEvent.click(button("Discard"));
 	expect(button(/Collect samples/)).toBeEnabled();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	expect(button("Pause lane")).toBeDisabled();
 	expect(calls.filter(op => op.includes("Lane"))).toEqual(["updateWorkQueueLane"]);
 	expect(writes).toHaveLength(1);
@@ -122,6 +157,7 @@ it("compares both copies after a Desktop edit, requires deliberate review and on
 	const { calls, reply, snapshot, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	const save = button("Save changes");
 	act(() => { fireEvent.click(save); fireEvent.click(save); });
@@ -153,6 +189,7 @@ it("refreshes a stale pause only by deliberate reload and never replays it", asy
 	const { reply, snapshot, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	fireEvent.click(button("Pause lane"));
 	expect(writes[0]).toMatchObject({ reviewed: { paused: false, name: "Field" }, paused: true });
 	snapshot.lanes[0].name = "South";
@@ -168,6 +205,7 @@ it.each([true, false])("keeps copyable input after deletion or replacement (remo
 	const { reply, snapshot, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.click(button("Save changes"));
 	snapshot.items = [];
@@ -230,6 +268,7 @@ it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early 
 	const { calls, reply, snapshot, client, writes } = fixture();
 	await reply();
 	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "2" } });
 	fireEvent.click(button("Save changes"));

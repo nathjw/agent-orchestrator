@@ -71,15 +71,17 @@ export function queueState(view: Queue) {
 }
 
 // Describe recorded facts only. The daemon decides which eligible item runs next.
-export function describe(item: Summary | Item, running: boolean, group?: ReturnType<typeof laneState>) {
+export function describe(item: Summary | Item, running: boolean, group?: ReturnType<typeof laneState>, compact = false) {
 	const issue = attention(item);
 	const phase = item.state === "completed" && item.outcome !== "cancelled" ? "Completed" :
 		workQueuePhase({ ...item, error: issue && item.error }, running);
 	let reason = item.error || issue;
 	if (!reason && eligibility(item).executable) {
 		const waiting = item.dependencies?.filter(d => d.state !== "completed" || d.outcome !== "completed");
-		if (waiting?.length) reason = "Requires " + waiting.map(d => d.title || d.id).join(", ");
-		else if (!running) reason = "Waiting for queue start";
+		if (waiting?.length) {
+			const names = waiting.map(d => d.title || d.id);
+			reason = "Requires " + (compact && names.length > 1 ? names[0] + " and " + (names.length - 1) + " more" : names.join(", "));
+		} else if (!running) reason = "Waiting for queue start";
 		else if (group?.lane.paused) reason = "Lane paused";
 		else if (group && group.active.length >= group.lane.maxConcurrency) reason = "All lane slots occupied";
 		else if (!item.parallelisable && group?.active.some(i => !i.parallelisable))
