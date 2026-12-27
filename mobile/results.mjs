@@ -83,7 +83,32 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const evidence = button(/coverage.csv · v2/).first();
 	const proposal = button(/Review proposal in Queue/);
 	await button(/River Atlas/).press("Enter");
-	if (!before) await button("Needs you").click();
+	if (!before) {
+		// A delivery can advance after opening the pinned Inbox request.
+		await button("Menu").click();
+		await button(/^Inbox ·/).click();
+		await button(/Review Planning result/).click();
+		await accept.click({ trial: true });
+		await page.evaluate(() => window.resultLab.task.revision++);
+		await button("Refresh results").click();
+		const changed = page.getByText(/The linked delivery changed/);
+		await changed.waitFor();
+		assert.equal(await accept.count(), 0);
+		await button(/^Choose view/).click();
+		await button("Results").click();
+		assert.equal(await changed.count(), 0);
+		await page.getByText(/Lead · .*Revision 10$/).waitFor();
+		await accept.click();
+		await page.getByText("Delivery report-2").waitFor();
+		await back();
+		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+		await back();
+		await button(/Review Planning result/).waitFor();
+		await button("Menu").click();
+		await button("Tasks").click();
+		await button(/^Choose view/).click();
+		await button("Needs you").click();
+	}
 	await button(/Compare tile providers/).press("Enter");
 	if (before) await button("Results").click();
 	await evidence.waitFor();
@@ -227,6 +252,8 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);
 	await unfold();
 	await page.evaluate(() => { window.aoWindow = { scale: 1 }; window.dispatchEvent(new Event("ao-window")); });
+	await button("More").click();
+	await button("Show list").click();
 	await page.getByText("No matching tasks.").waitFor();
 	// Hold the byte download open while a different project invalidates
 	// the foreground connection. The second case changes reviewed work.

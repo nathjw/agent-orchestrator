@@ -26,7 +26,7 @@ export function measure(width: number, height: number, ratio: number, metrics?: 
 		[horizontal ? "gridTemplateRows" : "gridTemplateColumns"]: horizontal ? "calc(" + start + "px - var(--bar)) 1fr" : start + "px 1fr",
 		gap: end - start,
 	} : {};
-	return { safe, grid, split, horizontal, separated, scale, ime: !!metrics?.ime,
+	return { safe, grid, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
 		short: (Number(safe.height) || height) < 410 * scale };
 }
 

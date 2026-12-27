@@ -18,6 +18,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	};
 	const enter = async anchor => {
 		await tap(/River Atlas/);
+		if (!before) await button("Menu").click();
 		await tap("Queue");
 		if (anchor) {
 			await row(anchor).evaluate(el => el.scrollIntoView({ block: "start" }));
@@ -76,8 +77,10 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await row("licences").tap();
 	await status(/Prerequisite cancelled/);
 	await back();
+	if (!before) await button(/^Choose view/).click();
 	await tap("History");
 	await row("crossings").waitFor();
+	if (!before) await button(/^Choose view/).click();
 	await tap("Lanes");
 	// Repeat the same CRUD journey at each width, starting with a fresh project.
 	// The previous page can checkpoint on unload. Reset in the new document
@@ -125,7 +128,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		if (scenario === "page two") await status(/Research · contrast/);
 		else await page.waitForFunction(() => !!window.editorLab.release);
 		await back();
-		if (scenario === "moved on") await field("Search lanes").focus();
+		if (scenario === "moved on") await tap("Search");
 		if (scenario !== "page two") await page.evaluate(() => window.editorLab.release());
 		const moved = page.locator(".queue-lane").filter({ hasText: "Research" }).locator('[data-anchor="contrast"]');
 		await moved.waitFor();

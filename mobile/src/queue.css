@@ -1,17 +1,16 @@
-.queue-heading h1 { font-size: 1.2rem; flex: 1; }
-.queue-heading button, .queue-bar button { font-size: .875rem; padding-inline: .5rem; }
-.queue-heading .ghost, .queue-bar .ghost { padding-inline: .375rem; }
+.queue-bar button { font-size: .875rem; padding-inline: .5rem; }
+.queue-bar .ghost { padding-inline: .375rem; }
 .queue-bar { display: flex; gap: .375rem; align-items: center; justify-content: space-between; }
 .queue-bar > :first-child { flex: 1; }
 .queue-bar button { width: auto; }
 .queue-team { display: block; margin-top: .625rem; color: var(--foreground); }
-.lane-summary, .queue-lane, .lane-fields { border: 1px solid var(--border); border-radius: .875rem; margin: 0; padding: .75rem; }
-.lane-summary, .lane-fields { display: grid; background: var(--sidebar); gap: .75rem; }
-.lane-summary progress { width: 100%; height: .5rem; accent-color: var(--blue); }
-.queue-list { gap: .5rem; padding: 0 .25rem; }
+.queue-lane, .lane-fields { border: 1px solid var(--border); border-radius: .875rem; margin: 0; padding: .75rem; }
+.lane-fields { display: grid; background: var(--sidebar); gap: .75rem; }
+.reading > div:has(> .queue-list) { padding: 0 .5rem var(--pad); }
+.queue-list { gap: .5rem; }
 .queue-list > label { font-size: .8125rem; color: var(--muted-foreground); }
 .queue-list input { color: var(--foreground); padding: .5rem .75rem; }
-.queue-lane { gap: .375rem; margin-top: .375rem; padding: .5rem; background: var(--sidebar); }
+.queue-lane { gap: .375rem; padding: .25rem .5rem .5rem; background: var(--sidebar); }
 .queue-lane h2 { font-size: 1rem; }
 .queue-lane .queue-bar { padding-left: .375rem; }
 .queue-lane .queue-bar button { max-width: 32%; }

@@ -72,6 +72,7 @@ try {
 	};
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
 	await click(/Compare tile/);
+	await click(/^Choose view/);
 	await click("Results");
 	await click("Beside chat");
 	const field = page.getByRole("textbox", { name: "Reply to lead" });
@@ -127,6 +128,7 @@ try {
 	assert.equal(await page.getByText("Tune map contrast").isVisible(), false);
 	await back();
 	await page.getByText("Tune map contrast").waitFor();
+	await tap("Menu");
 	await tap("Queue");
 	const queue = page.getByText("Maps · 1 draft");
 	await queue.waitFor();
@@ -134,7 +136,13 @@ try {
 	await page.getByText("Maps · Draft").waitFor();
 	assert.equal(await queue.isVisible(), false);
 	await change(861, 834);
+	assert.equal(await queue.isVisible(), false);
+	await tap("More");
+	await tap("Show list");
+	await queue.waitFor();
+	await tap("More");
 	await tap("Hide list");
+	await tap("More");
 	await page.getByRole("button", { name: "Show list" }).waitFor();
 	assert.equal(await queue.isVisible(), false);
 	await tap("Show list");
@@ -164,9 +172,10 @@ try {
 	await click("Discard");
 	assert.equal(await page.evaluate(() => document.activeElement.textContent), "Edit brief");
 	await change(412, 834);
-	await tap("More");
+	await tap("Menu");
 	await change(861, 834);
 	await tap("Test separating fold");
+	await tap("Menu");
 	await tap("Tasks");
 	await tap(/Compare tile providers/);
 	await field.waitFor();
@@ -174,6 +183,7 @@ try {
 	assert.ok(taskList.x + taskList.width <= 861 / 2 - 40);
 	assert.ok((await field.boundingBox()).x >= 861 / 2 + 40);
 	await change(920, 760);
+	await click("More");
 	await click("Appearance");
 	await page.getByLabel("Light").check();
 	await page.getByLabel("Compact spacing").check();

@@ -96,24 +96,32 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	const source = button(/Choose comparison and inspect PR details/);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
+		await button("Menu").click();
 		await button(/^Inbox/).click();
+		await button(/^Choose view/).click();
 		await button(/^Activity/).click();
 		const checks = button(/Checks failing/);
 		await checks.click();
 		await page.getByText("in progress").waitFor();
+		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await source.click();
 		await button(/2. #35/).click();
 		await page.getByText("#35 · Route labels").waitFor();
+		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await page.reload();
 		await page.getByText("#35 · Route labels").waitFor();
+		await button(/^Choose view/).click();
 		assert.equal(await button("Reviews").getAttribute("aria-pressed"), "true");
+		await back();
 		await back();
 		await checks.click();
 		await source.waitFor();
 		assert.match(await source.getAttribute("aria-label"), /#34/);
+		await button(/^Choose view/).click();
 		assert.equal(await button("Checks").getAttribute("aria-pressed"), "true");
+		await back();
 		await page.getByText("in progress").waitFor();
 		await page.evaluate(() => window.advance());
 		await page.getByText(/New PR revision available/).waitFor();
@@ -126,13 +134,15 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		assert.match(await source.getAttribute("aria-label"), /7e9812ef/);
 		await page.getByText("in progress").waitFor();
 		await back();
+		await button("Menu").click();
 		await button("Tasks").click();
 		await page.evaluate(() => sessionStorage.removeItem("advanced"));
 		await page.reload();
 	}
 	await button(/Trail search filters/).press("Enter");
-	await button("Chat").click();
+	if (before) await button("Chat").click();
 	await editor.fill("Please check the limit.");
+	if (!before) await button(/^Choose view/).click();
 	await button("Changes").click();
 	if (before) {
 		await capture("before-changes-cover");
@@ -206,13 +216,16 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await diff.isVisible(), false);
 	assert.equal(await editor.inputValue(), "Please check the limit.");
 	await capture("chat-after-split-dismissal");
+	await button(/^Choose view/).click();
 	await button("Changes").click();
 	await unfold();
 	await diff.waitFor();
+	await button(/^Choose view/).click();
 	await button("Checks").press("Enter");
 	await page.getByText("in progress").waitFor();
 	await page.getByText("cancelled").waitFor();
 	await capture("changes-checks");
+	await button(/^Choose view/).click();
 	await button("Reviews").click();
 	await page.getByText(/Supporting · claude-code/).waitFor();
 	await page.getByText("Delivered to lead").waitFor();
@@ -222,6 +235,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByText("AO review · needs review").waitFor();
 	await page.getByText(/legacy.ts 4 · Keep older trails searchable/).waitFor();
 	assert.equal(await page.getByText(/How does the filter handle an empty list/).count(), 1);
+	await button(/^Choose view/).click();
 	await button("Files").click();
 	await source.click();
 	await capture("changes-stack");
@@ -262,7 +276,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await anchor(), saved);
 	await back();
 	await button("Full screen").waitFor();
+	await button(/^Choose view/).click();
 	await button("Reviews").click();
+	await button(/^Choose view/).click();
 	await button("Files").click();
 	await diff.waitFor();
 	assert.equal(await anchor(), saved);

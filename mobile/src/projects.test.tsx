@@ -1,3 +1,4 @@
+import { header } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -99,13 +100,17 @@ it("retires the previous pairing before opening an identically named project thr
 	}
 	await catalog(probes()[0].id, host.handle, "1".repeat(36));
 	const old = operations.find(op => op.op === "listSessions")!;
+	header("Search");
 	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "Unsent" } });
+	header("Menu");
 	fireEvent.click(screen.getByRole("button", { name: /Switch project or host/ }));
 	fireEvent.click(screen.getByText("Manage hosts"));
 	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));
 	expect(api.onmessage).toBeNull();
 	await catalog(control.find(op => op.op === "select")!.id, other.handle, "2".repeat(36));
+	header("Search");
 	expect(screen.getByLabelText("Search tasks")).toHaveValue("");
+	header("Menu");
 	expect(screen.getByRole("button", { name: /Switch project or host/ })).toHaveTextContent("Office");
 	await respond(api, { ...old, status: 403 });
 	expect(screen.queryByText(/Access denied/)).toBeNull();

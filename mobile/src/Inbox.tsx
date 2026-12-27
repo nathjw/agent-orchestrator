@@ -1,3 +1,4 @@
+import { HeaderOptions, ScreenHeader } from "./Header";
 import { useEffect, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { useOpenComparison } from "./Changes";
@@ -61,17 +62,18 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 		}
 	}
 	return <>
-		<div className="bar">
-			<h1>Inbox</h1>
-			{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
-			<button className="ghost" aria-label="Refresh Inbox" disabled={!client || query.loading}
-				onClick={() => { attention.refresh(); updates.refresh(); }}>Refresh</button>
-		</div>
-		<div className="tabs" role="group" aria-label="Inbox view">
-			<button aria-pressed={!activity} onClick={() => select(false)}>Needs you · {count(attention, requests.length)}</button>
-			<button aria-pressed={activity} onClick={() => select(true)} aria-label={"Activity · " + count(updates, unseen) + " unread"}>
-				Activity · {count(updates, unseen)}</button>
-		</div>
+		<ScreenHeader title="Inbox" state={activity ? "Activity · " + count(updates, unseen) + " unread" :
+			"Needs you · " + count(attention, requests.length)}>
+			<HeaderOptions>
+				<div role="group" aria-label="Inbox view">
+					<button className="ghost" aria-pressed={!activity} onClick={() => select(false)}>Needs you · {count(attention, requests.length)}</button>
+					<button className="ghost" aria-pressed={activity} onClick={() => select(true)}>Activity · {count(updates, unseen)} unread</button>
+				</div>
+				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
+			</HeaderOptions>
+			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
+				onClick={() => { attention.refresh(); updates.refresh(); }}>Refresh Inbox</button></HeaderOptions>
+		</ScreenHeader>
 		<ReadingPane key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
 			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
 			{!client && <p>Offline · Reconnect to check what’s still open.</p>}

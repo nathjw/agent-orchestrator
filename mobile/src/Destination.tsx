@@ -14,9 +14,10 @@ import { Chat } from "./Chat";
 import { WorkflowRun } from "./WorkflowRun";
 import { Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
-import { agent, instance, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
+import { agent, instance, presentation, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
-import { Tabs, type Detail, type Navigation, type TaskTab } from "./Shell";
+import { HeaderOptions, ScreenHeader, Views } from "./Header";
+import type { Detail, Navigation, TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { ReadingPane, useView } from "./Workspace";
 
@@ -67,8 +68,11 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 		nav.replace({ kind: "item", item: row.id, revision: String(row.revision), createdAt: row.createdAt, edit: !saved && eligibility(row).editable });
 	}
 	return <ReadingPane scope={scope} label="Work item">
+		<ScreenHeader title="Work item" state={item ? describe(item, !!queue?.view?.queue.running).phase + " · " + item.id : target.item}>
+			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
+				onClick={queue?.refresh ?? query.refresh}>Refresh item</button></HeaderOptions>
+		</ScreenHeader>
 		<QueryState query={query} name="this work item" />
-		{query.error && <button disabled={!client} onClick={queue?.refresh ?? query.refresh}>Refresh item</button>}
 		{editable && savedRevision === target.revision && revision === savedRevision && <p role="status">{latest?.draft ? "Draft" : "Pending item"} saved · Revision {target.revision}</p>}
 		{item || deleted || replaced ? <section className="summary">
 			{(editable && item || editing) && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>
@@ -146,6 +150,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const related = queue?.view?.items.filter(i => i.leadSessionId === target.sessionId || i.raisedByAgent?.sessionId === row?.id && !!row);
 	const scope = { project, instance: target.instance, agent: target.agentInstance ?? target.agent, form: target.tab, version: target.version };
 	if (!row) return <ReadingPane scope={scope} label="Task details">
+		<ScreenHeader title={target.agent} state={target.tab} />
 		{query.loading || client && !query.error ? <p role="status">Loading task…</p> : <>
 			<Reference {...context} target={target} reason={query.error?.status === 404 ?
 				"This task or agent is no longer available here. Go back to choose another." :
@@ -160,11 +165,26 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	if (row.workflowRef && !row.taskParentId) tabs.push("Run");
 	if (!row.taskParentId && (row.prs.length || row.branchState || row.kind === "worker" && row.taskType === "implementation")) tabs.push("Changes");
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
-	const heading = target.tab === "Team" || target.tab === "Details" ? query.value!.lead : row;
+	const heading = nav.foldedReply || target.tab === "Team" || target.tab === "Details" ? query.value!.lead : row;
 	const fullView = (!target.messageId || target.tab === "Chat") && !target.runId && !target.stepId && !target.version && tabs.includes(target.tab);
+	const status = presentation(heading);
+	function select(tab: TaskTab) {
+		// A compact reply is still attached to the pinned evidence behind it.
+		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
+		// Reopening Results explicitly releases a previous Inbox delivery pin.
+		if (tab === current && (nav.foldedReply || fullView && !target.result)) return;
+		const go = tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace;
+		go({ ...target, tab, gateRevision: undefined, evidence: undefined, pr: undefined, result: undefined,
+			turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined });
+	}
+	const current = nav.foldedReply ? "Chat" : target.tab;
 	return <>
-		{(tabs.length > 1 || !fullView) && <Tabs tabs={tabs} current={target.tab}
-			select={tab => (tab === "Team" || tab === "Details" || tab === "Changes" && target.tab === "Chat" ? nav.open : nav.replace)({ ...target, tab, gateRevision: undefined, evidence: undefined, pr: undefined, result: undefined, turnId: undefined, version: undefined, messageId: undefined, runId: undefined, stepId: undefined })} />}
+		<ScreenHeader title={title(heading)} state={[current, agent(heading), status.label].join(" · ")}
+			info={<small>{heading.id} · {agent(heading)} · {status.label}</small>}>
+			<Views label="Task view" tabs={tabs} current={current} select={select} />
+			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
+				onClick={query.refresh}>Refresh details</button></HeaderOptions>
+		</ScreenHeader>
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!!query.error} refreshTask={query.refresh} />
@@ -182,7 +202,6 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				<div data-anchor="title">
 					<small>{heading.id} · {heading.taskParentId ? "Task agent" : !project ? "General Chat" :
 						heading.kind === "orchestrator" ? "Orchestrator" : types[heading.taskType]}</small>
-					<h2>{title(heading)}</h2>
 					{!planning && target.tab !== "Details" && target.tab !== "Team" && <TaskStatus row={row} />}
 				</div>
 				{["Details", "Summary", "Results"].includes(target.tab) && related?.filter(item =>
@@ -211,7 +230,6 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					target.tab === "Results" ? <Results row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!!query.error || !!query.loading || !!query.value?.unavailable ||
 							!!query.value?.agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
-				{!planning && <button className="secondary" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>}
 			</section>
 		</ReadingPane>}
 	</>;
@@ -240,7 +258,7 @@ export function Destination({ target, nav, manage, ...context }: Context & {
 	const commit = document.querySelector<HTMLMetaElement>('meta[name="ao-commit"]')?.content;
 	return <ReadingPane scope={{ project: context.project, form: "settings" }} label="Settings">
 		<section>
-			<h2>Settings</h2>
+			<ScreenHeader title="Settings" />
 			<button className="secondary" onClick={() => appearance(true)}>Appearance and spacing</button>
 			<p>{context.host.label} · {context.host.address}</p>
 			<button className="secondary" onClick={manage}>Manage hosts</button>

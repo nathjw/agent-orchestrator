@@ -83,6 +83,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 	};
 	await resize(...sizes[0]);
 	await button(/River Atlas/).tap();
+	if (!before) await button("Menu").click();
 	await button("Queue").tap();
 	await page.locator('[data-anchor="contrast"]').tap();
 	const returnTo = async (row, close = back) => {

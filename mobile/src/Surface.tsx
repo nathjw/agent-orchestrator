@@ -33,10 +33,11 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
+	panel?: "drawer" | "options";
 	guardEdits?: boolean;
 }
 
-export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, guardEdits }: SheetProps) {
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const [confirm, setConfirm] = useState(false);
@@ -64,7 +65,8 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 			}
 		};
 	}, []);
-	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-modal="true" className={small ? "sheet small" : "sheet"}
+	return <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
+		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
 			<div className={subtitle ? "bar file-heading" : "bar"}>

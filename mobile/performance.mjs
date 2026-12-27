@@ -37,7 +37,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	};
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).click();
-	await button("Chat").click();
+	if (before) await button("Chat").click();
 	const editor = page.getByRole("textbox", { name: "Message", exact: true });
 	await editor.fill("Use the northern footbridge.");
 	await editor.press("Home");
@@ -80,11 +80,14 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		await page.locator('[data-anchor="m' + i + '"]').waitFor();
 	}
 	await measure("chat", "Conversation");
+	if (!before) await button("Menu").click();
 	await button("Queue").click();
+	if (!before) await button("More").click();
 	await button("Appearance").click();
 	await page.getByLabel("Light").check();
 	await page.keyboard.press("Escape");
 	await capture(prefix + "light");
+	if (!before) await button(/^Choose view/).click();
 	await button("History").click();
 	for (let i = 0; i < 4; i++) await button(/Show more/).click();
 	await measure("queue", "Queue briefs");
@@ -96,7 +99,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	if (process.env.AO_CAPTURE) await writeFile(join(process.env.AO_CAPTURE, prefix + "metrics.json"), JSON.stringify(report, null, 2));
 	assert.deepEqual(report.burst.sort(), ["getInbox", "getProjectWorkQueue", "listProjects"]);
 	assert.equal(report.chat.rows, 180);
-	assert.equal(report.queue.rows, 151); // Search plus 150 of 961 history entries.
+	assert.equal(report.queue.rows, before ? 151 : 150); // Search moved to the header. Still 150 of 961 history entries.
 	if (!before) for (const sample of [report.chat, report.queue]) {
 		// One binary search and one offset read per step, allowing a final reflow.
 		assert.ok(sample.rects <= 26 * (Math.ceil(Math.log2(sample.rows + 1)) + 1));

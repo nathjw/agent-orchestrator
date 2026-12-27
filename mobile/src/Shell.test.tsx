@@ -1,3 +1,5 @@
+import { Shell } from "./Shell";
+import { choose, header, menu } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -40,9 +42,10 @@ it("preserves filtered task, agent, evidence version, draft, cursor and anchor a
 	resize(900);
 	const { sent, saved, port } = device();
 	const app = render(<Fixture port={port} />);
+	header("Search");
 	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "tile" } });
 	fireEvent.click(button(/Compare tile/));
-	fireEvent.click(button("Results"));
+	choose("Results");
 	fireEvent.click(button(/coverage.md/));
 	fireEvent.click(button("Beside chat"));
 	const field = screen.getByLabelText("Reply to lead") as HTMLTextAreaElement;
@@ -82,6 +85,7 @@ it("preserves filtered task, agent, evidence version, draft, cursor and anchor a
 	expect(screen.getByLabelText("Reply to lead")).toHaveValue("Check the inland route");
 	back();
 	expect(screen.getByLabelText("Search tasks")).toHaveValue("tile");
+	back();
 	back(false);
 	expect(new Set(sent.map(x => x.op))).toEqual(new Set(["checkpoint"]));
 });
@@ -90,7 +94,7 @@ it("keeps confirmation transient and restores focus through nested Back, Escape 
 	resize(380);
 	const { port, saved } = device();
 	const app = render(<Fixture port={port} />);
-	fireEvent.click(button("Queue"));
+	menu("Queue");
 	fireEvent.click(button(/Retry interrupted/));
 	fireEvent.click(button("Edit brief"));
 	const field = screen.getByRole("textbox", { name: "Brief" });
@@ -139,10 +143,10 @@ it("pops evidence when returning to Chat so a single Back opens the list after r
 	const app = render(<Fixture port={port} />);
 	fireEvent.click(button(/Compare tile/));
 	for (let i = 0; i < 3; i++) {
-		fireEvent.click(button("Results"));
+		choose("Results");
 		if (i === 0) fireEvent.click(button(/coverage.md · v2/));
 		expect(button(/coverage.md · v1/)).toBeVisible();
-		fireEvent.click(button("Chat"));
+		choose("Chat");
 	}
 	app.unmount();
 	render(<Fixture port={port} initial={saved()} />);
@@ -197,4 +201,53 @@ it("restores the lead draft and recent diff position after scrolling hundreds of
 	render(view(299));
 	expect(screen.getByLabelText("Message")).toHaveValue(long);
 	expect(screen.getByRole("region", { name: "Patch" }).scrollTop).toBe(399);
+});
+
+it("keeps group usage in history when opening project usage from the drawer", () => {
+	const { port } = device();
+	const usage = { kind: "settings", page: "usage" } as const;
+	render(<Workspace port={port} handle={lab.handle}>
+		<Shell host={lab} project={{ id: "atlas", label: "Atlas" }}
+			tools={nav => <button onClick={() => nav.open(usage)}>Usage</button>}
+			screens={{ Inbox: {
+				list: nav => <button onClick={() => nav.open({ ...usage, group: "maps" })}>Group budget</button>,
+				detail: target => target.kind === "settings" && <p>{target.group ?? "All groups"}</p>,
+			} }} />
+	</Workspace>);
+	fireEvent.click(button("Group budget"));
+	menu("Usage");
+	expect(screen.getByText("All groups")).toBeVisible();
+	back();
+	expect(screen.getByText("maps")).toBeVisible();
+});
+
+it("distinguishes unknown, partial, other-project and clear counts without moving an open task", () => {
+	resize(351);
+	const { port, saved } = device();
+	const renderCount = (attentionCount?: number, otherCount?: number, incomplete?: boolean) =>
+		<Workspace port={port} handle={lab.handle}>
+			<Shell host={lab} project={{ id: "atlas", label: "Atlas" }} {...{ attentionCount, otherCount, incomplete }}
+				screens={{
+					Tasks: { list: nav => <button onClick={() => nav.open({ kind: "settings", page: "preferences" })}>Open</button>,
+						detail: () => <p>Still here</p> },
+					Inbox: { list: () => <p>Inbox root</p> },
+				}} />
+		</Workspace>;
+	const app = render(renderCount());
+	expect(button("Menu")).toHaveTextContent("?");
+	fireEvent.click(button("Open"));
+	const prior = saved();
+	app.rerender(renderCount(0, 0, true));
+	expect(button("Menu")).toHaveTextContent("?");
+	header("Menu");
+	expect(button(/Inbox · count unavailable/)).not.toHaveTextContent("0");
+	app.rerender(renderCount(0, 3));
+	expect(button("Menu")).toHaveTextContent("•");
+	expect(button(/Inbox · 3 open in other projects/)).not.toHaveTextContent("0");
+	app.rerender(renderCount(0, 0));
+	expect(button("Menu")).toHaveTextContent(/^$/);
+	expect(button(/Inbox · 0 open in Atlas/)).toHaveTextContent("0");
+	back();
+	expect(screen.getByText("Still here")).toBeVisible();
+	expect(saved()).toEqual(prior);
 });

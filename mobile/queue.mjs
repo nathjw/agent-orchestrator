@@ -147,6 +147,7 @@ export function queueHost({ editor, management }) {
 
 export async function checkQueue({ page, button, before, back, capture, cover, unfold }) {
 	await button(/River Atlas/).click();
+	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	const row = page.locator('[data-anchor="crossings"]');
 	await row.waitFor();
@@ -171,6 +172,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await capture("queue-expanded");
 	await button(/Open lead task/).click();
 	await page.getByLabel("Message", { exact: true }).waitFor();
+	await button(/^Choose view/).click();
 	await button("Results").click();
 	await button(/View queue item/).click();
 	await button(/Open lead task/).waitFor();
@@ -183,9 +185,12 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await back();
 	await button(/Open lead task/).waitFor();
 	await back();
-	await page.getByRole("heading", { name: "Lane overview" }).waitFor();
+	await row.waitFor();
+	assert.equal(await page.getByRole("heading", { name: "Lane overview" }).count(), 0);
+	assert.equal((await page.locator(".master").boundingBox()).width, 920);
 	await capture("queue-overview");
 	await cover();
+	await button("More").click();
 	await button("Manage lanes").click();
 	await page.getByRole("dialog").getByRole("button", { name: "New lane" }).click();
 	const label = page.getByLabel("Lane name", { exact: true });
@@ -226,6 +231,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	assert(await button("Delete lane").isDisabled());
 	await capture("queue-lane");
 	await page.keyboard.press("Escape");
+	await button(/^Choose view/).click();
 	await button("History").click();
 	await button(/Publish route files/).waitFor();
 	await capture("queue-history");
@@ -233,36 +239,49 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await anchor.evaluate(el => el.scrollIntoView({ block: "center" }));
 	await page.waitForFunction(() => sessionStorage.view?.includes("old-"));
 	const top = (await anchor.boundingBox()).y;
+	await button("More").click();
 	await button("Refresh queue").click();
 	await unfold();
 	await cover();
 	await page.waitForFunction(y => Math.abs(document.querySelector('[data-anchor="old-14"]').getBoundingClientRect().y - y) < 3, top);
-	await page.getByLabel("Search history").scrollIntoViewIfNeeded();
+	await button("Search").click();
 	assert(await page.locator(".queue-row").count() <= 30);
 	await page.getByLabel("Search history").fill("959");
 	await button(/Review survey 959/).click();
 	await page.getByText("Completed · Revision 3").waitFor();
 	assert.equal(await button("Save draft").count(), 0);
 	await back();
+	await button("Close search").click();
+	await button(/^Choose view/).click();
 	await button("Lanes").click();
+	await button(/^Choose view/).click();
 	await button(/Needs you/).click();
 	await button(/Prerequisite cancelled/).click();
 	await page.getByText("Prerequisites", { exact: true }).waitFor();
 	await back();
+	await button(/^Choose view/).click();
 	await button("Lanes").click();
+	await button("More").click();
 	await button("Stop queue").click();
 	await page.getByRole("dialog").getByText(/Review survey 959 · river-199/).waitFor();
 	await capture("queue-stop");
 	await page.getByRole("dialog").getByRole("button", { name: "Stop queue" }).click();
 	await page.getByText("Stopping", { exact: true }).first().waitFor();
+	await button("More").click();
 	assert(await button("Start queue").isDisabled());
+	await back();
 	await page.evaluate(() => window.finishStop());
+	await button("More").click();
 	await button("Refresh queue").click();
 	await page.getByText("Stop unconfirmed", { exact: true }).waitFor();
+	await button("More").click();
 	await button("Start queue").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Start queue" }).click();
+	await button("More").click();
 	await button("Stop queue").waitFor();
+	await back();
 	await page.evaluate(() => window.fillHistory());
+	await button("More").click();
 	await button("Refresh queue").click();
 	await button("Retry queue").click();
 	const retry = page.getByRole("dialog");
@@ -292,6 +311,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await resize(...size);
 		console.log("Queue first item", size.join("×"), Math.round((await row.boundingBox()).y));
 	}
+	if (!before) await button("More").click();
 	await button("Manage lanes").click();
 	await page.getByRole("dialog").getByText("Design", { exact: true }).click();
 	const sheet = page.getByRole("dialog", { name: "Edit lane" });

@@ -67,7 +67,7 @@ export function teamHost() {
 export async function checkTeam({ page, button, before, capture, back, cover, unfold }) {
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).click();
-	await button("Chat").click();
+	if (before) await button("Chat").click();
 	const message = page.getByRole("textbox", { name: "Message", exact: true });
 	await message.fill("Keep this lead draft");
 	if (before) {
@@ -103,6 +103,7 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	assert.equal(await button("Send answer").evaluate(el => el === document.activeElement), true);
 	await button("Send answer").press("Enter");
 	await page.getByText(/user input · resolved/).waitFor();
+	await button(/^Choose view/).click();
 	await button("Team").click();
 	await page.getByText("Checked the northern approach.").waitFor();
 	for (const text of ["Survey log", "survey.md", "Crossings", "https://example.invalid/pull/8"])
@@ -117,6 +118,7 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	assert.equal(await message.count(), 0);
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await button(/^Choose view/).click();
 	await button("Team").click();
 	await button(/Review permission · Check trail markers/).click();
 	await message.fill("Agent draft");
@@ -141,11 +143,13 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await button(/^Choose view/).click();
 	await button("Team").click();
 	await button(/Open conversation · Survey assistant/).click();
 	assert.equal(await message.inputValue(), "Agent draft");
 	await back();
 	await page.evaluate(() => { window.overBudget = true; });
+	await button(/^Choose view/).click();
 	await button("Details").click();
 	await page.getByText(/Group budget stop/).waitFor();
 	assert.equal(await button("Put on hold").count(), 0);
@@ -170,7 +174,7 @@ export async function checkTeam({ page, button, before, capture, back, cover, un
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Resume agent" }).click();
 	await button("Put on hold").waitFor();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold", "resumeAgent"]);
-	await button("More").click();
+	await button("Menu").click();
 	await button("Usage & limits").click();
 	await page.getByText(/3 of 4 tasks reporting/).waitFor();
 	await button(/35,600 tokens/).waitFor();

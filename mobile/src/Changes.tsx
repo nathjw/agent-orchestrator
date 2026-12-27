@@ -1,3 +1,4 @@
+import { Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ArrowUpRightIcon, ChevronIcon, FileCodeIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { CompanionChat } from "./Chat";
@@ -158,9 +159,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{!mismatch && latest && <button className="ghost" disabled={!client || !!query.error} onClick={() => adopt(latest)}>
 				Load {source.url ? short(latest.head) : "latest workspace"}</button>}</div>}
 		{source.url && !pr && <small>Provider details unavailable. Check the task on Desktop.</small>}
-		{source.url && <div className="tabs" role="group" aria-label="Review view">
-			{tabs.map(t => <button key={t} aria-pressed={t === tab} onClick={() => select(t)}>{t}</button>)}
-		</div>}
+		{source.url && !props.nav.foldedReply && <Views label="Review view" tabs={tabs} current={tab} select={select} />}
 		{tab === "Files" ? <>
 			<QueryState query={query} name="changed files" />
 			{list?.stale && <small className="partial">Stale file list · Host refreshing</small>}
@@ -283,7 +282,7 @@ export function Changes(props: Props) {
 		{source && <Comparison {...props} key={source.url} stale={stale || !!query.error || !client} source={source} pr={pr} prs={prs} choose={choose}
 			scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
 		{slot && lead.mode === "chat" && <button className="ghost" onClick={() => show(!beside)}>
-			<MessageSquareIcon />{beside ? "Show tasks" : "Beside chat"}</button>}
+			<MessageSquareIcon />{beside ? "Close chat" : "Beside chat"}</button>}
 		{beside && <CompanionChat pane={pane || null} lead={lead} handle={handle} nav={nav} client={client} stale={stale} />}
 	</div>;
 }

@@ -1,3 +1,4 @@
+import { header, more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -43,20 +44,23 @@ it("keeps colliding task and project IDs isolated by pairing and restores Activi
 	const two = fixture("Office", [result]);
 	const app = render(one.view());
 	expect(await screen.findByText("Check design")).toBeVisible();
+	header(/^Choose view/);
 	expect(button("Needs you · 1")).toBeVisible();
 	expect(button("other · 1 open")).toBeVisible();
-	fireEvent.click(button(/Activity ·/));
+	fireEvent.click(button(/^Activity ·/));
 	await screen.findByText("No recent activity");
 	app.rerender(two.view());
 	expect(await screen.findByText("Review report")).toBeVisible();
 	expect(screen.queryByText("Check design")).toBeNull();
+	header("Menu");
 	expect(button(/Inbox · 1 open in same$/)).toBeVisible();
 	app.rerender(one.view(false));
 	expect(await screen.findByText("No recent activity")).toBeVisible();
-	expect(button(/Activity ·/)).toHaveAttribute("aria-pressed", "true");
+	header(/^Choose view/);
+	expect(button(/^Activity ·/)).toHaveAttribute("aria-pressed", "true");
 	await act(async () => one.client.invalidate());
 	await waitFor(() => expect(one.calls.filter(op => op === "getInbox")).toHaveLength(6));
-	expect(button(/Activity ·/)).toHaveAttribute("aria-pressed", "true");
+	expect(button(/^Activity ·/)).toHaveAttribute("aria-pressed", "true");
 	expect(one.calls.every(op => op === "getInbox")).toBe(true);
 	one.client.close();
 	two.client.close();
@@ -66,12 +70,13 @@ it("lands in Tasks when clear, keeps a warm search and starts a fresh launch at 
 	const entries: Entry[] = [];
 	const home = fixture("Home", entries);
 	const app = render(home.view());
+	fireEvent.click(await screen.findByRole("button", { name: "Search" }));
 	const search = await screen.findByLabelText("Search tasks");
 	fireEvent.change(search, { target: { value: "draft" } });
 	search.focus();
 	entries.push(result);
-	fireEvent.click(button("Refresh tasks"));
-	await waitFor(() => expect(button(/Inbox · 1 open/)).toBeVisible());
+	await act(async () => home.client.invalidate());
+	await waitFor(() => expect(button("Menu")).toHaveAttribute("aria-description", expect.stringContaining("Inbox · 1 open")));
 	expect(search).toHaveFocus();
 	expect(search).toHaveValue("draft");
 	app.unmount();
@@ -104,6 +109,7 @@ it("keeps a failure seen as the item changes, while targeting its new revision a
 	const activity: Entry[] = [failure];
 	const one = fixture("Home", [gate], "", activity);
 	const app = render(one.view());
+	fireEvent.click(await screen.findByRole("button", { name: /^Choose view/ }));
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 1 unread" }));
 	fireEvent.click(screen.getByText(notice.title));
 	app.unmount();
@@ -124,6 +130,7 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	const activity = Array.from({ length: 180 }, (_, i) => ({ ...notice, ref: "n" + i, title: "Notice " + i }));
 	const home = fixture("Home", [gate], "", activity);
 	render(home.view());
+	fireEvent.click(await screen.findByRole("button", { name: /^Choose view/ }));
 	fireEvent.click(await screen.findByRole("button", { name: "Activity · 60+ unread" }));
 	for (const total of [120, 180]) {
 		fireEvent.click(screen.getByText(/Load more activity/));
@@ -132,21 +139,21 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	const notices = screen.getAllByText(/^Notice /);
 	for (const n of notices.slice(0, 101)) fireEvent.click(n);
 	activity[0].title = "First refresh";
-	fireEvent.click(screen.getByLabelText("Refresh Inbox"));
+	more("Refresh Inbox");
 	await screen.findByText("First refresh");
 	expect(document.querySelectorAll(".unread")).toHaveLength(79);
 	for (const n of notices.slice(101)) fireEvent.click(n);
 	activity[0].title = "Updated label";
-	fireEvent.click(screen.getByLabelText("Refresh Inbox"));
+	more("Refresh Inbox");
 	await screen.findByText("Updated label");
 	expect(document.querySelectorAll(".unread")).toHaveLength(0);
-	expect(button("Activity · 0 unread")).toBeVisible();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
 	// An incoming failure displaces the last item, not the oldest visible mark.
 	activity.pop();
 	activity.unshift({ ...notice, title: "Fresh failure" });
-	fireEvent.click(screen.getByLabelText("Refresh Inbox"));
+	more("Refresh Inbox");
 	fireEvent.click(await screen.findByText("Fresh failure"));
-	expect(button("Activity · 0 unread")).toBeVisible();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
 	home.client.close();
 }, 20000);
 
