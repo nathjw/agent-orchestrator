@@ -1,45 +1,136 @@
+import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
 // Real production screens, synthetic paired replies. Never issue a host write.
-export async function checkFiles({ page, button, before, capture, back, cover, unfold }) {
+export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
-	if (!before) await button(/^Choose view/).click();
+	await button(/^Choose view/).click();
 	await button("Results").click();
 	await page.getByText(/Field report.md/).waitFor();
 	if (before) {
 		await capture("files-before-cover");
 		await unfold();
 		await capture("files-before-expanded");
-		return;
 	}
 	await button(/Field report.md/).click();
-	const viewer = page.getByRole("dialog", { name: "File preview" });
+	const viewer = page.getByRole("dialog", { name: before ? "File preview" : /Field report.md/ });
 	const contents = viewer.getByRole("region", { name: "File contents" });
 	await contents.getByText(/Revision 3/).waitFor();
+	await readerLayout({ page, before, capture }, "report", contents);
+	if (before) return;
+	await cover();
 	await capture("files-cover");
 	await unfold();
 	await capture("files-expanded");
+	await button("Reading controls").click();
 	await viewer.getByRole("combobox").selectOption("2");
 	await contents.getByText(/Revision 2/).waitFor();
 	await button("Zoom in").click();
-	await contents.evaluate(el => { el.scrollTop = 1100; });
-	await page.waitForFunction(() => sessionStorage.getItem("view").includes("line-"));
-	const anchor = () => contents.evaluate(el => {
+	const anchor = () => page.getByRole("region", { name: "File contents" }).evaluate(el => {
 		const y = el.getBoundingClientRect().top;
 		return [...el.querySelectorAll("[data-anchor]")].find(row => row.getBoundingClientRect().bottom > y)?.dataset.anchor;
 	});
+	// A reflow can clamp a manual scroll before the first ResizeObserver callback.
+	await page.setViewportSize({ width: 320, height: 758 });
+	await metrics(false);
+	await contents.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 50; });
+	await metrics(false);
+	const nearEnd = await anchor();
+	await unfold();
+	await metrics(false);
+	assert.ok(await contents.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 1));
+	await page.setViewportSize({ width: 320, height: 758 });
+	await metrics(false);
+	assert.equal(await anchor(), nearEnd);
+	await unfold();
+	await metrics(false);
+	await contents.evaluate(el => { el.scrollTop = 1100; });
+	await metrics(false);
+	await page.waitForFunction(() => sessionStorage.getItem("view").includes("line-"));
 	const line = await anchor();
 	assert.ok(line && line !== "line-0");
 	await page.reload();
 	await contents.getByText(/Revision 2/).waitFor();
 	assert.equal(await anchor(), line);
+	const reads = () => page.evaluate(() => window.calls.filter(op =>
+		["listSessionArtifactVersions", "previewVersion"].includes(op)));
+	const original = await reads();
+	const reply = page.getByRole("textbox", { name: /^Message / });
+	await button("Reading controls").click();
+	await button("Copy").click();
+	assert.match(await page.getByLabel("Select to copy").inputValue(), /^# Creek crossings\nRevision 2/);
+	await back();
+	await button("Beside chat").click();
+	await reply.fill("Still checking the older file.");
+	await reply.press("Control+Home");
+	for (let i = 0; i < 9; i++) await reply.press("ArrowRight");
+	for (let i = 0; i < 7; i++) await reply.press("Shift+ArrowLeft");
+	await page.setViewportSize({ width: 692, height: 457 });
+	await metrics(true);
+	await capture("report-keyboard");
+	assert.equal(await anchor(), line);
+	assert.deepEqual(await reads(), original);
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
+	for (let i = 0; i < 3; i++) {
+		await cover();
+		await button("Back to evidence").waitFor();
+		assert.deepEqual(await reply.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection]),
+			[true, 2, 9, "backward"]);
+		assert.ok(await button("Send message").isDisabled());
+		await page.setViewportSize({ width: 692, height: 716 });
+		await metrics(false);
+		await page.getByText(/Revision 2 · Northern/).waitFor();
+		assert.equal(await anchor(), line);
+	}
+	assert.deepEqual(await reads(), original);
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|preview|events)/.test(op))), []);
 	await cover();
+	await button("Back to evidence").waitFor();
+	await page.reload();
+	await reply.waitFor();
+	assert.equal(await reply.inputValue(), "Still checking the older file.");
+	assert.deepEqual(await reply.evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 9]);
+	await back();
+	await page.getByText(/Revision 2 · Northern/).waitFor();
+	assert.equal(await reply.isVisible(), false);
+	assert.equal(await anchor(), line);
 	await page.waitForFunction(() => document.querySelector(".reader .reading").scrollTop > 0);
 	await back();
-	if (!before) await button(/^Choose view/).click();
+
+	// Android consumes each raster URL on its first read.
+	let requests = 0;
+	await page.route("https://appassets.androidplatform.net/preview/**", route => route.fulfill({
+		status: ++requests === 1 ? 200 : 404, headers: { "Cache-Control": "no-store" }, contentType: "image/png",
+		body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+	}));
+	await unfold();
+	await button(/Map.pdf/).click();
+	const image = page.getByRole("img", { name: /Map.pdf/ });
+	await image.evaluate(el => el.decode());
+	const loaded = await image.elementHandle();
+	const mapReads = await reads();
+	await button("Reading controls").click();
+	await button("Beside chat").click();
+	await reply.waitFor();
+	await page.getByRole("region", { name: "File contents" }).focus();
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
+	await page.getByText(/Last known data/).waitFor();
+	for (const resize of [cover, unfold, cover]) {
+		await resize();
+		await metrics(false);
+		assert.ok(await image.isVisible());
+		assert.ok(await loaded.evaluate(el => el.isConnected && el.naturalWidth > 0));
+	}
+	assert.equal(requests, 1);
+	assert.deepEqual(await reads(), mapReads);
+	await button("Close Map.pdf").click();
+	await button(/Map.pdf/).waitFor();
+	await page.reload();
+	await button(/^Choose view/).click();
 	await button("Chat").click();
-	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
+	const editor = page.getByRole("textbox", { name: /^Message / });
 	// Home alone starts at the last visual line when the reply wraps.
 	await page.setViewportSize({ width: 320, height: 758 });
 	await editor.fill("Please compare both crossings.");

@@ -5,10 +5,11 @@ import { FileComposer } from "./Attachments";
 import type { NativePort } from "./bridge";
 import { PairedClient, type FileScope } from "./client";
 import { artifactLink } from "../../packages/shared/artifacts/links";
-import { ArtifactLinks, artifactReference, type Artifact, useEvidence } from "./Evidence";
+import { ArtifactLinks, Evidence, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
 import { full, phone } from "./test/setup";
 import { Workspace } from "./Workspace";
+import { Companion } from "./Shell";
 
 const handle = "home";
 const scope: FileScope = { project: "lab", owner: "agent", instance: JSON.stringify(["agent", "1"]),
@@ -228,7 +229,7 @@ function viewer(host: string, versions: number[], version = 2) {
 		if (op === "listSessionArtifactVersions") return { body: { path: target.path, versions: versions.map(v =>
 			({ version: v, fileFingerprint: String(v).repeat(64), size: 10 })) } };
 		return { body: { kind: "text", text: "# " + host + " v" + args.version +
-			"\n<script>throw 1</script><img src='https://example.invalid'>[go](javascript:alert(1))", truncated: true } };
+			"\n<script>throw 1</script><svg onload=alert(1)></svg><img src='https://example.invalid'>[go](javascript:alert(1))", truncated: true } };
 	}, host);
 	return { client, calls, view: <Workspace handle={host} port={checkpoint}><View client={client} target={target} /></Workspace> };
 }
@@ -402,4 +403,65 @@ it("pages only through the selected queue PDF and refuses external raster URLs",
 	expect(screen.queryByRole("img")).toBeNull();
 	expect(calls.map(c => c.op)).toEqual(["downloadWorkQueueAttachment", "downloadWorkQueueAttachment"]);
 	expect(calls[1].args).toEqual({ ...calls[0].args, page: 2 });
+});
+
+it("keeps a delivered report pinned across reader modes without loading a replacement", async () => {
+	const target = { ...artifactReference(handle, link, 2)!, pinned: true, instance: JSON.stringify(["archived", "one"]),
+		fingerprint: "2".repeat(64) };
+	const active = viewer(handle, [3, 2]);
+	const view = (inline: boolean) => <Workspace handle={handle} port={checkpoint}>
+		<Evidence target={target} client={active.client} inline={inline} select={vi.fn()} />
+	</Workspace>;
+	const app = render(view(false));
+	await screen.findByText("home v2");
+	expect(screen.getByRole("dialog")).toHaveAccessibleName(/a #%2F.md.*Delivered version · v2/);
+	fireEvent.click(screen.getByRole("button", { name: "Reading controls" }));
+	expect(screen.queryByRole("combobox")).toBeNull();
+	fireEvent.click(screen.getByText("Source"));
+	for (const inline of [true, false, true]) {
+		app.rerender(view(inline));
+		expect(screen.getByText("# home v2")).toBeVisible();
+		expect(screen.getByRole("region").querySelector("script,svg,img,a,iframe")).toBeNull();
+	}
+	expect(active.calls.map(call => call.op)).toEqual(["getSession", "listSessionArtifactVersions", "previewVersion"]);
+	expect(active.calls.at(-1)?.args).toMatchObject({ version: 2, fingerprint: target.fingerprint });
+});
+
+it("resolves the same delivered version again when Task files omits its version", async () => {
+	const delivered = { ...artifactReference(handle, link, 3)!, pinned: true, instance: JSON.stringify(["archived", "one"]),
+		fingerprint: "3".repeat(64) };
+	const { client, calls } = viewer(handle, [3, 2], 3);
+	const select = vi.fn();
+	const view = (target: Artifact) => <Workspace handle={handle} port={checkpoint}>
+		<Evidence target={target} client={client} select={select} />
+	</Workspace>;
+	const app = render(view(delivered));
+	await screen.findByText("home v3");
+	app.rerender(view({ ...delivered, version: undefined, pinned: undefined }));
+	expect(select).toHaveBeenCalledWith({ ...delivered, pinned: undefined });
+	app.rerender(view(select.mock.calls[0][0]));
+	await screen.findByText("home v3");
+	expect(screen.getByRole("dialog")).toHaveAccessibleName(/Saved · v3/);
+	expect(calls.filter(c => c.op === "listSessionArtifactVersions")).toHaveLength(1);
+});
+
+it("moves a single raster between a sheet, inline reader and companion portal", async () => {
+	const src = "https://appassets.androidplatform.net/preview/" + "b".repeat(36);
+	const { client, calls } = paired(() => ({ body: { kind: "image", src, pages: 1, frameOnly: false } }));
+	const target = { handle, scope, file: "one", name: "Map.png" };
+	const pane = document.createElement("div");
+	const slot = { pane, split: true, show: vi.fn(), reply: vi.fn() };
+	const view = (mode: string) => <Workspace handle={handle} port={checkpoint}>
+		<Companion.Provider value={slot}>
+			<Evidence target={target} client={client} select={vi.fn()} alongside={mode === "portal"} inline={mode === "inline"} />
+		</Companion.Provider>
+	</Workspace>;
+	const app = render(view("sheet"));
+	const image = await screen.findByRole("img");
+	expect(image).toHaveAttribute("src", src);
+	for (const mode of ["portal", "inline", "sheet"]) {
+		app.rerender(view(mode));
+		expect((mode === "portal" ? pane : document).querySelector("img")).toBe(image);
+	}
+	expect(calls.map(c => c.op)).toEqual(["previewLocal"]);
 });

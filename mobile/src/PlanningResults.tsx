@@ -6,7 +6,7 @@ import { AcceptPlanning } from "./AcceptPlanning";
 import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
-import { useEvidence, type Artifact } from "./Evidence";
+import type { Artifact } from "./Evidence";
 import { current, currentAgents, inspectResults, linkedProposal, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
 import type { Host } from "./hosts";
 import { describe, itemTitle, type Queue } from "./queue";
@@ -151,13 +151,12 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 	</section>;
 }
 
-export function PlanningResults({ lead, nav, client, host, refreshTask, stale, recovery, teamBlocked }: Props & {
-	host: Host; recovery?: React.ReactNode; refreshTask: () => void; stale: boolean; teamBlocked?: boolean;
+export function PlanningResults({ open, lead, nav, client, host, refreshTask, stale, recovery, teamBlocked }: Props & {
+	open: (file: Artifact) => void; host: Host; recovery?: React.ReactNode; refreshTask: () => void; stale: boolean; teamBlocked?: boolean;
 }) {
 	const project = lead.projectId ?? "";
 	const scope = { project, instance: instance(lead), form: "deliveries" };
 	const queue = useQueue();
-	const { open, viewer } = useEvidence(scope, client, true);
 	const query = useLive(client, project, scope.instance, (api, signal) => workflow(api, lead, signal));
 	const task = query.value;
 	const actual = task ? current(task) : [];
@@ -227,6 +226,5 @@ export function PlanningResults({ lead, nav, client, host, refreshTask, stale, r
 			{earlier.map(result => <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} />)}
 		</>}
 		<button className="secondary" disabled={!client || waiting} onClick={refresh}>Refresh results</button>
-		{viewer}
 	</>;
 }

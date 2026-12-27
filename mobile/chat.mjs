@@ -77,12 +77,17 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();
-	const editor = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
+	const editor = page.getByRole("textbox", { name: /^Message / });
 	await editor.fill("Use the bridge and keep the ford marked closed.");
 	if (before) {
 		await capture("before-compact");
 		await unfold();
 		await capture("before-expanded");
+		await page.setViewportSize({ width: 692, height: 716 });
+		await button("Read the field report").click();
+		await page.locator(".companion").getByText(/Revision 3/).waitFor();
+		await editor.focus();
+		await capture("before-report-chat");
 		return;
 	}
 	const pane = page.getByRole("region", { name: "Conversation" });
@@ -99,6 +104,11 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await page.locator(".companion").getByText(/Revision 3/).waitFor();
 	await editor.focus();
 	await capture("chat-evidence");
+	await page.setViewportSize({ width: 692, height: 716 });
+	await capture("after-report-chat");
+	const previewReads = () => page.evaluate(() => window.calls.filter(op =>
+		["previewVersion", "listSessionArtifactVersions"].includes(op)));
+	const initialReads = await previewReads();
 	await editor.evaluate(el => el.setSelectionRange(2, 9));
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
 	await page.getByText(/Last known data/).waitFor();
@@ -108,7 +118,9 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await editor.press("Control+Enter");
 	assert.ok(await button("Queue message").isDisabled());
 	await back();
-	await page.getByRole("dialog", { name: "File preview" }).waitFor();
+	await page.getByRole("dialog", { name: /Field report.md/ }).waitFor();
+	await page.getByRole("dialog").getByText(/Revision 3/).waitFor();
+	assert.deepEqual(await previewReads(), initialReads);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
 	await page.getByRole("dialog").getByText(/Revision 3/).waitFor();
 	await back();
@@ -117,13 +129,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Read the field report").tap();
 	const companion = page.locator(".companion");
 	await companion.getByText(/Revision 3/).waitFor();
+	await button("Reading controls").click();
 	await companion.getByRole("combobox").selectOption("2");
 	await companion.getByText(/Revision 2/).waitFor();
 	await editor.focus();
 	await cover();
 	await button("Back to evidence").waitFor();
 	await button("Read the field report").tap();
-	await page.getByRole("dialog", { name: "File preview" }).getByText(/Revision 3/).waitFor();
+	await page.getByRole("dialog", { name: /Field report.md/ }).getByText(/Revision 3/).waitFor();
 	await back();
 	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
 	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);

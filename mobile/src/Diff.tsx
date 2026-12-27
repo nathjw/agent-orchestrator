@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { diffPage, lineText, quoteDiff, short, type FileDetail, type Revision, type Selection, type Source } from "./changeModel";
+import { diffPage, lineText, quoteDiff, type FileDetail, type Revision, type Selection, type Source } from "./changeModel";
 import type { PairedClient, Session } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { instance, taskRoute } from "./discovery";
@@ -37,9 +37,9 @@ function selection(node: HTMLElement | null): Selection | undefined {
 		end: last.firstChild === range.endContainer ? range.endOffset : last.textContent!.length };
 }
 
-export function Diff({ file, source, revision, scope, client, lead, nav, full, notice }: {
+export function Diff({ file, source, revision, scope, client, lead, nav }: {
 	file: FileDetail; source: Source; revision: Revision; scope: Scope; client?: PairedClient; lead: Session;
-	nav: Navigation; full: boolean; notice?: string;
+	nav: Navigation;
 }) {
 	const [page, select] = useView(scope, "diff-page", 0);
 	const { rows, pages, clipped } = useMemo(() => diffPage(file.diff, page), [file.diff, page]);
@@ -73,21 +73,25 @@ export function Diff({ file, source, revision, scope, client, lead, nav, full, n
 				project, owner: lead.id, instance: instance(lead) }, controller.signal, undefined, lead);
 			if (!acceptsMessages(chat)) throw new Error();
 			if (controller.signal.aborted || client.signal.aborted) return;
-			append({ project, instance: instance(lead), agent: lead.id, form: "chat/reply", version: identity(chat) }, text);
-			nav.open(taskRoute(lead, { tab: "Chat" }));
+			const visible = append({ project, instance: instance(lead), agent: lead.id, form: "chat/reply", version: identity(chat) }, text);
+			if (!visible) nav.open(taskRoute(lead, { tab: "Chat" }));
 		} catch { report("Can’t verify the lead conversation. Refresh before drafting."); }
 		finally { active.current = null; wait(false); }
 	}
+	const actions = canReply(lead) ? <div className="change-tools">
+		{picked && <button className="ghost" onClick={() => { window.getSelection()?.removeAllRanges(); remember(undefined); }}>Clear selection</button>}
+		<button className="ghost" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
+			<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button>
+	</div> : <small>Lead Chat unavailable. Use Desktop for feedback.</small>;
 	const binary = file.binary || /^(?:Binary files .* differ|GIT binary patch)/m.test(file.diff);
 	return <>
-		{full && <small>{source.url ? "PR #" + source.number : "Workspace"} · {short(revision.head || file.fileFingerprint)} {notice}</small>}
 		{file.diffTruncated && <p className="partial">Diff truncated by host. Inspect the rest on Desktop.</p>}
 		{clipped && <small className="partial">Long lines shortened to 4,096 characters. Quotes include visible text only.</small>}
 		{file.contentTruncated && <small>Full file content truncated</small>}
 		{binary ? <p>{file.imageMediaType || /\.(png|gif|jpe?g|webp|avif|bmp)$/i.test(file.path) ? "Binary image" : "Binary file"} · {file.size} bytes · Preview on Desktop</p> :
 			!rows.length ? <p>{file.status === "renamed" ? "Rename without text changes." : "No text hunks available."}</p> : <>
 				<Pages page={page} pages={pages} select={select} />
-				<ReadingPane label="Unified diff" scope={anchor}>
+				<ReadingPane label="Unified diff" scope={anchor} ordered>
 					<div className="patch" ref={code}>{rows.map((row, i) => {
 						const selected = picked && i >= picked.first && i <= picked.last;
 						return <div key={i} className={row.kind + (selected ? " picked" : "")} data-anchor={String(i)}>
@@ -97,13 +101,10 @@ export function Diff({ file, source, revision, scope, client, lead, nav, full, n
 							<span data-line={i}>{lineText(row)}</span>
 						</div>;
 					})}</div>
+					{!picked && actions}
 				</ReadingPane>
 				{error && <p role="alert">{error}</p>}
-				{canReply(lead) ? <div className="change-tools">
-					{picked && <button className="ghost" onClick={() => { window.getSelection()?.removeAllRanges(); remember(undefined); }}>Clear selection</button>}
-					<button className="secondary" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
-						<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button>
-				</div> : <small>Lead Chat unavailable. Use Desktop for feedback.</small>}
+				{picked && actions}
 			</>}
 	</>;
 }

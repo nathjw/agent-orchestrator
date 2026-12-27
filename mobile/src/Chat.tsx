@@ -11,8 +11,9 @@ import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, iden
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
+import { HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
-import { Confirmation, Sheet } from "./Surface";
+import { Confirmation, PortalSheets, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
@@ -338,10 +339,20 @@ export function Chat(props: Props) {
 	</div>;
 }
 
-export function CompanionChat({ pane, ...props }: Omit<Props, "row"> & { pane: HTMLDivElement | null }) {
+export function CompanionChat({ pane, hidden, row, ...props }: Omit<Props, "row"> & { pane: HTMLDivElement | null; hidden?: boolean; row?: Session }) {
+	// A dialog stays foreground even if a fold hides its conversation.
+	const [sheets, count] = useState(0);
+	const present = useCallback(() => {
+		count(n => n + 1);
+		return () => count(n => n - 1);
+	}, []);
 	return pane && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
-			<Chat row={props.lead} {...props} />
+			<PortalSheets.Provider value={present}>
+				<HeaderScope active={!hidden}>
+					<Chat row={row ?? props.lead} {...props} client={hidden && !sheets ? undefined : props.client} />
+				</HeaderScope>
+			</PortalSheets.Provider>
 		</Companion.Provider>
 	</div>, pane);
 }

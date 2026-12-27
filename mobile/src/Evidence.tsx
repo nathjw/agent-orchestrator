@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { Companion } from "./Shell";
 import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
-import { FileTextIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import { FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath } from "../../packages/shared/artifacts/deliverables";
 import { parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
@@ -136,8 +136,13 @@ export function DocumentText({ text, markdown }: { text: string; markdown: boole
 	});
 }
 
-function Reader({ api, target, version, tools = true, onConflict }: {
-	api: PairedClient; target: Target; version?: Version; tools?: boolean; onConflict?: () => void;
+// Android issues a single-use, no-store URL per raster. Keep the actual
+// image with this response while its presentation moves between panes.
+type LoadedPreview = Extract<Preview, { kind: "text" }> |
+	(Exclude<Preview, { kind: "text" }> & { image: HTMLImageElement });
+
+function usePreview({ api, target, version, tools, onConflict }: {
+	api?: PairedClient; target: Target; version?: Version; tools?: boolean; onConflict?: () => void;
 }) {
 	const local = "file" in target;
 	const saved = "download" in target;
@@ -147,24 +152,28 @@ function Reader({ api, target, version, tools = true, onConflict }: {
 		version: String(target.download.revision) } : { project: local ? target.scope.project : target.project, form: "preview",
 		instance: local ? target.file : JSON.stringify([target.sessionId, target.instance, name]),
 		version: version && version.version + "/" + version.fileFingerprint };
-	const [zoom, scale] = useView(scope, "zoom", 100);
 	const [page, turn] = useView(scope, "page", 1);
-	const [source, showSource] = useView(scope, "source", false);
-	const [data, set] = useState<{ page: number; value?: Preview; error?: string }>();
+	const key = JSON.stringify([target.handle, scope, page, local && target.scope, version?.size,
+		!local && !saved && target.artifactId]);
+	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview; error?: string }>();
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
+		if (!api || !local && !saved && !version) return;
+		const client = api;
 		const controller = new AbortController();
 		const { signal } = controller;
 		set(undefined);
 		async function load() {
 			if (version && version.size > 16 * 1048576) throw new HostError("previewVersion", 413);
-			const { body } = saved ? await api.read("downloadWorkQueueAttachment", { ...target.download, page }, signal) :
-				local ? await api.read("previewLocal", { scope: target.scope, file: target.file, page }, signal) :
-				await api.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
+			const { body } = saved ? await client.read("downloadWorkQueueAttachment", { ...target.download, page }, signal) :
+				local ? await client.read("previewLocal", { scope: target.scope, file: target.file, page }, signal) :
+				await client.read("previewVersion", { path: name, sessionId: target.sessionId, version: version!.version,
 					fingerprint: version!.fileFingerprint, size: version!.size, page }, signal);
 			if (body.kind !== "text" && !/^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(body.src))
 				throw new Error("Invalid preview");
-			if (!signal.aborted && !api.signal.aborted) set({ page, value: body });
+			if (signal.aborted || client.signal.aborted) return;
+			set({ generation: client.scope.generation, key,
+				value: body.kind === "text" ? body : { ...body, image: new Image() } });
 		}
 		load().catch(error => {
 			if (signal.aborted || api.signal.aborted) return;
@@ -172,75 +181,135 @@ function Reader({ api, target, version, tools = true, onConflict }: {
 				onConflict();
 				return;
 			}
-			set({ page, error: errorLabel(error, saved) });
+			set({ generation: client.scope.generation, key, error: errorLabel(error, saved) });
 		});
 		return () => controller.abort();
-	}, [api, page, attempt]);
-	if (!data || data.page !== page) return <p role="status">Loading preview…</p>;
+	}, [api, key, attempt]);
+	if (!data || data.key !== key || api && api.scope.generation !== data.generation)
+		return api ? <p role="status">Loading preview…</p> : null;
 	const content = data.value;
-	if (!content) return <><p role="alert">{data.error}</p><button onClick={() => retry(attempt + 1)}>Retry preview</button></>;
+	if (!content) return <><p role="alert">{data.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></>;
 	const markdown = saved && target.download.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name);
+	return <PreviewContents {...{ scope, content, markdown, tools }} name={name} page={page} turn={turn}
+		offline={!api} expire={() => set(current => current === data ?
+			{ generation: data.generation, key, error: "Preview expired." } : current)} />;
+}
+
+export function PreviewContents({ scope, content, markdown, tools, name, page = 1, turn, offline, expire }: {
+	scope: Scope; content: LoadedPreview; markdown: boolean; tools?: boolean; name: string; page?: number;
+	turn?: (value: number) => void; offline?: boolean; expire?: () => void;
+}) {
+	const [zoom, scale] = useView(scope, "zoom", 100);
+	const [source, showSource] = useView(scope, "source", false);
+	const [copy, copying] = useState(false);
 	return <>
-		<div className="reader-tools" hidden={!tools && content.kind !== "pdf"}>
-			<button hidden={!tools} className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
-			<button hidden={!tools} className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
-			<button hidden={!tools} className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
-			{content.kind === "pdf" && <>
-				<button className="ghost" disabled={page <= 1} onClick={() => turn(page - 1)}>Previous</button>
-				<span>Page {page} of {content.pages}</span>
-				<button className="ghost" disabled={page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
-			</>}
+		{content.kind === "pdf" && turn && <div className="reader-tools">
+			<button className="ghost" disabled={offline || page <= 1} onClick={() => turn(page - 1)}>Previous</button>
+			<span>Page {page} of {content.pages}</span>
+			<button className="ghost" disabled={offline || page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
+		</div>}
+		<div className="reader-tools" hidden={!tools}>
+			<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
+			<button className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
+			<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
 			{markdown && content.kind === "text" && <button className="ghost" onClick={() => showSource(!source)}>
 				{source ? "Markdown" : "Source"}</button>}
+			{content.kind === "text" && <button className="ghost" onClick={() => copying(true)}>Copy</button>}
 		</div>
+		{copy && content.kind === "text" && <Sheet title="Copy preview" close={() => copying(false)}>
+			<label>Select to copy{content.truncated && " · Partial preview"}<textarea readOnly value={content.text} onFocus={e => e.target.select()} /></label>
+		</Sheet>}
 		{content.kind === "text" && content.truncated && <p className="partial" role="alert">
 			Partial preview · First 96 KiB only. Review the full evidence on Desktop before deciding.</p>}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
-		<ReadingPane scope={{ ...scope, agent: String(page) }} label="File contents">
+		<ReadingPane scope={turn ? { ...scope, agent: String(page) } : scope} label="File contents" ordered>
 			{content.kind === "text" ? <article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
 				<DocumentText text={content.text} markdown={markdown && !source} />
-			</article> : <img className="page-image" style={{ width: zoom + "%" }} alt={name + " · Page " + page}
-				src={content.src} onError={() => set({ page, error: "Preview expired." })} />}
+			</article> : <div ref={node => {
+				if (!node) return;
+				const { image } = content;
+				image.className = "page-image";
+				image.alt = name + " · Page " + page;
+				image.style.width = zoom + "%";
+				image.onerror = expire ?? null;
+				if (!image.hasAttribute("src")) image.src = content.src;
+				if (image.parentNode !== node) node.replaceChildren(image);
+				return () => { image.onerror = null; };
+			}} />}
 		</ReadingPane>
 	</>;
 }
 
-function SavedFile({ api, target, select }: { api: PairedClient; target: Artifact; select: (target: Artifact) => void }) {
-	const { sessionId, project, path } = target;
-	const history = useLive(api, project, JSON.stringify(api.key(sessionId, path, target.instance ?? "", target.artifactId ?? "")),
-		(client, signal) => versions(client, target, signal));
+// Keep the verified bytes above the sheet/companion boundary. Changing
+// presentation must neither download a new page nor substitute another pin.
+function FilePreview({ client, target, select, pane, inline, action }: {
+	client?: PairedClient; target: Artifact | LocalFile; select: (target?: Artifact) => void;
+	pane?: HTMLDivElement | null; inline?: boolean; action?: ReactNode;
+}) {
+	const [tools, showTools] = useState(false);
+	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
+	const file = "file" in target ? undefined : target;
+	const connection = useRef(client?.scope);
+	if (client) connection.current = client.scope;
+	const history = useLive(file ? api : undefined, file?.project ?? "",
+		JSON.stringify([connection.current, file?.handle, file?.sessionId, file?.path, file?.artifactId, file?.instance]),
+		(client, signal) => versions(client, file!, signal));
 	const record = history.value;
 	const rows = record?.versions ?? [];
-	const current = rows.find(row => target.version !== undefined ? row.version === target.version :
-		!(target.fingerprint || record?.current) || row.fileFingerprint === (target.fingerprint || record?.current));
-	const pinned = current && (!target.fingerprint || current.fileFingerprint === target.fingerprint) ? current : undefined;
+	const current = file && rows.find(row => file.version !== undefined ? row.version === file.version :
+		!(file.fingerprint || record?.current) || row.fileFingerprint === (file.fingerprint || record?.current));
+	const pinned = current && (!file?.fingerprint || current.fileFingerprint === file.fingerprint) ? current : undefined;
 	function choose(row: Version) {
-		select({ ...target, artifactId: record!.artifactId, path: record!.path, version: row.version, instance: record!.owner, fingerprint: row.fileFingerprint });
+		if (file && record) select({ ...file, artifactId: record.artifactId, path: record.path, version: row.version,
+			instance: record.owner, fingerprint: row.fileFingerprint });
 	}
 	useEffect(() => {
-		if (pinned && (!target.fingerprint || !target.instance || !target.version)) choose(pinned);
-	}, [record, pinned]);
-	if (!record && !history.error) return <p role="status">Checking saved versions…</p>;
-	return <>
-		<small>{project || "General Chat"} / {sessionId} / {path}</small>
-		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button onClick={history.refresh}>Retry</button></>}
-		{target.pinned && pinned && <strong>Delivered version · v{pinned.version} · {sizeLabel(pinned.size)}</strong>}
-		{!target.pinned && rows.length > 0 && <label className="version">Saved version
-			<select value={pinned?.version ?? ""} onChange={e => {
-				const row = rows.find(v => String(v.version) === e.target.value);
-				if (row) choose(row);
-			}}>
-				{!pinned && <option disabled value="">Unavailable</option>}
-				{rows.map((row, index) => <option value={row.version} key={row.version}>
-					v{row.version}{index === 0 ? " · Latest saved" : ""} · {sizeLabel(row.size)}</option>)}
-			</select></label>}
-		{record && !pinned && <p role="alert">{target.version ? "Version " + target.version : "This revision"} is unavailable.
+		if (file && pinned && (!file.fingerprint || !file.instance || !file.version)) choose(pinned);
+	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
+	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
+	const preview = usePreview({ api: ready ? api : undefined,
+		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
+	const name = "file" in target ? target.name : record?.path ?? target.path;
+	const subtitle = file ? (file.pinned ? "Delivered version" : "Saved") +
+		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
+	const controls = <button className="ghost" aria-label="Reading controls" aria-expanded={tools}
+		onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button>;
+	const close = () => select(undefined);
+	const content = <div className="reader">
+		{tools && <>
+			{action && <div onClick={() => showTools(false)}>{action}</div>}
+			{file && <small>{file.project || "General Chat"} / {file.sessionId} / {name}</small>}
+		</>}
+		{file && !file.pinned && rows.length > 0 && (tools || !pinned) &&
+			<label className="version">Saved version
+				<select disabled={!api} value={pinned?.version ?? ""} onChange={e => {
+					const row = rows.find(v => String(v.version) === e.target.value);
+					if (row) choose(row);
+				}}>
+					{!pinned && <option disabled value="">Unavailable</option>}
+					{rows.map((row, index) => <option value={row.version} key={row.version}>
+						v{row.version}{index === 0 ? " · Latest saved" : ""} · {sizeLabel(row.size)}</option>)}
+				</select>
+			</label>}
+		{!api && <p role="status">Offline · Reconnect to the original host to check this file.</p>}
+		{history.error && <><p role="alert">{errorLabel(history.error)}</p><button disabled={!api} onClick={history.refresh}>Retry</button></>}
+		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
+		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
 			No other version was substituted.</p>}
 		{pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
-		{pinned && target.fingerprint && target.version && target.instance && <Reader api={api}
-			key={JSON.stringify(api.key(sessionId, path, String(pinned.version), pinned.fileFingerprint))}
-			target={{ ...target, path: record!.path }} version={pinned} />}
-	</>;
+		{ready && (!client || api) && preview}
+	</div>;
+	if (!pane && !inline) return <Sheet title={name} subtitle={subtitle} close={close} tools={controls}>{content}</Sheet>;
+	const reader = <div className="beside-reader">
+		<div className="bar file-heading"><h2><bdi>{name}</bdi><small>{subtitle}</small></h2>{controls}
+			<button className="ghost" aria-label={"Close " + name} onClick={close}><XIcon /></button></div>
+		{content}
+	</div>;
+	return pane ? createPortal(reader, pane) : reader;
+}
+
+function QueueContents(props: Parameters<typeof usePreview>[0]) {
+	return usePreview(props);
 }
 
 function QueueReader({ client, target, queue, select }: {
@@ -267,7 +336,7 @@ function QueueReader({ client, target, queue, select }: {
 				large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
 				!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 					<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
-				<Reader api={client} key={JSON.stringify([client.scope, d])} target={target} tools={tools} onConflict={() => {
+				<QueueContents api={client} key={JSON.stringify([client.scope, d])} target={target} tools={tools} onConflict={() => {
 					// An integrity conflict may leave the descriptor unchanged. Keep
 					// this selection invalid across refreshes until the user reopens it.
 					select({ ...target, invalid: true });
@@ -277,11 +346,12 @@ function QueueReader({ client, target, queue, select }: {
 	</Sheet>;
 }
 
-export function Evidence({ client, target, select, alongside, queue }: {
+export function Evidence({ client, target, select, alongside, queue, inline, action }: {
+	inline?: boolean; action?: ReactNode;
 	client?: PairedClient; target: Target; select: (next?: Target) => void; alongside?: boolean; queue?: QueueSelection;
 }) {
 	const slot = useContext(Companion);
-	const pane = alongside && slot?.pane;
+	const pane = alongside && (slot?.split || slot?.reveal) ? slot.pane : undefined;
 	const close = () => select(undefined);
 	const latest = useRef(close);
 	latest.current = close;
@@ -295,15 +365,7 @@ export function Evidence({ client, target, select, alongside, queue }: {
 		};
 	}, [pane]);
 	if ("download" in target) return <QueueReader client={client} target={target} queue={queue} select={select} />;
-	const content = <div className="reader">
-			{!client || client.scope.handle !== target.handle ? <p role="status">Reconnect to the original host to view this file.</p> :
-				"file" in target ? <><strong>{target.name}</strong><Reader key={JSON.stringify(client.key(target.file))} api={client} target={target} /></> :
-					<SavedFile api={client} target={target} select={select} />}
-		</div>;
-	return pane ? createPortal(<div className="beside-reader">
-		<div className="bar"><strong>File preview</strong><button className="ghost" onClick={close}>Close</button></div>
-		{content}
-	</div>, pane) : <Sheet title="File preview" close={close}>{content}</Sheet>;
+	return <FilePreview {...{ client, target, select, pane, inline, action }} />;
 }
 
 export function useEvidence(scope: Scope, client?: PairedClient, alongside = false, queue?: QueueSelection) {

@@ -9,13 +9,13 @@ import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
 import { useState } from "react";
 import { QueueEditor } from "./QueueEditor";
-import { useEvidence } from "./Evidence";
+import { useEvidence, type Artifact } from "./Evidence";
 import { Team } from "./Team";
 import { TaskControls, Usage } from "./TaskControls";
 import { Changes } from "./Changes";
 import { Chat } from "./Chat";
 import { WorkflowRun } from "./WorkflowRun";
-import { Results, useQueueEdits } from "./FileScreens";
+import { ResultReader, Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, archived, hasChatPin, instance, presentation, supportsTarget, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
@@ -151,6 +151,14 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		!!query.value?.lead.queueOwned && ["Summary", "Details"].includes(target.tab)));
 	const related = queue?.view?.items.filter(i => i.leadSessionId === target.sessionId || i.raisedByAgent?.sessionId === row?.id && !!row);
 	const scope = { project, instance: target.instance, agent: target.agentInstance ?? target.agent, form: target.tab, version: target.version };
+	const resultScope = { project, instance: target.agentInstance ?? target.instance, form: "results" };
+	const [file, selectFile] = useView<Artifact | undefined>(resultScope, "evidence", undefined);
+	const [delivery, selectDelivery] = useView<Artifact | undefined>({ ...resultScope, form: "deliveries" }, "evidence", undefined);
+	const selected = file ?? delivery;
+	function openFile(next: Artifact) {
+		selectFile(next.pinned ? undefined : next);
+		selectDelivery(next.pinned ? next : undefined);
+	}
 	if (!row) return <ReadingPane scope={scope} label="Task details">
 		<ScreenHeader title={target.agent} state={target.tab} />
 		{query.loading || client && !query.error ? <p role="status">Loading task…</p> : <>
@@ -169,7 +177,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
 	if (lead.kind === "worker") tabs.push("Team", "Details");
 	tabs.push("Summary");
-	const heading = nav.foldedReply || target.tab === "Team" || target.tab === "Details" ? lead : row;
+	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" || target.tab === "Details" ? lead : row;
 	const fullView = supportsTarget(target, row) && tabs.includes(target.tab) &&
 		!(row.taskParentId && (target.tab === "Changes" || target.tab === "Run"));
 	const status = presentation(heading);
@@ -265,12 +273,15 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 							</button>)}
 						{unavailable && <p>Task agents unavailable.</p>}
 					</> :
-					target.tab === "Results" ? <Results recovery={recovery} row={row} host={host} client={client} nav={nav}
+					target.tab === "Results" ? <Results open={openFile} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!!query.error || !!query.loading}
 						teamBlocked={unavailable || agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
 				{fullView && (target.tab === "Summary" || target.tab === "Details") && <div className="task-utilities">{tools}</div>}
 			</section>
 		</ReadingPane>}
+		{fullView && target.tab === "Results" && selected &&
+			<ResultReader {...{ row, lead, host, client, nav }} stale={!!query.error} file={selected}
+				select={file ? selectFile : selectDelivery} />}
 	</>;
 }
 
