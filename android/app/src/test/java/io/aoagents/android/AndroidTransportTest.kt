@@ -99,8 +99,9 @@ class AndroidTransportTest {
                 val payload = mapOf("title" to "Try", "prompt" to "Check", "category" to "bug", "draft" to true,
                     "parallelisable" to true, "laneId" to original, "dependencyIds" to emptyList<String>(),
                     "settings" to view()["defaults"]!!)
-                val file = documents.import(FileScope.parse(host.handle, queueScope), "queue.txt", "text/plain",
-                    "queue notes".byteInputStream(), Work())
+                val markdown = "# Creek survey\n".padEnd(70042, 'x')
+                val file = documents.import(FileScope.parse(host.handle, queueScope), "Field report.md", "text/markdown",
+                    markdown.byteInputStream(), Work())
                 var queueFile = emptyList<Map<*, *>>()
                 fun writeItem(edit: Boolean, status: Int) {
                     val id = (++queueID).toString()
@@ -121,7 +122,23 @@ class AndroidTransportTest {
                 }
                 writeItem(false, 201)
                 writeItem(false, 201)
+                val reviewed = queue("getWorkQueueItem", mapOf("itemId" to "wq-mobile"))["item"] as Map<*, *>
+                val savedFile = (reviewed["attachments"] as List<*>).single() as Map<*, *>
+                val read = mapOf("itemId" to reviewed["id"]!!, "revision" to reviewed["revision"]!!,
+                    "createdAt" to reviewed["createdAt"]!!, "attachmentId" to savedFile["path"]!!,
+                    "name" to savedFile["name"]!!, "mimeType" to savedFile["mimeType"]!!,
+                    "bytes" to savedFile["bytes"]!!, "page" to 1)
+                // No picker descriptor is available to a second client.
+                documents.remove(file.scope, file.id)
+                val download = "downloadWorkQueueAttachment"
+                val contents = queue(download, read)
+                assertEquals(markdown, contents["text"])
+                assertEquals(false, contents["truncated"])
+                assertEquals(reviewed, queue("getWorkQueueItem", mapOf("itemId" to "wq-mobile"))["item"])
+                send("710", download, read + mapOf("projectId" to "lab", "name" to "other.md"))
+                assertEquals("STALE", next("710")["failure"])
                 writeItem(true, 200)
+                assertEquals("WORK_QUEUE_CHANGED", queue(download, read, 409)["code"])
                 writeItem(true, 409)
                 assertEquals("Updated", ((view()["items"] as List<*>).single() as Map<*, *>)["title"])
                 queue("deleteWorkQueueLane", mapOf("laneId" to original), 409)
@@ -177,6 +194,7 @@ class AndroidTransportTest {
                 queue("cancelWorkQueueItem", second + ("body" to mapOf("revision" to revision(second))), 409)
                 queue("deleteWorkQueueItem", second + ("revision" to revision(second)))
                 queue("deleteWorkQueueItem", first + ("revision" to revision(first)))
+                queue(download, read, 404)
                 pause(false)
                 queue("deleteWorkQueueLane", lane)
                 assertEquals(1, (view()["lanes"] as List<*>).size)

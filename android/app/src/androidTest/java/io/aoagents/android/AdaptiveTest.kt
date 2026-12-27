@@ -21,6 +21,10 @@ import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import okhttp3.Headers
+import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 import org.junit.Test
 
 // Keep one accessibility connection across each sequence. Attaching a new
@@ -179,6 +183,18 @@ class AdaptiveTest {
                 check(previews.take(src + "?wrong") == null)
                 requireNotNull(previews.take(src)).data.use { check(it.read() == 137) }
                 check(previews.take(src) == null)
+
+                val mime = if (name.endsWith(".pdf")) "application/pdf" else "image/png"
+                val digest = bytes.toByteString().sha256().hex()
+                val key = "$digest:$name:$mime".encodeUtf8().sha256().hex()
+                val queue = QueueFile("attachment-$key.${name.substringAfterLast('.')}", mime)
+                val headers = Headers.headersOf("Content-Length", bytes.size.toString(), "ETag", "\"$digest\"",
+                    "Content-Type", "application/octet-stream")
+                val saved = previews.download(Preview(name, 0, null, bytes.size, queue),
+                    Buffer().write(bytes), Work("current"), headers)
+                check(saved["kind"] == result["kind"])
+                previews.clear("previous")
+                requireNotNull(previews.take(saved["src"] as String)).data.use { check(it.read() == 137) }
             }
             check(runCatching { render("bad.pdf", "%PDF-invalid".toByteArray()) }.exceptionOrNull() is Failure)
         } finally {
