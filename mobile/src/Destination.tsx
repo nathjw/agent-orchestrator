@@ -57,7 +57,10 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const edit = !!target.edit && (item && editable || editing && latest !== undefined);
 	function advance(row: NonNullable<typeof item>, saved: boolean) {
 		setSavedRevision(saved ? String(row.revision) : undefined);
-		nav.replace({ ...target, item: row.id, revision: String(row.revision), createdAt: row.createdAt, edit: !saved && eligibility(row).editable });
+		// Saving conflicted edits as a separate draft changes the return row.
+		const fromCreation = target.fromCreation || (saved && row.id !== target.item);
+		nav.replace({ ...target, item: row.id, revision: String(row.revision), createdAt: row.createdAt,
+			fromCreation, edit: !saved && eligibility(row).editable });
 	}
 	return <ReadingPane scope={scope} label="Work item">
 		<ScreenHeader title="Work item" state={item ? describe(item, !!queue?.view?.queue.running).phase + " · " + item.id : target.item}>

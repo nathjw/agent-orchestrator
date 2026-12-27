@@ -268,6 +268,8 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await status(/Draft · Revision 2/);
 		const id = await page.evaluate(() => window.editorLab.items.find(i => i.title === "Check route").id);
 		await back();
+		await settle();
+		await checkReturnedRow(row(id), "new draft after editing");
 		await tap("Work item");
 		await field("Title").fill("Publish route");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Share the verified route.");

@@ -7,6 +7,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	const proposal = page.locator('[data-anchor="contrast"]');
 	const field = name => page.getByLabel(name, { exact: true });
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 	// Restore the previous FileComposer format after Desktop deleted its source.
 	await proposal.waitFor();
 	await page.evaluate(() => {
@@ -32,7 +33,6 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	if (!before) {
 		const pane = page.getByRole("region", { name: "Queue briefs" });
 		const summary = page.getByText("Phone copies (2)");
-		const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
 		await summary.waitFor();
 		await page.setViewportSize({ width: 351, height: 400 });
 		await settle();
@@ -145,6 +145,12 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button("Copy my edits").click();
 	await button("Prepare draft").click();
 	await button(/Remove Crossings.csv.*1 of/).click();
+	// Fill the first page of Build. The copy keeps the original's title.
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		const template = items.find(i => i.id === "tiles");
+		for (let i = 0; i < 27; i++) items.push({ ...template, id: "tile-" + i, position: i + 2 });
+	});
 	await button("Save draft").click();
 	await page.getByText(/Draft · Revision 1/).first().waitFor();
 	const first = await page.evaluate(() => window.editorLab.writes);
@@ -154,7 +160,17 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.equal(first[0].body.settings.maxCostUsd, 45);
 	assert.equal(first[0].body.settings.workflowPublisher, undefined);
 	assert.deepEqual(first[0].ids, ["one", "two"]);
+	const copyId = "wq-" + first[0].body.clientRequestId;
 	await back();
+	const copy = page.locator('[data-anchor="' + copyId + '"]');
+	await copy.waitFor();
+	await settle();
+	assert.equal(await page.evaluate(() => document.activeElement.dataset.anchor), copyId);
+	assert.equal(await copy.locator(".queue-index").innerText(), "31");
+	assert.ok(await copy.evaluate(el => {
+		const row = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
+		return row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
+	}));
 	await cover();
 	await button("Research lane options").click();
 	await button("New draft").click();
