@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { measure } from "./navigation.mjs";
+import { measure } from "./screen-space.mjs";
 
 // Run inside default discovery. Both bundles use the same synthetic host,
 // project names, request count and group costs.

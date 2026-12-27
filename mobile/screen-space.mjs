@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+
+export async function settle(page) {
+	await page.evaluate(async () => {
+		await document.fonts.ready;
+		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	});
+}
+
+// The WebView is already inset by WindowGeometry. Work in CSS pixels, inside
+// the viewport and every clipping ancestor's client box. Never sum panes.
+async function inspect(el, { label, marker }) {
+	const identity = el.closest("[data-anchor]")?.dataset.anchor;
+	await document.fonts.ready;
+	await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+	if (!el.isConnected || identity !== el.closest("[data-anchor]")?.dataset.anchor) throw new Error("Screen changed during measurement");
+	const shown = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+	const hit = (node, x, y) => node.contains(document.elementFromPoint(x, y));
+	const exposed = (node, { left, right, top, bottom }) => shown(node) && right > left && bottom > top &&
+		[left + 4, (left + right) / 2, right - 4].every(x =>
+			[top + 4, (top + bottom) / 2, bottom - 4].every(y => hit(node, x, y))) &&
+		[top + 2, bottom - 2].every(y => hit(node, (left + right) / 2, y));
+	const rect = el.getBoundingClientRect();
+	let { top, bottom, left, right } = rect;
+	for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+		const style = getComputedStyle(p);
+		const box = p.getBoundingClientRect();
+		if (style.overflowY !== "visible") {
+			top = Math.max(top, box.top + p.clientTop);
+			bottom = Math.min(bottom, box.top + p.clientTop + p.clientHeight);
+		}
+		if (style.overflowX !== "visible") {
+			left = Math.max(left, box.left + p.clientLeft);
+			right = Math.min(right, box.left + p.clientLeft + p.clientWidth);
+		}
+		if (p.matches(":modal")) break;
+	}
+	top = Math.max(0, top);
+	left = Math.max(0, left);
+	bottom = Math.min(innerHeight, bottom);
+	right = Math.min(innerWidth, right);
+	const editor = label === "Editor";
+	const scope = editor ? el.closest("dialog") : document;
+	const bars = [...scope.querySelectorAll(editor ? ".sheet-content > .bar" : "header")];
+	const controls = [...scope.querySelectorAll(editor ? ".sheet-content > .bar button, .sheet-content > .actions button" : "header button")];
+	const touch = controls.length >= 3 && controls.every(button => {
+		const r = button.getBoundingClientRect();
+		if (r.width < 48 || r.height < 48 || !shown(button)) return false;
+		// The editor actions have rounded corners. Probe the four sides.
+		return editor ? [r.left + 2, r.right - 2].every(x => hit(button, x, r.top + r.height / 2)) &&
+			[r.top + 2, r.bottom - 2].every(y => hit(button, r.left + r.width / 2, y)) :
+			[r.left + 2, r.right - 2].every(x => [r.top + 2, r.bottom - 2].every(y => hit(button, x, y)));
+	});
+	// Reject even a partial overlay between edge probes. Include fixed
+	// descendants (a floating action can itself belong to the transcript).
+	let overlaps = 0;
+	for (const node of scope.querySelectorAll("*")) {
+		if (node.contains(el) || !["fixed", "sticky", "absolute"].includes(getComputedStyle(node).position)) continue;
+		const r = node.getBoundingClientRect();
+		const x = Math.max(left, r.left), y = Math.max(top, r.top);
+		const w = Math.min(right, r.right) - x, h = Math.min(bottom, r.bottom) - y;
+		if (w <= 1 || h <= 1 || !shown(node) || !hit(node, x + w / 2, y + h / 2)) continue;
+		// Keep the larger contiguous unobstructed band for baseline reports.
+		// Any overlay fails the current build even if that band is tall enough.
+		overlaps++;
+		if (y - top >= bottom - (y + h)) bottom = y;
+		else top = y + h;
+	}
+	const content = marker ? el.querySelector(marker) : el;
+	const range = new Range();
+	if (content) range.selectNodeContents(content);
+	const line = range.getClientRects()[0];
+	const unscaled = node => {
+		for (let p = node; p; p = p.parentElement) {
+			const style = getComputedStyle(p);
+			if (Number(style.zoom) !== 1 || style.scale !== "none" ||
+				style.transform !== "none" && new DOMMatrix(style.transform).a !== 1) return false;
+		}
+		return true;
+	};
+	const font = node => node ? parseFloat(getComputedStyle(node).fontSize) : 0;
+	return {
+		window: [innerWidth, innerHeight], header: bars[0]?.offsetHeight ?? 0, headers: bars.length,
+		extra: scope.querySelectorAll(".frame > nav, footer, .primary > .bar, .primary > .tabs, .master > .tabs, nav[aria-label=Main]").length,
+		touch, overlaps, y: label === "Brief" ? range.getClientRects()[0]?.top : rect.top,
+		left, width: right - left, visible: Math.max(0, bottom - top),
+		edges: exposed(el, { left, right, top, bottom }),
+		font: font(content), unscaled: unscaled(content), title: font(bars[0]?.querySelector("strong, h2")),
+		text: editor ? !el.readOnly && !el.disabled && el.value.length > 0 :
+			!!line && line.top >= top && line.bottom <= bottom && !!content.innerText.trim() && exposed(content, line),
+	};
+}
+
+export async function measure(label, locator, before = false, marker) {
+	const m = await locator.evaluate(inspect, { label, marker });
+	const [width, height] = m.window;
+	const min = { Chat: height === 457 ? .7 : .8, Reconnecting: .75, Completed: .9, Editor: .4 }[label];
+	const max = { Tasks: 96, Inbox: 96, Queue: 120, Single: 120, Brief: 165 }[label];
+	console.log(label, JSON.stringify(m));
+	if (!before) {
+		assert.equal(m.headers, 1);
+		assert.ok(m.header >= 48 && m.header <= 56);
+		assert.equal(m.extra, 0);
+		assert.ok(m.touch && m.edges && !m.overlaps);
+		assert.ok(m.title >= 16 && m.unscaled);
+		if (marker || label === "Editor") {
+			assert.ok(m.text);
+			assert.ok(m.font >= (["Tasks", "Inbox", "Queue", "Single"].includes(label) ? 15 : 16));
+		}
+		if (max) assert.ok(m.y >= m.header && m.y <= max);
+		if (["Queue", "Single", "Tasks", "Inbox"].includes(label)) assert.ok(m.visible >= 48 && m.width >= 48);
+		if (min) assert.ok(m.visible >= height * min);
+		if (label === "Chat") assert.equal(m.y, m.header);
+		if (label === "Completed") assert.equal(m.header, 52);
+		if (["Chat", "Completed", "Reconnecting"].includes(label)) assert.equal(m.width, width);
+	}
+	return { header: m.header, y: m.y, width: m.width, visible: m.visible, font: m.font,
+		obstructions: m.overlaps, minHeight: min && Math.ceil(min * height), maxY: max };
+}

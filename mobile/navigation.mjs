@@ -1,3 +1,4 @@
+import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // Compare the same production bridge fixtures with the base bundle. Count
@@ -139,54 +140,4 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	await back();
 	await item.waitFor();
 	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.chatWrites]), [[], []]);
-}
-
-export async function measure(label, locator, before = false) {
-	await locator.evaluate(async () => {
-		await document.fonts.ready;
-		await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-	});
-	const metrics = await locator.evaluate(el => {
-		let { top, bottom, left, right } = el.getBoundingClientRect();
-		for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-			if (getComputedStyle(parent).overflowY === "visible") continue;
-			const box = parent.getBoundingClientRect();
-			top = Math.max(top, box.top);
-			bottom = Math.min(bottom, box.bottom);
-		}
-		top = Math.max(0, top);
-		bottom = Math.min(innerHeight, bottom);
-		const hit = (node, x, y) => node.contains(document.elementFromPoint(x, y));
-		const controls = [...document.querySelectorAll("header button")].map(button => {
-			const r = button.getBoundingClientRect();
-			return r.width >= 48 && r.height >= 48 && [r.left + 2, r.right - 2].every(x =>
-				[r.top + 2, r.bottom - 2].every(y => hit(button, x, y)));
-		});
-		return {
-			window: [innerWidth, innerHeight], header: document.querySelector("header").offsetHeight,
-			headers: document.querySelectorAll("header").length,
-			extra: document.querySelectorAll(".frame > nav, footer, .primary > .bar, .primary > .tabs, .master > .tabs").length,
-			touch: controls.length >= 3 && controls.every(Boolean),
-			y: Math.round(top), visible: Math.round(bottom - top),
-			edges: [top + 2, bottom - 2].every(y => hit(el, (left + right) / 2, y)),
-		};
-	});
-	console.log(label, JSON.stringify(metrics));
-	if (!before) {
-		assert.equal(metrics.headers, 1);
-		assert.ok(metrics.header >= 48 && metrics.header <= 56);
-		assert.equal(metrics.extra, 0);
-		assert.ok(metrics.touch && metrics.edges);
-		if (label === "Tasks") assert.ok(metrics.y <= 96);
-		if (label === "Queue") assert.ok(metrics.y <= 120);
-		if (label === "Chat") {
-			assert.equal(metrics.y, metrics.header);
-			assert.ok(metrics.visible / metrics.window[1] >= (metrics.window[1] === 457 ? .7 : .8));
-		}
-		if (label === "Reconnecting") assert.ok(metrics.visible / metrics.window[1] >= .75);
-		if (label === "Completed") {
-			assert.equal(metrics.header, 52);
-			assert.ok(metrics.visible / metrics.window[1] >= .9);
-		}
-	}
 }

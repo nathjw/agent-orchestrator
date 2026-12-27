@@ -105,7 +105,12 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	await page.waitForFunction(() => ["getProjectWorkQueue", "listProjects", "getInbox"].every(op => window.calls.includes(op)));
 	report.burst = await page.evaluate(() => window.calls);
 	console.log(JSON.stringify(report));
-	if (process.env.AO_CAPTURE) await writeFile(join(process.env.AO_CAPTURE, prefix + "metrics.json"), JSON.stringify(report, null, 2));
+	if (process.env.AO_CAPTURE) {
+		const counts = calls => Object.fromEntries([...new Set(calls)].map(op => [op, calls.filter(call => call === op).length]));
+		await writeFile(join(process.env.AO_CAPTURE, prefix + "metrics.json"), JSON.stringify({
+			...report, startup: counts(report.startup), burst: counts(report.burst),
+		}, null, 2));
+	}
 	assert.deepEqual(report.burst.sort(), ["getInbox", "getProjectWorkQueue", "listProjects"]);
 	assert.equal(report.chat.rows, 180);
 	assert.equal(report.queue.rows, before ? 151 : 150); // Search moved to the header. Still 150 of 961 history entries.
@@ -113,6 +118,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		// One binary search and one offset read per step, allowing a final reflow.
 		assert.ok(sample.rects <= 26 * (Math.ceil(Math.log2(sample.rows + 1)) + 1));
 	}
+	assert.equal(report.chat.reads, 0);
 	assert.equal(report.queue.reads, 0);
 	assert.equal(report.startup.filter(op => op === "events").length, 1);
 	assert.equal(report.startup.filter(op => op === "listProjects").length, 1);

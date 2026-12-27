@@ -1,4 +1,4 @@
-import { measure } from "./navigation.mjs";
+import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // All data stays inside the isolated browser fixture.

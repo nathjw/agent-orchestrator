@@ -1,4 +1,5 @@
 import { checkProjects } from "./projects.mjs";
+import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
@@ -32,9 +33,10 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
+	const screens = process.argv.includes("--screens");
 	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
-	const chat = navigation || budget || process.argv.includes("--chat");
+	const chat = screens || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -46,12 +48,12 @@ try {
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
-	const editor = saved || drafts || management || process.argv.includes("--editor");
+	const editor = screens || saved || drafts || management || process.argv.includes("--editor");
 	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
-	if (chat) await page.addInitScript(chatHost);
+	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
 	if (budget) await page.emulateMedia({ reducedMotion: "reduce" });
 	const capture = async name => {
@@ -67,9 +69,9 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, map }) => {
+	await page.addInitScript(({ files, map, screens }) => {
 		const handle = "a".repeat(36);
-		const host = { handle, label: "Linux lab", status: "ONLINE", address: "https://lab.invalid" };
+		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.aoBootstrap = { postMessage(raw) {
 			const { id, op, workspace } = JSON.parse(raw);
 			if (op === "checkpoint") { sessionStorage.setItem("view", workspace); return; }
@@ -79,10 +81,10 @@ try {
 				return queueMicrotask(() => this.onmessage?.({ data }));
 			}
 			if (op === "remember") return;
-			if (op === "reconnect") host.status = window.runLab?.offline ? "OFFLINE" : "ONLINE";
+			if (op === "reconnect") host.status = sessionStorage.offline || window.runLab?.offline ? "OFFLINE" : "ONLINE";
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
-			const data = JSON.stringify({ v: 1, id, result, coldLaunch: !!window.inbox && !sessionStorage.getItem("view"), generation: window.savedGeneration ?? "b".repeat(36) });
+			const data = JSON.stringify({ v: 1, id, result, coldLaunch: (!!window.inbox || screens) && !sessionStorage.getItem("view"), generation: window.savedGeneration ?? "b".repeat(36) });
 			queueMicrotask(() => this.onmessage({ data }));
 		} };
 		const projects = Array.from({ length: 60 }, (_, i) => ({ id: "lab-" + i, name: i === 0 ? "River Atlas" : "Project " + i }));
@@ -111,6 +113,12 @@ try {
 			tasks[3].prs = [{ number: 38, state: "merged", review: "approved" }];
 			tasks[6].taskLifecycle = "on_hold";
 		}
+		if (screens) {
+			tasks[0].status = "working";
+			tasks[1].displayName = "Add elevation profiles to the printable route summary";
+			tasks[2].displayName = "Review offline storage limits for the northern walking tracks";
+			Object.assign(tasks[3], { taskLifecycle: "completed", status: "idle" });
+		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
 		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
@@ -126,14 +134,22 @@ try {
 		} };
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,
 			status: "terminated", prs: [{ number: 7, state: "merged", review: "approved", ci: "passing" }] };
+		let stream;
 		window.aoData = { postMessage(raw) {
 			const request = JSON.parse(raw);
 			const { op, args } = request;
 			if (op !== "cancel") (window.calls ??= []).push(op);
 			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
-			if (op === "cancel") return;
+			if (op === "cancel") {
+				if (request.id === stream) stream = undefined;
+				return;
+			}
 			if (op === "events") {
-				window.disconnect = () => reply({ failure: "OFFLINE" });
+				// The client catches synchronous port errors. Let Playwright record
+				// the violation even if this connection is subsequently cancelled.
+				if (stream) console.error("Duplicate event stream");
+				stream = request.id;
+				window.disconnect = () => { stream = undefined; reply({ failure: "OFFLINE" }); };
 				let sequence = 0;
 				window.burstEvents = () => {
 					for (let i = 0; i < 100; i++) reply({ event: { type: "session_updated", projectId: "lab-0", seq: String(++sequence) } });
@@ -159,6 +175,14 @@ try {
 				if (op === "getTaskUsage") return reply({ status: 200, body: { tasks: [
 					{ sessionId: "river-200", cost: 3.32, tokens: 35600 }, { sessionId: "river-199", cost: 1.2 }, { sessionId: "river-198" },
 				] } });
+			}
+			if (screens && op === "getInbox") {
+				const row = tasks[1];
+				const entry = { task: row.id, agent: row.id, project: row.projectId, created: row.createdAt,
+					agentCreated: row.createdAt, title: row.displayName, chat: true };
+				const event = args.view === "attention" ? { kind: "approval", ref: "permit" } :
+					{ kind: "needs_input", ref: "question", updated: row.updatedAt, status: "unread" };
+				return reply({ status: 200, body: { hasMore: false, entries: [{ ...entry, ...event }] } });
 			}
 			if (window.inboxReply?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
@@ -203,7 +227,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, map: process.argv.includes("--files") });
+	}, { files, screens, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -215,13 +239,16 @@ try {
 	const back = async () => assert.equal(await page.evaluate(() => window.aoBack()), true);
 	await installDrafts(page);
 	await page.goto(origin + "/index.html");
-	await page.getByText("River Atlas", { exact: true }).waitFor();
+	if (!screens) await page.getByText("River Atlas", { exact: true }).waitFor();
 	if (!files) {
 		await page.evaluate(() => sessionStorage.projects = "1");
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (navigation || budget) {
+	if (screens) {
+		await checkScreens({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (navigation || budget) {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {

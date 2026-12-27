@@ -112,6 +112,7 @@ npx playwright install --with-deps --only-shell chromium
 export AO_CAPTURE="$(mktemp -d)"
 timeout 45 python3 android/pairing-smoke.py --contracts
 timeout 60 node mobile/discovery.mjs --budget
+node mobile/discovery.mjs --screens
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
 node mobile/discovery.mjs
@@ -214,6 +215,39 @@ cancelled results against its shell checks. The seven-day `android-*-journeys`
 artifacts contain synthetic PNGs and numeric JSON reports only. A failing
 installed-client check reports fixed markers. Never upload logcat, pairing
 screens, accessibility dumps, device data or candidate keys.
+
+#### Screen space and recovery
+
+`android-browser` runs `node mobile/discovery.mjs --screens` against the
+production bundle with synthetic bridge replies. Run it after the production
+build above. Set `AO_CAPTURE` to an empty scratch directory for the numeric
+`after-screens.json` report and paired cover and unfolded PNGs. For the
+v0.5.1 comparison, build ab6f442ee3 separately with its own dependencies
+outside the mobile test tree, copy its `mobile/dist` to `mobile/.cache/base`
+and repeat the command with `--baseline`. That mode records the old layout
+without enforcing current thresholds. Keep the PR command in enforcing mode.
+
+The CSS viewport already excludes system insets and the keyboard. After fonts
+and two frames settle, measure one live reader inside all clipping ancestors.
+Reject occluding controls and check the text, field and action hit regions.
+At default type and spacing, both 351 × 758 and 692 × 716 require one
+48–56 px bar, no destination footer and these limits.
+
+| Surface | Gate |
+| --- | --- |
+| Chat | Busy ≥80%, completed ≥90%, reconnecting cover ≥75%, busy 692 × 457 with IME ≥70% |
+| Inbox and Tasks | First actionable row y ≤96 px |
+| Queue | First item y ≤120 px, two populated groups ≥310 px each unfolded for 1/0/0/3, one populated group fills the list |
+| Short-title item and editor | First prose line y ≤165 px, editable brief ≥40% with one saved attachment |
+
+The same run checks the reply at 390 × 810 and 920 × 780, then exercises
+typing, table scrolling, light and dark, reduced motion, 320 × 275 at 140%
+and both simulated hinge directions. It disconnects with pinned evidence,
+recreates the page offline, sends once after reconnect and returns to the
+source task. Keep `--drafts`, `--saved`, `--queue`, `--results`, the generated
+run and Inbox inspections, workday and the two-credential Go checks alongside
+it. Those cover independent recovery records, revision conflicts, acceptance
+and host isolation that a browser fixture alone cannot establish.
 
 **Repeatable scroll check.** One Linux headless Chromium run against the
 base and updated bundles gave the following observations. For a comparison,
@@ -666,7 +700,9 @@ without identifiable data. Repeat compact steps on an ordinary phone.
    Wi-Fi. Confirm stale data is labelled and unlock refreshes once.
 2. Switch projects, start a published task, send a scratch file and answer a
    question. Compare an older draft, open Chat beside it, select text and fold
-   mid-reply. Unfold, rotate and use real split screen with the keyboard up.
+   mid-reply. Pause at a partially open hinge and check both orientations.
+   Unfold and rotate with the actual IME up. Try split screen or an external
+   monitor if available. Note which posture and display modes were possible.
    Check the hinge, caret, scroll anchor, adjacent pane and Back to the same
    version. Check the quoted diff identifies its revision.
 3. Try dark and light, large text, reduced motion and one-handed reach with
@@ -679,7 +715,11 @@ without identifiable data. Repeat compact steps on an ordinary phone.
    Resume and confirm the count clears without a replay or lost draft.
 5. Repeat with the phone offline during a send, then switch between two test
    hosts with matching task IDs. Verify one delivery and isolated local drafts.
-   Check OEM battery restrictions after a longer suspend.
+   Check OEM battery restrictions after a longer suspend. Cut Wi-Fi while
+   typing and confirm the draft and selection survive process recreation.
+6. On a disposable profile, follow the [candidate rehearsal](android-release.md#physical-upgrade-rehearsal).
+   Record physical outcomes separately from Chromium, emulator instrumentation
+   and authenticated secondary API results. Mark unavailable checks unverified.
 
 ### Backend race tests
 

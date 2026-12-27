@@ -147,6 +147,21 @@ describe("required Android PR checks", () => {
 		});
 	});
 
+	it.runIf(process.platform === "linux")("executes the screen check after the production build and propagates its exit", () => {
+		const layouts = workflow.jobs["android-browser"].steps.find(step => step.run?.includes("node mobile/discovery.mjs --screens"));
+		const script = `
+			npm() { echo "npm $*"; }
+			timeout() { shift; "$@"; }
+			node() { echo "node $*"; if [[ "$*" == "mobile/discovery.mjs --screens" ]]; then return 42; fi; }
+			${layouts!.run}
+		`;
+		const result = spawnSync("bash", ["-e", "-c", script], { encoding: "utf8" });
+		expect(result.status, result.stderr).toBe(42);
+		const calls = result.stdout.trim().split("\n");
+		expect(calls).toContain("npm --prefix mobile run build");
+		expect(calls.at(-1)).toBe("node mobile/discovery.mjs --screens");
+	});
+
 	it("runs independent jobs and keeps each emulator with its inputs", () => {
 		for (const id of androidJobs) {
 			expect(workflow.jobs[id]).not.toHaveProperty("if");
@@ -170,8 +185,12 @@ describe("required Android PR checks", () => {
 		expect(browser.join("\n")).not.toMatch(/sdkmanager|gradlew|emulator-smoke/);
 		expect(browser).toContain("node mobile/discovery.mjs");
 		expect(browser).toContainEqual(expect.stringMatching(/^timeout \d+ node mobile\/discovery\.mjs --budget$/));
-		for (const flag of ["files", "chat", "changes", "team", "launch", "queue", "editor", "management", "results"]) {
+		for (const flag of ["navigation", "files", "saved", "chat", "changes", "team", "launch", "queue", "editor", "drafts", "management", "results"]) {
 			expect(browser).toContain("node mobile/discovery.mjs --" + flag);
+		}
+		expect(browser.filter(line => line === "node mobile/discovery.mjs --screens")).toHaveLength(1);
+		for (const name of ["QueueLaneUpdate", "QueueAttachment", "QueueEditor", "PlanningAcceptedDeliveryReleasesQueueWithoutPR"]) {
+			expect(browser).toContainEqual(expect.stringMatching(new RegExp("^\\(cd backend && go test .*" + name + "\\b")));
 		}
 		const pairing = commands("android-pairing");
 		expect(pairing).toContainEqual(expect.stringContaining("AO_ANDROID_FIXTURE="));
