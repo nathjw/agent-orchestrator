@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -36,6 +37,12 @@ type queueDevice func(string, string, string, int) []byte
 
 func queueClients(t *testing.T) (*workqueue.Service, *sqlite.Store, queueDevice, queueDevice) {
 	t.Helper()
+	service, st, lan, phone, desktop := queueServer(t)
+	return service, st, queueClient(t, lan, phone), queueClient(t, lan, desktop)
+}
+
+func queueServer(t *testing.T) (*workqueue.Service, *sqlite.Store, http.Handler, string, string) {
+	t.Helper()
 	t.Setenv("AO_DATA_DIR", t.TempDir())
 	service, st := androidQueue(t)
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{HostID: "test-lab", WorkQueue: service}, ControlDeps{})
@@ -45,26 +52,31 @@ func queueClients(t *testing.T) (*workqueue.Service, *sqlite.Store, queueDevice,
 		t.Fatal(err)
 	}
 	lan.UseDeviceCredentials(devices, nil)
-	device := func(name string) func(string, string, string, int) []byte {
+	device := func(name string) string {
 		_, token, err := devices.Issue(name, name, time.Now())
 		if err != nil {
 			t.Fatal("test device unavailable")
 		}
-		return func(method, path, body string, status int) []byte {
-			t.Helper()
-			req := httptest.NewRequest(method, "/api/v1/projects/lab/work-queue"+path, strings.NewReader(body))
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("X-AO-Expected-Host-ID", "test-lab")
-			req.Header.Set("Content-Type", "application/json")
-			res := httptest.NewRecorder()
-			lan.handler.ServeHTTP(res, req)
-			if res.Code != status {
-				t.Fatalf("%s %s got %d, want %d", method, path, res.Code, status)
-			}
-			return res.Body.Bytes()
-		}
+		return token
 	}
-	return service, st, device("android"), device("windows")
+	return service, st, lan.handler, device("android"), device("windows")
+}
+
+func queueClient(t *testing.T, lan http.Handler, token string) queueDevice {
+	t.Helper()
+	return func(method, path, body string, status int) []byte {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1/projects/lab/work-queue"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-AO-Expected-Host-ID", "test-lab")
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		lan.ServeHTTP(res, req)
+		if res.Code != status {
+			t.Fatalf("%s %s got %d, want %d", method, path, res.Code, status)
+		}
+		return res.Body.Bytes()
+	}
 }
 
 func TestAndroidQueueLifecycle(t *testing.T) {

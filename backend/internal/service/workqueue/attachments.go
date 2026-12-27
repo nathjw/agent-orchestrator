@@ -5,11 +5,15 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 // AttachmentInput either uploads bytes or retains a saved item-owned reference.
@@ -120,4 +124,125 @@ func (s *Service) pruneAttachments(ctx context.Context, project domain.ProjectID
 		return fmt.Errorf("clean queue attachments: %w", err)
 	}
 	return nil
+}
+
+// AttachmentReview pins a file from one full item read, including its incarnation.
+type AttachmentReview struct {
+	CreatedAt    time.Time `query:"createdAt" required:"true" description:"Exact item creation timestamp from getWorkQueueItem."`
+	Revision     int64     `query:"revision" required:"true" minimum:"1" description:"Reviewed item revision."`
+	AttachmentID string    `query:"attachmentId" required:"true" maxLength:"255" description:"Opaque path value from this item's saved attachment descriptor."`
+}
+
+type AttachmentSnapshot struct {
+	Content     []byte
+	Fingerprint string
+}
+
+const maxAttachmentPreviewBytes = 16 << 20
+
+var savedAttachmentID = regexp.MustCompile(`^attachment-[0-9a-f]{64}\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$`)
+
+// ReadAttachment snapshots queue-owned bytes without ensuring a queue, staging
+// a file or consulting a lead. Recheck ownership after I/O since even an
+// admission that retains every file can invalidate the reviewed revision.
+func (s *Service) ReadAttachment(ctx context.Context, project domain.ProjectID, id string, review AttachmentReview) (AttachmentSnapshot, error) {
+	var empty AttachmentSnapshot
+	if err := ctx.Err(); err != nil {
+		return empty, err
+	}
+	if project == "" || id == "" || review.CreatedAt.IsZero() || review.Revision < 1 ||
+		len(review.AttachmentID) > 255 || !savedAttachmentID.MatchString(review.AttachmentID) {
+		return empty, apierr.Invalid("INVALID_ATTACHMENT_REVIEW", "Provide a saved attachment and its reviewed work item", nil)
+	}
+	if _, err := s.checkProject(ctx, project, false); err != nil {
+		return empty, err
+	}
+	missing := apierr.NotFound("WORK_QUEUE_ATTACHMENT_NOT_FOUND", "Saved attachment is unavailable")
+	lookup := func() (domain.WorkQueueAttachment, error) {
+		item, err := s.Item(ctx, project, id)
+		if err != nil {
+			return domain.WorkQueueAttachment{}, err
+		}
+		if item.ID != id {
+			return domain.WorkQueueAttachment{}, missing
+		}
+		if item.Revision != review.Revision || !item.CreatedAt.Equal(review.CreatedAt) {
+			return domain.WorkQueueAttachment{}, changed(domain.ErrWorkQueueConflict)
+		}
+		for _, file := range item.Attachments {
+			if file.Path == review.AttachmentID {
+				return file, nil
+			}
+		}
+		return domain.WorkQueueAttachment{}, missing
+	}
+	file, err := lookup()
+	if err != nil {
+		return empty, err
+	}
+	if file.Bytes > maxAttachmentPreviewBytes {
+		return empty, apierr.Invalid("WORK_QUEUE_ATTACHMENT_TOO_LARGE", "Saved attachment exceeds the 16 MiB preview limit", nil)
+	}
+	fileError := func(cause error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Pruning the last file can invalidate an open owner directory,
+		// so even a generic I/O error can be the result of a committed edit.
+		if _, err := lookup(); err != nil {
+			return err
+		}
+		if errors.Is(cause, fs.ErrNotExist) {
+			return missing
+		}
+		return cause
+	}
+	f, info, err := s.d.Attachments.ForWorkQueue().Open(ctx, domain.SessionID(id), file.Path)
+	if err != nil {
+		return empty, fileError(err)
+	}
+	defer func() { _ = f.Close() }()
+	stale := apierr.Conflict("WORK_QUEUE_ATTACHMENT_CHANGED", "Saved attachment no longer matches the reviewed file", nil)
+	if file.Bytes <= 0 || info.Size() != file.Bytes {
+		return empty, stale
+	}
+	data, err := readAttachmentBytes(ctx, f, file.Bytes)
+	if err != nil {
+		return empty, fileError(err)
+	}
+	fingerprint, ok := file.VerifiedFingerprint(data)
+	if !ok {
+		return empty, stale
+	}
+	current, err := lookup()
+	if err != nil {
+		return empty, err
+	}
+	if current != file {
+		return empty, stale
+	}
+	return AttachmentSnapshot{Content: data, Fingerprint: fingerprint}, nil
+}
+
+func readAttachmentBytes(ctx context.Context, r io.Reader, size int64) ([]byte, error) {
+	// Read one byte past the declared length to reject growth during the read.
+	data := make([]byte, size+1)
+	n := 0
+	for n < len(data) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		count, err := r.Read(data[n:min(n+64*1024, len(data))])
+		n += count
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return data[:n], nil
 }

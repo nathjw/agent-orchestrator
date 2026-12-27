@@ -4675,6 +4675,19 @@ type WorkQueueLaneIDParam struct {
 	LaneID string `path:"laneId"`
 }
 
+// WorkQueueAttachmentQuery identifies the reviewed file on the full item.
+type WorkQueueAttachmentQuery workqueuesvc.AttachmentReview
+
+// WorkQueueAttachmentDownload is a complete binary response, never JSON.
+type WorkQueueAttachmentDownload struct {
+	Content      []byte `contentType:"application/octet-stream"`
+	ETag         string `header:"ETag" required:"true" description:"Quoted lowercase hex SHA-256 of the raw response bytes."`
+	Length       int64  `header:"Content-Length" required:"true" minimum:"1" maximum:"16777216"`
+	Disposition  string `header:"Content-Disposition" required:"true" enum:"attachment"`
+	CacheControl string `header:"Cache-Control" required:"true" enum:"no-store"`
+	NoSniff      string `header:"X-Content-Type-Options" required:"true" enum:"nosniff"`
+}
+
 // WorkQueueDeleteQuery fences deletion against a concurrent claim.
 type WorkQueueDeleteQuery struct {
 	Revision int64 `query:"revision" required:"true" minimum:"1"`

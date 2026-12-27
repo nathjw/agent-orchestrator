@@ -4276,6 +4276,7 @@ func workQueueOperations() []operation {
 		makeOp("DELETE", base+"/lanes/{laneId}", "deleteWorkQueueLane", "Delete an empty lane", lane, nil, controllers.WorkQueueActionResponse{}, 200),
 		makeOp("POST", base+"/items", "createWorkQueueItem", "Save a pending work item with optional workflow reader verification", project, controllers.WorkQueueCreateItemRequest{}, controllers.WorkQueueItemResponse{}, 201),
 		makeOp("GET", base+"/items/{itemId}", "getWorkQueueItem", "Read a full saved work item", item, nil, controllers.WorkQueueItemResponse{}, 200),
+		makeOp("GET", base+"/items/{itemId}/attachment", "downloadWorkQueueAttachment", "Download a verified saved file up to 16 MiB at the reviewed item revision", append(item, controllers.WorkQueueAttachmentQuery{}), nil, controllers.WorkQueueAttachmentDownload{}, 200),
 		makeOp("PUT", base+"/items/{itemId}", "editWorkQueueItem", "Edit a pending work item with optional workflow reader verification", item, controllers.WorkQueueItemRequest{}, controllers.WorkQueueItemResponse{}, 200),
 		makeOp("DELETE", base+"/items/{itemId}", "deleteWorkQueueItem", "Delete a pending work item", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueActionResponse{}, 200),
 		makeOp("POST", base+"/items/{itemId}/move", "moveWorkQueueItem", "Move pending work before an item or to the end, optionally checking the preceding item", item, controllers.WorkQueueMoveRequest{}, controllers.WorkQueueActionResponse{}, 200),

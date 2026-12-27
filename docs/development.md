@@ -131,8 +131,8 @@ android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueEditor|QueueManagement|QueueReaderBindings)$')
-(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
 Use `android\gradlew.bat` on Windows. For Desktop development use the ordinary
@@ -486,6 +486,48 @@ fingerprint separately from the canonical link. Keep approvals outside the
 reader. Do not infer complete review from displaying a preview. Staging has
 no remote undo or receipt lookup. Removing a file drops its message reference.
 After an interrupted upload the host may retain unreferenced bytes.
+
+##### Saved queue attachments
+
+Use `downloadWorkQueueAttachment` on the same verified host as
+`getWorkQueueItem`. The read needs no lead, staging or approval.
+
+```http
+GET /api/v1/projects/{projectId}/work-queue/items/{itemId}/attachment?createdAt={createdAt}&revision={revision}&attachmentId={attachmentId}
+```
+
+Use the project and item IDs from the full item. URL-encode each query
+value once. Preserve the exact RFC 3339 `createdAt` string including fractional
+seconds, the positive **item** revision and the selected attachment’s opaque
+`path` as `attachmentId`. Send each once with no other fields or body.
+The path is a saved identifier that binds bytes, name and normalized MIME
+type. It cannot be used as a filesystem location or as a byte fingerprint.
+Draft, pending, admitted and historical items use the same read as long as
+the current item still references the file and the queue store retains it.
+
+A 200 response contains one complete `application/octet-stream` body of
+1 to 16,777,216 bytes (16 MiB). The daemon verifies the saved identity and
+rechecks membership and revision before sending the snapshot. It sets
+`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
+`Cache-Control: no-store` and a sandboxed content security policy.
+Require `Content-Length` to match the descriptor’s `bytes` and a strong
+`ETag` containing the quoted 64-character lowercase hex SHA-256 of the
+raw body, as for an artifact version. Verify both against the actual download
+before preview. Discard cancelled, incomplete or mismatched responses and
+responses whose pairing or reviewed selection has changed.
+
+| Status | Handling |
+| --- | --- |
+| 400 | `INVALID_ATTACHMENT_REVIEW` for invalid inputs or `WORK_QUEUE_ATTACHMENT_TOO_LARGE` above the preview limit. |
+| 401 / 403 | Keep the normal secondary authentication and origin checks. |
+| 404 | Project, item, reference or stored bytes unavailable. Never search by name or try another owner. |
+| 409 | `WORK_QUEUE_CHANGED` for a different creation time or revision, even if the file survived an edit. `WORK_QUEUE_ATTACHMENT_CHANGED` for a failed size or identity check. Refresh the item and require an explicit new selection. |
+| 500 / 503 | The host could not complete the read. Discard the response. |
+
+This operation is additive. Older hosts can return 404 or 501 for the
+route. Show the preview as unavailable and keep the existing item readable.
+Never fall back to a workspace, session attachment or unversioned download.
+Queue list and detail payloads remain unchanged.
 
 #### Adding an Android destination
 

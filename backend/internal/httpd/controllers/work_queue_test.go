@@ -2,6 +2,8 @@ package controllers
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 )
 
@@ -436,5 +439,26 @@ func TestWorkQueueHTTPDependencyEditsPreserveOmissionAndClear(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/items/item", strings.NewReader(`{"prompt":"Build","laneId":"lane","dependencyIds":"a"}`)))
 	if w.Code != 400 {
 		t.Fatalf("malformed dependencies accepted: %d", w.Code)
+	}
+}
+
+func (f *queueHTTPFake) ReadAttachment(context.Context, domain.ProjectID, string, workqueuesvc.AttachmentReview) (workqueuesvc.AttachmentSnapshot, error) {
+	return workqueuesvc.AttachmentSnapshot{}, f.err
+}
+
+func TestWorkQueueHTTPAttachmentStorageFailure(t *testing.T) {
+	cause := &fs.PathError{Op: "open", Path: "private-store", Err: fs.ErrPermission}
+	router := chi.NewRouter()
+	(&WorkQueueController{Svc: &queueHTTPFake{err: cause}}).Register(router)
+	req := httptest.NewRequest("GET", "/projects/p/work-queue/items/wq-item/attachment?revision=1&createdAt=2026-01-01T00:00:00Z&attachmentId=attachment-"+strings.Repeat("a", 64)+".txt", nil)
+	req, captured := envelope.WithErrorCapture(req)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusInternalServerError || !errors.Is(captured().Err, cause) {
+		t.Fatal("storage failure did not retain its cause with HTTP 500")
+	}
+	body := res.Body.String()
+	if !strings.Contains(body, "WORK_QUEUE_ATTACHMENT_FAILED") || strings.Contains(body, cause.Path) || res.Header().Get("ETag") != "" {
+		t.Fatal("storage failure must return a sanitized API error without attachment headers")
 	}
 }

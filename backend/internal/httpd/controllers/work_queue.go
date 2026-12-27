@@ -3,8 +3,10 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -21,6 +23,7 @@ type WorkQueueService interface {
 	EditDraft(context.Context, domain.ProjectID, string, domain.SessionID, workqueuesvc.AgentDraftEdit) (workqueuesvc.AgentDraftEditResult, error)
 	DeleteDraft(context.Context, domain.ProjectID, string, domain.SessionID, int64) (workqueuesvc.AgentDraftDeleteResult, error)
 	View(context.Context, domain.ProjectID) (domain.WorkQueueView, error)
+	ReadAttachment(context.Context, domain.ProjectID, string, workqueuesvc.AttachmentReview) (workqueuesvc.AttachmentSnapshot, error)
 	Item(context.Context, domain.ProjectID, string) (domain.WorkQueueItem, error)
 	Raise(context.Context, domain.ProjectID, domain.SessionID, workqueuesvc.AgentDraftInput) (domain.WorkQueueItem, error)
 	Create(context.Context, domain.ProjectID, workqueuesvc.ItemInput) (domain.WorkQueueItem, error)
@@ -62,6 +65,7 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Delete("/projects/{projectId}/work-queue/drafts/{itemId}", c.draft)
 	r.Post("/projects/{projectId}/work-queue/items", c.item)
 	r.Get("/projects/{projectId}/work-queue/items/{itemId}", c.item)
+	r.Get("/projects/{projectId}/work-queue/items/{itemId}/attachment", c.attachment)
 	r.Put("/projects/{projectId}/work-queue/items/{itemId}", c.item)
 	r.Delete("/projects/{projectId}/work-queue/items/{itemId}", c.item)
 	r.Post("/projects/{projectId}/work-queue/items/{itemId}/move", c.move)
@@ -158,6 +162,45 @@ func (c *WorkQueueController) item(w http.ResponseWriter, r *http.Request) {
 	}
 	queueReply(w, r, status, WorkQueueItemResponse{Item: v}, err)
 }
+
+func (c *WorkQueueController) attachment(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !c.available(w, r) {
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	revision, revErr := strconv.ParseInt(q.Get("revision"), 10, 64)
+	created, timeErr := time.Parse(time.RFC3339Nano, q.Get("createdAt"))
+	if err != nil || revErr != nil || timeErr != nil || len(q) != 3 || len(q["revision"]) != 1 ||
+		len(q["createdAt"]) != 1 || len(q["attachmentId"]) != 1 || r.ContentLength != 0 {
+		envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_ATTACHMENT_REVIEW", "Provide only createdAt, revision and attachmentId", nil)
+		return
+	}
+	review := WorkQueueAttachmentQuery{CreatedAt: created, Revision: revision, AttachmentID: q.Get("attachmentId")}
+	file, err := c.Svc.ReadAttachment(r.Context(), queueProject(r), chi.URLParam(r, "itemId"), workqueuesvc.AttachmentReview(review))
+	if r.Context().Err() == context.Canceled {
+		return
+	}
+	if err != nil {
+		envelope.WriteErrorWithCode(w, r, err, "WORK_QUEUE_ATTACHMENT_FAILED", "Unable to read the saved attachment")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", "attachment")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Length", strconv.Itoa(len(file.Content)))
+	h.Set("ETag", strconv.Quote(file.Fingerprint))
+	for len(file.Content) > 0 && r.Context().Err() == nil {
+		n := min(len(file.Content), 64*1024)
+		if _, err := w.Write(file.Content[:n]); err != nil {
+			return
+		}
+		file.Content = file.Content[n:]
+	}
+}
+
 func (c *WorkQueueController) lane(w http.ResponseWriter, r *http.Request) {
 	if !c.available(w, r) {
 		return
