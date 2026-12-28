@@ -728,7 +728,9 @@ Run `node mobile/discovery.mjs --html` for task-file focus return, cancellation,
 unsupported viewers and expiry on cover and inner displays. The adaptive
 AVD suite opens a 400,000-sample HTML report via the paired fixture, checks
 that blocked resources stay inaccessible, taps the chart, rotates, scrolls,
-returns with both Back controls and terminates the document renderer.
+returns with both Back controls, types in task search and terminates the document
+renderer. Repeated opens must use distinct origins in one report profile.
+A fresh fixture process verifies cold-start cleanup of the previous profile.
 The fixture captures only the synthetic report layer.
 
 Use `FileComposer` with a stable draft scope and `useEvidence` with the

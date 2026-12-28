@@ -182,9 +182,12 @@ Kotlin checks the paired generation, session creation time, project, registratio
 artifact ID and path. It downloads the pinned revision into an unlinked file,
 checks the ETag, length, digest and complete UTF-8, then rechecks the latest
 version and owner. Only the close result or a failure crosses back to React.
-A separate WebView uses a fresh profile and a one-use main-frame response
-on a random .invalid host. The CSP sandbox gives inline scripts an opaque
-origin. There are no app listeners, asset routes or external navigation.
+Each report uses a new WebView and a one-use main-frame response on a
+fresh random .invalid host. The CSP sandbox gives inline scripts an opaque
+origin and DOM storage is disabled. Reports share one dedicated profile
+per process, separate from the shell. On cold start Android deletes the
+previous report profiles before loading any. If cleanup fails, previews
+stay unavailable. There are no app listeners, asset routes or external navigation.
 The view blocks network, file and content loads and disables WebRTC before
 page scripts. Providers without multiple profiles or document-start scripts
 cannot open a report. The native header stays outside page control.

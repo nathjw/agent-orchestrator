@@ -76,6 +76,28 @@ private class DocumentClient(
 internal class IsolatedHtmlViewer(
     private val root: FrameLayout, private val shell: WebView, private val geometry: WindowGeometry,
 ) : HtmlViewer {
+    private companion object {
+        // Chromium keeps a loaded profile until process exit. Reclaim profiles
+        // from earlier processes before loading one dedicated to reports in
+        // this process. This also collects the old per-document UUID names.
+        val processProfile: String? by lazy {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return@lazy null
+            try {
+                val store = ProfileStore.getInstance()
+                val report = Regex("report-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")
+                for (name in store.allProfileNames.filter(report::matches)) {
+                    if (!store.deleteProfile(name)) return@lazy null
+                }
+                "report-" + UUID.randomUUID()
+            } catch (_: RuntimeException) {
+                // An unavailable profile must never fall back to the shell.
+                null
+            }
+        }
+    }
+
+    // Initialize on cold launch, including launches that never open a report.
+    private val profile = processProfile
     private var active: Page? = null
 
     override fun show(document: HtmlDocument, done: (String?) -> Unit) {
@@ -98,12 +120,13 @@ internal class IsolatedHtmlViewer(
     override fun close() { active?.dispose() }
 
     private inner class Page(val document: HtmlDocument, val done: (String?) -> Unit) {
-        val profile = "report-" + UUID.randomUUID()
-        val url = "https://$profile.invalid/index.html"
+        // Never reuse a document origin, even within the report-only profile.
+        val url = "https://report-${UUID.randomUUID()}.invalid/index.html"
         val layer = LinearLayout(root.context)
         var browser: WebView? = null
         val accessibility = shell.importantForAccessibility
         val focusable = shell.focusable
+        val touchFocusable = shell.isFocusableInTouchMode
         val timeout = Runnable { finish("VIEWER") }
         val expiry = Runnable { finish("EXPIRED") }
 
@@ -111,9 +134,10 @@ internal class IsolatedHtmlViewer(
         fun open() {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return finish("UNSUPPORTED")
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return finish("UNSUPPORTED")
+            val name = profile ?: return finish("UNSUPPORTED")
             val view = WebView(root.context)
             browser = view
-            WebViewCompat.setProfile(view, profile)
+            WebViewCompat.setProfile(view, name)
             // WebRTC can use non-HTTP transports outside connect-src.
             WebViewCompat.addDocumentStartJavaScript(view, """
                 for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
@@ -205,14 +229,12 @@ internal class IsolatedHtmlViewer(
             root.removeView(layer)
             shell.importantForAccessibility = accessibility
             shell.focusable = focusable
+            shell.isFocusableInTouchMode = touchFocusable
             shell.requestFocus()
             document.close()
             browser?.let {
                 layer.removeView(it)
                 it.destroy()
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    runCatching { ProfileStore.getInstance().deleteProfile(profile) }
-                }
             }
             browser = null
         }

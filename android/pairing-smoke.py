@@ -390,8 +390,9 @@ def check_adaptive(port):
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     for phase in ("AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
-                  "WorkdayTest#cover", "WorkdayTest#expanded", "HtmlViewerTest#interactiveReport"):
-        if phase.startswith("HtmlViewerTest"):
+                  "WorkdayTest#cover", "WorkdayTest#expanded", "HtmlViewerTest#interactiveReport",
+                  "HtmlViewerTest#reclaimAfterRestart"):
+        if phase == "HtmlViewerTest#interactiveReport":
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")
             report = interactive_report(port)
@@ -412,7 +413,7 @@ def check_adaptive(port):
                 if image.startswith(b"\x89PNG\r\n\x1a\n"):
                     (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
-        if phase.startswith("HtmlViewerTest") and os.getenv("AO_CAPTURE"):
+        if phase == "HtmlViewerTest#interactiveReport" and os.getenv("AO_CAPTURE"):
             image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/report.png"], timeout=10)
             if not image.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise RuntimeError("Missing synthetic report capture")

@@ -11,6 +11,7 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Condition
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import org.junit.Test
 import java.util.concurrent.LinkedBlockingQueue
@@ -29,6 +30,18 @@ class HtmlViewerTest {
             visibleBrowser(view.getChildAt(index))?.let { return it }
         }
         return null
+    }
+
+    private fun profiles() = ProfileStore.getInstance().allProfileNames.filter { it.startsWith("report-") }
+
+    // The runner force-stops the fixture between these two tests. Enumerating
+    // names does not load a profile, so the new process can still delete it.
+    @Test fun reclaimAfterRestart() {
+        val context = test.targetContext
+        check(context.packageName == "io.aoagents.android.fixture")
+        test.runOnMainSync { check(profiles().size == 1) }
+        test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        test.runOnMainSync { check(profiles().isEmpty()) }
     }
 
     @Test fun interactiveReport() {
@@ -53,10 +66,16 @@ class HtmlViewerTest {
         text("Survey creek crossings").click()
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
+        val origins = mutableSetOf<String>()
+        test.runOnMainSync { check(profiles().isEmpty()) }
         fun open() {
             text("Preview HTML").click()
             text("v2")
             text("Isolated chart ready")
+            test.runOnMainSync {
+                check(profiles().size == 1)
+                check(origins.add(requireNotNull(android.net.Uri.parse(requireNotNull(browser().url)).host)))
+            }
         }
         open()
         val back = text("Back")
@@ -86,6 +105,21 @@ class HtmlViewerTest {
         }
         text("Last crossing")
         text("Back").click()
+        text("Preview HTML")
+        test.runOnMainSync { check(browser().isFocusableInTouchMode && browser().hasFocus()) }
+        // Tap into the real trusted editor and send hardware keys through
+        // Android. DOM focus alone does not guarantee that they reach it.
+        device.pressBack()
+        text("Search").click()
+        val editor = By.clazz("android.widget.EditText")
+        checkNotNull(device.wait(Until.findObject(editor), 10000)).click()
+        check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").focused(true)), 10000))
+        device.executeShellCommand("input text Survey")
+        check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text("Survey")), 10000))
+        text("Close search").click()
+        text("Survey creek crossings").click()
+        text("Choose view · Survey creek crossings").click()
+        checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
         open()
         device.pressBack()
         open()
