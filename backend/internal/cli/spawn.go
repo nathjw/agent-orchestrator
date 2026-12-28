@@ -231,7 +231,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				memories = preset.UseMemories
+				memories = preset.launchMemories()
 				opts.harness, opts.model, opts.effort, opts.permission = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
 			}
 			harness, err := resolveSpawnHarness(opts.harness, opts.kind, project)

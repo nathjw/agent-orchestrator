@@ -90,6 +90,79 @@ func TestAgentPresetLookupAndSpawnScopes(t *testing.T) {
 	}
 }
 
+func TestAgentPresetLaunchMemories(t *testing.T) {
+	for _, cmd := range []struct {
+		name, presetPath string
+		args             []string
+	}{
+		{"global", "/api/v1/settings", []string{"spawn", "--standalone", "--skip-agent-check"}},
+		{"frozen queue", "/api/v1/sessions/lead/work-queue-presets", []string{"task-agent", "create", "parent"}},
+	} {
+		for _, tc := range []struct {
+			harness, flag  string
+			want, rejected bool
+		}{
+			{"claude-code", "", false, false},
+			{"claude-code", "--use-memories", true, true},
+			{"codex", "", true, false},
+			{"codex", "--use-memories=false", false, false},
+		} {
+			t.Run(cmd.name+"/"+tc.harness+"/"+tc.flag, func(t *testing.T) {
+				cfg := setConfigEnv(t)
+				t.Setenv("AO_SESSION_ID", "lead")
+				t.Setenv("AO_PROJECT_ID", "actual")
+				preset := `{"name":"Review","harness":"` + tc.harness + `","useMemories":true}`
+				var spawned spawnRequest
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/internal/telemetry/cli-invoked":
+						w.WriteHeader(http.StatusNoContent)
+					case cmd.presetPath:
+						if cmd.presetPath == "/api/v1/settings" {
+							_, _ = io.WriteString(w, `{"generalAgents":[`+preset+`]}`)
+						} else {
+							_, _ = io.WriteString(w, `{"found":true,"agents":[`+preset+`]}`)
+						}
+					case "/api/v1/sessions/parent":
+						_, _ = io.WriteString(w, `{"session":{"id":"parent","projectId":"actual"}}`)
+					case "/api/v1/sessions":
+						if err := json.NewDecoder(r.Body).Decode(&spawned); err != nil {
+							t.Error(err)
+						}
+						if spawned.Harness == "claude-code" && spawned.UseMemories != nil && *spawned.UseMemories {
+							w.WriteHeader(http.StatusBadRequest)
+							_, _ = io.WriteString(w, `{"kind":"validation","code":"MEMORIES_UNSUPPORTED","message":"Unsupported memories"}`)
+							return
+						}
+						_, _ = io.WriteString(w, `{"session":{"id":"extra","status":"idle"}}`)
+					default:
+						t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				writeRunFileFor(t, cfg, srv)
+				args := append(cmd.args, "--name", "Check", "--preset", "Review", "--notify", "none")
+				if tc.flag != "" {
+					args = append(args, tc.flag)
+				}
+				_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+				if tc.rejected {
+					if err == nil || !strings.Contains(err.Error(), "MEMORIES_UNSUPPORTED") {
+						t.Fatalf("expected explicit opt-in rejection, got %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if spawned.Harness != tc.harness || spawned.UseMemories == nil || *spawned.UseMemories != tc.want {
+					t.Fatalf("expected %s useMemories=%t, got %+v", tc.harness, tc.want, spawned)
+				}
+			})
+		}
+	}
+}
+
 func TestAgentPresetUsageAndDaemonErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"agent-preset", "get"}, {"agent-preset", "list", "--global", "--project", "p"},

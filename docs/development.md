@@ -572,8 +572,10 @@ and reviewer defaults. Refresh and review on 409 `MEMORIES_CHANGED`,
 `MEMORY_DIRECTORY_REQUIRED`, `MEMORY_INDEX_INVALID`, `MEMORY_PROMPT_TRANSPORT`
 or `INVALID_MEMORY_CHOICE` requires correcting the choice or host setup.
 Omission retains the existing spawn defaults, including task-agent inheritance.
-Direct Claude Code opt-ins fail. Queue dispatch and forks ignore legacy saved
-opt-ins for Claude Code, which uses its own memories.
+Queue dispatch, forks and CLI preset launches ignore saved opt-ins for Claude
+Code, which uses its own memories. Both `ao spawn` and `ao task-agent create`
+apply `--use-memories` after the preset, so an explicit Claude Code opt-in
+still fails with `MEMORIES_UNSUPPORTED`.
 
 For General Chat use `kind: "worker"`, explicit `mode: "chat"`, a harness and
 the first message. Omit `projectId`, project keys and parent IDs.
