@@ -140,7 +140,7 @@ func TestImplementationProvisionBeforeAssignment(t *testing.T) {
 	item := domain.WorkQueueItem{ID: "work", OrchestratorID: caller}
 	id := domain.WorkQueueLeadRequestID(item.ID)
 	input := Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "work", WorkflowSnapshot: "approved", QueueGroupID: "group"}}
-	w, err := svc.Provision(t.Context(), input)
+	w, err := svc.Submit(t.Context(), input)
 	if err != nil || w.TargetSessionID == "" || w.AcceptedAt != nil || w.Phase != "pending" {
 		t.Fatal(w, err)
 	}
@@ -160,7 +160,7 @@ func TestImplementationProvisionBeforeAssignment(t *testing.T) {
 func TestImplementationDeferredChatReceipt(t *testing.T) {
 	svc, st, msg, caller, _ := coordinationFixture(t)
 	id := domain.WorkQueueLeadRequestID("work")
-	w, err := svc.Provision(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "work", WorkflowSnapshot: "approved", QueueGroupID: "group"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "work", WorkflowSnapshot: "approved", QueueGroupID: "group"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestPendingQueueLeadMemories(t *testing.T) {
 			svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
 			input := Input{RequestID: domain.WorkQueueLeadRequestID("item"), CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn",
 				Spawn: &SpawnSpec{Harness: h, Mode: domain.SessionModeChat, Prompt: "saved", WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "item", WorkflowSnapshot: "approved", QueueGroupID: "group", DeferInitialPrompt: true, UseMemories: new(true)}}
-			pending, err := svc.Provision(t.Context(), input)
+			pending, err := svc.Submit(t.Context(), input)
 			if err != nil || pending.TargetSessionID != "" {
 				t.Fatal("reserve pending lead", err)
 			}

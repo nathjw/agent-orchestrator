@@ -17,11 +17,11 @@ func TestReactionParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name                                                 string
-		Activity                                             domain.ActivityState
-		Merge                                                domain.Mergeability
-		Incomplete, Parent, CIOff, Closed, Rearm, Completion bool
-		Want                                                 []string
+		Name                                     string
+		Activity                                 domain.ActivityState
+		Merge                                    domain.Mergeability
+		Incomplete, Parent, CIOff, Closed, Rearm bool
+		Want                                     []string
 	}
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestReactionParity(t *testing.T) {
 			gate := PlanObservation(rec, obs)
 			facts := ReactionFacts{Observation: obs, FeedbackReady: !tc.Incomplete, InjectCI: !tc.CIOff, ConflictActionable: !tc.CIOff && !tc.Parent}
 			got := PlanReactions(gate, facts)
-			if gate.Rearm != tc.Rearm || gate.CheckCompletion != tc.Completion || len(got) != len(tc.Want) {
+			if gate.Rearm != tc.Rearm || len(got) != len(tc.Want) {
 				t.Fatal(gate, got)
 			}
 			// Drive the same occurrences through the embedded workflow. Only one

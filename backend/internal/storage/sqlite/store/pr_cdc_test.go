@@ -27,7 +27,7 @@ func TestPRChecksCDC_EmitsOnInsertAndStatusUpdate(t *testing.T) {
 	url := "https://example/pr/1"
 	now := time.Now()
 	mustCheck := func(status domain.PRCheckStatus) {
-		if err := s.WritePR(ctx, domain.PullRequest{URL: url, SessionID: rec.ID, Number: 1, UpdatedAt: now}, []domain.PullRequestCheck{{Name: "build", CommitHash: "c1", Status: status, CreatedAt: now}}, nil); err != nil {
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{URL: url, SessionID: rec.ID, Number: 1, UpdatedAt: now}, []domain.PullRequestCheck{{Name: "build", CommitHash: "c1", Status: status, CreatedAt: now}}, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -330,9 +330,9 @@ func TestPRReviewThreadsReplace_PrunesOrphansWithoutReinserting(t *testing.T) {
 	}
 }
 
-// WritePR persists scalar facts, checks, and comments in one tx; all three
+// WriteSCMObservation persists scalar facts, checks, and comments in one tx; all three
 // should be queryable afterward.
-func TestWritePR_PersistsScalarsChecksAndComments(t *testing.T) {
+func TestWriteSCMObservation_PersistsScalarsChecksAndComments(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
@@ -343,10 +343,10 @@ func TestWritePR_PersistsScalarsChecksAndComments(t *testing.T) {
 	url := "https://example/pr/7"
 	now := time.Now()
 
-	err = s.WritePR(ctx,
+	err = s.WriteSCMObservation(ctx,
 		domain.PullRequest{URL: url, SessionID: rec.ID, Number: 7, CI: domain.CIFailing, UpdatedAt: now},
 		[]domain.PullRequestCheck{{Name: "build", CommitHash: "c1", Status: "failed", CreatedAt: now}},
-		[]domain.PullRequestComment{{ID: "1", Author: "reviewer", Body: "use a const", CreatedAt: now}},
+		nil, nil, []domain.PullRequestComment{{ID: "1", Author: "reviewer", Body: "use a const", CreatedAt: now}}, ports.ReviewWriteReplace,
 	)
 	if err != nil {
 		t.Fatal(err)

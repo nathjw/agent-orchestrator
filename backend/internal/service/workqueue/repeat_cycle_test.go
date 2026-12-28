@@ -130,7 +130,7 @@ func followupPR(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem, number i
 	t.Helper()
 	pr := domain.PullRequest{URL: fmt.Sprintf("https://github.com/example/repo/pull/%d", number), Number: number,
 		SessionID: i.LeadSessionID, HeadSHA: fmt.Sprintf("head-%d", number), UpdatedAt: time.Now()}
-	if err := st.WritePR(t.Context(), pr, nil, nil); err != nil {
+	if err := st.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	return pr
@@ -159,15 +159,15 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 		if err != nil || !found || lead.TaskGroupID != "" || i.TaskGroupID == "" || i.TaskGroupID != initial.TaskGroupID {
 			t.Fatal("follow-up changed assignment or reapplied membership", i.TaskGroupID, lead.TaskGroupID, err)
 		}
-		before := rt.merges
+		before := rt.readyCalls
 		sweep(t, s, 3)
-		if rt.merges != before || read(t, s, i.ID).State != "in_progress" {
+		if rt.readyCalls != before || read(t, s, i.ID).State != "in_progress" {
 			t.Fatal("previous cycle completed or merged the new PR")
 		}
 		rt.ready[i.ID] = true
 		sweep(t, s, 1)
-		if rt.merges != before || read(t, s, i.ID).State != "in_progress" {
-			t.Fatal("queue dispatched a follow-up merge", rt.merges)
+		if rt.readyCalls != before || read(t, s, i.ID).State != "in_progress" {
+			t.Fatal("queue checked readiness outside the workflow", rt.readyCalls)
 		}
 		if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "merge", time.Now()); err != nil {
 			t.Fatal(err)

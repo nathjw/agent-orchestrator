@@ -11,8 +11,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // ApplyTaskCommand is the task lifecycle entry point. Runtime, agent and
@@ -37,14 +35,7 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	task, err := m.taskWorkflow.Run(ctx, request)
-	if err == nil && task.CompletedAt != nil && task.Operation == nil {
-		f := workflow.CompletionEvidence(task, workflow.Check{})
-		if f.Name == "ao.taskCompleted" {
-			shadow.Compare(f, "settled", f.Check)
-		}
-	}
-	return task, err
+	return m.taskWorkflow.Run(ctx, request)
 }
 
 // ResumeTaskOperation retries recorded intent with fresh runtime admission.
@@ -357,44 +348,23 @@ func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) 
 	return domain.ErrTaskExecutionClosed
 }
 
-// ArchiveCompletedDelivery is the automatic merge policy entry point. A merge
-// is a candidate, never authorization to cancel admitted work or ignore epochs.
+// ArchiveCompletedDelivery archives a settled workflow root when its policy permits.
 func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
-	// This runs in the serial SCM poll. Bound lookup, runner admission, local
-	// intake drains and stop effects together, including child-to-root routing.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	if rec.TaskParentID != "" {
-		rec, err = m.getRecord(ctx, rec.TaskParentID)
-		if err != nil {
-			return false, err
-		}
-		if !rec.TerminateOnPRMerge {
-			return false, nil
-		}
-	}
-	if rec.Kind != domain.KindWorker {
-		return m.Kill(ctx, rec.ID)
+	if rec.TaskParentID != "" || rec.Kind != domain.KindWorker {
+		return false, nil
 	}
 	task, err := m.taskState(ctx, rec.ID)
 	if err != nil {
 		return false, err
 	}
-	if (rec.TaskType.WithDefault() == domain.TaskImplementation || rec.WorkflowRef != "") && (!rec.TerminateOnPRMerge || task.Lifecycle != domain.TaskCompleted || task.CompletionReason != "prs_settled") {
+	if !rec.TerminateOnPRMerge || task.Lifecycle != domain.TaskCompleted || task.CompletionReason != "prs_settled" {
 		return false, nil
-	}
-	if task.Lifecycle == domain.TaskArchived || task.Lifecycle == domain.TaskOnHold {
-		return false, nil
-	}
-	if task.Lifecycle == domain.TaskOpen {
-		task, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "prs_settled", ExpectedRevision: task.Revision})
-		if err != nil {
-			return false, err
-		}
 	}
 	result, err := m.commitTaskArchive(ctx, rec, true, domain.TaskArchive, task.Revision)
 	return result.Freed, err
@@ -526,44 +496,6 @@ func (m *Manager) resumeTaskExecution(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	return m.resumeAgentWithMode(ctx, id, expected)
-}
-
-// CompleteSettledTasks evaluates delivery evidence through the same command as
-// explicit acceptance. Busy and uncertain candidates remain open for a later
-// pass; completion is never inferred from a PR display label.
-func (m *Manager) CompleteSettledTasks(ctx context.Context) error {
-	if m.taskWorkflow == nil {
-		return nil
-	}
-	reader, ok := m.store.(interface {
-		ListTaskCompletionCandidates(context.Context) ([]domain.SessionID, error)
-	})
-	if !ok {
-		return nil
-	}
-	ids, err := reader.ListTaskCompletionCandidates(ctx)
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		task, err := m.taskState(ctx, id)
-		if err != nil {
-			return err
-		}
-		if task.WorkflowRef != "" || task.Lifecycle != domain.TaskOpen || task.Operation != nil {
-			continue
-		}
-		commandCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		_, err = m.ApplyTaskCommand(commandCtx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "prs_settled", ExpectedRevision: task.Revision})
-		cancel()
-		if err != nil && !errors.Is(err, ErrTaskNotSafelyCompleted) && !errors.Is(err, domain.ErrTaskUnsettled) && !errors.Is(err, domain.ErrTaskChanged) && !errors.Is(err, domain.ErrTaskOperationActive) && !errors.Is(err, errAgentOperationInProgress) {
-			m.logger.Warn("task completion remains unconfirmed", "sessionID", id, "error", err)
-		}
-	}
-	return nil
 }
 
 // Task commands wait outside storage and service locks for a previously

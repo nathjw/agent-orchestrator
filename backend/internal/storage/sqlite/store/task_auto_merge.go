@@ -54,11 +54,29 @@ func (s *Store) TaskAutoMerge(ctx context.Context, id domain.SessionID) (domain.
 		}
 		return domain.TaskAutoMerge{TaskID: id, Enabled: i.Settings.AutoMerge, Revision: i.Revision, Owner: "queue", State: state, Reason: reason}, nil
 	}
-	row, err := s.qr.GetTaskAutoMerge(ctx, string(id))
+	return directTaskAutoMerge(ctx, s.qr, id, rec.WorkflowRef)
+}
+
+func directTaskAutoMerge(ctx context.Context, q *gen.Queries, id domain.SessionID, ref string) (domain.TaskAutoMerge, error) {
+	row, err := q.DirectTaskAutoMerge(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.TaskAutoMerge{TaskID: id, Owner: "task", State: "off", Reason: "Daemon Auto Merge is off"}, nil
 	}
-	return autoMergeFromRow(row), err
+	if err != nil {
+		return domain.TaskAutoMerge{}, err
+	}
+	p := autoMergeFromRow(row.TaskAutoMerge)
+	if p.Enabled {
+		switch {
+		case row.AllMerged.Bool:
+			p.State, p.Reason = "merged", "All tracked PRs merged; future attached PRs remain opted in"
+		case ref == "":
+			p.State, p.Reason = "blocked", "Check Implementation workflow ownership before merging"
+		default:
+			p.State, p.Reason = "pending", "Waiting for workflow merge guards"
+		}
+	}
+	return p, nil
 }
 
 // Report the missing approval without failing the queue item or scheduling
@@ -120,26 +138,8 @@ func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabl
 		if err := q.SetTaskAutoMerge(ctx, gen.SetTaskAutoMergeParams{TaskID: string(id), Enabled: enabled, State: state, Reason: reason}); err != nil {
 			return domain.TaskAutoMerge{}, err
 		}
-		row, err = q.GetTaskAutoMerge(ctx, string(id))
-		return autoMergeFromRow(row), err
+		return directTaskAutoMerge(ctx, q, id, rec.WorkflowRef)
 	})
-}
-
-// ListTaskAutoMerge returns enabled direct-task policies for reconciliation.
-func (s *Store) ListTaskAutoMerge(ctx context.Context) ([]domain.TaskAutoMerge, error) {
-	rows, err := s.qr.ListTaskAutoMerge(ctx)
-	out := make([]domain.TaskAutoMerge, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, autoMergeFromRow(r))
-	}
-	return out, err
-}
-
-// ObserveTaskAutoMerge saves bounded status text only for the observed policy revision.
-func (s *Store) ObserveTaskAutoMerge(ctx context.Context, p domain.TaskAutoMerge, state, reason string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.ObserveTaskAutoMerge(ctx, gen.ObserveTaskAutoMergeParams{TaskID: string(p.TaskID), Revision: p.Revision, State: state, Reason: domain.BoundCoordinationText(reason, 1000)})
 }
 
 // ListTaskAutoMergeWork returns coordination work relevant to the task's merge barriers.

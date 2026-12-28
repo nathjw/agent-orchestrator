@@ -3527,13 +3527,24 @@ func TestGroupBudgetDuringReviewerPreflight(t *testing.T) {
 	}
 }
 
+func TestWorkflowAutoBatchRequiresClaim(t *testing.T) {
+	for _, batch := range []*AutoBatch{nil, {Heads: map[string]string{"a": "A"}}} {
+		st := &fakeStore{}
+		eng := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, fakePRs{prs: []domain.PullRequest{{URL: "a", Number: 1, HeadSHA: "A"}}}, fakeProjects{}, &fakeLauncher{handle: "review-mer-1"})
+		result, err := eng.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: domain.ReviewerClaudeCode, Expected: batch})
+		if err != nil || len(st.runs) != 0 || result.SkipReason != "workflow_owned" {
+			t.Fatal(result, st.runs, err)
+		}
+	}
+}
+
 func TestWorkflowAutoBatch(t *testing.T) {
 	for _, scenario := range []string{"both", "missing", "advanced", "extra", "reconcile"} {
 		t.Run(scenario, func(t *testing.T) {
 			st := &fakeStore{}
 			prs := fakePRs{prs: []domain.PullRequest{{URL: "a", Number: 1, HeadSHA: "A"}, {URL: "b", Number: 1, HeadSHA: "A"}}}
 			eng := newEngineForTest(st, fakeSessions{rec: liveWorker(), ok: true}, prs, fakeProjects{}, &fakeLauncher{handle: "review-mer-1"})
-			batch := &AutoBatch{Heads: map[string]string{"a": "A", "b": "A"}}
+			batch := &AutoBatch{EffectKey: "review", Heads: map[string]string{"a": "A", "b": "A"}}
 			switch scenario {
 			case "missing":
 				delete(batch.Heads, "b")

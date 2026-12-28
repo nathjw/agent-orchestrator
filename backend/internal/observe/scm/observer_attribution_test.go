@@ -248,9 +248,8 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 	}
 }
 
-// A paused input must not block refresh of another PR. Planning retains
-// bounded archive admission. An unbound Implementation waits for adoption.
-func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.T) {
+// A terminal observation cannot accept Planning or bypass adoption.
+func TestPoll_TerminalObservationSkipsArchiveAndRefreshesOtherPR(t *testing.T) {
 	t.Run("Planning", func(t *testing.T) { checkArchiveAdmission(t, domain.TaskPlanning) })
 	t.Run("unbound Implementation", func(t *testing.T) { checkArchiveAdmission(t, "") })
 }
@@ -258,14 +257,14 @@ func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.
 type unexpectedArchive struct{ t *testing.T }
 
 func (a unexpectedArchive) ArchiveCompletedDelivery(_ context.Context, id domain.SessionID) (bool, error) {
-	a.t.Errorf("SCM attempted to archive unbound Implementation %s", id)
+	a.t.Errorf("SCM attempted to archive task %s", id)
 	return false, nil
 }
 
 func checkArchiveAdmission(t *testing.T, taskType domain.TaskType) {
 	t.Helper()
 	store := sqlitetest.MustOpen(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
@@ -296,23 +295,15 @@ func checkArchiveAdmission(t *testing.T, taskType domain.TaskType) {
 	}
 	life := lifecycle.New(store, nil)
 	manager := sessionmanager.New(sessionmanager.Deps{Store: store, Lifecycle: life, DataDir: t.TempDir()})
-	if taskType == domain.TaskPlanning {
-		life.SetCompletionTerminator(manager)
-	} else {
-		life.SetCompletionTerminator(unexpectedArchive{t})
-	}
+	life.SetCompletionTerminator(unexpectedArchive{t})
 	release, ok := manager.AcquireSessionInput(root.ID)
 	if !ok {
 		t.Fatal("could not admit initial input")
 	}
 	defer release()
 	observer := New(provider, store, life, Config{Logger: quietSlog(), Clock: func() time.Time { return now.Add(time.Minute) }})
-	started := time.Now()
 	if err := observer.Poll(ctx); err != nil {
 		t.Fatal(err)
-	}
-	if taskType == domain.TaskPlanning && time.Since(started) < 29*time.Second {
-		t.Fatal("test did not reach the blocked root admission")
 	}
 	if err := ctx.Err(); err != nil {
 		t.Fatalf("busy task pinned the poll: %v", err)

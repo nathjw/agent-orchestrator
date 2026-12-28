@@ -45,7 +45,7 @@ func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
 					item.Settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerCodex}
 					item.Settings.Review = &domain.ReviewLaunch{PR: "7"}
 				}
-				work, err := rt.submitLaunch(t.Context(), item, false)
+				work, err := rt.submitLaunch(t.Context(), item)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -137,7 +137,7 @@ func TestLaunchKeepsMaximumBriefWithWorkflowAndAttachments(t *testing.T) {
 	if err := domain.ValidateWorkQueuePrompt(item.Prompt); err != nil {
 		t.Fatal(err)
 	}
-	work, err := rt.submitLaunch(t.Context(), item, false)
+	work, err := rt.submitLaunch(t.Context(), item)
 	if err != nil {
 		t.Fatal("maximum valid brief cannot launch with saved workflow", err)
 	}

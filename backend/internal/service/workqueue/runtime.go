@@ -21,7 +21,6 @@ import (
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 // Runtime delegates all process and requested-turn work to existing services.
@@ -149,14 +148,6 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	return r.launch(ctx, i, i.Settings.WorkflowRef != "")
-}
-
-// Provision records the same assignment and binds the lead without sending it.
-func (r SessionRuntime) Provision(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	return r.launch(ctx, i, true)
-}
-func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
 	if i.Settings.WorkflowRef != "" {
 		current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
 		if err != nil {
@@ -206,19 +197,19 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		if saved.CallerSessionID != i.OrchestratorID || saved.Operation != "spawn" || json.Unmarshal([]byte(saved.PayloadJSON), &input) != nil || input.NotificationPolicy != "on-completion" || input.Spawn == nil || input.Spawn.ProjectID != i.ProjectID || input.Spawn.QueueGroupID != i.TaskGroupID {
 			return saved, fmt.Errorf("saved queue launch does not belong to this orchestrator/project or group")
 		}
-		if deferred && i.Settings.WorkflowRef != "" && saved.Phase == "pending" && saved.TargetSessionID == "" {
+		if i.Settings.WorkflowRef != "" && saved.Phase == "pending" && saved.TargetSessionID == "" {
 			if err := r.Coordination.ProvisionLead(ctx, i.ID); err != nil {
 				return saved, err
 			}
 		}
 		return saved, nil
 	}
-	if i.Settings.TaskType.WithDefault() == domain.TaskImplementation && (i.Settings.WorkflowRef == "" || !deferred) {
+	if i.Settings.TaskType.WithDefault() == domain.TaskImplementation && i.Settings.WorkflowRef == "" {
 		return domain.CoordinationWork{}, domain.ErrWorkQueueWorkflow
 	}
-	return r.submitLaunch(ctx, i, deferred)
+	return r.submitLaunch(ctx, i)
 }
-func (r SessionRuntime) submitLaunch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
+func (r SessionRuntime) submitLaunch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
 	name := i.Title
 	if name == "" {
 		name = strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
@@ -244,15 +235,11 @@ func (r SessionRuntime) submitLaunch(ctx context.Context, i domain.WorkQueueItem
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	submit := r.Coordination.Submit
-	if deferred {
-		submit = r.Coordination.Provision
-	}
 	workflowItem := ""
 	if settings.WorkflowRef != "" {
 		workflowItem = i.ID
 	}
-	return submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{WorkflowRef: settings.WorkflowRef, WorkflowSnapshot: settings.WorkflowSnapshot, WorkflowItem: workflowItem, UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{WorkflowRef: settings.WorkflowRef, WorkflowSnapshot: settings.WorkflowSnapshot, WorkflowItem: workflowItem, UseMemories: &settings.UseMemories, Review: settings.Review, RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), QueueGroupID: i.TaskGroupID, MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -547,7 +534,6 @@ func (r SessionRuntime) MergeReady(ctx context.Context, i domain.WorkQueueItem) 
 
 type itemChecks interface {
 	Ready(context.Context, domain.WorkQueueItem) (bool, error)
-	MergeReady(context.Context, domain.WorkQueueItem) (bool, error)
 	Progress(context.Context, domain.WorkQueueItem) (Progress, error)
 }
 
@@ -686,7 +672,6 @@ func (r *leadChecks) ready(ctx context.Context, i domain.WorkQueueItem, completi
 		return false, err
 	}
 	result := workflow.EvaluateDelivery(facts, policy)
-	shadow.Delivery(facts, policy, result, completing)
 	r.delivery = &result
 	if completing {
 		return result.Assignment.OK(), nil

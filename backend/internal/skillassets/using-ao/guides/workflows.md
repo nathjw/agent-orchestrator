@@ -1,5 +1,9 @@
 # Prepare a project workflow for publication
 
+Ordinary Implementation launches already use `ao.implementation@1` by
+default. Copy a workflow only to author a separate version. Check the pinned
+reference in Run when resuming an existing task.
+
 Use the scoped CLI as an active project lead or project orchestrator. Stay in
 the current project. Keep the host and project with the result. No separate
 approval is needed for ordinary authorised edits to an unpublished draft.

@@ -119,17 +119,13 @@ func TestDirectAutoMergeHonorsDurableTerminalStop(t *testing.T) {
 				} else {
 					stop()
 				}
-				if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				svc.exerciseMergeGuards(t.Context(), facts)
 				if merger.calls != 0 {
 					t.Fatal("merged after confirmed terminal Stop")
 				}
 				merger.before = nil
 				restarted := &TaskMergeService{Store: svc.Store, Runtime: svc.Runtime}
-				if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				restarted.exerciseMergeGuards(t.Context(), facts)
 				if merger.calls != 0 {
 					t.Fatal("restart bypassed stopped controller")
 				}
@@ -151,9 +147,7 @@ func TestDirectAutoMergeHonorsDurableTerminalStop(t *testing.T) {
 					t.Fatal(ok, err)
 				}
 				refresh()
-				if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				restarted.exerciseMergeGuards(t.Context(), facts)
 				if merger.calls != 1 {
 					t.Fatalf("resumed task remained blocked: %s", facts.reason)
 				}
@@ -185,18 +179,14 @@ func TestDirectAutoMergeWaitsForChildRuntimeRecovery(t *testing.T) {
 				} else {
 					unavailable()
 				}
-				if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				svc.exerciseMergeGuards(t.Context(), st)
 				if merger.calls != 0 {
 					t.Fatal("unverified child allowed merge")
 				}
 				merger.before = nil
 				enriched.readErr = nil
 				enriched.children[child.ID] = domain.Session{SessionRecord: child, StatusReadiness: "ready"}
-				if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				svc.exerciseMergeGuards(t.Context(), st)
 				if merger.calls != 1 {
 					t.Fatalf("recovered child did not release merge: %s", st.reason)
 				}
@@ -221,9 +211,7 @@ func TestDirectAutoMergeAllowsIdleChatHibernation(t *testing.T) {
 				st.agents = append(st.agents, sleeping)
 				svc.Runtime.Sessions = &mergeRecoverySessions{lead: sessions, children: map[domain.SessionID]domain.Session{sleeping.ID: {SessionRecord: sleeping, StatusReadiness: "ready"}}}
 			}
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			svc.exerciseMergeGuards(t.Context(), st)
 			if merger.calls != 1 {
 				t.Fatalf("legitimate hibernation blocked merge: %s", st.reason)
 			}
@@ -238,9 +226,7 @@ func TestDirectAutoMergeDoesNotProbeRetiredChildControllers(t *testing.T) {
 			child := domain.SessionRecord{ID: "child", TaskParentID: st.rec.ID, IsTerminated: !archived, TaskAgentArchived: archived, Activity: domain.Activity{State: domain.ActivityExited}}
 			st.agents = append(st.agents, child)
 			svc.Runtime.Sessions = &mergeRecoverySessions{lead: sessions, readErr: errors.New("retired controllers are not recovered")}
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			svc.exerciseMergeGuards(t.Context(), st)
 			if merger.calls != 1 {
 				t.Fatalf("retired child blocked merge: %s", st.reason)
 			}
@@ -322,9 +308,7 @@ func TestDirectAutoMergeIgnoresRetiredChildInterruptionHistory(t *testing.T) {
 			sessions.task.SessionRecord = facts.rec
 			svc.Runtime.Store = &mergeHistoryStore{directMergeStore: facts, history: db}
 			svc.Runtime.Sessions = &mergeRecoverySessions{lead: sessions, children: map[domain.SessionID]domain.Session{child.ID: {SessionRecord: child, StatusReadiness: "ready"}}}
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			svc.exerciseMergeGuards(t.Context(), facts)
 			want := 0
 			if state == "archived" || state == "terminated" {
 				want = 1

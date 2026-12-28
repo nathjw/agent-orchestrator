@@ -56,18 +56,18 @@ type lifecycleStack struct {
 	LCM *lifecycle.Manager
 	// ArtifactVersions is the one artifact version capturer. The session
 	// service deletes artifacts through it so a delete holds the capture lock.
-	ArtifactVersions *artifactversions.Capturer
-	runtimeReaper    *reaper.Reaper
-	reaperStart      chan struct{}
-	reaperStartOnce  sync.Once
-	reaperDone       <-chan struct{}
-	activityDone     <-chan struct{}
-	turnFailureDone  <-chan struct{}
-	artifactsDone    <-chan struct{}
-	autoReviewDone   <-chan struct{}
-	scmDone          <-chan struct{}
-	trackerDone      <-chan struct{}
-	automationDone   <-chan struct{}
+	ArtifactVersions        *artifactversions.Capturer
+	runtimeReaper           *reaper.Reaper
+	reaperStart             chan struct{}
+	reaperStartOnce         sync.Once
+	reaperDone              <-chan struct{}
+	activityDone            <-chan struct{}
+	turnFailureDone         <-chan struct{}
+	artifactsDone           <-chan struct{}
+	panelReconciliationDone <-chan struct{}
+	scmDone                 <-chan struct{}
+	trackerDone             <-chan struct{}
+	automationDone          <-chan struct{}
 }
 
 // startLifecycle constructs the Lifecycle Manager over the store and starts the
@@ -181,8 +181,8 @@ func (l *lifecycleStack) Stop() {
 	if l.artifactsDone != nil {
 		<-l.artifactsDone
 	}
-	if l.autoReviewDone != nil {
-		<-l.autoReviewDone
+	if l.panelReconciliationDone != nil {
+		<-l.panelReconciliationDone
 	}
 	if l.scmDone != nil {
 		<-l.scmDone

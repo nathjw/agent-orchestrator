@@ -25,7 +25,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 type publication struct {
@@ -75,7 +74,7 @@ func bindPanelStore(h *harness, p *Panel, runs core.Store, check func(context.Co
 		}
 		return nil
 	}))
-	return &Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: h.launch.Plan, Panel: p, Review: service, Auto: autoreview.New(db, service, autoreview.Config{Clock: clock}), Authorize: func(context.Context, Claim) error { return nil }}
+	return &Implementation{Coordinator: h.Coordinator, Run: h.id, Plan: h.launch.Plan, Panel: p, Review: service, Auto: autoreview.New(db, clock), Authorize: func(context.Context, Claim) error { return nil }}
 }
 
 func (h *harness) dispatch(a *Implementation) {
@@ -377,7 +376,7 @@ func TestImplementationPanel(t *testing.T) {
 					return
 				}
 			case "read error":
-				a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: func() time.Time { return h.now }})
+				a.Auto = autoreview.New(failedReviewRead{h.Store}, func() time.Time { return h.now })
 			}
 			retry := blocked || scenario == "read error" || scenario == "paused gate" || scenario == "manual review"
 			if retry {
@@ -697,37 +696,6 @@ func TestImplementationObserveDuringAssignment(t *testing.T) {
 	}
 }
 
-func TestImplementationShadowNoEffects(t *testing.T) {
-	h := fixture(t, implementation, false)
-	h.start()
-	before := h.view()
-	task, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
-	must(t, err)
-	active := flow.Check{State: flow.Ready, Reason: "ready"}
-	head := flow.HeadSubject(nil, "pr", "A")
-	for range 2 {
-		for event, operation := range map[string]string{"ao.ciFailure": "ao.sendCI", "ao.stackConflict": "ao.sendConflict", "ao.feedbackReady": "ao.sendFeedback", "ao.reviewBatch": "ao.requestNativeReview", "ao.mergeEligible": "ao.merge", "ao.queueAttention": "ao.notifySupervisor", "ao.completionCandidate": "ao.requestCompletion", "ao.prOpened": "opened", "ao.readyForHuman": "ready", "ao.allMerged": "merged", "ao.taskCompleted": "settled"} {
-			f := flow.Evidence(event, active, "same input", head)
-			if event == "ao.prOpened" {
-				f = flow.Opened(head, "url", "A", "base")
-				f.Check = active
-			}
-			if !shadow.Compare(f, operation, active) {
-				t.Fatal(event, shadow.Evaluate(f, false))
-			}
-		}
-	}
-	if !shadow.Compare(flow.Fact{}, "task.lead", flow.Check{State: flow.Ready}) {
-		t.Fatal("assignment")
-	}
-	after := h.view()
-	current, _, err := h.Store.GetTaskWorkflow(h.ctx, h.id.Root)
-	must(t, err)
-	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(current, task) {
-		t.Fatal("shadow changed journal, command or lifecycle")
-	}
-}
-
 func TestImplementationVerifiedOffer(t *testing.T) {
 	h := fixture(t, implementation, true)
 	h.start()
@@ -896,7 +864,7 @@ func TestImplementationNativeBatch(t *testing.T) {
 	var blocker error = core.ErrFeedbackOutstanding
 	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return blocker }})
 	a.Review = reviews.New(engine, h.Store)
-	a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+	a.Auto = autoreview.New(h.Store, clock)
 	o, err := a.Candidates(h.ctx, h.view(), "due")
 	must(t, err)
 	h.observe(o)
@@ -1247,7 +1215,7 @@ func TestImplementationDeferredLead(t *testing.T) {
 			q := &queueLead{Store: h.Store, target: h.id.Root, uncertain: uncertain}
 			svc := coordination.New(coordination.Deps{Store: q, Spawner: q, Messenger: q, InputGate: q})
 			id := domain.WorkQueueLeadRequestID(item.ID)
-			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: item.ID, WorkflowSnapshot: "approved", QueueGroupID: "group"}})
+			_, err = svc.Submit(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: item.ID, WorkflowSnapshot: "approved", QueueGroupID: "group"}})
 			must(t, err)
 			h.start()
 			a := bindPanel(h, nil)
@@ -1454,7 +1422,7 @@ func testNativePanel(t *testing.T, submit bool) {
 	clock := func() time.Time { return h.now }
 	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
 	a.Review = reviews.New(engine, h.Store)
-	a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+	a.Auto = autoreview.New(h.Store, clock)
 	roster, err := a.Review.TaskReviewerSettings(h.ctx, h.id.Root)
 	must(t, err)
 	roster.Reviewers = append(roster.Reviewers, domain.TaskReviewer{ID: "support", Harness: domain.ReviewerClaudeCode})

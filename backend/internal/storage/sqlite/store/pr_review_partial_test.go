@@ -74,20 +74,4 @@ func TestPRReviewCompletenessPairContract(t *testing.T) {
 			got.ReviewObservedAt, got.ReviewPartial, full.ReviewObservedAt)
 	}
 
-	// The legacy writer keeps the same contract on insert: no review
-	// observation means the zero pair, not the column's conservative default.
-	legacy := base
-	legacy.URL = "https://gh/pr/10"
-	legacy.Number = 10
-	if err := s.WritePR(ctx, legacy, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	got, ok, err = s.GetPR(ctx, legacy.URL)
-	if err != nil || !ok {
-		t.Fatalf("get legacy pr: ok=%v err=%v", ok, err)
-	}
-	if !got.ReviewObservedAt.IsZero() || got.ReviewPartial {
-		t.Fatalf("legacy insert without a review observation must store the zero pair, got (%v, %t)",
-			got.ReviewObservedAt, got.ReviewPartial)
-	}
 }

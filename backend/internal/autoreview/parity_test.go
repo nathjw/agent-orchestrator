@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 func TestReviewParity(t *testing.T) {
@@ -71,7 +69,7 @@ func TestReviewParity(t *testing.T) {
 				t.Fatal(reason, targets)
 			}
 			// A running pass may need service reconciliation without a new request.
-			c := New(store, &fakeTrigger{}, Config{Clock: func() time.Time { return now }})
+			c := New(store, func() time.Time { return now })
 			snap, err := c.Collect(t.Context(), "lead")
 			if err != nil || snap.Due != session.Activity.LastActivityAt.Add(time.Minute) || snap.Now != now {
 				t.Fatal("clock sample", err)
@@ -93,22 +91,6 @@ func TestReviewParity(t *testing.T) {
 				if e.Name != "ao.requestNativeReview" || !slices.Equal(heads, targets) {
 					t.Fatal(e)
 				}
-			}
-			before, gaps := shadow.Counts()
-			trigger := &fakeTrigger{}
-			want := tc.Reason
-			if tc.Status == domain.ReviewRunRunning {
-				trigger.result = reviewcore.TriggerResult{SkipReason: "review_running"}
-			} else if tc.Calls > 0 {
-				want = "triggered"
-			}
-			got, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(t.Context(), "lead")
-			after, nextGaps := shadow.Counts()
-			if after <= before || gaps != nextGaps {
-				t.Fatal("shadow mismatch", tc.Name)
-			}
-			if err != nil || got.Reason != want || got.Triggered != (want == "triggered") || trigger.calls != tc.Calls {
-				t.Fatal(got, err, trigger.calls)
 			}
 		})
 	}

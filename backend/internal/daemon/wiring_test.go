@@ -1096,8 +1096,6 @@ func writeFakeExecutable(t *testing.T, path string) {
 	}
 }
 
-func (*fakeSessionLifecycle) CompleteSettledTasks(context.Context) error { return nil }
-
 // The listener can release reviewer recovery only after startSession
 // returns. Exercise the actual session-manager stop path with that gate shut.
 func TestWiringObsoleteOwnerBeforeReviewerRecovery(t *testing.T) {

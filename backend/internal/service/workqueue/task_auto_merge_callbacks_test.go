@@ -129,9 +129,7 @@ func TestDirectAutoMergeRetiredChildCallback(t *testing.T) {
 					enriched.children[child.ID] = domain.Session{SessionRecord: child, StatusReadiness: "ready"}
 				}
 			}
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			svc.exerciseMergeGuards(t.Context(), facts)
 			wantMerges := 0
 			if tc.merge {
 				wantMerges = 1
@@ -151,9 +149,7 @@ func TestDirectAutoMergeRetiredChildCallback(t *testing.T) {
 				if err := db.SetCoordinationWakeState(t.Context(), work.ID, "accepted", "", now); err != nil {
 					t.Fatal(err)
 				}
-				if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
+				svc.exerciseMergeGuards(t.Context(), facts)
 				if merger.calls != 1 {
 					t.Fatalf("accepted callback still blocks: %s", facts.reason)
 				}

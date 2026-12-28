@@ -92,15 +92,14 @@ func TestLiveImplementationDirectStatus(t *testing.T) {
 	host.Merge.Runtime.Merger = merger
 	policy, err := h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, true, 0)
 	must(t, err)
-	s.current.PRs = []domain.PRFacts{{URL: "https://github.com/a/b/pull/1", Number: 1, HeadSHA: "A", Merged: true, Closed: true}}
+	saveMergePR(h, domain.PullRequest{SessionID: h.id.Root, URL: "https://github.com/a/b/pull/1", Number: 1, HeadSHA: "A", Merged: true, Closed: true, UpdatedAt: h.now})
 	for _, want := range []string{"merged", "pending"} {
-		must(t, host.Merge.Reconcile(h.ctx))
 		saved, err := h.Store.TaskAutoMerge(h.ctx, h.id.Root)
 		must(t, err)
 		if saved.State != want || saved.Revision != policy.Revision || merger.calls != 0 {
 			t.Fatal("wrong merge status or legacy dispatch", saved, merger.calls)
 		}
-		s.current.PRs = append(s.current.PRs, domain.PRFacts{URL: "https://github.com/a/b/pull/2", Number: 2, HeadSHA: "B"})
+		readyPR(h, s, 2, "B")
 	}
 }
 

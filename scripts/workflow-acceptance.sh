@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Linux, from an independent checkout with cached Go modules and npm ci.
-# Deliberately separate from the operator-run provider trial in pilot.md.
+# Controlled boundaries only. See backend/internal/service/workflow/cutover.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export AO_DATA_DIR="$scratch/data" AO_RUN_FILE="$scratch/run.json"
-unset AO_IMPLEMENTATION_PILOT_CASE AO_IMPLEMENTATION_PILOT_BINARY
+unset AO_IMPLEMENTATION_PILOT_BINARY
 case "${1:-controlled}" in
   controlled)
     cd backend

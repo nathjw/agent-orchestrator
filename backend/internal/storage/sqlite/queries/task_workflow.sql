@@ -89,15 +89,15 @@ UPDATE sessions SET is_terminated=sqlc.arg(archived),activity_state='exited',upd
  cleanup_generation=cleanup_generation+sqlc.arg(advance_generation)
 WHERE sessions.id=sqlc.arg(task_id) AND (is_terminated<>sqlc.arg(archived) OR activity_state<>'exited' OR sqlc.arg(advance_generation)<>0);
 
--- name: ListTaskCompletionCandidates :many
-SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
-WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
+-- name: WorkflowCompletionCandidate :one
+SELECT EXISTS(SELECT 1 FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.task_id=sqlc.arg(task_id) AND t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
 AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
 AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
  AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
 AND EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=1)
 AND NOT EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=0 AND p.is_closed=0)
-ORDER BY t.updated_at,t.task_id;
+);
 
 -- name: CancelStoppedTaskPauses :exec
 UPDATE cooperative_pauses SET state='cancelled',updated_at=sqlc.arg(now)

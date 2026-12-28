@@ -15,11 +15,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 var ctx = context.Background()
 
 type fakeStore struct {
+	subjects   map[string]workflow.Subject
 	sessions   map[domain.SessionID]domain.SessionRecord
 	projects   map[string]domain.ProjectRecord
 	prs        map[domain.SessionID][]domain.PullRequest
@@ -38,6 +40,7 @@ type fakeStore struct {
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
+		subjects:   map[string]workflow.Subject{},
 		sessions:   map[domain.SessionID]domain.SessionRecord{},
 		projects:   map[string]domain.ProjectRecord{},
 		prs:        map[domain.SessionID][]domain.PullRequest{},
@@ -2948,112 +2951,6 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	}
 }
 
-// TestPRObservation_ReArmSkipsStoreWriteWhenNothingArmed keeps a steadily
-// mergeable PR off the write path: the re-arm persists only when it actually
-// cleared an entry, so routine polls do not rewrite an unchanged payload.
-func TestPRObservation_ReArmSkipsStoreWriteWhenNothingArmed(t *testing.T) {
-	m, st, _ := newManager()
-	st.sessions["mer-1"] = working("mer-1")
-	for range 2 {
-		if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if st.signatureWrites != 0 {
-		t.Fatalf("mergeable polls with nothing armed wrote the signature payload %d times, want 0", st.signatureWrites)
-	}
-}
-
-// TestPRObservation_ReArmRetriesAfterFailedPersist covers the failure ->
-// successful observation -> restart -> conflict path. The re-arm's in-memory
-// delete stands even when the durable write fails, so a naive implementation
-// would see nothing armed on the next mergeable observation, take the early
-// return, and never retry — leaving the stale "conflicting" signature on disk
-// to suppress the nudge after a restart, recreating #4528.
-func TestPRObservation_ReArmRetriesAfterFailedPersist(t *testing.T) {
-	conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	mergeable := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}
-
-	st := newFakeStore()
-	st.sessions["mer-1"] = working("mer-1")
-	m := New(st, &fakeMessenger{})
-	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
-		t.Fatal(err)
-	}
-
-	st.signatureWriteErr = errors.New("db locked")
-	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err == nil {
-		t.Fatal("a failed re-arm persist should surface to the observer")
-	}
-
-	// Persistence recovers. The next non-conflicting observation must retry the
-	// durable write rather than short-circuit on the now-empty in-memory maps.
-	st.signatureWriteErr = nil
-	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err != nil {
-		t.Fatal(err)
-	}
-
-	restarted := &fakeMessenger{}
-	if err := New(st, restarted).exerciseReactions(ctx, "mer-1", conflicting); err != nil {
-		t.Fatal(err)
-	}
-	if len(restarted.msgs) != 1 {
-		t.Fatalf("a re-arm that retried its persist must survive a restart, got %v", restarted.msgs)
-	}
-}
-
-// TestPRObservation_ReArmStillNudgesInProcessAfterFailedPersist pins the other
-// half of the retry contract: the failed persist must not roll the in-memory
-// re-arm back, or a conflict returning before the write succeeds would be
-// deduplicated away inside the running daemon.
-func TestPRObservation_ReArmStillNudgesInProcessAfterFailedPersist(t *testing.T) {
-	m, st, msg := newManager()
-	st.sessions["mer-1"] = working("mer-1")
-	conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
-		t.Fatal(err)
-	}
-
-	st.signatureWriteErr = errors.New("db locked")
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err == nil {
-		t.Fatal("a failed re-arm persist should surface to the observer")
-	}
-	st.signatureWriteErr = nil
-
-	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
-		t.Fatal(err)
-	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("a conflict returning after a failed re-arm persist should still nudge, got %d: %v", len(msg.msgs), msg.msgs)
-	}
-}
-
-// TestPRObservation_ReArmStoreFailureSurfacesWithoutLosingNudges checks the
-// deferred-error contract: a failed re-arm persist is reported, but only after
-// the independent CI nudge queued in the same observation has been sent.
-func TestPRObservation_ReArmStoreFailureSurfacesWithoutLosingNudges(t *testing.T) {
-	m, st, msg := newManager()
-	st.sessions["mer-1"] = working("mer-1")
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
-		t.Fatal(err)
-	}
-
-	st.signatureWriteErr = errors.New("db locked")
-	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{
-		Fetched:      true,
-		URL:          "pr1",
-		CI:           domain.CIFailing,
-		Checks:       []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
-		Mergeability: domain.MergeMergeable,
-	})
-	if err == nil {
-		t.Fatal("a failed re-arm persist should surface to the observer")
-	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("the CI nudge must still be sent before the deferred re-arm error, got %d: %v", len(msg.msgs), msg.msgs)
-	}
-}
-
 func TestPRObservation_ExitedAgentIsNotNudged(t *testing.T) {
 	m, st, msg := newManager()
 	rec := working("mer-1")
@@ -3305,7 +3202,7 @@ func TestPRObservation_MergedStaysLiveWhenAutoTerminateDisabled(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.ApplySCMObservation(ctx, "mer-1", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "pr1", Merged: true}}); err != nil {
 		t.Fatal(err)
 	}
 	got := st.sessions["mer-1"]
@@ -3326,7 +3223,13 @@ func TestPRObservation_MergedUsesConfiguredTerminator(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.ApplySCMObservation(ctx, "mer-1", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "pr1", Merged: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if terminator.calls != 0 {
+		t.Fatal("observation dispatched archive")
+	}
+	if _, err := m.ArchiveWorkflowDelivery(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 1 {
@@ -3334,15 +3237,6 @@ func TestPRObservation_MergedUsesConfiguredTerminator(t *testing.T) {
 	}
 }
 
-// TestPRObservation_MergedOnStillWorkingAgentDoesNotTerminate is the RED test
-// for #2879: an agent STILL CLIMBING (ActivityActive / `working`) with one PR
-// merged must NOT be flag-terminated. The merge may be PR #1 of several and
-// the agent is mid-traversal — likely about to push PR #2 in the same session.
-// Flag-terminating here (is_terminated=true, #2811) drops the session from the
-// SCM observer roster, so that follow-up PR is never attributed, never
-// enriched, never nudged. Termination must wait until the agent has actually
-// quiesced (ActivityExited or provably-idle). This test intentionally fails on
-// current code, which terminates on PR-state alone (≥1 merged ∧ none open).
 func TestPRObservation_MergedOnStillWorkingAgentDoesNotTerminate(t *testing.T) {
 	m, st, _ := newManager()
 	terminator := &fakeCompletionTerminator{}
@@ -3352,7 +3246,7 @@ func TestPRObservation_MergedOnStillWorkingAgentDoesNotTerminate(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.ApplySCMObservation(ctx, "mer-1", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "pr1", Merged: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if st.sessions["mer-1"].IsTerminated {
@@ -3373,7 +3267,7 @@ func TestPRObservation_MergedTerminationIsSuppressedDuringSessionMutation(t *tes
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if _, err := m.ArchiveWorkflowDelivery(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 0 {
@@ -3390,7 +3284,7 @@ func TestPRObservation_MergedTeardownFailureStaysLiveForRetry(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+	_, err := m.ArchiveWorkflowDelivery(ctx, "mer-1")
 	if err == nil || !strings.Contains(err.Error(), "transient teardown failure") {
 		t.Fatalf("ApplyPRObservation err = %v, want teardown failure", err)
 	}
@@ -3406,7 +3300,7 @@ func TestPRObservation_MergedRequiresConfiguredTerminator(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+	_, err := m.ArchiveWorkflowDelivery(ctx, "mer-1")
 	if err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("ApplyPRObservation err = %v, want configuration error", err)
 	}
@@ -3428,7 +3322,7 @@ func TestPRObservation_MergedWithOpenSiblingDoesNotTerminate(t *testing.T) {
 		{URL: "pr1", Merged: true},
 		{URL: "pr2"},
 	}
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if _, err := m.ArchiveWorkflowDelivery(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"]; got.IsTerminated {
@@ -3451,7 +3345,7 @@ func TestPRObservation_LastMergeTerminatesSession(t *testing.T) {
 		{URL: "pr1", Merged: true},
 		{URL: "pr2", Merged: true},
 	}
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
+	if _, err := m.ArchiveWorkflowDelivery(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 1 {
@@ -3470,7 +3364,7 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	rec.TerminateOnPRMerge = true
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Closed: true}}
-	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Closed: true}); err != nil {
+	if _, err := m.ArchiveWorkflowDelivery(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"]; got.IsTerminated {

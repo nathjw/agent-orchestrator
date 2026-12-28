@@ -21,8 +21,7 @@ type fakeRuntime struct {
 	ready                    map[string]bool
 	stops, resumes, launches int
 	stopError                error
-	mergeError               error
-	merges                   int
+	readyCalls               int
 	merged                   map[string]bool
 	lastSettings             domain.WorkQueueSettings
 	progress                 map[string]Progress
@@ -111,19 +110,10 @@ func (r *fakeRuntime) Resume(_ context.Context, _ domain.WorkQueueItem, _ int64)
 	return nil
 }
 func (r *fakeRuntime) Ready(_ context.Context, i domain.WorkQueueItem) (bool, error) {
+	r.readyCalls++
 	return r.ready[i.ID] && (!i.Settings.AutoMerge || r.merged[i.ID]), nil
 }
 func (r *fakeRuntime) Cancel(context.Context, string) error { return nil }
-func (r *fakeRuntime) MergeReady(_ context.Context, i domain.WorkQueueItem) (bool, error) {
-	return r.ready[i.ID], nil
-}
-func (r *fakeRuntime) Merge(_ context.Context, i domain.WorkQueueItem, _ int64) error {
-	if !r.ready[i.ID] {
-		return nil
-	}
-	r.merges++
-	return r.mergeError
-}
 func settingsFixture() domain.WorkQueueSettings {
 	return domain.WorkQueueSettings{TaskType: domain.TaskImplementation, Lead: domain.RoleOverride{Harness: domain.HarnessOpenCodeV2, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
 }
@@ -475,14 +465,14 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	}
 	rt.ready[first.ID] = true
 	sweep(t, s, 4)
-	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.merges != 0 {
+	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.readyCalls != 0 {
 		t.Fatal("queue alone merged or released the lane")
 	}
 	now := s.d.Now().Add(time.Minute)
 	s.d.Now = func() time.Time { return now }
 	rt.merged = map[string]bool{first.ID: true}
 	sweep(t, s, 10)
-	if rt.merges != 0 || read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" {
+	if rt.readyCalls != 0 || read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" {
 		t.Fatal("queue released a workflow lane without a delivery receipt")
 	}
 }

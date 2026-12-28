@@ -20,7 +20,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 var (
@@ -240,6 +239,9 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		if err != nil {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
 		}
+		if spec.WorkflowItem != "" && !provisionable(input) {
+			return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
+		}
 		if choice.Ref != "" {
 			// Keep omission in the client fingerprint, including across an upgrade.
 			// Only the private durable envelope carries the effective selection.
@@ -263,20 +265,10 @@ func (e launchEnvelope) unboundImplementation() bool {
 
 func provisionable(in Input) bool {
 	p := in.Spawn
-	if p == nil || !p.DeferInitialPrompt || p.TaskType.WithDefault() != domain.TaskImplementation && !(p.TaskType == domain.TaskPlanning && p.WorkflowRef != "") {
+	if p == nil || !p.DeferInitialPrompt || p.WorkflowRef == "" || p.TaskType.WithDefault() != domain.TaskImplementation && p.TaskType != domain.TaskPlanning {
 		return false
 	}
-	if p.WorkflowRef != "" {
-		return p.WorkflowItem == "" || p.WorkflowSnapshot != "" && in.RequestID == domain.WorkQueueLeadRequestID(p.WorkflowItem)
-	}
-	return false
-}
-
-func (s *Service) Provision(ctx context.Context, input Input) (domain.CoordinationWork, error) {
-	if input.Operation != "spawn" || !provisionable(input) {
-		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
-	}
-	return s.submit(ctx, input, input.Spawn.WorkflowRef)
+	return p.WorkflowItem == "" || p.WorkflowSnapshot != "" && in.RequestID == domain.WorkQueueLeadRequestID(p.WorkflowItem)
 }
 
 func (s *Service) submit(ctx context.Context, input Input, ref string) (domain.CoordinationWork, error) {
@@ -993,9 +985,6 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 			return s.dispatchError(ctx, w, mode, err)
 		}
 		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
-	}
-	if w.Operation == "spawn" && target.TaskType.WithDefault() == domain.TaskImplementation && !recovering {
-		shadow.Compare(workflow.Fact{}, "task.lead", workflow.Check{State: workflow.Ready})
 	}
 	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender, w.MessageMetadata)
 	if err != nil {

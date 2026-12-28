@@ -851,14 +851,12 @@ func Run(version, commit string) (retErr error) {
 		return fmt.Errorf("recover project work queues: %w", err)
 	}
 	taskMergeSvc := &workqueuesvc.TaskMergeService{DispatchGate: gate, Store: store, Runtime: taskRuntime}
-	taskMergeDone := taskMergeSvc.Start(ctx)
 	memorySvc := memories.New(settingsSvc, store)
 	memorySyncDone := memorySvc.Start(ctx)
 	workQueueDone := workQueueSvc.Start(ctx)
 	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
 		stop()
-		<-taskMergeDone
 		<-memorySyncDone
 		<-workQueueDone
 		<-coordinationDone
@@ -1052,8 +1050,8 @@ func Run(version, commit string) (retErr error) {
 	agentSvc.WarmCodexAccounts()
 	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, log, gate)
 	lcStack.automationDone = automationDone
-	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
-	lcStack.autoReviewDone = autoReview.Start(ctx)
+	autoReview := autoreview.New(store, nil)
+	lcStack.panelReconciliationDone = workflowReview.StartPanelReconciliation(ctx, log)
 	workflowSessions, ok := sessMgr.(workflowsvc.Sessions)
 	if !ok {
 		return errors.New("workflow session receiver unavailable")
@@ -1100,7 +1098,7 @@ func Run(version, commit string) (retErr error) {
 		SystemChecks:        systemChecks,
 		Installer:           systemInstall,
 		Sessions:            sessionSvc,
-		TaskAutoMerge:       taskMergeSvc.Store,
+		TaskAutoMerge:       store,
 		TaskGroups:          store,
 		TaskBudgets:         budgetSvc,
 		SessionInsights:     wireSessionInsights(store, sessMgr, chatSvc),

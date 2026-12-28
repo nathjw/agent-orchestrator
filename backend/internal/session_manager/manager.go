@@ -1032,26 +1032,7 @@ func New(d Deps) *Manager {
 // workspace and runtime, then reports completion to the LCM. If workspace
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
-func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
-	return m.spawn(ctx, cfg, nil)
-}
-
-// ProvisionImplementation uses the ordinary composer, attachments and system
-// settings. Return the exact unsent task input separately. Async callers must
-// still observe durable provisioning success before admitting the assignment.
-func (m *Manager) ProvisionImplementation(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, string, error) {
-	if cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || cfg.TaskType.WithDefault() != domain.TaskImplementation || cfg.CoordinationRequestID != "" {
-		return domain.SessionRecord{}, "", domain.ErrTaskChanged
-	}
-	var brief string
-	rec, _, _, err := m.spawn(ctx, cfg, &brief)
-	if err != nil {
-		return rec, "", err
-	}
-	return rec, brief, nil
-}
-
-func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *string) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
 	if !m.DispatchGate.Enter() {
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
@@ -1319,7 +1300,18 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		}
 	}
 
-	commitLaunch := m.store.CommitClientRequestSession
+	var brief string
+	commitLaunch := func(ctx context.Context, id domain.SessionID) error {
+		if cfg.AutomationRunID != nil {
+			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
+				return err
+			}
+		}
+		if cfg.ClientRequestID != "" {
+			return m.store.CommitClientRequestSession(ctx, id)
+		}
+		return nil
+	}
 	if cfg.WorkflowRef != "" {
 		writer, ok := m.store.(interface {
 			ProvisionWorkflow(context.Context, domain.SessionID, string, bool) error
@@ -1373,7 +1365,6 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		for i, file := range cfg.Attachments {
 			cfg.WorkflowLaunch.Files = append(cfg.WorkflowLaunch.Files, domain.WorkflowInput{Path: attachmentsDir + "/" + spawnAttachmentName(i, file), Content: file.Data})
 		}
-		var brief string
 		if mode == domain.SessionModeChat {
 			opening := cfg.WorkflowLaunch.Brief
 			if assign && cfg.WorkflowLaunch.RequestID == "" {
@@ -1387,17 +1378,12 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnPrompt, err)
 			}
 		}
-		reportedBrief := deferInput
-		deferInput = &brief
 		// All three launch paths use the same commit point. A replayable
 		// client request must already have its durable first-turn decision.
 		commitLaunch = func(ctx context.Context, id domain.SessionID) error {
 			if cfg.WorkflowLaunch.RequestID != "" {
 				brief = cfg.WorkflowLaunch.Brief
 				assign = true
-			}
-			if reportedBrief != nil {
-				*reportedBrief = brief
 			}
 			return writer.ProvisionWorkflow(context.WithoutCancel(ctx), id, brief, assign)
 		}
@@ -1511,8 +1497,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		}
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrompt, err)
 	}
-	if deferInput != nil {
-		*deferInput = appendAttachmentReferences(prompt, initialAttachmentRefs)
+	if cfg.WorkflowRef != "" {
+		brief = appendAttachmentReferences(prompt, initialAttachmentRefs)
 		prompt = ""
 		initialAttachmentRefs = nil
 	}
@@ -1632,10 +1618,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		})
 		if err == nil {
 			releaseHarness = nil // background start now owns the installer guard
-			if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
-				if commitErr := commitLaunch(ctx, started.ID); commitErr != nil {
-					return domain.SessionRecord{}, 0, 0, wrapSpawnStage(started.ID, ErrSpawnCommit, commitErr)
-				}
+			if commitErr := commitLaunch(ctx, started.ID); commitErr != nil {
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(started.ID, ErrSpawnCommit, commitErr)
 			}
 		}
 		return started, promptBytes, systemPromptBytes, err
@@ -1718,21 +1702,13 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
-		if cfg.AutomationRunID != nil && cfg.WorkflowRef == "" {
-			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
-			}
+		if err := commitLaunch(ctx, id); err != nil {
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+		}
+		if cfg.AutomationRunID != nil {
 			rec, err = m.getRecord(ctx, id)
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, err
-			}
-		}
-		if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
-			if err := commitLaunch(ctx, id); err != nil {
-				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
-			}
-			if cfg.AutomationRunID != nil {
-				rec.AutomationLaunchCompleted = true
 			}
 		}
 		namingHandedOff = true
@@ -1870,9 +1846,6 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
 		}
 	}
-	if prompt != "" {
-		mirrorInitialAssignment(rec)
-	}
 	// Untracked native initial prompts have no exact acceptance receipt. Keep
 	// their outgoing fact unconfirmed; runtime creation alone is not Sent.
 	if metadata := m.initialMessageMetadata(ctx, cfg, rec); metadata != nil && prompt != "" {
@@ -1967,15 +1940,8 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
 	}
-	if cfg.AutomationRunID != nil && cfg.WorkflowRef == "" {
-		if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
-		}
-	}
-	if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
-		if err := commitLaunch(ctx, id); err != nil {
-			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
-		}
+	if err := commitLaunch(ctx, id); err != nil {
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 	}
 	rec, err = m.getRecord(ctx, id)
 	if err != nil {

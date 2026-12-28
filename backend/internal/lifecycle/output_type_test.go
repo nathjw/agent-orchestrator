@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestApplyPRObservation_PersistsPROutputType(t *testing.T) {
@@ -17,7 +16,7 @@ func TestApplyPRObservation_PersistsPROutputType(t *testing.T) {
 	st.sessions["mer-1"] = working("mer-1")
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1"}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+	if err := m.ReconcileSessionOutputType(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"].OutputType; got != domain.SessionOutputPR {

@@ -5,11 +5,12 @@ SELECT * FROM task_auto_merge WHERE task_id=?;
 INSERT INTO task_auto_merge(task_id,enabled,state,reason) VALUES(?,?,?,?)
 ON CONFLICT(task_id) DO UPDATE SET enabled=excluded.enabled,revision=revision+1,state=excluded.state,reason=excluded.reason;
 
--- name: ListTaskAutoMerge :many
-SELECT * FROM task_auto_merge WHERE enabled=TRUE;
-
--- name: ObserveTaskAutoMerge :exec
-UPDATE task_auto_merge SET state=?,reason=? WHERE task_id=? AND revision=? AND enabled=TRUE;
+-- name: DirectTaskAutoMerge :one
+-- Keep status separate from consent. A later attached PR reopens the wait.
+SELECT sqlc.embed(task_auto_merge),
+       EXISTS(SELECT 1 FROM pr WHERE session_id=task_auto_merge.task_id AND is_merged=1)
+       AND NOT EXISTS(SELECT 1 FROM pr WHERE session_id=task_auto_merge.task_id AND is_merged=0) AS all_merged
+FROM task_auto_merge WHERE task_id=?;
 
 -- Only unfinished or delivery-unsettled requests can block readiness. Apply
 -- the safety bound after removing settled history, which is retained forever.

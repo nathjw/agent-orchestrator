@@ -24,21 +24,9 @@ import (
 // drift between either interface and this implementation fails here at the point
 // of definition rather than later at the call sites in lifecycle_wiring / tests.
 var (
-	_ ports.PRWriter  = (*Store)(nil)
 	_ ports.SCMWriter = (*Store)(nil)
 	_ ports.PRClaimer = (*Store)(nil)
 )
-
-// WritePR persists a legacy PR observation — scalar facts, check runs, and the
-// replacement comment set — in one write transaction, so the rows and the
-// change_log events their triggers emit are committed all-or-nothing. The scalar
-// PR upsert runs first so the checks'/comments' CDC triggers can resolve the
-// session id from the pr row within the same transaction. It intentionally does
-// not touch pr_review_threads: those rows are owned by WriteSCMObservation's
-// slower review-thread refresh path.
-func (s *Store) WritePR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, comments []domain.PullRequestComment) error {
-	return s.writePR(ctx, pr, checks, nil, nil, comments, ports.ReviewWritePreserve, true)
-}
 
 // WriteSCMObservation persists a provider-neutral SCM observation in one write
 // transaction. It upserts the full PR metadata row and CI checks. Review threads
@@ -51,7 +39,7 @@ func (s *Store) WriteSCMObservation(ctx context.Context, pr domain.PullRequest, 
 	_, err := taskWriteUnderLease(ctx, s, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
 		return verifyTaskMutation(ctx, q, pr.SessionID)
 	}, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		return struct{}{}, writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, false, true)
+		return struct{}{}, writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, true)
 	})
 	return err
 }
@@ -141,7 +129,7 @@ func (s *Store) UpsertPRReviewComment(ctx context.Context, prURL string, comment
 func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, allowActiveTakeover bool) (ports.ClaimOutcome, error) {
 	pr = normalizedPRIdentity(pr)
 	var err error
-	pr, err = resolveWeakPRAlias(ctx, s.qr, pr)
+	pr, err = resolveWeakPRAlias(ctx, s.qr, pr, false)
 	if err != nil {
 		return ports.ClaimOutcome{}, err
 	}
@@ -171,7 +159,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 			return err
 		}
 		var err error
-		pr, err = resolveWeakPRAlias(ctx, q, pr)
+		pr, err = resolveWeakPRAlias(ctx, q, pr, false)
 		if err != nil {
 			return err
 		}
@@ -210,52 +198,26 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 		}); err != nil {
 			return err
 		}
-		return writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, false, false)
+		return writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, false)
 	})
 	return outcome, err
 }
 
-func (s *Store) writePR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, replaceLegacyComments bool) error {
-	return s.taskWrite(ctx, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
-		return writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, replaceLegacyComments, true)
-	})
-}
-
-func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, replaceLegacyComments, rejectReassignment bool) error {
+func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, rejectReassignment bool) error {
 	pr = normalizedPRIdentity(pr)
 	var err error
-	pr, err = resolveWeakPRAlias(ctx, q, pr)
+	pr, err = resolveWeakPRAlias(ctx, q, pr, rejectReassignment)
 	if err != nil {
 		return err
 	}
-	if replaceLegacyComments {
-		if rejectReassignment {
-			existing, err := q.GetPR(ctx, pr.URL)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			if err == nil && existing.SessionID != pr.SessionID {
-				return fmt.Errorf("pr %s already belongs to session %s", pr.URL, existing.SessionID)
-			}
-		}
-		if err := q.UpsertLegacyPR(ctx, genLegacyPRParams(pr)); err != nil {
-			return err
-		}
-	} else {
-		if err := upsertPRWithIdentity(ctx, q, pr, rejectReassignment); err != nil {
-			return err
-		}
+	if err := upsertPRWithIdentity(ctx, q, pr, rejectReassignment); err != nil {
+		return err
 	}
 	if err := writePRDetails(ctx, q, pr.URL, pr.UpdatedAtProvider, pr.Details); err != nil {
 		return err
 	}
 	for _, c := range checks {
 		if err := q.UpsertPRCheck(ctx, genCheckParams(pr.URL, c)); err != nil {
-			return err
-		}
-	}
-	if replaceLegacyComments {
-		if err := q.DeleteLegacyPRComments(ctx, pr.URL); err != nil {
 			return err
 		}
 	}
@@ -351,12 +313,6 @@ func writePRRows(ctx context.Context, q *gen.Queries, pr domain.PullRequest, che
 				return fmt.Errorf("prune comment %q: %w", row.CommentID, err)
 			}
 		}
-	} else if replaceLegacyComments {
-		for _, c := range comments {
-			if err := q.InsertLegacyPRComment(ctx, genLegacyCommentParams(pr.URL, c)); err != nil {
-				return fmt.Errorf("legacy comment %q: %w", c.ID, err)
-			}
-		}
 	}
 	return nil
 }
@@ -369,7 +325,7 @@ func normalizedPRIdentity(pr domain.PullRequest) domain.PullRequest {
 	return pr
 }
 
-func resolveWeakPRAlias(ctx context.Context, q *gen.Queries, pr domain.PullRequest) (domain.PullRequest, error) {
+func resolveWeakPRAlias(ctx context.Context, q *gen.Queries, pr domain.PullRequest, rejectReassignment bool) (domain.PullRequest, error) {
 	if pr.ProviderID != "" || pr.URLAlias != "" {
 		return pr, nil
 	}
@@ -379,6 +335,11 @@ func resolveWeakPRAlias(ctx context.Context, q *gen.Queries, pr domain.PullReque
 	}
 	if err != nil {
 		return domain.PullRequest{}, err
+	}
+	// Observations identified only by URL take the fast path in
+	// upsertPRWithIdentity. Only ClaimPR may change their owner.
+	if rejectReassignment && existing.SessionID != pr.SessionID {
+		return domain.PullRequest{}, fmt.Errorf("pr %s already belongs to session %s", existing.URL, existing.SessionID)
 	}
 	if existing.URL == pr.URL {
 		return pr, nil
@@ -793,26 +754,6 @@ func genPRParams(r domain.PullRequest) gen.UpsertPRParams {
 	}
 }
 
-func genLegacyPRParams(r domain.PullRequest) gen.UpsertLegacyPRParams {
-	return gen.UpsertLegacyPRParams{
-		URL:              r.URL,
-		SessionID:        r.SessionID,
-		Number:           int64(r.Number),
-		PRState:          prState(r),
-		ReviewDecision:   reviewOrDefault(r.Review),
-		CIState:          ciOrDefault(r.CI),
-		Mergeability:     mergeabilityOrDefault(r.Mergeability),
-		UpdatedAt:        r.UpdatedAt,
-		StateChangedAt:   nullTime(initialPRStateChangedAt(r)),
-		IsDraft:          boolInt(r.Draft),
-		IsMerged:         boolInt(r.Merged),
-		IsClosed:         boolInt(r.Closed),
-		ReviewObservedAt: nullTime(r.ReviewObservedAt),
-		ReviewPartial:    r.ReviewPartial,
-		ID:               r.SessionID,
-	}
-}
-
 func reviewOrDefault(v domain.ReviewDecision) domain.ReviewDecision {
 	if v == "" {
 		return domain.ReviewNone
@@ -922,14 +863,6 @@ func genCommentParams(prURL string, c domain.PullRequestComment) gen.UpsertPRCom
 		PRURL: prURL, CommentID: c.ID, Author: c.Author, File: c.File,
 		Line: int64(c.Line), Body: c.Body, Resolved: c.Resolved, CreatedAt: c.CreatedAt,
 		ThreadID: c.ThreadID, ReviewID: c.ReviewID, URL: c.URL, IsBot: boolInt(c.IsBot), AutoInjectReview: c.AutoInjectReview,
-	}
-}
-
-func genLegacyCommentParams(prURL string, c domain.PullRequestComment) gen.InsertLegacyPRCommentParams {
-	return gen.InsertLegacyPRCommentParams{
-		PRURL: prURL, CommentID: c.ID, Author: c.Author, File: c.File,
-		Line: int64(c.Line), Body: c.Body, Resolved: c.Resolved, CreatedAt: c.CreatedAt,
-		ThreadID: "", ReviewID: c.ReviewID, URL: "", IsBot: 0,
 	}
 }
 

@@ -13,10 +13,7 @@ import (
 // aggregator builds stacks from: every owned PR returned newest-first with its
 // state flags and branch pair projected (the stack model needs both).
 //
-// The branch pair is written via WriteSCMObservation (the observer path, the
-// source of truth for tracked PRs). The other writer, WritePR, deliberately
-// omits source/target branch (UpsertLegacyPR), so the stack model depends on the
-// observer having populated the row.
+// WriteSCMObservation records the branch pair used by the stack model.
 func TestListPRFactsForSessionProjectsAllPRsNewestFirst(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

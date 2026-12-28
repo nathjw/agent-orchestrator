@@ -108,8 +108,10 @@ func autoMergeFixture(t *testing.T) (SessionRuntime, *mergeStore, *readySessions
 	sessions := &readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: url, Number: 1, HeadSHA: strings.Repeat("a", 40)}}}}
 	store := &mergeStore{readyStore: readyStore{requests: []domain.CoordinationWork{{ID: "work", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: url, TargetSHA: sessions.task.PRs[0].HeadSHA, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}, settled: true}, queue: domain.ProjectWorkQueue{ProjectID: "p", Running: true, Generation: 7}, item: domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", State: "in_progress", Phase: "running", Revision: 2, Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true, Reviewer: domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode}}}, prs: map[string]domain.PullRequest{url: {URL: url, Number: 1, SessionID: "lead", HeadSHA: strings.Repeat("a", 40), Provider: "github", Host: "github.com", Repo: "example/repo"}}}
 	store.sessions = sessions
+	sessions.task.StatusReadiness = "ready"
+	store.runtimeStore = &directMergeStore{}
 	scm := &queueSCM{store: store, sessions: sessions, confirm: true, remoteMerged: map[string]bool{}}
-	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm, HeadChecks: scm})
+	merger := prsvc.NewActionService(prsvc.ActionDeps{Store: store, Reader: scm, Merger: scm, HeadChecks: scm, Stacker: unstackedPR{}})
 	return SessionRuntime{Store: store, Sessions: sessions, Merger: merger}, store, sessions, scm
 }
 
@@ -119,7 +121,7 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 		t.Fatal("ready-to-merge released automatic lane", ready, err)
 	}
 	scm.confirm = false
-	if err := r.Merge(t.Context(), st.item, 7); err != nil {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil {
 		t.Fatal(err)
 	}
 	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
@@ -127,7 +129,7 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 	}
 	// A missing local write is not permission to repeat a remotely completed
 	// mutation. Fresh provider facts hold the lane until the observer catches up.
-	if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 1 {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != 1 {
 		t.Fatal("repeated confirmed remote merge", scm.merges, err)
 	}
 	scm.sessions.task.PRs[0].Merged = true
@@ -139,7 +141,7 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 	}
 	before := scm.merges
 	restarted := r
-	if err := restarted.Merge(t.Context(), st.item, 7); err != nil || scm.merges != before {
+	if err := restarted.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != before {
 		t.Fatal("replayed provider-confirmed merge", err)
 	}
 }
@@ -183,7 +185,7 @@ func TestAutoMergeDoesNotWaitForLaunchCompletionNotice(t *testing.T) {
 			if ready, _ := restarted.Ready(t.Context(), st.item); ready {
 				t.Fatal("unmerged PR released the lane")
 			}
-			err := restarted.Merge(t.Context(), st.item, st.queue.Generation)
+			err := restarted.exerciseQueueGuard(t.Context(), st.item, st.queue.Generation)
 			if tc.merge {
 				if err != nil || scm.merges != 1 {
 					t.Fatalf("informational notification blocked approved PR: merges=%d err=%v", scm.merges, err)
@@ -211,12 +213,12 @@ func TestAutoMergeFollowupRequiresItsOwnCurrentHeadReview(t *testing.T) {
 			previous.URL = "https://github.com/example/repo/pull/" + strconv.Itoa(cycle)
 			sessions.task.PRs = append(sessions.task.PRs, previous)
 			st.prs[previous.URL] = domain.PullRequest{URL: previous.URL, Number: cycle, SessionID: "lead", HeadSHA: previous.HeadSHA, Provider: "github", Host: "github.com", Repo: "example/repo"}
-			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle-1 {
+			if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != cycle-1 {
 				t.Fatal("old PR approval authorized follow-up", scm.merges, err)
 			}
 			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: previous.URL, TargetSHA: previous.HeadSHA, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
 		}
-		if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != cycle {
+		if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != cycle {
 			t.Fatal("approved follow-up was not merged exactly once", scm.merges, err)
 		}
 		if ready, err := r.Ready(t.Context(), st.item); err != nil || !ready {
@@ -257,7 +259,7 @@ func TestAutoMergeFencesAfterFreshSCMReads(t *testing.T) {
 			}
 			// Pass a value, as the scheduler does, so concurrent cancellation must be
 			// discovered in the store after the provider's potentially slow reads.
-			err := r.Merge(t.Context(), st.item, 7)
+			err := r.exerciseQueueGuard(t.Context(), st.item, 7)
 			if scm.reads == 0 || scm.merges != 0 {
 				t.Fatalf("reads=%d remote mutations=%d err=%v", scm.reads, scm.merges, err)
 			}
@@ -290,7 +292,7 @@ func TestAutoMergeRequiresOptInAndSelectedReview(t *testing.T) {
 			case "unreviewed head":
 				scm.advanced = true
 			}
-			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
+			if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
 				t.Fatalf("unauthorized merge: count=%d err=%v", scm.merges, err)
 			}
 		})
@@ -310,8 +312,11 @@ func TestAutoMergePartialMultiPRProgressIsNotReplayed(t *testing.T) {
 	review := st.reviews[0]
 	review.PRURL = second.URL
 	st.reviews = append(st.reviews, review)
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil {
+		t.Fatal(err)
+	}
 	scm.failNumber = 2
-	if err := r.Merge(t.Context(), st.item, 7); err == nil {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err == nil {
 		t.Fatal("provider failure was hidden")
 	}
 	if ready, err := r.Ready(t.Context(), st.item); err != nil || ready {
@@ -321,7 +326,7 @@ func TestAutoMergePartialMultiPRProgressIsNotReplayed(t *testing.T) {
 		t.Fatal("lost partial progress")
 	}
 	scm.failNumber = 0
-	if err := r.Merge(t.Context(), st.item, 7); err != nil {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil {
 		t.Fatal(err)
 	}
 	if scm.merges != 3 {
@@ -352,7 +357,7 @@ func TestAutoMergeRetainsFreshProviderReadinessGuards(t *testing.T) {
 			if kind == "partial reviews" {
 				scm.review.Partial = true
 			}
-			if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
+			if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.merges != 0 {
 				t.Fatal("fresh blocker ignored", scm.merges, err)
 			}
 		})
@@ -377,7 +382,7 @@ func TestAutoMergeAllowsOnlyProviderConfirmedSettledAbsenceOfChecks(t *testing.T
 			case "provider unreadable":
 				scm.headErr = errors.New("rate limited")
 			}
-			if err := r.Merge(t.Context(), st.item, 7); err != nil {
+			if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil {
 				t.Fatal(err)
 			}
 			want := 0

@@ -30,17 +30,10 @@ type reactionState struct {
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
 	loaded map[string]bool
-	// pendingRearm tracks PR URLs whose merge-conflict re-arm has been applied
-	// in memory but whose durable write failed. The in-memory delete stands (a
-	// conflict returning in this process must still nudge), so without this the
-	// next re-arm would see nothing armed, take the early return, and never
-	// retry the store — leaving the stale "conflicting" signature on disk to
-	// suppress the nudge after a restart. Cleared once the write lands.
-	pendingRearm map[string]bool
 }
 
 func newReactionState() reactionState {
-	return reactionState{workflowReceipts: map[string]string{}, seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
+	return reactionState{workflowReceipts: map[string]string{}, seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}}
 }
 
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
@@ -65,15 +58,12 @@ type Reaction struct {
 // ReactionGate is evaluated before loading feedback or policies. A confirmed
 // clear re-arms conflict delivery even while a controller is dead.
 type ReactionGate struct {
-	CheckCompletion, Rearm, Deliver, CheckCI bool
+	Rearm, Deliver, CheckCI bool
 }
 
 func PlanObservation(rec domain.SessionRecord, o ports.PRObservation) ReactionGate {
-	if !o.Fetched {
+	if !o.Fetched || o.Merged || o.Closed {
 		return ReactionGate{}
-	}
-	if o.Merged || o.Closed {
-		return ReactionGate{CheckCompletion: !rec.IsTerminated && rec.TerminateOnPRMerge && rec.Activity.State != domain.ActivityActive}
 	}
 	eligibility := rec.TaskType.Eligibility()
 	live := !rec.IsTerminated && rec.Activity.State != domain.ActivityExited
@@ -87,47 +77,6 @@ type ReactionFacts struct {
 	Observation                                 ports.PRObservation
 	Reviews                                     []domain.PullRequestReview
 	FeedbackReady, InjectCI, ConflictActionable bool
-}
-
-// ApplyPRObservation reacts to a fetched PR observation after the PR service has
-// persisted it. It does not write PR rows; it owns PR-driven lifecycle effects
-// and sends actionable agent nudges such as rebase, fix-CI, and
-// address-review-feedback prompts.
-func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o ports.PRObservation) error {
-	if !o.Fetched {
-		return nil
-	}
-	// A PR observation is this session's earliest opportunity to durably record
-	// "this session produced a PR" — reconcile immediately rather than waiting
-	// for the artifact-output poller's next tick. A failure here must not
-	// swallow the nudge delivery below, so it is logged, not returned.
-	if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
-		slog.Default().Warn("lifecycle: reconcile session output type", "session", id, "err", err)
-	}
-	// A PR reaching a terminal state (merged or closed) no longer ends the
-	// session on its own: a session may own several PRs. Terminate only when no
-	// open PR remains and at least one of them merged. The observer persists the
-	// PR row before calling lifecycle, so the store already reflects this
-	// transition when sessionComplete reads it.
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil || !ok {
-		return err
-	}
-	if rec.TaskType.WithDefault() == domain.TaskImplementation || rec.WorkflowRef != "" {
-		return nil
-	}
-	gate := PlanObservation(rec, o)
-	if gate.CheckCompletion {
-		done, err := m.sessionComplete(ctx, id)
-		if err != nil {
-			return err
-		}
-		if done {
-			return m.terminateCompletedSession(ctx, id)
-		}
-		return nil
-	}
-	return nil
 }
 
 // collectReactions has no delivery, teardown or acknowledgement path. Keep
@@ -311,9 +260,7 @@ func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (boo
 	if err != nil {
 		return false, err
 	}
-	done := SessionComplete(prs)
-	mirrorCompletion(id, prs, done)
-	return done, nil
+	return SessionComplete(prs), nil
 }
 
 func SessionComplete(prs []domain.PullRequest) bool {
@@ -330,7 +277,7 @@ func SessionComplete(prs []domain.PullRequest) bool {
 }
 
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
-// The send path and the re-arm path share it so the two cannot drift.
+// Delivery and receipt inspection share this key.
 func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 
 // mergeabilityClearsConflict reports whether an observation positively
@@ -349,56 +296,6 @@ func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 // provider rollup that ruled conflicts out first, so both are definitive.
 func mergeabilityClearsConflict(state domain.Mergeability) bool {
 	return state == domain.MergeMergeable || state == domain.MergeUnstable
-}
-
-// rearmMergeConflict clears the merge-conflict dedup entry for prURL so a later
-// conflicting observation notifies again. sendOnce otherwise keeps the
-// "merge-conflict:<url>" = "conflicting" signature forever: a PR rebased clean
-// and then made conflicting again by a base-branch advance stayed silent, and
-// because the signature is persisted in pr.last_nudge_signature the suppression
-// survived daemon restarts (#4528).
-//
-// Only this PR's merge-conflict key is touched, so the CI and review-feedback
-// entries for the same PR keep their signatures and resolving a conflict cannot
-// replay unrelated nudges. The persisted payload is loaded first: after a
-// restart the in-memory maps are empty, and persisting from them alone would
-// erase every other key the PR row still holds.
-func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
-	if m.guard == nil || prURL == "" {
-		return nil
-	}
-	m.react.mu.Lock()
-	defer m.react.mu.Unlock()
-
-	if !m.react.loaded[prURL] {
-		if err := m.loadPRSignaturesLocked(ctx, prURL); err != nil {
-			return err
-		}
-		m.react.loaded[prURL] = true
-	}
-	key := mergeConflictKey(prURL)
-	_, seen := m.react.seen[key]
-	_, attempted := m.react.attempts[key]
-	if !seen && !attempted && !m.react.pendingRearm[prURL] {
-		// Nothing is armed and no earlier re-arm is still owed a durable write,
-		// so skip the store write: a steadily mergeable PR must not re-persist
-		// an unchanged payload on every poll.
-		return nil
-	}
-	delete(m.react.seen, key)
-	delete(m.react.attempts, key)
-	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
-		// The in-memory delete deliberately stands: a conflict returning later
-		// in this process must still nudge. But disk still holds the stale
-		// "conflicting" signature, which a restart would reload and use to
-		// suppress that nudge — the exact bug this re-arm exists to fix. Mark
-		// the PR so every later non-conflicting observation retries the write
-		// until it lands, instead of taking the early return above.
-		m.react.pendingRearm[prURL] = true
-		return err
-	}
-	delete(m.react.pendingRearm, prURL)
-	return nil
 }
 
 // BlockedByOpenParent reports whether the PR at prURL is stacked on top of
@@ -433,11 +330,11 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	}
+	if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
+		return err
+	}
 	var reactionErr error
 	if found && rec.WorkflowRef != "" {
-		if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
-			return err
-		}
 		m.workflowMu.RLock()
 		capture := m.captureWorkflow
 		m.workflowMu.RUnlock()
@@ -446,8 +343,6 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 		} else if rec.TaskParentID == "" {
 			reactionErr = capture(ctx, id, o)
 		}
-	} else {
-		reactionErr = m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
 	}
 	ready, err := m.scmObservationReadyToMerge(ctx, o)
 	if err != nil {
@@ -699,13 +594,6 @@ func (m *Manager) ApplyTrackerFacts(ctx context.Context, id domain.SessionID, o 
 // cannotNudge is the lifecycle entry guard for automated pane delivery. The
 // just-in-time sessionguard remains authoritative, but refusing exited agents
 // here avoids repeated dedup/store work for a pane that now contains a shell.
-//
-// ApplyPRObservation does NOT call this helper directly: it needs a narrower
-// carve-out so the merge-conflict nudge alone can bypass the needs-input
-// condition below (see its needsInput comment), so it inlines the
-// terminated/exited half of this check and evaluates needs-input separately.
-// Every other nudge path in this package (ApplyTrackerFacts)
-// still gates on the full condition here, unchanged.
 func cannotNudge(rec domain.SessionRecord) bool {
 	return rec.IsTerminated || rec.Activity.State.NeedsInput() || rec.Activity.State == domain.ActivityExited
 }
@@ -1013,7 +901,7 @@ func (m *Manager) sendOnceWithReceipt(ctx context.Context, id domain.SessionID, 
 		// while a live permission dialog is on screen — including the
 		// waiting_input prompts that harnesses without a blocked signal use to
 		// represent a masked permission decision (see the urgentNudgeGate
-		// predicate). See ApplyPRObservation's needsInput carve-out.
+		// predicate).
 		nudge = func(ctx context.Context, id domain.SessionID, msg string) (sessionguard.Outcome, error) {
 			return m.guard.NudgeUrgent(ctx, id, msg, m.urgentNudgeWaitingInputSafe)
 		}
@@ -1140,7 +1028,7 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 }
 
 // reactionKeyTargetsPR matches the "<type>:<url>[:<extra>]" reaction keys used
-// by ApplyPRObservation. Anchoring on the second colon-delimited segment keeps
+// for workflow delivery. Anchoring on the second colon-delimited segment keeps
 // PR-specific keys grouped with the row that survives a restart.
 func reactionKeyTargetsPR(key, prURL string) bool {
 	if prURL == "" {
