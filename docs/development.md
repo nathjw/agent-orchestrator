@@ -528,7 +528,10 @@ default. Explicit account choices still require a subscription. Before sending,
 Android confirms that it saved the request ID and comparison hashes with the
 draft in the encrypted registry. Opening an interrupted
 draft looks up its receipt without sending anything. Retry an unchanged launch
-with the same ID. Inspect Tasks on the host before choosing **Prepare separate
+with the same ID. For requests saved before the memory switch was introduced,
+Android can only check the receipt. Those requests omitted `useMemories`, and
+sending explicit Off would change the request. Inspect Tasks on the host
+before choosing **Prepare separate
 draft** for a missing receipt or **Set aside launch** for an incomplete one.
 This keeps the draft and permits a separate task. The original request may still complete.
 

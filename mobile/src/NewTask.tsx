@@ -13,7 +13,7 @@ import { Confirmation, Sheet } from "./Surface";
 import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
 import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
-import { DraftField, ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
+import { DraftField, ReadingPane, useClearView, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
 interface Props { project: string; projectLabel?: string; host: Host; client?: PairedClient; nav: Navigation }
@@ -77,7 +77,9 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 	</ReadingPane>;
 }
 
-interface Attempt { id: string; hash: string; draft?: string }
+// Version 2 uploads always include useMemories. The native bridge cannot
+// reproduce the omitted field of an unversioned request, even for Off.
+interface Attempt { id: string; hash: string; draft?: string; version?: 2 }
 
 function needsReceipt(cause: unknown) {
 	// Native decoding can fail after the host committed a successful response.
@@ -92,6 +94,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const address: Address = { handle: host.handle,
 		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
 	const [settings, change, empty] = useSettings(project, origin);
+	const clear = useClearView();
 	const [, list, published] = usePublishedDrafts(project);
 	const [discarding, discard] = useState(false);
 	const [title, rename] = useView(scope, "title", "");
@@ -127,13 +130,18 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
 	// Decide once, even if typing starts before the first response. An old
 	// draft may contain only text, with no saved settings at all.
-	const fresh = useRef(!attempt && (settings.useMemories === "fresh" ||
-		(empty && !draft.text && !title && !files.length && !origin)));
+	const initialChoice = useRef<"default" | "off" | undefined>(!attempt && (settings.useMemories === "fresh" ||
+		(empty && !draft.text && !title && !files.length && !origin)) ? "default" : "off");
 	useLayoutEffect(() => {
-		if (!fresh.current || (!verified && client && !config.error)) return;
-		fresh.current = false;
-		if (typeof settings.useMemories !== "boolean") change({ ...settings, useMemories: !!memory.key });
-	}, [verified, client, config.error, settings, memory.key]);
+		// Preserve pending draft hashes. Once editable for a new submission,
+		// persist explicit Off on older drafts before computing the first hash.
+		if (attempt || sending || !initialChoice.current) return;
+		const fresh = initialChoice.current === "default";
+		if (fresh && !verified && client && !config.error) return;
+		const useMemories = fresh && !!memory.key;
+		initialChoice.current = undefined;
+		if (typeof settings.useMemories !== "boolean") change({ ...settings, useMemories });
+	}, [attempt, sending, verified, client, config.error, settings, memory.key]);
 	const invalid = options && workIssue(brief, options, "direct");
 	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewing]);
@@ -172,11 +180,13 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	}, [consentIdentity]);
 
 	function clearDraft() {
+		initialChoice.current = undefined;
 		dispose(address, files);
 		setFiles(undefined);
 		setDraft(undefined);
 		rename(undefined);
 		change(undefined);
+		clear(scope, "type");
 		if (origin?.startsWith("published-")) list(published().filter(ref => "published-" + ref !== origin));
 	}
 
@@ -202,9 +212,13 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		return () => { live = false; };
 	}, [attempt, lookup.value, lookup.loading, lookup.error, client, sending, draftKey]);
 	const missing = lookup.value === null && !lookup.error && !lookup.loading;
-	const waiting = !!attempt && !missing;
+	const receiptOnly = !!attempt && attempt.version !== 2;
+	const waiting = !!attempt && (!missing || receiptOnly);
 
 	const incomplete = lookup.error?.body?.code === "CLIENT_REQUEST_INCOMPLETE";
+	const missingMessage = receiptOnly
+		? "No receipt yet. For launches from an older app, this version can only check the original receipt."
+		: "No receipt yet. Retry only the identical request or prepare a separate draft.";
 
 	async function separate() {
 		if (!(incomplete || missing) || !attempt || active.current || !writable) return;
@@ -271,7 +285,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			const id = attempt?.id ?? crypto.randomUUID();
 			if (signal.aborted || client.signal.aborted) return;
 			try {
-				await commitAttempt({ id, hash, draft: original }, signal);
+				await commitAttempt({ id, hash, draft: original, version: 2 }, signal);
 			} catch {
 				confirm("");
 				review(false);
@@ -305,7 +319,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
 		{!writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
 		{attempt && !sending && <>
-			<p role="status">{missing ? "No receipt yet. Retry only the identical request or prepare a separate draft." :
+			<p role="status">{missing ? missingMessage :
 				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
 			<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
 			{(incomplete || missing) && <button className="secondary" disabled={!writable} onClick={() => setAside(true)}>
@@ -337,7 +351,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			<small>Close keeps this draft on your phone.</small>
 			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 		</>}
-		actions={<button disabled={blocked || sending || waiting} onClick={event => {
+		actions={!receiptOnly && <button disabled={blocked || sending || waiting} onClick={event => {
 			protect(event.detail > 0);
 			report("");
 			confirm("");
