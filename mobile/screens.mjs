@@ -12,7 +12,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await page.evaluate(metrics => {
 			window.aoWindow = metrics;
 			window.dispatchEvent(new Event("ao-window"));
-		}, { scale, ime: height === 457 || height === 275, hinge });
+		}, { scale, ime: height === 425 || height === 457 || height === 275, hinge });
 		await settle(page);
 	};
 	const field = page.getByRole("textbox", { name: /^Message/ });
@@ -76,7 +76,11 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	await send.click({ trial: true });
 	await resize(320, 275, 1.4);
 	await capture(prefix + "-keyboard");
-	if (!before) await stress({ page, button, back, field, send, pane, draft, resize, capture });
+	if (!before) {
+		await stress({ page, button, back, field, send, pane, draft, resize, capture });
+		await replyReflow({ page, button, field, pane, resize });
+		await field.fill(draft);
+	}
 	await resize(...sizes[1]);
 	if (!before) {
 		await continuity({ page, button, field, draft, send, resize, capture });
@@ -257,4 +261,72 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 	await page.waitForFunction(() => document.querySelector(".reply textarea")?.value === "");
 	assert.deepEqual(await page.evaluate(() => window.chatWrites.map(({ op, args }) => [op, args.sessionId, args.text])),
 		[["sendSessionConversationMessage", "river-200", draft]]);
+}
+
+// Chromium exposes the actual caret rectangle inside the native textarea.
+// Read it before any key, selection change or Playwright action can reveal it.
+async function replyReflow({ page, button, field, pane, resize }) {
+	const text = "Leave the old route open until Parks confirms the detour.\nPlease send a photo before you reopen it.";
+	const latest = button(/Latest/);
+	const gap = () => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+	const anchor = () => pane.evaluate(el => {
+		const top = el.getBoundingClientRect().top;
+		const row = [...el.querySelectorAll("[data-anchor]")].find(r => r.getBoundingClientRect().bottom > top);
+		return [row.dataset.anchor, Math.round(row.getBoundingClientRect().top - top)];
+	});
+	const inner = [692, 457], cover = [351, 425], closed = [351, 758];
+	for (const history of [false, true]) {
+		await resize(...inner);
+		if (history) {
+			await pane.evaluate(el => { el.scrollTop = 240; });
+			await latest.waitFor();
+			await settle(page);
+		}
+		const position = history && await anchor();
+		const checkReading = async () => {
+			assert.equal(await latest.isVisible(), history);
+			if (history) assert.deepEqual(await anchor(), position);
+			else assert.ok(await gap() < 2, "Lost the live edge");
+		};
+		for (const [start, end] of [[text.length, text.length], [41, 41], [13, 91]]) {
+			await field.fill(text);
+			if (start !== text.length) await field.evaluate((el, [a, b]) => el.setSelectionRange(a, b, "backward"), [start, end]);
+			const direction = await field.evaluate(el => el.selectionDirection);
+			if (start !== end) assert.equal(direction, "backward");
+			for (const size of [cover, closed, cover, inner, [320, 275, 1.4], cover]) {
+				await resize(...size);
+				const state = await field.evaluate(el => {
+					const index = el.selectionDirection === "backward" ? el.selectionStart : el.selectionEnd;
+					const caret = el.createValueRange(index, index).getBoundingClientRect();
+					const y = caret.top - el.getBoundingClientRect().top - el.clientTop;
+					return { selection: [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd, el.selectionDirection],
+						y, bottom: y + caret.height, height: el.clientHeight, scroll: el.scrollTop };
+				});
+				assert.deepEqual(state.selection, [true, text, start, end, direction]);
+				assert.ok(state.bottom > state.y && state.y >= -1 && state.bottom <= state.height + 1,
+					JSON.stringify({ size, ...state }));
+				await checkReading();
+			}
+			await page.keyboard.type("!");
+			assert.equal(await field.inputValue(), text.slice(0, start) + "!" + text.slice(end));
+			await settle(page);
+			await checkReading();
+			await resize(...inner);
+		}
+		await resize(...closed);
+		await field.fill(text);
+		await page.keyboard.press("Enter");
+		await settle(page);
+		await checkReading();
+		await resize(...cover);
+		await checkReading();
+		await page.evaluate(() => { window.burst(); window.burstEvents(); });
+		await pane.getByText(history ? /98 99 0 1/ : /97 98 99/).waitFor();
+		await settle(page);
+		await checkReading();
+	}
+	await latest.click();
+	await settle(page);
+	assert.ok(await gap() < 2 && !await latest.isVisible());
+	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);
 }
