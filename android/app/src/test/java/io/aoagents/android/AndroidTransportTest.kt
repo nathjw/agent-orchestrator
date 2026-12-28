@@ -316,6 +316,43 @@ class AndroidTransportTest {
                 assertEquals("lab-1", (next("42")["body"] as Map<*, *>)["sessionId"])
                 send("43", "spawnSession", launch + ("body" to body + mapOf("useMemories" to false, "clientRequestId" to "opt-out")))
                 assertEquals(201.0, next("43")["status"])
+                fun checkLaunchAutomation() {
+                    // A real paired creation with an attachment. Lose the reply after
+                    // commit, recover by ID and read both policies before any PR exists.
+                    val project = mapOf("projectId" to "phone", "worker" to "codex")
+                    send("930", "getTaskLaunch", project)
+                    val defaults = next("930")["body"] as Map<*, *>
+                    assertEquals(true, (defaults["defaults"] as Map<*, *>)["autoReview"])
+                    val policy = mapOf("autoReview" to false, "autoMerge" to true)
+                    val choice = (defaults["automation"] as List<*>).filterIsInstance<Map<*, *>>()
+                        .single { it["autoReview"] == false && it["autoMerge"] == true }
+                    val workflow = mapOf("workflowRef" to "ao.implementation@1", "taskType" to "implementation")
+                    send("931", "previewWorkflow", project + workflow + mapOf("direct" to policy, "fileCount" to 1, "promptProvided" to true))
+                    val flow = next("931")["body"] as Map<*, *>
+                    val taskScope = launchScope + mapOf("owner" to "phone", "project" to "phone", "instance" to "phone")
+                    val file = documents.import(FileScope.parse(host.handle, taskScope), "routes.txt", "text/plain",
+                        "survey notes".byteInputStream(), Work())
+                    val task = workflow + policy + mapOf("prompt" to "Implement", "clientRequestId" to "phone-launch",
+                        "expectedLaunchKey" to choice["key"]!!, "workflowReaderKey" to flow["readerKey"]!!,
+                        "harness" to "codex", "useMemories" to false)
+                    command("lose-launch-reply")
+                    send("932", "spawnSession", launch + mapOf("scope" to taskScope, "ids" to listOf(file.id), "body" to task))
+                    assertNotNull(next("932")["failure"])
+                    send("933", "getTaskReceipt", mapOf("projectId" to "phone", "clientRequestId" to "phone-launch"))
+                    val created = mapOf("sessionId" to (next("933")["body"] as Map<*, *>)["sessionId"]!!)
+                    send("934", "getSession", created)
+                    val initial = (next("934")["body"] as Map<*, *>)["session"] as Map<*, *>
+                    assertEquals(false, initial["autoReviewEnabled"])
+                    assertEquals(emptyList<Any>(), initial["prs"])
+                    send("935", "getTaskAutoMerge", created)
+                    val initialMerge = next("935")["body"] as Map<*, *>
+                    assertEquals(created["sessionId"], initialMerge["taskId"])
+                    assertEquals(true, initialMerge["enabled"])
+                    assertEquals("task", initialMerge["owner"])
+                    send("936", "getTaskLaunch", project)
+                    assertEquals(defaults, next("936")["body"])
+                }
+                checkLaunchAutomation()
                 send("44", "getStandaloneLaunch", mapOf("worker" to "codex"))
                 val standalone = (next("44")["body"] as Map<*, *>)["memories"] as Map<*, *>
                 assertEquals("host", standalone["source"])

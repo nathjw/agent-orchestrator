@@ -8,7 +8,7 @@ import "./brief-editor.css";
 export interface SettingSection {
 	name: NonNullable<FieldIssue["section"]>;
 	summary: string;
-	detail: string;
+	detail: ReactNode;
 	fields: ReactNode;
 	inline?: ReactNode;
 }
@@ -73,7 +73,8 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		requested.current = undefined;
 		const target = settings === problem?.section && problem?.field ?
 			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
-		const input = target?.querySelector<HTMLElement>("input, select, button") ?? section.querySelector<HTMLElement>("select, input, button, [tabindex]");
+		const input = target?.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled") ??
+			section.querySelector<HTMLElement>("select:enabled, input:enabled, button:enabled, [tabindex]");
 		input?.focus({ preventScroll: true });
 		(target ?? section).scrollIntoView?.({ block: "start" });
 	}, [settings]);

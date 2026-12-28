@@ -181,7 +181,7 @@ export function QueueReviewSummary({ review, host, attachments }: { review: Queu
 			{s.autoMerge && " The host can merge it when checks pass."}</p>}
 		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
 		<WorkSummary attachments={attachments} brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
-			autoMerge={!!s.autoMerge} autoReview={s.autoReview} reviewers={options.defaults.reviewers} />
+			queuePolicy={{ autoMerge: !!s.autoMerge, autoReview: s.autoReview }} />
 		{workflow && <p>Workflow revision · {workflow.revision}</p>}
 		{group && <p>Task group · {group.id} · Revision {group.revision}</p>}
 		<p>Lead · {leadMemories(s)}</p>

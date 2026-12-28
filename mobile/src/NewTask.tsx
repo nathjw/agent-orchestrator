@@ -79,9 +79,23 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 	</ReadingPane>;
 }
 
+interface Automation { autoReview: boolean; autoMerge: boolean }
 // Version 2 uploads always include useMemories. The native bridge cannot
 // reproduce the omitted field of an unversioned request, even for Off.
-interface Attempt { id: string; hash: string; draft?: string; version?: 2 }
+interface Attempt { id: string; hash: string; draft?: string; version?: 2; automation?: Automation }
+
+// A committed launch is final even when policy readback fails or another
+// operator has since changed the task. Never treat that as a failed spawn.
+async function confirmAutomation(api: PairedClient, row: Session, expected: Automation | undefined, signal: AbortSignal) {
+	if (!expected) return true;
+	try {
+		const { body } = await api.read("getTaskAutoMerge", { sessionId: row.id }, signal);
+		return row.autoReviewEnabled === expected.autoReview && body.taskId === row.id &&
+			body.owner === "task" && body.enabled === expected.autoMerge;
+	} catch {
+		return false;
+	}
+}
 
 export function NewTask({ project, projectLabel = project, host, client, nav, origin }: Props & { origin?: string }) {
 	const scope = launchEditor(project, origin);
@@ -106,6 +120,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const [opening, protect] = useState(false);
 	const [consent, confirm] = useState("");
 	const [sending, send] = useState(false);
+	const [unverified, warn] = useState<{ row: Session; clear: boolean }>();
 	const active = useRef<AbortController | null>(null);
 	const { open, viewer } = useEvidence(scope, client);
 	// On recreation the editor must enter the top layer before its file preview.
@@ -193,6 +208,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 
 	function complete(row: Session, clear: boolean) {
 		if (clear && latest.current === draftKey) clearDraft();
+		// A late receipt can leave an edited brief for another task. Require
+		// a new merge opt-in if the recovered request already used this one.
+		else if (settings.autoMerge && attempt?.automation?.autoMerge) change({ ...settings, autoMerge: undefined });
 		remember(undefined);
 		nav.replace(taskRoute(row));
 		client?.invalidate();
@@ -202,15 +220,19 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	// including when local file descriptors were lost with the process.
 	// A retry reuses the ID, but its dispatch invalidates any earlier miss.
 	const [dispatches, recordDispatch] = useState(0);
-	const lookup = useLive(attempt && !sending ? client : undefined, project,
-		JSON.stringify([client?.scope, attempt?.id, dispatches, sending]), async (api, signal) =>
-			(await receipt(api, project, attempt!.id, signal)) ?? null);
+	const lookup = useLive(attempt && !sending && !unverified ? client : undefined, project,
+		JSON.stringify([client?.scope, attempt?.id, dispatches, sending]), async (api, signal) => {
+			const row = await receipt(api, project, attempt!.id, signal);
+			return row ? { row, matches: await confirmAutomation(api, row, attempt!.automation, signal) } : null;
+		});
 	useEffect(() => {
 		if (!attempt || !lookup.value || !lookup.verified || !client || sending) return;
 		let live = true;
 		const found = lookup.value;
 		void digest(draftKey).then(hash => {
-			if (live && !client.signal.aborted) complete(found, hash === attempt.draft);
+			if (!live || client.signal.aborted) return;
+			if (found.matches) complete(found.row, hash === attempt.draft);
+			else warn({ row: found.row, clear: hash === attempt.draft });
 		});
 		return () => { live = false; };
 	}, [attempt, lookup.value, lookup.verified, client, sending, draftKey]);
@@ -231,6 +253,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		setAside(false);
 		try {
 			await commitAttempt(undefined, controller.signal);
+			change({ ...settings, autoReview: undefined, autoMerge: undefined });
 			report("");
 		} catch {
 			report("Couldn’t set aside the launch. Check device storage and try again.");
@@ -259,13 +282,19 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		let submitted = false;
 		let saved = false;
 		const id = attempt?.id ?? crypto.randomUUID();
+		const finish = async (row: Session, clear: boolean, expected?: Automation) => {
+			const matches = await confirmAutomation(client, row, expected, signal);
+			if (signal.aborted || client.signal.aborted) return;
+			if (matches) complete(row, clear);
+			else warn({ row, clear });
+		};
 		try {
 			await checkLaunch(signal, [], async guard => {
 				if (attempt) {
 					const found = await receipt(client, project, attempt.id, signal);
 					if (found) {
 						const same = await digest(draftKey) === attempt.draft;
-						if (!signal.aborted && !client.signal.aborted) complete(found, same);
+						await finish(found, same, attempt.automation);
 						return;
 					}
 				}
@@ -279,7 +308,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 						"Review the updated settings and publisher before starting." : "Choose Edit and review the new settings."));
 					return;
 				}
-				const body = launchBody(brief, fresh, consent);
+				const body = launchBody(brief, fresh, consent, !!attempt && !attempt.automation);
+				const automation = body.autoMerge === undefined ? undefined :
+					{ autoReview: body.autoReview ?? fresh.options.defaults.autoReview, autoMerge: body.autoMerge };
 				const upload = { scope: address.scope, ids: files.filter(local).map(f => f.id), retained: [] };
 				const hash = await digest(JSON.stringify([upload, body]));
 				const original = await digest(draftKey);
@@ -291,7 +322,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 				}
 				if (signal.aborted || client.signal.aborted) return;
 				try {
-					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2 }, signal);
+					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2, automation }, signal);
 					saved = true;
 				} catch {
 					confirm("");
@@ -305,7 +336,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					recordDispatch(n => n + 1);
 				});
 				const row = checkTask(response.body.session, project);
-				if (!signal.aborted && !client.signal.aborted) complete(row, true);
+				await finish(row, true, automation);
 			});
 		} catch (cause) {
 			if (signal.aborted) return;
@@ -382,7 +413,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			{settingAside && (incomplete || missing) && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
 				confirmLabel="Set aside" disabled={!writable || sending} confirm={() => void separate()}>
 				Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
-				draft. Nothing is sent until you review and start a separate task.
+				brief and files. PR choices reset for the separate task. Nothing is sent until you review and start it.
 			</Confirmation>}
 			{reviewing && <Sheet title="Start this task?" close={close} actions={<>
 				<button className="secondary" onClick={close} disabled={sending}>Edit</button>
@@ -405,14 +436,17 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					<WorkSummary memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
 						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
 							local(file) && open({ ...address, file: file.id, name: file.name })} />}
-						preview={result.preview} groupCost={result.groupCost}
-						autoMerge={false} autoReview={result.options.defaults.autoReview} reviewers={result.options.defaults.reviewers} />
+						preview={result.preview} groupCost={result.groupCost} />
 					<WorkReadiness issues={result.issues} preview={result.preview} checked={checked} disabled={sending || !current}
 						consent={value => { confirm(value && current ? result.identity : ""); report(""); }} />
 				</div>}
 				{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
 					onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}
 				{viewer}
+			</Sheet>}
+			{unverified && <Sheet title="Task started" close={() => complete(unverified.row, unverified.clear)}
+				actions={<button onClick={() => complete(unverified.row, unverified.clear)}>Open task</button>}>
+				<p role="alert">Couldn’t confirm both PR settings for {unverified.row.id}. Check Task settings before relying on automation.</p>
 			</Sheet>}
 		</>}
 	</BriefEditor>;

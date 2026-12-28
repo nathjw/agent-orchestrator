@@ -17,11 +17,14 @@ export function launchHost() {
 	workflows.push({ ...workflows[1], ref: "lab.research-brief@3", family: { name: "Research brief" },
 		requirements: { question: { type: "Text", nonBlank: true }, documents: { type: "Artifact[]", minItems: 2 } } });
 	workflows.push({ taskType: "implementation", ref: "ao.implementation@1", published: true, revision: 1,
-		family: { name: "Implementation" } });
+		family: { name: "Implementation" }, requirements: { prompt: { type: "Text" }, files: { type: "Artifact[]", minItems: 0 } } });
 	const reviewers = [{ harness: "codex" }, { harness: "claude-code" }];
 	const agents = reviewers.map(({ harness }) => ({ id: harness, installation: { state: "installed" },
 		authentication: { state: "authorized" }, effectiveReadiness: "ready" }));
-	window.launchLab = { workflows, design, reviewers, login: "field-review", worker: "codex",
+	const automation = [undefined, false, true].flatMap((autoReview, i) => [false, true].map(autoMerge => ({
+		autoReview, autoMerge, key: String(2 + i * 2 + Number(autoMerge)).repeat(64),
+	})));
+	window.launchLab = { autoReview: true, automation, workflows, design, reviewers, login: "field-review", worker: "codex",
 		memories: { status: "available", source: "host", key: "c".repeat(64) }, writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
@@ -30,10 +33,10 @@ export function launchHost() {
 		if (op === "getTaskTypes") return finish({ types: ["planning", "implementation", "pr_review"].map(type => ({ type })) });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
 		if (op === "getStandaloneLaunch") return finish({ worker: args.worker, chatHarnesses: ["codex"], memories: lab.memories });
-		if (op === "getTaskLaunch") return finish({ chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
+		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
-				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: true } });
+				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
 		if (op === "getAgentModels") return finish({ agentId: args.agent, customModelEntry: "direct", models: lab.alias ? [] : [
 			{ id: "atlas", label: "Atlas", isDefault: true, efforts: ["low", "high"] },
 			{ id: "stream", label: "Stream", efforts: ["low", "medium"] },
@@ -43,10 +46,16 @@ export function launchHost() {
 		if (op === "getWorkflowCatalogue") return finish({ definitions: workflows, launchChecks: true, launchInputs: true });
 		if (op === "previewWorkflow") {
 			lab.checks.push(args);
+			const active = args.direct?.autoReview ?? args.queue?.autoReview ?? lab.autoReview;
 			const definition = workflows.find(w => w.ref === args.workflowRef);
 			return finish({ definition, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
-				maxTurns: 4, ...(definition === design && { panel: { active: true, matches: true, key: lab.panelKey ?? "panel", reviewers },
-					workflowPublisher: { id: 14, login: lab.login }, humanSteps: ["approve-design"] }) });
+				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel", reviewers },
+					workflowPublisher: active ? { id: 14, login: lab.login } : undefined, humanSteps: ["approve-design"] }) });
+		}
+		if (op === "getTaskAutoMerge" && sessionStorage.created && args.sessionId === tasks[0].id) {
+			const { row, merge } = JSON.parse(sessionStorage.created);
+			return finish({ taskId: row.id, enabled: merge, revision: merge ? 1 : 0, owner: "task",
+				state: merge ? "pending" : "off", reason: merge ? "Waiting for tracked PRs" : "Daemon Auto Merge is off" });
 		}
 		if (op === "spawnSession") {
 			lab.writes.push(args);
@@ -55,13 +64,15 @@ export function launchHost() {
 				reply({ status: 409, body: { code: "CLIENT_REQUEST_INCOMPLETE" } });
 				return true;
 			}
-			const row = { ...tasks[0], id: lab.alias ? "lab-alias" : "lab-task", model: lab.alias || args.body.model, displayName: args.body.displayName || "Plan survey",
+			const id = lab.alias ? "lab-alias" : lab.writes.length === 1 ? "lab-task" : "lab-task-" + lab.writes.length;
+			const row = { ...tasks[0], id, model: lab.alias || args.body.model, displayName: args.body.displayName || "Plan survey",
+				prs: [], autoReviewEnabled: args.body.taskType === "implementation" && (args.body.autoReview ?? lab.autoReview),
 				taskType: args.body.taskType, workflowRef: args.body.workflowRef, status: "working" };
 			if (lab.fail !== "upload") {
 				tasks.unshift(row);
 				const launches = JSON.parse(sessionStorage.getItem("launches") || "[]");
 				sessionStorage.setItem("launches", JSON.stringify([...launches, args.body.clientRequestId]));
-				sessionStorage.setItem("created", JSON.stringify({ row, id: args.body.clientRequestId }));
+				sessionStorage.setItem("created", JSON.stringify({ row, merge: args.body.autoMerge === true, id: args.body.clientRequestId }));
 			}
 			if (!lab.fail) return finish({ session: row });
 			reply({ status: 504, body: {} });
@@ -100,6 +111,12 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		assert.equal((await writes()).length, 0);
 	}
 	await button(/River Atlas/).click();
+	// Older comparison bundles predate the Settings sheet.
+	if (before) await button("New task").click();
+	if (!before || await settings.isVisible()) {
+		await checkAutomation({ page, button, back, before, metrics, capture });
+		if (before) return;
+	}
 	if (!before) {
 		// Desktop changes the committed worker's interface while the phone is offline.
 		await page.evaluate(() => Object.assign(window.launchLab, { alias: "gateway/field", fail: "receipt" }));
@@ -139,7 +156,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await capture("recovered-summary");
 		await back();
 	}
-	await button("New task").click();
+	if (!before) await button("New task").click();
 	await brief.fill(question);
 	if (!before) {
 		await page.evaluate(() => { window.launchLab.fail = "incomplete"; });
@@ -413,6 +430,10 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await back();
 	await button("Use field.design@2").click();
 	await brief.fill("Design and implement a crossing alert.");
+	await settings.tap();
+	await button(/^Review Auto Review/).tap();
+	await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
+	await back();
 	await tapDuringRefresh(page, submit, ["getTaskLaunch"]);
 	const consent = page.getByRole("checkbox");
 	await consent.waitFor();
@@ -442,6 +463,8 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.equal(sent[2].body.harness, "claude-code");
 	assert.equal(sent[2].body.useMemories, false);
 	assert.ok(!("expectedMemoryKey" in sent[2].body));
+	assert.equal(sent[2].body.autoMerge, true);
+	assert.ok(!("autoReview" in sent[2].body));
 	assert.equal(sent[2].body.workflowRef, "field.design@2");
 	assert.deepEqual(sent[2].body.workflowPublisher, { id: 14, login: "new-review" });
 	assert.equal(sent[2].body.workflowPanelKey, "panel");
@@ -597,4 +620,100 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	assert.equal(sent.body.prompt, question);
 	assert.deepEqual(sent.ids, ["one", "two"]);
 	console.log("Memory default, opt-out, fold, files, recreation, worker change, unavailable review and explicit Off passed");
+}
+
+async function checkAutomation({ page, button, back, before, metrics, capture }) {
+	const resize = async (width, height) => {
+		await page.setViewportSize({ width, height });
+		await metrics(height < 500);
+	};
+	const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
+	const review = sheet.getByRole("button", { name: /^Review/ });
+	const both = async (r, m) => {
+		for (const [name, checked] of [["Auto Review", r], ["Auto Merge PRs", m]]) {
+			const control = page.getByRole("switch", { name, checked });
+			await control.waitFor();
+			const box = await control.boundingBox();
+			assert.ok(box.width >= 48 && box.height >= 48);
+		}
+	};
+	const captureBoth = async (name, target) => {
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await resize(width, height);
+			await target.evaluate(el => el.scrollIntoView({ block: "center" }));
+			assert.ok(await page.locator("dialog[open] .sheet-body").evaluateAll(nodes =>
+				nodes.every(node => node.scrollWidth <= node.clientWidth + 1)));
+			await capture("automation-" + (before ? "before-" : "after-") + name + "-" + width);
+		}
+		await resize(351, 758);
+	};
+	await resize(351, 758);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	const prompt = "Add a flood alert to the trail map.";
+	for (const [r, m] of [[false, true], [true, false], [true, true], [false, false]]) {
+		await page.evaluate(value => { window.launchLab.autoReview = value; }, !r);
+		if (!before) await button("New task").tap();
+		assert.equal(await brief.inputValue(), "");
+		await brief.fill(prompt);
+		await button("Settings").tap();
+		await review.tap();
+		if (!before) {
+			await both(!r, false);
+			await page.getByText("Project default · " + (r ? "Off" : "On"), { exact: true }).waitFor();
+			const toggle = page.getByRole("switch", { name: "Auto Review" });
+			if (!r && m) {
+				await captureBoth("default", review);
+				await tapDuringRefresh(page, toggle, ["getTaskLaunch"]);
+			} else await toggle.tap();
+			if (m) await page.getByRole("switch", { name: "Auto Merge PRs" }).tap();
+			await both(r, m);
+		}
+		if (!r && m) await captureBoth("review", review);
+		await back();
+		if (!r && m) {
+			await button("Attach files").tap();
+			await button(/Preview Field report/).waitFor();
+			await brief.focus();
+			await resize(692, 457);
+			assert.equal(await brief.inputValue(), prompt);
+			await resize(692, 716);
+			await capture("automation-" + (before ? "before" : "after") + "-pane");
+			await page.reload();
+			await button(/Preview Field report/).waitFor();
+			assert.equal(await brief.inputValue(), prompt);
+			await resize(351, 758);
+		}
+		await button("Review & start").tap();
+		const summary = page.locator(".launch-summary strong").filter({ hasText: "Auto Review" });
+		await summary.waitFor();
+		await button("Start task").tap({ trial: true });
+		if (!r && m) await captureBoth("confirm", summary);
+		if (before) return;
+		assert.equal(await summary.innerText(), "Auto Review " + (r ? "On" : "Off") + " · Auto Merge PRs " + (m ? "On" : "Off"));
+		await button("Start task").tap();
+		await page.getByRole("textbox", { name: /^Message / }).waitFor();
+		const { sent, preview, choice } = await page.evaluate(() => {
+			const { writes, checks, automation } = window.launchLab;
+			const sent = writes.at(-1);
+			return { sent, preview: checks.at(-1), choice: automation.find(c => c.key === sent.body.expectedLaunchKey) };
+		});
+		assert.equal(sent.body.autoReview, r);
+		assert.equal(sent.body.autoMerge, m);
+		assert.equal(choice.autoReview, r);
+		assert.equal(choice.autoMerge, m);
+		assert.deepEqual(preview.direct, { autoReview: r, autoMerge: m });
+		assert.ok(!("queue" in preview));
+		if (!r && m) assert.deepEqual(sent.ids, ["one", "two"]);
+		await button("More").tap();
+		await button("Task settings").tap();
+		await both(r, m);
+		await back();
+		await back();
+	}
+	assert.equal(await page.evaluate(() => window.launchLab.writes.length), 4);
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => op.startsWith("set"))), []);
+	await page.evaluate(() => { window.launchLab.writes = []; });
+	await resize(390, 810);
+	console.log("Four direct policies verified in both launch and task settings before tracking a PR");
 }

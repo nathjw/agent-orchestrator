@@ -84,19 +84,26 @@ func (*androidVersions) ReadVersion(_ domain.SessionRecord, version domain.Sessi
 type androidSessions struct {
 	controllers.SessionService
 	controllers.TaskGroupStore
+	launch     *session.Service
 	store      *sqlite.Store
 	files      *attachmentstore.Store
 	created    atomic.Bool
 	standalone atomic.Bool
 }
 
-func (*androidSessions) TaskLaunchDefaults(_ context.Context, p domain.ProjectID, worker domain.AgentHarness) (sessionmanager.TaskLaunchDefaults, error) {
+func (s *androidSessions) TaskLaunchDefaults(ctx context.Context, p domain.ProjectID, worker domain.AgentHarness) (sessionmanager.TaskLaunchDefaults, error) {
+	if p == "phone" {
+		return s.launch.TaskLaunchDefaults(ctx, p, worker)
+	}
 	defaults := sessionmanager.LaunchDefaults(domain.ProjectRecord{ID: string(p)}, worker)
 	defaults.Memories = &sessionmanager.LaunchMemories{Status: "available", Source: "project", Key: strings.Repeat("c", 64)}
 	return defaults, nil
 }
 
-func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id string) (domain.SessionID, error) {
+func (s *androidSessions) TaskReceipt(ctx context.Context, p domain.ProjectID, id string) (domain.SessionID, error) {
+	if p == "phone" {
+		return s.launch.TaskReceipt(ctx, p, id)
+	}
 	if p == "lab" && id == "first-launch" && s.created.Load() {
 		return "lab-1", nil
 	}
@@ -118,6 +125,14 @@ func (s *androidSessions) StandaloneReceipt(_ context.Context, id string) (domai
 }
 
 func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.ProjectID == "phone" {
+		if !cfg.Async || len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" {
+			return domain.Session{}, 0, 0, apierr.Invalid("UNEXPECTED_LAUNCH", "Expected the original upload", nil)
+		}
+		// Skip the unrelated provider call for branch naming in this fixture.
+		cfg.Branch = "phone-task"
+		return s.launch.Spawn(ctx, cfg)
+	}
 	if cfg.ClientRequestID == "first-chat" {
 		if cfg.ProjectID != "" || cfg.TaskParentID != "" || cfg.Kind != domain.KindWorker || cfg.RequestedMode != domain.SessionModeChat ||
 			cfg.Harness != "codex" || cfg.Async || cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey != "" || cfg.WorkflowRef != "" ||
@@ -185,6 +200,9 @@ func (s *androidSessions) SetAutoReview(ctx context.Context, id domain.SessionID
 }
 
 func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	if strings.HasPrefix(string(id), "phone-") {
+		return s.launch.Get(ctx, id)
+	}
 	if (id == "lab-2" || id == "lab-3" || id == "lab-4") && s.store != nil {
 		rec, _, err := s.store.GetSession(ctx, id)
 		return domain.Session{SessionRecord: rec, InteractionState: "available"}, err
@@ -267,20 +285,27 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	if err != nil || other.ID != "lab-4" {
 		t.Fatalf("create lost-reply task: %v (%s)", err, other.ID)
 	}
-	tasks := &androidSessions{store: store, files: attachmentstore.New(t.TempDir())}
+	// Use the real creation and receipt path for direct Android automation.
+	if err := store.UpsertProject(t.Context(), domain.ProjectRecord{ID: "phone", RegisteredAt: now, Path: t.TempDir(),
+		Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AutoReview: true}}); err != nil {
+		t.Fatal(err)
+	}
+	services := launchServices(t, store, t.TempDir())
+	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
 		Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	var mutations atomic.Int64
-	var loseQueueReply, loseMergeReply atomic.Bool
+	var loseQueueReply, loseMergeReply, loseLaunchReply atomic.Bool
 	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.URL.Path != devicePairPath {
 			mutations.Add(1)
 		}
 		// Let the real store commit, then close the HTTP connection before
 		// the client can observe the receipt. Never drop a read or registration.
-		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/lab-4/workflow/implement" ||
+		if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/sessions/lab-4/workflow/implement" ||
+			r.URL.Path == "/api/v1/sessions" && loseLaunchReply.Swap(false)) ||
 			r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
 				r.URL.Path == "/api/v1/sessions/lab-2/auto-merge" && loseMergeReply.Swap(false)) {
 			router.ServeHTTP(httptest.NewRecorder(), r)
@@ -323,6 +348,8 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+		case "lose-launch-reply":
+			loseLaunchReply.Store(true)
 		case "lose-merge-reply":
 			loseMergeReply.Store(true)
 		case "lose-queue-reply":

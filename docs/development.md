@@ -552,8 +552,15 @@ Choose **New task** in Tasks or select an exact version under **Menu → Publish
 workflows**. Each published entry and research follow-up keeps its own phone
 draft. A withdrawn version stays pinned until you choose another workflow.
 Use **Expand brief** for full-width writing. **Settings** opens the task type,
-workflow, inputs and group. Check the lead, account, budget and project review
-policy in the other sections. **Review & start** checks the project, lead, files
+workflow, inputs and group. Check the lead, account and budget under **Agent**.
+For Implementation, **Review** starts with the project Auto Review default and
+Auto Merge PRs off. Switch either for this task or choose **Use project default**
+to resume review inheritance. Switching to Planning turns off PR automation.
+Returning to Implementation requires opting into merge again. An older host can
+still launch with inherited review and manual merge. Update the host or reset
+unsupported choices before starting.
+
+**Review & start** checks the project, lead, files
 and ordered reviewers. Only **Start task** submits the reviewed request. A changed
 publisher requires fresh consent. The host rechecks project defaults and workflow
 reader bindings after upload. A device API-key login uses the reviewed host
@@ -566,7 +573,7 @@ Android can only check the receipt. Those requests omitted `useMemories`, and
 sending explicit Off would change the request. Inspect Tasks on the host
 before choosing **Prepare separate
 draft** for a missing receipt or **Set aside launch** for an incomplete one.
-This keeps the draft and permits a separate task. The original request may still complete.
+This keeps the brief and files and resets PR choices for the separate task. The original request may still complete.
 
 In **Settings**, expand the lead agent to change **Use memories** for this
 launch. The unfolded pane has the same switch. A fresh eligible lead starts
@@ -580,7 +587,7 @@ folding with the keyboard open, project changes, recreation and invalidation.
 Use `--memories --baseline` with the base bundle for matched captures.
 
 Run `node mobile/discovery.mjs --launch` after building the mobile app to exercise
-the two research modes, withdrawn versions, reviewer and publisher changes,
+the four PR settings combinations, task controls, research modes, withdrawn versions, reviewer and publisher changes,
 lost replies and the visible Brief height with one file. Use the same base
 bundle and `--baseline` procedure as the Queue editor to compare sizes.
 

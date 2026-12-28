@@ -53,8 +53,9 @@ export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
 		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
 	};
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
-	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]> } &
-	Pick<Schema["SpawnSessionRequest"], "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
+	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]>;
+		autoReview?: NonNullable<Schema["SpawnSessionRequest"]["autoReview"]> } &
+	Pick<Schema["SpawnSessionRequest"], "autoMerge" | "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
 export type StandaloneBody = Pick<LaunchBody, "prompt" | "clientRequestId" | "harness" | "useMemories" |
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
@@ -118,6 +119,7 @@ interface Reads {
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
 	previewWorkflow: Path<"editWorkflow"> & Pick<Schema["WorkflowLaunchCheck"], "fileCount" | "promptProvided"> &
 		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string;
+			direct?: { autoReview: boolean; autoMerge: boolean };
 			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: Schema["DomainReviewerConfig"][] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;

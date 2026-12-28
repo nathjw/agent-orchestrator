@@ -49,7 +49,7 @@ function paired(label = "Home", editor = false, saved = "") {
 		if (editor) {
 			const definition={ref:"ao.implementation@1",taskType:"implementation",revision:0,published:true};
  const options: Record<string, object> = {
-				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
+				getTaskLaunch: { defaults: { key: "launch", autoReview: false, projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
 				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },

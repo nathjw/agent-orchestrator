@@ -17,6 +17,9 @@ export const outputs: Record<Output, string> = {
 };
 
 export interface WorkSettings {
+	// Direct launches only. Queue policy belongs to the queue form.
+	autoReview?: boolean;
+	autoMerge?: boolean;
 	// Only newly seeded direct drafts can request the initial host default.
 	useMemories?: boolean | "fresh";
 	taskType: TaskType;
@@ -40,6 +43,8 @@ export interface WorkOptions {
 	types: TaskType[];
 	workflows: Definition[];
 	defaults: Schema["SessionManagerTaskLaunchDefaults"];
+	automation?: Schema["ControllersTaskLaunchAutomation"][];
+	eligibility?: Schema["TaskEligibility"];
 	outputs: Output[];
 	groups: Group[];
 	agents: Schema["AgentReadinessSnapshot"][];
@@ -87,7 +92,8 @@ export async function catalogue(api: PairedClient, projectId: string, signal: Ab
 		d.published && !d.family?.archived && !d.inspectionIssue && !d.needsDeliverable && supported(d.taskType) &&
 		types.includes(d.taskType) && typeof d.ref === "string" && d.ref.length <= 256 && /^[^\s@]+@[1-9]\d*$/.test(d.ref))
 		.sort((a, b) => workflowName(a).localeCompare(workflowName(b)) || b.ref.localeCompare(a.ref, "en", { numeric: true }));
-	return { types, workflows };
+	const eligibility = taskTypes.types.find(t => t.type === "implementation")?.eligibility;
+	return { types, workflows, eligibility };
 }
 
 export async function workOptions(api: PairedClient, projectId: string, worker: string, signal: AbortSignal): Promise<WorkOptions> {
@@ -97,12 +103,13 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 	]);
 	const { defaults } = body;
 	if (!defaults?.key || defaults.projectId !== projectId || (worker && defaults.worker !== worker) ||
-		!Array.isArray(body.chatHarnesses) || !Array.isArray(body.outputs) || !Array.isArray(defaults.reviewers))
+		typeof defaults.autoReview !== "boolean" || !Array.isArray(body.chatHarnesses) || !Array.isArray(body.outputs) || !Array.isArray(defaults.reviewers))
 		throw new HostError("getTaskLaunch", 501);
 	const agents = ready.agents.filter(a => known(a.id) && body.chatHarnesses.includes(a.id));
 	const agent = defaults.worker;
 	const options: WorkOptions = {
 		...library, project: projectId, defaults, agents,
+		automation: Array.isArray(body.automation) ? body.automation : undefined,
 		outputs: body.outputs.filter((o): o is Output => Object.hasOwn(outputs, o)),
 		groups: groups.groups.filter(g => g.projectId === projectId),
 		accounts: [], models: [], customModelEntry: "none",
@@ -132,6 +139,23 @@ export async function providerOptions(api: PairedClient, agent: string, signal: 
 		options.agentError = "Cannot check this lead’s models or accounts. Check sign-in on Desktop and refresh, or choose another lead.";
 	}
 	return options;
+}
+
+// The host distinguishes inheritance from both explicit values, even
+// when an override currently agrees with the project.
+export function automationKey(options: WorkOptions, review: boolean | undefined, merge: boolean) {
+	const choice = options.automation?.find(row => row?.autoReview === review && row?.autoMerge === merge);
+	if (choice && choice.key !== options.defaults.key && typeof choice.key === "string" && /^[a-f0-9]{64}$/.test(choice.key))
+		return choice.key;
+	return undefined;
+}
+
+export function launchAutomation(s: WorkSettings, options: WorkOptions) {
+	const implementation = s.taskType === "implementation";
+	const autoReview = implementation && (s.autoReview ?? options.defaults.autoReview);
+	const autoMerge = implementation && s.autoMerge === true;
+	const key = implementation ? automationKey(options, s.autoReview, autoMerge) : undefined;
+	return { autoReview, autoMerge, choiceKey: key };
 }
 
 export function taskMemories(options: WorkOptions) {
@@ -179,6 +203,13 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	}
 	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
 	if (effectiveWorkflow(s) && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Update AO on the host or choose a published version." };
+	if (mode === "direct" && s.taskType === "implementation") {
+		const { choiceKey, autoReview, autoMerge } = launchAutomation(s, options);
+		if (!choiceKey && (s.autoReview !== undefined || autoMerge))
+			return { section: "Reviewers", field: "Review", message: "Update AO on the host or reset the unsupported PR choices." };
+		if (autoReview && options.eligibility?.implementationReview === false || autoMerge && options.eligibility?.autoMerge === false)
+			return { section: "Reviewers", field: "Review", message: "This task doesn’t support the selected PR automation. Turn it off before starting." };
+	}
 	const missing = fileGuidance(workflow, files.length);
 	const fileIssue = missing ? { message: missing, field: "Attachments" } : undefined;
 	if (mode === "direct" && fileIssue) return fileIssue;

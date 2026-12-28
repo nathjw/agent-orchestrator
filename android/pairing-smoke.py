@@ -407,6 +407,29 @@ def secondary(emulator):
                 assert api(phone, child + "/auto-merge") == current
                 command("count", "9")
                 print("Paired Android and Desktop preserved plan history and rejected a stale root policy")
+
+                launch = "projects/phone/task-launch?worker=codex"
+                config = api(phone, launch)
+                assert config["defaults"]["autoReview"]
+                choice, = (entry for entry in config["automation"]
+                           if entry.get("autoReview") is False and not entry["autoMerge"])
+                ref = "ao.implementation@1"
+                preview = api(phone, "projects/phone/workflows", dict(operation="preview", definition=dict(ref=ref),
+                    review=dict(worker="codex", autoReview=False), launch=dict(taskType="implementation",
+                        queued=False, draft=False, autoMerge=False, fileCount=1, promptProvided=True)))
+                created = api(phone, "sessions", dict(projectId="phone", clientRequestId="android-off",
+                    mode="chat", kind="worker", harness="codex", taskType="implementation", prompt="Implement",
+                    useMemories=False, autoMerge=False, autoReview=False, workflowRef=ref,
+                    expectedLaunchKey=choice["key"], workflowReaderKey=preview["readerKey"],
+                    attachments=[dict(mimeType="text/plain", data="c3VydmV5IG5vdGVz")], **{"async": True}), 201)
+                task = "sessions/" + created["session"]["id"]
+                saved = api(desktop, task)["session"]
+                assert not saved["prs"] and not saved["autoReviewEnabled"]
+                policy = api(desktop, task + "/auto-merge")
+                assert policy["owner"] == "task" and not policy["enabled"] and policy["revision"] == 0
+                assert config == api(phone, launch)
+                command("count", "11")  # Only the workflow preview and creation.
+                print("Direct Android launch stored both Off choices before a PR without any policy writes")
         finally:
             if reverse:
                 adb("shell", "wm", "size", "reset")

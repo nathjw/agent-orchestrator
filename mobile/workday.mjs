@@ -51,6 +51,7 @@ function install(run) {
 		displayName: "Trail search filters", taskLifecycle: "open", interactionState: "available", statusReadiness: "ready",
 		harness: "codex", status: "idle", prs: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-01T08:00:00Z" }];
 	window.launchLab.design.ref = run.workflowRef;
+	window.launchLab.autoReview = false;
 	const sent = [];
 	const general = new Map();
 	window.aoData = { postMessage(raw) {
@@ -152,6 +153,11 @@ async function journey(ref) {
 	await click("Published workflows");
 	await click("Use " + ref);
 	await fill(".draft textarea", "Review the route filter");
+	await click("Settings");
+	await click("Review", ".brief-settings .setting-summary");
+	await click("Auto Review", '[role="switch"][aria-checked="false"]');
+	await click("Auto Merge PRs", '[role="switch"][aria-checked="false"]');
+	await click("Close Settings");
 	await click("Review & start");
 	const consent = await wait("consent", () => document.querySelector("dialog input[type=checkbox]"));
 	consent.click();
@@ -161,6 +167,7 @@ async function journey(ref) {
 	await content("Survey.md");
 	const launch = window.launchLab.writes[0].body;
 	if (launch.workflowRef !== ref) throw new Error("Wrong version");
+	if (!launch.autoReview || !launch.autoMerge || !launch.workflowPublisher) throw new Error("Wrong PR settings");
 	if (!launch.useMemories || launch.expectedMemoryKey !== window.launchLab.memories.key) throw new Error("Wrong lead memory choice");
 	await click("Send message");
 	await wait("receipt", () => visible(editor).some(e => !e.value) && document.querySelector('[data-anchor="accepted"]'));
