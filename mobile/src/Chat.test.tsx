@@ -862,9 +862,12 @@ it.each([
 	state.chat.activities.push({ kind: "activity", id: "a", activityKind: "command", sequence: ++state.chat.latestSequence,
 		turnId: "live", revision: 1, status: "completed", summary: "Steered", createdAt: "",
 		detail: { event: "steer", origin: "human", sourceTurnId: "desk", text: "Accepted guidance" } });
-	await screen.findByText("Accepted guidance", {}, { timeout: 2500 });
-	expect(screen.queryByText(/Steer unconfirmed/)).toBeNull();
-	expect(button("Steer")).toBeEnabled();
+	// QueuedReplies reconciles the receipt in an effect after the activity renders.
+	await waitFor(() => {
+		expect(screen.getByText("Accepted guidance")).toBeVisible();
+		expect(screen.queryByText(/Steer unconfirmed/)).toBeNull();
+		expect(button("Steer")).toBeEnabled();
+	}, { timeout: 2500 });
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("My next draft");
 	expect(calls).toHaveLength(1);
 });

@@ -102,7 +102,7 @@ interface Reads {
 	listAgentAccounts: Record<string, never>;
 	getAgentModels: Path<"getAgentModels">;
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
-	previewWorkflow: Path<"editWorkflow"> & Required<Pick<Schema["ControllersWorkflowLaunchPreview"], "fileCount" | "promptProvided">> &
+	previewWorkflow: Path<"editWorkflow"> & Pick<Schema["WorkflowLaunchCheck"], "fileCount" | "promptProvided"> &
 		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string;
 			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: Schema["DomainReviewerConfig"][] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;

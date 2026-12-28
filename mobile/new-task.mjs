@@ -11,6 +11,8 @@ export function launchHost() {
 		taskType, ref, published: true, revision: 3, family: { name, description },
 		requirements: { question: { type: "Text", nonBlank: true }, evidence: { type: "Artifact[]", minItems } },
 	}));
+	workflows.push({ ...workflows[1], ref: "lab.research-brief@3", family: { name: "Research brief" },
+		requirements: { question: { type: "Text", nonBlank: true }, documents: { type: "Artifact[]", minItems: 2 } } });
 	const reviewers = [{ harness: "codex" }, { harness: "claude-code" }];
 	const agents = reviewers.map(({ harness }) => ({ id: harness, installation: { state: "installed" },
 		authentication: { state: "authorized" }, effectiveReadiness: "ready" }));
@@ -160,10 +162,35 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await settings.click();
 		await field("Task type").selectOption("planning");
 		await field("Workflow").selectOption("field.open@1");
+		assert.match(await page.locator(".workflow-info").innerText(), /Files optional/);
 		await back();
 		await submit.click();
 		await page.getByText(/Up to 4 initial/).waitFor();
 		await back();
+		await settings.click();
+		await field("Workflow").selectOption("lab.research-brief@3");
+		assert.match(await page.locator(".workflow-info").innerText(), /At least 2 files required/);
+		await back();
+		await page.getByText("Attach 2 more files.").waitFor();
+		await capture("workflow-direct");
+		assert.ok(await submit.isDisabled());
+		await button("Attach files").click();
+		await button(/Preview Field report/).waitFor();
+		await brief.fill("   ");
+		await page.getByText("Enter a question or task prompt.").waitFor();
+		assert.ok(await submit.isDisabled());
+		await brief.fill(question);
+		await submit.click();
+		await page.getByText(/Up to 4 initial/).waitFor();
+		const checked = await page.evaluate(() => window.launchLab.checks.at(-1));
+		assert.equal(checked.workflowRef, "lab.research-brief@3");
+		assert.equal(checked.fileCount, 2);
+		assert.equal(checked.promptProvided, true);
+		await back();
+		await button(/Remove Crossings.csv/).click();
+		await page.getByText("Attach 1 more file.").waitFor();
+		assert.ok(await submit.isDisabled());
+		await button(/Remove Field report/).click();
 		await settings.click();
 		await field("Workflow").selectOption("field.documents@2");
 		await back();

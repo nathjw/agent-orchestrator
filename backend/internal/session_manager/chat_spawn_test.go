@@ -2204,16 +2204,14 @@ func TestAndroidPlanningReaderBindingsAtLaunch(t *testing.T) {
 	db.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
 		return reader, nil
 	})
-	const ref = "lab.research@1"
-	for _, example := range flow.ExampleDefinitions() {
-		if example.Ref == "team.research@1" {
-			_, err := db.EditWorkflow(ctx, chatTestProject, "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(example.Source, example.Ref, ref)})
-			require.NoError(t, err)
-		}
-	}
-	count, provided := 1, true
+	const ref = "lab.research-brief@3"
+	source, err := os.ReadFile("../workflow/testdata/workflows-ui30-launch.yaml")
+	require.NoError(t, err)
+	_, err = db.EditWorkflow(ctx, chatTestProject, "publish", "", flow.Definition{Ref: ref, Source: string(source)})
+	require.NoError(t, err)
+
 	preview, err := db.EditWorkflowFor(ctx, chatTestProject, "preview", "", flow.Definition{Ref: ref},
-		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, FileCount: &count, PromptProvided: &provided}})
+		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, FileCount: 2, PromptProvided: true}})
 	require.NoError(t, err)
 	require.NotEmpty(t, preview.Readers)
 	require.Equal(t, "reviewed", preview.Readers[0].Account)
@@ -2227,7 +2225,23 @@ func TestAndroidPlanningReaderBindingsAtLaunch(t *testing.T) {
 	m.store = &researchStore{&workflowStore{fakeStore: st}, db}
 	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat,
 		TaskType: domain.TaskPlanning, WorkflowRef: ref, WorkflowReaderKey: preview.ReaderKey, Prompt: "Compare", ClientRequestID: "phone",
-		ClientRequestHash: "original", Attachments: []ports.SpawnAttachment{{Ext: ".txt", Data: []byte("evidence")}}}
+		ClientRequestHash: "original", Attachments: []ports.SpawnAttachment{
+			{Ext: ".txt", Data: []byte("evidence")}, {Ext: ".txt", Data: []byte("more evidence")},
+		}}
+	for _, tc := range []struct {
+		count        int
+		prompt, path string
+	}{
+		{0, "Compare", "$.inputs.documents"}, {1, "Compare", "$.inputs.documents"}, {2, "  \t", "$.inputs.question"},
+	} {
+		unchecked := cfg
+		unchecked.WorkflowReaderKey = ""
+		unchecked.Prompt, unchecked.Attachments = tc.prompt, cfg.Attachments[:tc.count]
+		_, _, _, err = m.Spawn(ctx, unchecked)
+		require.ErrorContains(t, err, tc.path)
+		require.Empty(t, st.sessions)
+		require.Empty(t, launcher.started)
+	}
 	for _, field := range []*string{&reader.AccountID, &reader.Model, &reader.Effort} {
 		old := *field
 		*field = "changed during upload"

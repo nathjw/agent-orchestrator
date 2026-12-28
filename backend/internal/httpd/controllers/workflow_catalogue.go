@@ -2,11 +2,14 @@ package controllers
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
 	"strconv"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -21,20 +24,47 @@ type WorkflowRunQuery struct {
 	KnownSnapshot  string `query:"knownSnapshot,omitempty" description:"Omit static topology if this exact snapshot is still available."`
 }
 
-// WorkflowLaunchPreview accepts either generation of the API v1 wire format.
-// Presence alone supplies no count or question guarantee to the engine.
-type WorkflowLaunchPreview struct {
-	flow.LaunchCheck
-	LegacyPresence *bool `json:"hasFiles,omitempty" description:"Previous API v1 preview only. Omit when sending fileCount and promptProvided."`
-}
-
 type WorkflowEdit struct {
-	Launch     *WorkflowLaunchPreview  `json:"launch,omitempty"`
+	Launch     *flow.LaunchCheck       `json:"launch,omitempty"`
 	MoveFrom   *flow.DraftOrigin       `json:"moveFrom,omitempty"`
 	Review     *flow.ReviewerSelection `json:"review,omitempty"`
 	Operation  string                  `json:"operation" enum:"copy,draft,preview,validate,publish,parse,replaceReview"`
 	Base       string                  `json:"base,omitempty"`
 	Definition flow.Definition         `json:"definition"`
+}
+
+// Only an omitted launch is a structural preview. Check presence at the wire
+// boundary so zero and false are ordinary values everywhere below it.
+func decodeWorkflowEdit(r *http.Request, in *WorkflowEdit) error {
+	body := struct {
+		*WorkflowEdit
+		Launch jsontext.Value `json:"launch"`
+	}{WorkflowEdit: in}
+	if err := json.UnmarshalRead(r.Body, &body, json.RejectUnknownMembers(true)); err != nil {
+		return errors.New("Invalid workflow request. For launch previews send fileCount (0–8) and promptProvided (true or false).")
+	}
+	if body.Launch == nil {
+		return nil
+	}
+	var wire struct {
+		Task           domain.TaskType `json:"taskType"`
+		Queued         *bool           `json:"queued"`
+		Merge          *bool           `json:"autoMerge"`
+		Draft          *bool           `json:"draft"`
+		FileCount      *int            `json:"fileCount"`
+		PromptProvided *bool           `json:"promptProvided"`
+	}
+	if in.Operation != "preview" || json.Unmarshal(body.Launch, &wire, json.RejectUnknownMembers(true)) != nil ||
+		wire.Task == "" || wire.Task.Validate() != nil || wire.Queued == nil || wire.Merge == nil || wire.Draft == nil ||
+		wire.FileCount == nil || wire.PromptProvided == nil ||
+		*wire.FileCount < 0 || *wire.FileCount > attachmentstore.MaxFiles {
+		return errors.New("Use launch only with preview. Send taskType, queued, autoMerge, draft, fileCount (0–8) and promptProvided. Include false values.")
+	}
+	in.Launch = &flow.LaunchCheck{
+		Task: wire.Task, Queued: *wire.Queued, Merge: *wire.Merge, Draft: *wire.Draft,
+		FileCount: *wire.FileCount, PromptProvided: *wire.PromptProvided,
+	}
+	return nil
 }
 
 // WorkflowCatalogueQuery opts in to archived definitions for inspection and exact selections.
@@ -44,22 +74,23 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
-	LaunchInputs  bool                         `json:"launchInputs,omitempty" description:"Accepts fileCount and promptProvided together instead of hasFiles on launch previews."`
-	LaunchChecks  bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
-	Reserved      []string                     `json:"reserved,omitempty"`
-	Retired       []string                     `json:"retired,omitempty"`
-	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
-	MaxDepth      int                          `json:"maxDepth,omitempty"`
-	Management    bool                         `json:"management,omitempty"`
-	Archived      []flow.Definition            `json:"archived,omitempty"`
-	ArchivedCalls map[string]flow.CallContract `json:"archivedCalls,omitempty"`
-	Calls         map[string]flow.CallContract `json:"calls,omitempty"`
-	Records       map[string]map[string]string `json:"records,omitempty"`
-	Contracts     []flow.NodeContract          `json:"contracts"`
-	Definitions   []flow.Definition            `json:"definitions"`
-	Examples      []flow.Definition            `json:"examples"`
-	Replacement   string                       `json:"replacement"`
-	Templates     []flow.Template              `json:"templates,omitempty"`
+	DelegateReaderKeys bool                         `json:"delegateReaderKeys,omitempty" description:"Project task delegation checks workflowReaderKey against the current reader settings."`
+	LaunchInputs       bool                         `json:"launchInputs,omitempty" description:"Checks fileCount and promptProvided together on launch previews."`
+	LaunchChecks       bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
+	Reserved           []string                     `json:"reserved,omitempty"`
+	Retired            []string                     `json:"retired,omitempty"`
+	MaxExpanded        int                          `json:"maxExpanded,omitempty"`
+	MaxDepth           int                          `json:"maxDepth,omitempty"`
+	Management         bool                         `json:"management,omitempty"`
+	Archived           []flow.Definition            `json:"archived,omitempty"`
+	ArchivedCalls      map[string]flow.CallContract `json:"archivedCalls,omitempty"`
+	Calls              map[string]flow.CallContract `json:"calls,omitempty"`
+	Records            map[string]map[string]string `json:"records,omitempty"`
+	Contracts          []flow.NodeContract          `json:"contracts"`
+	Definitions        []flow.Definition            `json:"definitions"`
+	Examples           []flow.Definition            `json:"examples"`
+	Replacement        string                       `json:"replacement"`
+	Templates          []flow.Template              `json:"templates,omitempty"`
 }
 
 func workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
@@ -143,22 +174,15 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 	project := queueProject(r)
 	if r.Method == http.MethodPost {
 		var in WorkflowEdit
-		if err := decodeJSONStrict(r, &in); err != nil {
-			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Invalid definition request", nil)
+		if err := decodeWorkflowEdit(r, &in); err != nil {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", err.Error(), nil)
 			return
 		}
-		if in.Launch != nil && in.Operation == "preview" {
-			launch := in.Launch
-			counted := launch.LegacyPresence == nil && launch.FileCount != nil && launch.PromptProvided != nil
-			legacy := launch.LegacyPresence != nil && launch.FileCount == nil && launch.PromptProvided == nil
-			if !counted && !legacy {
-				envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_WORKFLOW", "Send fileCount and promptProvided together or use the previous hasFiles preview.", nil)
-				return
-			}
+		if in.Launch != nil {
 			if in.Review == nil {
 				in.Review = &flow.ReviewerSelection{}
 			}
-			in.Review.Launch = &launch.LaunchCheck
+			in.Review.Launch = in.Launch
 		}
 		v, err := c.Workflows.Store.EditWorkflowDocument(ctx, project, in.Operation, in.Base, in.Definition, in.Review, in.MoveFrom)
 		workflowControl(w, r, v, err)
@@ -206,7 +230,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	result := WorkflowCatalogue{
-		LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		DelegateReaderKeys: true, LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
 	}
 	templates := flow.PublishedTemplates(docs)

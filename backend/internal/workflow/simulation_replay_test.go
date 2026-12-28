@@ -409,3 +409,22 @@ func TestStandaloneResearchSimulation(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowSimulationRenamedLaunchPorts(t *testing.T) {
+	in := SimulationRequest{Source: fixture(t, "workflows-ui30-launch"), Prompt: "Compare", Scenario: researchExample}
+	for _, n := range []int{0, 1, 2, 1} {
+		in.Files = []string{"one.txt", "two.txt"}[:n]
+		status := "invalid"
+		if n == 2 {
+			status = "success"
+		}
+		trace := simulateExample(t, Builtins(), in, status)
+		require.Equal(t, "question", trace.PromptPort)
+		require.Equal(t, "documents", trace.FilesPort)
+		if n < 2 {
+			require.Empty(t, trace.Steps)
+			require.Len(t, trace.InputIssues, 1)
+			require.Equal(t, n, *trace.InputIssues[0].Actual)
+		}
+	}
+}

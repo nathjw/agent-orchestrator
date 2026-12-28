@@ -7153,6 +7153,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/WorkflowPreview'
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "409":
           content:
             application/json:
@@ -22244,6 +22250,10 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowDefinition'
           type: array
+        delegateReaderKeys:
+          description: Project task delegation checks workflowReaderKey against the
+            current reader settings.
+          type: boolean
         examples:
           items:
             $ref: '#/components/schemas/WorkflowDefinition'
@@ -22253,8 +22263,7 @@ components:
             selected published task.
           type: boolean
         launchInputs:
-          description: Accepts fileCount and promptProvided together instead of hasFiles
-            on launch previews.
+          description: Checks fileCount and promptProvided together on launch previews.
           type: boolean
         management:
           type: boolean
@@ -22295,7 +22304,7 @@ components:
         definition:
           $ref: '#/components/schemas/WorkflowDefinition'
         launch:
-          $ref: '#/components/schemas/ControllersWorkflowLaunchPreview'
+          $ref: '#/components/schemas/WorkflowLaunchCheck'
         moveFrom:
           $ref: '#/components/schemas/WorkflowDraftOrigin'
         operation:
@@ -22313,36 +22322,6 @@ components:
       required:
       - operation
       - definition
-      type: object
-    ControllersWorkflowLaunchPreview:
-      properties:
-        autoMerge:
-          type: boolean
-        draft:
-          type: boolean
-        fileCount:
-          type:
-          - "null"
-          - integer
-        hasFiles:
-          description: Previous API v1 preview only. Omit when sending fileCount and
-            promptProvided.
-          type:
-          - "null"
-          - boolean
-        promptProvided:
-          type:
-          - "null"
-          - boolean
-        queued:
-          type: boolean
-        taskType:
-          type: string
-      required:
-      - taskType
-      - queued
-      - autoMerge
-      - draft
       type: object
     ControllersWorkspaceRepoCandidatesResponse:
       properties:
@@ -24199,6 +24178,9 @@ components:
           type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in this launch preview.
+          type: string
         workflowRef:
           type: string
       required:
@@ -33057,6 +33039,30 @@ components:
       - index
       - workflow
       - agent
+      type: object
+    WorkflowLaunchCheck:
+      properties:
+        autoMerge:
+          type: boolean
+        draft:
+          type: boolean
+        fileCount:
+          maximum: 8
+          minimum: 0
+          type: integer
+        promptProvided:
+          type: boolean
+        queued:
+          type: boolean
+        taskType:
+          type: string
+      required:
+      - taskType
+      - queued
+      - autoMerge
+      - fileCount
+      - promptProvided
+      - draft
       type: object
     WorkflowLibraryRequest:
       properties:

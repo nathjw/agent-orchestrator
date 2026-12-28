@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -360,13 +361,12 @@ func TestAndroidQueueReaderBindings(t *testing.T) {
 	st.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, flow.Role) (flow.TaskAgentSettings, error) {
 		return reader, nil
 	})
-	const ref = "lab.research@1"
-	for _, example := range flow.ExampleDefinitions() {
-		if example.Ref == "team.research@1" {
-			_, err := st.EditWorkflow(ctx, "lab", "publish", "", flow.Definition{Ref: ref, Source: strings.ReplaceAll(example.Source, example.Ref, ref)})
-			require.NoError(t, err)
-		}
-	}
+	const ref = "lab.research-brief@3"
+	source, err := os.ReadFile("../workflow/testdata/workflows-ui30-launch.yaml")
+	require.NoError(t, err)
+	_, err = st.EditWorkflow(ctx, "lab", "publish", "", flow.Definition{Ref: ref, Source: string(source)})
+	require.NoError(t, err)
+
 	view, err := s.View(ctx, "lab")
 	require.NoError(t, err)
 	settings := view.Defaults
@@ -384,14 +384,24 @@ func TestAndroidQueueReaderBindings(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, draft.Draft)
 
-	count, provided := 1, true
 	preview, err := st.EditWorkflowFor(ctx, "lab", "preview", "", flow.Definition{Ref: ref},
-		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: true, FileCount: &count, PromptProvided: &provided}})
+		&flow.ReviewerSelection{Worker: "codex", Launch: &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: true, FileCount: 2, PromptProvided: true}})
 	require.NoError(t, err)
 	require.NotEmpty(t, preview.Readers)
 	require.Nil(t, preview.Panel)
 	require.NotEmpty(t, preview.ReaderKey)
 	body["draft"], body["workflowReaderKey"], body["clientRequestId"] = false, preview.ReaderKey, "new"
+	// A valid preview never substitutes for actual uploaded files or the brief.
+	files := append(body["attachments"].([]map[string]string), map[string]string{"name": "study.txt", "mimeType": "text/plain", "data": "ZGVm"})
+	for _, n := range []int{0, 1} {
+		body["attachments"] = files[:n]
+		require.Contains(t, string(phone("POST", "/items", payload(), 400)), "$.inputs.documents")
+	}
+	body["attachments"] = files
+	body["prompt"] = "   "
+	phone("POST", "/items", payload(), 400)
+	phone("GET", "/items/wq-new", "", 404)
+	body["prompt"] = "Compare"
 	create := payload()
 	delete(body, "clientRequestId")
 	body["revision"] = draft.Revision
@@ -414,8 +424,14 @@ func TestAndroidQueueReaderBindings(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, saved.Draft)
 		require.NotEmpty(t, saved.Settings.WorkflowSnapshot)
-		require.Len(t, saved.Attachments, 1)
+		require.Len(t, saved.Attachments, 2)
 	}
+	// Removing one file from a pending item cannot leave an executable revision.
+	pendingBefore, err := s.Item(ctx, "lab", draft.ID)
+	require.NoError(t, err)
+	body["revision"], body["attachments"] = pendingBefore.Revision, files[:1]
+	require.Contains(t, string(phone("PUT", "/items/wq-proposal", payload(), 400)), "$.inputs.documents")
+	body["attachments"] = files
 
 	// Replaying an accepted create returns the original receipt. A new edit
 	// must still match the reader bindings, even after promotion.

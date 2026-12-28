@@ -2110,7 +2110,7 @@ it.skipIf(!inspections)("engine inspections · avoids question-only recovery for
 	host.GET.mockReset().mockImplementation(async path => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }] } };
 		if (path.endsWith("/workflows")) return { data: {
-			launchChecks: true, examples: [{ ref, source, document }],
+			launchChecks: true, launchInputs: true, examples: [{ ref, source, document }],
 			definitions: [{ ref: run.workflowRef, published: true, taskType: "planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } }],
 		} };
 		return { data: run };

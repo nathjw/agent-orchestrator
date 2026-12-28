@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -162,7 +164,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &catalogue); err != nil {
 		t.Fatal(err)
 	}
-	if !catalogue.LaunchChecks || !catalogue.LaunchInputs {
+	if !catalogue.LaunchChecks || !catalogue.LaunchInputs || !catalogue.DelegateReaderKeys {
 		t.Fatal("missing task preview capability")
 	}
 	if len(catalogue.Calls["team.review-panel@1"].Reviewers) != 4 || !catalogue.Calls["team.design-first@1"].Reactive {
@@ -409,7 +411,7 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 		{"/sessions", `"kind":"worker","harness":"codex","prompt":"fix"`, 201},
 		{"/orchestrators/delegate", `"agent":"codex","brief":"fix"`, 202},
 	} {
-		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowPanelKey":"checked","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
+		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowReaderKey":"readers","workflowPanelKey":"checked","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
 		keyOnly := strings.Replace(body, `"workflowPublisher":{"id":42,"login":"operator"},`, "", 1)
 		req := httptest.NewRequest("POST", test.path, strings.NewReader(keyOnly))
 		rr := httptest.NewRecorder()
@@ -429,6 +431,8 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 			t.Fatal(rr.Code, rr.Body.String())
 		}
 	}
+	require.Equal(t, "readers", svc.lastSpawn.WorkflowReaderKey)
+	require.Equal(t, "readers", svc.delegationInput.WorkflowReaderKey)
 	if svc.lastSpawn.WorkflowPanelKey != "checked" || svc.delegationInput.WorkflowPanelKey != "checked" {
 		t.Fatal("lost panel confirmation")
 	}
@@ -955,17 +959,14 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 		}
 		return result
 	}
-	const id = "lab.analysis@2"
-	var d flow.Definition
-	for _, example := range flow.ExampleDefinitions() {
-		if example.Ref == "team.research@1" {
-			d = flow.Definition{Ref: id, Source: strings.NewReplacer(example.Ref, id, "minItems: 1", "minItems: 2", "files:", "notes:", "$in.files", "$in.notes").Replace(example.Source)}
-		}
-	}
+	const id = "lab.research-brief@3"
+	source, err := os.ReadFile("../../workflow/testdata/workflows-ui30-launch.yaml")
+	require.NoError(t, err)
+	d := flow.Definition{Ref: id, Source: string(source)}
 	validate := edit(controllers.WorkflowEdit{Operation: "validate", Definition: d}, 200)
 	require.Equal(t, "briefing", validate.Definition.Deliverable)
 	require.Empty(t, validate.InputIssues)
-	require.Equal(t, 2, *validate.Definition.Requirements["notes"].MinItems)
+	require.Equal(t, 2, *validate.Definition.Requirements["documents"].MinItems)
 	published := edit(controllers.WorkflowEdit{Operation: "publish", Definition: d}, 200)
 	require.Equal(t, validate.Definition.Requirements, published.Definition.Requirements)
 	// A phone needs only pinned launch metadata, never the editor sources.
@@ -984,49 +985,55 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 		require.Empty(t, entry.Document)
 		if entry.Ref == id {
 			found = true
-			require.Equal(t, 2, *entry.Requirements["notes"].MinItems)
+			require.Equal(t, 2, *entry.Requirements["documents"].MinItems)
 		}
 	}
 	require.True(t, found)
-	// A previous API v1 client sends only attachment presence.
-	previewPayload := func(launch string, status int) {
-		t.Helper()
-		data := `{"operation":"preview","definition":{"ref":"lab.analysis@2"},"launch":` + launch + `}`
+	require.True(t, choices.LaunchChecks && choices.LaunchInputs)
+	require.False(t, choices.DelegateReaderKeys)
+	const settings = `{"taskType":"planning","queued":false,"autoMerge":false,"draft":false,`
+	for _, launch := range []string{
+		`null`, `{}`, `[]`, settings + `"hasFiles":true}`, settings + `"hasFiles":false}`,
+		settings + `"hasFiles":true,"fileCount":1,"promptProvided":true}`,
+		settings + `"fileCount":-1,"promptProvided":true}`, settings + `"fileCount":9,"promptProvided":true}`,
+		settings + `"fileCount":1.5,"promptProvided":true}`, settings + `"fileCount":1,"fileCount":2,"promptProvided":true}`,
+		settings + `"FileCount":1,"promptProvided":true}`, settings + `"fileCount":"2","promptProvided":true}`,
+		settings + `"fileCount":2,"promptProvided":"false"}`,
+	} {
+		data := `{"operation":"preview","definition":{"ref":"` + id + `"},"launch":` + launch + `}`
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(data)))
-		require.Equal(t, status, w.Code, w.Body.String())
-		if status == http.StatusOK {
-			var v flow.Preview
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
-			require.Equal(t, id, v.Definition.Ref)
-			require.Equal(t, 2, *v.Definition.Requirements["notes"].MinItems)
-			require.Empty(t, v.InputIssues, "presence alone does not establish a count or question")
-		}
+		require.Equal(t, 400, w.Code, launch)
+		require.Contains(t, w.Body.String(), "INVALID_WORKFLOW")
+		require.Contains(t, w.Body.String(), "fileCount")
+		require.Contains(t, w.Body.String(), "promptProvided")
 	}
-	previewPayload(`{"taskType":"planning","queued":false,"autoMerge":false,"draft":false,"hasFiles":true}`, 200)
-	previewPayload(`{"taskType":"planning","queued":true,"autoMerge":false,"draft":true,"hasFiles":false}`, 200)
-	previewPayload(`{"taskType":"planning","hasFiles":true,"fileCount":1,"promptProvided":true}`, 400)
-	previewPayload(`{"taskType":"planning","hasFile":true}`, 400)
-	previewPayload(`{"taskType":"planning","fileCount":1}`, 400)
-	previewPayload(`{"taskType":"planning","promptProvided":true}`, 400)
+	structural := edit(controllers.WorkflowEdit{Operation: "preview", Definition: d}, 200)
+	require.Empty(t, structural.InputIssues)
+	require.Empty(t, structural.ReaderKey)
+	edit(controllers.WorkflowEdit{Operation: "validate", Definition: d, Launch: &flow.LaunchCheck{}}, 400)
 	// A submitted document or claimed contract cannot change the published pin.
 	d.Source = strings.Replace(d.Source, "minItems: 2", "minItems: 0", 1)
 	for _, queued := range []bool{false, true} {
-		check := &controllers.WorkflowLaunchPreview{LaunchCheck: flow.LaunchCheck{Task: domain.TaskPlanning, Queued: queued, FileCount: new(int), PromptProvided: new(bool)}}
+		check := &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: queued}
 		req := controllers.WorkflowEdit{Operation: "preview", Definition: d, Launch: check}
 		v := edit(req, 200)
 		require.Equal(t, id, v.Definition.Ref)
 		require.Len(t, v.InputIssues, 2)
-		require.Equal(t, "$.inputs.notes", v.InputIssues[0].Path)
+		require.Equal(t, "$.inputs.documents", v.InputIssues[0].Path)
 		require.Equal(t, "non_blank", v.InputIssues[1].Code)
-		*check.PromptProvided = true
-		*check.FileCount = 1
+		check.PromptProvided = true
+		check.FileCount = 1
 		v = edit(req, 200)
 		require.Len(t, v.InputIssues, 1)
 		require.Equal(t, 2, *v.InputIssues[0].Minimum)
 		require.Equal(t, 1, *v.InputIssues[0].Actual)
-		*check.FileCount = 2
+		check.FileCount = 2
 		require.Empty(t, edit(req, 200).InputIssues)
+		check.FileCount = 8
+		require.Empty(t, edit(req, 200).InputIssues)
+		check.FileCount, check.Draft = 1, queued
+		require.Len(t, edit(req, 200).InputIssues, 1)
 		_, err := db.ResolveWorkflow(ctx, "demo", flow.Selection{Ref: id, Task: domain.TaskPlanning, Harness: "codex", Assign: true, Prompt: "compare", Queued: queued})
 		require.ErrorContains(t, err, "Add 2 more files")
 	}
@@ -1042,10 +1049,52 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 	require.Empty(t, v.Definition.TaskType)
 	d.Source = "deliverable: briefing\n" + d.Source
 	for _, queued := range []bool{false, true} {
-		check := &controllers.WorkflowLaunchPreview{LaunchCheck: flow.LaunchCheck{Task: domain.TaskPlanning, Queued: queued, FileCount: new(int), PromptProvided: new(bool)}}
+		check := &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: queued}
 		edit(controllers.WorkflowEdit{Operation: "preview", Definition: d, Launch: check}, 409)
 	}
 	owners, err := db.LiveWorkflows(ctx)
 	require.NoError(t, err)
 	require.Empty(t, owners)
+}
+
+func TestWorkflowStandaloneImplementationPreview(t *testing.T) {
+	db := sqlitetest.MustOpen(t)
+	router := chi.NewRouter()
+	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db, Agents: noSimulationAgent{t}}}).Register(router)
+	const path = "/projects/__standalone__/workflows"
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("GET", path+"?launchOnly=true", nil))
+	require.Equal(t, 200, w.Code)
+	var catalogue controllers.WorkflowCatalogue
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &catalogue))
+	require.True(t, catalogue.LaunchChecks && catalogue.LaunchInputs)
+	preview := func(launch map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		data, err := json.Marshal(launch)
+		require.NoError(t, err)
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, httptest.NewRequest("POST", path, strings.NewReader(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"launch":`+string(data)+`}`)))
+		return out
+	}
+	launch := map[string]any{"taskType": "implementation", "queued": false, "autoMerge": false, "draft": false, "fileCount": 0, "promptProvided": false}
+	for _, field := range []string{"taskType", "queued", "autoMerge", "draft", "fileCount", "promptProvided"} {
+		t.Run(field, func(t *testing.T) {
+			partial := maps.Clone(launch)
+			delete(partial, field)
+			missing := preview(partial)
+			require.Equal(t, 400, missing.Code, missing.Body.String())
+			require.Contains(t, missing.Body.String(), "INVALID_WORKFLOW")
+			partial[field] = nil
+			null := preview(partial)
+			require.Equal(t, 400, null.Code, null.Body.String())
+			require.Contains(t, null.Body.String(), "INVALID_WORKFLOW")
+		})
+	}
+	w = preview(launch)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var result flow.Preview
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	require.Empty(t, result.Issues)
+	require.Empty(t, result.InputIssues)
+	require.NotEmpty(t, result.ReaderKey)
 }

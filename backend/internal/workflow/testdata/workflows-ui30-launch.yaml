@@ -1,0 +1,51 @@
+apiVersion: ao/v1
+id: lab.research-brief@3
+types:
+  Claim:
+    statement: Text
+    source: Artifact
+    locator: Text
+    stance: {enum: [supports, challenges, uncertain]}
+  Evidence:
+    claims: "Claim[]"
+    gaps: "Text[]"
+agents:
+  evidence-reader: {template: ao.evidence-reader@1}
+  critical-reader: {template: ao.critical-reader@1}
+  research-writer: {template: ao.research-writer@1}
+inputs:
+  question: {type: Text, nonBlank: true}
+  documents: {type: "Artifact[]", minItems: 2}
+outputs: {briefing: Artifact, evidence: Evidence}
+steps:
+  - id: readings
+    parallel:
+      - id: support
+        agent: evidence-reader
+        session: fresh
+        prompt: "Extract claims supporting an answer. Cite the supplied file and page or section for each. List missing evidence. Leave the checkout unchanged."
+        with: {question: $in.question, sources: $in.documents}
+        returns: Evidence
+      - id: challenge
+        agent: critical-reader
+        session: fresh
+        prompt: "Look for contradictions, selection effects and uncertainty. Cite each claim. List missing evidence. Leave the checkout unchanged."
+        with: {question: $in.question, sources: $in.documents}
+        returns: Evidence
+    join: all
+  - id: material
+    transform:
+      claims: {flatten: "$readings[].claims"}
+      gaps: {flatten: "$readings[].gaps"}
+  - if: {empty: $material.claims}
+    then:
+      - end: insufficient
+        reason: "The readers found no evidence for an answer. No briefing was written."
+        guidance: "Review the source gaps and attach documents that address the question."
+  - id: report
+    agent: research-writer
+    session: fresh
+    prompt: "Write a concise briefing. Answer the question, cite file versions and locations, explain conflicts and list limitations. Do not invent evidence. Leave the checkout unchanged."
+    with: {question: $in.question, evidence: $material, sources: $in.documents}
+    returns: Artifact
+  - end: {briefing: $report, evidence: $material}

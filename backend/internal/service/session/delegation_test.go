@@ -381,12 +381,12 @@ func TestWorkflowPanelLaunchRequiresAutomaticDirectWorker(t *testing.T) {
 	st.projects["ao"] = project
 	cmd := &fakeCommander{}
 	svc := &Service{store: st, manager: cmd}
-	pick := DelegateTaskInput{ProjectID: "ao", WorkflowRef: "team.caller@1", WorkflowPanelKey: "checked", WorkflowPublisher: &domain.WorkflowPublisher{ID: 7, Login: "operator"}, AutoMergeEnabled: true}
+	pick := DelegateTaskInput{ProjectID: "ao", WorkflowRef: "team.caller@1", WorkflowReaderKey: "reviewed", WorkflowPanelKey: "checked", WorkflowPublisher: &domain.WorkflowPublisher{ID: 7, Login: "operator"}, AutoMergeEnabled: true}
 	if _, err := svc.DelegateTask(t.Context(), pick); err != nil {
 		t.Fatal(err)
 	}
 	cfg := cmd.spawnedCfg
-	if cfg.WorkflowPanelKey != "checked" || !cfg.AutoMergeEnabled || cfg.Review != nil || cfg.ReviewerOverride != nil || cfg.AutoReviewOverride != nil {
+	if cfg.WorkflowReaderKey != "reviewed" || cfg.WorkflowPanelKey != "checked" || !cfg.AutoMergeEnabled || cfg.Review != nil || cfg.ReviewerOverride != nil || cfg.AutoReviewOverride != nil {
 		t.Fatalf("changed launch settings: %+v", cfg)
 	}
 	for _, change := range []func(*ports.SpawnConfig){

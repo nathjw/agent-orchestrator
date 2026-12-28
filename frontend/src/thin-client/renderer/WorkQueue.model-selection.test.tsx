@@ -161,18 +161,23 @@ it("blocks an incomplete additional reviewer and permits removing it", async () 
 
 it("opts one approved queue item into the advertised Implementation revision",async()=>{
  const previous=api.get.getMockImplementation();
+ const definition={ref:"ao.implementation@1",taskType:"implementation",published:true,revision:1};
  api.get.mockImplementation(async(path:string,...args:unknown[])=>{
-  if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
+  if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:[definition.ref]}]}};
+  if(path.endsWith("/workflows"))return {data:{launchInputs:true,launchChecks:true,definitions:[definition]}};
   return previous?.(path,...args);
  });
+ api.post.mockResolvedValue({data:{definition,readerKey:"checked",width:1,maxTurns:1}});
  const {user,dialog}=await editor();
- const preview=await dialog.findByRole("checkbox",{name:"Use workflow engine (preview)"});
- expect(preview).not.toBeChecked();
+ const picker=await dialog.findByRole("button",{name:"Workflow"});
  const merge=dialog.getByRole("checkbox",{name:"Auto merge"});
  const consent=(merge as HTMLInputElement).checked;
- await user.click(preview);
- await user.click(dialog.getByRole("button",{name:"Add to queue"}));
- const saved=api.post.mock.calls[0][1].body.settings;
+ await pickWorkflow(user,picker,definition.ref);
+ const add=dialog.getByRole("button",{name:"Add to queue"});
+ await waitFor(()=>expect(add).toBeEnabled());
+ await user.click(add);
+ expect(api.post.mock.calls.at(-1)![1].body.workflowReaderKey).toBe("checked");
+ const saved=api.post.mock.calls.at(-1)![1].body.settings;
  expect(saved).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:consent});
  expect(saved.workflowSnapshot).toBeUndefined();
 });
@@ -226,7 +231,7 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	api.get.mockImplementation(async (path: string, ...args: unknown[]) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation", workflowRefs: [ref] }] } };
 		if (path.endsWith("/workflows"))
-			return { data: { definitions: [{ ref, published: true, source: "{}", taskType: "implementation" }] } };
+			return { data: { launchChecks:true, launchInputs:true, definitions: [{ ref, published: true, source: "{}", taskType: "implementation" }] } };
 		return previous?.(path, ...args);
 	});
 	const reviewer = { harness: "claude-code", agentConfig: { model: "claude-code/default", effort: "high" } };
@@ -236,6 +241,7 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 		const matches = body.review.reviewers.length === 5;
 		return {
 			data: {
+				definition: body.definition, readerKey: "checked",
 				maxTurns: 3,
 				width: 5,
 				workflowPublisher: { id: 9, login: "owner" },
@@ -282,6 +288,7 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	await user.click(save);
 	const body = api.post.mock.calls.at(-1)![1].body;
 	expect(body.draft).toBe(true);
+	expect(body).not.toHaveProperty("workflowReaderKey");
 	expect(body.settings).toMatchObject({
 		reviewer,
 		additionalReviewers: reviewers.slice(1),
@@ -300,6 +307,7 @@ function savedPanelFixture(inherited: QueueSettings["reviewer"] = { harness: "op
 	const previous = api.get.getMockImplementation();
 	const preview = (reviewers: QueueSettings["reviewer"][]) => ({
 		data: {
+			definition: { ref:panelRef, published:true, taskType:"implementation" }, readerKey:"checked",
 			maxTurns: 4,
 			width: 2,
 			workflowPublisher: publisher,
@@ -335,7 +343,7 @@ function savedPanelFixture(inherited: QueueSettings["reviewer"] = { harness: "op
 		if (path.endsWith("/task-types"))
 			return { data: { types: [{ type: "implementation", workflowRefs: [panelRef] }] } };
 		if (path.endsWith("/workflows"))
-			return { data: { definitions: [{ ref: panelRef, published: true, source: "{}", taskType: "implementation" }] } };
+			return { data: { launchChecks:true, launchInputs:true, definitions: [{ ref: panelRef, published: true, source: "{}", taskType: "implementation" }] } };
 		if (path.endsWith("/items/{itemId}")) return { data: { item: saved } };
 		return previous?.(path, ...args);
 	});

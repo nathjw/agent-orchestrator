@@ -881,11 +881,12 @@ it.each([9, 12])("retains a saved exact queue pin across catalogue refresh until
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
 		if (path.endsWith("/workflows")) return { data: {
+			launchChecks: true, launchInputs: true,
 			definitions: refs.map(ref => ({ ref, published: true, taskType: "implementation", source: "{}" })),
 		} };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
-	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	mocks.post.mockImplementation(async (_, {body}) => ({ data: { definition: body.definition, readerKey:"checked", maxTurns: 2, width: 1 } }));
 	const user = await setup("host", "p", null, cache);
 	await user.click(screen.getByRole("button", { name: "Implement first" }));
 	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
@@ -918,12 +919,13 @@ it("ranks queue delivery before grouping and keeps the pin when Auto merge chang
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
 		if (path.endsWith("/workflows")) return { data: {
+			launchChecks: true, launchInputs: true,
 			definitions: [old, latest].map(ref => ({ ref, published: true, taskType: "implementation", source: "{}" })),
 			calls: { [old]: {}, [latest]: { mergeIssue: "signals.merged: missing or incompatible offer" } },
 		} };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
-	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	mocks.post.mockImplementation(async (_, {body}) => ({ data: { definition: body.definition, readerKey:"checked", maxTurns: 2, width: 1 } }));
 	const user = await setup("host", "p");
 	await user.click(screen.getByRole("button", { name: "Implement first" }));
 	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
@@ -957,13 +959,14 @@ it("shows the Auto Merge blocker alongside the archived queue pin without replac
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "implementation" }] } };
 		if (path.endsWith("/workflows")) return { data: {
+			launchChecks: true, launchInputs: true,
 			definitions: [], archived: [{ ref, published: true, taskType: "implementation", source: "{}",
 				family: { archived: true, name: "Design first", description: "", generation: 3 } }],
 			archivedCalls: { [ref]: { mergeIssue: "signals.merged: missing or incompatible offer" } },
 		} };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
-	mocks.post.mockResolvedValue({ data: { maxTurns: 2, width: 1 } });
+	mocks.post.mockImplementation(async (_, {body}) => ({ data: { definition: body.definition, readerKey:"checked", maxTurns: 2, width: 1 } }));
 	const user = await setup("host", "p");
 	await user.click(screen.getByRole("button", { name: "Implement first" }));
 	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
@@ -993,7 +996,7 @@ async function openActivity(kind: "queue" | "run") {
  });
  mocks.get.mockImplementation(async (path: string) => {
   if (path.endsWith("/task-types")) return { data: { types: [{ type: "implementation" }] } };
-  if (path.endsWith("/workflows")) return { data: { definitions, templates: [], contracts: [], examples: [], replacement: "{}",
+  if (path.endsWith("/workflows")) return { data: { launchChecks:true, launchInputs:true, definitions, templates: [], contracts: [], examples: [], replacement: "{}",
    calls: Object.fromEntries(definitions.map(d => [d.ref, {}])) } };
   if (path.endsWith("/workflow/run")) return { data: { run: "run", workflowRef: first, revision: 2,
    pullRequests: [{ url: prUrl, number: 42, head: "abc", ci: "pending", state: "open" }],
@@ -1002,7 +1005,7 @@ async function openActivity(kind: "queue" | "run") {
    settings: { ...settings, taskType: "implementation", workflowRef: selected } } } };
   return { data };
  });
- mocks.post.mockImplementation(async (_path: string, { body }) => ({ data: { items: body.runs ?
+ mocks.post.mockImplementation(async (_path: string, { body }) => ({ data: body.launch ? { definition:body.definition, readerKey:"checked" } : { items: body.runs ?
   [{ kind: "Run", id: "lead", run: "run", root: first }] :
   body.ref === selected ? [{ kind: "Queue item", id: "first", title: "Saved choice", root: selected }] : [] } }));
  mocks.put.mockImplementation(async (_path: string, { body }) => {
@@ -1089,28 +1092,36 @@ it.each(["agent", "PR"])("reveals the owning session and its %s tab from the emb
 });
 
 it("checks retained and new files when a person approves a planning draft", async () => {
-	const ref = "team.compare@3";
+	const ref = "lab.research-brief@3";
 	const item = { ...make("first", { draft: true, workflowRef: ref }), prompt: "What changes for Android?",
 		settings: { ...settings, taskType: "planning", workflowRef: ref, autoReview: false, autoMerge: false },
 		attachments: [{ path: "attachment-saved.txt", name: "spec.txt", mimeType: "text/plain", bytes: 4 }] };
 	data.items = [item];
-	const definition = { ref, published: true, taskType: "planning", source: "{}", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:1} } };
+	const definition = { ref, published: true, taskType: "planning", source: "{}", requirements: { question: {type:"Text", nonBlank:true}, documents: {type:"Artifact[]", minItems:2} } };
 	mocks.get.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/task-types") return { data: { types: [{ type: "planning", eligibility: {} }] } };
 		if (path.endsWith("/workflows")) return { data: { launchChecks: true, launchInputs: true, definitions: [definition] } };
 		return { data: path.includes("/items/") ? { item } : data };
 	});
-	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, maxTurns: 2, width: 1, inputIssues: body.launch.fileCount ? [] : [{code:"min_items",minimum:1,actual:0,path:"$.inputs.files"}] } }));
+	mocks.post.mockImplementation(async (_, { body }) => ({ data: { definition, readerKey:"checked", maxTurns: 2, width: 1, inputIssues: body.launch.fileCount === 2 ? [] :
+		[{code:"min_items", minimum:2, actual:body.launch.fileCount, path:"$.inputs.documents"}] } }));
 	const user = await setup();
 	await user.click(screen.getByRole("button", { name: "Implement first" }));
 	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
 	const save = editor.getByRole("button", { name: "Save changes" });
 	await waitFor(() => expect(save).toBeEnabled());
+	await editor.findByText(/Attach 1 more file/);
+	const prompt = editor.getByLabelText("Work item prompt");
+	await user.clear(prompt);
+	await user.type(prompt, "   ");
+	await editor.findByText(/Enter a question/);
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(mocks.post.mock.calls.at(-1)![1].body.launch).toMatchObject({fileCount:1, promptProvided:false, queued:true, draft:true});
 	await user.click(editor.getByRole("button", { name: "Remove spec.txt" }));
-	await editor.findByText(/before approval/);
+	await editor.findByText("You can save a draft. Add the missing files before approval.");
 	await waitFor(() => expect(save).toBeEnabled());
 	await user.click(editor.getByRole("checkbox", { name: "Draft" }));
-	await editor.findByText(/Add 1 more file/);
+	await editor.findByText(/Attach 2 more files/);
 	expect(save).toBeDisabled();
 	const input = editor.getByLabelText("Work item attachments");
 	await user.upload(input, new File(["<svg/>"], "unsafe.svg", { type: "image/svg+xml" }));
@@ -1118,9 +1129,47 @@ it("checks retained and new files when a person approves a planning draft", asyn
 	expect(save).toBeDisabled();
 	expect(mocks.put).not.toHaveBeenCalled();
 	await user.upload(input, new File(["spec"], "actual.txt", { type: "text/plain" }));
+	await editor.findByText(/Attach 1 more file/);
+	expect(save).toBeDisabled();
+	await user.upload(input, new File(["data"], "second.txt", { type: "text/plain" }));
+	await waitFor(() => expect(mocks.post.mock.calls.at(-1)![1].body.launch).toMatchObject({fileCount:2, promptProvided:false}));
+	expect(save).toBeDisabled();
+	await user.clear(prompt);
+	await user.type(prompt, item.prompt);
 	await waitFor(() => expect(save).toBeEnabled());
 	await user.click(save);
 	expect(mocks.put.mock.calls[0][1].body).toMatchObject({
-		prompt: item.prompt, draft: false, settings: { workflowRef: ref }, attachments: [{ name: "actual.txt", data: "c3BlYw==" }],
+		prompt: item.prompt, draft: false, workflowReaderKey: "checked", settings: { workflowRef: ref }, attachments: [{ name: "actual.txt", data: "c3BlYw==" }, { name:"second.txt", data:"ZGF0YQ==" }],
 	});
+});
+
+it("checks the current readers before marking a workflow pending from the card and after a conflict", async () => {
+	const ref = "team.study@1";
+	const item = { ...make("first", { draft: true, workflowRef: ref }), prompt: "Keep this question",
+		settings: { ...settings, taskType: "planning", workflowRef: ref, autoReview: false, autoMerge: false } };
+	data.items = [item];
+	const definition = { ref, published: true, taskType: "planning" };
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning", eligibility: {} }] } };
+		if (path.endsWith("/workflows")) return { data: { launchChecks: true, launchInputs: true, definitions: [definition] } };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	let readerKey = "original";
+	mocks.post.mockImplementation(async () => ({ data: { definition, readerKey, width: 1, maxTurns: 1 } }));
+	mocks.put.mockResolvedValueOnce({ error: { code: "WORKFLOW_READERS_CHANGED", message: "Review the new readers" } });
+	const user = await setup();
+	await user.click(screen.getByRole("button", { name: "Work item options: Implement first" }));
+	await user.click(screen.getByRole("menuitem", { name: "Mark as pending" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	const save = editor.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(mocks.put).not.toHaveBeenCalled();
+	readerKey = "replacement";
+	await user.click(save);
+	await editor.findByText("Review the new readers");
+	expect(mocks.put.mock.calls[0][1].body).toMatchObject({ workflowReaderKey: "original", draft: false });
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(mocks.put).toHaveBeenCalledTimes(1);
+	await user.click(save);
+	expect(mocks.put.mock.calls[1][1].body).toMatchObject({ workflowReaderKey: "replacement", prompt: item.prompt, revision: item.revision });
 });

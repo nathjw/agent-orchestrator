@@ -396,8 +396,21 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button("Settings").click();
 	await section(/^Implementation/);
 	await field("Task type").selectOption("planning");
-	await field("Workflow").selectOption("field.documents@2");
+	await field("Workflow").selectOption("lab.research-brief@3");
 	await back();
+	await page.getByText(/Before approval.*Attach 2 more files/).waitFor();
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		await metrics(false);
+		await settle();
+		assert.ok(await page.getByText(/Before approval.*Attach 2 more files/).evaluate(el => el.scrollWidth <= el.clientWidth));
+		await capture("workflow-draft-" + width);
+	}
+	assert.ok(await button("Save draft").isEnabled());
+	await brief.fill("   ");
+	await page.getByText(/Before approval.*Enter a question.*Attach 2 more files/).waitFor();
+	assert.ok(await button("Save draft").isEnabled());
+	await brief.fill("Compare the reports.");
 	await button("Attach files").click();
 	await button(/Preview Field report/).waitFor();
 	await button("Review").click();

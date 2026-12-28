@@ -1,3 +1,5 @@
+import { supportsLaunch } from "../../../../packages/product-ui/src/workflow-inputs";
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { useMemo } from "react";
 import { useShellMaybe } from "../lib/shell-context";
 import { useQuery } from "@tanstack/react-query";
@@ -37,7 +39,7 @@ export function useCatalogue(hostId?: string, projectId?: string, enabled = true
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/workflows", {
-				params: { path: { projectId: projectId! }, query: { includeArchived: true } },
+				params: { path: { projectId: projectId! }, query: projectId === STANDALONE_WORKSPACE_ID ? { launchOnly: true } : { includeArchived: true } },
 			});
 			if (error || !data?.definitions) {
 				throw new Error("Could not load workflows. Check that this host supports the project catalogue and you have access.");
@@ -71,7 +73,9 @@ export function useTaskTypes(hostId?: string, enabled = true, projectId?: string
 		archivedRefs: definitions.filter(d => d.published && d.family?.archived && d.taskType === t.type).map(d => d.ref),
 		workflowRefs: definitions.filter(d => d.published && !d.family?.archived && d.taskType === t.type).map(d => d.ref),
 	})), [definitions, types.data]);
-	return options ? { ...types, data: options } : types;
+	// Older hosts could preview readers but silently ignored their key on delegation.
+	const canDelegateWorkflow = !catalogue.isError && supportsLaunch(catalogue.data) && catalogue.data?.delegateReaderKeys === true;
+	return options ? { ...types, data: options, canDelegateWorkflow } : { ...types, canDelegateWorkflow };
 }
 export function workflowSupported(value: WorkflowDraft, types?: (components["schemas"]["DomainTaskTypeOption"] & { archivedRefs?: string[] })[]) {
 	return (
@@ -85,15 +89,17 @@ export function workflowSupported(value: WorkflowDraft, types?: (components["sch
 		)
 	);
 }
-export function workflowFields(value: WorkflowDraft): WorkflowDraft {
+export type WorkflowLaunchFields = WorkflowDraft & Pick<components["schemas"]["SpawnSessionRequest"], "workflowReaderKey">;
+export function workflowFields(value: WorkflowLaunchFields): WorkflowLaunchFields {
+	const pin = value.workflowRef ? { workflowRef: value.workflowRef, workflowReaderKey: value.workflowReaderKey } : {};
 	const taskType = value.taskType ?? "implementation";
 	if (taskType === "implementation") return value.workflowRef
-		? { workflowRef: value.workflowRef, workflowPublisher: value.workflowPublisher, workflowPanelKey: value.workflowPanelKey }
+		? { ...pin, workflowPublisher: value.workflowPublisher, workflowPanelKey: value.workflowPanelKey }
 		: {};
 	if (taskType === "planning")
 		return {
 			taskType,
-			...(value.workflowRef ? { workflowRef: value.workflowRef } : {}),
+			...pin,
 			...(value.requestedOutput ? { requestedOutput: value.requestedOutput } : {}),
 		};
 	return { taskType, review: value.review };

@@ -28,6 +28,7 @@ const implementation = definition("implementation", true);
 const replacement = load(source("testdata/replacement"));
 const roster = JSON.parse(examples.find(d => d.ref === "team.review-panel@1").document).steps[0].parallel.map(branch => branch.agent);
 const catalogue = {
+	launchChecks: true, launchInputs: true, delegateReaderKeys: true,
 	contracts: [],
 	calls: {},
 	definitions: [
@@ -46,6 +47,14 @@ const catalogue = {
 export function workflowCatalogueFixture(input) {
 	if (!input) return catalogue;
 	const { operation, definition } = input;
+	if (input.launch) {
+		assert.equal(operation, "preview");
+		assert.ok(Number.isInteger(input.launch.fileCount));
+		assert.equal(typeof input.launch.promptProvided, "boolean");
+		const entry = catalogue.definitions.find(d => d.published && d.ref === definition.ref);
+		assert.ok(entry);
+		return { definition: entry, readerKey: "fixture", width: 0, maxTurns: 0, reactive: false };
+	}
 	const doc = load(definition.source);
 	const publishing = operation === "publish";
 	if (operation === "validate") assert.equal(input.review, undefined);

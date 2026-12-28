@@ -19,7 +19,9 @@ One-off model and effort choices apply only to the current draft.
 
 ### Try the Implementation workflow engine
 
-In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Hosts without the project catalogue may show **Use workflow engine (preview)**. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
+In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Standalone tasks offer **Use workflow engine (preview)**. If the host cannot check workflow inputs, update AO on the host and reconnect. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
+
+For project workflows, Desktop checks that the host enforces the reviewed reader settings. If you upgraded after losing a launch response, **Retry message safely** checks the original task receipt first. A recorded task reopens without another upload. If the host has no record, reattach any original documents, review the workflow and current task settings, then retry with the same request ID.
 
 For controlled acceptance tests, the isolated native review trial and the adoption decision, see the [Implementation pilot](../backend/internal/service/workflow/pilot.md). **Run** shows the PR heads each pass targeted. Once the queue consumes a signal, **Run** marks it delivered at the revision that emitted it. Consumption can happen later.
 
@@ -102,7 +104,7 @@ inputs:
 
 Only ready attachments count. Choose **0** to explicitly allow a question alone. **Unspecified** keeps the ordinary list type, which accepts an empty list. A required list must be supplied even if it is empty. Optional ports use the plain type with a trailing `?`. Constraints apply to required ports only. The minimum is an integer from 0 to 8 for artifact lists and 0 to 32 for other lists, such as `topics: {type: "Text[]", minItems: 2}`.
 
-Validate and publish a new version to change future tasks. A caller passing an input unchanged to an unconditional call must declare at least the same guarantees. The engine checks the actual arguments at every call. You can save an incomplete workflow work item as a draft. Enter the brief and attach the required files before approval.
+Validate and publish a new version to change future tasks. A caller passing an input unchanged to an unconditional call must declare at least the same guarantees. The engine checks the actual arguments at every call. You can save an incomplete workflow work item as a draft. Enter the brief and attach the required files before approval. **Files optional** means the workflow declares a minimum of zero. **List of files** means it declares no minimum. When requirements are unavailable, the host still checks the published version before launch.
 
 #### Choose a file and connect other outputs
 

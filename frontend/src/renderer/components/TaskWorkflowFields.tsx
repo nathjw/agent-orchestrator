@@ -1,3 +1,4 @@
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { conversationPolicy } from "../lib/workflow-language";
 import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { modelIdLabel } from "../lib/model-labels";
 import { apiErrorException } from "../lib/api-error-exception";
 import { workflowChoices } from "../lib/workflow-choices";
 import { useShellMaybe } from "../lib/shell-context";
-import { acceptsAssignment, taskInputSummary, questionFirstExample, requirementText, taskRequirements } from "./WorkflowBriefing";
+import { acceptsAssignment, missingFiles, supportsLaunch, taskInputSummary, questionFirstExample, requirementText, taskRequirements } from "./WorkflowBriefing";
 import { WorkflowPicker } from "./WorkflowPicker";
 import {
 	useCatalogue,
@@ -77,15 +78,7 @@ function WorkflowSelect<T extends string>({
 	);
 }
 
-// Older API v1 hosts only reported positive file requirements. A missing
-// or false flag says nothing about whether a question alone is supported.
-function legacyFileMinimum(definition?: components["schemas"]["WorkflowDefinition"], preview?: components["schemas"]["WorkflowPreview"]) {
-	const required = [definition, preview?.definition].some(d => d && "requiresSourceFiles" in d && d.requiresSourceFiles === true);
-	const missing = preview && "missingSourceFiles" in preview && preview.missingSourceFiles === true;
-	return required || missing ? 1 : undefined;
-}
-
-function selectedFallback(value: WorkflowDraft, refs: string[]) {
+function standaloneImplementation(value: WorkflowDraft, refs: string[]) {
 	return (
 		(!value.taskType || value.taskType === "implementation") &&
 		(!value.workflowRef || value.workflowRef === "ao.implementation@1") &&
@@ -94,6 +87,7 @@ function selectedFallback(value: WorkflowDraft, refs: string[]) {
 }
 
 type Reviewer = components["schemas"]["DomainReviewerConfig"];
+export type WorkflowValidityChange = (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean, readerKey?: string) => void;
 export type PanelUndo = {
 	scope: string;
 	previous: Reviewer[];
@@ -141,7 +135,7 @@ export function TaskWorkflowFields({
 	readOnly?: boolean;
 	lead?: string;
 	undo?: PanelUndo;
-	onValidityChange?: (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean) => void;
+	onValidityChange?: WorkflowValidityChange;
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
@@ -155,7 +149,9 @@ export function TaskWorkflowFields({
 	const openExamples = useShellMaybe()?.openWorkflowExamples;
 	const connection = useWorkflowConnection(hostId);
 	const types = useTaskTypes(hostId, true, projectId);
-	const catalogue = useCatalogue(hostId, projectId);
+	// Standalone can opt into the built-in only. It still needs the host's counted check.
+	const previewProject = projectId ?? (value.workflowRef === "ao.implementation@1" ? STANDALONE_WORKSPACE_ID : undefined);
+	const catalogue = useCatalogue(hostId, previewProject);
 	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
 	const selected = value.taskType ?? "implementation";
 	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
@@ -172,17 +168,19 @@ export function TaskWorkflowFields({
 	}), [catalogue.data, selected, queueAutoMerge]);
 	const current = choices.byRef.get(value.workflowRef ?? "");
 	const definition = current && !current.blocked ? current.definition : undefined;
-	const fallback = !catalogue.data && (!projectId || catalogue.isError) && selectedFallback(value, refs);
+	const standalone = !projectId && standaloneImplementation(value, refs);
 	const picker = useRef<HTMLDivElement>(null);
 	const fix = useRef<HTMLButtonElement>(null);
-	const fileCount = files?.ids.length ?? 0;
+	const fileCount = new Set(files?.ids).size;
 	const promptProvided = files?.promptProvided === true;
-	// API v1 hosts without this capability strictly reject unknown edit fields.
-	const launchChecks = catalogue.data?.launchChecks === true;
+	const editable = !defaultsOnly && !readOnly;
+	const projectDelegate = !!projectId && queueAutoMerge === undefined;
+	const launchChecks = projectDelegate ? types.canDelegateWorkflow : supportsLaunch(catalogue.data) && !catalogue.isError;
+	const unavailable = editable && previewProject && value.workflowRef && !catalogue.isPending && !launchChecks;
 	const questionExample = questionFirstExample(catalogue.data, promptProvided);
 	const launch = {
 		taskType: selected, queued: queueAutoMerge !== undefined, autoMerge: !!queueAutoMerge, draft,
-		...(catalogue.data?.launchInputs ? { fileCount, promptProvided } : { hasFiles: fileCount > 0 }),
+		fileCount, promptProvided,
 	};
 	const scope = JSON.stringify([
 		formId,
@@ -195,32 +193,32 @@ export function TaskWorkflowFields({
 		review?.worker,
 		review?.autoReview,
 	]);
-	const target = JSON.stringify([scope, review?.reviewers, draft, disabled, queueAutoMerge, promptProvided, files?.ids, files?.pending]);
+	const target = JSON.stringify([scope, definition?.revision, launchChecks, value.requestedOutput, review?.reviewers, draft, disabled, queueAutoMerge, promptProvided, files?.ids, files?.pending]);
 	const check = useQuery({
-		queryKey: ["workflow-preview", hostId, projectId, value.workflowRef, review, connection, lead, launchChecks, launch, formId, files?.ids, files?.pending, definition?.revision],
-		enabled: !!hostId && !!projectId && !!definition && !defaultsOnly && !readOnly,
+		queryKey: ["workflow-preview", hostId, previewProject, value.workflowRef, review, connection, lead, value.requestedOutput, launchChecks, launch, formId, files?.ids, files?.pending, definition?.revision],
+		enabled: !!hostId && !!previewProject && !!definition && editable && launchChecks,
 		gcTime: 0,
 		retry: false,
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/projects/{projectId}/workflows", {
-				params: { path: { projectId: projectId! } },
+				signal, params: { path: { projectId: previewProject! } },
 				// Direct preview and launch both use the host's current project policy.
 				body: {
 					operation: "preview",
-					...(launchChecks && { launch }),
+					launch,
 					definition: { ...definition!, document: undefined },
 					review: review?.reviewers ? review : review && { worker: review.worker },
 				},
 			});
 			if (error || !data) throw apiErrorException(error);
-			if (data.definition && (data.definition.ref !== value.workflowRef ||
-				(data.definition.taskType && data.definition.taskType !== selected))) {
+			if (!data.definition?.published || data.definition.ref !== value.workflowRef ||
+				data.definition.taskType !== selected || data.definition.revision !== definition?.revision) {
 				throw new Error("The workflow changed. Check the selected version again.");
 			}
 			return data;
 		},
 	});
-	const preview = definition && !check.isError && !check.isFetching ? check.data : undefined;
+	const preview = editable && launchChecks && definition && !check.isError && !check.isFetching ? check.data : undefined;
 	const publisher = preview?.workflowPublisher;
 	const selectedPublisher = value.workflowPublisher;
 	const samePublisher =
@@ -233,16 +231,14 @@ export function TaskWorkflowFields({
 		value.workflowPanelKey === panel.key &&
 		(queued ? !!undo && !undo.edited && panel.matches : !panel.matches);
 	const ready = !panel || (!!panel.key && !panel.blocker && !panel.rows?.some(row => row.blocker) && (panel.matches || applied));
-	const contract = taskRequirements(definition) ?? taskRequirements(preview?.definition);
-	const legacyMinimum = catalogue.data?.launchInputs ? undefined : legacyFileMinimum(definition, preview);
-	const summary = definition && (taskInputSummary(definition) ??
-		(legacyMinimum && requirementText({ type: "Artifact[]", minItems: legacyMinimum })));
+	const entry = preview?.definition ?? definition;
+	const contract = taskRequirements(entry);
 	const fileIssue = preview?.inputIssues?.find(issue => issue.code === "min_items");
-	const minimum = contract?.files.minItems ?? fileIssue?.minimum ?? legacyMinimum;
+	const minimum = fileIssue?.minimum ?? contract?.files.minItems;
 	const remaining = Math.max(0, (minimum ?? 0) - fileCount);
-	const editable = !defaultsOnly && !readOnly;
-	const missing = editable && (remaining > 0 || !!fileIssue);
-	const needsPrompt = editable && !!contract?.question.nonBlank && !promptProvided;
+	const missing = editable && !unavailable && (remaining > 0 || !!fileIssue);
+	const needsPrompt = editable && !unavailable && !promptProvided && (contract?.question.nonBlank ||
+		preview?.inputIssues?.some(issue => issue.code === "non_blank"));
 	const inputBlocked = missing || needsPrompt || !!preview?.inputIssues?.length;
 	const problems = (preview?.issues ?? []).flatMap((issue, index) => {
 		const owner = preview?.issueOwners?.find(o => o.index === index);
@@ -268,11 +264,13 @@ export function TaskWorkflowFields({
 		missingBefore.current = !!missing && !files?.pending;
 	}, [missing, files?.pending]);
 	const valid = !value.workflowRef || (workflowSupported(value, types.data) &&
-		(!definition ? fallback : defaultsOnly || (!catalogue.isError && !types.isError && !!preview &&
-			!setupBlocked && !files?.pending && (!inputBlocked || draft) &&
+		!!definition && (defaultsOnly || (!types.isError && !!preview &&
+			!setupBlocked && !files?.pending && (draft || (!!preview.readerKey && !inputBlocked)) &&
 			(!active || (ready && (draft || !!samePublisher))))));
 	const panelActive = preview ? active : undefined;
-	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
+	// A reader key is a project write precondition, never a saved draft setting.
+	const readerKey = valid && projectId && !draft ? preview?.readerKey : undefined;
+	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive, readerKey), [onValidityChange, valid, panel, panelActive, readerKey]);
 
 	// A refetch may finish after a different project, item or manual roster has replaced this one.
 	const attempt = useRef(0);
@@ -363,7 +361,7 @@ export function TaskWorkflowFields({
 						(!types.data?.some((option) => option.type === type) || (type === "pr_review" && !allowReview)),
 				}))}
 			/>
-			{!types.isPending && !(projectId && catalogue.isPending) && (!supported || types.isError) && (
+			{!types.isPending && !(projectId && catalogue.isPending) && !unavailable && (!supported || types.isError) && (
 				<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
 					{(catalogue.isError && value.workflowRef ? "Could not check " + value.workflowRef + " on this host." : types.error?.message) ??
 						(value.workflowRef
@@ -374,9 +372,9 @@ export function TaskWorkflowFields({
 			{!allowReview && (!compact || types.data?.some((option) => option.type === "pr_review")) && (
 				<p className="text-xs text-muted-foreground">Choose a project to create a PR Review task.</p>
 			)}
-			{(catalogue.data || (value.workflowRef && !fallback)) && selected !== "pr_review" && (
+			{(catalogue.data || value.workflowRef) && selected !== "pr_review" && (
 				<>
-					<div ref={picker} className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
+					{!standalone && <div ref={picker} className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
 						<span>Workflow</span>
 						<WorkflowPicker catalogue={catalogue.data} key={JSON.stringify([hostId, projectId, connection, selected])}
 							label="Workflow" compact={compact} disabled={disabled}
@@ -384,7 +382,7 @@ export function TaskWorkflowFields({
 								projectId && catalogue.isPending ? "Loading workflows…" : undefined}
 							value={value.workflowRef ?? ""} choices={choices}
 							onChange={ref => reset({ ...value, workflowRef: ref || undefined })} />
-					</div>
+					</div>}
 					{selected === "planning" && !defaultsOnly && !readOnly && !catalogue.isError && hostId && projectId &&
 						catalogue.data?.examples?.some(d => d.taskType === "planning") && (!definition || missing) &&
 						<div className="w-full text-xs text-muted-foreground">
@@ -393,15 +391,18 @@ export function TaskWorkflowFields({
 							{" Create and publish a project copy, then return to this draft to select it."}
 						</div>}
 					{definition && presentationText(definition) && <p className="w-full text-foreground">{presentationText(definition)}</p>}
-					{summary && <p className="w-full text-foreground">{summary}{editable && minimum != null && minimum > 0 && " · " + fileCount + " ready"}</p>}
-					{needsPrompt && <p role="status" className="w-full">Enter a question or task prompt.</p>}
+					{(unavailable || (preview && !draft && !preview.readerKey && !setupBlocked && ready)) && <p role="alert" className="w-full [overflow-wrap:anywhere]">
+						Could not check {value.workflowRef}. Update AO on the host and reconnect.
+					</p>}
+					{entry && !unavailable && <p className="w-full text-foreground">{taskInputSummary(entry)}{editable && minimum != null && minimum > 0 && " · " + fileCount + " ready"}</p>}
+					{needsPrompt && <p role="status" className="w-full">Enter a question or task prompt.{draft && !missing && " You can save a draft before approval."}</p>}
 					{preview?.inputIssues?.filter(issue => issue.code !== "min_items" && !(needsPrompt && issue.code === "non_blank")).map(issue =>
 						<p key={issue.path} role="status" className="w-full">{issue.message}</p>)}
 					{missing && <div className="flex w-full flex-wrap items-center gap-2 rounded-md border border-border bg-muted p-2 text-foreground">
-						<strong role="status">{files?.pending && "Preparing files… "}{remaining ? "Add " + remaining + " more file" + (remaining === 1 ? "" : "s") : fileIssue?.message}</strong>
+						<strong role="status">{files?.pending && "Preparing files… "}{remaining ? missingFiles(remaining) : fileIssue?.message}</strong>
 						{draft && <span>You can save a draft. Add the missing files before approval.</span>}
 						{launchChecks && selected === "planning" && !readOnly && !catalogue.isError && choices.families.map(({ best }) =>
-							!best.blocked && !files?.pending && acceptsAssignment(best.definition, promptProvided, fileCount) &&
+							best.ref !== value.workflowRef && !best.blocked && !files?.pending && acceptsAssignment(best.definition, promptProvided, fileCount) &&
 							<button key={best.ref} type="button" disabled={disabled} className="underline" onClick={() => reset({ ...value, workflowRef: best.ref })}>
 								Use {best.name} · {best.ref} · {requirementText(taskRequirements(best.definition)!.files)}
 							</button>)}
@@ -509,7 +510,7 @@ export function TaskWorkflowFields({
 							)}
 						</div>
 					)}
-					{definition && check.error && (
+					{definition && editable && launchChecks && check.error && (
 						<p role="alert" className="w-full">
 							{check.error.message}{" "}
 							<button
@@ -551,7 +552,7 @@ export function TaskWorkflowFields({
 					)}
 				</>
 			)}
-			{fallback && (
+			{standalone && (
 				<label className="flex items-center gap-2">
 					<input
 						type="checkbox"
@@ -562,9 +563,9 @@ export function TaskWorkflowFields({
 					Use workflow engine (preview)
 				</label>
 			)}
-			{fallback && value.workflowRef && <span className="text-xs text-muted-foreground">Implementation v1 · {value.workflowRef}</span>}
-			{projectId && catalogue.isError && selected !== "pr_review" && <div className="text-xs text-muted-foreground">
-				{!catalogue.data && (!value.workflowRef || fallback) && "Project workflows temporarily unavailable. "}
+			{standalone && value.workflowRef && <span className="text-xs text-muted-foreground">Implementation v1 · {value.workflowRef}</span>}
+			{previewProject && catalogue.isError && selected !== "pr_review" && <div className="text-xs text-muted-foreground">
+				{!catalogue.data && !value.workflowRef && "Project workflows temporarily unavailable. "}
 				<button type="button" disabled={catalogue.isFetching} className="underline"
 					onClick={() => void catalogue.refetch()}>Retry workflows</button>
 			</div>}

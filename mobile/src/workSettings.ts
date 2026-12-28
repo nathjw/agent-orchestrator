@@ -1,3 +1,4 @@
+import { missingFiles, supportsLaunch, taskInputSummary, taskRequirements } from "../../packages/product-ui/src/workflow-inputs";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type Group, type LaunchBody, type PairedClient } from "./client";
 import { tooLong, type FileEntry } from "./files";
@@ -52,21 +53,30 @@ export function workflowName(d: Definition) {
 }
 export const purpose = (d: Definition) => d.family?.description || d.initialDetails?.description ||
 	(d.taskType === "planning" ? "Prepare a Planning result." : "Implement changes and track pull requests.");
-export function minimum(d?: Definition) {
-	return Math.max(0, ...Object.values(d?.requirements ?? {}).filter(r => r.type === "Artifact[]").map(r => r.minItems ?? 0));
-}
 export function requirements(d: Definition) {
-	const count = minimum(d);
-	return [count ? "At least " + count + (count === 1 ? " file" : " files") : "Files optional",
-		...Object.entries(d.requirements ?? {}).filter(([, rule]) => rule.nonBlank).map(([name]) => name + " required"),
-		d.deliverable && "Delivers " + d.deliverable].filter(Boolean).join(" · ");
+	return [taskInputSummary(d), d.deliverable && "Delivers " + d.deliverable].filter(Boolean).join(" · ");
+}
+
+function fileGuidance(workflow: Definition | undefined, count: number) {
+	const minimum = taskRequirements(workflow)?.files.minItems;
+	if (minimum != null && minimum > count) return missingFiles(minimum - count);
+	return undefined;
+}
+
+export function draftGuidance(brief: Brief, options: WorkOptions) {
+	const { workflow } = selection(brief.settings, options);
+	if (!workflow) return;
+	const missing = fileGuidance(workflow, brief.files.length);
+	const question = !brief.prompt.trim() && "Enter a question or task prompt.";
+	if (missing || question) return ["Before approval", question, missing].filter(Boolean).join(" · ");
+	return undefined;
 }
 
 export async function catalogue(api: PairedClient, projectId: string, signal: AbortSignal) {
 	const [{ body: taskTypes }, { body }] = await Promise.all([
 		api.read("getTaskTypes", {}, signal), api.read("getWorkflowCatalogue", { projectId }, signal),
 	]);
-	if (!body.launchChecks || !body.launchInputs || !Array.isArray(body.definitions) || !Array.isArray(taskTypes.types))
+	if (!supportsLaunch(body) || !Array.isArray(body.definitions) || !Array.isArray(taskTypes.types))
 		throw new HostError("getWorkflowCatalogue", 501);
 	const types = taskTypes.types.map(t => t.type).filter(supported);
 	const workflows = body.definitions.filter((d): d is Definition =>
@@ -150,9 +160,9 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	}
 	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
 	if (s.workflowRef && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Choose another published version or Default." };
-	const missing = minimum(workflow) - files.length;
-	const fileIssue = { message: "Attach " + missing + " more " + (missing === 1 ? "file." : "files.") };
-	if (mode === "direct" && missing > 0) return { ...fileIssue, field: "Attachments" };
+	const missing = fileGuidance(workflow, files.length);
+	const fileIssue = missing ? { message: missing, field: "Attachments" } : undefined;
+	if (mode === "direct" && fileIssue) return fileIssue;
 	if (costIssue) return costIssue;
 	if (s.output && (s.taskType !== "planning" || !options.outputs.includes(s.output))) return { section: "Task", field: "Expected output", message: "Choose an available Planning output." };
 	if (s.group && !group) return { section: "Task", field: "Task group", message: "Choose an available group." };
@@ -167,8 +177,8 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	if ((modelId && !model && !inheritedAlias) || model?.unavailableReason || model?.requiresVersion)
 		return { section: "Agent", field: "Model", message: "Model unavailable. Choose another model or update this harness on Desktop." };
 	if (effort && model && !model.efforts?.includes(effort)) return { section: "Agent", field: "Effort", message: "Choose an available effort for this model." };
-	if (!prompt.trim()) return { message: "Enter a brief." };
-	return missing > 0 ? fileIssue : undefined;
+	if (!prompt.trim()) return { message: workflow ? "Enter a question or task prompt." : "Enter a brief." };
+	return fileIssue;
 }
 
 export function previewIssues(preview?: Preview, draft = false) {

@@ -1803,6 +1803,10 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	if (in.WorkflowPublisher != nil || in.WorkflowPanelKey != "") && !allowWorkflowPublisher(w, r) {
 		return
 	}
+	if in.WorkflowReaderKey != "" && in.WorkflowRef == "" {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_WORKFLOW", "Reader settings require a workflow", nil))
+		return
+	}
 	if err := in.TaskType.ValidateWorkflow(in.WorkflowRef); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_WORKFLOW", err.Error(), nil)
 		return
@@ -1866,7 +1870,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, WorkflowPanelKey: in.WorkflowPanelKey, WorkflowPublisher: in.WorkflowPublisher, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD,
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{WorkflowReaderKey: in.WorkflowReaderKey, UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, WorkflowPanelKey: in.WorkflowPanelKey, WorkflowPublisher: in.WorkflowPublisher, WorkflowRef: in.WorkflowRef, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

@@ -4,7 +4,7 @@ import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
 import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
-import { workIssue, type WorkOptions } from "./workSettings";
+import { draftGuidance, requirements, workIssue, type WorkOptions } from "./workSettings";
 
 const settings: Item["settings"] = {
 	lead: { agent: "codex", agentConfig: { permissions: "accept-edits", model: "lab", effort: "high" } },
@@ -143,4 +143,21 @@ it("targets the exact hidden queue field without changing the workflow or title 
 	const additionalReviewers = [...settings.additionalReviewers!, { harness: "" }];
 	expect(queueFieldIssue({ ...form, settings: { ...settings, additionalReviewers } }, view, item))
 		.toMatchObject({ section: "Reviewers", field: "Supporting reviewer 2" });
+});
+
+it("guides incomplete drafts through file removal and whitespace edits without blocking Save", () => {
+	const workflow = { ref:"lab.research-brief@3", taskType:"planning" as const, published:true, revision:1, source:"",
+		requirements: { question:{type:"Text", nonBlank:true}, documents:{type:"Artifact[]", minItems:2} } };
+	const choices: WorkOptions = { ...options, types:["planning"], workflows:[workflow], agents:[], accounts:[], models:[] };
+	const settings = { ...brief.settings, taskType:"planning" as const, workflowRef:workflow.ref };
+	expect(requirements(workflow)).toBe("At least 2 files required · Question required");
+	const files = [file, { ...file, path:"second.txt" }];
+	for (const count of [0,1,2,1]) {
+		const draft = { ...brief, settings, prompt:"   ", files:files.slice(0,count) };
+		expect(workIssue(draft, choices, "draft")).toBeUndefined();
+		expect(draftGuidance(draft, choices)).toMatch(/Enter a question/);
+		const hint = draftGuidance({ ...draft, prompt:"Compare" }, choices);
+		if (count === 2) expect(hint).toBeUndefined();
+		else expect(hint).toContain(count === 0 ? "Attach 2 more files." : "Attach 1 more file.");
+	}
 });

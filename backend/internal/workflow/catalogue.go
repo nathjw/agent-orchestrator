@@ -395,8 +395,8 @@ type LaunchCheck struct {
 	Task           domain.TaskType `json:"taskType"`
 	Queued         bool            `json:"queued"`
 	Merge          bool            `json:"autoMerge"`
-	FileCount      *int            `json:"fileCount,omitempty"`
-	PromptProvided *bool           `json:"promptProvided,omitempty"`
+	FileCount      int             `json:"fileCount" minimum:"0" maximum:"8"`
+	PromptProvided bool            `json:"promptProvided"`
 	Draft          bool            `json:"draft"`
 }
 
