@@ -511,6 +511,15 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 			return domain.WorkflowLaunch{}, err
 		}
 	}
+	if selection.ReviewedAutomation {
+		if selection.ReaderKey == "" || selection.Queued || selection.Fork || selection.Draft || selection.Task.WithDefault() != domain.TaskImplementation {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrTaskChanged}
+		}
+		active := panel && automatic
+		if active != (selection.PanelKey != "") || !active && selection.Publisher != nil {
+			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
+		}
+	}
 	agents := map[string]flow.TaskAgentSettings{}
 	var chosen *domain.TaskReviewerSettings
 	var before, after []domain.ReviewerConfig
@@ -522,7 +531,7 @@ func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, select
 		if e != nil {
 			return domain.WorkflowLaunch{}, e
 		}
-		if !ok || !selection.Queued && (!project.Config.AutoReview || selection.Review.Reviewers != nil) {
+		if !ok || !selection.Queued && (selection.Review.Reviewers != nil || !project.Config.AutoReview && !selection.ReviewedAutomation) {
 			return domain.WorkflowLaunch{}, workflowSelectionError{domain.ErrPanelChanged}
 		}
 		var source string

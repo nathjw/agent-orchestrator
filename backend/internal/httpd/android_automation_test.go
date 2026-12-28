@@ -1,0 +1,157 @@
+package httpd
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
+)
+
+func TestAndroidTaskAutomation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		project bool
+		review  *bool
+		merge   bool
+	}{
+		{"enable", false, new(true), false},
+		{"both", false, new(true), true},
+		{"disable", true, new(false), false},
+		{"merge only", true, new(false), true},
+		{"inherit on", true, nil, false},
+		{"inherit off", false, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			h := newLaunchHost(t, "alpha")
+			project := domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now(), RepoOriginURL: "https://github.com/org/lab", Config: domain.ProjectConfig{
+				Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AutoReview: tc.project, WorkersRequestReview: true,
+				AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}},
+			}}
+			require.NoError(t, h.store.UpsertProject(ctx, project))
+			var preview controllers.TaskLaunchResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-launch?worker=codex", "", 200)), &preview))
+			require.Equal(t, tc.project, preview.Defaults.AutoReview)
+			require.Len(t, preview.Defaults.Reviewers, 2)
+			require.Len(t, preview.Automation, 6)
+			keys := map[string]bool{preview.Defaults.Key: true}
+			var key string
+			effective := tc.project
+			if tc.review != nil {
+				effective = *tc.review
+			}
+			for _, choice := range preview.Automation {
+				require.Regexp(t, "^[0-9a-f]{64}$", choice.Key)
+				require.False(t, keys[choice.Key], "old hosts must reject every policy key")
+				keys[choice.Key] = true
+				if choice.AutoMerge == tc.merge && (choice.AutoReview == nil) == (tc.review == nil) && (tc.review == nil || *choice.AutoReview == effective) {
+					key = choice.Key
+				}
+			}
+			require.NotEmpty(t, key)
+			var flow workflow.Preview
+			previewBody := fmt.Sprintf(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"review":{"worker":"codex","autoReview":%t},"launch":{"taskType":"implementation","queued":false,"draft":false,"autoMerge":%t,"fileCount":1,"promptProvided":true}}`, effective, tc.merge)
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/workflows", previewBody, 200)), &flow))
+			require.NotEmpty(t, flow.ReaderKey)
+			body := func(review *bool, merge bool) string {
+				field := ""
+				if review != nil {
+					field = fmt.Sprintf(`"autoReview":%t,`, *review)
+				}
+				return fmt.Sprintf(`{"projectId":"lab","clientRequestId":"first","mode":"chat","harness":"codex","prompt":"Compare","taskType":"implementation","expectedLaunchKey":%q,"workflowReaderKey":%q,%s"autoMerge":%t,"attachments":[{"mimeType":"text/plain","data":"bm90ZXM="}]}`, key, flow.ReaderKey, field, merge)
+			}
+			original := body(tc.review, tc.merge)
+			changedReview := body(new(!effective), tc.merge)
+			if tc.review == nil {
+				changedReview = body(new(effective), tc.merge)
+			}
+			changedMerge := body(tc.review, !tc.merge)
+			for _, bad := range []string{changedReview, changedMerge, strings.Replace(original, flow.ReaderKey, "stale", 1)} {
+				require.Contains(t, h.check(t, "sessions", bad, 409), "TASK_CHANGED")
+			}
+			if tc.review != nil {
+				require.Contains(t, h.check(t, "sessions", strings.Replace(original, key, preview.Defaults.Key, 1), 409), "TASK_CHANGED")
+			}
+			badGroup := strings.Replace(original, "{", `{"taskGroup":{"group":{"id":"missing","revision":1}},`, 1)
+			require.Contains(t, h.check(t, "sessions", badGroup, 409), "TASK_GROUP_CHANGED")
+			// A default changed while the attachment was uploading. Even an explicit
+			// override must be reviewed again. Restore it for the successful request.
+			drift := project
+			drift.Config.AutoReview = !tc.project
+			require.NoError(t, h.store.UpsertProject(ctx, drift))
+			require.Contains(t, h.check(t, "sessions", original, 409), "TASK_CHANGED")
+			require.Empty(t, h.provider.starts)
+			rows, err := h.store.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			require.NoError(t, h.store.UpsertProject(ctx, project))
+			before, _, err := h.store.GetProject(ctx, "lab")
+			require.NoError(t, err)
+			h.provider.beforeStart = func(id domain.SessionID) error {
+				row, ok, err := h.store.GetSession(ctx, id)
+				if err != nil || !ok || row.AutoReviewEnabled != effective {
+					return fmt.Errorf("initial review %t, found %t, error %v", row.AutoReviewEnabled, ok, err)
+				}
+				policy, err := h.store.TaskAutoMerge(ctx, id)
+				if err != nil || policy.Owner != "task" || policy.Enabled != tc.merge {
+					return fmt.Errorf("initial policy %+v, error %v", policy, err)
+				}
+				return nil
+			}
+			h.check(t, "sessions", original, 201) // Discard the reply.
+			var receipt controllers.TaskReceiptResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-receipts/first", "", 200)), &receipt))
+			require.NotEmpty(t, receipt.SessionID)
+			path := "sessions/" + string(receipt.SessionID)
+			var task controllers.SessionResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, path, "", 200)), &task))
+			require.Equal(t, effective, task.Session.AutoReviewEnabled)
+			var policy domain.TaskAutoMerge
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, path+"/auto-merge", "", 200)), &policy))
+			require.Equal(t, tc.merge, policy.Enabled)
+			require.Equal(t, "task", policy.Owner)
+			after, _, err := h.store.GetProject(ctx, "lab")
+			require.NoError(t, err)
+			require.Equal(t, before.Config, after.Config)
+			require.NoError(t, h.store.UpsertProject(ctx, drift))
+			require.Contains(t, h.check(t, "sessions", original, 201), string(receipt.SessionID))
+			for _, bad := range []string{changedReview, changedMerge} {
+				require.Contains(t, h.check(t, "sessions", bad, 409), "CLIENT_REQUEST_CONFLICT")
+			}
+			rows, err = h.store.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Len(t, h.provider.starts, 1)
+			require.Empty(t, h.provider.sends)
+			h.deliverOpening(t, receipt.SessionID)
+			require.Len(t, h.provider.sends, 1)
+		})
+	}
+}
+
+func TestAndroidTaskAutomationScope(t *testing.T) {
+	h := newLaunchHost(t, "alpha")
+	const body = `{"projectId":"lab","harness":"codex","autoReview":false,"expectedLaunchKey":"choice","workflowReaderKey":"checked"}`
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Header.Set(caller.Header, "lab-1") },
+		func(r *http.Request) { *r = *r.WithContext(caller.WithAgentScope(r.Context(), "lab-1", "lab")) },
+	} {
+		require.Equal(t, 403, h.request("sessions", body, change).Code)
+	}
+	for _, fields := range []string{`"taskType":"planning"`, `"taskType":"pr_review"`, `"kind":"orchestrator"`, `"taskParentId":"lab-1"`, `"parentSessionId":"lab-1"`, `"review":{}`} {
+		h.check(t, "sessions", strings.Replace(body, "{", "{"+fields+",", 1), 400)
+	}
+	for _, replace := range []string{"lab", "codex", "checked", "choice"} {
+		h.check(t, "sessions", strings.Replace(body, replace, "", 1), 400)
+	}
+	require.Empty(t, h.provider.starts)
+	require.Empty(t, h.provider.sends)
+}

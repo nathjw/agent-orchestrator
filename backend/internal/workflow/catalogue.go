@@ -408,6 +408,9 @@ type ReviewerSelection struct {
 	Override   *domain.ReviewerConfig  `json:"-"`
 }
 type Selection struct {
+	// ReviewedAutomation requires the paired direct launch to confirm the exact
+	// active panel. Queue admission and older direct launches have separate rules.
+	ReviewedAutomation                  bool
 	ReaderKey                           string
 	PanelKey                            string
 	Publisher                           *domain.WorkflowPublisher

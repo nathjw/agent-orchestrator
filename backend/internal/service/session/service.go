@@ -490,10 +490,23 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
 	}
 	cfg.WorkflowRef = selection.Ref
+	reviewedAutomation, err := sessionmanager.CheckLaunchDefaults(project, cfg)
+	if err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	automatic := project.Config.AutoReview
+	if cfg.AutoReviewOverride != nil {
+		automatic = reviewedAutomation && *cfg.AutoReviewOverride
+	}
+	if reviewedAutomation && automatic && cfg.WorkflowPanelKey == "" {
+		if err := s.checkLaunchReviewers(ctx, project.Config, cfg.Harness); err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+	}
 	if cfg.WorkflowPanelKey != "" && (cfg.WorkflowRef == "" || cfg.WorkflowPublisher == nil ||
 		cfg.TaskType.WithDefault() != domain.TaskImplementation || cfg.Kind != domain.KindWorker ||
 		cfg.TaskParentID != "" || cfg.ParentSessionID != "" || cfg.Review != nil || cfg.Fork != nil ||
-		cfg.AutoReviewOverride != nil || cfg.ReviewerOverride != nil || !project.Config.AutoReview || project.Kind == domain.ProjectKindScratch) {
+		cfg.ReviewerOverride != nil || !automatic || project.Kind == domain.ProjectKindScratch) {
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_WORKFLOW_PANEL", domain.ErrPanelChanged.Error(), nil)
 	}
 	if err := cfg.TaskType.ValidateCreation(); err != nil {

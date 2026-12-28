@@ -627,6 +627,45 @@ returns 404 and an archived project returns 409 on preview. Neither falls back
 to standalone. A missing memory field or an unimplemented route (404 or 501)
 means the capability is unknown. Keep the draft and never infer consent.
 
+##### Direct Implementation review and merge
+
+On the paired device connection, `getTaskLaunch` advertises support with
+`automation`, an array of choices for the selected worker. Keep
+`defaults.autoReview` as the project value. Match one entry by both fields.
+
+| Choice | `autoReview` | `autoMerge` |
+| --- | --- | --- |
+| Inherit review | Omit | `false` initially, `true` only with explicit consent |
+| Override for this task | `true` or `false`, even when equal to the default | Same independent opt-in |
+
+For a direct project Implementation root, preview the selected published
+workflow (default `ao.implementation@1`) with `review.worker` and the effective
+`review.autoReview`. Send the merge choice in `launch.autoMerge`, with
+`queued: false`, `draft: false`, the task type, file count and prompt presence.
+Use the project reviewers for this worker. Check readiness for active reviewers
+and the worker. For an active panel confirm the reviewed roster and GitHub
+publisher. Discard consent and preview again if the selection changes.
+
+Send the entry's `key` as `expectedLaunchKey` on `POST /sessions`, along with
+the same choices, project, worker harness, workflow ref and preview
+`workflowReaderKey`. Only an active panel takes `workflowPanelKey` and
+`workflowPublisher`, both required together. Keep these fields and the creation
+ID through attachment upload. The daemon checks the project defaults even for
+overrides and persists both policies before starting the worker. After a lost
+reply reconcile the receipt first. Read `session.autoReviewEnabled` and
+`GET /sessions/{sessionId}/auto-merge` to confirm. Never issue follow-up writes.
+
+If `automation` or the matching key is missing, keep an explicit override in
+the draft and require a host update. Never substitute `defaults.key` for an
+override. That legacy key remains valid for existing inherited launches.
+Choice keys also protect against a downgrade after preview because hosts
+that only understand the defaults key reject them. Refresh and review again
+on `TASK_CHANGED` or `WORKFLOW_PANEL_CHANGED`. The session `review` object
+belongs to PR Review tasks. Leave Planning, General Chat, child, delegated
+and queue launches on their existing contracts.
+
+##### Memory and receipt checks
+
 The memory status is `available`, `unconfigured` (no folder), `unavailable`
 (settings, folder or index could not be read or validated) or `unsupported`
 (including Claude Code). A configured project override takes precedence even

@@ -5748,7 +5748,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Preview project worker and ordered reviewer defaults
+      summary: Preview worker and reviewer defaults and paired Implementation automation
+        choices
       tags:
       - projects
   /api/v1/projects/{projectId}/task-receipts/{clientRequestId}:
@@ -22415,8 +22416,30 @@ components:
       - command
       - expectedRevision
       type: object
+    ControllersTaskLaunchAutomation:
+      properties:
+        autoMerge:
+          type: boolean
+        autoReview:
+          description: Absent for inheritance, otherwise the explicit task choice.
+          type:
+          - "null"
+          - boolean
+        key:
+          description: Send as expectedLaunchKey only for this exact pair of choices.
+          type: string
+      required:
+      - autoMerge
+      - key
+      type: object
     ControllersTaskLaunchResponse:
       properties:
+        automation:
+          description: Reviewed direct Implementation policies for a paired operator.
+            Without a matching entry do not submit an Auto Review override.
+          items:
+            $ref: '#/components/schemas/ControllersTaskLaunchAutomation'
+          type: array
         chatHarnesses:
           items:
             type: string
@@ -30291,7 +30314,16 @@ components:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
         autoMerge:
+          description: Opt in to daemon Auto Merge for tracked PRs. Defaults to false
+            independently of Auto Review.
           type: boolean
+        autoReview:
+          description: Paired direct project Implementation workers only. Omit to
+            inherit. Send the matching task-launch automation key as expectedLaunchKey
+            and the preview workflowReaderKey.
+          type:
+          - "null"
+          - boolean
         baseBranch:
           maxLength: 255
           type: string

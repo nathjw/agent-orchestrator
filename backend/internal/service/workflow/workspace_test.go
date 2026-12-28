@@ -1216,3 +1216,79 @@ func TestWorkflowPanelReplacementInheritsCompatibleEffort(t *testing.T) {
 	must(t, err)
 	require.Equal(t, "high", compatible.Panel.Rows[4].Required.Effort)
 }
+
+func TestWorkflowDirectAutomationPanel(t *testing.T) {
+	h, project, def, _, _ := setupDesignPanel(t, false, false)
+	publisher := testPublisher
+	calls := 0
+	h.Store.SetWorkflowPublisherResolver(func(context.Context) (domain.WorkflowPublisher, error) { calls++; return publisher, nil })
+	preview := func(enabled bool) (flow.Preview, flow.Selection) {
+		t.Helper()
+		project.AutoReview = !enabled
+		must(t, h.Store.UpsertProject(h.ctx, domain.ProjectRecord{ID: "project", Path: h.dir, RegisteredAt: h.now, RepoOriginURL: "https://github.com/org/alpha.git", Config: project}))
+		review := &flow.ReviewerSelection{Worker: "codex", AutoReview: &enabled, Launch: &flow.LaunchCheck{Task: domain.TaskImplementation, Merge: true, PromptProvided: true}}
+		v, err := h.Store.EditWorkflowFor(h.ctx, "project", "preview", "", def, review)
+		must(t, err)
+		require.NotNil(t, v.Panel)
+		require.Equal(t, enabled, v.Panel.Active)
+		require.NotEmpty(t, v.ReaderKey)
+		return v, flow.Selection{ReviewedAutomation: true, Ref: def.Ref, Harness: "codex", Merge: true, ReaderKey: v.ReaderKey, PanelKey: v.Panel.Key, Publisher: v.WorkflowPublisher, Review: &flow.ReviewerSelection{Worker: "codex", AutoReview: &enabled}}
+	}
+	active, choice := preview(true)
+	require.NotEmpty(t, choice.PanelKey)
+	require.Equal(t, "Project reviewers", active.Panel.Source)
+	require.Equal(t, &publisher, choice.Publisher)
+	launch, err := h.Store.ResolveWorkflow(h.ctx, "project", choice)
+	must(t, err)
+	require.NotNil(t, launch.Reviewers)
+	require.Equal(t, publisher, launch.Publisher)
+	for _, change := range []func(*flow.Selection){
+		func(s *flow.Selection) { s.PanelKey = "" },
+		func(s *flow.Selection) { s.PanelKey = "stale" },
+		func(s *flow.Selection) { s.ReviewedAutomation = false },
+		func(s *flow.Selection) { s.Review.Reviewers = active.Panel.Reviewers },
+		func(s *flow.Selection) { s.Review.Override = &domain.ReviewerConfig{Harness: domain.ReviewerCodex} },
+	} {
+		bad := choice
+		review := *choice.Review
+		bad.Review = &review
+		change(&bad)
+		_, err = h.Store.ResolveWorkflow(h.ctx, "project", bad)
+		require.ErrorIs(t, err, domain.ErrPanelChanged)
+	}
+	missing := choice
+	missing.Publisher = nil
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", missing)
+	require.ErrorIs(t, err, domain.ErrPublisherMissing)
+	publisher.ID++
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", choice)
+	require.ErrorIs(t, err, domain.ErrPublisherChanged)
+	publisher = testPublisher
+	h.Store.SetWorkflowAgentResolver(func(ctx context.Context, id domain.ProjectID, r flow.Role) (flow.TaskAgentSettings, error) {
+		a, e := testAgentSettings(ctx, id, r)
+		a.AccountID = "different"
+		return a, e
+	})
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", choice)
+	require.ErrorIs(t, err, domain.ErrTaskChanged)
+	h.Store.SetWorkflowAgentResolver(testAgentSettings)
+
+	before := calls
+	inactive, manual := preview(false)
+	require.Empty(t, manual.PanelKey)
+	require.Nil(t, manual.Publisher)
+	require.NotEmpty(t, inactive.Readers, "keep non-panel readers")
+	require.NotEqual(t, choice.ReaderKey, manual.ReaderKey)
+	launch, err = h.Store.ResolveWorkflow(h.ctx, "project", manual)
+	must(t, err)
+	require.Nil(t, launch.Reviewers)
+	require.False(t, launch.Publisher.Approved())
+	stale := manual
+	stale.ReaderKey = choice.ReaderKey
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", stale)
+	require.ErrorIs(t, err, domain.ErrTaskChanged)
+	manual.Publisher = choice.Publisher
+	_, err = h.Store.ResolveWorkflow(h.ctx, "project", manual)
+	require.ErrorIs(t, err, domain.ErrPanelChanged)
+	require.Equal(t, before, calls, "inactive panel queried the publisher")
+}

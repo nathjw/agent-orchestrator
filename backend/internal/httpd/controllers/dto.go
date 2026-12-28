@@ -755,7 +755,8 @@ type SpawnSessionRequest struct {
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
 	TaskType           domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoMerge          bool                    `json:"autoMerge,omitempty"`
+	AutoReview         *bool                   `json:"autoReview,omitempty" description:"Paired direct project Implementation workers only. Omit to inherit. Send the matching task-launch automation key as expectedLaunchKey and the preview workflowReaderKey."`
+	AutoMerge          bool                    `json:"autoMerge,omitempty" description:"Opt in to daemon Auto Merge for tracked PRs. Defaults to false independently of Auto Review."`
 	TaskGroup          *domain.TaskGroupLaunch `json:"taskGroup,omitempty"`
 	MaxCostUSD         *int64                  `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	NotificationPolicy string                  `json:"notificationPolicy,omitempty" enum:"none,on-completion"`

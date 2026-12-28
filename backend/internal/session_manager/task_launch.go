@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // TaskLaunchDefaults excludes environment variables, scripts and instructions.
@@ -37,4 +38,30 @@ func LaunchDefaults(p domain.ProjectRecord, worker domain.AgentHarness) TaskLaun
 	data, _ := json.Marshal(defaults)
 	defaults.Key = fmt.Sprintf("%x", sha256.Sum256(data))
 	return defaults
+}
+
+// AutomationKey uses the existing defaults digest, including the project value
+// even for an explicit override. Hosts that ignore autoReview will compare this
+// against the bare defaults digest and reject the launch.
+func (d TaskLaunchDefaults) AutomationKey(review *bool, merge bool) string {
+	return workflow.Identity("task-automation-v1", d.Key, review, merge)
+}
+
+// CheckLaunchDefaults reports whether the operator reviewed a specific policy.
+// A bare defaults key is valid only for clients inheriting project review.
+func CheckLaunchDefaults(project domain.ProjectRecord, cfg ports.SpawnConfig) (bool, error) {
+	if cfg.ExpectedLaunchKey == "" {
+		return false, nil
+	}
+	if cfg.ProjectID == "" || !project.ArchivedAt.IsZero() {
+		return false, domain.ErrTaskChanged
+	}
+	defaults := LaunchDefaults(project, cfg.Harness)
+	if cfg.AutoReviewOverride == nil && cfg.ExpectedLaunchKey == defaults.Key {
+		return false, nil
+	}
+	if !cfg.PairedTaskLaunch || cfg.ExpectedLaunchKey != defaults.AutomationKey(cfg.AutoReviewOverride, cfg.AutoMergeEnabled) {
+		return false, domain.ErrTaskChanged
+	}
+	return true, nil
 }

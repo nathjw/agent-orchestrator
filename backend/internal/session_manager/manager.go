@@ -1139,8 +1139,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
-	if cfg.ExpectedLaunchKey != "" && (cfg.ProjectID == "" || !project.ArchivedAt.IsZero() || LaunchDefaults(project, cfg.Harness).Key != cfg.ExpectedLaunchKey) {
-		return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+	reviewedAutomation, err := CheckLaunchDefaults(project, cfg)
+	if err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	if reviewedAutomation && cfg.AutoReviewOverride == nil {
+		// Bind inherited review to the same checked project snapshot for
+		// workflow resolution, session creation and the first prompt.
+		cfg.AutoReviewOverride = &project.Config.AutoReview
 	}
 	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
 	defer cancelBudget()
@@ -1349,7 +1355,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			cfg.WorkflowLaunch, err = resolver.ResolveWorkflow(ctx, cfg.ProjectID, flow.Selection{
 				Assign: assign || saved.RequestID != "" || saved.Brief != "",
 				Prompt: prompt, FileCount: ready,
-				ReaderKey: cfg.WorkflowReaderKey, PanelKey: cfg.WorkflowPanelKey, Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher, Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride}, Ref: cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness), Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions), Merge: cfg.AutoMergeEnabled})
+				ReviewedAutomation: reviewedAutomation,
+				ReaderKey:          cfg.WorkflowReaderKey, PanelKey: cfg.WorkflowPanelKey,
+				Fork: cfg.Fork != nil, Publisher: cfg.WorkflowPublisher,
+				Review: &flow.ReviewerSelection{AutoReview: cfg.AutoReviewOverride, Worker: string(cfg.Harness), Override: cfg.ReviewerOverride},
+				Ref:    cfg.WorkflowRef, Task: cfg.TaskType, Harness: string(cfg.Harness),
+				Model: effective.Model, Effort: effective.Effort, Permissions: string(effective.Permissions),
+				Merge: cfg.AutoMergeEnabled,
+			})
 			if err != nil {
 				return domain.SessionRecord{}, 0, 0, err
 			}
