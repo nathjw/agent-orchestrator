@@ -24,16 +24,15 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 		timer = undefined;
 		queued = false;
 		reading = true;
-		const version = client.version;
+		const epoch = client.continuity;
 		try {
 			const { body } = await client.read("listProjects", {});
 			if (client.signal.aborted) return;
 			if (!Array.isArray(body.projects) || body.projects.some(p => !p || typeof p.name !== "string" || typeof p.id !== "string")) {
 				throw new HostError("listProjects", 0, undefined, undefined, "INCOMPATIBLE");
 			}
-			// A concurrent change queues another read and keeps writes gated.
-			// The active snapshot is still useful on a continuously busy host.
-			client.reconciled(version);
+			// Ordered changes queue a follow-up without starving this snapshot.
+			if (!client.reconciled(epoch, body.projects)) return;
 			update({ projects: body.projects, ...scope, synced: Date.now() });
 		} catch (error) { stop(error); }
 		finally {
@@ -61,7 +60,8 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 		if (seq <= cursor) return;
 		const gap = seq !== cursor + 1n;
 		cursor = seq;
-		client.invalidate(gap ? undefined : frame);
+		if (gap) client.loseContinuity();
+		else client.invalidate(frame);
 	}).catch(stop);
 	return client;
 }

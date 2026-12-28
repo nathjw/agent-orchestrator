@@ -151,12 +151,12 @@ it("requires fresh publisher consent after losing write access", async () => {
 	const { view, client, writes } = fixture();
 	render(view);
 	await prepare(true);
-	act(() => client.invalidate());
+	act(() => client.loseContinuity());
 	const consent = screen.getByRole<HTMLInputElement>("checkbox");
 	expect(consent.disabled).toBe(true);
 	expect(consent.checked).toBe(false);
-	act(() => client.reconciled(client.version));
-	expect(consent.disabled).toBe(false);
+	act(() => client.reconciled(client.continuity));
+	await waitFor(() => expect(consent.disabled).toBe(false));
 	expect(consent.checked).toBe(false);
 	expect(button("Start task").disabled).toBe(true);
 	expect(writes()).toHaveLength(0);
@@ -401,7 +401,7 @@ it("keeps the original request across reload when a retry becomes stale during c
 	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
 	fireEvent.click(button("Retry identical request"));
 	await waitFor(() => expect(first.state.acknowledge).toBeDefined());
-	act(() => first.client.invalidate());
+	act(() => first.client.loseContinuity());
 	first.state.acknowledge!();
 	await screen.findByText(/host or launch settings changed/);
 	expect(first.writes()).toHaveLength(1);

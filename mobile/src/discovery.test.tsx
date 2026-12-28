@@ -10,7 +10,7 @@ import { Team } from "./Team";
 import { TaskControls } from "./TaskControls";
 import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
-import { instance, listRoute, presentation, supportsTarget, taskRoute, type Task } from "./discovery";
+import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
 import { Destination } from "./Destination";
 import { Shell, type Detail, type Navigation } from "./Shell";
 
@@ -896,7 +896,6 @@ it("keeps a conflicted phone draft and files accessible across Back until explic
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
 	await respond("getProjectWorkQueue", { ...queue, items: [latest] });
 	await respond("getWorkQueueItem", { item: latest });
-	act(() => client.reconciled(client.version));
 	function checkRecovery() {
 		expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
 		expect(screen.getByLabelText("Title")).toHaveValue("Plan");
@@ -938,7 +937,6 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	await act(async () => { client.invalidate(); await vi.advanceTimersByTimeAsync(600); });
 	await respond("getProjectWorkQueue", queue);
 	await respond("getWorkQueueItem", { code: "WORK_ITEM_NOT_FOUND" }, 404);
-	act(() => client.reconciled(client.version));
 	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
 	expect(screen.getByLabelText("Title")).toHaveValue("Plan");
 	expect(within(screen.getByRole("dialog")).getByText(/deleted on the host/)).toBeVisible();
@@ -1089,7 +1087,6 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 	await respond("getSession", { session: { ...task, taskLifecycle } });
 	await respond("listTaskAgents", { agents: [] });
 	await respond("getSessionConversation", chat);
-	act(() => client.reconciled(client.version));
 	expect(document.querySelector(".reply")).toBeNull();
 	fireEvent.click(button(/View phone copy/));
 	const message = screen.getByLabelText("Select to copy");
@@ -1109,8 +1106,39 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 	expect(calls.some(c => /stageSessionAttachments|sendSessionConversationMessage/.test(c.op))).toBe(false);
 });
 
-it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
+it.each(["streaming", "replacement"])("rechecks before uploading a new attachment after %s during preflight", async change => {
 	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "ready", messages: [] };
+	await respond("getSessionConversation", chat);
+	attach();
+	await screen.findByText("plan.md");
+	fireEvent.click(button("Send message"));
+	await vi.waitFor(() => expect(calls.at(-1)?.op).toBe("getSession"));
+	act(() => client.invalidate({ type: "session_updated", seq: "1", sessionId: task.id, projectId: project.id }));
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	expect(calls.at(-1)?.op).toBe("getSession");
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", change === "replacement" ? { ...chat, conversationId: "two" } : chat);
+	const writes = () => calls.map(call => call.op).filter(op => /stageSessionAttachments|sendSessionConversationMessage/.test(op));
+	if (change === "replacement") {
+		expect(writes()).toEqual([]);
+		expect(screen.getByText("plan.md")).toBeVisible();
+		return;
+	}
+	expect(calls.at(-1)?.args).toMatchObject({ ids: ["one"], scope: { owner: task.id, project: project.id } });
+	await respond("stageSessionAttachments", { sessionId: task.id, paths: [".ao/attachments/attachment-ab.md"] });
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	expect(calls.at(-1)?.args.sessionId).toBe(task.id);
+	expect(calls.at(-1)?.args.text).toContain(".ao/attachments/attachment-ab.md");
+	await respond("sendSessionConversationMessage", { duplicate: false });
+	expect(writes()).toEqual(["stageSessionAttachments", "sendSessionConversationMessage"]);
+	expect(screen.getByRole("status")).toHaveTextContent("Message accepted");
+});
+
+it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
+	const { respond, calls } = await openChat();
 	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "hibernated", messages: [] };
 	await respond("getSessionConversation", chat);
 	attach();
@@ -1120,7 +1148,6 @@ it("sends an attachment to a hibernated controller while preserving the task loc
 	await vi.waitFor(() => expect(calls.at(-1)?.op).toBe("getSession"));
 	await respond("getSession", { session: { ...task, taskAgentLocked: true } });
 	expect(calls.some(c => c.op === "stageSessionAttachments")).toBe(false);
-	act(() => client.reconciled(client.version));
 	fireEvent.click(button(/Retry · Send message/));
 	await vi.waitFor(() => expect(calls.filter(c => c.op === "getSession")).toHaveLength(3));
 	await respond("getSession", { session: task });
@@ -1200,16 +1227,16 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	const confirm = within(dialog).getByRole("button", { name: "Put on hold" });
 	act(() => client.invalidate({ projectId: "elsewhere", sessionId: "other", type: "session_updated", seq: "1" }));
 	expect(screen.getByRole("dialog")).toBe(dialog);
+	expect(confirm).toBeEnabled();
+	act(() => client.loseContinuity());
 	expect(confirm).toBeDisabled();
 	fireEvent.click(confirm);
 	expect(calls.some(c => c.op === "applyTaskCommand")).toBe(false);
-	act(() => client.reconciled(client.version));
-	expect(screen.getByRole("dialog")).toBe(dialog);
-	expect(confirm).toBeEnabled();
 	app.rerender(view(false));
 	expect(button("Put on hold")).toBeDisabled();
 	expect(screen.queryByRole("dialog")).toBeNull();
 	hold();
+	client.reconciled(client.continuity);
 	app.rerender(view(true));
 	await read(1);
 	hold();
@@ -1218,7 +1245,6 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	expect(screen.getByRole("alert")).toHaveTextContent("latest task state");
 	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(0);
 	await read(2);
-	act(() => client.reconciled(client.version));
 	hold();
 	hold();
 	await read(2);
@@ -1333,4 +1359,50 @@ it("shows only verified task stops for this project and never treats missing spe
 	expect(screen.getByText(/no longer available/)).toBeVisible();
 	back();
 	expect(button(/Check options.*Task budget stop/)).toHaveFocus();
+});
+
+it("keeps a verified refresh distinct from failure, replacement and a different query", async () => {
+	const first = paired(), next = paired();
+	const hook = renderHook(({ client, key }) => useLive(client, "same", key,
+		async (api, signal) => (await api.read("getSession", { sessionId: key }, signal)).body.session),
+		{ initialProps: { client: first.client, key: task.id } });
+	expect(hook.result.current).toMatchObject({ loading: true, verified: false, refreshing: false });
+	await first.respond("getSession", { session: task });
+	act(() => hook.result.current.refresh());
+	expect(hook.result.current).toMatchObject({ value: task, loading: true, verified: true, refreshing: true });
+	const delayed = first.calls.at(-1)!;
+	hook.rerender({ client: next.client, key: task.id });
+	await act(async () => delayed.reply({ session: { ...task, displayName: "Old reply" } }));
+	expect(hook.result.current).toMatchObject({ value: task, loading: true, verified: false, refreshing: false });
+	await next.respond("getSession", { session: task });
+	act(() => hook.result.current.refresh());
+	await next.respond("getSession", {}, 503);
+	expect(hook.result.current).toMatchObject({ value: task, verified: false, error: { status: 503 } });
+	act(() => hook.result.current.refresh());
+	expect(hook.result.current.verified).toBe(false);
+	await next.respond("getSession", {}, 403);
+	expect(hook.result.current.value).toBeUndefined();
+	act(() => hook.result.current.refresh());
+	await next.respond("getSession", { session: task });
+	hook.rerender({ client: next.client, key: "other" });
+	expect(hook.result.current.value).toBeUndefined();
+	expect(hook.result.current.verified).toBe(false);
+	first.client.close();
+	next.client.close();
+});
+
+it("restarts session pages from the head when an ordered event crossed the first page", async () => {
+	const { client, calls, respond } = paired();
+	client.reconciled(0);
+	const read = sessions(client, client.signal, project.id, false, 1);
+	client.invalidate({ type: "session_updated", seq: "1", sessionId: task.id, projectId: project.id });
+	await respond("listSessions", { sessions: [task], nextCursor: "old" });
+	const next = sessions(client, client.signal, project.id, false, 2, await read);
+	expect(client.writable).toBe(true);
+	expect(calls.at(-1)?.args.cursor).toBe("");
+	await respond("listSessions", { sessions: [{ ...task, displayName: "Fresh" }], nextCursor: "new" });
+	expect(calls.at(-1)?.args.cursor).toBe("new");
+	await respond("listSessions", { sessions: [] });
+	expect((await next).rows.map(row => row.displayName)).toEqual(["Fresh"]);
+	client.close();
 });

@@ -1,5 +1,5 @@
 import type { components } from "../../frontend/src/api/schema";
-import { HostError, type PairedClient, type Writes } from "./client";
+import { HostError, type PairedClient, type WriteGuard, type Writes } from "./client";
 
 type Intent = { [K in keyof Writes]: { operation: K; args: Writes[K] } }[keyof Writes];
 type State = "ready" | "sending" | "confirmed" | "recorded" | "conflict" | "uncertain" | "rejected";
@@ -41,7 +41,8 @@ export class WriteAttempt {
 		if (this.outcome !== "ready" && !(retry && this.outcome === "uncertain" && this.intent.operation === "createDraft")) {
 			return Promise.resolve(this.outcome);
 		}
-		this.pending = this.run(client).finally(() => { this.pending = undefined; });
+		const guard = client.guard(this.intent.args.projectId, []);
+		this.pending = this.run(client, guard).finally(() => { guard.dispose(); this.pending = undefined; });
 		return this.pending;
 	}
 
@@ -65,9 +66,8 @@ export class WriteAttempt {
 		}
 	}
 
-	private async run(client: PairedClient): Promise<State> {
+	private async run(client: PairedClient, guard: WriteGuard): Promise<State> {
 		const { operation, args } = this.intent;
-		const version = client.version;
 		// A saved draft may have moved and its original lane may no longer exist.
 		if (operation === "createDraft" && this.outcome === "uncertain") {
 			if (await this.reconcile(client)) return this.outcome;
@@ -82,18 +82,18 @@ export class WriteAttempt {
 			if (!item || item.revision !== args.body.revision) return this.outcome = "conflict";
 		}
 		this.check(client);
-		if (client.version !== version) throw new HostError(operation, 0, undefined, undefined, "STALE");
+		if (!guard.current()) throw new HostError(operation, 0, undefined, undefined, "STALE");
 		this.error = undefined;
 		this.outcome = "sending";
 		try {
 			if (operation === "createDraft") {
-				const { body: { item } } = await client.write(operation, args, version);
+				const { body: { item } } = await client.write(operation, args, guard);
 				if (item.id !== "wq-" + args.body.clientRequestId || item.projectId !== args.projectId) {
 					throw new Error("Unexpected receipt");
 				}
 				this.current = item;
 			} else {
-				const { body } = await client.write(operation, args, version);
+				const { body } = await client.write(operation, args, guard);
 				if (!body.ok) throw new Error("Receipt missing");
 			}
 			this.outcome = "confirmed";

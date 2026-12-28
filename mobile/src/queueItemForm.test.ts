@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { HostError, type PairedClient } from "./client";
+import { HostError, type PairedClient, type WriteGuard } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
 import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
@@ -32,6 +32,7 @@ const address: Address = { handle: "phone", scope: { kind: "queue", project: "p"
 const options = { groups: [{ id: "one", revision: 3 }, { id: "two", revision: 9 }],
 	defaults: { worker: "codex", config: { model: "different" } } } as WorkOptions;
 const signal = new AbortController().signal;
+const guard: WriteGuard = { signal, continuity: 0, current: () => true, dispose: () => {} };
 const form = formFor(view, "b", item)!;
 const brief = { title: "Retitled", prompt: item.prompt, files: [file], settings: workFields(form) };
 const body = bodyFor(form, brief, options, item);
@@ -46,13 +47,13 @@ it("round trips proposal settings, file references and group on a title-only edi
 		title: "Retitled", prompt: item.prompt, laneId: "a" });
 	const write = vi.fn(async () => ({ body: { item: { ...item, revision: 8 } } }));
 	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
-	await writeQueueItem(client, address, submission, 1, signal);
+	await writeQueueItem(client, address, submission, guard, signal);
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", { body: { ...body, revision: 7 }, ids: [],
-		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, 1, signal);
+		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, guard, signal);
 	for (const replacement of [{ revision: 8 }, { createdAt: "replacement" }, { draft: false }, { state: "in_progress" as const }]) {
-		await expect(writeQueueItem(client, address, { ...submission, item: { ...item, ...replacement } }, 1, signal)).rejects.toMatchObject({ status: 409 });
+		await expect(writeQueueItem(client, address, { ...submission, item: { ...item, ...replacement } }, guard, signal)).rejects.toMatchObject({ status: 409 });
 	}
-	await expect(writeQueueItem(client, address, { review, consent: "", requestId: "id" }, 1, signal)).rejects.toMatchObject({ status: 409 });
+	await expect(writeQueueItem(client, address, { review, consent: "", requestId: "id" }, guard, signal)).rejects.toMatchObject({ status: 409 });
 	expect(write).toHaveBeenCalledTimes(1);
 });
 
@@ -114,13 +115,13 @@ it("only promotes an explicitly confirmed review through the human item endpoint
 	const write = vi.fn(async () => ({ body: { item: { ...item, draft: false, revision: 8 } } }));
 	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
 	for (const confirmedIdentity of [undefined, "previous"]) {
-		await expect(writeQueueItem(client, address, { ...promotion, confirmedIdentity }, 1, signal)).rejects.toMatchObject({ status: 409 });
+		await expect(writeQueueItem(client, address, { ...promotion, confirmedIdentity }, guard, signal)).rejects.toMatchObject({ status: 409 });
 	}
 	expect(write).not.toHaveBeenCalled();
-	await writeQueueItem(client, address, { ...promotion, confirmedIdentity: review.identity }, 1, signal);
+	await writeQueueItem(client, address, { ...promotion, confirmedIdentity: review.identity }, guard, signal);
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", expect.objectContaining({
 		body: { ...body, revision: 7, draft: false, workflowReaderKey: readerKey }, retained: [{ path: file.path, bytes: file.bytes }],
-	}), 1, signal);
+	}), guard, signal);
 });
 
 it("targets the exact hidden queue field without changing the workflow or title rules", () => {

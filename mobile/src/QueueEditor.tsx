@@ -126,7 +126,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	scope: Scope; form: QueueForm; store: (form?: QueueForm) => void; view: Queue;
 }) {
 	const { project, version, instance } = address.scope;
-	const { client, ready, refresh, query, epoch } = useQueue()!;
+	const { client, ready, refresh, afterWrite, query, epoch } = useQueue()!;
 	const { register, unlist } = usePhoneIndex(address, lane);
 	const [draft, setDraft] = useDraft(scope, latest?.prompt);
 	const [title, rename] = useView(scope, "title", latest?.title ?? "");
@@ -168,8 +168,8 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const remote = creating && files.some(f => !local(f));
 	const reason = queueFieldIssue(form, view, item) ?? (remote ? { message: "Reattach or remove files owned by the original item." } :
 		options && workIssue(brief, options, form.draft ? "draft" : "queue"));
-	const blocked = !!missing || !ready || stale || config.verifiedOn !== client?.signal || !options || !!reason || config.loading || !!config.error ||
-		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (receipt.loading || receipt.value !== null || receipt.error));
+	const blocked = !!missing || !ready || stale || !config.verified || !options || !!reason ||
+		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (!receipt.verified || receipt.loading || receipt.value !== null));
 	const key = JSON.stringify([form, brief, client?.scope]);
 	const current = useRef(key);
 	current.current = key;
@@ -241,13 +241,13 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		lock(true);
 		setReviewIssue(undefined);
 		report("");
-		const checked = client.version;
+		const guard = client.guard(project, []);
 		let sent = false;
 		let intent: Attempt | undefined;
 		try {
 			const result = await reviewQueue(client, address, { ...form, draft: asDraft }, brief, options, signal, item);
 			if (signal.aborted || key !== current.current) return;
-			if (client.version !== checked || !client.writable) {
+			if (!guard.current()) {
 				report("The host refreshed during the check. Review and try again.");
 				return;
 			}
@@ -288,7 +288,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			sent = true;
 			const row = await writeQueueItem(client, address, {
 				review: result, confirmedIdentity: confirmed?.identity, consent, item, requestId: intent?.id,
-			}, checked, signal);
+			}, guard, signal);
 			if (signal.aborted || key !== current.current) return;
 			clear();
 			saved(row);
@@ -310,10 +310,11 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			report(incompatible ? "Update AO on the host to verify workflow readers before approval." : queueProblem(cause));
 			dismiss();
 		} finally {
+			guard.dispose();
 			active.current = null;
 			if (!signal.aborted) {
 				lock(false);
-				if (sent) { client.invalidate(); refresh(); }
+				if (sent) { client.invalidate(); afterWrite(); }
 			}
 		}
 	}

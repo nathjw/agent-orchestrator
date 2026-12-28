@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
+import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { ChatArrow } from "./ChatArrow";
-import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
+import { HostError, type Session, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
 import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, recorded } from "./conversation";
+import { useWriteState } from "./discovery";
 import { HeaderOptions } from "./Header";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
@@ -137,10 +138,10 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 	</section>;
 }
 
-const offline = () => () => {};
 export interface Echo { id: string; activityId?: string; turnId?: string; text: string; queued?: boolean; files?: string[]; quote?: Excerpt; status: string }
 interface ChatControls {
 	snapshot: Conversation;
+	lead: Session;
 	quote?: Excerpt;
 	removeQuote: () => void;
 	editor: RefObject<HTMLTextAreaElement | null>;
@@ -202,7 +203,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	}, [files.length, controls?.quote, closed]);
 	const [discarding, confirmDiscard] = useState(false);
 	const active = useRef<AbortController | null>(null);
-	const writable = useSyncExternalStore(client?.observeReadiness ?? offline, () => client?.writable ?? false);
+	const writable = useWriteState(client) === "ready";
 	const { open, viewer } = useEvidence(view, client);
 	const signature = JSON.stringify(files);
 	useEffect(() => {
@@ -270,6 +271,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		controls?.clearFeedback();
 		report("");
 		lock(true);
+		const guard = client.guard(scope.project, [scope.owner, controls?.lead.id ?? scope.owner]);
 		try {
 			try { await durable(); }
 			catch {
@@ -282,7 +284,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			const retry = attempt?.hash === hash;
 			if (recovery) {
 				const { body } = await client.write("steerSessionConversationTurn",
-					{ sessionId: scope.owner, clientMessageId: recovery.id, text: "", recoverOnly: true }, client.version, controller.signal);
+					{ sessionId: scope.owner, clientMessageId: recovery.id, text: "", recoverOnly: true }, guard, controller.signal);
 				if (!body.providerTurnId) throw new Error("UNCERTAIN");
 				if (controller.signal.aborted) return;
 				confirmReceipt(recovery, hash);
@@ -301,9 +303,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt,
-				chat: controls?.snapshot, quote, beforeDelivery: remember, requestId }, entries => {
+				chat: controls?.snapshot, lead: controls?.lead, quote, beforeDelivery: remember, requestId }, entries => {
 					if (!controller.signal.aborted) change(entries);
-				}, controller.signal);
+				}, controller.signal, guard);
 			if (controller.signal.aborted) return;
 			if (current.current === payload) {
 				clearDraft();
@@ -323,6 +325,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				? "Earlier guidance is still unconfirmed. You can send a separate reply."
 				: failure(error, currentFiles()));
 		} finally {
+			guard.dispose();
 			if (!client.signal.aborted) client.invalidate();
 			active.current = null;
 			lock(false);

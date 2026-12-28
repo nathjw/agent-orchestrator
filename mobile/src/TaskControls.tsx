@@ -152,18 +152,18 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 		setPending(true);
 		ask(undefined);
 		fail("");
-		const version = client.version;
+		const guard = client.guard(project, [lead.id]);
 		try {
 			const fresh = await readState(client, controller.signal, lead);
 			if (fresh.task.revision !== confirm.revision || available(fresh) !== action) throw new HostError("task", 409);
 			const sessionId = lead.id;
 			setUncertain(true);
 			if (action === "resume") {
-				const { body } = await client.write("resumeAgent", { sessionId, expectedOpenRevision: confirm.revision }, version, controller.signal);
+				const { body } = await client.write("resumeAgent", { sessionId, expectedOpenRevision: confirm.revision }, guard, controller.signal);
 				if (!body.ok || body.sessionId !== sessionId) throw new Error();
 			} else {
 				const { body } = await client.write("applyTaskCommand", { sessionId, command: action,
-					expectedRevision: fresh.task.revision, requestId: crypto.randomUUID() }, version, controller.signal);
+					expectedRevision: fresh.task.revision, requestId: crypto.randomUUID() }, guard, controller.signal);
 				if (body.task.taskId !== sessionId) throw new Error();
 			}
 			setUncertain(undefined);
@@ -174,6 +174,7 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 					"Host refused this action. Check the latest task state. " + (e.body?.code ?? ""));
 			} else fail("Couldn’t confirm the action. Check the host before trying again.");
 		} finally {
+			guard.dispose();
 			active.current = undefined;
 			setPending(false);
 			if (!client.signal.aborted) { state.refresh(); client.invalidate(); }

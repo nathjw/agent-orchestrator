@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coordinateTap, observeControl } from "./refresh.mjs";
 
 export async function checkEditor({ page, button, before, back, capture, cover, unfold, metrics }) {
 	await button(/River Atlas/).click();
@@ -319,15 +320,20 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await check.check();
 	await inspect(true);
 	await capture("editor-pending");
-	await page.evaluate(() => window.unrelated());
-	await page.waitForFunction(() => document.querySelector("dialog dialog .actions button:disabled"));
-	assert(await check.isChecked());
-	await page.waitForFunction(() => document.querySelector("dialog dialog .actions button:enabled"));
+	await observeControl(button("Save pending"));
+	const reviewed = await page.evaluate(() => {
+		window.holdNext("listProjects");
+		window.unrelated();
+		return window.editorLab.writes.length;
+	});
+	await page.waitForFunction(() => window.held.has("listProjects"));
 	assert(await check.isChecked());
 	await page.evaluate(() => { window.launchLab.login = "second-review"; window.editorLab.fail = ""; });
-	await button("Save pending").click();
+	await coordinateTap(page);
+	await page.evaluate(() => window.held.get("listProjects")());
 	const next = page.getByRole("checkbox", { name: /Use @second-review/ });
 	await next.waitFor();
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), reviewed);
 	assert(await button("Save pending").isDisabled());
 	await next.check();
 	await button("Save pending").click();

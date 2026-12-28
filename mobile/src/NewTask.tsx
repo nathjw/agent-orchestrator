@@ -118,7 +118,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const config = useLive(client, project, "settings/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal));
 	const options = config.value;
-	const verified = writable && config.verifiedOn === client?.signal && !config.loading && !config.error;
+	const verified = writable && config.verified && !config.loading && !config.error;
 	const memory = verified && options ? taskMemories(options) :
 		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
 	// Decide once, even if typing starts before the first response. An old
@@ -147,7 +147,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const result = check.value;
 	const publisher = result?.preview?.panel?.active;
 	const problemField = result?.fieldIssue;
-	const consentIdentity = reviewing && writable && !check.error && check.verifiedOn === client?.signal ? result?.identity : undefined;
+	const consentIdentity = reviewing && writable && !check.error && check.verified ? result?.identity : undefined;
 	const current = result && !!consentIdentity && !check.loading && !result.issues.length;
 	const checked = !!current && consent === result.identity;
 	const disabled = opening || blocked || sending || !current || !!publisher && !checked;
@@ -196,15 +196,15 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		JSON.stringify([client?.scope, attempt?.id, sending]), async (api, signal) =>
 			(await receipt(api, project, attempt!.id, signal)) ?? null);
 	useEffect(() => {
-		if (!attempt || !lookup.value || lookup.error || lookup.loading || !client || sending) return;
+		if (!attempt || !lookup.value || !lookup.verified || lookup.loading || !client || sending) return;
 		let live = true;
 		const found = lookup.value;
 		void digest(draftKey).then(hash => {
 			if (live && !client.signal.aborted) complete(found, hash === attempt.draft);
 		});
 		return () => { live = false; };
-	}, [attempt, lookup.value, lookup.loading, lookup.error, client, sending, draftKey]);
-	const missing = lookup.value === null && !lookup.error && !lookup.loading;
+	}, [attempt, lookup.value, lookup.loading, lookup.verified, client, sending, draftKey]);
+	const missing = lookup.value === null && lookup.verified && !lookup.loading;
 	const receiptOnly = !!attempt && attempt.version !== 2;
 	const waiting = !!attempt && (!missing || receiptOnly);
 
@@ -243,7 +243,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		const controller = new AbortController();
 		active.current = controller;
 		const { signal } = controller;
-		const version = client.version;
+		const guard = client.guard(project, []);
 		send(true);
 		report("");
 		let submitted = false;
@@ -257,7 +257,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 				}
 			}
 			const fresh = await reviewLaunch(client, address, brief, signal);
-			if (fresh.identity !== result.identity || fresh.issues.length || !client.writable || client.version !== version ||
+			if (fresh.identity !== result.identity || fresh.issues.length || !guard.current() ||
 				latest.current !== draftKey) {
 				confirm("");
 				check.refresh();
@@ -287,7 +287,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			}
 			if (signal.aborted || client.signal.aborted || latest.current !== draftKey) return;
 			submitted = true;
-			const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, version, signal);
+			const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, guard, signal);
 			const row = checkTask(response.body.session, project);
 			if (!signal.aborted && !client.signal.aborted) complete(row, true);
 		} catch (cause) {
@@ -302,6 +302,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			review(false);
 			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." : problem(cause));
 		} finally {
+			guard.dispose();
 			active.current = null;
 			send(false);
 		}

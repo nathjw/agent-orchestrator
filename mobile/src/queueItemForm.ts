@@ -1,5 +1,5 @@
 import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
-import { HostError, type PairedClient, type QueueBody } from "./client";
+import { HostError, type PairedClient, type WriteGuard, type QueueBody } from "./client";
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
@@ -209,7 +209,7 @@ interface QueueSubmission {
 }
 
 export async function writeQueueItem(api: PairedClient, address: Address, submission: QueueSubmission,
-	version: number, signal: AbortSignal) {
+	guard: WriteGuard, signal: AbortSignal) {
 	const { scope } = address;
 	const { review, item, requestId, consent, confirmedIdentity } = submission;
 	const { files } = review.brief;
@@ -223,9 +223,9 @@ export async function writeQueueItem(api: PairedClient, address: Address, submis
 	await validateSelection(address, files);
 	const upload = { scope, ids: files.filter(local).map(f => f.id),
 		retained: files.flatMap(f => local(f) ? [] : [{ path: f.path, bytes: f.bytes }]) };
-	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, version, signal) :
-		!body.draft ? await api.write("createPendingItem", { ...upload, body: { ...body, draft: false, clientRequestId: requestId! } }, version, signal) :
-		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, version, signal);
+	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, guard, signal) :
+		!body.draft ? await api.write("createPendingItem", { ...upload, body: { ...body, draft: false, clientRequestId: requestId! } }, guard, signal) :
+		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, guard, signal);
 	const saved = response.body.item;
 	if (saved?.id !== (item?.id ?? "wq-" + requestId) || saved.projectId !== scope.project ||
 		!Number.isSafeInteger(saved.revision) || saved.revision <= (item?.revision ?? 0) ||

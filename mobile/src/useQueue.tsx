@@ -10,19 +10,24 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	const [busy, setBusy] = useState(false);
 	const lock = useRef<AbortController | null>(null);
 	const [epoch, advance] = useState(0);
+	const [mutation, changed] = useState(0);
 	const [missing, setMissing] = useState<PairedClient>();
 	const [readers, count] = useState(0);
 	const query = useLive(project && readers ? client : undefined, project, "queue", async (api, signal) => ({
-		view: await readQueue(api, project, signal), generation: api.scope.generation, epoch,
+		view: await readQueue(api, project, signal), mutation, epoch,
 	}), { projectEventsOnly: true, epoch });
 	const view = query.value?.view;
 	const state = useMemo(() => view && queueState(view), [view]);
 	const incompatible = !!client && client === missing || !!query.error?.unsupported;
-	const ready = useWriteState(client) === "ready" && !incompatible && !busy && !query.loading && !query.error &&
-		query.value?.generation === client?.scope.generation && query.value?.epoch === epoch;
+	const ready = useWriteState(client) === "ready" && !incompatible && !busy && query.verified &&
+		query.value?.mutation === mutation;
 	useEffect(() => () => lock.current?.abort(), []);
 	function refresh() {
 		advance(n => n + 1);
+	}
+	function afterWrite() {
+		changed(n => n + 1);
+		refresh();
 	}
 	async function submit(change: QueueChange) {
 		if (!ready || !client || lock.current) return false;
@@ -42,10 +47,10 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		// read on this connection can release the write gate.
 		lock.current = null;
 		setBusy(false);
-		refresh();
+		afterWrite();
 		return outcome.ok;
 	}
-	return { count, epoch, project, client, query, view, state, ready, refresh, submit, result, busy, incompatible,
+	return { count, epoch, mutation, project, client, query, view, state, ready, refresh, afterWrite, submit, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 
