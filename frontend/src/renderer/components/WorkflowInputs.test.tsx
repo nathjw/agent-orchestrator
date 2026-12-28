@@ -98,6 +98,19 @@ it("keeps pending changes out of the draft and removes a rule in one reversible 
 	expect(screen.queryByLabelText("items minimum items")).toBeNull();
 });
 
+it("keeps the picker editable when removing an optional list of optional items", async () => {
+	const inputs = { ...(fixture.inputs as Fields), items: { type: "Text?[]", minItems: 2 } };
+	const { user, session } = await open({ ...fixture, inputs });
+	await user.click(field("items optional"));
+	await user.click(button(apply));
+	expect(load(session().definition.source)).toMatchObject({ inputs: { items: "Text?[]?" } });
+	await user.click(field("items list"));
+	expect(load(session().definition.source)).toMatchObject({ inputs: { items: "Text?" } });
+	expect(field("items optional")).toBeChecked();
+	await user.selectOptions(field("items type"), "Int");
+	expect(load(session().definition.source)).toMatchObject({ inputs: { items: "Int?" } });
+});
+
 it("keeps zero distinct from unspecified and never clamps an over-limit file minimum", async () => {
 	const { user, session } = await open({ ...fixture, types: { Row: { count: "Int" } } });
 	await user.selectOptions(field("items type"), "Artifact");

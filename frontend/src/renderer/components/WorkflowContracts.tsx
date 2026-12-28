@@ -49,7 +49,10 @@ export function TypeChoice({ value, name, doc, result, change, workflowTypes }: 
 			<button className={button} type="button" onClick={() => change({ enum: [...values, ""] })}>Add option</button>
 		</div> : <>
 			<label><input type="checkbox" aria-label={name + " list"} checked={list}
-				onChange={e => change(base + (e.target.checked ? required + "[]" : required.slice(0, -2)) + (optional ? "?" : ""))} /> List</label>
+				onChange={e => {
+					const next = e.target.checked ? required + "[]" : required.slice(0, -2);
+					change(base + next + (optional && !next.endsWith("?") ? "?" : ""));
+				}} /> List</label>
 			{!result && <label><input type="checkbox" aria-label={name + " optional"} checked={optional}
 				onChange={e => change(base + required + (e.target.checked ? "?" : ""))} /> Optional</label>}
 		</>}
