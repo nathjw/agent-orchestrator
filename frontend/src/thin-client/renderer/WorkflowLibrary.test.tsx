@@ -121,6 +121,33 @@ it("keeps invalid YAML by host, project and draft and restores a valid recent pr
 	expect(api.post).not.toHaveBeenCalled();
 });
 
+it("discards pending input rule removal when leaving a draft, project or host", async () => {
+	const definitions = ["team.notes@1", "team.report@1"].map(ref => {
+		const source = JSON.stringify({ id: ref, steps: [], inputs: { items: { type: "Text[]", minItems: 2 } } });
+		return { ...definition(ref, false), source, document: source };
+	});
+	api.get.mockResolvedValue({ data: { ...catalogue, definitions } });
+	const { user, show } = setup();
+	async function inspect(name: RegExp) {
+		await user.click(await screen.findByRole("button", { name }));
+		await user.click(button("Workflow settings"));
+		expect(screen.queryByText("Keep current type")).toBeNull();
+		expect(screen.getByLabelText("items minimum items")).toHaveValue("2");
+		expect(button("Undo")).toBeDisabled();
+		await user.click(screen.getByLabelText("items list"));
+		expect(button("Keep current type")).toHaveFocus();
+	}
+	await inspect(/Notes/);
+	await user.click(button("Back to workflows"));
+	await inspect(/Report/);
+	await user.selectOptions(screen.getByLabelText("Workflow project"), "same");
+	await inspect(/Report/);
+	show("b");
+	await user.selectOptions(screen.getByLabelText("Workflow project"), "same");
+	await inspect(/Report/);
+	expect(api.post).not.toHaveBeenCalled();
+});
+
 it("groups numeric revisions, opens immutable sources and keeps a renamed copy", async () => {
 	api.get.mockResolvedValue({ data: catalogue });
 	const { user } = setup();
