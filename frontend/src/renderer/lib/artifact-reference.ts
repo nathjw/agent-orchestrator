@@ -1,3 +1,4 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import type { SessionArtifact } from "../types/workspace";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
@@ -60,10 +61,18 @@ export function resolveResourceReference(reference: ResourceReference, files: re
 	return { status: "resolved", resource: {
 		hostId: reference.hostId, sessionId: reference.sessionId, projectId: reference.projectId,
 		kind: reference.kind, artifactId: artifact?.id, path, displayName: artifact?.name ?? path.split("/").at(-1)!,
-		mediaType: isSvgPath(path) ? "image" : fileMediaKind(path) ?? artifact?.kind ?? "file",
+		mediaType: artifact && isHtmlArtifact(artifact) ? "html" : isSvgPath(path) ? "image" : fileMediaKind(path) ?? artifact?.kind ?? "file",
 		version,
 		// A live file and a saved version never deduplicate, even if their bytes match.
 		identity: JSON.stringify([reference.hostId, reference.projectId ?? STANDALONE_WORKSPACE_ID, reference.sessionId, reference.kind, artifact?.id ?? path, savedVersion ?? "live"]),
 		canonicalHref: artifact ? artifactLink(reference.projectId ?? STANDALONE_WORKSPACE_ID, reference.sessionId, path) : undefined,
 	} };
+}
+
+/** Carry the verified selection through navigation without encoding versions in live links. */
+export function artifactSelection(resource: ResolvedResource) {
+	return {
+		projectId: resource.projectId, path: resource.path, artifactId: resource.artifactId,
+		...(resource.version.kind === "saved" ? { savedVersion: resource.version.number, savedFingerprint: resource.version.fingerprint } : {}),
+	};
 }

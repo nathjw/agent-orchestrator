@@ -22,7 +22,7 @@ it("opens artifact, conversation and proposal results on their owning host",asyn
  expect(await screen.findByRole("link",{name:"plan.md"})).toHaveAttribute("href","/host/host-a/project/project/session/child");
  const fileOpen=vi.spyOn(useUiStore.getState(),"requestWorkspaceFileOpen");
  fireEvent.click(screen.getByRole("link",{name:"plan.md"}));
- expect(fileOpen).toHaveBeenCalledWith("child","plan.md","host-a","artifact");
+ expect(fileOpen).toHaveBeenCalledWith("child","plan.md","host-a",expect.objectContaining({artifactId:"saved-plan"}));
  expect(screen.getByRole("link",{name:"Proposal proposal"})).toHaveAttribute("href","/host/host-a/project/project/queue?item=proposal");
  const focus=vi.spyOn(useUiStore.getState(),"requestChatMessageFocus");
  fireEvent.click(screen.getByRole("link",{name:"Conversation result"}));
@@ -46,7 +46,7 @@ it("opens the saved artifact after rename and path reuse",async()=>{
  const view=render(<QueryClientProvider client={cache}><PlanningResults session={session}/></QueryClientProvider>);
  const fileOpen=vi.spyOn(useUiStore.getState(),"requestWorkspaceFileOpen");
  fireEvent.click(await screen.findByRole("link",{name:"plan.md"}));
- await waitFor(()=>expect(fileOpen).toHaveBeenCalledWith("child","renamed.md","host-a","artifact"));
+ await waitFor(()=>expect(fileOpen).toHaveBeenCalledWith("child","renamed.md","host-a",expect.objectContaining({artifactId:"saved-plan"})));
  expect(api.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}",expect.objectContaining({params:{path:{sessionId:"child"}}}));
  expect(api.host).toHaveBeenLastCalledWith("host-a");
  view.unmount();cache.clear();
@@ -133,4 +133,18 @@ it("keeps Planning visible when a workflow change conflicts", async () => {
 		view.unmount();
 		cache.clear();
 	}
+});
+
+it("keeps the verified saved page when opening a workflow link", async () => {
+	const ref = { ...task.planningResults![0].references[0], reference: "report.HTM", version: 1, fingerprint: "sha" };
+	const saved = { ...task, planningResults: [{ ...task.planningResults![0], references: [ref] }] };
+	api.get.mockImplementation(async route => route.endsWith("/workflow") ? { data: { task: saved } }
+		: { data: { session: { id: "child", projectId: "project", artifactFiles: [{ id: "saved-plan", path: ref.reference }] } } });
+	const cache = new QueryClient();
+	const view = render(<QueryClientProvider client={cache}><PlanningResults session={session} /></QueryClientProvider>);
+	fireEvent.click(await screen.findByRole("link", { name: ref.reference }));
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "child", hostId: "host-a",
+		artifact: { projectId: "project", artifactId: "saved-plan", path: ref.reference, savedVersion: 1, savedFingerprint: "sha" } });
+	view.unmount();
+	cache.clear();
 });

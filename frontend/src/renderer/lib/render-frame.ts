@@ -44,6 +44,7 @@ export function readArtifactRef(detail: ConversationActivity["detail"]): Artifac
 		typeof artifact.path !== "string" ||
 		!isRelativePath(artifact.path) ||
 		typeof artifact.name !== "string" ||
+		(artifact.savedVersion !== undefined && (!Number.isSafeInteger(artifact.savedVersion) || artifact.savedVersion < 1)) ||
 		typeof artifact.url !== "string" ||
 		!staysUnder(artifact.url, ARTIFACT_URL.exec(artifact.url)?.[1]) || !renderResourceOwner(artifact.url)
 	) {

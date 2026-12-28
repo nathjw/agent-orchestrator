@@ -219,7 +219,7 @@ async function remoteSessionRow(hostId: string, session: RemoteSession): Promise
 			...artifact,
 			rawUrl: artifact.rawUrl ? await aoBridge.remotes.previewUrl(hostId, session.id, artifact.rawUrl) : undefined,
 			// The remote daemon's inline origin is a localhost name, which here
-			// would mean this computer; a remote chat shows no frame anyway.
+			// would mean this computer. Use the isolated render proxy instead.
 			inlineUrl: undefined,
 		}))),
 	};

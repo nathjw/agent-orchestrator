@@ -2,7 +2,7 @@ import { linkOrigin, linkPreviewQueryKey, preloadLinkPreview } from "../hooks/us
 import { useUiStore } from "../stores/ui-store";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
-import { isInlineArtifactUrl } from "../../shared/agent-page-url";
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import type { WorkspaceSummary } from "../types/workspace";
 import { LOCAL_HOST } from "./hosts";
 import { isRasterImagePath, isSvgPath } from "./image-files";
@@ -74,7 +74,7 @@ async function preloadArtifact(href: string, target: ArtifactLinkTarget) {
 	// The card loads images and pages from the local daemon and revalidates
 	// them, so warming would save only a local read.
 	if (!artifact.rawUrl || isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) return;
-	if (artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl)) return;
+	if (isHtmlArtifact(artifact)) return;
 	await queryClient.prefetchQuery(sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl));
 }
 

@@ -152,7 +152,7 @@ describe("SessionArtifactsView", () => {
 		]);
 	});
 
-	it("caps the sidebar gallery at four live HTML previews", async () => {
+	it("keeps compact HTML tiles inert without consuming the live page budget", async () => {
 		const pages: SessionArtifact[] = Array.from({ length: 6 }, (_, index) => ({
 			kind: "html",
 			name: `page-${index}.html`,
@@ -166,12 +166,13 @@ describe("SessionArtifactsView", () => {
 		vi.stubGlobal("fetch", fetch);
 		const { container } = renderView(<SessionArtifactsView session={session(pages)} />);
 
-		await vi.waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(4));
+		expect(container.querySelectorAll("iframe")).toHaveLength(0);
 		expect(screen.getAllByRole("listitem")).toHaveLength(4);
  await userEvent.click(screen.getByRole("button", { name: "Show all files (6)" }));
  expect(screen.getAllByRole("listitem")).toHaveLength(6);
-		expect(screen.getAllByTitle("No preview available")).toHaveLength(2);
-		expect(fetch).toHaveBeenCalledTimes(4);
+		expect(screen.getAllByTitle("HTML page")).toHaveLength(6);
+		expect(screen.queryByRole("button", { name: /Edit file/ })).toBeNull();
+		expect(fetch).not.toHaveBeenCalled();
 	});
 
 	it("shows an empty state when the session has no artifacts", () => {
@@ -230,24 +231,16 @@ describe("SessionArtifactsView", () => {
 		expect(screen.queryByRole("button", { name: /^Open in (?!session)/ })).not.toBeInTheDocument();
 	});
 
-	it("opens HTML in the artifact viewer and can switch to its source", async () => {
+	it("opens local HTML without a background text pane or source and edit controls", async () => {
 		renderView(<SessionArtifactsView session={session()} />);
 		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(document.querySelector("iframe")).toHaveAttribute("src", "http://ao-inline-artifact.sess-1.localhost/report.html");
-		expect(document.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
-		expect(screen.getByTestId("artifact-view").parentElement).toHaveClass("hidden");
-		// Page and source are a single choice in the file's name menu.
+		expect(document.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+		expect(screen.queryByTestId("artifact-view")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
-		expect(screen.getByRole("menuitemradio", { name: "Rich preview" })).toHaveAttribute("aria-checked", "true");
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "View source" }));
-		expect(screen.getByTestId("artifact-view").parentElement).not.toHaveClass("hidden");
-		expect(document.querySelector("iframe")).toBeNull();
-		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
-		await userEvent.click(screen.getByRole("menuitemradio", { name: "Rich preview" }));
-		expect(document.querySelector("iframe")).not.toBeNull();
-		// The header keeps only Share and full screen beside the menu.
-		expect(screen.queryByRole("button", { name: "View source" })).not.toBeInTheDocument();
+		expect(screen.queryByText(/View source|Edit file|Rich preview/)).toBeNull();
+		expect(screen.getByRole("menuitem", { name: "Version history" })).toBeVisible();
 	});
 
 	it("offers feedback on a local HTML artifact shown as its page", async () => {
@@ -264,7 +257,7 @@ describe("SessionArtifactsView", () => {
 		renderView(<SessionArtifactsView request={{ feedback: true, key: 4, path: "report.html" }} session={session()} />);
 
 		expect(await screen.findByRole("textbox")).toBeInTheDocument();
-		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-feedback-key", "");
+		expect(screen.queryByTestId("artifact-view")).toBeNull();
 	});
 
 	it("opens a page in the default browser from the file's menu", async () => {
@@ -387,7 +380,7 @@ describe("SessionArtifactsView", () => {
 		const html: SessionArtifact = { kind: "html", name: "report.html", path: "report.html", inlineUrl: "http://127.0.0.1:3002/report.html", size: 20, updatedAt: "2026-09-23T00:00:00Z" };
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session([html])} />);
 		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:report.html");
+		expect(screen.queryByTestId("artifact-view")).toBeNull();
 	});
 
 	it("opens a file artifact in the viewer and returns to the list", async () => {
@@ -890,6 +883,7 @@ it("keeps saved image preview, download and restore reachable for the navigated 
 		expect(await screen.findByRole("img", { name: image.path })).toHaveAttribute("src", `${image.rawUrl}?artifactVersion=1&v=1`);
 		expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/artifact-versions", {
 			params: { path: { sessionId: "image-owner" }, query: { path: image.path } },
+			signal: expect.any(AbortSignal),
 		});
 		expect(client.mock.calls.every(([hostId]) => hostId === "remote-history")).toBe(true);
 		await user.click(screen.getByRole("button", { name: `Download: ${image.name}` }));

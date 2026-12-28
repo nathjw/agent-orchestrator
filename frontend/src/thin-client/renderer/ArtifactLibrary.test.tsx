@@ -19,7 +19,7 @@ beforeEach(() => {
 	mocks.history = createHashHistory();
 });
 afterEach(() => { cleanup(); mocks.history.destroy(); });
-vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
+vi.mock("../../renderer/lib/host-clients", async original => ({ ...await original<typeof import("../../renderer/lib/host-clients")>(), clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: vi.fn(), downloadArtifact: mocks.download } } }));
 vi.mock("../../renderer/components/SessionArtifactsView", () => ({
 	SessionArtifactsView: ({ session, request, renderBreadcrumb }: { session: { id: string }; request?: { path: string }; renderBreadcrumb?: () => React.ReactNode }) => <><div aria-label="Selected artifact">{session.id}: {request?.path}</div>{renderBreadcrumb?.()}</>,
@@ -141,8 +141,8 @@ it("uses the daemon's bounded cursor pagination, retaining earlier pages", async
 		</QueryClientProvider>,
 	);
 	expect(await screen.findByRole("heading", { name: "First page" })).toBeVisible();
-	expect(get).toHaveBeenNthCalledWith(1, "/api/v1/sessions", { params: { query: { limit: 200, cursor: undefined } } });
-	expect(get).toHaveBeenNthCalledWith(2, "/api/v1/sessions", { params: { query: { limit: 200, cursor: "page-two" } } });
+	expect(get).toHaveBeenNthCalledWith(1, "/api/v1/sessions", { signal: expect.any(AbortSignal), params: { query: { limit: 200, cursor: undefined } } });
+	expect(get).toHaveBeenNthCalledWith(2, "/api/v1/sessions", { signal: expect.any(AbortSignal), params: { query: { limit: 200, cursor: "page-two" } } });
 });
 
 it("hides archived owners and agents by default, including children of an archived worker", () => {

@@ -11,6 +11,10 @@ export function explicitFiles(owner, url) {
 }
 export function serveExplicit(path,res,html) {
  const json = data => {res.writeHead(200,{"content-type":"application/json"});res.end(JSON.stringify(data));return true;};
+ if (path === "/api/v1/sessions/smoke-library-child/preview/files/comparison.html") {
+  res.writeHead(200, {"content-type":"text/html", "access-control-expose-headers":"ETag", etag:`"${fingerprint}"`});
+  res.end(html);return true;
+ }
  if (path.endsWith("/artifact-versions")) return json({ path:"comparison.html",mediaVersions:true,versions:[{version:1,fileFingerprint:fingerprint}] });
  if (path === "/api/v1/sessions/smoke-session/renders/kept/artifact") {retained=true;return json({path:"kept.html",name:"kept.html",saved:true,registered:true,artifact:{artifactId:"kept.html",sessionId:"smoke-session",path:"kept.html",href:href("smoke-session","kept.html"),version:1,registered:true}});}
  if (path === "/api/v1/sessions/smoke-session/renders/kept" || path === "/api/v1/sessions/smoke-session/preview/files/kept.html") {res.writeHead(200,{"content-type":"text/html"});res.end(html);return true;}

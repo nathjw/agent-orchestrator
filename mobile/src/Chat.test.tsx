@@ -1023,6 +1023,7 @@ it("never resends unchanged guidance as a separate reply", async () => {
 	const { calls, view, connect } = await upgraded();
 	render(view(connect()));
 	fireEvent.click(await screen.findByRole("button", { name: "Start separate reply" }));
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
 	fireEvent.click(button("Queue message"));
 	expect(await screen.findByText(/Edit the message to send a separate reply/)).toBeVisible();
 	expect(calls).toHaveLength(0);
@@ -1075,6 +1076,7 @@ it("keeps a separate send and its retry ID when old guidance lands mid-flight", 
 	render(view(client));
 	fireEvent.click(await screen.findByRole("button", { name: "Start separate reply" }));
 	text("New direction");
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
 	fireEvent.click(button("Queue message"));
 	await waitFor(() => expect(calls).toHaveLength(1));
 	acceptGuidance(state.chat);

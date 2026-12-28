@@ -45,6 +45,16 @@ describe("useSessionLinkNavigation", () => {
 		return renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
 	}
 
+	it("routes a bare encoded HTML link to its verified artifact owner", async () => {
+		const path = "nested/Bridge report.HTM";
+		mocks.get.mockResolvedValue({ data: { session: { id: "owner", projectId: "project", artifactFiles: [{ id: "bridge", path }] } } });
+		const { result } = remoteLink();
+		await act(async () => expect(result.current("ao://sessions/project/owner/artifacts/nested/Bridge%20report.HTM")).toBe(true));
+		expect(mocks.navigate).toHaveBeenCalledWith("project", "owner", "box-a");
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "owner", hostId: "box-a", source: "artifact",
+			artifact: { artifactId: "bridge", projectId: "project", path } });
+	});
+
 	it("verifies an omitted task agent and opens its retained artifact with the right owner", async () => {
 
 		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead", isTerminated: true, taskAgentArchived: true } } });

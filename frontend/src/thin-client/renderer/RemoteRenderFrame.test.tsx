@@ -14,6 +14,7 @@ beforeEach(async () => {
 	connect.mockImplementation(async (_url, hostId = "host") => ({ hostId, label: hostId, url: `http://${hostId}`, base: `http://127.0.0.1:4000/${hostId}-token` }));
 	await connectHost("http://host", "host");
 	await connectHost("http://child-host", "child-host");
+	vi.stubGlobal("fetch", vi.fn(async () => new Response("", { headers: { etag: '"revision"' } })));
 	renderUrl.mockReset().mockResolvedValue("http://ao-render-example.localhost:4000/");
 	// jsdom does not implement the native dialog lifecycle or keyboard cancel.
 	for (const method of ["showModal", "show", "close"]) {
@@ -93,7 +94,7 @@ it("routes a child artifact explicitly, independent of the open Chat owner", asy
 	const client = new QueryClient();
 	render(<QueryClientProvider client={client}><RemoteRenderFrame hostId="child-host" sessionId="archived-child" resource={{ artifactPath: "report.html", savedVersion: 2 }} title="Child report" /></QueryClientProvider>);
 	await screen.findByTitle("Child report");
-	expect(renderUrl).toHaveBeenCalledWith("child-host", "archived-child", { artifactPath: "report.html", savedVersion: 2 });
+	expect(renderUrl).toHaveBeenCalledWith("child-host", "archived-child", { artifactPath: "report.html", savedVersion: 2, entityTag: '"revision"' });
 });
 
 it("keeps an interactive frame mounted across repeated successful host checks", async () => {

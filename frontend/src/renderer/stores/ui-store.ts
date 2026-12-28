@@ -1,3 +1,4 @@
+import type { ArtifactSelection } from "../lib/artifact-inspector-state";
 import { create } from "zustand";
 import type { GroupRef } from "../components/TaskGroups";
 import { aoBridge } from "../lib/bridge";
@@ -103,6 +104,7 @@ export type GlobalToast = {
 export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "details">;
 
 export type WorkspaceFileOpenRequest = {
+	artifact?: ArtifactSelection;
 	sessionId: string;
 	/** Session that recorded an edit, when its tab shares another session's UI. */
 	sourceSessionId?: string;
@@ -372,7 +374,7 @@ export type UiState = {
 	requestNewTask: (projectId: string, hostId?: string, options?: NewTaskOptions) => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
-	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number, sourceSessionId?: string) => void;
+	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact" | ArtifactSelection, line?: number, sourceSessionId?: string) => void;
 	clearWorkspaceFileOpenRequest: (nonce: number) => void;
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
@@ -925,7 +927,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 				sessionId,
 				path,
 				...(hostId ? { hostId } : {}),
-				...(source ? { source } : {}),
+				...(typeof source === "object" ? { source: "artifact" as const, artifact: source } : source ? { source } : {}),
 				...(line ? { line } : {}),
 				...(sourceSessionId ? { sourceSessionId } : {}),
 				nonce: (state.workspaceFileOpenRequest?.nonce ?? 0) + 1,

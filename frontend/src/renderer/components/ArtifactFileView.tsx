@@ -1,3 +1,5 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
+import { ArtifactPage } from "./ArtifactPageFrame";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
@@ -32,7 +34,13 @@ function initialModeFor(path: string): FileViewMode {
  * artifact write endpoint) unless `readOnly`. Text selected in the rendered
  * markdown, a table, or a PDF page can be sent to the worker.
  */
-export function ArtifactFileView({
+export function ArtifactFileView(props: Parameters<typeof FileViewer>[0]) {
+	if (isHtmlArtifact(props)) return <ArtifactPage hostId={props.hostId} sessionId={props.sessionId} path={props.path}
+		title={props.artifactName} identity={props.rawUrl} />;
+	return <FileViewer {...props} />;
+}
+
+function FileViewer({
 	artifactName,
 	feedbackRequestKey,
 	initialEditing = false,

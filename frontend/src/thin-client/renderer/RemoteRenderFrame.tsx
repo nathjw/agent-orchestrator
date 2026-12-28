@@ -2,9 +2,8 @@ import { clientForSessionHost } from "../../renderer/lib/host-clients";
 import { useHtmlFrameAdmission } from "../../renderer/lib/html-frame-budget";
 import { connectionRevisionForHost, subscribeConnectedHosts } from "../../renderer/lib/host-clients";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { IsolatedPage } from "../../renderer/components/IsolatedPage";
 import type { RemoteRenderResource } from "../../main/render-resource";
-import { aoBridge } from "../../renderer/lib/bridge";
 import { useReferenceConnection } from "../../renderer/lib/use-artifact-reference";
 import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { Button } from "../../renderer/components/ui/button";
@@ -18,7 +17,8 @@ export function RemoteRenderFrame({
 	title,
 	height = 420,
 	onOpenArtifact,
-	availabilityUrl,
+	identity,
+	originalRender,
 }: {
 	hostId: string;
 	sessionId: string;
@@ -26,14 +26,15 @@ export function RemoteRenderFrame({
 	title: string;
 	height?: number;
 	onOpenArtifact?: () => void;
-	/** Trusted content route, checked without reading or republishing the document. */
-	availabilityUrl?: string;
+	/** Owner and revision identity, independent of the render URL. */
+	identity?: string;
+	originalRender?: { sessionId: string; renderId: string };
 }) {
 	const connection = useReferenceConnection(hostId);
 	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const [expanded, setExpanded] = useState(false);
     const [retention, setRetention] = useState<{ key: string; state: "saving" | "saved" | "failed" }>();
-    const retentionKey = JSON.stringify([hostId, sessionId, resource]);
+    const retentionKey = JSON.stringify([hostId, revision, sessionId, resource]);
     const save = async () => {
         if (!("renderId" in resource)) return;
         const key = retentionKey;
@@ -58,25 +59,6 @@ export function RemoteRenderFrame({
 		if (!expand) expandButton.current?.focus({ preventScroll: true });
 	};
 	useBackNavigation(expanded, () => resize(false), 200);
-	const remote = aoBridge.remotes as typeof aoBridge.remotes & {
-		renderUrl?: (hostId: string, sessionId: string, resource: RemoteRenderResource) => Promise<string>;
-	};
-	const page = useQuery({
-		queryKey: ["thin-render", hostId, connection, revision, sessionId, resource, availabilityUrl],
-		enabled: Boolean(admitted && connection && sessionId),
-		retry: 1,
-		queryFn: async ({ signal }) => {
-			if (!remote.renderUrl || !connection || !sessionId) throw new Error("Connect to this host to view the page.");
-			if (availabilityUrl) {
-				const response = await fetch(availabilityUrl, { signal, cache: "no-store" });
-				await response.body?.cancel();
-				if (!response.ok) throw new Error(`Page unavailable: HTTP ${response.status}`);
-			}
-			const url = await remote.renderUrl(hostId, sessionId, resource);
-			signal.throwIfAborted();
-			return url;
-		},
-	});
 	return (
 		<dialog
 			ref={frame}
@@ -106,28 +88,20 @@ export function RemoteRenderFrame({
 			</header>
 			{saveState === "failed" && <p role="status" className="px-3 text-xs">Artifact retention incomplete. The inline page is still available. Retry Save as artifact.</p>}
  {"artifactPath" in resource && <p className="m-0 border-b px-3 py-1 text-xs text-muted-foreground">Self-contained page preview. Sibling files and external resources are blocked.</p>}
-			{!admitted ? <p className="p-3 text-sm text-muted-foreground">{near ? "Preview limit reached. Close another page or open this file in Artifacts." : <button type="button" onClick={request}>Load page preview</button>}</p> : page.isError ? (
-				<p role="alert" className="p-3 text-sm">
-					Unable to load this page.{" "}
-					<button className="underline" onClick={() => void page.refetch()}>
-						Try again
-					</button>
-				</p>
-			) : !connection ? (
-				<p className="p-3 text-sm text-muted-foreground">Connect to this host to view the page.</p>
-			) : admitted && page.data ? (
+			{!admitted ? <p className="p-3 text-sm text-muted-foreground">{near ? "Preview limit reached. Close another page or open this file in Artifacts." : <button type="button" onClick={request}>Load page preview</button>}</p> : (
+				<IsolatedPage originalRender={originalRender} hostId={hostId} sessionId={sessionId} resource={resource} identity={identity}>{src =>
 				<div className={`bg-white p-2 ${expanded ? "min-h-0 flex-1" : ""}`} data-render-padding>
 					<iframe
+						key={JSON.stringify([hostId, revision, sessionId, resource, identity])}
 						title={title}
-						src={page.data}
+						src={src}
 						sandbox="allow-scripts"
 						referrerPolicy="no-referrer"
 						className="block size-full border-0 bg-white"
 						style={{ height: expanded ? "100%" : Math.max(180, Math.min(height, 2000)) }}
 					/>
 				</div>
-			) : (
-				<p className="p-3 text-sm text-muted-foreground">Loading page…</p>
+				}</IsolatedPage>
 			)}
 		</dialog>
 	);

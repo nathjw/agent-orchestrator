@@ -1,3 +1,4 @@
+import { LOCAL_HOST } from "../../lib/hosts";
 import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFrame";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, FileText, Loader2, Maximize2, WrapText } from "@/components/app-icons";
@@ -37,9 +38,7 @@ interface FramePage {
 	/** The file Save writes. */
 	fileName: string;
 	/**
-	 * The page on its own inline-artifact origin. When set, the frame loads it
-	 * from there with allow-same-origin, so its module scripts, fetches and
-	 * fonts work; the daemon refuses that origin, and it is not the app's.
+	 * A local page can have its own isolated inline-artifact origin.
 	 */
 	frameUrl?: string;
 	/**
@@ -133,7 +132,7 @@ function RenderDocument({
 			// Only while the reader is using this frame: a page can post on load.
 			if (document.activeElement !== frame || navigator.userActivation?.isActive === false) return;
 			const url = readRenderLinkRequest(event.data);
-			if (url) window.open(url, "_blank", "noopener,noreferrer");
+			if (url && !page.scrollable) window.open(url, "_blank", "noopener,noreferrer");
 			const image = readRenderImageRequest(event.data);
 			if (image) onOpenImageRef.current(image);
 		};
@@ -145,7 +144,8 @@ function RenderDocument({
 			ref={frameRef}
 			src={src}
 			title={page.title}
-			sandbox={page.frameUrl ? "allow-scripts allow-forms allow-same-origin" : "allow-scripts allow-forms"}
+			sandbox={page.scrollable ? "allow-scripts" : "allow-scripts allow-forms"}
+			referrerPolicy="no-referrer"
 			loading="lazy"
 			onLoad={postTheme}
 			className={cn("block w-full border-0", className)}
@@ -282,8 +282,8 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// The local daemon has no copy of a remote host's render, and the remote
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
-	if (remoteHost) {
-		return <RemoteRenderFrame hostId={source?.hostId ?? ""} sessionId={renderResourceOwner("render" in props ? props.render.path : props.artifact.url) ?? ""} title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
+	if (remoteHost || ("artifact" in props && props.artifact.savedVersion !== undefined)) {
+		return <RemoteRenderFrame hostId={source?.hostId ?? (remoteHost ? "" : LOCAL_HOST)} sessionId={renderResourceOwner("render" in props ? props.render.path : props.artifact.url) ?? ""} title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path, savedVersion:props.artifact.savedVersion, savedFingerprint:props.artifact.fingerprint}} />;
 	}
 	const save = () => {
 		setSaving(true);
@@ -377,14 +377,14 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 					<div className="flex h-8 shrink-0 items-center gap-1 ps-2 pe-9">
 						<DialogTitle className="min-w-0 flex-1 truncate text-subtitle">{page.title}</DialogTitle>
 						{wrapAction}
-						<RenderAction
+						{render && <RenderAction
 							label="View source"
 							aria-pressed={showSource}
 							className="aria-pressed:bg-muted"
 							onClick={() => setShowSource((current) => !current)}
 						>
 							<Code2 className="size-3.5" />
-						</RenderAction>
+						</RenderAction>}
 						<RenderAction
 							label="Save page"
 							disabled={saving}
@@ -410,7 +410,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 							</RenderAction>
 						) : null}
 					</div>
-					{!expanded ? null : showSource ? (
+					{!expanded ? null : render && showSource ? (
 						<RenderSource path={page.path} />
 					) : (
 						<RenderDocument page={page} displayMode="fullscreen" wrapContent={wrapContent} onOpenImage={openImage} className="max-h-[calc(100svh-8rem)]" />

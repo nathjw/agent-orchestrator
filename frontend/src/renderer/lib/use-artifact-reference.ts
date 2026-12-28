@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from "react";
+import { remoteRenderPath } from "../../main/render-resource";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { STANDALONE_WORKSPACE_ID, type SessionArtifact } from "../types/workspace";
@@ -65,23 +66,32 @@ export function useArtifactReference(reference: ResourceReference | undefined): 
 		: resolveResourceReference(reference, metadata.data.artifactFiles);
 	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
 	const artifact = resource?.kind === "artifact" ? artifactAtPath(metadata.data?.artifactFiles, resource.path) : undefined;
+	// Identity already scopes the owner, artifact and saved version number.
+	// Live edits can trigger a check for pruning without replacing a pinned page.
+	const saved = resource?.version.kind === "saved" ? resource.version : undefined;
+	const liveSource = JSON.stringify([resource?.version.currentFingerprint, artifact?.rawUrl]);
 	const content = useQuery({
-		queryKey: ["artifact-reference-content", owner.hostId, connection, revision, owner.sessionId, resource?.identity, resource?.path, resource?.version, artifact?.rawUrl],
+		queryKey: ["artifact-reference-content", owner.hostId, connection, revision, resource?.identity, resource?.path, saved ? saved.fingerprint : liveSource],
 		enabled: Boolean(resource && connection),
 		retry: false,
 		staleTime: Infinity,
+		refetchOnMount: saved ? "always" : true,
 		queryFn: async ({ signal }) => {
 			if (!resource || !connection) return null;
 			if (resource.kind === "attachment") return attachmentURL(connection, resource.sessionId, resource.path);
-			if (!artifact?.rawUrl) return null;
-			const savedVersion = resource.version.kind === "saved" ? resource.version.number : undefined;
-			if (savedVersion !== undefined) {
-				const { data, error } = await clientForSessionHost(owner.hostId).GET("/api/v1/sessions/{sessionId}/artifact-versions", {
+			if (!artifact) return null;
+			const savedVersion = saved?.number;
+			if (saved) {
+				const { data, error, response } = await clientForSessionHost(owner.hostId).GET("/api/v1/sessions/{sessionId}/artifact-versions", {
 					params: { path: { sessionId: owner.sessionId }, query: { path: resource.path } }, signal,
 				});
+				if (response && [401, 403, 404, 410].includes(response.status)) return null;
 				if (error) throw new Error("Unable to resolve saved version");
-				if (!data?.versions.some(version => version.version === savedVersion)) return null;
+				const version = data?.versions.find(version => version.version === savedVersion);
+				if (!version || (saved.fingerprint && saved.fingerprint !== version.fileFingerprint)) return null;
 			}
+			if (resource.mediaType === "html" && !artifact.rawUrl) return connection + remoteRenderPath(owner.sessionId, { artifactPath: resource.path, savedVersion });
+			if (!artifact.rawUrl) return null;
 			const raw = owner.hostId === LOCAL_HOST ? artifact.rawUrl : await aoBridge.remotes.previewUrl(owner.hostId, owner.sessionId, artifact.rawUrl);
 			signal.throwIfAborted();
 			const url = artifactContentUrl(owner.sessionId, resource.path, raw, savedVersion);
@@ -91,7 +101,16 @@ export function useArtifactReference(reference: ResourceReference | undefined): 
 			return contentUrl.toString();
 		},
 	});
-	if (resource && content.isError) resolution = { status: "error" };
+	const sourceToWatch = saved && liveSource;
+	const previousSource = useRef(sourceToWatch);
+	const { refetch } = content;
+	useEffect(() => {
+		if (sourceToWatch && previousSource.current && previousSource.current !== sourceToWatch) {
+			void refetch({ cancelRefetch: false });
+		}
+		previousSource.current = sourceToWatch;
+	}, [sourceToWatch, refetch]);
+	if (resource && content.isError && !(saved && content.data)) resolution = { status: "error" };
 	else if (resource && content.isPending) resolution = { status: "loading" };
 	else if (resource && !content.data) resolution = { status: "unavailable", reason: resource.version.kind === "saved" ? "unsupported-version" : "missing" };
 	return {

@@ -406,18 +406,18 @@ describe("artifact activity", () => {
 
 	const artifactFrame = () => screen.getByTitle("Q3 (final).html") as HTMLIFrameElement;
 
-	it("frames the artifact from its own inline origin, same-origin there, when the session lists one", () => {
+	it("frames the artifact from its own inline origin, with scripts only, when the session lists one", () => {
 		const inlineUrl = "http://ao-inline-artifact.x.localhost:3001/q3/Q3%20(final).html";
 		renderArtifact([{ ...sessionArtifact("q3/Q3 (final).html"), inlineUrl }]);
 		expect(artifactFrame().getAttribute("src")).toMatch(/^http:\/\/ao-inline-artifact\.x\.localhost:3001\/q3\/Q3%20\(final\)\.html#ao-theme=/);
-		expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-same-origin");
+		expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts");
 	});
 
 	it("never frames an inline URL off the inline-artifact origin with allow-same-origin", () => {
 		// allow-same-origin on the app's own origin would let the page script the app.
 		for (const inlineUrl of ["http://localhost:5173/q3/x.html", "app://renderer/x.html", "http://ao-inline-artifact.x.example/x.html"]) {
 			const { unmount } = renderArtifact([{ ...sessionArtifact("q3/Q3 (final).html"), inlineUrl }]);
-			expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+			expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts");
 			expect(artifactFrame().getAttribute("src")).toMatch(/^http:\/\/127\.0\.0\.1:3001\/api\/v1\/sessions\/proj-1\/artifact-files\//);
 			unmount();
 		}
@@ -431,7 +431,7 @@ describe("artifact activity", () => {
 
 	it("frames the artifact sandboxed, from the artifact route, at 400 until the page reports its height", () => {
 		renderArtifact();
-		expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+		expect(artifactFrame().getAttribute("sandbox")).toBe("allow-scripts");
 		expect(artifactFrame().getAttribute("src")).toMatch(
 			/^http:\/\/127\.0\.0\.1:3001\/api\/v1\/sessions\/proj-1\/artifact-files\/q3\/Q3%20%28final%29\.html#ao-theme=/,
 		);
@@ -471,7 +471,7 @@ describe("artifact activity", () => {
 	it("heads the dialog with the artifact's name and has no Save as artifact", async () => {
 		const { dialog } = await expandArtifact([sessionArtifact("other.html")]);
 		expect(within(dialog).getByRole("heading", { name: "Q3 (final).html" })).toBeInTheDocument();
-		for (const name of ["View source", "Save page", "Close"]) {
+		for (const name of ["Save page", "Close"]) {
 			expect(within(dialog).getByRole("button", { name })).toBeInTheDocument();
 		}
 		expect(within(dialog).queryByRole("button", { name: "Save as artifact" })).toBeNull();
@@ -528,7 +528,7 @@ describe("artifact activity", () => {
 		}
 	});
 
-	it("reads the source and saves the served page under the artifact's name", async () => {
+	it("omits source mode and saves the served page under the artifact's name", async () => {
 		const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("<p>report</p>"));
 		const original = { createObjectURL: URL.createObjectURL, revokeObjectURL: URL.revokeObjectURL };
 		const revoked = vi.fn();
@@ -539,9 +539,7 @@ describe("artifact activity", () => {
 		});
 		try {
 			const { user, dialog } = await expandArtifact();
-			await user.click(within(dialog).getByRole("button", { name: "View source" }));
-			expect(await within(dialog).findByText("<p>report</p>")).toBeInTheDocument();
-			expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3001${url}?source=1`, expect.anything());
+			expect(within(dialog).queryByRole("button", { name: "View source" })).toBeNull();
 			await user.click(within(dialog).getByRole("button", { name: "Save page" }));
 			await waitFor(() => expect(revoked).toHaveBeenCalledWith("blob:artifact"));
 			expect(fetch).toHaveBeenCalledWith(`http://127.0.0.1:3001${url}`, expect.anything());

@@ -1,3 +1,4 @@
+import { MAX_HTML_ARTIFACT_BYTES } from "../shared/html-artifact";
 import { remoteRenderPath, REMOTE_RENDER_CSP, type RemoteRenderResource } from "./render-resource";
 import {
 	createServer,
@@ -48,7 +49,7 @@ export type ActiveProxy = {
 	close: () => Promise<void>;
 };
 
-type PreviewTarget = { sessionId: string; kind: "static" | "artifact" | "render"; entry: string };
+type PreviewTarget = { sessionId: string; kind: "static" | "artifact" | "render"; entry: string; entityTag?: string };
 
 // What both loopback servers hand the shared handler: HTTP/1.1 requests from
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
@@ -59,6 +60,33 @@ type ProxyResponse = Writable & {
 	writeHead(status: number, headers?: OutgoingHttpHeaders): unknown;
 	flushHeaders?: () => void;
 };
+
+function unavailablePage(res: ProxyResponse) {
+	if (res.headersSent || res.destroyed) return;
+	res.writeHead(409, { "content-type": "text/plain", "cache-control": "no-store", "content-security-policy": REMOTE_RENDER_CSP });
+	res.end("Page unavailable. Reopen the artifact to try again.");
+}
+
+// Without a declared length, withhold the entire document until it fits.
+// Even the first chunk could contain a script that Chromium would execute.
+async function sendBoundedPage(res: ProxyResponse, headers: OutgoingHttpHeaders, body: Readable, cutOff?: () => boolean) {
+	const chunks: Buffer[] = [];
+	let size = 0;
+	try {
+		for await (const chunk of body) {
+			size += chunk.length;
+			if (size > MAX_HTML_ARTIFACT_BYTES) return unavailablePage(res);
+			chunks.push(chunk);
+		}
+		if (cutOff?.()) return unavailablePage(res);
+	} catch {
+		return unavailablePage(res);
+	}
+	if (res.destroyed || res.headersSent) return;
+	res.writeHead(200, { ...headers, "content-length": size });
+	for (const chunk of chunks) res.write(chunk);
+	res.end();
+}
 
 // The HTTP/2 session could not carry this host's requests (no HTTP/2 on the
 // host or an intermediary, or the session failed); HTTP/1.1 takes over.
@@ -250,6 +278,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			delete out["sec-fetch-mode"];
 			delete out["sec-fetch-dest"];
 		}
+		// The document budget applies to the bytes Chromium interprets.
+		if (previewKind === "render") out["accept-encoding"] = "identity";
 		out.host = upstream.host;
 		out.authorization = `Bearer ${entry.password}`;
 		if (entry.hostId) out["x-ao-expected-host-id"] = entry.hostId;
@@ -518,12 +548,27 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		status: number,
 		upstreamHeaders: IncomingHttpHeaders,
 		body: Readable,
-		method: string | undefined,
+		req: ProxyRequest,
 		path: string,
 		kind?: PreviewTarget["kind"],
 		// For an HTTP/2 body: whether its stream was cut off rather than finished.
 		cutOff?: () => boolean,
 	): void => {
+		const method = req.method;
+		if (kind === "render") {
+			// A file may have been replaced or pruned since the availability check.
+			// Never promote an error body or redirect to an executable document.
+			const host = req.headers.host ?? (req as Http2ServerRequest).authority;
+			const expected = previewHosts.get(host.toLowerCase().replace(/:\d+$/, ""))?.entityTag;
+			const encoding = upstreamHeaders["content-encoding"];
+			const length = upstreamHeaders["content-length"];
+			if (status !== 200 || (expected && upstreamHeaders.etag !== expected)
+				|| (encoding !== undefined && encoding.toLowerCase() !== "identity")
+				|| (length !== undefined && (!/^\d+$/.test(length) || Number(length) > MAX_HTML_ARTIFACT_BYTES))) {
+				body.destroy();
+				return unavailablePage(res);
+			}
+		}
 		// HTTP/2 carries only 200-599 as a final status: writeHead would throw on
 		// the rest (a dev server's 999, say), so those are the host's failure.
 		if (!(status >= 200 && status <= 599)) {
@@ -580,6 +625,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		if (!vary.some((value) => value === "*" || value.toLowerCase() === "origin")) vary.push("origin");
 		Object.assign(headers, corsHeaders, { vary: vary.join(", ") });
 		if (kind !== undefined) delete headers["set-cookie"];
+		if (kind === "render" && method !== "HEAD" && headers["content-length"] === undefined) {
+			void sendBoundedPage(res, headers, body, cutOff);
+			return;
+		}
 		res.writeHead(status, headers);
 		// Node holds the header block until the first body byte or an explicit
 		// flush. An SSE upstream (GET /api/v1/events) can go arbitrarily long
@@ -611,7 +660,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				path,
 				headers: forwardHeaders(req.headers, kind),
 			},
-			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req.method, path, kind),
+			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req, path, kind),
 		);
 		proxied.setTimeout(0);
 		proxied.on("error", (error: Error) => answerUpstreamFailure(res, error, req.method, path, kind));
@@ -690,7 +739,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			// The stream's own destroyed flag can't tell: when a small answer's
 			// close lands in the same read as its headers (as through the
 			// tunnel), Node destroys the finished stream before "end".
-			relayResponse(res, Number(responseHeaders[":status"]), responseHeaders as IncomingHttpHeaders, upstreamStream, req.method, path, kind,
+			relayResponse(res, Number(responseHeaders[":status"]), responseHeaders as IncomingHttpHeaders, upstreamStream, req, path, kind,
 				() => session.destroyed || upstreamStream.rstCode !== http2Constants.NGHTTP2_NO_ERROR);
 		});
 		upstreamStream.on("error", (error: Error) => {
@@ -849,11 +898,15 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		base: `http://127.0.0.1:${port}/${token}`,
 		renderUrl: (sessionId, resource) => {
 			const entry = remoteRenderPath(sessionId, resource);
-			let host = renderHosts.get(entry);
+			const entityTag = "artifactPath" in resource
+				? resource.savedFingerprint ? `"${resource.savedFingerprint}"` : resource.entityTag
+				: undefined;
+			const key = JSON.stringify([entry, entityTag]);
+			let host = renderHosts.get(key);
 			if (!host) {
 				host = `ao-render-${randomBytes(16).toString("hex")}.localhost`;
-				renderHosts.set(entry, host);
-				previewHosts.set(host, { sessionId, kind: "render", entry });
+				renderHosts.set(key, host);
+				previewHosts.set(host, { sessionId, kind: "render", entry, entityTag });
 			}
 			return `http://${host}:${port}/`;
 		},

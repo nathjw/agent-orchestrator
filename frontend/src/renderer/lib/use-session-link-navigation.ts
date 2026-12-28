@@ -1,5 +1,5 @@
 import { referenceOwnerQuery } from "./use-artifact-reference";
-import { artifactReference, resolveResourceReference } from "./artifact-reference";
+import { artifactSelection, artifactReference, resolveResourceReference } from "./artifact-reference";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, type RouterHistory } from "@tanstack/react-router";
 import { useCallback, useSyncExternalStore } from "react";
@@ -96,7 +96,7 @@ export function useSessionLinkNavigation(sourceHostId?: string): (url: string) =
 					if (!session) throw new Error("Unverified session");
 					const result = resolveResourceReference(reference, session.artifactFiles);
 					const path = result.status === "resolved" ? result.resource.path : artifact.path;
-					requestWorkspaceFileOpen(session.id, path, remoteHostId, "artifact");
+					requestWorkspaceFileOpen(session.id, path, remoteHostId, result.status === "resolved" ? artifactSelection(result.resource) : "artifact");
 					if (session.taskParentId) openTaskAgentArtifact(router.history, remoteHostId, session.projectId, session.taskParentId, session.id);
 					else navigateToSession(target.projectId, session.id, remoteHostId);
 				} catch {

@@ -61,5 +61,5 @@ export function authoredArtifacts(text: string, math = false): AuthoredArtifact[
 }
 /** Live replacements are separate presentations, as are saved versions, hosts and owners. */
 export function presentationIdentity(resource: ResolvedResource): string {
-	return JSON.stringify([resource.identity, resource.version.kind === "live" ? resource.version.currentFingerprint : resource.version.number]);
+	return JSON.stringify([resource.identity, resource.version.kind === "live" ? resource.version.currentFingerprint : [resource.version.number, resource.version.fingerprint]]);
 }

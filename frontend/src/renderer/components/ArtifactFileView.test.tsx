@@ -8,13 +8,13 @@ import { sessionUiKey } from "../lib/hosts";
 import { aoBridge } from "../lib/bridge";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
-import { HTML_INLINE_BYTES, HTML_SOURCE_PAGE_BYTES } from "../lib/artifact-text";
 
 const { postMock, putMock, remotePostMock } = vi.hoisted(() => ({ postMock: vi.fn(), putMock: vi.fn(), remotePostMock: vi.fn() }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock },
 	apiErrorMessage: (error: unknown, fallback?: string) => error instanceof Error ? error.message : fallback ?? "error",
+	subscribeApiBaseUrl: () => () => {},
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 }));
 vi.mock("../lib/host-clients", async (importOriginal) => ({
@@ -234,35 +234,11 @@ describe("ArtifactFileView", () => {
 		expect(document.querySelector("code")).toHaveTextContent("");
 	});
 
-	it("previews arbitrarily large HTML in bounded source sections instead of rejecting it", async () => {
-
-		const cancel = vi.fn(), chunk = new Uint8Array(16 * 1024).fill(97), ranges: number[] = [];
-		let pulls = 0;
-		let revision = "";
-		fetchMock.mockImplementation(async (_url, init?: RequestInit) => {
-			const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(init?.headers).get("Range") ?? "");
-			if (!range) {
-				let requestPulls = 0;
-				return new Response(new ReadableStream({ pull(controller) { pulls++; if (++requestPulls > HTML_INLINE_BYTES / chunk.length + 8) controller.error(new Error("Exceeded controlled test stream")); else controller.enqueue(chunk); }, cancel }), { headers: { "content-length": String(2 ** 40) } });
-			}
-			const start = Number(range[1]), end = Number(range[2]); ranges.push(start);
-			return new Response(`${revision}Section ${start / HTML_SOURCE_PAGE_BYTES + 1}\n`.padEnd(end - start + 1, "."), { status: 206, headers: { "content-range": `bytes ${start}-${end}/${2 ** 40}` } });
-		});
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		renderWithQuery(<ArtifactFileView artifactName="large.html" path="large.html" rawUrl="http://ao-api-token.localhost:4000/large.html?source=artifact&raw=true" sessionId="sess-1" />, client);
-		await waitFor(() => expect(screen.getByLabelText("large.html").textContent).toContain("Section 1"));
-		expect(screen.queryByText(/too large to preview/i)).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Edit file" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Next section" }));
-		await waitFor(() => expect(screen.getByLabelText("large.html").textContent).toContain("Section 2"));
-		revision = "Updated ";
-		await act(async () => { await client.refetchQueries({ queryKey: ["session-artifact-file"] }); });
-		await waitFor(() => expect(screen.getByLabelText("large.html").textContent).toContain("Updated Section 2"));
-		expect(ranges).toEqual([0, HTML_SOURCE_PAGE_BYTES, HTML_SOURCE_PAGE_BYTES]);
-		expect(cancel).toHaveBeenCalledTimes(2);
-		expect(pulls).toBeLessThanOrEqual(2 * (HTML_INLINE_BYTES / chunk.length + 2));
-		expect(screen.getByLabelText("large.html").textContent!.length).toBeLessThanOrEqual(HTML_SOURCE_PAGE_BYTES + 3);
-		client.clear();
+	it.each(["large.html", "nested/chart.HTM"])("keeps %s out of source and edit panes without a renderer", async path => {
+		renderWithQuery(<ArtifactFileView initialEditing artifactName={path} path={path} rawUrl={RAW_URL} sessionId="sess-1" />);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Page unavailable");
+		expect(document.querySelector("pre, code, textarea, iframe")).toBeNull();
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("bounds oversized artifact reads and marks the content truncated", async () => {

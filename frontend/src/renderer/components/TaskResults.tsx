@@ -1,3 +1,5 @@
+import { OpenLibraryArtifact, type ArtifactSelection } from "../lib/artifact-inspector-state";
+import { artifactSelection } from "../lib/artifact-reference";
 import { ChevronRight, Package } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { ArtifactVersionPreview } from "./ArtifactHistory";
@@ -229,9 +231,14 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 		savedFingerprint: ref.fingerprint,
 	});
 	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
+	const openLibrary = useContext(OpenLibraryArtifact);
+	const openArtifact = (selection: ArtifactSelection) => {
+		if (openLibrary) openLibrary(ref.sessionId!, selection);
+		else useUiStore.getState().requestWorkspaceFileOpen(ref.sessionId!, selection.path, hostId, selection);
+	};
 	const open = () => {
 		// Verified metadata survives a pruned saved version; never fall back to the authored path.
-		if (artifact) useUiStore.getState().requestWorkspaceFileOpen(ref.sessionId!, artifact.path, hostId, "artifact");
+		if (artifact) openArtifact({ projectId: ref.projectId, path: artifact.path, artifactId: artifact.id });
 	};
 	const [versionOpen, setVersionOpen] = useState(false);
 	const label = ref.caption || artifact?.name || ref.reference;
@@ -249,6 +256,10 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 							{label} · {`Saved version ${ref.version}`}
 						</DialogTitle>
 						<ArtifactVersionPreview
+							kind={artifact?.kind}
+							projectId={resource.projectId}
+							artifactId={resource.artifactId}
+							savedFingerprint={ref.fingerprint}
 							rawUrl={contentUrl}
 							hostId={hostId}
 							path={resource.path}
@@ -272,7 +283,7 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 					contentUrl={contentUrl}
 					label={label}
 					standalone={primary || resolution.resource.mediaType === "image"}
-					onOpen={open}
+					onOpen={() => openArtifact(artifactSelection(resolution.resource))}
 				>
 					{link}
 				</ArtifactLinkMedia>

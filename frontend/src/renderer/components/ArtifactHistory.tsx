@@ -1,3 +1,5 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
+import { ArtifactPage } from "./ArtifactPageFrame";
 import { useState } from "react";
 import { History, LoaderCircle, User } from "@/components/app-icons";
 import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type ArtifactVersionSummary } from "../hooks/useArtifactVersions";
@@ -94,7 +96,7 @@ export function ArtifactHistoryMenu({
 	/** The session's agent, shown for versions recorded before their own agent was kept. */
 	fallbackHarness: string;
 	hostId?: string;
-	onSelect: (version: number | null) => void;
+	onSelect: (version: number | null, fingerprint?: string) => void;
 	path: string;
 	/** The previewed version; null is the live file. */
 	selectedVersion: number | null;
@@ -141,7 +143,7 @@ export function ArtifactHistoryMenu({
 								fallbackHarness={fallbackHarness}
 								key={version.version}
 								login={login}
-								onSelect={() => onSelect(isCurrent ? null : version.version)}
+								onSelect={() => isCurrent ? onSelect(null) : onSelect(version.version, version.fileFingerprint)}
 								restoredNote={restoredNoteOf(version)}
 								selected={isCurrent ? selectedVersion === null : selectedVersion === version.version}
 								version={version}
@@ -170,11 +172,15 @@ export function ArtifactHistoryMenu({
  * A saved version shown read-only in place of the live file, with the actions
  * that leave it: restore it, or go back to the current file. Markdown renders,
  * a local image, PDF, video or audio file plays as the live file does, and
- * anything else, HTML included for now, shows as source. A long version shows only its
+ * HTML uses the isolated document route. A long text version shows only its
  * start, and a restore still writes all of it.
  */
 export function ArtifactVersionPreview({
 	artifactOrigin,
+	kind,
+	artifactId,
+	projectId,
+	savedFingerprint,
 	hostId,
 	onBack,
 	onRestore,
@@ -186,6 +192,10 @@ export function ArtifactVersionPreview({
 	version,
 }: {
 	artifactOrigin?: string;
+	kind?: string;
+	artifactId?: string;
+	projectId?: string;
+	savedFingerprint?: string;
 	hostId?: string;
 	onBack: () => void;
 	/** Absent when this person only views the file. */
@@ -198,17 +208,20 @@ export function ArtifactVersionPreview({
 	sessionId: string;
 	version: number;
 }) {
+	const html = isHtmlArtifact({ path, kind });
 	const media = fileMediaKind(path);
 	// A media version is loaded by its viewer, so only its row is read here.
-	const query = useArtifactVersion({ hostId, path, sessionId, version: media ? null : version });
-	const versions = useArtifactVersions({ enabled: Boolean(media), hostId, path, sessionId });
-	const createdAt = media ? versions.data?.find((item) => item.version === version)?.createdAt : query.data?.createdAt;
+	const query = useArtifactVersion({ hostId, path, sessionId, version: media || html ? null : version });
+	const versions = useArtifactVersions({ enabled: Boolean(media || html), hostId, path, sessionId });
+	const row = versions.data?.find((item) => item.version === version);
+	const available = row && !versions.isError && (!savedFingerprint || savedFingerprint === row.fileFingerprint);
+	const createdAt = media || html ? available ? row.createdAt : undefined : query.data?.createdAt;
 	const markdown = /\.(md|markdown)$/i.test(path);
 	return (
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">
-					{createdAt ? `Viewing the version from ${formatVersionTime(createdAt)}` : ""}
+					{html ? `Saved version ${version}` : createdAt ? `Viewing the version from ${formatVersionTime(createdAt)}` : ""}
 				</span>
 				{restoreError ? <span className="truncate text-caption text-destructive">{restoreError}</span> : null}
 				<Button onClick={onBack} size="sm" type="button" variant="ghost">
@@ -221,7 +234,12 @@ export function ArtifactVersionPreview({
 					</Button>
 				) : null}
 			</div>
-			{media ? (
+			{html ? versions.isPending ? <PanelMessage>Loading page…</PanelMessage> : !available ? (
+				<PanelMessage action={<Button onClick={() => void versions.refetch()}>Try again</Button>}>Saved page unavailable.</PanelMessage>
+			) : (
+				<ArtifactPage hostId={hostId} sessionId={sessionId} path={path} title={path.split("/").at(-1)!}
+					savedVersion={version} savedFingerprint={row.fileFingerprint} identity={JSON.stringify([projectId, artifactId, path])} />
+			) : media ? (
 				<div className="flex min-h-0 flex-1 flex-col">
 					<FileMediaPreview hostId={hostId} kind={media} path={path} sessionId={sessionId} source={{ kind: "artifact", rawUrl, savedVersion: version }} version={version} />
 				</div>

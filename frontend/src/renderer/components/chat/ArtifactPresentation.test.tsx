@@ -1,3 +1,4 @@
+import { useUiStore } from "../../stores/ui-store";
 import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import type { components } from "../../../api/schema";
 import * as taskResults from "../TaskResults";
@@ -41,8 +42,8 @@ beforeEach(async () => {
 	vi.stubGlobal("IntersectionObserver", class { constructor(private cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); } disconnect() {} unobserve() {} });
 });
 afterEach(async () => { cleanup(); client.clear(); await hosts.disconnectHost("host"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-function view(items: ConversationItem[], tiles = false, safeOrigin = false) {
-	return <QueryClientProvider client={client}><ChatLinkProvider sessionLinkHostId="host" onSessionLinkOpen={vi.fn()}>
+function view(items: ConversationItem[], tiles = false, safeOrigin = false, onOpen = vi.fn()) {
+	return <QueryClientProvider client={client}><ChatLinkProvider sessionLinkHostId="host" onSessionLinkOpen={onOpen}>
 		<ChatImageSourceProvider hostId="host" projectId="project" sessionId="owner" remoteHost artifacts={files}>
 		<TurnArtifactPresentations items={safeOrigin ? [] : items}>
 			{items.map(item => item.kind === "message" ? <ArtifactMessage.Provider key={item.id} value={item.id}><ChatMarkdown text={item.text} streaming={item.streaming} safeOrigin={safeOrigin} /></ArtifactMessage.Provider> : item.kind === "activity" ? <ActivityRow key={item.id} activity={item} /> : null)}
@@ -191,7 +192,7 @@ it.each(["completed", "interrupted"] as const)("keeps repeated final image and p
 
 it("shows pinned image evidence once beside its repeated live link and offers View latest", async () => {
  files = [{ ...file("before.png"), sha256: "sha" }];
- get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { versions: [{ version: 1 }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
+ get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
  const event = { kind: "activity", id: "explicit", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof", detail: { event: "artifact", artifact: { artifactId: "before.png", savedVersion: 1, fingerprint: "sha", name: "Proof", path: "before.png", url: "/api/v1/sessions/owner/artifact-files/before.png" } } } as ConversationItem;
  render(view([event, message(`[Again](${href("before.png")})`)]));
  await screen.findByRole("button", { name: "Open image: Proof" });
@@ -200,10 +201,12 @@ it("shows pinned image evidence once beside its repeated live link and offers Vi
  expect(screen.getByRole("button", { name: "View latest" })).toBeVisible();
  expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
 });
-it("a retained render owns the visual when its canonical link is repeated", async () => {
+it("keeps the original render when the unsnapshotted copy has been edited", async () => {
+ files = [{ ...file("page.html"), sha256: "edited" }];
  const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept", detail: { event: "render", render: { id: "r1", title: "Kept page", height: 400, path: "/api/v1/sessions/owner/renders/r1", artifact: { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 0 } } } } as ConversationItem;
  render(view([event, message(`[Again](${href("page.html")})`)]));
  await screen.findByTitle("Kept page");
+ expect(bridge.renderUrl).toHaveBeenCalledExactlyOnceWith("host", "owner", { renderId: "r1" });
  expect(document.querySelectorAll("iframe")).toHaveLength(1);
  expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
 });
@@ -215,4 +218,101 @@ it("curated results suppress matching previews without requiring an active prese
  await waitFor(()=>expect(screen.queryByTestId("thumbnail")).toBeNull());
  expect(screen.getByRole("link",{name:"Before"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"Open image: Before"})).toBeNull();
+});
+
+it.each(["bare", "markdown"])("resolves a %s AO link to the nested mixed-case HTML page", async style => {
+	const path = "nested/Bridge report.HTM";
+	files = [file(path)];
+	const url = href("nested/Bridge%20report.HTM");
+	const open = vi.fn();
+	render(view([message(style === "bare" ? url : `[Report](${url})`)], false, false, open));
+	const link = await screen.findByRole("link");
+	expect(link).toHaveAttribute("href", url);
+	fireEvent.click(link);
+	expect(open).toHaveBeenCalledWith(url);
+	if (style === "bare") return;
+	await waitFor(() => expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", { artifactPath: path }));
+	expect(document.querySelectorAll("iframe")).toHaveLength(1);
+});
+
+function retainedPage() {
+	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
+	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
+		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	return { artifact, event };
+}
+
+it("opens a retained render at its pinned version and fingerprint", async () => {
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } }
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
+	const { artifact, event } = retainedPage();
+	render(view([event]));
+	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
+	expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", expect.objectContaining({ artifactPath: artifact.path, savedVersion: 1, savedFingerprint: "sha" }));
+	fireEvent.click(screen.getByRole("button", { name: "Open in Artifacts" }));
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "owner", hostId: "host",
+		artifact: { artifactId: artifact.artifactId, projectId: "project", path: artifact.path, savedVersion: 1, savedFingerprint: "sha" } });
+});
+
+it("keeps expanded v1 mounted across live edits until pruning is confirmed", async () => {
+	const saved = { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } };
+	const pending = Promise.withResolvers<typeof saved>();
+	const versions = vi.fn().mockResolvedValueOnce(saved).mockReturnValueOnce(pending.promise).mockResolvedValue({ data: { versions: [] } });
+	get.mockImplementation(async route => route.endsWith("/artifact-versions") ? versions()
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
+	files = [{ ...file("page.html"), sha256: "live-v2" }];
+	render(view([retainedPage().event]));
+	const frame = await screen.findByTitle("Kept page");
+	const dialog = frame.closest("dialog")!;
+	dialog.close = () => { dialog.open = false; };
+	dialog.showModal = () => { dialog.open = true; };
+	fireEvent.click(screen.getByRole("button", { name: "Expand preview" }));
+	const refresh = async (sha256: string) => {
+		files = [{ ...files[0], sha256 }];
+		await act(async () => { await client.invalidateQueries({ queryKey: ["artifact-reference-owner"] }); });
+	};
+	await refresh("live-v3");
+	await waitFor(() => expect(versions).toHaveBeenCalledTimes(2));
+	expect(screen.getByRole("dialog", { name: "Kept page" })).toContainElement(frame);
+	await act(async () => pending.resolve(saved));
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.getByRole("dialog", { name: "Kept page" })).toContainElement(frame);
+	expect(bridge.renderUrl).toHaveBeenCalledTimes(1);
+
+	await refresh("live-v4");
+	await waitFor(() => expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", { renderId: "r1" }));
+	expect(frame).not.toBeInTheDocument();
+});
+
+it.each(["deleted", "pruned", "expired during load"])("uses the stored render when its retained page is %s", async reason => {
+	files = reason === "deleted" ? [] : [file("page.html")];
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: reason === "pruned" ? [] : [{ version: 1, fileFingerprint: "sha" }] } }
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { status: 410 }));
+	const { event } = retainedPage();
+	render(view([event]));
+	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
+	expect(bridge.renderUrl).toHaveBeenCalledExactlyOnceWith("host", "owner", { renderId: "r1" });
+});
+
+it.each(["renamed", "replaced"])("offers View latest only for the verified ID after a pruned event is %s", async scenario => {
+	files = [file("old.html")];
+	if (scenario === "renamed") files.push({ ...file("new.html"), id: "original", previousPaths: ["old.html"] });
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: [] } } : { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	const artifact = { artifactId: "original", savedVersion: 1, fingerprint: "sha", name: "Evidence", path: "old.html", url: "/api/v1/sessions/owner/artifact-files/old.html" };
+	const event = { kind: "activity", id: "proof", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof",
+		detail: { event: "artifact", artifact } } as ConversationItem;
+	render(view([event]));
+	await screen.findByRole("button", { name: "Preview unavailable · Retry" });
+	if (scenario === "renamed") {
+		fireEvent.click(await screen.findByRole("button", { name: "View latest" }));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ hostId: "host", sessionId: "owner", artifact: { projectId: "project", artifactId: "original", path: "new.html" } });
+		expect(useUiStore.getState().workspaceFileOpenRequest?.artifact?.savedVersion).toBeUndefined();
+	} else expect(screen.queryByRole("button", { name: "View latest" })).toBeNull();
+	expect(bridge.renderUrl).not.toHaveBeenCalled();
 });

@@ -14,6 +14,16 @@ const { frontend } = workflow.jobs;
 const androidJobs = ["android-browser", "android-pairing", "android-adaptive", "android-upgrade"];
 const commands = (id: string) => workflow.jobs[id].steps.flatMap(step => step.run?.trim().split("\n") ?? []);
 
+it("builds the Windows thin client before exercising live and saved HTML in Electron", () => {
+	const job = workflow.jobs["desktop-html"];
+	expect(job).toHaveProperty("runs-on", "windows-2025");
+	const build = job.steps.findIndex(step => step.run === "npm --prefix frontend run thin:package");
+	const smoke = job.steps.findIndex(step => step.run === "npm --prefix frontend run thin:smoke");
+	expect(build).toBeGreaterThan(-1);
+	expect(smoke).toBeGreaterThan(build);
+	expect(job.steps[smoke]).toMatchObject({ env: { AO_THIN_SMOKE_LARGE_HTML_ONLY: "1" } });
+});
+
 describe("required Android PR checks", () => {
 	it.runIf(process.platform === "linux")("uses the SDK adb and stops if device discovery fails", () => {
 		const sdk = mkdtempSync(join(tmpdir(), "ao sdk-"));
@@ -223,11 +233,11 @@ describe("required Android PR checks", () => {
 			expect(runs.filter(line => line.startsWith("bash android/emulator-smoke.sh "))).toHaveLength(1);
 		}
 		expect(frontend.name).toBe("Frontend");
-		expect(frontend.needs).toEqual(["frontend-build", "frontend-tests", "journeys", ...androidJobs]);
+		expect(frontend.needs).toEqual(["frontend-build", "desktop-html", "frontend-tests", "journeys", ...androidJobs]);
 		expect(frontend.if).toBe("always()");
 	});
 
-	it.runIf(process.platform === "linux").each(androidJobs)("requires success from %s", id => {
+	it.runIf(process.platform === "linux").each(["desktop-html", ...androidJobs])("requires success from %s", id => {
 		for (const result of ["success", "failure", "skipped", "cancelled"]) {
 			const gate = frontend.steps[0].run!.replace(/\$\{\{ needs\.([\w-]+)\.result \}\}/g,
 				(_, job) => job === id ? result : "success");

@@ -1,3 +1,4 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ChevronDown, Copy, Download, Ellipsis, ExternalLink, FolderOpen, MoreVertical, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from "@/components/app-icons";
@@ -114,7 +115,7 @@ export function ArtifactActionsMenu({
 			setCopyError(error instanceof Error ? error.message : String(error));
 		}
 	};
-	const copyable = !fileMediaKind(artifact.path);
+	const copyable = !isHtmlArtifact(artifact) && !fileMediaKind(artifact.path);
 
 	const error = open.error?.message || browser.error?.message || copyError || download.error;
 	const resetOpen = open.reset;
@@ -153,7 +154,7 @@ export function ArtifactActionsMenu({
 		<>
 			{sidebar ? (
 				<>
-					{onEdit && !fileMediaKind(artifact.path) ? (
+					{onEdit && !isHtmlArtifact(artifact) && !fileMediaKind(artifact.path) ? (
 						<Button aria-label={`Edit file: ${artifact.name}`} className={actionClassName} onClick={onEdit} size="icon-sm" type="button" variant="quiet">
 							<Pencil aria-hidden="true" className="size-icon-sm" />
 						</Button>

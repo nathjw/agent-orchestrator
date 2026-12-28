@@ -225,17 +225,8 @@ function renderWithQuery(ui: React.ReactElement) {
 }
 
 describe("artifactExcerpt", () => {
-	it("bounds thin HTML parsing even when given a cached complete document", () => {
-
-		const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
-		try {
-			artifactExcerpt("html", "<p>Report</p>" + "x".repeat(70_000));
-			expect(parse.mock.calls[0][0].length).toBeLessThanOrEqual(64 * 1024);
-		} finally { parse.mockRestore(); vi.unstubAllEnvs(); }
-	});
-	it("reads an html page's visible text without scripts or styles", () => {
-		const html = "<html><head><title>Q3 plan</title><style>p{}</style></head><body><script>alert(1)</script><p>Ship   links</p></body></html>";
-		expect(artifactExcerpt("html", html)).toBe("Q3 plan\nShip links");
+	it("does not parse even cached HTML as a text excerpt", () => {
+		expect(artifactExcerpt("html", "<p>Report</p>" + "x".repeat(70_000))).toBe("");
 	});
 
 	it("drops a markdown file's frontmatter block", () => {
@@ -315,56 +306,17 @@ describe("ArtifactLinkPreviewCard", () => {
 		expect(within(table).getByRole("cell", { name: "17" })).toBeInTheDocument();
 	});
 
-	it("previews an HTML artifact as a sandboxed render of its inline page without fetching its source", () => {
-		const page = artifact({ kind: "html", name: "chart.html", path: "chart.html", inlineUrl: "http://ao-inline-artifact.abc123.localhost:8080/chart.html" });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
-
-		const { container } = renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" />);
-
-		const frame = container.querySelector("iframe");
-		expect(frame).toHaveAttribute("src", "http://ao-inline-artifact.abc123.localhost:8080/chart.html");
-		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin");
-		expect(frame).toHaveAttribute("tabindex", "-1");
-		expect(mocks.artifactFile).not.toHaveBeenCalled();
-	});
-
 	it.each([
-		["a URL outside the inline artifact origin", "http://127.0.0.1:8080/chart.html", undefined],
-		["the app's own origin", "http://localhost:5173/chart.html", undefined],
-		["a remote host's proxy URL", "http://ao-inline-artifact.abc123.localhost:8080/chart.html", "box-a"],
-	])("never frames %s", async (_name, inlineUrl, hostId) => {
-		const page = artifact({ kind: "html", name: "chart.html", path: "chart.html", inlineUrl });
+		["chart.html", "html", undefined],
+		["chart.htm", "file", "box-a"],
+		["chart.HTmL", "markdown", undefined],
+	] as const)("keeps %s hover cards free of markup and live frames", (path, kind, hostId) => {
+		const page = artifact({ kind, name: path, path, inlineUrl: `http://ao-inline-artifact.abc123.localhost:8080/${path}` });
 		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
-		mocks.artifactFile.mockResolvedValue({ binary: false, content: "<html><body><p>Fallback text</p></body></html>" });
-
-		const { container } = renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" sourceHostId={hostId} />);
-
-		expect(await screen.findByText("Fallback text")).toBeInTheDocument();
+		const { container } = renderWithQuery(<ArtifactLinkPreviewCard href={`ao://sessions/project-a/worker-367/artifacts/${path}`} sourceHostId={hostId} />);
+		expect(screen.getByText("Open to view the interactive page.")).toBeVisible();
 		expect(container.querySelector("iframe")).toBeNull();
-	});
-
-	it("falls back to an HTML artifact's text when it has no inline page", async () => {
-		const page = artifact({ kind: "html", name: "chart.html", path: "chart.html" });
-		mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
-		mocks.artifactFile.mockResolvedValue({ binary: false, content: "<html><body><p>Remote chart</p></body></html>" });
-
-		const { container } = renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" />);
-
-		expect(await screen.findByText("Remote chart")).toBeInTheDocument();
-		expect(container.querySelector("iframe")).toBeNull();
-	});
-
-	it("uses the separate bounded excerpt query for a thin HTML hover card", async () => {
-
-		mocks.artifactOptions.mockClear();
-		try {
-			const page = artifact({ kind: "html", name: "chart.html", path: "chart.html" });
-			mocks.source.mockReturnValue(source({ workspaces: [workspace(session({ artifactFiles: [page] }))] }));
-			mocks.artifactFile.mockResolvedValue({ binary: false, content: "<p>Bounded excerpt</p>" });
-			renderWithQuery(<ArtifactLinkPreviewCard href="ao://sessions/project-a/worker-367/artifacts/chart.html" sourceHostId="box-a" />);
-			expect(await screen.findByText("Bounded excerpt")).toBeInTheDocument();
-			expect(mocks.artifactOptions).toHaveBeenCalledWith("worker-367", "chart.html", expect.any(String), undefined, "excerpt");
-		} finally { vi.unstubAllEnvs(); }
+		expect(mocks.artifactFile).not.toHaveBeenCalled();
 	});
 
 	it("names an orchestrator's artifacts as the orchestrator's, with the session id once", () => {

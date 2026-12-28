@@ -1,3 +1,4 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import { ARTIFACT_EXCERPT_BYTES, HTML_INLINE_BYTES, decodeArtifactText, htmlHasManyLines, readBoundedResponseBytes } from "../lib/artifact-text";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -346,8 +347,8 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (media) void response.body?.cancel();
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
-	// Large/dense HTML opens in bounded source sections; hover has its own budget.
-	const htmlPreview = /\.html?$/i.test(path);
+	// Bound explicit source reads independently of the isolated page viewer.
+	const htmlPreview = isHtmlArtifact({ path });
 	const textLimit = preview === "excerpt" ? ARTIFACT_EXCERPT_BYTES : htmlPreview ? HTML_INLINE_BYTES : MAX_ARTIFACT_TEXT_BYTES;
 	const { binary, bytes, content, size, truncated: readTruncated } = media
 		? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }

@@ -31,6 +31,9 @@ describe("render-frame helpers", () => {
 		const read = (fields: Record<string, unknown>) => readArtifactRef({ event: "artifact" as const, artifact: { ...artifact, ...fields } as never });
 		expect(read({})).toEqual(artifact);
 		for (const bad of [
+			{ savedVersion: 0 },
+			{ savedVersion: -1 },
+			{ savedVersion: 1.5 },
 			{ path: "" },
 			{ path: "/etc/report.html" },
 			{ path: "\\share\\report.html" },
