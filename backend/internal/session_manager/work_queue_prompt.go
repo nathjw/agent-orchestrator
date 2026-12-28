@@ -13,7 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-const queueAgentDraftPrompt = "## Work proposals\n\nBefore proposing or editing queue drafts, read `ao guide queue`. Only a person approves execution; do not edit executable briefs or bypass revision/ownership fences."
+const queueAgentDraftPrompt = "## Work proposals\n\nBefore proposing or changing queue items, read `ao guide queue`. Only mark drafts pending with explicit user authorization. Return pending work to draft before editing. Respect revisions and never change admitted briefs."
 
 const queueSupervisorPrompt = "## Queue supervision\n\nBefore acting on queue notices read `ao guide queue`. Inspect the saved milestone and guide the existing lead; do not create duplicate/replacement leads. A completed turn is not a completed item. Respect Stop/cancel; the daemon owns bounded retries and optional merging."
 

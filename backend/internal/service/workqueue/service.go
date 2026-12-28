@@ -63,6 +63,7 @@ type Store interface {
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	EditWorkQueueDraft(context.Context, *domain.WorkQueueItem, domain.SessionID) error
+	TransitionWorkQueueDraft(context.Context, *domain.WorkQueueItem, domain.SessionID) error
 	DeleteWorkQueueDraft(context.Context, domain.ProjectID, string, int64, domain.SessionID, time.Time) error
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error

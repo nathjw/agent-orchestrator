@@ -403,7 +403,7 @@ func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.Pro
 
 // EditWorkQueueItem fences mutable briefs against concurrent claims and edits.
 func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
-	return s.editWorkQueueItem(ctx, &item, "")
+	return s.editWorkQueueItem(ctx, &item, "", false)
 }
 
 // EditWorkQueueDraft checks eligibility and actor in the same transaction as the write.
@@ -411,10 +411,18 @@ func (s *Store) EditWorkQueueDraft(ctx context.Context, item *domain.WorkQueueIt
 	if actor == "" {
 		return domain.ErrWorkQueueConflict
 	}
-	return s.editWorkQueueItem(ctx, item, actor)
+	return s.editWorkQueueItem(ctx, item, actor, false)
 }
 
-func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+// TransitionWorkQueueDraft requires the opposite draft flag at the reviewed revision.
+func (s *Store) TransitionWorkQueueDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+	if actor == "" {
+		return domain.ErrWorkQueueConflict
+	}
+	return s.editWorkQueueItem(ctx, item, actor, true)
+}
+
+func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, transition bool) error {
 	if item.Category == "" {
 		item.Category = "other"
 	}
@@ -429,13 +437,13 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		attachments = []byte("[]")
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item)
-	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(item.Settings)
-	if err != nil {
-		return err
+	// Withdrawal must work even when a saved reader or publisher is offline.
+	var launch domain.WorkflowLaunch
+	if !transition || !item.Draft {
+		launch, err = s.queueSnapshot(ctx, item)
+		if err != nil {
+			return err
+		}
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -448,12 +456,41 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			return err
 		}
 		if actor != "" {
-			if !old.Draft || old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision || !item.Draft {
+			if old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision {
+				return domain.ErrWorkQueueConflict
+			}
+			if transition {
+				if old.Draft == item.Draft {
+					return domain.ErrWorkQueueConflict
+				}
+			} else if !old.Draft || !item.Draft {
 				return domain.ErrWorkQueueConflict
 			}
 			if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
 				return err
 			}
+		}
+		if transition {
+			var saved domain.WorkQueueSettings
+			if err := json.Unmarshal([]byte(old.SettingsJson), &saved); err != nil {
+				return err
+			}
+			// The immutable graph digest covers every resolved reader's account,
+			// model and effort. Never rebind a reviewed revision on promotion.
+			if !item.Draft && saved.WorkflowSnapshot != launch.Snapshot {
+				return fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrTaskChanged)
+			}
+			if item.Draft && saved.WorkflowPublisher != nil {
+				// Publisher consent is embedded in the graph as well as the settings.
+				saved.WorkflowPublisher = nil
+				saved.WorkflowSnapshot = ""
+			}
+			saved.TaskType = saved.TaskType.WithDefault()
+			item.Settings = saved
+		}
+		data, err := json.Marshal(item.Settings)
+		if err != nil {
+			return err
 		}
 		if err := editableWorkQueueLane(ctx, q, item.ProjectID, item.LaneID); err != nil {
 			return err
@@ -477,10 +514,13 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		if err := queueChanged(n, err); err != nil {
 			return err
 		}
-		if err := replaceWorkQueueDependencies(ctx, q, *item); err != nil {
-			return err
+		if !transition {
+			if err := replaceWorkQueueDependencies(ctx, q, *item); err != nil {
+				return err
+			}
 		}
 		if actor != "" {
+			item.Error, item.RuntimeFailures = "", 0
 			// Return both directions of the graph at the saved revision.
 			if err := loadWorkQueueItemRelations(ctx, q, item); err != nil {
 				return err

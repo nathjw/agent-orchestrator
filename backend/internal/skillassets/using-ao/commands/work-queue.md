@@ -1,8 +1,8 @@
-# Planning drafts
+# Drafts and pending work
 
-Use these commands only for authorized planning in your current project. A live,
-unlocked, unarchived project agent can manage an earlier session's draft; the
-original creator attribution is retained. The commands use the scoped CLI
+Use these commands only for authorized work in your current project. A live,
+unlocked, unarchived project agent can manage earlier drafts and pending items
+before pickup. The original creator attribution is retained. The commands use the scoped CLI
 transport, including inside sandboxes. A caller header alone is insufficient.
 
 ```sh
@@ -26,6 +26,30 @@ Edits can supply `--title`, `--description` or `--description-file`, `--category
 (feature, bug, chore, other), and `--lane LANE_ID`. Omitted fields are preserved.
 Empty required content is rejected. Moving lanes appends the item to that lane;
 otherwise its identity and queue position are preserved.
+
+## Mark pending or return to draft
+
+Read the saved brief, settings, files and dependencies first. Mark work pending
+only with explicit user authorization. An active lane can pick it up immediately.
+To change pending work, return it to draft before editing. Leave it in draft
+unless the user also authorized scheduling the revision.
+
+```sh
+ao work-queue read ITEM
+ao work-queue return-to-draft ITEM --revision 4
+ao work-queue edit ITEM --revision 5 --description-file revised.md
+ao work-queue mark-pending ITEM --revision 6
+```
+
+Use the actual `item.revision` from each read or successful change. Both forms
+have `item.state` set to `pending` before pickup. Only a draft has `item.draft`
+set to true. Each transition returns the saved item and `changedFields: ["draft"]`.
+The scoped API accepts `revision` and `transition` (the command name) together
+without edit fields. Promotion validates the saved workflow again.
+`WORKFLOW_READERS_CHANGED` leaves the draft unchanged. Review the reader accounts,
+models and efforts before saving a new revision. Returning to draft works even
+when readers are unavailable, so you can repair or clear the workflow. It clears
+publisher consent. If required, the person must supply it again in the editor.
 
 ## Workflow proposals
 
@@ -101,8 +125,8 @@ treated as omitted. Both commands reject a null `workflowRef`.
 
 ## Conflicts and retries
 
-Only `draft=true`, pending, unstarted items are eligible. Human edit, promotion,
-start or deletion wins over a stale revision. `WORK_QUEUE_CHANGED` or
+Only unstarted drafts and pending items are eligible. Edit and delete require a
+draft. Concurrent edits, transitions, pickup or deletion invalidate the revision. `WORK_QUEUE_CHANGED` or
 `WORK_QUEUE_NOT_DRAFT` is a conflict: inspect and discuss the new state rather
 than silently retrying with a fresh revision. `WORK_ITEM_NOT_FOUND` means the
 item is missing/already removed, not that this request deleted it.
@@ -117,11 +141,11 @@ before any agent mutation and deletion after promotion: creation with that
 request ID returns `WORK_QUEUE_ITEM_RETIRED` (409). Use a fresh request ID for a newly
 authorized proposal. Retained audit rows are never overwritten.
 
-These commands cannot change other execution settings, promote, start, cancel or
-change queue running state. Human UI controls are required for draft approval,
-lead and reviewer settings, Auto Review, Auto Merge, the item **Parallelisable** flag, lane **Max concurrency**
-(default 2) and executable pending work. Never rewrite an admitted or running
-brief; guide its existing lead through the saved workflow instead.
+Changing eligibility does not start or stop the queue, resume a paused lane
+or cancel work. Use the editor for lead and reviewer settings, Auto Review,
+Auto Merge, the item **Parallelisable** flag and lane **Max concurrency**
+(default 2). Never rewrite an admitted or running brief. Guide its existing lead
+through the saved workflow instead.
 
 ## Task types in the editor
 

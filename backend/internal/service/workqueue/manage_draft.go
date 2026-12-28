@@ -11,10 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
-// AgentDraftEdit patches brief fields and an optional workflow proposal.
+// AgentDraftEdit changes draft fields or requests a standalone transition.
 // Dependencies and attachments are replacement lists. A nil slice preserves
 // dependencies, a nil attachment pointer preserves files, and [] clears either.
 type AgentDraftEdit struct {
+	Transition    *string            `json:"transition,omitempty" nullable:"false" enum:"mark-pending,return-to-draft" description:"Change eligibility before pickup. Supply only revision and transition."`
 	WorkflowRef   *string            `json:"workflowRef,omitempty" nullable:"false" description:"Compatible built-in or published project revision (ID@VERSION). Omit to preserve or send an empty string for Default."`
 	Revision      int64              `json:"revision"`
 	Title         *string            `json:"title,omitempty" maxLength:"120"`
@@ -25,7 +26,7 @@ type AgentDraftEdit struct {
 	Attachments   *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
 }
 
-// AgentDraftEditResult reports the committed draft and applied field names.
+// AgentDraftEditResult reports the committed item and applied field names.
 type AgentDraftEditResult struct {
 	Item          domain.WorkQueueItem `json:"item"`
 	ChangedFields []string             `json:"changedFields"`
@@ -53,7 +54,7 @@ func (s *Service) draftActor(ctx context.Context, project domain.ProjectID, acto
 	return err
 }
 
-// ReadDraft includes the full brief, stable file references and original attribution.
+// ReadDraft returns the full brief and revision on either side of a draft transition.
 func (s *Service) ReadDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID) (domain.WorkQueueItem, error) {
 	if err := s.draftActor(ctx, project, actor); err != nil {
 		return domain.WorkQueueItem{}, err
@@ -62,13 +63,17 @@ func (s *Service) ReadDraft(ctx context.Context, project domain.ProjectID, id st
 	if err != nil {
 		return item, err
 	}
-	if !item.Draft || item.State != "pending" || item.StartedAt != nil || item.LeadSessionID != "" {
-		return item, apierr.Conflict("WORK_QUEUE_NOT_DRAFT", "Only unadmitted planning drafts can be managed by an agent", nil)
+	if item.State != "pending" || item.StartedAt != nil || item.LeadSessionID != "" {
+		return item, changed(domain.ErrWorkQueueConflict)
 	}
 	return item, nil
 }
 
-// EditDraft patches an authorized draft without approving it.
+func notDraft() error {
+	return apierr.Conflict("WORK_QUEUE_NOT_DRAFT", "Return pending work to draft before editing or deleting it", nil)
+}
+
+// EditDraft keeps content edits separate from execution eligibility changes.
 func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, in AgentDraftEdit) (out AgentDraftEditResult, err error) {
 	unlock := s.lockAttachmentOwner(id)
 	defer unlock()
@@ -81,6 +86,15 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 	}
 	if item.Revision != in.Revision {
 		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	if in.Transition != nil {
+		if in.WorkflowRef != nil || in.Title != nil || in.Description != nil || in.Category != nil || in.LaneID != nil || in.DependencyIDs != nil || in.Attachments != nil {
+			return out, invalid(fmt.Errorf("submit a draft transition separately from edits"))
+		}
+		return s.transitionDraft(ctx, item, actor, *in.Transition)
+	}
+	if !item.Draft {
+		return out, notDraft()
 	}
 	if in.WorkflowRef != nil {
 		item.Settings.WorkflowRef = *in.WorkflowRef
@@ -148,6 +162,33 @@ func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id st
 	return out, nil
 }
 
+func (s *Service) transitionDraft(ctx context.Context, item domain.WorkQueueItem, actor domain.SessionID, transition string) (AgentDraftEditResult, error) {
+	var out AgentDraftEditResult
+	if transition != "mark-pending" && transition != "return-to-draft" {
+		return out, invalid(fmt.Errorf("choose mark-pending or return-to-draft"))
+	}
+	draft := transition == "return-to-draft"
+	if item.Draft == draft {
+		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	item.Draft = draft
+	if !draft {
+		if err := item.Settings.ValidatePrompt(item.Prompt, false); err != nil {
+			return out, invalid(err)
+		}
+		if err := s.validateReviewTarget(ctx, item.ProjectID, item.Settings); err != nil {
+			return out, invalid(err)
+		}
+	}
+	item.UpdatedAt = s.d.Now().UTC()
+	if err := s.d.Store.TransitionWorkQueueDraft(ctx, &item, actor); err != nil {
+		return out, changed(err)
+	}
+	item.Revision++
+	s.WakeProject(item.ProjectID)
+	return AgentDraftEditResult{Item: item, ChangedFields: []string{"draft"}}, nil
+}
+
 // DeleteDraft removes an authorized unadmitted draft at the supplied revision.
 func (s *Service) DeleteDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, revision int64) (out AgentDraftDeleteResult, err error) {
 	unlock := s.lockAttachmentOwner(id)
@@ -161,6 +202,9 @@ func (s *Service) DeleteDraft(ctx context.Context, project domain.ProjectID, id 
 	}
 	if item.Revision != revision {
 		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	if !item.Draft {
+		return out, notDraft()
 	}
 	if err := s.d.Store.DeleteWorkQueueDraft(ctx, project, id, revision, actor, s.d.Now().UTC()); err != nil {
 		return out, changed(err)

@@ -15,6 +15,14 @@ func TestDraftCLIValidation(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "agent")
 	t.Setenv("AO_PROJECT_ID", "p")
 	t.Setenv("AO_SHELL_TERMINAL", "")
+	for _, action := range []string{"mark-pending", "return-to-draft"} {
+		for _, flags := range [][]string{nil, {"item"}, {"item", "--revision", "0"}, {"item", "--revision", "1", "--title", "New"}} {
+			_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue", action}, flags...)...)
+			if ExitCode(err) != 2 {
+				t.Fatal(action, flags, err)
+			}
+		}
+	}
 	for _, args := range [][]string{{"edit", "item", "--title", "New"}, {"edit", "item", "--revision", "1"}, {"edit", "item", "--revision", "1", "--title", ""}, {"edit", "item", "--revision", "1", "--description", ""}, {"edit", "item", "--revision", "1", "--category", ""}, {"edit", "item", "--revision", "1", "--lane", ""}, {"edit", "item", "--revision", "1", "--settings", "{}"}, {"edit", "item", "--revision", "1", "--description", "Brief", "--description-file", "a"}, {"edit", "item", "--revision", "1", "--clear-attachments", "--keep-attachment", "a"}, {"delete"}, {"delete", "item"}, {"delete", "item", "--revision", "0", "--yes"}} {
 		_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue"}, args...)...)
 		if ExitCode(err) != 2 {

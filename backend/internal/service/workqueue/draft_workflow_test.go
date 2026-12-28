@@ -170,3 +170,61 @@ func TestAgentDraftWorkflowValidation(t *testing.T) {
 	require.Equal(t, domain.PlanningWorkflow, item.Settings.WorkflowRef)
 	require.NotEmpty(t, item.Settings.WorkflowSnapshot)
 }
+
+func TestAgentDraftWorkflowReaderTransitions(t *testing.T) {
+	for _, action := range []string{"mark-pending", "return-to-draft"} {
+		t.Run(action, func(t *testing.T) {
+			s, st, _ := fixture(t)
+			s.d.Attachments = attachmentstore.New(t.TempDir())
+			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+			ctx := draftContext(t, actor.ID)
+			reader := workflow.TaskAgentSettings{Model: "survey", Effort: "low", AccountID: "reviewed"}
+			st.SetWorkflowAgentResolver(func(context.Context, domain.ProjectID, workflow.Role) (workflow.TaskAgentSettings, error) {
+				return reader, nil
+			})
+			settings := settingsFixture()
+			settings.TaskType, settings.WorkflowRef = domain.TaskPlanning, "team.research@1"
+			for _, example := range workflow.ExampleDefinitions() {
+				if example.Ref == settings.WorkflowRef {
+					_, err := st.EditWorkflow(t.Context(), "p", "publish", "", example)
+					require.NoError(t, err)
+				}
+			}
+			files := attachmentBytes("notes.txt", "Source")
+			draft := action == "mark-pending"
+			item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "research", Title: "Review", Prompt: "Compare", LaneID: view(t, s).Lanes[0].ID, Settings: &settings, Draft: &draft, Attachments: &files})
+			require.NoError(t, err)
+			saved, err := s.ReadDraft(ctx, "p", item.ID, actor.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, saved.Settings.WorkflowSnapshot)
+			change := AgentDraftEdit{Revision: saved.Revision, Transition: &action}
+			if draft {
+				for _, field := range []*string{&reader.AccountID, &reader.Model, &reader.Effort} {
+					original := *field
+					*field = "changed"
+					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, change)
+					var conflict *apierr.Error
+					require.ErrorAs(t, err, &conflict)
+					require.Equal(t, "WORKFLOW_READERS_CHANGED", conflict.Code)
+					require.Equal(t, saved, read(t, s, item.ID))
+					*field = original
+				}
+			} else {
+				st.SetWorkflowAgentResolver(nil)
+			}
+			result, err := s.EditDraft(ctx, "p", item.ID, actor.ID, change)
+			require.NoError(t, err)
+			require.Equal(t, !draft, result.Item.Draft)
+			require.Equal(t, saved.Settings, result.Item.Settings)
+			require.Equal(t, result.Item, read(t, s, item.ID))
+			if !draft {
+				cleared, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: result.Item.Revision, WorkflowRef: draftString("")})
+				require.NoError(t, err)
+				require.True(t, cleared.Item.Draft)
+				require.Empty(t, cleared.Item.Settings.WorkflowRef)
+				require.Empty(t, cleared.Item.Settings.WorkflowSnapshot)
+				require.Equal(t, saved.Attachments, cleared.Item.Attachments)
+			}
+		})
+	}
+}

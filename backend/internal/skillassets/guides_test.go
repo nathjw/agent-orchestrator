@@ -63,6 +63,7 @@ func TestGuidesPreserveWorkflowContracts(t *testing.T) {
 		"coordination": {"--notify", "--steer", "ao work join", "--request-id", "callback", "artifact"},
 		"review":       {"--review", "new ID", "does not satisfy", "branch protection", "bounded retries", "verdict", "worker is idle"},
 		"workflows":    {"ao workflows get", "ao workflows copy", "--revision", "ao workflows validate", "ao workflows preview", "Drafts", "ao workflows run SESSION", "operator"},
+		"queue":        {"ao work-queue mark-pending ITEM --revision REV", "ao work-queue return-to-draft ITEM --revision REV", "explicit user authorization"},
 		"planning":     {"outputReady", "deliver", "accept"},
 		"artifacts":    {"ao artifact add", "ao artifact read", "another agent", "sandbox_permissions=workspace-write"},
 		"reporting":    {"explicit", "1000", "ao report list"},

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -158,13 +160,17 @@ func (s draftRaceStore) EditWorkQueueDraft(ctx context.Context, item *domain.Wor
 	s.before()
 	return s.Store.EditWorkQueueDraft(ctx, item, actor)
 }
+func (s draftRaceStore) TransitionWorkQueueDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+	s.before()
+	return s.Store.TransitionWorkQueueDraft(ctx, item, actor)
+}
 func (s draftRaceStore) DeleteWorkQueueDraft(ctx context.Context, p domain.ProjectID, id string, revision int64, actor domain.SessionID, now time.Time) error {
 	s.before()
 	return s.Store.DeleteWorkQueueDraft(ctx, p, id, revision, actor, now)
 }
 
 func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
-	for _, action := range []string{"edit", "delete"} {
+	for _, action := range []string{"edit", "delete", "mark-pending"} {
 		for _, race := range []string{"edit", "promote", "start", "lock", "archive-project"} {
 			t.Run(action+"/"+race, func(t *testing.T) {
 				s, st, _ := fixture(t)
@@ -215,10 +221,13 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 					}
 				}}
 				ctx := draftContext(t, actor.ID)
-				if action == "edit" {
+				switch action {
+				case "mark-pending":
+					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Transition: &action})
+				case "edit":
 					newFiles := attachmentBytes("loser.txt", "must prune")
 					_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, WorkflowRef: draftString(domain.ImplementationWorkflow), Title: draftString("Agent loses"), Attachments: &newFiles, DependencyIDs: []string{prerequisite.ID}})
-				} else {
+				case "delete":
 					_, err = s.DeleteDraft(ctx, "p", item.ID, actor.ID, item.Revision)
 				}
 				if err == nil {
@@ -412,4 +421,75 @@ func TestHumanDeletionFencesInFlightDraftMutation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgentDraftTransitionBeforePickup(t *testing.T) {
+	s, st, rt := fixture(t)
+	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+	ctx := draftContext(t, actor.ID)
+	item := add(t, s, "human", view(t, s).Lanes[0].ID)
+	start(t, s)
+	transition := func(item domain.WorkQueueItem, action string) domain.WorkQueueItem {
+		t.Helper()
+		result, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Transition: &action})
+		require.NoError(t, err)
+		item.Draft = !item.Draft
+		item.Revision++
+		item.UpdatedAt = result.Item.UpdatedAt
+		require.Equal(t, item, result.Item)
+		require.Equal(t, item, read(t, s, item.ID))
+		return item
+	}
+	draft := transition(item, "return-to-draft")
+	sweep(t, s, 2)
+	require.Zero(t, rt.launches)
+	for _, edit := range []AgentDraftEdit{
+		{Transition: draftString("return-to-draft")},
+		{Transition: draftString("start")},
+		{Transition: draftString("mark-pending"), Title: draftString("Sneaky")},
+		{Transition: draftString("mark-pending"), DependencyIDs: []string{}},
+	} {
+		edit.Revision = draft.Revision
+		_, err := s.EditDraft(ctx, "p", draft.ID, actor.ID, edit)
+		require.Error(t, err)
+	}
+	require.Equal(t, draft, read(t, s, item.ID))
+	require.Len(t, s.wake, 1)
+	<-s.wake
+	s.takeWakeProjects()
+	pending := transition(draft, "mark-pending")
+	require.Len(t, s.wake, 1)
+	<-s.wake
+	require.Equal(t, []domain.ProjectID{"p"}, s.takeWakeProjects())
+	s.d.Store = draftRaceStore{Store: st, before: func() {
+		_, claimed, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now())
+		require.NoError(t, err)
+		require.True(t, claimed)
+	}}
+	_, err := s.EditDraft(ctx, "p", pending.ID, actor.ID, AgentDraftEdit{Revision: pending.Revision, Transition: draftString("return-to-draft")})
+	var conflict *apierr.Error
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, "WORK_QUEUE_CHANGED", conflict.Code)
+	current := read(t, s, pending.ID)
+	require.Equal(t, "in_progress", current.State)
+	require.False(t, current.Draft)
+	_, err = s.EditDraft(ctx, "p", current.ID, actor.ID, AgentDraftEdit{Revision: current.Revision, Transition: draftString("return-to-draft")})
+	require.ErrorAs(t, err, &conflict)
+	require.Equal(t, current, read(t, s, current.ID))
+}
+
+func TestAgentDraftTransitionRejectsIncompleteWorkflow(t *testing.T) {
+	s, st, _ := fixture(t)
+	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+	ctx := draftContext(t, actor.ID)
+	settings := settingsFixture()
+	settings.WorkflowRef = domain.ImplementationWorkflow
+	draft := true
+	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "incomplete", Title: "Missing brief", LaneID: view(t, s).Lanes[0].ID, Settings: &settings, Draft: &draft})
+	require.NoError(t, err)
+	_, err = s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Transition: draftString("mark-pending")})
+	var invalid *apierr.Error
+	require.ErrorAs(t, err, &invalid)
+	require.Equal(t, "INVALID_WORK_QUEUE", invalid.Code)
+	require.Equal(t, item, read(t, s, item.ID))
 }

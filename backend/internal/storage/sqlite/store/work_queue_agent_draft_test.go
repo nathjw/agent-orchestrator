@@ -67,13 +67,22 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 		t.Fatal("replayed edit", err)
 	}
 	current := readQueueItem(t, s, item.ID)
+	for _, draft := range []bool{false, true} {
+		require.ErrorIs(t, s.TransitionWorkQueueDraft(t.Context(), &current, actor.ID), domain.ErrWorkQueueConflict)
+		current.Draft = draft
+		current.UpdatedAt = time.Now().UTC()
+		require.NoError(t, s.TransitionWorkQueueDraft(t.Context(), &current, actor.ID))
+		current.Revision++
+		require.Equal(t, current, readQueueItem(t, s, item.ID))
+		require.Equal(t, []string{prerequisite.ID}, current.DependencyIDs)
+	}
 	if err := s.DeleteWorkQueueDraft(t.Context(), p, item.ID, revision, actor.ID, time.Now()); !errors.Is(err, domain.ErrWorkQueueConflict) {
 		t.Fatal("stale delete", err)
 	}
 	if err := s.DeleteWorkQueueDraft(t.Context(), p, item.ID, current.Revision, actor.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	// A rejected reuse must retain both historical audit rows and emit no
+	// A rejected reuse must retain all historical audit rows and emit no
 	// new item event; stale revision-based requests must not find a new item.
 	if _, err := s.CreateWorkQueueItem(t.Context(), item); !errors.Is(err, domain.ErrWorkQueueItemRetired) {
 		t.Fatal("retired identity was reused", err)
@@ -91,8 +100,8 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 			itemEvents++
 		}
 	}
-	if itemEvents != 2 || len(events) != 3 {
-		t.Fatal("expected item edit, dependency insertion and item deletion events", events)
+	if itemEvents != 4 || len(events) != 5 {
+		t.Fatal("expected one edit, one dependency insertion, two transitions and one deletion", events)
 	}
 	uri := url.URL{Scheme: "file", Path: filepath.Join(dir, "ao.db"), RawQuery: "mode=ro"}
 	db, err := sql.Open("sqlite", uri.String())
@@ -105,7 +114,7 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
-	for i, want := range []string{"edit", "delete"} {
+	for i, want := range []string{"edit", "edit", "edit", "delete"} {
 		if !rows.Next() {
 			t.Fatal("missing audit row", rows.Err())
 		}

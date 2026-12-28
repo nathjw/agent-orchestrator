@@ -238,10 +238,12 @@ To delete a group, remove all members, including archived tasks and saved queue 
 
 ## Queue work
 
-1. In **Work queue**, choose a lane. Add a title, brief and settings. A person must approve drafts before execution.
+1. In **Work queue**, choose a lane. Add a title, brief and settings. Mark a draft pending when it is ready to run.
 2. Set **Depends on** for prerequisites, including items in other lanes. Each must finish successfully. The lane skips blocked items.
 3. Optionally flag an item **Parallelisable** so it can run alongside other work in its lane, and set each lane’s **Max concurrency** (default 2). An active parallelisable item also allows the next item in the lane to start.
 4. Start the queue. Each item keeps its settings when admitted. Follow progress and answer questions in the lead’s conversation.
+
+You can ask a project agent to mark a draft pending on your behalf. A running queue can pick it up immediately. To revise pending work, ask the agent to return it to draft before pickup, edit it and mark it pending again when authorized. If work has already started, send the changes to the lead instead.
 
 | Action | Effect |
 | --- | --- |

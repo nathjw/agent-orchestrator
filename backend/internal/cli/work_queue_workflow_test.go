@@ -92,6 +92,27 @@ func TestWorkQueueWorkflowThroughScopedCLI(t *testing.T) {
 	cleared := run("edit", plain.ID, "--revision", strconv.FormatInt(edit.Item.Revision, 10), "--clear-workflow")
 	require.Equal(t, []string{"workflowRef"}, cleared.ChangedFields)
 	require.Equal(t, plain.Settings, cleared.Item.Settings)
+
+	pending := run("mark-pending", raised.ID, "--revision", strconv.FormatInt(raised.Revision, 10))
+	require.Equal(t, []string{"draft"}, pending.ChangedFields)
+	require.False(t, pending.Item.Draft)
+	require.Equal(t, "pending", pending.Item.State)
+	require.Equal(t, raised.Revision+1, pending.Item.Revision)
+	require.Equal(t, raised.Settings, pending.Item.Settings)
+	require.Equal(t, pending.Item, run("read", raised.ID).Item)
+	_, _, err = executeCLI(t, Deps{}, "work-queue", "return-to-draft", raised.ID, "--revision", strconv.FormatInt(raised.Revision, 10))
+	require.Equal(t, 1, ExitCode(err))
+	require.ErrorContains(t, err, "WORK_QUEUE_CHANGED")
+	draft := run("return-to-draft", raised.ID, "--revision", strconv.FormatInt(pending.Item.Revision, 10)).Item
+	require.True(t, draft.Draft)
+	require.Equal(t, pending.Item.Revision+1, draft.Revision)
+	revised := run("edit", raised.ID, "--revision", strconv.FormatInt(draft.Revision, 10), "--description", "Revised").Item
+	require.True(t, revised.Draft)
+	ready := run("mark-pending", raised.ID, "--revision", strconv.FormatInt(revised.Revision, 10)).Item
+	require.False(t, ready.Draft)
+	require.Equal(t, "Revised", ready.Prompt)
+	require.Equal(t, raised.RaisedByAgent, ready.RaisedByAgent)
+	require.Equal(t, ready, run("read", raised.ID).Item)
 }
 
 func TestWorkQueueWorkflowUsage(t *testing.T) {

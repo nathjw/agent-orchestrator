@@ -197,7 +197,7 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 func TestProjectAgentsDiscoverDraftProposalCommand(t *testing.T) {
 	for _, role := range []sessionPromptRole{sessionPromptRoleWorker, sessionPromptRoleOrchestrator, sessionPromptRoleTaskAgent} {
 		text := buildSystemPromptText(systemPromptConfig{Role: role, Project: promptProject{ID: "p"}})
-		if !strings.Contains(text, "ao guide queue") || !strings.Contains(text, "Only a person approves execution") {
+		if !strings.Contains(text, "ao guide queue") || !strings.Contains(text, "Only mark drafts pending with explicit user authorization") || !strings.Contains(text, "Return pending work to draft before editing") {
 			t.Fatal(role, "missing proposal guidance")
 		}
 	}

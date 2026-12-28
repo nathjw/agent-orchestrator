@@ -4714,7 +4714,7 @@ type CooperativePauseIDParam struct {
 	PauseID string `path:"pauseId"`
 }
 
-// WorkQueueDraftEditRequest accepts a proposed workflow revision, never approval or launch controls.
+// WorkQueueDraftEditRequest accepts draft fields or a standalone change to execution eligibility.
 type WorkQueueDraftEditRequest workqueuesvc.AgentDraftEdit
 
 // WorkQueueDraftEditResponse reports the new revision and applied fields.
