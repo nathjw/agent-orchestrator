@@ -437,13 +437,13 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		attachments = []byte("[]")
 	}
 	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
-	launch, err := s.queueSnapshot(ctx, item)
-	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(item.Settings)
-	if err != nil {
-		return err
+	// Withdrawal must work even when a saved reader or publisher is offline.
+	var launch domain.WorkflowLaunch
+	if !transition || !item.Draft {
+		launch, err = s.queueSnapshot(ctx, item)
+		if err != nil {
+			return err
+		}
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -469,6 +469,28 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
 				return err
 			}
+		}
+		if transition {
+			var saved domain.WorkQueueSettings
+			if err := json.Unmarshal([]byte(old.SettingsJson), &saved); err != nil {
+				return err
+			}
+			// The immutable graph digest covers every resolved reader's account,
+			// model and effort. Never rebind a reviewed revision on promotion.
+			if !item.Draft && saved.WorkflowSnapshot != launch.Snapshot {
+				return fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrTaskChanged)
+			}
+			if item.Draft && saved.WorkflowPublisher != nil {
+				// Publisher consent is embedded in the graph as well as the settings.
+				saved.WorkflowPublisher = nil
+				saved.WorkflowSnapshot = ""
+			}
+			saved.TaskType = saved.TaskType.WithDefault()
+			item.Settings = saved
+		}
+		data, err := json.Marshal(item.Settings)
+		if err != nil {
+			return err
 		}
 		if err := editableWorkQueueLane(ctx, q, item.ProjectID, item.LaneID); err != nil {
 			return err

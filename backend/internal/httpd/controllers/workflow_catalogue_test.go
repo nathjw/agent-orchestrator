@@ -338,6 +338,25 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 		if err != nil || !claimed || admitted.Settings.WorkflowSnapshot != item.Settings.WorkflowSnapshot {
 			t.Fatal("failed to admit original selection", err)
 		}
+
+		t.Run("withdrawal discards publisher consent", func(t *testing.T) {
+			actor, err := db.CreateSession(ctx, domain.SessionRecord{ProjectID: "demo", Kind: domain.KindWorker, CreatedAt: now, UpdatedAt: now})
+			require.NoError(t, err)
+			pending, err := db.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "demo", LaneID: "lane", ID: "withdraw", Prompt: "brief", Settings: settings, CreatedAt: now, CreationHash: "withdraw"})
+			require.NoError(t, err)
+			require.NotNil(t, pending.Settings.WorkflowPublisher)
+			pending.Draft = true
+			before := calls
+			require.NoError(t, db.TransitionWorkQueueDraft(ctx, &pending, actor.ID))
+			require.Equal(t, before, calls)
+			draft, _, err := db.GetWorkQueueItem(ctx, pending.ID)
+			require.NoError(t, err)
+			require.True(t, draft.Draft)
+			require.Nil(t, draft.Settings.WorkflowPublisher)
+			require.Empty(t, draft.Settings.WorkflowSnapshot)
+			draft.Draft = false
+			require.ErrorIs(t, db.TransitionWorkQueueDraft(ctx, &draft, actor.ID), domain.ErrPublisherMissing)
+		})
 	})
 	selection.Merge = false
 	selection.Review.Reviewers[1].AgentConfig = domain.AgentConfig{Model: "support-model", Effort: "high"}

@@ -45,8 +45,11 @@ Use the actual `item.revision` from each read or successful change. Both forms
 have `item.state` set to `pending` before pickup. Only a draft has `item.draft`
 set to true. Each transition returns the saved item and `changedFields: ["draft"]`.
 The scoped API accepts `revision` and `transition` (the command name) together
-without edit fields. Promotion validates the saved workflow again. If it requires
-publisher consent, the person must supply that in the editor.
+without edit fields. Promotion validates the saved workflow again.
+`WORKFLOW_READERS_CHANGED` leaves the draft unchanged. Review the reader accounts,
+models and efforts before saving a new revision. Returning to draft works even
+when readers are unavailable, so you can repair or clear the workflow. It clears
+publisher consent. If required, the person must supply it again in the editor.
 
 ## Workflow proposals
 
