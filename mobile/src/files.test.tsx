@@ -470,3 +470,124 @@ it("moves a single raster between a sheet, inline reader and companion portal", 
 	}
 	expect(calls.map(c => c.op)).toEqual(["previewLocal"]);
 });
+
+it("keeps saved HTML scoped to the owner and generation across reconnect, including standalone owners", async () => {
+	const path = "lab #1/Bridge ?%23.HtM";
+	const url = artifactLink("__standalone__", "child", path);
+	const calls: Array<{ handle: string; generation: string; args: object; finish: () => void }> = [];
+	function host(handle: string, generation: string, createdAt: string) {
+		const fingerprint = (handle === "home" ? "a" : "b").repeat(64);
+		const port: NativePort = { onmessage: null, postMessage(raw) {
+			const request = JSON.parse(raw);
+			const reply = (body: unknown) => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ ...request, status: 200, body }),
+			})));
+			if (request.op === "getSession") return reply({ session: { id: "child", createdAt, artifactFiles: [
+				{ path, id: "stable", kind: "file", size: 10, registered: true, sha256: "2".repeat(64) },
+			] } });
+			if (request.op === "listSessionArtifactVersions") return reply({ path, versions: [
+				{ version: 2, fileFingerprint: "2".repeat(64), size: 10 }, { version: 1, fileFingerprint: fingerprint, size: 8 },
+			] });
+			if (request.op === "cancel") return;
+			calls.push({ ...request, finish: () => reply({ closed: true }) });
+		} };
+		const client = new PairedClient(port, { handle, generation }, vi.fn());
+		const target = artifactReference(handle, url, 1)!;
+		return <Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>;
+	}
+	const app = render(host("home", "1", "old"));
+	fireEvent.click(screen.getByText("Read"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	app.rerender(host("home", "2", "old"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	for (const [index, call] of calls.entries()) expect(call).toMatchObject({ op: "openHtmlArtifact",
+		handle: "home", generation: String(index + 1), args: { projectId: "", sessionId: "child", createdAt: "old",
+			artifactId: "stable", path, version: 1, saved: true, size: 8, fingerprint: "a".repeat(64) } });
+	await act(async () => calls[0].finish());
+	expect(screen.getByRole("dialog")).toBeVisible();
+	app.rerender(host("home", "3", "replacement"));
+	await screen.findByText(/saved revision changed/);
+	expect(calls).toHaveLength(2);
+	app.rerender(host("office", "4", "other"));
+	fireEvent.click(screen.getByText("Read"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	expect(calls[2]).toMatchObject({ op: "openHtmlArtifact", handle: "office", generation: "4",
+		args: { path, sessionId: "child", version: 1, createdAt: "other", fingerprint: "b".repeat(64) } });
+	await act(async () => calls[1].finish());
+	expect(screen.getByRole("dialog")).toBeVisible();
+	expect(document.querySelector("iframe, pre, .source")).toBeNull();
+	await act(async () => calls[2].finish());
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["unregistered", "oversized", "ambiguous", "empty", "renamed"])("fails closed for %s HTML", async problem => {
+	const target = { ...artifactReference(handle, artifactLink("lab", "archived", "report.html"), 1)!, artifactId: "stable" };
+	const path = problem === "renamed" ? "report.txt" : target.path;
+	const version = { version: 1, fileFingerprint: "1".repeat(64), size: problem === "oversized" ? 16777217 : problem === "empty" ? 0 : 12 };
+	const { client, calls } = paired(op => {
+		if (op === "getSession") return { body: { session: { projectId: "lab", id: "archived", createdAt: "one",
+			artifactFiles: [{ path, id: "stable", registered: problem !== "unregistered" }] } } };
+		if (op === "listSessionArtifactVersions") return { body: { path, versions: problem === "ambiguous" ? [version, version] : [version] } };
+		return { body: { kind: "text", text: "<script>never display this</script>" } };
+	});
+	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByRole("alert");
+	expect(screen.getByText("Retry preview")).toBeVisible();
+	expect(calls.every(({ op }) => ["getSession", "listSessionArtifactVersions"].includes(op))).toBe(true);
+	expect(document.querySelector("iframe, .source")).toBeNull();
+	expect(document.body).not.toHaveTextContent("never display this");
+});
+
+it.each([
+	[2, "retry"], [3, "retry"], [2, "restore"], [3, "restore"],
+] as const)("checks live v2 with v%d current after %s and requires a choice for saved access", async (newest, action) => {
+	const path = "report.html";
+	const target = artifactReference(handle, artifactLink("lab", "agent", path))!;
+	let current = 2;
+	let release: (() => void) | undefined;
+	const opens: { version: number; saved?: boolean }[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		const reply = (body: object, failure?: string) => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ ...request, status: failure ? 409 : 200, body, failure }),
+		})));
+		if (request.op === "getSession") return reply({ session: { id: "agent", projectId: "lab", createdAt: "one",
+			artifactFiles: [{ path, id: "report", registered: true, size: 12, sha256: String(current).repeat(64) }] } });
+		if (request.op === "listSessionArtifactVersions") {
+			const send = () => reply({ path, versions: [3, 2, 1].filter(v => v <= current).map(version =>
+				({ version, fileFingerprint: String(version).repeat(64), size: 12 })) });
+			if (opens.length) release = send;
+			else send();
+		}
+		if (request.op === "openHtmlArtifact") {
+			opens.push(request.args);
+			if (opens.length === 1) current = newest;
+			if (request.args.saved) reply({ closed: true });
+			else reply({}, "STALE");
+		}
+	} };
+	const client = new PairedClient(port, { handle, generation: "1" }, vi.fn());
+	const view = (initial?: string) => <Workspace handle={handle} port={checkpoint} initial={initial}>
+		<View client={client} target={target} /></Workspace>;
+	const first = render(view());
+	fireEvent.click(screen.getByText("Read"));
+	const retry = await screen.findByText("Retry preview");
+	if (action === "restore") {
+		const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
+		expect(saved).toContain('"version":2');
+		first.unmount();
+		render(view(saved));
+	} else fireEvent.click(retry);
+	await waitFor(() => expect(release).toBeDefined());
+	expect(opens.map(o => [o.version, o.saved])).toEqual([[2, undefined]]);
+	await act(async () => release!());
+	const liveAttempts = newest === 2 ? 2 : 1;
+	expect(opens).toHaveLength(liveAttempts);
+	expect(opens.every(o => o.version === 2 && !o.saved)).toBe(true);
+	await screen.findByText("Current · v" + newest);
+	fireEvent.click(screen.getByText((newest === 2 ? "Current" : "Saved") + " · v2"));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(opens).toHaveLength(liveAttempts + 1);
+	expect(opens.at(-1)).toMatchObject({ version: 2, saved: true });
+});

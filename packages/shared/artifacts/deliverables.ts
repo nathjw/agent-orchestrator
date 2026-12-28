@@ -120,3 +120,8 @@ export function artifactAtPath<T extends { path: string; previousPaths?: readonl
 	}
 	return renamed;
 }
+
+/** Only call for artifact resources. Workspace files and attachments keep their own semantics. */
+export function isHtmlArtifact({ path, kind }: { path: string; kind?: string }): boolean {
+	return kind === "html" || /\.html?$/i.test(path);
+}

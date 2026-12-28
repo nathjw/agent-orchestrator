@@ -27,11 +27,44 @@ class HtmlArtifactTest {
             "fingerprint" to "", "size" to -1.0, "size" to 1.5, "size" to PREVIEW_LIMIT + 1.0)) {
             assertThrows(Exception::class.java) { operation(args + bad) }
         }
+        assertThrows(Exception::class.java) { operation(args + ("saved" to "true")) }
+        assertThrows(Exception::class.java) { operation(args + ("verifyOnly" to true)) }
+        assertThrows(Exception::class.java) {
+            Operation.from(url, "previewVersion", args - setOf("projectId", "createdAt", "artifactId", "light") + ("page" to 1.0))
+        }
         val report = requireNotNull(op.preview?.html)
         val saved = mapOf("fileFingerprint" to report.fingerprint, "size" to 12.0, "version" to 2.0)
         assertThrows(Failure::class.java) {
             report.checkVersion(mapOf("path" to report.path, "versions" to listOf(saved + ("version" to 3.0), saved)))
         }
+    }
+
+    @Test fun textOperationsRejectHtmlRegardlessOfCase() {
+        for (path in listOf("report.HtM", "reports/report.hTmL")) {
+            val ref = mapOf("sessionId" to "r-1", "path" to path, "version" to 2.0)
+            assertThrows(Exception::class.java) {
+                Operation.from(url, "previewVersion", ref + mapOf("page" to 1.0, "size" to 12.0,
+                    "fingerprint" to "a".repeat(64)))
+            }
+            assertThrows(Exception::class.java) { Operation.from(url, "getSessionArtifactVersion", ref) }
+        }
+    }
+
+    @Test fun savedRequiresOneExactVersionAndRegisteredOwner() {
+        val artifact = requireNotNull(operation(args + ("saved" to true)).preview?.html)
+        val row = mapOf("version" to 2.0, "size" to 12.0, "fileFingerprint" to artifact.fingerprint)
+        fun check(vararg rows: Map<String, Any>) = artifact.checkVersion(mapOf("path" to artifact.path, "versions" to rows.toList()))
+        assertFalse(check(row + ("version" to 3.0), row))
+        assertThrows(Failure::class.java) { check(row, row) }
+        assertThrows(Failure::class.java) { check(row + ("version" to 3.0)) }
+        assertThrows(Failure::class.java) { check(row + ("size" to 8.0)) }
+        assertThrows(Failure::class.java) { check(row + ("fileFingerprint" to "b".repeat(64))) }
+        val file = mapOf("id" to artifact.id, "path" to artifact.path, "registered" to true)
+        fun owner(item: Map<String, Any>) = artifact.checkOwner(mapOf("session" to mapOf("id" to artifact.session,
+            "projectId" to artifact.project, "createdAt" to artifact.createdAt, "artifactFiles" to listOf(item))))
+        assertFalse(owner(file))
+        assertThrows(Failure::class.java) { owner(file + ("registered" to false)) }
+        assertThrows(Failure::class.java) { owner(file + ("id" to "different")) }
     }
 
     @Test fun completeDigestAndStrictDecodeBeforeHandOff() {

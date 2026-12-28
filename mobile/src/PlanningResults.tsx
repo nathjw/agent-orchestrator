@@ -120,7 +120,7 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 				{ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project ?
 					<button className="secondary result-file" onClick={() => open(file)}>
 						<FileTextIcon /><span>{ref.caption || ref.reference} · v{ref.version}
-							<small>{supporting.has(ref) ? "Supporting evidence" : "Saved file"} · {ref.sessionId}{ref.caption && " · " + ref.reference}</small>
+							<small>{file.html && "Preview HTML · "}{supporting.has(ref) ? "Supporting evidence" : "Saved file"} · {ref.sessionId}{ref.caption && " · " + ref.reference}</small>
 						</span>
 					</button> :
 					ref.kind === "proposal" && ref.projectId === scope.project && item ?

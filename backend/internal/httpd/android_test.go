@@ -52,12 +52,16 @@ const androidPath = "field notes #100%.md"
 const androidReport = "creek #1.HTM"
 const androidPage = "<!doctype html><button onclick='this.textContent=2'>First</button>"
 
+const previousPage = "<button onclick='this.textContent++'>1</button>"
+
 const androidText = "# Survey\nNorth track"
 
 func (*androidVersions) List(_ context.Context, id domain.SessionID, path string) ([]domain.SessionArtifactVersion, error) {
 	if (id == "lab-1" || id == "general-1") && path == androidReport {
 		return []domain.SessionArtifactVersion{{SessionID: id, Path: path, Version: 7, Source: "agent",
-			Size: int64(len(androidPage)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidPage)))}}, nil
+			Size: int64(len(androidPage)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidPage)))},
+			{SessionID: id, Path: path, Version: 5, Source: "agent", Size: int64(len(previousPage)),
+				SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(previousPage)))}}, nil
 	}
 	if id != "lab-1" || path != androidPath {
 		return nil, nil
@@ -68,6 +72,9 @@ func (*androidVersions) List(_ context.Context, id domain.SessionID, path string
 
 func (*androidVersions) ReadVersion(_ domain.SessionRecord, version domain.SessionArtifactVersion) ([]byte, error) {
 	if version.Path == androidReport {
+		if version.Version == 5 {
+			return []byte(previousPage), nil
+		}
 		return []byte(androidPage), nil
 	}
 	return []byte(androidText), nil

@@ -64,10 +64,47 @@ class HtmlViewerTest {
         text("Menu").click()
         text("Tasks").click()
         text("Survey creek crossings").click()
+        val draft = By.clazz("android.widget.EditText")
+        checkNotNull(device.wait(Until.findObject(draft), 10000)).click()
+        device.executeShellCommand("input text Draft")
+        device.pressDPadLeft()
+        text("Saved survey").click()
+        text("North bridge open")
+        text("Current · v2").click()
+        text("Saved · v1").click()
+        text("Bridge checks underway")
+        text("Isolated chart ready")
+        text("Change chart").click()
+        text("Saved count 1")
+        device.setOrientationNatural()
+        device.executeShellCommand("wm size 2260x2400")
+        fun toggle(label: String) {
+            val minimum = 48 * context.resources.displayMetrics.density
+            // Accessibility can announce a newly visible control before its
+            // first layout after wm size. Wait for an actual tappable target.
+            val bounds = android.graphics.Rect()
+            check(device.wait(Condition<UiDevice, Boolean> {
+                device.findObject(By.desc(label))?.let { bounds.set(it.visibleBounds) }
+                bounds.width() >= minimum && bounds.height() >= minimum
+            }, 10000))
+            device.click(bounds.centerX(), bounds.centerY())
+            device.waitForIdle()
+        }
+        toggle("Show beside task")
+        text("Saved count 1")
+        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
+        toggle("Expand report")
+        text("Saved count 1")
+        device.executeShellCommand("wm size reset")
+        device.waitForIdle()
+        text("Change chart").click()
+        text("Saved count 2")
+        device.pressBack()
+        checkNotNull(device.wait(Until.findObject(By.clazz("android.widget.EditText").text("Draft")), 10000))
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
         val origins = mutableSetOf<String>()
-        test.runOnMainSync { check(profiles().isEmpty()) }
+        test.runOnMainSync { check(profiles().size == 1) }
         fun open() {
             text("Preview HTML").click()
             text("v2")
@@ -117,6 +154,10 @@ class HtmlViewerTest {
         device.executeShellCommand("input text Survey")
         check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text("Survey")), 10000))
         text("Close search").click()
+        // Closing exclusive search reflows the list. The same row is
+        // accessible in both layouts, so wait before tapping its new bounds.
+        check(device.wait(Until.gone(editor), 10000))
+        device.waitForIdle()
         text("Survey creek crossings").click()
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()

@@ -10,7 +10,8 @@ import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/w
 import { CompanionChat } from "./Chat";
 import type { PairedClient, Session } from "./client";
 import { instance, taskRoute, useLive, type Task } from "./discovery";
-import { WorkflowFiles } from "./FileScreens";
+import { useEvidence } from "./Evidence";
+import { RunArtifacts, WorkflowFiles } from "./FileScreens";
 import type { Host } from "./hosts";
 import { launchEditor } from "./NewTask";
 import { initialSettings, type WorkSettings } from "./workSettings";
@@ -258,7 +259,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 						<p>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef} · Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
 						<p>Snapshot {run.snapshot}</p>
 						{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
-						<WorkflowFiles row={lead} client={client} host={host} run={history.run} />
+						<WorkflowFiles row={lead} run={history.run} />
 					</details>
 				</>}
 				<button className="secondary" disabled={!client || loading} onClick={refresh}>Refresh run</button>
@@ -274,6 +275,7 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 	const query = useLive(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
 	const run = query.value?.run;
+	const { open, viewer } = useEvidence({ project: lead.projectId ?? "", form: "workflow-files", instance: instance(lead) }, client);
 	function refresh() {
 		refreshTask();
 		query.refresh();
@@ -285,8 +287,14 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 	}, [query.synced, query.loading, query.error, client, run]);
 	return <>
 		<QueryState query={query} name="the workflow run" />
-		{run && task ? <RunBody {...props} key={JSON.stringify([run.run, run.epoch, run.snapshot])} inspection={{ run, task }}
-			refresh={refresh} stale={props.stale || !!query.loading || !!query.error || !client} /> :
+		{run && task ? <RunArtifacts.Provider value={{ handle: props.host.handle, open: file => {
+			const owner = [lead, ...props.agents].find(row => row.id === file.sessionId);
+			open(owner ? { ...file, instance: instance(owner) } : file);
+		} }}>
+			<RunBody {...props} key={JSON.stringify([run.run, run.epoch, run.snapshot])} inspection={{ run, task }}
+				refresh={refresh} stale={props.stale || !!query.loading || !!query.error || !client} />
+			{viewer}
+		</RunArtifacts.Provider> :
 			<section><strong>{lead.workflowRef}</strong>
 				{!query.loading && <p>{task?.waitReason || (query.error ? "Inspect this run on Desktop." : "No run available yet.")} {task?.nextAction}</p>}
 				{!query.loading && (props.target.runId || props.target.stepId || props.target.version) &&

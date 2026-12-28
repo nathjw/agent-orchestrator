@@ -26,6 +26,7 @@ export function runHost(inspections, id = "river-200") {
 		const { run } = lab;
 		const lead = { ...tasks.find(task => task.id === id), displayName: "Review offline storage limits", taskLifecycle: lab.held ? "on_hold" : "open",
 			workflowRef: run.workflowRef, taskType: run.taskType, status: "idle" };
+		if (lab.chart) lead.artifactFiles = [lab.chart];
 		const agents = [...new Set(run.steps.map(s => s.agentSession).filter(Boolean))].map(id =>
 			({ ...lead, id, taskParentId: lead.id, workflowRef: undefined, displayName: "Field analyst" }));
 		let body;
@@ -60,6 +61,8 @@ export function runHost(inspections, id = "river-200") {
 				body = { sessionId: args.sessionId, controller: "ready", mode: "chat", conversationId: "one",
 					activities: [], turns: [{ id: turn, state: "completed" }], messages: [{ kind: "message", role: "assistant",
 						id: "report", revision: 1, turnId: turn, sequence: 1, text: "Check how storage limits affect saved maps." }] };
+				if (lab.chart && lab.linkReport) body.messages.push({ kind: "message", role: "assistant", id: "chart-link",
+					revision: 1, turnId: turn, sequence: 2, text: "[Chat chart](ao://sessions/lab-0/river-200/artifacts/chart.html)" });
 				break;
 			}
 			case "decideWorkflowGate": {
@@ -157,6 +160,30 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button(/Review in Run/).press("Enter");
 	await choose("revise").click();
 	await notes.fill(draft);
+	if (!before) {
+		// Add one pinned delivery to the actual gate inspection. The review
+		// controls must remain untouched while the native reader owns Back.
+		await page.evaluate(() => {
+			const lab = window.runLab;
+			lab.chart = { id: "chart", path: "chart.html", size: 1842, registered: true, sha256: "3".repeat(64) };
+			lab.run.steps.find(s => s.control).presented = { kind: "artifact", sessionId: "river-200",
+				projectId: "lab-0", artifactId: "chart", reference: "chart.html", version: 2, fingerprint: "2".repeat(64) };
+		});
+		await button("Refresh run").click();
+		await page.locator(".run-gate").getByRole("button", { name: /chart.html · v2 · Preview HTML/ }).tap();
+		await page.waitForFunction(() => !!window.report);
+		assert.deepEqual(await page.evaluate(() => window.report.args), { projectId: "lab-0", sessionId: "river-200",
+			createdAt: "2026-11-01T08:00:00Z", artifactId: "chart", path: "chart.html", version: 2, saved: true,
+			fingerprint: "2".repeat(64), size: 1842, light: false });
+		await page.evaluate(() => window.finishReport());
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(await notes.inputValue(), draft);
+		assert.deepEqual(await writes(), []);
+		assert.equal(await page.evaluate(() => window.calls.includes("previewVersion")), false);
+		await page.evaluate(() => { delete window.runLab.run.steps.find(s => s.control).presented; });
+		await button("Refresh run").click();
+		await button(/chart.html/).waitFor({ state: "hidden" });
+	}
 	const question = page.getByText("Is this specification ready to use?", { exact: true }).first();
 	await details.evaluate(el => { el.scrollTop = 0; });
 	if (before) {
@@ -280,9 +307,37 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await notes.evaluate(el => el.scrollIntoView({ block: "end" }));
 	await capture("run-expanded");
 	await button("More").click();
+	await page.evaluate(() => {
+		window.runLab.linkReport = true;
+		delete window.report;
+		delete window.cancelledReport;
+	});
 	await button("Beside chat").click();
 	await page.getByText("Check how storage limits affect saved maps.").waitFor();
 	await capture("run-chat");
+	const reportCount = () => page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length);
+	const previous = await reportCount();
+	await page.setViewportSize({ width: 692, height: 716 });
+	await button("Chat chart").tap();
+	await page.waitForFunction(() => !!window.report);
+	assert.equal(await page.evaluate(() => window.report.args.version), 3);
+	const splitReport = async reportBeside => page.evaluate(reportBeside => {
+		window.aoWindow = { ...window.aoWindow, reportBeside };
+		window.dispatchEvent(new Event("ao-window"));
+	}, reportBeside);
+	await splitReport(true);
+	await page.setViewportSize({ width: 346, height: 716 });
+	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await page.getByRole("region", { name: "Alongside" }).waitFor({ state: "hidden" });
+	await page.setViewportSize({ width: 692, height: 716 });
+	await splitReport(false);
+	await page.locator(".companion .document-link").waitFor();
+	assert.equal(await page.evaluate(() => !!window.cancelledReport), false);
+	assert.equal(await reportCount(), previous + 1);
+	await page.evaluate(() => window.finishReport());
+	await dialog.waitFor({ state: "detached" });
+	assert.equal(await notes.inputValue(), draft);
+	await unfold();
 	// An active reply alongside a decision stays in front across a fold.
 	const reply = page.getByRole("textbox", { name: /^Message / });
 	for (const offline of [false, true]) {

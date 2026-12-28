@@ -1,4 +1,5 @@
 import type { components } from "../../frontend/src/api/schema";
+import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
 import { canQuote, readPage } from "./conversation";
 import { archived, instance, title, valid } from "./discovery";
@@ -129,9 +130,9 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 		if (!target) return { error: "No saved version pinned. Ask for a versioned delivery or review on Desktop." };
 		const history = await versions(api, target, signal);
 		const version = history.versions.find(v => v.version === ref.version && v.fileFingerprint === ref.fingerprint);
-		if (!version || !belongs(history.session, lead)) return { error: "Original file or saved version unavailable." };
+		if (!version || !belongs(history.session, lead) || history.html && !history.registered) return { error: "Original file or saved version unavailable." };
 		if (version.size > 16 * 1048576) return { error: "File too large. Review on Desktop." };
-		return { file: { ...target, instance: history.owner, path: history.path, version: version.version,
+		return { file: { ...target, html: history.html, instance: history.owner, path: history.path, version: version.version,
 			fingerprint: version.fileFingerprint, size: version.size }, owner: history.session };
 	}
 	if (ref.kind === "response" && ref.turnId && ref.conversationId) {
@@ -160,11 +161,19 @@ function evidenceError(error: unknown) {
 // Version metadata can outlive the archived bytes. Kotlin checks length
 // and SHA-256. Keep these slow reads outside the final live state check.
 export async function verifyFiles(api: PairedClient, checks: EvidenceCheck[], signal: AbortSignal) {
-	for (const { file } of checks) {
+	for (const { file, owner } of checks) {
 		if (!file) continue;
 		signal.throwIfAborted();
 		const { sessionId, path, version, fingerprint, size } = file;
 		try {
+			if (file.html || isHtmlArtifact(file)) {
+				if (!file.artifactId || !owner || file.handle !== api.scope.handle || instance(owner) !== file.instance)
+					return "Original report unavailable.";
+				const { body } = await api.read("openHtmlArtifact", { sessionId, projectId: file.project, createdAt: owner.createdAt,
+					artifactId: file.artifactId, path, version, fingerprint, size, light: false, saved: true, verifyOnly: true }, signal);
+				if (!("verified" in body && body.verified)) return "Report verification failed.";
+				continue;
+			}
 			const { body } = await api.read("previewVersion", { sessionId, path, page: 1, version, fingerprint, size }, signal);
 			if (body.kind === "text" ? body.truncated : !["pdf", "image"].includes(body.kind))
 				return "Only partial evidence is available. Review on Desktop.";

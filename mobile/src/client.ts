@@ -128,6 +128,7 @@ interface Reads {
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
 	openHtmlArtifact: Path<"getSessionArtifactVersion"> & {
 		projectId: string; createdAt: string; artifactId: string; path: string; fingerprint: string; size: number; light: boolean;
+		saved?: true; verifyOnly?: true;
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
@@ -149,7 +150,7 @@ export interface Writes {
 type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
-	K extends "openHtmlArtifact" ? { closed: true } :
+	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :

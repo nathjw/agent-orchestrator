@@ -128,6 +128,7 @@ node mobile/discovery.mjs --menus
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --html
+node mobile/discovery.mjs --html-routes
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --times
@@ -725,13 +726,31 @@ also exercises the picker contract, one disposable MediaStore URI and the
 isolated PNG/PDF renderer.
 
 Run `node mobile/discovery.mjs --html` for task-file focus return, cancellation,
-unsupported viewers and expiry on cover and inner displays. The adaptive
-AVD suite opens a 400,000-sample HTML report via the paired fixture, checks
-that blocked resources stay inaccessible, taps the chart, rotates, scrolls,
+unsupported viewers and expiry on cover and inner displays. Use
+`--html-routes` for Chat links, turn files, delivery history, Team outputs,
+work-item briefs and restored versions. The `--run` fixture checks that opening evidence leaves
+a pending decision and draft untouched. The adaptive AVD suite switches from
+v2 to v1 in Chat, taps the saved counter across companion and full width,
+folds back to the draft and opens a 400,000-sample HTML report from Results.
+It checks that blocked resources stay inaccessible, taps the chart, rotates, scrolls,
 returns with both Back controls, types in task search and terminates the document
 renderer. Repeated opens must use distinct origins in one report profile.
 A fresh fixture process verifies cold-start cleanup of the previous profile.
 The fixture captures only the synthetic report layer.
+
+The HTML route checks use the same saved v1 and current v2 markers as
+`frontend/scripts/artifact-html-fixture.mjs`. Only the isolated page can
+advance its counter. The shell tests inspect paired requests and never
+execute a document.
+
+| Open from | Expected identity and result | Check |
+| --- | --- | --- |
+| Plain or Markdown Chat link, turn file, work-item brief, Team output, task file | Current revision of the linked or reporting session | `--html-routes`, `--html` |
+| Saved presentation, child render, current or previous Planning delivery | Exact delivered owner, artifact ID, v1 and digest even with v2 available | `--html-routes` |
+| Workflow decision with a v2 delivery and v3 current | v2, no decision or draft change | `--run` |
+| Chat picker, fold, expand, Back, then Results | “Bridge checks underway” counter survives resizing, draft returns, “North bridge open” is interactive | `HtmlViewerTest` |
+| Reload, reconnect or change host with identical path | Recheck the pin, reject stale replies and replacement sessions | `--html-routes`, `files.test.tsx`, `HtmlArtifactRoutes.test.tsx` |
+| Missing, invalid, oversized or unsupported revision | No markup, substitute revision or external navigation | `--html`, `files.test.tsx`, `HtmlArtifactTest`, `HtmlArtifactRoutes.test.tsx` |
 
 Use `FileComposer` with a stable draft scope and `useEvidence` with the
 originating host handle. A saved result carries its artifact ID, version and

@@ -1,5 +1,6 @@
 package io.aoagents.android
 
+import okio.ByteString.Companion.encodeUtf8
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -256,10 +257,31 @@ class AndroidTransportTest {
                 }
                 val page = openReport("803")
                 assertEquals(7L, page.artifact.version)
+                // Acceptance verifies the delivered report independently while
+                // Results and the displayed page share the window.
+                send("812", "openHtmlArtifact", html + mapOf("saved" to true, "verifyOnly" to true))
+                assertEquals(mapOf("verified" to true), next("812")["body"])
+                assertSame(page, viewer.page)
+                send("813", "openHtmlArtifact", html)
+                assertEquals("CANCELLED", next("813")["failure"])
                 assertTrue(page.stream.readBytes().decodeToString().endsWith("First</button>"))
                 viewer.close()
                 viewer.done(null)
                 assertEquals(mapOf("closed" to true), next("803")["body"])
+                val old = "<button onclick='this.textContent++'>1</button>"
+                val savedReport = html + mapOf("saved" to true, "version" to 5, "size" to old.length,
+                    "fingerprint" to old.encodeUtf8().sha256().hex())
+                val previous = openReport("809", savedReport)
+                assertFalse(previous.current)
+                assertEquals(old, previous.stream.readBytes().decodeToString())
+                viewer.close()
+                viewer.done("VERSIONS")
+                assertEquals(mapOf("versions" to true), next("809")["body"])
+                send("810", "openHtmlArtifact", savedReport + ("verifyOnly" to true))
+                assertEquals(mapOf("verified" to true), next("810")["body"])
+                assertNull(viewer.page)
+                send("811", "openHtmlArtifact", savedReport + ("createdAt" to "2025-11-01T00:00:00Z"))
+                assertEquals("STALE", next("811")["failure"])
                 val interrupted = openReport("804")
                 send("804", "cancel")
                 assertThrows(java.io.IOException::class.java) { interrupted.stream.read() }

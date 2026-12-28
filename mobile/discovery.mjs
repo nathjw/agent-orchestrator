@@ -1,3 +1,4 @@
+import { checkHtmlRoutes, htmlHost } from "./html-routes.mjs";
 import { checkTimes, timeHost } from "./times.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
@@ -73,7 +74,12 @@ try {
 	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const html = process.argv.includes("--html");
-	const files = html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const routes = process.argv.includes("--html-routes");
+	if (routes) {
+		await page.addInitScript(queueHost, { management: true });
+		await page.addInitScript(htmlHost);
+	}
+	const files = routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -169,7 +175,7 @@ try {
 			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
 			if (op === "openHtmlArtifact") {
 				window.report = request;
-				window.finishReport = failure => reply(failure ? { failure } : { status: 200, body: { closed: true } });
+				window.finishReport = failure => reply(failure === "VERSIONS" ? { status: 200, body: { versions: true } } : failure ? { failure } : { status: 200, body: { closed: true } });
 				return;
 			}
 			if (op === "cancel") {
@@ -217,6 +223,7 @@ try {
 					{ kind: "needs_input", ref: "question", updated: row.updatedAt, status: "unread" };
 				return reply({ status: 200, body: { hasMore: false, entries: [{ ...entry, ...event }] } });
 			}
+			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
 			if (window.inboxReply?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
@@ -302,7 +309,7 @@ try {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await button(/River Atlas/).click();

@@ -1,7 +1,8 @@
 import { createPortal } from "react-dom";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
+import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
@@ -12,7 +13,7 @@ import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
-import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
+import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
 import { ModelEffortMenu } from "./ModelEffort";
 import { HeaderScope } from "./Header";
@@ -127,7 +128,11 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [confirm, ask] = useState<{ turn: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
 	const editor = useRef<HTMLTextAreaElement>(null);
-	const { open, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
+	const { open: preview, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
+	function open(target: Parameters<typeof preview>[0]) {
+		const owner = "sessionId" in target && [row, lead].find(s => s.id === target.sessionId && (s.projectId ?? "") === target.project);
+		preview(owner ? { ...target, instance: instance(owner) } : target);
+	}
 	const turn = activeTurn(chat);
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
 	const readiness = useWriteState(client);
@@ -214,6 +219,23 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
 	const { rows, times, runs, save, outcome } = useTimeline(chat, queue.hidden, view, clock, client);
+	// Attach the daemon's registered changes once, at the end of their
+	// turn. No file discovery or document loads while scrolling.
+	const turnFiles = useMemo(() => {
+		const last = new Map<string, string>();
+		for (const item of rows) {
+			const entry = Array.isArray(item) ? item[0].row : item;
+			if (entry.turnId) last.set(entry.turnId, entry.id);
+		}
+		const reports = new Map<string, string[]>();
+		for (const turn of chat.turns) {
+			const id = last.get(turn.id);
+			if (!id || turn.rolledBack || !turn.artifacts?.files?.length) continue;
+			const paths = turn.artifacts.files.filter(isHtmlArtifact).map(f => f.path);
+			if (paths.length) reports.set(id, [...new Set(paths)]);
+		}
+		return reports;
+	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
@@ -251,15 +273,20 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
 		if (item.activityKind === "system") {
 			const saved = readArtifactRef(item.detail);
-			const rendered = readRenderRef(item.detail)?.artifact;
+			const render = readRenderRef(item.detail);
+			const rendered = render?.artifact;
+			if (rendered && (renderResourceOwner(render.path) !== rendered.sessionId ||
+				!Number.isSafeInteger(rendered.version) || rendered.version < 0))
+				return <p key={item.id}>Saved report unavailable. Check the original owner and version.</p>;
 			const file = saved ?? rendered;
+			const version = saved?.savedVersion ?? (rendered?.version || undefined);
 			const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
 			if (file && sessionId) return <article className="activity-line" data-anchor={item.id} data-sequence={item.sequence}>
-				<button className="secondary" onClick={() => open({ handle, project: scope.project, sessionId,
-					path: file.path, artifactId: file.artifactId,
-					version: saved?.savedVersion ?? (rendered && Number.isSafeInteger(rendered.version) && rendered.version > 0 ? rendered.version : undefined),
+				<button className="secondary" onClick={() => open({ handle, project: rendered?.projectId ?? scope.project, sessionId,
+					path: file.path, artifactId: file.artifactId, version,
 					fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
-					<FileTextIcon />{saved?.name || file.path}
+					<FileTextIcon /><span>{saved?.name || file.path}</span>
+					{isHtmlArtifact(file) && <small> · Preview HTML{version && " · v" + version}</small>}
 				</button>{time}
 			</article>;
 		}
@@ -286,7 +313,22 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
 					const id = Array.isArray(item) ? item[0].row.id : item.id;
-					return <Fragment key={id}><Day stamp={times.get(id)} />{entry(item)}</Fragment>;
+					const presentation = !Array.isArray(item) ? item.presentation : undefined;
+					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
+					return <Fragment key={id}><Day stamp={times.get(id)} />{entry(item)}
+						{turnFiles.get(id)?.map(path => <ReportChip key={path} reference={path}
+							handle={handle} project={scope.project} sessionId={row.id} open={open} />)}
+						{metadata && (metadata.sources?.length ? metadata.sources : [metadata]).map((source, index) => {
+							const report = presentation?.reports?.find(r => r.id === source.reportId);
+							const owner = source.sender ?? source.emitter;
+							return <Fragment key={index}>
+								{source.result?.artifacts?.map(a => <ReportChip key={a.href} reference={a.href} handle={handle} open={open} />)}
+								{report?.outputs?.map((output, i) => output.kind === "artifact" &&
+									<ReportChip key={i} handle={handle} reference={output.reference} sessionId={owner?.sessionId}
+										project={owner?.projectId} open={open} />)}
+							</Fragment>;
+						})}
+					</Fragment>;
 				})}
 				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <>
@@ -362,13 +404,20 @@ export function CompanionChat({ pane, hidden, row, ...props }: Omit<Props, "row"
 		count(n => n + 1);
 		return () => count(n => n - 1);
 	}, []);
-	return pane && createPortal(<div className="chat">
+	// Shell keeps the portal node mounted when a native split hides the
+	// companion. A foreground reader must outlive the slot's visibility.
+	const retained = useRef(pane);
+	useLayoutEffect(() => {
+		if (pane || !sheets) retained.current = pane;
+	}, [pane, sheets]);
+	const target = pane ?? (sheets ? retained.current : null);
+	return target && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
 			<PortalSheets.Provider value={present}>
-				<HeaderScope active={!hidden}>
+				<HeaderScope active={!!pane && !hidden}>
 					<Chat row={row ?? props.lead} {...props} client={hidden && !sheets ? undefined : props.client} />
 				</HeaderScope>
 			</PortalSheets.Provider>
 		</Companion.Provider>
-	</div>, pane);
+	</div>, target);
 }
