@@ -154,6 +154,10 @@ class HtmlViewerTest {
         device.executeShellCommand("input text Survey")
         check(device.wait(Until.hasObject(By.clazz("android.widget.EditText").text("Survey")), 10000))
         text("Close search").click()
+        // Closing exclusive search reflows the list. The same row is
+        // accessible in both layouts, so wait before tapping its new bounds.
+        check(device.wait(Until.gone(editor), 10000))
+        device.waitForIdle()
         text("Survey creek crossings").click()
         text("Choose view · Survey creek crossings").click()
         checkNotNull(device.wait(Until.findObject(By.text("Results")), 10000)).click()
