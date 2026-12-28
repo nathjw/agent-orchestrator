@@ -4105,35 +4105,67 @@ function ArtifactEventPresentation({ id, artifact }: { id: string; artifact: imp
 	return <ResolvedArtifactEventPresentation id={id} artifact={artifact} owner={{ ...owner, sessionId: renderResourceOwner(artifact.url)! }} />;
 }
 
-function ResolvedArtifactEventPresentation({ id, artifact, owner }: { id: string; artifact: Omit<import("../../types/conversation").ArtifactRef, "url">; owner: import("../../lib/artifact-reference").ReferenceOwner }) {
-	const { resolution, retry, contentUrl, artifact: file } = useArtifactReference({ ...owner, kind: "artifact", path: artifact.path, artifactId: artifact.artifactId, savedVersion: artifact.savedVersion, savedFingerprint: artifact.fingerprint });
+function ResolvedArtifactEventPresentation({ id, artifact, owner, original }: {
+	id: string;
+	artifact: Omit<import("../../types/conversation").ArtifactRef, "url">;
+	owner: import("../../lib/artifact-reference").ReferenceOwner;
+	original?: import("../../types/conversation").RenderRef;
+}) {
+	const { resolution, retry, contentUrl, artifact: file } = useArtifactReference({
+		...owner, kind: "artifact", path: artifact.path, artifactId: artifact.artifactId,
+		savedVersion: artifact.savedVersion, savedFingerprint: artifact.fingerprint,
+	});
 	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
 	const show = useArtifactPresentation(resource, id);
 	const open = useUiStore(state => state.requestWorkspaceFileOpen);
+	const latest = file && (artifact.artifactId ? file.id === artifact.artifactId : !artifact.savedVersion) ? (
+		<button className="underline" type="button" onClick={() => open(owner.sessionId, file.path, owner.hostId, {
+			projectId: owner.projectId, artifactId: file.id, path: file.path,
+		})}>View latest</button>
+	) : null;
+
+	// Registration can succeed without capturing a version. The live copy
+	// may have changed since this turn, so only a verified snapshot replaces it.
+	if (original && (!artifact.savedVersion || (resolution.status !== "loading" && resource?.mediaType !== "html"))) {
+		return <><RenderFrame render={original} />{latest}</>;
+	}
 	const href = resource?.canonicalHref ?? artifactLink(owner.projectId ?? "__standalone__", owner.sessionId, artifact.path);
 	const openSelected = () => {
 		if (resource) open(resource.sessionId, resource.path, resource.hostId, artifactSelection(resource));
 	};
 	const label = artifact.savedVersion ? <button type="button" className="underline" disabled={!resource} onClick={openSelected}>{artifact.name}</button>
 		: <SessionLabelLink href={href}>{artifact.name}</SessionLabelLink>;
-	if (!show || !resource) return <div>{label}{!resource && <button type="button" className="ml-1 text-xs" onClick={retry}>Preview unavailable · Retry</button>}</div>;
-	return <div><ArtifactLinkMedia resource={resource} artifact={file} contentUrl={contentUrl!} label={artifact.name} standalone
-		onOpen={openSelected}>{label}</ArtifactLinkMedia>
-		<div className="text-xs text-muted-foreground">{resource.version.kind === "saved" ? `Saved version ${resource.version.number}` : "Live document"} · <button className="underline" type="button" onClick={() => open(resource.sessionId, resource.path, resource.hostId, "artifact")}>View latest</button></div></div>;
+	if (!resource || !show) return <div>
+		{label}
+		{!resource && resolution.status !== "loading" && <>
+			<button type="button" className="mx-1 text-xs" onClick={retry}>Preview unavailable · Retry</button>
+			{artifact.savedVersion ? latest : null}
+		</>}
+	</div>;
+	return <div>
+		<ArtifactLinkMedia resource={resource} artifact={file} contentUrl={contentUrl!} label={artifact.name} standalone
+			previewHeight={original?.height} originalRender={original} onOpen={openSelected}>{label}</ArtifactLinkMedia>
+		<div className="text-xs text-muted-foreground">
+			{resource.version.kind === "saved" ? `Saved version ${resource.version.number}` : "Live document"}
+			{latest && <> · {latest}</>}
+		</div>
+	</div>;
 }
 
 function RenderEventPresentation({ id, render }: { id: string; render: import("../../types/conversation").RenderRef }) {
 	const winner = useRenderPresentation(render.path, id);
 	const owner = useChatReferenceOwner();
 	const retained = render.artifact;
-	if (owner && retained) return <ResolvedArtifactEventPresentation id={id} owner={{ ...owner, sessionId: retained.sessionId, projectId: retained.projectId || undefined }}
-		artifact={{ path: retained.path, name: render.title, artifactId: retained.artifactId, savedVersion: retained.version || undefined,
-			fingerprint: retained.fingerprint }} />;
 	if (winner !== id) return <button type="button" className="text-sm underline" onClick={() => {
 		const target = document.getElementById(`render-presentation-${winner}`);
 		target?.scrollIntoView({ block: "center" }); target?.focus({ preventScroll: true });
 	}}>{render.title}</button>;
-	return <div id={`render-presentation-${id}`} tabIndex={-1}><RenderFrame render={render} /></div>;
+	return <div id={`render-presentation-${id}`} tabIndex={-1}>
+		{owner && retained ? <ResolvedArtifactEventPresentation id={id} original={render}
+			owner={{ ...owner, sessionId: retained.sessionId, projectId: retained.projectId || undefined }}
+			artifact={{ path: retained.path, name: render.title, artifactId: retained.artifactId, savedVersion: retained.version || undefined,
+				fingerprint: retained.fingerprint }} /> : <RenderFrame render={render} />}
+	</div>;
 }
 
 const loginStatuses = {

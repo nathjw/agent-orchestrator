@@ -201,10 +201,12 @@ it("shows pinned image evidence once beside its repeated live link and offers Vi
  expect(screen.getByRole("button", { name: "View latest" })).toBeVisible();
  expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
 });
-it("a retained render owns the visual when its canonical link is repeated", async () => {
+it("keeps the original render when the unsnapshotted copy has been edited", async () => {
+ files = [{ ...file("page.html"), sha256: "edited" }];
  const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept", detail: { event: "render", render: { id: "r1", title: "Kept page", height: 400, path: "/api/v1/sessions/owner/renders/r1", artifact: { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 0 } } } } as ConversationItem;
  render(view([event, message(`[Again](${href("page.html")})`)]));
  await screen.findByTitle("Kept page");
+ expect(bridge.renderUrl).toHaveBeenCalledExactlyOnceWith("host", "owner", { renderId: "r1" });
  expect(document.querySelectorAll("iframe")).toHaveLength(1);
  expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
 });
@@ -240,11 +242,43 @@ it("opens a retained render at its pinned version and fingerprint", async () => 
 	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
 	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
 	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
-		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 400, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
 	render(view([event]));
-	await screen.findByTitle("Kept page");
+	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
 	expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", expect.objectContaining({ artifactPath: artifact.path, savedVersion: 1, savedFingerprint: "sha" }));
 	fireEvent.click(screen.getByRole("button", { name: "Open in Artifacts" }));
 	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "owner", hostId: "host",
 		artifact: { artifactId: artifact.artifactId, projectId: "project", path: artifact.path, savedVersion: 1, savedFingerprint: "sha" } });
+});
+
+it.each(["deleted", "pruned", "expired during load"])("uses the stored render when its retained page is %s", async reason => {
+	files = reason === "deleted" ? [] : [file("page.html")];
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: reason === "pruned" ? [] : [{ version: 1, fileFingerprint: "sha" }] } }
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { status: 410 }));
+	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
+	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
+		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	render(view([event]));
+	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
+	expect(bridge.renderUrl).toHaveBeenCalledExactlyOnceWith("host", "owner", { renderId: "r1" });
+});
+
+it.each(["renamed", "replaced"])("offers View latest only for the verified ID after a pruned event is %s", async scenario => {
+	files = [file("old.html")];
+	if (scenario === "renamed") files.push({ ...file("new.html"), id: "original", previousPaths: ["old.html"] });
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: [] } } : { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	const artifact = { artifactId: "original", savedVersion: 1, fingerprint: "sha", name: "Evidence", path: "old.html", url: "/api/v1/sessions/owner/artifact-files/old.html" };
+	const event = { kind: "activity", id: "proof", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof",
+		detail: { event: "artifact", artifact } } as ConversationItem;
+	render(view([event]));
+	await screen.findByRole("button", { name: "Preview unavailable · Retry" });
+	if (scenario === "renamed") {
+		fireEvent.click(await screen.findByRole("button", { name: "View latest" }));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ hostId: "host", sessionId: "owner", artifact: { projectId: "project", artifactId: "original", path: "new.html" } });
+		expect(useUiStore.getState().workspaceFileOpenRequest?.artifact?.savedVersion).toBeUndefined();
+	} else expect(screen.queryByRole("button", { name: "View latest" })).toBeNull();
+	expect(bridge.renderUrl).not.toHaveBeenCalled();
 });

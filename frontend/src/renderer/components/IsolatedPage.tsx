@@ -19,6 +19,8 @@ function isLivePage(url: string, path: string) {
 	}
 }
 
+class MissingPageError extends Error {}
+
 // Raw file responses normally include a length. Bound the read even when
 // an intermediary switches to chunked transfer. Never decode the contents.
 async function checkPage(response: Response, fingerprint?: string) {
@@ -26,6 +28,7 @@ async function checkPage(response: Response, fingerprint?: string) {
 	const length = response.headers.get("content-length");
 	if (response.status !== 200 || Number(length) > MAX_HTML_ARTIFACT_BYTES || (fingerprint && tag !== `"${fingerprint}"`)) {
 		await response.body?.cancel();
+		if (response.status === 404 || response.status === 410) throw new MissingPageError();
 		throw new Error("Page unavailable");
 	}
 	if (length !== null) await response.body?.cancel();
@@ -46,12 +49,13 @@ async function checkPage(response: Response, fingerprint?: string) {
 }
 
 /** The API capability stays in this reader. Only a render-only URL reaches a frame. */
-export function IsolatedPage({ hostId = LOCAL_HOST, sessionId, resource, identity, inlineUrl, children }: {
+export function IsolatedPage({ hostId = LOCAL_HOST, sessionId, resource, identity, inlineUrl, originalRender, children }: {
 	hostId?: string;
 	sessionId: string;
 	resource: RemoteRenderResource;
 	identity?: string;
 	inlineUrl?: string;
+	originalRender?: { sessionId: string; renderId: string };
 	children: (src: string) => ReactNode;
 }) {
 	const connection = useReferenceConnection(hostId);
@@ -91,6 +95,13 @@ export function IsolatedPage({ hostId = LOCAL_HOST, sessionId, resource, identit
 	});
 	if (inline) return children(inline);
 	if (!connection || !sessionId) return <p role="status" className="p-3 text-sm">Connect to this host to view the page.</p>;
+	// A retained snapshot can disappear after the version list resolved.
+	// Reuse this one admission for the stored render, never the current file.
+	if (originalRender && page.error instanceof MissingPageError) return (
+		<IsolatedPage hostId={hostId} sessionId={originalRender.sessionId} resource={{ renderId: originalRender.renderId }}>
+			{children}
+		</IsolatedPage>
+	);
 	if (page.isError) return <p role="alert" className="p-3 text-sm">
 		Page unavailable. <button type="button" className="underline" onClick={() => void page.refetch()}>Try again</button>
 	</p>;

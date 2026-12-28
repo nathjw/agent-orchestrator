@@ -1,4 +1,5 @@
 import { FileText } from "@/components/app-icons";
+import { renderResourceOwner } from "../../lib/render-frame";
 import { presentationIdentity } from "../../lib/artifact-presentation";
 import { useState, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "../ui/dialog";
@@ -9,14 +10,16 @@ import { ArtifactThumbnail } from "../ArtifactThumbnail";
 import type { SessionArtifact } from "../../types/workspace";
 
 /** Preserve the authored label as text; all generated controls are outside excerpt/copy projection. */
-export function ArtifactLinkMedia({ resource, artifact, contentUrl, label, children, standalone, onOpen, compact = false, previewHeight }: {
+export function ArtifactLinkMedia({ resource, artifact, contentUrl, label, children, standalone, onOpen, compact = false, previewHeight, originalRender }: {
 	resource: ResolvedResource; artifact?: SessionArtifact; contentUrl: string; label: string; children: ReactNode;
 	standalone: boolean; onOpen?: () => void; compact?: boolean; previewHeight?: number;
+	originalRender?: import("../../types/conversation").RenderRef;
 }) {
 	const [preview, setPreview] = useState(false);
 	const [failed, setFailed] = useState<string>();
 	const frame = <RemoteRenderFrame key={presentationIdentity(resource)} hostId={resource.hostId} sessionId={resource.sessionId}
 		resource={{ artifactPath: resource.path, ...(resource.version.kind === "saved" ? { savedVersion: resource.version.number, savedFingerprint: resource.version.fingerprint } : {}) }}
+		originalRender={originalRender && { sessionId: renderResourceOwner(originalRender.path)!, renderId: originalRender.id }}
 		height={previewHeight} title={label} onOpenArtifact={onOpen} identity={presentationIdentity(resource)} />;
 	if (resource.mediaType === "html") return <>
 		{children}

@@ -18,6 +18,7 @@ export function RemoteRenderFrame({
 	height = 420,
 	onOpenArtifact,
 	identity,
+	originalRender,
 }: {
 	hostId: string;
 	sessionId: string;
@@ -27,6 +28,7 @@ export function RemoteRenderFrame({
 	onOpenArtifact?: () => void;
 	/** Owner and revision identity, independent of the render URL. */
 	identity?: string;
+	originalRender?: { sessionId: string; renderId: string };
 }) {
 	const connection = useReferenceConnection(hostId);
 	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
@@ -87,7 +89,7 @@ export function RemoteRenderFrame({
 			{saveState === "failed" && <p role="status" className="px-3 text-xs">Artifact retention incomplete. The inline page is still available. Retry Save as artifact.</p>}
  {"artifactPath" in resource && <p className="m-0 border-b px-3 py-1 text-xs text-muted-foreground">Self-contained page preview. Sibling files and external resources are blocked.</p>}
 			{!admitted ? <p className="p-3 text-sm text-muted-foreground">{near ? "Preview limit reached. Close another page or open this file in Artifacts." : <button type="button" onClick={request}>Load page preview</button>}</p> : (
-				<IsolatedPage hostId={hostId} sessionId={sessionId} resource={resource} identity={identity}>{src =>
+				<IsolatedPage originalRender={originalRender} hostId={hostId} sessionId={sessionId} resource={resource} identity={identity}>{src =>
 				<div className={`bg-white p-2 ${expanded ? "min-h-0 flex-1" : ""}`} data-render-padding>
 					<iframe
 						key={JSON.stringify([hostId, revision, sessionId, resource, identity])}
