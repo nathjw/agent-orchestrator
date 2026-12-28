@@ -34,6 +34,45 @@ class OperationTest {
             assertThrows(Exception::class.java) { operation(name, bad) }
     }
 
+    @Test fun projectPolicyRequiresCurrentMappedScopeAndDiscardsProjectResponses() {
+        val live = "c".repeat(64)
+        val revision = "b".repeat(64)
+        val args = """{"sessionId":"lead","projectId":"lab","revision":"$revision","approvalRevision":"$live","sourceHarness":"codex","permissions":"default"}"""
+        val save = operation("setProjectPermissions", args)
+        val forget = operation("forgetProjectPermissions", args)
+        assertEquals("/api/v1/projects/lab/permissions", save.url.encodedPath)
+        assertTrue(save.patchSettings)
+        assertFalse(save.delete)
+        assertEquals(mapOf("permissions" to "default", "sourceHarness" to "codex"), json.fromJson(save.post!!))
+        assertEquals(save.url, forget.url)
+        assertTrue(forget.delete)
+        assertNull(forget.post)
+        val project = mapOf("projectId" to "lab", "name" to "Lab", "revision" to revision, "worker" to "auto")
+        val policy = mapOf("sessionId" to "lead", "conversationId" to "thread", "harness" to "codex", "revision" to live,
+            "approvalMode" to "default", "approvalModes" to listOf("default", "auto"), "providerBusy" to false, "project" to project)
+        val body = mapOf("options" to emptyList<Any>(), "approvalPolicy" to policy)
+        for (op in listOf(save, forget)) {
+            val scope = op.approval!!
+            scope.check(body)
+            for (bad in listOf(policy - "project", policy + ("sessionId" to "child"), policy + ("revision" to revision),
+                policy + ("approvalMode" to "auto"), policy + ("harness" to "claude-code"), policy + ("providerBusy" to true),
+                policy + ("project" to project + ("revision" to live)), policy + ("project" to project + ("worker" to "plan")),
+                policy + ("project" to project + ("config" to "private")), policy + ("project" to project + ("projectId" to "other"))))
+                assertThrows(Failure::class.java) { scope.check(body + ("approvalPolicy" to bad)) }
+            val receipt = mapOf("project" to mapOf("id" to "lab", "path" to "private", "config" to mapOf("token" to "private")))
+            assertTrue(scope.project!!.receipt(200, receipt).isEmpty())
+            assertTrue(scope.project.receipt(403, receipt).isEmpty())
+            assertEquals(mapOf("code" to "DEVICE_REVOKED"), scope.project.receipt(401, receipt + ("code" to "DEVICE_REVOKED")))
+            assertThrows(Failure::class.java) { scope.project.receipt(200, mapOf("project" to mapOf("id" to "other"))) }
+        }
+        for (name in listOf("setProjectPermissions", "forgetProjectPermissions")) {
+            for (bad in listOf(args.replace("lab", "a/b"), args.replace("lead", ".."), args.replace("lab", "__standalone__"),
+                args.replace("default", "plan"), args.replace("codex", "unknown"), args.replace(live, "bad"),
+                args.replace(revision, "bad"), args.replace("\"lab\"", "42"), args.replace("}", ""","path":"other"}""")))
+                assertThrows(Exception::class.java) { operation(name, bad) }
+        }
+    }
+
     @Test fun taskSettingsOnlyAllowExplicitPolicyChanges() {
         val session = """{"sessionId":"child"}"""
         val review = """{"sessionId":"child","enabled":false}"""

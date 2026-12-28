@@ -274,6 +274,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
+	projects.Manager = project.New(store)
 	workflows := androidRun(t, store)
 	now := time.Now()
 	// Convert a stored Planning team before editing its automation. The launch fixture above
@@ -304,19 +305,20 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	services := launchServices(t, store, t.TempDir())
 	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{store: store}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	var mutations atomic.Int64
-	var loseQueueReply, loseMergeReply, loseLaunchReply atomic.Bool
+	var loseQueueReply, loseMergeReply, loseLaunchReply, losePolicyReply atomic.Bool
 	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.URL.Path != devicePairPath {
 			mutations.Add(1)
 		}
 		// Let the real store commit, then close the HTTP connection before
 		// the client can observe the receipt. Never drop a read or registration.
-		if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/sessions/lab-4/workflow/implement" ||
-			r.URL.Path == "/api/v1/sessions" && loseLaunchReply.Swap(false)) ||
+		if r.Method == http.MethodPatch && r.URL.Path == "/api/v1/projects/lab/permissions" && losePolicyReply.Swap(false) ||
+			r.Method == http.MethodPost && (r.URL.Path == "/api/v1/sessions/lab-4/workflow/implement" ||
+				r.URL.Path == "/api/v1/sessions" && loseLaunchReply.Swap(false)) ||
 			r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
 				r.URL.Path == "/api/v1/sessions/lab-2/auto-merge" && loseMergeReply.Swap(false)) {
 			router.ServeHTTP(httptest.NewRecorder(), r)
@@ -359,6 +361,8 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+		case "lose-policy-reply":
+			losePolicyReply.Store(true)
 		case "lose-launch-reply":
 			loseLaunchReply.Store(true)
 		case "lose-merge-reply":

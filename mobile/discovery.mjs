@@ -290,7 +290,7 @@ try {
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
 			else if (op === "getSessionMemoryContext") body = { directory: "/lab/memories", workspacePath: "/lab" };
-			else if (window.chatReply && (op.includes("Conversation") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
+			else if (window.chatReply && (op.includes("Conversation") || op.endsWith("ProjectPermissions") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
 			else if (op === "listSessionConversationConfigOptions") body = { options: [] };
 			else if (op === "getSessionConversation") body = { sessionId: args.sessionId, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],

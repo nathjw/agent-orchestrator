@@ -7533,6 +7533,7 @@ export interface components {
             approvalModes: string[];
             conversationId: string;
             harness: string;
+            project?: components["schemas"]["DomainProjectPermissions"];
             providerBusy: boolean;
             revision: string;
             sessionId: string;
@@ -8317,6 +8318,14 @@ export interface components {
             summary: string;
             taskId: string;
             turnId?: string;
+        };
+        DomainProjectPermissions: {
+            name: string;
+            orchestrator?: string;
+            projectId: string;
+            revision: string;
+            shared?: string;
+            worker?: string;
         };
         DomainQueuedPromptReference: {
             messageId: string;
@@ -18717,7 +18726,10 @@ export interface operations {
     forgetProjectPermissions: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Paired Chat confirmation: session ID, live revision and project permissions revision separated by colons. */
+                "X-AO-Project-Policy"?: string;
+            };
             path: {
                 /** @description Project identifier (registry key). */
                 id: string;
@@ -18744,8 +18756,26 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18767,7 +18797,10 @@ export interface operations {
     setProjectPermissions: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Paired Chat confirmation: session ID, live revision and project permissions revision separated by colons. */
+                "X-AO-Project-Policy"?: string;
+            };
             path: {
                 /** @description Project identifier (registry key). */
                 id: string;
@@ -18798,8 +18831,26 @@ export interface operations {
                     "application/json": components["schemas"]["APIError"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

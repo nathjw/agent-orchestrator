@@ -324,7 +324,21 @@ def secondary(emulator):
             find("reply after Apply", lambda n: n["class"] == "android.widget.EditText")
             policy = api(desktop, "sessions/lab-1/conversation/config-options?approvalPolicy=true")
             assert policy["approvalPolicy"]["approvalMode"] == "accept-edits"
-            print("Paired approval policy changed in place with one mutation")
+            assert "shared" not in policy["approvalPolicy"]["project"]
+            tap(control("More"))
+            tap(text("Approval policy"))
+            tap(text("Remember for this project"))
+            text("Both role overrides")
+            tap(control("Save"))
+            text("Project policy saved")
+            saved = api(desktop, "sessions/lab-1/conversation/config-options?approvalPolicy=true")["approvalPolicy"]
+            assert saved["project"]["shared"] == saved["approvalMode"] == "accept-edits"
+            tap(text("Remember for this project"))
+            text("Forget saved policy?")
+            tap(control("Forget"))
+            text("Project policy cleared")
+            assert "shared" not in api(desktop, "sessions/lab-1/conversation/config-options?approvalPolicy=true")["approvalPolicy"]["project"]
+            print("Paired Apply, Remember and Forget committed separately")
 
         command("second")
         desktop = register("second", "windows")
@@ -340,7 +354,7 @@ def secondary(emulator):
                 tap(text("Lab 0"))
                 if sys.argv[1:] == ["--policy"]:
                     check_policy()
-                    command("count", "1")
+                    command("count", "3")
                     return
                 destination("Inbox")
                 text("Needs you · 1")
@@ -397,7 +411,7 @@ def secondary(emulator):
             if emulator:
                 adb("shell", "wm", "size", "reset")
                 check_policy()
-                command("count", "4")
+                command("count", "6")
             if not emulator:
                 child = "sessions/lab-3"
                 lead = "sessions/lab-2"

@@ -1,27 +1,32 @@
 // Package controllers holds the HTTP-facing controllers for the /api/v1
 // surface. Each controller groups one resource's routes, exposes a Register
-// method, and depends on exactly one resource-level Manager interface — never
+// method, and depends on service interfaces — never
 // directly on stores, lifecycle reducers, or adapters.
 package controllers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 )
 
-// ProjectsController owns the /projects routes. The controller depends only on
-// projectsvc.Manager; nil keeps routes registered but returns OpenAPI-backed 501s.
+// ProjectsController owns the /projects routes. Paired policy confirmations
+// also require the current conversation controller.
 type ProjectsController struct {
-	Mgr projectsvc.Manager
+	Mgr  projectsvc.Manager
+	Chat ConversationService
 }
 
 // Register mounts the project routes on the supplied router.
@@ -356,12 +361,7 @@ func (c *ProjectsController) setPermissions(w http.ResponseWriter, r *http.Reque
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	p, err := c.Mgr.SetPermissions(r.Context(), projectID(r), in)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, ProjectResponse{Project: p})
+	c.changePermissions(w, r, &in)
 }
 
 func (c *ProjectsController) forgetPermissions(w http.ResponseWriter, r *http.Request) {
@@ -369,7 +369,58 @@ func (c *ProjectsController) forgetPermissions(w http.ResponseWriter, r *http.Re
 		apispec.NotImplemented(w, r, "DELETE", "/api/v1/projects/{id}/permissions")
 		return
 	}
-	p, err := c.Mgr.ForgetPermissions(r.Context(), projectID(r))
+	c.changePermissions(w, r, nil)
+}
+
+var reviewedPolicy = regexp.MustCompile(`^([A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}):([a-f0-9]{64}):([a-f0-9]{64})$`)
+
+func (c *ProjectsController) changePermissions(w http.ResponseWriter, r *http.Request, in *projectsvc.SetPermissionsInput) {
+	ctx, id := r.Context(), projectID(r)
+	headers := r.Header.Values("X-AO-Project-Policy")
+	if !launchOperator(r) || len(headers) != 0 && !pairedDevice(ctx) {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "PROJECT_PERMISSIONS_CONTROL", "Use an operator connection", nil)
+		return
+	}
+	var p projectsvc.Project
+	update := func(expected string) error {
+		var err error
+		if in == nil {
+			p, err = c.Mgr.ForgetPermissions(ctx, id, expected)
+		} else {
+			p, err = c.Mgr.SetPermissions(ctx, id, *in, expected)
+		}
+		return err
+	}
+	var err error
+	if len(headers) == 0 {
+		// Existing Desktop callers explicitly choose a project default.
+		err = update("")
+	} else {
+		parts := reviewedPolicy.FindStringSubmatch(headers[0])
+		if len(headers) != 1 || parts == nil {
+			envelope.WriteAPIError(w, r, 400, "validation", "PROJECT_PERMISSIONS_INVALID", "Invalid project policy confirmation", nil)
+			return
+		}
+		svc, ok := c.Chat.(interface {
+			WithProjectPolicy(context.Context, domain.SessionID, func(chatsvc.ApprovalPolicy) error) error
+		})
+		if !ok {
+			apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+			return
+		}
+		err = svc.WithProjectPolicy(ctx, domain.SessionID(parts[1]), func(view chatsvc.ApprovalPolicy) error {
+			if view.Revision != parts[2] || view.Project == nil || view.Project.ProjectID != string(id) || view.Project.Revision != parts[3] ||
+				in != nil && (view.Harness != in.SourceHarness || view.Mode != in.Permissions) {
+				return chatsvc.ErrApprovalChanged
+			}
+			return update(parts[3])
+		})
+		if err != nil {
+			if _, ok := err.(*apierr.Error); !ok {
+				err = apierr.Conflict("PROJECT_PERMISSIONS_CHANGED", "Review the current chat and project permissions", nil)
+			}
+		}
+	}
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

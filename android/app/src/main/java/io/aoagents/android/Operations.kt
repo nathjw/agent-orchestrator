@@ -34,7 +34,21 @@ private val providerPermissions = mapOf(
         "ao-auto" to "auto", "ao-bypass" to "bypass-permissions")
 )
 
-internal data class ApprovalScope(val session: String, val change: Map<*, *>? = null) {
+private val revisionKey = Regex("[a-f0-9]{64}")
+private val policyRoles = setOf("shared", "worker", "orchestrator")
+
+internal data class ProjectPolicy(val id: String, val revision: String, val live: String,
+    val harness: String, val mode: String) {
+    // Even successful project mutations return the entire project. Reconcile
+    // from the scoped catalog instead. Preserve only the revocation signal.
+    fun receipt(status: Int, body: Map<*, *>?): Map<String, String> {
+        if (status in 200..299 && (status != 200 || (body?.get("project") as? Map<*, *>)?.get("id") != id))
+            fail(Status.INCOMPATIBLE)
+        return if (status == 401 && body?.get("code") == "DEVICE_REVOKED") mapOf("code" to "DEVICE_REVOKED") else emptyMap()
+    }
+}
+
+internal data class ApprovalScope(val session: String, val change: Map<*, *>? = null, val project: ProjectPolicy? = null) {
     // The original settings route on older daemons ignores unknown fields
     // and clears omitted ones. Require a fresh scoped catalog before PATCH.
     fun check(body: Map<*, *>) {
@@ -43,7 +57,7 @@ internal data class ApprovalScope(val session: String, val change: Map<*, *>? = 
         val modes = policy["approvalModes"] as? List<*> ?: fail(Status.INCOMPATIBLE)
         if (policy["sessionId"] != session || (policy["conversationId"] as? String).isNullOrBlank() ||
             policy["harness"] !in chatAgents || modes.any { it !in approvalModes } ||
-            !Regex("[a-f0-9]{64}").matches(policy["revision"] as? String ?: "") || options.size > 1) fail(Status.INCOMPATIBLE)
+            !revisionKey.matches(policy["revision"] as? String ?: "") || options.size > 1) fail(Status.INCOMPATIBLE)
         val choices = if (options.isEmpty()) emptyList() else {
             val option = options.single() as? Map<*, *> ?: fail(Status.INCOMPATIBLE)
             val allowed = providerPermissions[policy["harness"]] ?: fail(Status.INCOMPATIBLE)
@@ -54,9 +68,18 @@ internal data class ApprovalScope(val session: String, val change: Map<*, *>? = 
             val offered = rows.map { (it as Map<*, *>)["value"] }
             if (offered.distinct().size != offered.size) fail(Status.INCOMPATIBLE)
             val current = option["currentValue"]
-            if (change != null && (current !in offered || allowed[current] != policy["approvalMode"])) fail(Status.STALE)
+            if ((change != null || project != null) && (current !in offered || allowed[current] != policy["approvalMode"])) fail(Status.STALE)
             offered
         }
+        val saved = policy["project"] as? Map<*, *>
+        if ("project" in policy && (saved == null || saved.keys.any { it !in policyRoles && it !in setOf("projectId", "name", "revision") } ||
+            !segment.matches(saved["projectId"] as? String ?: "") || saved["projectId"] == "__standalone__" ||
+            (saved["name"] as? String).isNullOrBlank() || !revisionKey.matches(saved["revision"] as? String ?: "") ||
+            policyRoles.any { it in saved && saved[it] !in approvalModes })) fail(Status.INCOMPATIBLE)
+        if (project != null && (saved == null || saved["projectId"] != project.id || saved["revision"] != project.revision ||
+            policy["revision"] != project.live || policy["harness"] != project.harness || policy["providerBusy"] != false ||
+            policy["approvalMode"] != project.mode || project.mode !in modes ||
+            (policy["approvalModeLimits"] as? Map<*, *>)?.get("confirmationRequired") == true)) fail(Status.STALE)
         if (change == null) return
         if (policy["revision"] != change["approvalRevision"] || policy["providerBusy"] != false ||
             policy["approvalMode"] !in modes || (if (choices.isEmpty()) change["approvalMode"] !in modes
@@ -356,6 +379,17 @@ internal class Operation private constructor(
                     require(project.isEmpty() || segment.matches(project))
                     Operation(route("inbox").newBuilder().addQueryParameter("view", view)
                         .addQueryParameter("project", project).addQueryParameter("page", page.toString()).build())
+                }
+                "setProjectPermissions", "forgetProjectPermissions" -> {
+                    fields("sessionId", "projectId", "revision", "approvalRevision", "sourceHarness", "permissions")
+                    val policy = ProjectPolicy(args.identifier("projectId"), args.text("revision"), args.text("approvalRevision"),
+                        args.text("sourceHarness"), args.text("permissions"))
+                    require(policy.id != "__standalone__" && revisionKey.matches(policy.revision) && revisionKey.matches(policy.live) &&
+                        policy.harness in chatAgents && policy.mode in approvalModes)
+                    val save = name == "setProjectPermissions"
+                    val body = if (save) json.toJson(mapOf("permissions" to policy.mode, "sourceHarness" to policy.harness)) else null
+                    Operation(route("projects/${policy.id}/permissions"), body, patchSettings = save, delete = !save,
+                        approval = ApprovalScope(args.identifier("sessionId"), project = policy))
                 }
                 "listProjects" -> {
                     fields()

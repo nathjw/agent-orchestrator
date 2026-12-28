@@ -2152,3 +2152,107 @@ it("explains OpenCode Auto and keeps the native policy fixed while a request can
 	expect(button("Apply")).toBeEnabled();
 	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
 });
+
+const projectPolicy = { projectId: "park", name: "Park", revision: "1".repeat(64),
+	shared: "auto", worker: "accept-edits", orchestrator: "default" };
+const projectCatalog = (project: object, approvalMode = "auto") => ({ options: [], approvalPolicy: { ...livePolicy, approvalMode, project } });
+const remember = () => screen.getByRole("switch", { name: "Remember for this project" });
+
+it.each(["worker", "orchestrator", "task_agent"])("shows the %s override and lets the operator cancel Forget without writing", async kind => {
+	const { calls } = await policyFixture({ ...row, kind: kind as Session["kind"] });
+	await act(async () => calls[0].respond(200, projectCatalog(projectPolicy)));
+	expect(remember()).not.toBeChecked();
+	expect(screen.getByText(kind === "orchestrator" ? "Saved · Full access" : "Saved · Ask for approval")).toBeVisible();
+	fireEvent.click(button("Forget saved policy"));
+	const prompt = screen.getByRole("dialog", { name: "Forget saved policy?" });
+	expect(prompt).toHaveTextContent(/Park · Home.*https:\/\/test.invalid/);
+	expect(prompt).toHaveTextContent(/Worker · Ask for approval.*Orchestrator · Full access/);
+	expect(prompt).toHaveTextContent("won’t restore previous overrides");
+	fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+	fireEvent.click(screen.getByRole("radio", { name: /^Full access/ }));
+	expect(remember()).toBeDisabled();
+	expect(screen.getByText("Apply this choice before remembering it")).toBeVisible();
+	expect(calls).toHaveLength(1);
+});
+
+it.each(["", "__standalone__", "wrong"])("never offers project actions outside the selected project (%s)", async projectId => {
+	const { calls } = await policyFixture({ ...row, projectId });
+	await act(async () => calls[0].respond(200, projectCatalog(projectPolicy)));
+	expect(screen.queryByText("Remember for this project")).toBeNull();
+	expect(calls).toHaveLength(1);
+});
+
+it("rejects an unmapped provider choice even with project metadata", async () => {
+	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
+	await act(async () => calls[0].respond(200, { approvalPolicy: { ...livePolicy, harness: "claude-code", project: projectPolicy },
+		options: [{ id: "mode", type: "select", currentValue: "build", choices: [{ permissionMode: "auto", value: "auto" }] }] }));
+	expect(screen.queryByText("Remember for this project")).toBeNull();
+	expect(calls).toHaveLength(1);
+});
+
+it("rechecks a Desktop edit to the other role and requires the new scope before saving", async () => {
+	const { calls, client } = await policyFixture({ ...row, taskType: "planning" });
+	await act(async () => calls[0].respond(200, projectCatalog(projectPolicy)));
+	fireEvent.click(remember());
+	fireEvent.click(button("Save"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	const next = projectCatalog({ ...projectPolicy, revision: "2".repeat(64), orchestrator: "auto" });
+	await act(async () => calls[1].respond(200, next));
+	await act(async () => calls[2].respond(200, next));
+	expect(screen.getByRole("dialog", { name: "Remember for this project?" })).toHaveTextContent("Orchestrator · Approve for me");
+	fireEvent.click(button("Review changes"));
+	expect(button("Save")).toBeEnabled();
+	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
+	act(() => client.close());
+	expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+it.each([403, 504, 401])("reconciles project response %i without replaying a chat choice or saving twice", async status => {
+	const { calls, client, app, view, connect } = await policyFixture();
+	const before = projectCatalog(projectPolicy, "default");
+	const after = projectCatalog({ projectId: "park", name: "Park", revision: "2".repeat(64), shared: "bypass-permissions" }, "default");
+	await act(async () => calls[0].respond(200, before));
+	fireEvent.click(remember());
+	const save = button("Save");
+	expect(screen.getByText(/Agents can edit files and run commands without asking/)).toBeVisible();
+	fireEvent.click(save);
+	fireEvent.click(save);
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(200, before));
+	expect(calls[2]).toMatchObject({ op: "setProjectPermissions", args: { projectId: "park", sessionId: "one",
+		permissions: "default", sourceHarness: "codex", revision: projectPolicy.revision, approvalRevision: livePolicy.revision } });
+	await act(async () => calls[2].respond(status, {}));
+	if (status === 401) {
+		act(() => client.close());
+		app.rerender(view(connect()));
+		await waitFor(() => expect(calls).toHaveLength(5));
+		await act(async () => calls[4].respond(200, after));
+		await act(async () => calls[3].respond(200, before));
+	} else {
+		await act(async () => calls[3].respond(200, status === 504 ? after : before));
+	}
+	if (status === 403) {
+		expect(screen.getByText(/host declined the project change/)).toBeVisible();
+		expect(remember()).not.toBeChecked();
+	} else expect(remember()).toBeChecked();
+	expect(screen.getByRole("radio", { name: /^Full access/ })).toBeChecked();
+	expect(screen.getByRole("radio", { name: /^Bypass permissions/ })).not.toBeChecked();
+	expect(calls.filter(c => c.op !== "listSessionConversationConfigOptions")).toHaveLength(1);
+	fireEvent.click(button("Cancel"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Preserve this draft");
+});
+
+it("does not write after a stale recipient or retry after an unconfirmed read", async () => {
+	const { calls, state } = await policyFixture();
+	await act(async () => calls[0].respond(200, projectCatalog(projectPolicy)));
+	fireEvent.click(button("Forget saved policy"));
+	state.session = { ...row, createdAt: "replacement" };
+	fireEvent.click(button("Forget"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(504, {}));
+	expect(screen.queryByRole("switch")).toBeNull();
+	fireEvent.click(button("Refresh"));
+	await act(async () => calls[2].respond(200, projectCatalog(projectPolicy)));
+	expect(remember()).toBeEnabled();
+	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
+});

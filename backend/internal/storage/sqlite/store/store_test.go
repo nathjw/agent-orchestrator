@@ -2257,9 +2257,17 @@ func TestRememberProjectPermissionsPinsExistingSessions(t *testing.T) {
 		kind  domain.SessionKind
 		saved domain.PermissionMode
 		want  domain.PermissionMode
-	}{{domain.KindWorker, "", domain.PermissionModeAcceptEdits}, {domain.KindOrchestrator, "", domain.PermissionModeDefault}, {domain.KindWorker, domain.PermissionModeAuto, domain.PermissionModeAuto}} {
+	}{
+		{domain.KindWorker, "", domain.PermissionModeAcceptEdits},
+		{domain.KindTaskAgent, "", domain.PermissionModeAcceptEdits},
+		{domain.KindOrchestrator, "", domain.PermissionModeDefault},
+		{domain.KindWorker, domain.PermissionModeAuto, domain.PermissionModeAuto},
+	} {
 		rec := sampleRecord("permissions")
 		rec.Kind = tc.kind
+		if tc.kind == domain.KindTaskAgent {
+			rec.TaskParentID = rows[0].ID
+		}
 		rec.Metadata.Permissions = tc.saved
 		row, err := s.CreateSession(ctx, rec)
 		if err != nil {
@@ -2275,8 +2283,25 @@ func TestRememberProjectPermissionsPinsExistingSessions(t *testing.T) {
 		}
 		rows = append(rows, row)
 	}
-	if _, ok, err := s.SetProjectPermissions(ctx, "permissions", domain.PermissionModeBypassPermissions); err != nil || !ok {
+	if err := s.EnsureWorkQueue(ctx, "permissions", "lane", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	queueItem(t, s, "permissions", "saved", "lane")
+	before := readQueueItem(t, s, "saved")
+	project, _, err := s.GetProject(ctx, "permissions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewed := project.PermissionDefaults()
+	if _, ok, err := s.SetProjectPermissions(ctx, "permissions", domain.PermissionModeBypassPermissions, reviewed.Revision); err != nil || !ok {
 		t.Fatalf("remember: %v %v", ok, err)
+	}
+	if _, ok, err := s.SetProjectPermissions(ctx, "permissions", "", reviewed.Revision); ok || !errors.Is(err, domain.ErrProjectPermissionsChanged) {
+		t.Fatalf("stale forget: %v %v", ok, err)
+	}
+	after, _, err := s.GetProject(ctx, "permissions")
+	if err != nil || after.Config.AgentConfig.Permissions != domain.PermissionModeBypassPermissions {
+		t.Fatalf("lost remembered policy: %v", err)
 	}
 	for _, want := range rows {
 		got, ok, err := s.GetSession(ctx, want.ID)
@@ -2287,8 +2312,11 @@ func TestRememberProjectPermissionsPinsExistingSessions(t *testing.T) {
 			t.Fatalf("session mutated beyond permission pin: got %#v want %#v", got, want)
 		}
 	}
-	if _, ok, err := s.SetProjectPermissions(ctx, "permissions", domain.PermissionModeDefault); err != nil || !ok {
+	if _, ok, err := s.SetProjectPermissions(ctx, "permissions", domain.PermissionModeDefault, ""); err != nil || !ok {
 		t.Fatalf("second remember: %v %v", ok, err)
+	}
+	if !reflect.DeepEqual(before, readQueueItem(t, s, "saved")) {
+		t.Fatal("rewrote saved queue item")
 	}
 	for _, want := range rows {
 		got, _, err := s.GetSession(ctx, want.ID)

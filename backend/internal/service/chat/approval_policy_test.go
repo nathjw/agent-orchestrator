@@ -141,6 +141,20 @@ func TestAndroidProviderApproval(t *testing.T) {
 	if err != nil || len(view.Options) != 0 {
 		t.Fatalf("execution mode %+v %v", view, err)
 	}
+	if view.Project != nil {
+		t.Fatal("native Plan exposed project settings")
+	}
+	want.PlanMode = false
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, want); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"plan", "Plan Mode", "unmapped", "build"} {
+		driver.options[1].Current.Select = mode
+		view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
+		if err != nil || (view.Project != nil) != (mode == "build") {
+			t.Fatalf("execution mode %q: %+v %v", mode, view, err)
+		}
+	}
 	driver.options[1].Choices = append(option.Choices, ports.ChatConfigOptionChoice{Value: "default"}, ports.ChatConfigOptionChoice{Value: "acceptEdits"})
 	driver.options[1].Current.Select = "default"
 	caps[ports.ChatCapabilityApprovals] = false

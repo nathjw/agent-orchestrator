@@ -3414,8 +3414,13 @@ type ConversationConfigOptionsResponse struct {
 	Options        []ConversationConfigOptionResponse `json:"options"`
 }
 
+type ProjectPolicyHeader struct {
+	Reviewed string `header:"X-AO-Project-Policy,omitempty" description:"Paired Chat confirmation: session ID, live revision and project permissions revision separated by colons."`
+}
+
 // ConversationApprovalPolicy is available only on a scoped config-options read.
 type ConversationApprovalPolicy struct {
+	Project            *domain.ProjectPermissions  `json:"project,omitempty"`
 	SessionID          string                      `json:"sessionId"`
 	ConversationID     string                      `json:"conversationId"`
 	ActiveBranchID     string                      `json:"activeBranchId,omitempty"`
