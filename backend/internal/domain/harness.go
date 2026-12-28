@@ -17,6 +17,12 @@ var AllHarnesses = []AgentHarness{
 	HarnessClaudeCode, HarnessCodex, HarnessOpenCodeV2, HarnessDeepSeek,
 }
 
+// SupportsAOMemories reports whether a harness can use AO file memories.
+// Claude Code uses its own memory system.
+func (h AgentHarness) SupportsAOMemories() bool {
+	return h.IsKnown() && h != HarnessClaudeCode
+}
+
 // IsKnown reports whether h is one of the supported harnesses.
 func (h AgentHarness) IsKnown() bool {
 	for _, k := range AllHarnesses {

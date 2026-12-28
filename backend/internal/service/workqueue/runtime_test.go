@@ -284,10 +284,15 @@ func TestStartedNoticeIsInformationalAndDurable(t *testing.T) {
 }
 
 func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
-	for _, tc := range []struct{ name, title, want string }{
-		{"titled", "Cancel safely", "Cancel safely"},
-		{"full title", strings.Repeat("界", 120), strings.Repeat("界", 120)},
-		{"untitled", "", "Original prompt heading"},
+	for _, tc := range []struct {
+		name, title, want string
+		harness           domain.AgentHarness
+		memories          bool
+	}{
+		{"Claude Code", "Claude", "Claude", domain.HarnessClaudeCode, false},
+		{"titled", "Cancel safely", "Cancel safely", domain.HarnessOpenCodeV2, true},
+		{"full title", strings.Repeat("界", 120), strings.Repeat("界", 120), domain.HarnessOpenCodeV2, true},
+		{"untitled", "", "Original prompt heading", domain.HarnessOpenCodeV2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := sqlitetest.MustOpen(t)
@@ -305,6 +310,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			item.Settings.TaskType = domain.TaskPlanning
 			item.Settings.RequestedOutput = "work_proposals"
 			item.Settings.UseMemories = true
+			item.Settings.Lead.Harness = tc.harness
 			item.Settings.AutoReview = false
 			item.Settings.AutoMerge = false
 			work, err := rt.Launch(t.Context(), item)
@@ -315,7 +321,10 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
 				t.Fatal(err)
 			}
-			if input.Spawn == nil || (input.Spawn.UseMemories == nil || !*input.Spawn.UseMemories) || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
+			if input.Spawn == nil || input.Spawn.UseMemories == nil || *input.Spawn.UseMemories != tc.memories {
+				t.Fatalf("wrong saved memory choice for %s", tc.harness)
+			}
+			if input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
 			}
 			if !strings.Contains(input.Spawn.Prompt, domain.PlanningWorkflowInstructions) {

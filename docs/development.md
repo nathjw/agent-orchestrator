@@ -148,7 +148,7 @@ android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|LaunchControl|LaunchMemories|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|StandaloneReceiptAfterSwitch|LaunchControl|LaunchMemories|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
@@ -549,7 +549,7 @@ pending requests separate by host and project or standalone scope.
 | `getStandaloneLaunch` | `GET /standalone/launch` then `GET /standalone/launch?worker=codex` | `chatHarnesses`, selected `worker` and host-only `memories`. An omitted worker has no default and reports `unsupported`. |
 | `spawnSession` | `POST /sessions` | Send the reviewed launch once, including the prompt and any inline attachments. |
 | `getTaskReceipt` | `GET /projects/{projectId}/task-receipts/{clientRequestId}` | Project worker receipt. |
-| `getStandaloneReceipt` | `GET /standalone/receipts/{clientRequestId}` | Standalone top-level Chat worker receipt with `projectId: ""`. No query parameters. |
+| `getStandaloneReceipt` | `GET /standalone/receipts/{clientRequestId}` | Receipt for a standalone top-level worker originally launched in Chat, even after an interface switch. Returns `projectId: ""`. No query parameters. |
 
 Both previews list Chat drivers. Intersect `chatHarnesses` with
 `getAgentReadiness`, use `getAgentModels` and `listAgentAccounts` where
@@ -572,6 +572,8 @@ and reviewer defaults. Refresh and review on 409 `MEMORIES_CHANGED`,
 `MEMORY_DIRECTORY_REQUIRED`, `MEMORY_INDEX_INVALID`, `MEMORY_PROMPT_TRANSPORT`
 or `INVALID_MEMORY_CHOICE` requires correcting the choice or host setup.
 Omission retains the existing spawn defaults, including task-agent inheritance.
+Direct Claude Code opt-ins fail. Queue dispatch and forks ignore legacy saved
+opt-ins for Claude Code, which uses its own memories.
 
 For General Chat use `kind: "worker"`, explicit `mode: "chat"`, a harness and
 the first message. Omit `projectId`, project keys and parent IDs.

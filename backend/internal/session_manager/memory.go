@@ -21,12 +21,8 @@ type LaunchMemories struct {
 	Key    string `json:"key,omitempty"`
 }
 
-func supportsMemories(worker domain.AgentHarness) bool {
-	return worker.IsKnown() && worker != domain.HarnessClaudeCode
-}
-
 func (m *Manager) LaunchMemories(ctx context.Context, project domain.ProjectRecord, worker domain.AgentHarness) LaunchMemories {
-	if !supportsMemories(worker) || m.chat == nil || !m.chat.SupportsChat(worker) {
+	if !worker.SupportsAOMemories() || m.chat == nil || !m.chat.SupportsChat(worker) {
 		return LaunchMemories{Status: "unsupported"}
 	}
 	directory, err := m.memoryDirectory(ctx, project.Config)
@@ -61,7 +57,7 @@ func (m *Manager) resolveSpawnMemories(ctx context.Context, cfg *ports.SpawnConf
 		if err != nil {
 			return err
 		}
-		cfg.UseMemories = directory != "" && cfg.Harness != domain.HarnessClaudeCode
+		cfg.UseMemories = directory != "" && cfg.Harness.SupportsAOMemories()
 	}
 	if !cfg.UseMemories {
 		if cfg.ExpectedMemoryKey != "" {
@@ -72,7 +68,7 @@ func (m *Manager) resolveSpawnMemories(ctx context.Context, cfg *ports.SpawnConf
 	if cfg.ProjectID != "" && (project.ID == "" || !project.ArchivedAt.IsZero()) {
 		return domain.ErrTaskChanged
 	}
-	if !supportsMemories(cfg.Harness) {
+	if !cfg.Harness.SupportsAOMemories() {
 		return apierr.Invalid("MEMORIES_UNSUPPORTED", "This worker cannot use AO memories. Review the worker or turn memories off", nil)
 	}
 	_, err := m.sessionMemoryPrompt(ctx, project, "", &promptTaskPolicy{

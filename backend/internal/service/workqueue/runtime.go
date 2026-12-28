@@ -221,6 +221,9 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		name = domain.BoundCoordinationText(name, 90)
 	}
 	settings := i.Settings
+	// The saved preference survives lead changes. Only apply it to a
+	// compatible worker, leaving the item and reviewer settings untouched.
+	settings.UseMemories = settings.UseMemories && settings.Lead.Harness.SupportsAOMemories()
 	if settings.Review != nil {
 		review := *settings.Review
 		review.Reviewer = &settings.Reviewer
