@@ -44,7 +44,10 @@ export function settingsHost() {
 		} else if (["getSession", "listTaskAgents", "setSessionAutoReview"].includes(op)) {
 			if (op === "setSessionAutoReview") reviews[args.sessionId] = args.enabled;
 			const body = window.teamReply(op === "listTaskAgents" ? op : "getSession", args, row);
-			for (const member of body.agents ?? [body.session]) member.autoReviewEnabled = reviews[member.id] ?? false;
+			for (const member of body.agents ?? [body.session]) {
+				if (member.taskParentId) member.kind = "task_agent";
+				member.autoReviewEnabled = reviews[member.id] ?? false;
+			}
 			reply({ status: 200, body });
 		} else return false;
 		return true;
@@ -141,7 +144,28 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await record("waiting");
 	await review.tap();
 	await both(false, true);
+	// Desktop revokes the policy while a revocation tap is in flight.
+	await merge.focus();
+	await observeControl(merge);
+	await hold("getTaskAutoMerge");
+	await page.evaluate(() => {
+		Object.assign(window.settings.policy, { enabled: false, revision: 2, state: "off", reason: "" });
+		window.ordered("lab-0", "other");
+	});
+	await held("getTaskAutoMerge");
+	await coordinateTap(page, async () => {
+		await release("getTaskAutoMerge");
+		await both(false, false);
+	});
+	assert.equal((await writes()).length, 3);
 	await merge.tap();
+	await both(false, true);
+	await hold("getSession");
+	await merge.tap();
+	await held("getSession");
+	await back();
+	await page.getByText("Saving task settings…").waitFor();
+	await release("getSession");
 	await both(false, false);
 	await back();
 	await open();
@@ -151,35 +175,38 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await select("Team");
 	await button(/Survey assistant ·/).tap();
 	await open();
-	await both(false, false);
+	await page.getByText(/Open the lead to change Auto Review/).waitFor();
+	assert.equal(await review.count(), 0);
+	await page.getByRole("switch", { name: "Auto Merge PRs", checked: false }).waitFor();
 	assert.equal(await page.evaluate(() => window.settings.read), "field");
-	await review.tap();
-	await both(true, false);
 	await merge.tap();
-	await both(true, true);
+	await page.getByRole("switch", { name: "Auto Merge PRs", checked: true }).waitFor();
 	await record("agent");
 	await back();
+	await select(/^Return to lead/);
 	await open();
-	await both(true, true);
+	await both(false, true);
 	await page.evaluate(() => {
-		window.settings.reviews.field = false;
-		Object.assign(window.settings.policy, { revision: 4, state: "merged", reason: "All tracked PRs merged" });
+		window.settings.reviews["river-200"] = true;
+		Object.assign(window.settings.policy, { revision: 6, state: "merged", reason: "All tracked PRs merged" });
 		window.settings.task = { taskCostLimitReached: true, prs: [{ number: 42, state: "merged", review: "approved" }] };
 		window.ordered("lab-0");
 	});
-	await both(false, true);
+	await both(true, true);
 	await page.locator(".task-settings .merged").waitFor();
 	await page.getByRole("dialog").getByText("Cost limit reached", { exact: true }).waitFor();
 	assert.ok(await review.isDisabled() && await merge.isEnabled());
 	await record("merged");
 	await merge.tap();
-	await both(false, false);
+	await both(true, false);
 	assert.ok(await merge.isDisabled());
 	await page.evaluate(() => {
+		window.settings.reviews["river-200"] = false;
 		window.settings.task.taskCostLimitReached = false;
 		window.settings.conflict = true;
 		window.ordered("lab-0");
 	});
+	await both(false, false);
 	await merge.tap();
 	await page.getByText(/Settings or access changed/).waitFor();
 	await both(false, false);
@@ -191,7 +218,7 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await open();
 	await both(false, true);
 	await page.evaluate(() => {
-		Object.assign(window.settings.policy, { enabled: true, revision: 8, owner: "queue", state: "blocked", reason: "Queue paused" });
+		Object.assign(window.settings.policy, { enabled: true, revision: 10, owner: "queue", state: "blocked", reason: "Queue paused" });
 		window.ordered("lab-0");
 	});
 	await page.getByText("Managed by work queue").waitFor();
@@ -209,8 +236,8 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 	await page.getByText("Managed by work queue").waitFor();
 	const reviewWrite = (sessionId, enabled) => ({ op: "setSessionAutoReview", args: { sessionId, enabled } });
 	const mergeWrite = (revision, enabled) => ({ op: "setTaskAutoMerge", args: { sessionId: lead, revision, enabled } });
-	const expected = [reviewWrite(lead, true), mergeWrite(0, true), reviewWrite(lead, false), mergeWrite(1, false),
-		reviewWrite("field", true), mergeWrite(2, true), mergeWrite(4, false), mergeWrite(5, true), mergeWrite(6, true)];
+	const expected = [reviewWrite(lead, true), mergeWrite(0, true), reviewWrite(lead, false), mergeWrite(2, true),
+		mergeWrite(3, false), mergeWrite(4, true), mergeWrite(6, false), mergeWrite(7, true), mergeWrite(8, true)];
 	assert.deepEqual(await writes(), expected.map(row => ({ ...row, handle: "a".repeat(36) })));
 	await hold("setSessionAutoReview");
 	await review.tap();

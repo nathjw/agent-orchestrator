@@ -33,6 +33,8 @@ function checkedPolicy(policy: AutoMerge, lead: Session) {
 }
 
 function reviewBlock({ lead, row }: Target) {
+	if (row.id !== lead.id || row.taskParentId || row.kind !== "worker")
+		return "Open the lead to change Auto Review. Additional agents can’t run automatic reviews.";
 	if (lead.taskEligibility?.implementationReview === false || row.taskEligibility?.implementationReview === false)
 		return "Auto Review isn’t available for this session.";
 	return restriction(lead) || restriction(row);
@@ -98,7 +100,7 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 		}
 	}
 	const unavailable = !!client && unsupported === client;
-	return { change, receipt, clear: () => report(""), disabled: !intent || pending || unavailable,
+	return { change, receipt, pending, clear: () => report(""), disabled: !intent || pending || unavailable,
 		message: unavailable ? "Update AO on the host to change this setting." : error };
 }
 
@@ -108,12 +110,12 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 	const api = open ? client : undefined;
 	const project = lead.projectId ?? "";
 	const ready = useWriteState(api) === "ready" && !stale;
-	// Keep write locks across dismissal, but require new reads on each opening.
+	// Require new reads on each opening.
 	const [cycle, advance] = useState(0);
 	const readKey = JSON.stringify([cycle, client?.scope.generation]);
 	const merge = useTaskRead(api, project, readKey, async (api, signal) =>
 		checkedPolicy((await api.read("getTaskAutoMerge", { sessionId: row.id }, signal)).body, lead));
-	const review = useTaskRead(api, project, readKey, (api, signal) => readSession(api, signal, row));
+	const review = useTaskRead(row.id === lead.id ? api : undefined, project, readKey, (api, signal) => readSession(api, signal, row));
 	const policy = merge.value;
 	const enabled = review.value?.autoReviewEnabled;
 	const target = { lead, row };
@@ -149,7 +151,8 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 	}, [api]);
 	if (!open) return null;
 	const current = merge.error ? undefined : merge.verified ? policy : autoMerge.receipt ?? policy;
-	const reviewed = review.error ? undefined : review.verified ? enabled : autoReview.receipt?.autoReviewEnabled ?? enabled;
+	const reviewed = row.id !== lead.id || review.error ? undefined : review.verified ? enabled : autoReview.receipt?.autoReviewEnabled ?? enabled;
+	const saving = autoReview.pending || autoMerge.pending;
 	function clearErrors() {
 		autoReview.clear();
 		autoMerge.clear();
@@ -165,11 +168,11 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		advance(n => n + 1);
 		close();
 	}
-	return <Sheet title="Task settings" small close={dismiss} returnFocus={reply}>
+	return <Sheet title="Task settings" small close={dismiss} dismissDisabled={saving} returnFocus={reply}>
 		<div className="task-settings"><strong>{title(lead)}</strong><small>Lead · {agent(lead)} · {lead.id}</small></div>
 		<div className="task-settings">
 			{typeof reviewed === "boolean" ? <SettingSwitch label="Auto Review" enabled={reviewed}
-				help={"Automatically review PRs for " + (row.taskParentId ? "agent " + title(row) + " · " : "lead ") + row.id + "."}
+				help={"Automatically review PRs for lead " + row.id + "."}
 				disabled={autoReview.disabled} change={autoReview.change} /> :
 				<strong role="status">{review.loading ? "Loading Auto Review…" : "Auto Review unavailable"}</strong>}
 			{reviewReason && <small>{reviewReason}</small>}
@@ -177,20 +180,21 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		</div>
 		<div className="task-settings">
 			{current ? <>
-				<SettingSwitch label="Auto Merge PRs" enabled={current.enabled} disabled={autoMerge.disabled} change={autoMerge.change}
+				<SettingSwitch label="Auto Merge PRs" enabled={current.enabled} revision={current.revision} disabled={autoMerge.disabled} change={autoMerge.change}
 					help="Until turned off, AO can merge current and future tracked PRs on this task when checks pass, even if the agent is idle." />
 				<small role="status"><b className={current.state === "merged" ? "merged" : current.state === "blocked" ? "attention" : ""}>
 					{mergeLabels[current.state]}</b>
 					{current.reason && (current.state !== "off" || current.reason !== "Daemon Auto Merge is off") && " · " + current.reason}</small>
 				{mergeReason && <small>{mergeReason}</small>}
-				{current.owner === "queue" && item && <button className="secondary" onClick={() => {
+				{current.owner === "queue" && item && <button className="secondary" disabled={saving} onClick={() => {
 					dismiss(); nav.open(itemRoute(item));
 				}}>View queue item · {item.title || item.id}</button>}
 			</> : <strong role="status">{merge.loading ? "Loading Auto Merge…" : "Auto Merge unavailable"}</strong>}
 			{autoMerge.message && <small role="alert">{autoMerge.message}</small>}
 		</div>
+		{saving && <small role="status">Saving task settings…</small>}
 		{!ready && <small role="status">Waiting for verified task access.</small>}
 		{(merge.error || review.error || stale || autoMerge.message || autoReview.message) &&
-			<button className="secondary" disabled={!api} onClick={retry}>Check settings</button>}
+			<button className="secondary" disabled={!api || saving} onClick={retry}>Check settings</button>}
 	</Sheet>;
 }

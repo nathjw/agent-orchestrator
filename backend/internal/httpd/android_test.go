@@ -185,7 +185,7 @@ func (s *androidSessions) SetAutoReview(ctx context.Context, id domain.SessionID
 }
 
 func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
-	if id == "lab-2" && s.store != nil {
+	if (id == "lab-2" || id == "lab-3") && s.store != nil {
 		rec, _, err := s.store.GetSession(ctx, id)
 		return domain.Session{SessionRecord: rec, InteractionState: "available"}, err
 	}
@@ -210,8 +210,12 @@ func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.
 }
 
 func (s *androidSessions) TaskAgents(ctx context.Context, id domain.SessionID) ([]domain.Session, error) {
+	if id == "lab-2" {
+		child, err := s.Get(ctx, "lab-3")
+		return []domain.Session{child}, err
+	}
 	row, err := s.Get(ctx, id)
-	row.ID, row.TaskParentID, row.DisplayName = "lab-2", id, "Field notes"
+	row.ID, row.TaskParentID, row.Kind, row.DisplayName = "lab-field", id, domain.KindTaskAgent, "Field notes"
 	return []domain.Session{row}, err
 }
 
@@ -243,10 +247,18 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	queue, store := androidQueue(t)
 	workflows := androidRun(t, store)
 	now := time.Now()
-	child, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindTaskAgent,
-		TaskParentID: "lab-1", Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
+	// Use a separate stored Implementation task. The launch fixture above
+	// returns a synthetic Planning session for lab-1.
+	lead, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker,
+		Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
 		CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
-	if err != nil || child.ID != "lab-2" {
+	if err != nil || lead.ID != "lab-2" {
+		t.Fatalf("create implementation lead: %v (%s)", err, lead.ID)
+	}
+	child, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindTaskAgent,
+		TaskParentID: lead.ID, Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
+		CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
+	if err != nil || child.ID != "lab-3" {
 		t.Fatalf("create task agent: %v (%s)", err, child.ID)
 	}
 	tasks := &androidSessions{store: store, files: attachmentstore.New(t.TempDir())}
@@ -263,7 +275,7 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		// Let the real store commit, then close the HTTP connection before
 		// the client can observe the receipt. Never drop a read or registration.
 		if r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
-			r.URL.Path == "/api/v1/sessions/lab-1/auto-merge" && loseMergeReply.Swap(false)) {
+			r.URL.Path == "/api/v1/sessions/lab-2/auto-merge" && loseMergeReply.Swap(false)) {
 			router.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}

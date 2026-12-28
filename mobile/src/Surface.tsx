@@ -41,6 +41,7 @@ interface SheetProps {
 	small?: boolean;
 	panel?: "drawer" | "options" | "editor";
 	pending?: boolean;
+	dismissDisabled?: boolean;
 	done?: boolean;
 	guardEdits?: boolean;
 }
@@ -52,7 +53,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, pending = false, done, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -60,7 +61,12 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 	const [confirm, setConfirm] = useState(false);
 	const { safe } = useWindow();
 	const guard = useLeaveGuard();
-	const dismiss = () => dirty ? setConfirm(true) : guard && guardEdits ? guard(close) : close();
+	function dismiss() {
+		if (dismissDisabled) return;
+		if (dirty) setConfirm(true);
+		else if (guard && guardEdits) guard(close);
+		else close();
+	}
 	useLayoutEffect(() => {
 		// Header portals populate their target on the second layout pass.
 		if (pending) return;
@@ -87,7 +93,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 			}
 		};
 	}, [pending]);
-	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
+	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
 	const dialog = <dialog ref={ref} style={safe} aria-label={navigation ? title : undefined}
 		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}

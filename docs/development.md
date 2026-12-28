@@ -376,7 +376,7 @@ check covers task and Inbox paging and a list update between touch down and
 release. With `--baseline` it captures the original dropped history tap.
 
 For an Implementation task, open **More → Task settings** or **Details → Task controls → Task settings**.
-Auto Review applies to the selected session. Auto Merge PRs applies to the lead’s
+Open the lead to change Auto Review. Additional agents can still access Auto Merge PRs, which covers the lead’s
 current and future tracked PRs. A queue-owned policy links to its work item
 when available. After a conflict or lost reply, check the refreshed settings
 before choosing again. Run `node mobile/discovery.mjs --task-settings` to test

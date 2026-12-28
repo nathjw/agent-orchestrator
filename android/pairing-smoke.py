@@ -376,18 +376,20 @@ def secondary(emulator):
                 command("count", str(count + 1))
             print("Authenticated two-device attention, start and stop converged with exactly three mutations")
             if not emulator:
-                child = "sessions/lab-2"
-                root = "sessions/lab-1/auto-merge"
+                child = "sessions/lab-3"
+                lead = "sessions/lab-2"
+                root = lead + "/auto-merge"
                 policy = api(phone, child + "/auto-merge")
-                assert policy["taskId"] == "lab-1" and policy["revision"] == 0
+                assert policy["taskId"] == "lab-2" and policy["revision"] == 0
                 api(desktop, root, dict(enabled=True, revision=0), method="PUT")
                 api(phone, root, dict(enabled=False, revision=policy["revision"]), 409, "PUT")
                 current = api(phone, child + "/auto-merge")
                 assert current["enabled"] and current["revision"] == 1
-                api(phone, child + "/auto-review", dict(enabled=True), method="PUT")
-                assert api(desktop, child)["session"]["autoReviewEnabled"]
-                api(desktop, child + "/auto-review", dict(enabled=False), method="PUT")
-                assert not api(phone, child)["session"]["autoReviewEnabled"]
+                api(phone, lead + "/auto-review", dict(enabled=True), method="PUT")
+                assert api(desktop, lead)["session"]["autoReviewEnabled"]
+                assert not api(desktop, child)["session"]["autoReviewEnabled"]
+                api(desktop, lead + "/auto-review", dict(enabled=False), method="PUT")
+                assert not api(phone, lead)["session"]["autoReviewEnabled"]
                 assert api(phone, child + "/auto-merge") == current
                 command("count", "7")
                 print("Paired Android and Desktop observed the same session and rejected a stale root policy")

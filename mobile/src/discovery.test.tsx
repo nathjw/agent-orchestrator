@@ -8,6 +8,7 @@ import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
 import { readBudget, TaskControls } from "./TaskControls";
+import { SettingSwitch } from "./SettingSwitch";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { canReply, useConversation } from "./conversation";
 import { Workspace } from "./Workspace";
@@ -1618,6 +1619,33 @@ async function settings(lead = implementation, merge = {}, review = {}) {
 	await phone.respond("getTaskAutoMerge", { ...policy, ...merge });
 	return phone;
 }
+
+it("discards a press when only the policy revision changes, then accepts a new activation", () => {
+	const change = vi.fn();
+	const toggle = (revision: number) => <SettingSwitch label="Auto Merge PRs" enabled revision={revision}
+		disabled={false} help="Merge tracked PRs" change={change} />;
+	const view = render(toggle(0));
+	const control = setting("Auto Merge PRs");
+	fireEvent.pointerDown(control);
+	view.rerender(toggle(1));
+	fireEvent.click(control);
+	expect(change).not.toHaveBeenCalled();
+	fireEvent.click(control);
+	expect(change).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it("discards a held Space activation when Desktop changes Auto Review", () => {
+	const change = vi.fn();
+	const toggle = (enabled: boolean) => <SettingSwitch label="Auto Review" enabled={enabled}
+		disabled={false} help="Review tracked PRs" change={change} />;
+	const view = render(toggle(true));
+	const control = setting("Auto Review");
+	fireEvent.keyDown(control, { key: " " });
+	view.rerender(toggle(false));
+	fireEvent.keyUp(control, { key: " " });
+	fireEvent.click(control);
+	expect(change).not.toHaveBeenCalled();
+});
 
 it("uses Desktop’s legacy Implementation default and excludes other task types and orchestrators", async () => {
 	const legacy = { ...implementation, taskType: undefined, taskEligibility: undefined } as unknown as Session;

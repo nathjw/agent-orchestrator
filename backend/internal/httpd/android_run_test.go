@@ -35,7 +35,7 @@ func androidRun(t *testing.T, st *sqlite.Store) *svc.Coordinator {
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker,
-		Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Harness: domain.HarnessCodex, WorkflowRef: ref, WorkflowLaunch: l, CreatedAt: now, UpdatedAt: now,
+		Harness: domain.HarnessCodex, WorkflowRef: ref, WorkflowLaunch: l, CreatedAt: now, UpdatedAt: now,
 		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
 	require.NoError(t, err)
 	require.Equal(t, domain.SessionID("lab-1"), rec.ID)
