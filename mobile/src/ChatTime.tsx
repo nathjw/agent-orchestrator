@@ -36,13 +36,14 @@ function deviceClock() {
 export function useLocalClock() {
 	const [clock, set] = useState(deviceClock);
 	useLayoutEffect(() => {
-		let hour24 = window.aoWindow?.hour24;
-		function refresh() {
-			hour24 = window.aoWindow?.hour24;
-			set(deviceClock());
-		}
+		const hour24 = window.aoWindow?.hour24;
+		const zone = clock.clock.resolvedOptions().timeZone;
+		function refresh() { set(deviceClock()); }
 		function resize() {
-			if (hour24 !== window.aoWindow?.hour24) refresh();
+			// Split-screen resume can publish only ao-window. Cached formatters
+			// retain their old zone even when the system default has changed.
+			if (hour24 !== window.aoWindow?.hour24 || zone !== new Intl.DateTimeFormat().resolvedOptions().timeZone)
+				refresh();
 		}
 		function visibility() { if (!document.hidden) refresh(); }
 		window.addEventListener("ao-window", resize);
@@ -55,7 +56,7 @@ export function useLocalClock() {
 			window.removeEventListener("ao-network", refresh);
 			document.removeEventListener("visibilitychange", visibility);
 		};
-	}, []);
+	}, [clock]);
 	return clock;
 }
 

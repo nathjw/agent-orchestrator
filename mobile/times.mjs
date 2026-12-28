@@ -21,6 +21,7 @@ export function timeHost() {
 		{ ...message("bad", 92, "Missing time"), createdAt: "invalid" },
 		message("follow", 93, "Check the approach.", true),
 		live,
+		{ ...step("recovery", 97, "DSH integration recovered; continuing the same conversation"), activityKind: "system", detail: {} },
 		{ ...message("waiting", 99, "Inspect the gates.", true), turnId: "queue" },
 	].map((row, i) => Object.assign(row, { sequence: i + 1 }));
 	window.updateTimePage = () => {
@@ -99,7 +100,7 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await queue.tap();
 	await settle(page);
 	await capture(prefix + "queue");
-	if (!before) assert.match(await page.locator("dialog").innerText(), /Queued .*00:00:38 GMT\+10:00/);
+	if (!before) assert.match(await page.locator("dialog").innerText(), /Queued .*00:00:39 GMT\+10:00/);
 	await back();
 	if (before) return;
 	await time("ask").tap();
@@ -131,14 +132,24 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	// Resume in a different zone. The instant and reading anchor survive
 	// even though both local dates now belong to the same day.
 	await device.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
-	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	// Settings can pause a still-visible split-screen activity. Only the
+	// native onResume window event fires and the clock preference is unchanged.
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-window")));
 	await settle(page);
 	assert.equal(await time("live").innerText(), "14:00");
 	assert.equal(await stamp(), original);
 	assert.deepEqual(await pane.locator(".day").allTextContents(), ["31 Dec 2025"]);
 	assert.ok(Math.abs((await row("answer").boundingBox()).y - anchor) < 1);
 	await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Brisbane" });
+	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+	await settle(page);
+	assert.equal(await time("live").innerText(), "00:00");
+	await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Adelaide" });
 	await page.evaluate(() => window.dispatchEvent(new Event("languagechange")));
+	await settle(page);
+	assert.equal(await time("live").innerText(), "00:30");
+	await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Brisbane" });
+	await page.evaluate(() => window.dispatchEvent(new Event("ao-window")));
 	await settle(page);
 	assert.equal(await time("live").innerText(), "00:00");
 	await button("More").tap();
@@ -160,5 +171,19 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await button("Jump to latest").tap();
 	await settle(page);
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
+	await size(351, 425, 1.4, false);
+	const notice = row("recovery").locator(".step-title");
+	await notice.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await settle(page);
+	await reach(notice);
+	await notice.tap();
+	await settle(page);
+	assert.equal(await notice.getAttribute("aria-expanded"), "true");
+	assert.ok(await notice.locator("strong").evaluate(el => el.scrollHeight <= el.clientHeight));
+	await notice.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await settle(page);
+	await capture(prefix + "recovery");
+	await reach(notice);
+	await notice.tap();
 	console.log("Local dates, queued and active turns, step cadence, disclosure, Back, revision and reading anchor passed");
 }

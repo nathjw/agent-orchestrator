@@ -39,7 +39,6 @@
 @container (width < 23rem) {
 	.byline { flex-wrap: wrap; row-gap: .75rem; }
 	.byline strong { max-width: 55%; }
-	.pr-event > .pr-line:first-child strong { flex: 1; }
 }
 .byline svg, .chat summary { color: var(--blue); }
 .byline button { margin-left: auto; padding: .75rem .25rem 0; min-height: 48px; margin-top: -.75rem; }
@@ -155,7 +154,10 @@
 .pr-line strong { font-weight: 600; }
 .failure .pr-line strong { color: var(--red); }
 .pr-line svg + button { flex: none; max-width: 42%; }
-.pr-event.failure .pr-line > strong { flex: none; max-width: 42%; }
+/* Wrap the title first, then move the clock intact if even a word won't fit. */
+.pr-event > .pr-line:first-child { flex-wrap: wrap; row-gap: 0; }
+.pr-event > .pr-line:first-child strong { flex: 1 0 min-content; overflow-wrap: break-word; }
+.pr-event.failure > div .pr-line > strong { flex: none; max-width: 42%; }
 .pr-event small { font-size: .875rem; }
 .pr-event .document-link { min-width: 48px; min-height: 48px; }
 .pr-event details pre, .pr-original pre { max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -169,11 +171,16 @@
 	color: var(--foreground); background: transparent;
 }
 .step-title strong { flex: 1; font-weight: 500; }
-.single-step button.step-title strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.single-step button.step-title:not(.notice[aria-expanded=true]) strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* A time-only disclosure has no separate body to repeat the full notice. */
+.single-step .notice[aria-expanded=true] { flex-wrap: wrap; row-gap: .125rem; }
+.single-step .notice[aria-expanded=true] .step-meta {
+	order: 1; flex-basis: 100%; max-width: none; justify-content: start; padding-inline-start: 1.5rem;
+}
 .step-title small, .step-part small { display: block; color: var(--muted-foreground); font-weight: 400; font-size: .8125rem; }
 .step-title svg, .step-part svg { width: 1rem; height: 1rem; color: var(--blue); }
 .step-group > .step-title, .step-part { color: var(--blue); }
-.step-group > button[aria-expanded=true], .single-step > .step > button[aria-expanded=true] {
+.step-group > button[aria-expanded=true], .single-step > .step > button[aria-expanded=true]:not(.notice) {
 	position: sticky; top: 0; z-index: 1; background: var(--background); box-shadow: inset 0 -1px var(--border);
 }
 .step-title:focus-visible, .step-part:focus-visible { outline-offset: -3px; }

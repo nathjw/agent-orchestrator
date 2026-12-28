@@ -248,7 +248,7 @@ function StepRow({ step, scope, visit, single, restore, onToggle, stamp, groupSt
 	// A failure or memory lookup turning this into a singleton is not a tap.
 	const expanded = restore && (choice ?? (thinking && live));
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
-	const toggle = !!summary || !!fields.length || !!stamp;
+	const details = !!summary || !!fields.length;
 	const status = ao?.state === "failed" || d?.success === false || d?.error ? "Failed" : states[row.status];
 	const heading = <>
 		<Icon /><strong>{short}</strong>
@@ -257,12 +257,12 @@ function StepRow({ step, scope, visit, single, restore, onToggle, stamp, groupSt
 			{(!thinking || !live && row.status !== "completed") && <small>{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}</small>}
 			<ShortTime stamp={stamp} />
 		</span>
-		{toggle && <ChevronDown />}
+		{(details || stamp) && <ChevronDown />}
 	</>;
 	return <div className="step" data-anchor={row.id} data-sequence={row.sequence}>
 		{!single && <Day stamp={stamp} />}
 		<ExactTime stamp={groupStart} />
-		{toggle ? <button className="step-title" aria-description={stamp?.exact} data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
+		{details || stamp ? <button className={details ? "step-title" : "step-title notice"} aria-description={stamp?.exact} data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
 			onClick={() => { save(expanded && !(thinking && live) ? undefined : !expanded); onToggle(!expanded); }}>
 			{heading}
 		</button> : <div className="step-title">{heading}</div>}

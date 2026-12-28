@@ -66,9 +66,10 @@ function refusal(error: unknown) {
 }
 
 function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
-	const queued = clock.exact(turn.requestedAt);
-	const recorded = !queued && matchesPrompt(turn, message) && clock.exact(message?.createdAt);
-	return queued || recorded ? <small className="chat-time">{queued ? "Queued " + queued : "Recorded " + recorded}</small> : null;
+	// Reordering reassigns requestedAt. Only the verified prompt owns its enqueue time.
+	if (!turn.queuedPrompt || !message || !matchesPrompt(turn, message)) return null;
+	const queued = clock.exact(message.createdAt);
+	return queued ? <small className="chat-time">Queued {queued}</small> : null;
 }
 
 function Content({ message }: { message: Message }) {
