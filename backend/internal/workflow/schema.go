@@ -17,7 +17,7 @@ type Ref struct {
 type schema struct {
 	name        string
 	producer    string
-	projections bindings // identity sources for fields of a local transform
+	projections bindings // identity sources for transform fields and repeat state
 	kind        string
 	fields      scope
 	elem        *schema

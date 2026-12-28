@@ -599,6 +599,7 @@ func (b block) step(p string, v any, env scope) (*node, bool) {
 		n.inputs = b.bind(p+".initial", m["initial"], env, nil)
 		local := maps.Clone(env)
 		local["state"] = record(n.inputs.shape())
+		local["state"].projections = n.inputs
 		n.body, _ = b.sequence(p+".steps", m["steps"], local)
 		n.next = b.bind(p+".next", m["next"], local, n.inputs.shape())
 		if len(n.next) != len(n.inputs) {

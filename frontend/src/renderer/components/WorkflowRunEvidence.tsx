@@ -115,12 +115,14 @@ export function Control({
 	identity,
 	disabled,
 	explained,
+	verify,
 	send,
 }: {
 	step: Step;
 	identity: string;
 	disabled: boolean;
 	explained: boolean;
+	verify: () => Promise<boolean>;
 	send: (action: Request) => Promise<void>;
 }) {
 	const cache = useQueryClient();
@@ -146,11 +148,22 @@ export function Control({
 		cache.setQueryData(requestKey, { action, pending: true });
 		setPending(true);
 		setError("");
+		let verified = recheck;
 		try {
+			if (!recheck) {
+				verified = await verify();
+				if (!verified) {
+					select(undefined);
+					setError("The decision changed. Review the updated choices before confirming. Nothing was sent.");
+					return;
+				}
+			}
 			await send(action);
 			cache.removeQueries({ queryKey: draftKey, exact: true });
 		} catch {
-			setError("Could not confirm the request. Check the refreshed status before continuing.");
+			if (!verified) select(undefined);
+			setError(verified ? "Could not confirm the request. Check the refreshed status before continuing." :
+				"Could not verify this decision. Nothing was sent.");
 		} finally {
 			cache.setQueryData(requestKey, { action, pending: false });
 			setPending(false);

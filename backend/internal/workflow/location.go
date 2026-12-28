@@ -116,6 +116,9 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node, paren
 				return Location{}
 			}
 			loc.Calls = append(loc.Calls, n.id+" · "+n.name)
+			if parents != nil {
+				parents.callInputs = append(parents.callInputs, n.inputs)
+			}
 			if visit != nil {
 				visit(Invocation{Ref: n.name, Path: strings.TrimSuffix(path, "/"+strings.Join(parts[1:], "/")), Label: strings.Join(loc.Calls, " → ")})
 			}
@@ -176,11 +179,12 @@ func (p Plan) InputOrigins(path string) map[string]string {
 // A watch entered inside another invocation owns its own subscription.
 // Preserve all enclosing watch occurrences and rounds before that boundary.
 type locationParents struct {
-	repeat  string
-	limit   int
-	handler string
-	events  []string
-	rounds  int
+	callInputs []bindings
+	repeat     string
+	limit      int
+	handler    string
+	events     []string
+	rounds     int
 }
 
 func (p Plan) conversationScope(s RunState, e Effect, waits []Subject) (string, string) {

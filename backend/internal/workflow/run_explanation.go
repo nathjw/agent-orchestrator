@@ -87,7 +87,23 @@ type decisionPreview struct {
 	gate                                      Effect
 	round                                     int
 	choice, candidate, nextWriter, nextPrefix string
-	carried                                   bool
+	writerState                               map[*expression]bool
+	feedsWriter                               bool
+}
+
+// Follow transparent projections back through this writer's callers. A
+// field carried only for comparison at the gate is not a writer input.
+func writerStateSources(inputs bindings, calls []bindings) map[*expression]bool {
+	sources := make(map[*expression]bool)
+	for _, input := range inputs {
+		for i := len(calls) - 1; i >= 0 && input != nil && input.inputPort != ""; i-- {
+			input = calls[i][input.inputPort]
+		}
+		if input != nil && input.stateSource != nil {
+			sources[input.stateSource] = true
+		}
+	}
+	return sources
 }
 
 func (v *decisionPreview) decision() Ref {
@@ -101,9 +117,12 @@ func (v *decisionPreview) matches(value any) bool {
 	return ok && file.Kind == "Artifact" && v.candidate != "" && file.ID == v.candidate
 }
 
-func (v *decisionPreview) revisionInputs(inputs Record) bool {
+func (v *decisionPreview) revisionInputs(inputs Record, state bindings) bool {
 	var file, notes bool
-	for _, value := range inputs {
+	for name, value := range inputs {
+		if state != nil && !v.writerState[state[name]] {
+			continue
+		}
 		file = file || v.matches(value)
 		notes = notes || value == unknownNotes
 	}
@@ -150,13 +169,15 @@ func (p Plan) ExplainDecision(s RunState, gate Effect) *DecisionGuidance {
 				continue
 			}
 			var writer *node
-			p.locate(path, nil, &writer, nil)
+			var parents locationParents
+			p.locate(path, nil, &writer, &parents)
 			if writer != nil && writer.kind == "agent" && taskAgentSession(writer.session) {
 				if g.Draft {
 					g.Draft, v.nextWriter = false, ""
 					break
 				}
 				g.Draft = true
+				v.writerState = writerStateSources(writer.inputs, parents.callInputs)
 				v.nextWriter = v.nextPrefix + strings.TrimPrefix(path, prefix)
 			}
 		}
@@ -175,6 +196,21 @@ func (v decisionPreview) predict(p Plan, s RunState) ChoiceEffect {
 	if r.Yield || len(r.State.Pending) != 0 || len(r.queue) > 1 {
 		return effect
 	}
+	// A successful handler may release the main sequence's pending end.
+	if len(r.queue) == 0 && out.end != "" {
+		if out.exit != nil {
+			effect.Kind, effect.Outcome, effect.Reason = "end", out.exit.Outcome, out.exit.Reason
+			effect.FinalRevision = v.round == v.limit && v.feedsWriter && v.nextWriter != "" && out.exit.Outcome == "exhausted"
+		} else if out.end == "success" {
+			effect.Kind = "complete"
+			// Try can run a finite document directly, without the task
+			// wrapper. Only describe the selected return value there.
+			if outputs, ok := out.value.(Record); ok && v.matches(outputs[p.root.deliverable]) {
+				effect.Kind = "deliverable"
+			}
+		}
+		return effect
+	}
 	if v.handler != "" {
 		if exit := r.State.HandlerExits[v.handler]; exit != nil {
 			effect.Kind, effect.Outcome, effect.Reason = "handlerEnd", exit.Outcome, exit.Reason
@@ -185,21 +221,7 @@ func (v decisionPreview) predict(p Plan, s RunState) ChoiceEffect {
 			return effect
 		}
 	}
-	if len(r.State.Failures) != 0 {
-		return effect
-	}
-	if len(r.queue) == 0 {
-		if out.exit != nil {
-			effect.Kind, effect.Outcome, effect.Reason = "end", out.exit.Outcome, out.exit.Reason
-			effect.FinalRevision = v.round == v.limit && v.carried && v.nextWriter != "" && out.exit.Outcome == "exhausted"
-		} else if out.end == "success" {
-			effect.Kind = "complete"
-			// Try can run a finite document directly, without the task
-			// wrapper. Only describe the selected return value there.
-			if outputs, ok := out.value.(Record); ok && v.matches(outputs[p.root.deliverable]) {
-				effect.Kind = "deliverable"
-			}
-		}
+	if len(r.State.Failures) != 0 || len(r.queue) == 0 {
 		return effect
 	}
 	next := r.queue[0]
@@ -212,7 +234,7 @@ func (v decisionPreview) predict(p Plan, s RunState) ChoiceEffect {
 		effect.Kind = "present"
 	case e.Session == "lead" && s.Context["assign"] == true && v.matches(e.Inputs["plan"]):
 		effect.Kind = "implement"
-	case e.TaskAgent() && e.Path == v.nextWriter && v.revisionInputs(e.Inputs):
+	case e.TaskAgent() && e.Path == v.nextWriter && v.revisionInputs(e.Inputs, nil):
 		effect.Kind = "revision"
 	case e.Kind == "human":
 		effect.Kind = "decision"

@@ -330,7 +330,7 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			f.waits = out.waits
 			state = n.next.eval(local)
 			if f.preview != nil && path == f.preview.repeat && i == n.count {
-				f.preview.carried = f.preview.revisionInputs(state)
+				f.preview.feedsWriter = f.preview.revisionInputs(state, n.inputs)
 			}
 			if err := checked(record(n.inputs.shape()), path+".next", state); err != nil {
 				return f.block(path, err.Error())

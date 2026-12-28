@@ -889,7 +889,7 @@ it.each(["approve", "revise", "reject"])("locks %s through lost delivery and a f
 	if (choice === "revise") expect(button).toBeDisabled();
 	await user.type(notes, "Consider the test");
 	const read = Promise.withResolvers<{ data: typeof run }>();
-	host.GET.mockReturnValueOnce(read.promise);
+	host.GET.mockResolvedValueOnce({ data: run }).mockReturnValueOnce(read.promise);
 	host.POST.mockReset().mockRejectedValueOnce(new Error("opaque host failure"));
 	await user.click(button);
 	expect(host.POST).not.toHaveBeenCalled();
@@ -2305,4 +2305,42 @@ it.skipIf(!inspections)("engine inspections · keeps compact guidance scoped to 
 		expect(view.actions).toHaveLength(0);
 		expect(view.headline.next).not.toBe("Choosing “revise” will end this run.");
 	}
+});
+
+it("rechecks the host before confirming when a parallel decision can change guidance", async () => {
+	const gate = { ...decision, choices: ["revise"], requireNotes: ["revise"] };
+	const run = { ...implementationRun, steps: [gate, { ...decision, key: "other", effectKey: "other", path: "$/1" }] };
+	host.POST.mockReset().mockResolvedValue({ data: run });
+	const { user } = reader(run);
+	const revise = await screen.findByRole("button", { name: "revise" });
+	const notes = within(revise.closest("section")!).getByLabelText("Decision notes");
+	await user.type(notes, "Keep my feedback");
+	await user.click(revise);
+	expect(revise).toHaveAccessibleDescription(/depends on the workflow/);
+	const fresh = { ...run, revision: run.revision + 1, steps: [{ ...gate, guidance: { draft: true, round: 3, limit: 3,
+		choices: [{ choice: "revise", kind: "end", finalRevision: true, outcome: "exhausted" }] } }] };
+	host.GET.mockResolvedValue({ data: fresh });
+	await user.click(screen.getByRole("button", { name: "Confirm “revise”" }));
+	await waitFor(() => expect(revise).toHaveAccessibleDescription(/Requesting changes will end this run/));
+	expect(host.POST).not.toHaveBeenCalled();
+	expect(notes).toHaveValue("Keep my feedback");
+	expect(screen.getByRole("button", { name: "Choose an answer" })).toBeDisabled();
+	await user.click(revise);
+	await user.click(screen.getByRole("button", { name: "Confirm “revise”" }));
+	await waitFor(() => expect(host.POST).toHaveBeenCalledTimes(1));
+	expect(host.POST.mock.calls[0][1].body).toMatchObject({ choice: "revise", notes: "Keep my feedback" });
+});
+
+it("sends nothing when the confirmation read fails and keeps notes for fresh review", async () => {
+	const run = { ...implementationRun, steps: [decision] };
+	host.POST.mockReset();
+	const { user } = reader(run);
+	await user.type(await screen.findByLabelText("Decision notes"), "Check this again");
+	await user.click(screen.getByRole("button", { name: "approve" }));
+	host.GET.mockRejectedValueOnce(new Error("offline"));
+	await user.click(screen.getByRole("button", { name: "Confirm “approve”" }));
+	expect(await screen.findByText("Could not verify this decision. Nothing was sent.")).toBeVisible();
+	expect(host.POST).not.toHaveBeenCalled();
+	expect(screen.getByLabelText("Decision notes")).toHaveValue("Check this again");
+	expect(screen.getByRole("button", { name: "Choose an answer" })).toBeDisabled();
 });

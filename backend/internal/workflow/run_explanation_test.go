@@ -346,3 +346,107 @@ func TestDecisionGuidanceDifferentOutput(t *testing.T) {
 		require.Equal(t, ref("Artifact", port), x.expect(d, "ao.present")[0].Inputs["file"])
 	}
 }
+
+func TestDecisionGuidanceHandlerParent(t *testing.T) {
+	const gateStep = `{id: check, human: "Proceed?", with: {target: $event}, choices: [continue]}`
+	for _, ending := range []bool{false, true} {
+		source := watching(gateStep)
+		if ending {
+			source = strings.NewReplacer("wait: ao.taskCompleted", "wait: ao.prOpened", "end: {result: $done}", "end: rejected\n    reason: The parent stopped.").Replace(source)
+		}
+		x := start(t, compileFixture(t, watcher, map[string]string{watcher: source}), brief(), false)
+		gate := x.step(facts(a, "prOpened")).Effects[0]
+		effect := predictions(t, x, gate).Choices[0]
+		d := x.send(x.gate(gate, "continue", ""))
+		x.expect(d)
+		if ending {
+			require.Equal(t, "rejected", d.State.Outcome)
+			require.Equal(t, ChoiceEffect{Choice: "continue", Kind: "end", Outcome: d.State.Outcome, Reason: d.State.Exit.Reason}, effect)
+		} else {
+			require.Empty(t, d.State.Outcome)
+			require.Equal(t, "handled", effect.Kind)
+		}
+	}
+}
+
+func TestDecisionGuidanceIndependentAlternatives(t *testing.T) {
+	source := strings.NewReplacer(
+		"previous: $state.previous\n          changes: $state.notes", "previous: $in.seed\n          changes: $in.prompt",
+		"with: {candidate: $candidate, previous: $state.previous}", "with: {candidate: $candidate, previous: $state.previous, feedback: $state.notes}",
+		"revise", "next",
+		"The final draft still needed changes.", "No alternatives remain.",
+	).Replace(fixture(t, "proposal"))
+	const id = "lab.proposal@1"
+	x := start(t, compileFixture(t, id, map[string]string{id: source}), brief(), true)
+	writer := x.send().Effects[0]
+	for i, version := range []string{"one", "two", "three"} {
+		require.Nil(t, writer.Inputs["previous"])
+		require.Equal(t, "test", writer.Inputs["changes"])
+		gate := x.send(reply(writer, ref("Artifact", version))).Effects[0]
+		if i > 0 {
+			require.Equal(t, "compare", gate.Inputs["feedback"])
+		}
+		effect := predictions(t, x, gate).Choices[1]
+		d := x.send(x.gate(gate, "next", "compare"))
+		if i < 2 {
+			require.Equal(t, "agent", effect.Kind)
+			writer = x.expect(d, writer.Name)[0]
+			continue
+		}
+		require.Equal(t, "exhausted", d.State.Outcome)
+		require.Equal(t, ChoiceEffect{Choice: "next", Kind: "end", Outcome: "exhausted", Reason: d.State.Exit.Reason}, effect)
+	}
+}
+
+func TestDecisionGuidanceWriterBindings(t *testing.T) {
+	const id = "team.loop@1"
+	const loop = `apiVersion: ao/v1
+id: team.loop@1
+inputs: {prompt: Text, files: "Artifact[]", seed: "Artifact?"}
+outputs: {}
+steps:
+  - repeat: 2
+    initial: {a: $in.seed, b: ""}
+    steps:
+      - {id: pass, transform: {last: $state.a, note: $state.b}}
+      - id: prepare
+        call: team.writer@1
+        with: {prompt: $in.prompt, files: $in.files, prior: $pass.last, remarks: $pass.note}
+      - {id: review, human: Decide, with: {candidate: $prepare.result}, choices: [next], requireNotes: [next]}
+    next: {a: $prepare.result, b: $review.notes}
+  - end: exhausted
+    reason: No rounds remain.`
+	const child = `apiVersion: ao/v1
+id: team.writer@1
+agents:
+  author: {template: ao.specification-writer@1}
+inputs: {prompt: Text, files: "Artifact[]", prior: "Artifact?", remarks: Text}
+outputs: {result: Artifact}
+steps:
+  - id: alias
+    transform: {notes: $in.remarks, copy: $in.prior}
+  - id: authoring
+    agent: author
+    session: fresh
+    prompt: Write
+    with: {brief: $in.prompt, files: $in.files, previous: $alias.copy, changes: $alias.notes}
+    returns: Artifact
+  - end: {result: $authoring}`
+	for _, source := range []string{loop, strings.Replace(loop, "$pass.note", "$in.prompt", 1), strings.Replace(loop, "$pass.last", "$in.seed", 1)} {
+		x := start(t, compileFixture(t, id, map[string]string{id: source, "team.writer@1": child}), brief(), true)
+		writer := x.send().Effects[0]
+		first := ref("Artifact", "one")
+		gate := x.send(reply(writer, first)).Effects[0]
+		effect := predictions(t, x, gate).Choices[0]
+		writer = x.send(x.gate(gate, "next", "edit")).Effects[0]
+		previous, _ := writer.Inputs["previous"].(Ref)
+		revises := previous.ID == first.ID && writer.Inputs["changes"] == "edit"
+		require.Equal(t, source == loop, revises)
+		require.Equal(t, revises, effect.Kind == "revision")
+		gate = x.send(reply(writer, ref("Artifact", "two"))).Effects[0]
+		effect = predictions(t, x, gate).Choices[0]
+		d := x.send(x.gate(gate, "next", "edit"))
+		require.Equal(t, "exhausted", d.State.Outcome)
+		require.Equal(t, revises, effect.FinalRevision)
+	}
+}
