@@ -43,8 +43,6 @@ export function permitted(lead: Session, task: Workflow, run: Run, step: Step) {
 	if (step.kind !== "human" || node.kind !== "human" || !choices?.length ||
 		JSON.stringify(node.choices) !== JSON.stringify(choices) || new Set(choices).size !== choices.length ||
 		choices.some(c => !c.trim() || c.length > 1024) || step.requireNotes?.some(c => !choices.includes(c))) return false;
-	if (step.draft && (!step.candidate || !step.location?.round || step.location.round > step.draft.limit ||
-		step.location.round > 1 && !step.previous || !choices.includes(step.draft.returns) || !choices.includes(step.draft.stops))) return false;
 	return [step.candidate, step.previous].every(d => !d || !!d.version && typeof d.content === "string" && !!d.content.trim());
 }
 
@@ -56,7 +54,7 @@ export function gateId(run: Run, step: Step) {
 
 export function reviewId(lead: Session, { task, run }: Inspection, step: Step) {
 	return JSON.stringify([lead.projectId, instance(lead), task.revision, run.revision, run.workflowRef, gateId(run, step),
-		run.topology, step.name, step.location, step.choices, step.requireNotes, step.draft, step.target, step.subjects, step.candidate,
+		run.topology, step.name, step.location, step.choices, step.requireNotes, step.guidance, step.target, step.subjects, step.candidate,
 		step.previous, step.detail, step.inputVersions, step.sourceEvidence, step.request, step.receipt, step.receiptId]);
 }
 

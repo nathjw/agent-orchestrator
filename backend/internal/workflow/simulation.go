@@ -73,7 +73,7 @@ type SampleRequest struct {
 	Contract     string            `json:"contract,omitempty"`
 	Choices      []string          `json:"choices,omitempty"`
 	Required     []string          `json:"required,omitempty"`
-	Loop         *DraftLoop        `json:"loop,omitempty"`
+	Guidance     *DecisionGuidance `json:"guidance,omitempty"`
 	Suggestion   string            `json:"suggestion,omitempty"`
 }
 
@@ -363,7 +363,7 @@ func (x *replay) project(d Decision) {
 			return
 		}
 		x.pending = append(x.pending, e)
-		req, loc := x.request(e)
+		req, loc := x.request(d.State, e)
 		x.requests[e.Key] = req
 		title := "Would ask"
 		if e.Kind == "action" {
@@ -376,7 +376,7 @@ func (x *replay) project(d Decision) {
 	}
 }
 
-func (x *replay) request(e Effect) (*SampleRequest, Location) {
+func (x *replay) request(state RunState, e Effect) (*SampleRequest, Location) {
 	loc := x.plan.Location(e.Path)
 	r := x.plan.EffectRole(e)
 	req := &SampleRequest{Key: digest([]any{x.chain, e.Workflow, e.Path, e.Key, e.Evidence}), Kind: "confirmation", Name: e.Name, Result: "Receipt", Prompt: e.Prompt, Inputs: map[string]string{}, Origins: x.plan.InputOrigins(e.Path)}
@@ -386,7 +386,7 @@ func (x *replay) request(e Effect) (*SampleRequest, Location) {
 	switch {
 	case e.Kind == "human":
 		req.Kind, req.Result, req.Choices, req.Required = "decision", "Decision", e.Choices, e.RequireNotes
-		req.Loop = x.plan.DraftDecision(loc, true)
+		req.Guidance = x.plan.ExplainDecision(state, e)
 	case e.TaskAgent():
 		if x.conversations == nil {
 			x.conversations = map[string]*SampleRequest{}

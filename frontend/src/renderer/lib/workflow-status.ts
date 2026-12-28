@@ -69,6 +69,9 @@ export function control(run: Run, step: Step) {
 	// a status when the host speaks the pinned inspection contract.
 	const legacy = run.graphAvailable === undefined;
 	if (step.status === "inspection" && (legacy || step.control === "recheck")) return "recheck";
+	if (step.decision || step.received || step.failed || run.graphAvailable && !Array.isArray(run.topology?.nodes)) return;
+	if (step.kind === "human" && step.inputVersions?.some(pin =>
+		(pin.input === "candidate" || pin.input === "previous") && (!pin.id || step[pin.input]?.version !== pin.id))) return;
 	if (!run.hold && (!run.lifecycle || run.lifecycle === "open") && step.status === "gate" && (legacy || step.control === "decide") && step.choices?.length &&
 		!step.superseded && !changedTarget(run, step) && !run.outcome && run.active !== false && run.graphAvailable !== false) return "decide";
 	return undefined;
@@ -123,18 +126,33 @@ function subject(run: Run, card: Card) {
 	return urls.sort().map(url => prName(run, url)).join(", ");
 }
 
-export function consequence(step: Step, choice: string) {
-	const loop = step.draft;
-	const round = step.location?.round;
-	if (!loop || !round || round > loop.limit) return "Records this answer. The next step depends on the workflow.";
-	if (choice === loop.stops) return loop.rejection ? "Stops the run. " + loop.rejection : "Stops the run.";
-	if (choice === loop.returns) {
-		if (loop.continuation === "implement") return "Passes this file to the lead for implementation.";
-		if (loop.continuation === "present") return "Returns this file for Planning acceptance. Coding won’t start.";
-		return "Returns this file to the calling workflow.";
+type Decision = Pick<Step, "guidance" | "choices">;
+
+export function decisionRound({ guidance }: Decision) {
+	if (!guidance?.round || !guidance.limit || guidance.round > guidance.limit) return;
+	return (guidance.draft ? "Draft " : "Round ") + guidance.round + " of " + guidance.limit;
+}
+
+export function consequence(step: Decision, choice: string) {
+	const guidance = step.guidance;
+	const effect = step.choices?.includes(choice) && guidance?.choices.find(c => c.choice === choice);
+	const neutral = "Records this answer. The next step depends on the workflow.";
+	if (!effect) return neutral;
+	const reason = effect.reason ? " " + effect.reason : "";
+	switch (effect.kind) {
+		case "present": return "Returns this file for Planning acceptance. Coding won’t start.";
+		case "deliverable": return "Returns this file as the workflow result.";
+		case "implement": return "Passes this file to the lead for implementation.";
+		case "revision": return effect.nextRound ?
+			"Sends this file and your notes to the writer for draft " + effect.nextRound + "." : neutral;
+		case "end": return effect.finalRevision ? "This is the final draft. Requesting changes will end this run." : "Stops the run." + reason;
+		case "complete": return "Completes the workflow.";
+		case "handlerEnd": return "Stops this event handler." + reason;
+		case "handled": return "Finishes handling this event.";
+		case "decision": return effect.nextRound ? "Continues to round " + effect.nextRound + "." : "Asks for another decision.";
+		case "agent": return effect.nextRound ? "Starts an agent assignment in round " + effect.nextRound + "." : "Starts an agent assignment.";
+		default: return neutral;
 	}
-	if (round === loop.limit) return "Ends the run. There is no further draft." + (loop.exhaustion ? " " + loop.exhaustion : "");
-	return "Sends this draft and your notes to the writer for draft " + (round + 1) + ".";
 }
 
 export function recovery(step: Step) {
@@ -164,11 +182,12 @@ function actionMessage(run: Run, card: Card) {
 	const step = card.step!;
 	const target = subject(run, card);
 	if (step.status === "gate") {
-		const draft = step.candidate && (step.location?.round ?? step.location?.iterations?.at(-1));
-		const title = draft ? "Review draft " + draft + (step.draft ? " of " + step.draft.limit : "") : step.candidate ? "Review the proposed draft" : "Your decision" + (target ? " on " + target : " needed");
+		const round = decisionRound(step);
+		const title = round ? (step.guidance?.draft ? "Review " + round.toLowerCase() : round) :
+			step.candidate ? "Review the proposed file" : "Your decision" + (target ? " on " + target : " needed");
 		const question = step.name.length > 160 ? step.name.slice(0, 157) + "…" : step.name;
-		return message("attention", title, question, card, step.draft && draft === step.draft.limit ?
-			"This is the final draft. There is no further revision." :
+		const final = step.guidance?.choices.find(c => c.finalRevision && step.choices?.includes(c.choice));
+		return message("attention", title, question, card, final ? "Choosing “" + final.choice + "” will end this run." :
 			"Compare the evidence and choose how to continue.");
 	}
 	const info = recovery(step);

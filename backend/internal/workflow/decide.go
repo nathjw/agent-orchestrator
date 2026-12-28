@@ -228,6 +228,7 @@ type candidate struct {
 	waits    []Subject
 }
 type round struct {
+	preview              *decisionPreview
 	unassignedInputError error
 	traceBranches        bool
 	Decision
@@ -341,6 +342,23 @@ func decide(p Plan, state RunState, in RecordedInput, traceBranches bool) Decisi
 		return r.Decision
 	}
 	r.drainOpenedReaders(in.UnsentReaders)
+	out := r.evaluate()
+	r.dispatch()
+	r.Obligations = r.obligations || r.Yield
+	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
+		s.Outcome, s.Exit = out.end, out.exit
+		if out.end == "success" {
+			s.Outputs = out.value.(Record)
+		}
+		r.changeExit("$", out.end, out.exit)
+	}
+	return r.Decision
+}
+
+// Rebuild the current invocation up to the next effect boundary. Only
+// Decide dispatches the resulting queue and finalizes the run.
+func (r *round) evaluate() result {
+	s, p := &r.State, r.plan
 	// A failure can outlive its reservation. Index both after invalidation
 	// so only the current occurrence can block its enclosing invocation.
 	r.reserved = pathAncestors(s.Pending)
@@ -369,18 +387,8 @@ func decide(p Plan, state RunState, in RecordedInput, traceBranches bool) Decisi
 	if s.Context["assign"] == false {
 		r.unassignedInputError = p.root.checkConstraints("$.inputs", s.Inputs)
 	}
-	frame := invocation{round: &r, path: "$", root: true, passive: true}
-	out := frame.run(p.root, s.Inputs)
-	r.dispatch()
-	r.Obligations = r.obligations || r.Yield
-	if out.end != "" && len(s.Pending) == 0 && len(r.queue) == 0 && !r.Yield {
-		s.Outcome, s.Exit = out.end, out.exit
-		if out.end == "success" {
-			s.Outputs = out.value.(Record)
-		}
-		r.changeExit("$", out.end, out.exit)
-	}
-	return r.Decision
+	frame := invocation{round: r, path: "$", root: true, passive: true}
+	return frame.run(p.root, s.Inputs)
 }
 
 // A new decision may skip the branch that issued a reader, or pause

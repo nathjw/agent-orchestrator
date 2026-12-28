@@ -32,7 +32,7 @@ func fits(v any, remaining *int, depth int) bool {
 	case Ref:
 		*remaining -= len(x.Kind) + len(x.ID)
 		return fits(x.Fields, remaining, depth+1)
-	case int, bool, nil:
+	case int, bool, nil, unknownText:
 	default:
 		return false
 	}

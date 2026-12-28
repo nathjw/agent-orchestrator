@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -620,6 +621,12 @@ func TestRunEvidenceEndings(t *testing.T) {
 }
 
 func TestRunEvidenceDraftLimit(t *testing.T) {
+	for _, ref := range []string{"team.specification@1", "lab.proposal@1"} {
+		t.Run(ref, func(t *testing.T) { checkDraftLimit(t, ref) })
+	}
+}
+
+func checkDraftLimit(t *testing.T, ref string) {
 	h := fixture(t, implementation, false)
 	testReaders(t, func(_ string, data assignment) string {
 		if data.Inputs["changes"] == "more" {
@@ -627,17 +634,34 @@ func TestRunEvidenceDraftLimit(t *testing.T) {
 		}
 		return `{"content":"Verify connected mode."}`
 	})
-	host := livePlanning(h, "team.specification@1")
+	if ref == "lab.proposal@1" {
+		source, err := os.ReadFile("../../workflow/testdata/proposal.yaml")
+		must(t, err)
+		_, err = h.Store.EditWorkflow(h.ctx, "project", "publish", "", flow.Definition{Ref: ref, Source: string(source)})
+		must(t, err)
+	}
+	host := livePlanning(h, ref)
 	for i := 1; i <= 3; i++ {
 		for range 3 {
 			advanceLive(h, host)
 		}
 		view := inspectStable(h)
 		step := view.Steps[len(view.Steps)-1]
-		require.NotNil(t, step.Draft)
-		require.Equal(t, "present", step.Draft.Continuation)
-		require.Equal(t, i, step.Location.Round)
+		require.NotNil(t, step.Guidance)
+		want := flow.ChoiceEffect{Choice: "revise", Kind: "revision", NextRound: i + 1}
 		if i == 3 {
+			want = flow.ChoiceEffect{Choice: "revise", Kind: "end", Outcome: "exhausted", Reason: "The final draft still needed changes.", FinalRevision: true}
+		}
+		require.Equal(t, &flow.DecisionGuidance{Round: i, Limit: 3, Draft: true, Choices: []flow.ChoiceEffect{
+			{Choice: "approve", Kind: "present"}, want, {Choice: "reject", Kind: "end", Outcome: "rejected", Reason: "The proposed specification was rejected."},
+		}}, step.Guidance)
+		h.restart()
+		require.Equal(t, view, inspectStable(h))
+		host = liveHost(h, &observedSessions{}, &feedbackSink{}, &nativeLauncher{})
+		require.Equal(t, i, step.Location.Round)
+		if ref == "lab.proposal@1" {
+			recordInspection(t, "proposal-"+strconv.Itoa(i), view)
+		} else if i == 3 {
 			recordInspection(t, "draft-three", view)
 		}
 		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
@@ -645,9 +669,11 @@ func TestRunEvidenceDraftLimit(t *testing.T) {
 	h.restart()
 	view := inspectStable(h)
 	require.Equal(t, "exhausted", view.Outcome)
-	require.Equal(t, "team.specification@1", view.Exit.Workflow)
+	require.Equal(t, ref, view.Exit.Workflow)
 	require.Equal(t, "The final draft still needed changes.", view.Exit.Reason)
-	recordInspection(t, "exhausted", view)
+	if ref != "lab.proposal@1" {
+		recordInspection(t, "exhausted", view)
+	}
 }
 
 func TestRunEvidenceAutomation(t *testing.T) {

@@ -115,12 +115,14 @@ export function Control({
 	identity,
 	disabled,
 	explained,
+	verify,
 	send,
 }: {
 	step: Step;
 	identity: string;
 	disabled: boolean;
 	explained: boolean;
+	verify: () => Promise<boolean>;
 	send: (action: Request) => Promise<void>;
 }) {
 	const cache = useQueryClient();
@@ -129,7 +131,9 @@ export function Control({
 	const requestKey = ["workflow-request", identity];
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
-	const [selection, select] = useState<string>();
+	const guidance = JSON.stringify([step.name, step.guidance]);
+	const [review, select] = useState<{ choice: string; guidance: string }>();
+	const selection = review?.guidance === guidance ? review.choice : undefined;
 	const group = useId();
 	const lookup = recovery(step);
 	const recheck = step.status === "inspection";
@@ -144,11 +148,22 @@ export function Control({
 		cache.setQueryData(requestKey, { action, pending: true });
 		setPending(true);
 		setError("");
+		let verified = recheck;
 		try {
+			if (!recheck) {
+				verified = await verify();
+				if (!verified) {
+					select(undefined);
+					setError("The decision changed. Review the updated choices before confirming. Nothing was sent.");
+					return;
+				}
+			}
 			await send(action);
 			cache.removeQueries({ queryKey: draftKey, exact: true });
 		} catch {
-			setError("Could not confirm the request. Check the refreshed status before continuing.");
+			if (!verified) select(undefined);
+			setError(verified ? "Could not confirm the request. Check the refreshed status before continuing." :
+				"Could not verify this decision. Nothing was sent.");
 		} finally {
 			cache.setQueryData(requestKey, { action, pending: false });
 			setPending(false);
@@ -181,7 +196,7 @@ export function Control({
 							<button type="button" key={choice} aria-label={choice} aria-pressed={selection === choice}
 								aria-describedby={group + i} className="wr-choice"
 								disabled={(step.requireNotes?.includes(choice) && !notes.trim()) || tooLong}
-								onClick={() => select(choice)}>
+								onClick={() => select({ choice, guidance })}>
 								<strong>{choice}</strong>
 								<span id={group + i}>{consequence(step, choice)} {step.requireNotes?.includes(choice) && "Notes required."}</span>
 							</button>

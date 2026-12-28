@@ -39,7 +39,7 @@ func (p Plan) Invocations(path string) []Invocation {
 	return calls
 }
 
-func (p Plan) locate(path string, visit func(Invocation), resolved **node, parents *conversationParents) (loc Location) {
+func (p Plan) locate(path string, visit func(Invocation), resolved **node, parents *locationParents) (loc Location) {
 	if p.root == nil || !strings.HasPrefix(path, "$/") {
 		return
 	}
@@ -71,6 +71,8 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node, paren
 					parents.events = append(parents.events, loc.Occurrence)
 				}
 				parents.rounds = len(loc.Iterations)
+				parents.handler = strings.TrimSuffix(path, "/"+strings.Join(parts[3:], "/"))
+				parents.repeat, parents.limit = "", 0
 			}
 			loc.Occurrence = parts[2]
 			parts = parts[3:]
@@ -114,6 +116,9 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node, paren
 				return Location{}
 			}
 			loc.Calls = append(loc.Calls, n.id+" · "+n.name)
+			if parents != nil {
+				parents.callInputs = append(parents.callInputs, n.inputs)
+			}
 			if visit != nil {
 				visit(Invocation{Ref: n.name, Path: strings.TrimSuffix(path, "/"+strings.Join(parts[1:], "/")), Label: strings.Join(loc.Calls, " → ")})
 			}
@@ -133,6 +138,10 @@ func (p Plan) locate(path string, visit func(Invocation), resolved **node, paren
 			loc.Round, _ = strconv.Atoi(parts[1])
 			if loc.Round < 1 || loc.Round > n.count {
 				return Location{}
+			}
+			if parents != nil {
+				parents.repeat = strings.TrimSuffix(path, "/"+strings.Join(parts, "/"))
+				parents.limit = n.count
 			}
 			loc.Iterations = append(loc.Iterations, loc.Round)
 			parts = parts[1:]
@@ -169,13 +178,17 @@ func (p Plan) InputOrigins(path string) map[string]string {
 
 // A watch entered inside another invocation owns its own subscription.
 // Preserve all enclosing watch occurrences and rounds before that boundary.
-type conversationParents struct {
-	events []string
-	rounds int
+type locationParents struct {
+	callInputs []bindings
+	repeat     string
+	limit      int
+	handler    string
+	events     []string
+	rounds     int
 }
 
 func (p Plan) conversationScope(s RunState, e Effect, waits []Subject) (string, string) {
-	var parents conversationParents
+	var parents locationParents
 	loc := p.locate(e.Path, nil, nil, &parents)
 	rounds := loc.Iterations
 	basis, subject := "step", ""

@@ -397,11 +397,11 @@ export function WorkflowRun(props: Props) {
 		"Run unavailable. Check the session host and reconnect." : "Loading workflow…"}</p>;
 	return <RunReader {...props} key={JSON.stringify([hostId, id, run.run, run.epoch, run.snapshot])} run={run}
 		stale={disconnected || !query.isFetchedAfterMount || lastOffline === query.dataUpdatedAt}
-		refresh={async () => { await query.refetch({ throwOnError: true }); }} />;
+		refresh={async () => (await query.refetch({ throwOnError: true })).data} />;
 }
 
 function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSession, title, archived, reason, nextAction, stale, refresh }: Props & {
-	run: Run; stale: boolean; refresh: () => Promise<void>;
+	run: Run; stale: boolean; refresh: () => Promise<Run | undefined>;
 }) {
 	const key = sessionUiKey(id, hostId);
 	const [, selectAgent] = useSelectedAgent(key);
@@ -619,11 +619,20 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 								{(!question || headline.reason !== question || headline.focus !== card) &&
 									<strong className="whitespace-pre-wrap">{question || card.title}</strong>}
 								<PinnedTargets step={step} />
-								{!step.draft && step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
+								{!step.guidance?.round && step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
 								{step.status === "inspection" && current.advice && <p>{current.advice}</p>}
 								{step.previous && current.steps.filter(c => c.step?.decision?.notes && c.step.candidate?.version === step.previous?.version)
 									.map(c => <p key={c.id}>Previous decision · {c.step!.decision!.choice} · {c.step!.decision!.notes}</p>)}
-								<Control step={step} identity={identity} disabled={stale || history} explained={!stale && headline.focus === card} send={async action => {
+								<Control step={step} identity={identity} disabled={stale || history} explained={!stale && headline.focus === card}
+									verify={async () => {
+										// A sibling may settle without changing this command's revision.
+										// Refresh the visible inspection and compare the entire reviewed gate.
+										const fresh = await refresh();
+										if (!fresh || fresh.run !== live.run || fresh.epoch !== live.epoch || fresh.snapshot !== live.snapshot ||
+											fresh.workflowRef !== live.workflowRef || !Number.isSafeInteger(fresh.revision) || fresh.revision < live.revision) return false;
+										const gate = fresh.steps.find(s => s.key === step.key);
+										return !!gate && control(fresh, gate) === "decide" && JSON.stringify(gate) === JSON.stringify(step);
+									}} send={async action => {
 									if (stale || history || !control(live, step)) throw new Error("Refresh the run before continuing.");
 									try {
 										const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/workflow/run", {

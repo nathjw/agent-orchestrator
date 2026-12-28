@@ -11394,6 +11394,16 @@ export interface components {
             reviewers?: string[];
             signals?: string[];
         };
+        WorkflowChoiceEffect: {
+            choice: string;
+            finalRevision?: boolean;
+            /** @enum {string} */
+            kind: "unknown" | "decision" | "agent" | "revision" | "present" | "deliverable" | "implement" | "end" | "complete" | "handled" | "handlerEnd";
+            nextRound?: number;
+            /** @enum {string} */
+            outcome?: "rejected" | "exhausted" | "insufficient";
+            reason?: string;
+        };
         WorkflowConversation: {
             basis: string;
             policy: string;
@@ -11401,6 +11411,12 @@ export interface components {
             reason?: string;
             scope: string;
             state: string;
+        };
+        WorkflowDecisionGuidance: {
+            choices: components["schemas"]["WorkflowChoiceEffect"][];
+            draft?: boolean;
+            limit?: number;
+            round?: number;
         };
         WorkflowDecisionView: {
             actor: string;
@@ -11431,15 +11447,6 @@ export interface components {
         WorkflowDocumentVersion: {
             content: string;
             version: string;
-        };
-        WorkflowDraftLoop: {
-            /** @enum {string} */
-            continuation?: "present" | "implement";
-            exhaustion?: string;
-            limit: number;
-            rejection?: string;
-            returns: string;
-            stops: string;
         };
         WorkflowDraftOrigin: {
             /** Format: int64 */
@@ -11826,12 +11833,12 @@ export interface components {
             choices?: string[];
             contract?: string;
             conversation?: components["schemas"]["WorkflowConversation"];
+            guidance?: components["schemas"]["WorkflowDecisionGuidance"];
             inputs?: {
                 [key: string]: string;
             };
             key: string;
             kind: string;
-            loop?: components["schemas"]["WorkflowDraftLoop"];
             name: string;
             origins?: {
                 [key: string]: string;
@@ -11900,10 +11907,10 @@ export interface components {
             decision?: components["schemas"]["WorkflowDecisionView"];
             deliverable?: string;
             detail?: string;
-            draft?: components["schemas"]["WorkflowDraftLoop"];
             effectKey?: string;
             evidence?: string;
             failed?: boolean;
+            guidance?: components["schemas"]["WorkflowDecisionGuidance"];
             inputVersions?: components["schemas"]["WorkflowInputVersion"][];
             key?: string;
             kind?: string;

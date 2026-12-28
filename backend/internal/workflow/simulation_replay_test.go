@@ -131,6 +131,8 @@ func TestWorkflowSimulation(t *testing.T) {
 			}
 		})
 	}
+	proposal := simulateExample(t, docs, SimulationRequest{Source: fixture(t, "proposal"), Prompt: "Check uploads", Scenario: exhaustExample}, "exhausted")
+	exportSample(t, "proposal", proposal)
 }
 
 func TestWorkflowSimulationAgents(t *testing.T) {
