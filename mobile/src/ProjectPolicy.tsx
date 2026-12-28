@@ -13,6 +13,21 @@ export function portable(harness: string, mode: ApprovalMode) {
 	return harness === "codex" && mode === "default" ? "bypass-permissions" : mode;
 }
 
+// A project can launch different agents for each role. Only the live chat
+// and its own saved selection use the current agent's vocabulary.
+const projectCopy = approvalCopyFor();
+function savedLabel(value: ApprovalMode | undefined, empty: string) {
+	if (!value) return empty;
+	return projectCopy[value].label + (value === "default" ? " (Full access in Codex)" : "");
+}
+
+const effects: Record<ApprovalMode, string> = {
+	"accept-edits": "Codex asks before edits and commands that need approval. OpenCode and DSH automatically approve edit, delete and move requests that offer Allow once.",
+	auto: "Codex asks about potentially unsafe actions. OpenCode and DSH automatically approve every request that offers Allow once, including commands.",
+	default: "Codex treats this as Full access. It can edit files and run commands without asking. OpenCode leaves requests to you.",
+	"bypass-permissions": "Full access. Agents can edit files and run commands without asking.",
+};
+
 export function ProjectPolicy({ project, host, orchestrator, harness, mode, staged, disabled, pending, change }: {
 	project: SavedPolicy; host: Host; orchestrator: boolean; harness: string; mode: ApprovalMode;
 	staged: boolean; disabled: boolean; pending: boolean; change: (save: boolean) => Promise<"review" | void>;
@@ -27,10 +42,9 @@ export function ProjectPolicy({ project, host, orchestrator, harness, mode, stag
 		!checked && saved ? "Saved · " + copy[saved].label :
 		!checked && any ? "Another role has a saved policy." : "";
 	const saving = action?.save === true;
+	const next = saving ? result : "auto";
 	const changed = action && action.revision !== project.revision;
 	const start = (save: boolean) => review({ save, revision: project.revision });
-	const label = (value?: ApprovalMode) => value ? copy[value].label : "None";
-	const override = (value?: ApprovalMode) => value ? label(value) : "No override";
 	const close = () => review(undefined);
 	return <>
 		<SettingSwitch label="Remember for this project" enabled={checked} help={help} disabled={disabled || staged}
@@ -47,12 +61,11 @@ export function ProjectPolicy({ project, host, orchestrator, harness, mode, stag
 			</div>}>
 			{changed && <p role="alert">Project settings changed. Check the updated defaults before confirming.</p>}
 			<p className="policy-recipient"><strong><bdi>{project.name}</bdi></strong> · <bdi>{host.label}</bdi><br /><small>{host.address}</small></p>
-			<p>This chat · {label(mode)}<br />Project default · {label(project.shared)}<br />
-				Worker · {override(project.worker)}<br />Orchestrator · {override(project.orchestrator)}</p>
-			<p>Future workers and orchestrators {saving ? <>will use <strong>{label(result)}</strong>.</> :
-				<>will use their usual defaults. Forget clears the saved project policy and won’t restore previous overrides.</>}</p>
-			{saving && result === "bypass-permissions" && <p className="policy-warning"><strong>Full access.</strong> Agents can edit files and run commands without asking.</p>}
-			{saving && result === "default" && <p className="policy-warning">Codex treats this default as Full access. It can edit files and run commands without asking.</p>}
+			<p>This chat · {copy[mode].label}<br />Project default · {savedLabel(project.shared, "None")}<br />
+				Worker · {savedLabel(project.worker, "No override")}<br />Orchestrator · {savedLabel(project.orchestrator, "No override")}</p>
+			<p>Future workers and orchestrators default to <strong>{projectCopy[next].label}</strong>. Agents with only native permissions keep their own settings.</p>
+			<p className="policy-warning">{effects[next]}</p>
+			{!saving && <p>Forget clears the project default and won’t restore previous overrides.</p>}
 			<p>Both role overrides will be cleared. Existing chats keep their own policy.</p>
 		</Sheet>}
 	</>;

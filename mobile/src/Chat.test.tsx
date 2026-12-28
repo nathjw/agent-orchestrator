@@ -2158,6 +2158,43 @@ const projectPolicy = { projectId: "park", name: "Park", revision: "1".repeat(64
 const projectCatalog = (project: object, approvalMode = "auto") => ({ options: [], approvalPolicy: { ...livePolicy, approvalMode, project } });
 const remember = () => screen.getByRole("switch", { name: "Remember for this project" });
 
+it("warns how an OpenCode orchestrator interprets a Codex worker’s Ask for approval", async () => {
+	const { calls } = await policyFixture();
+	const before = projectCatalog({ ...projectPolicy, worker: "auto" }, "accept-edits");
+	await act(async () => calls[0].respond(200, before));
+	fireEvent.click(remember());
+	const prompt = screen.getByRole("dialog", { name: "Remember for this project?" });
+	expect(prompt).toHaveTextContent("This chat · Ask for approval");
+	expect(prompt).toHaveTextContent(/Project default · Auto-approve.*Worker · Auto-approve.*Orchestrator · Use agent permissions/);
+	expect(prompt).toHaveTextContent("Future workers and orchestrators default to Accept edits");
+	expect(prompt).toHaveTextContent(/Codex asks.*OpenCode and DSH automatically approve edit, delete and move requests.*Allow once/);
+	expect(calls).toHaveLength(1);
+	fireEvent.click(button("Save"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(200, before));
+	expect(calls[2]).toMatchObject({ op: "setProjectPermissions", args: { permissions: "accept-edits", sourceHarness: "codex" } });
+	await act(async () => calls[2].respond(200, {}));
+	await act(async () => calls[3].respond(200, projectCatalog({
+		projectId: "park", name: "Park", revision: "2".repeat(64), shared: "accept-edits",
+	}, "accept-edits")));
+	expect(remember()).toBeChecked();
+});
+
+it("warns before Forget replaces OpenCode’s stricter agent permissions with Auto", async () => {
+	const { calls } = await policyFixture({ ...row, harness: "opencode-v2" });
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: { ...livePolicy,
+		harness: "opencode-v2", approvalMode: "default", project: { ...projectPolicy, worker: "default" } } }));
+	expect(remember()).toBeChecked();
+	fireEvent.click(remember());
+	const prompt = screen.getByRole("dialog", { name: "Forget saved policy?" });
+	expect(prompt).toHaveTextContent("This chat · Use agent permissions");
+	expect(prompt).toHaveTextContent("Future workers and orchestrators default to Auto-approve");
+	expect(prompt).toHaveTextContent(/OpenCode and DSH automatically approve every request.*Allow once.*including commands/);
+	expect(prompt).toHaveTextContent("Agents with only native permissions keep their own settings");
+	fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+	expect(calls).toHaveLength(1);
+});
+
 it.each(["worker", "orchestrator", "task_agent"])("shows the %s override and lets the operator cancel Forget without writing", async kind => {
 	const { calls } = await policyFixture({ ...row, kind: kind as Session["kind"] });
 	await act(async () => calls[0].respond(200, projectCatalog(projectPolicy)));
@@ -2166,7 +2203,7 @@ it.each(["worker", "orchestrator", "task_agent"])("shows the %s override and let
 	fireEvent.click(button("Forget saved policy"));
 	const prompt = screen.getByRole("dialog", { name: "Forget saved policy?" });
 	expect(prompt).toHaveTextContent(/Park · Home.*https:\/\/test.invalid/);
-	expect(prompt).toHaveTextContent(/Worker · Ask for approval.*Orchestrator · Full access/);
+	expect(prompt).toHaveTextContent(/Worker · Accept edits.*Orchestrator · Use agent permissions \(Full access in Codex\)/);
 	expect(prompt).toHaveTextContent("won’t restore previous overrides");
 	fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
 	fireEvent.click(screen.getByRole("radio", { name: /^Full access/ }));
@@ -2199,7 +2236,7 @@ it("rechecks a Desktop edit to the other role and requires the new scope before 
 	const next = projectCatalog({ ...projectPolicy, revision: "2".repeat(64), orchestrator: "auto" });
 	await act(async () => calls[1].respond(200, next));
 	await act(async () => calls[2].respond(200, next));
-	expect(screen.getByRole("dialog", { name: "Remember for this project?" })).toHaveTextContent("Orchestrator · Approve for me");
+	expect(screen.getByRole("dialog", { name: "Remember for this project?" })).toHaveTextContent("Orchestrator · Auto-approve");
 	fireEvent.click(button("Review changes"));
 	expect(button("Save")).toBeEnabled();
 	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);

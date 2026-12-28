@@ -261,12 +261,19 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await capture("ux46-different");
 	await button("Forget saved policy").tap();
 	await page.getByText(/won’t restore previous overrides/).waitFor();
+	await page.getByText(/default to Auto-approve.*only native permissions/).waitFor();
+	await page.getByText(/OpenCode and DSH automatically approve every request.*Allow once.*including commands/).waitFor();
 	await capture("ux46-forget");
+	await resize(692, 716);
+	await capture("ux46-forget-inner");
+	await resize(351, 758);
 	await back();
 	assert.deepEqual(await page.evaluate(() => window.projectWrites), []);
 	await remember.tap();
 	const warning = page.getByRole("dialog", { name: "Remember for this project?" });
-	await warning.getByText(/Worker · Approve for me.*Orchestrator · Full access/).waitFor();
+	await warning.getByText(/Worker · Auto-approve.*Orchestrator · Use agent permissions/).waitFor();
+	await warning.getByText(/default to Accept edits/).waitFor();
+	await warning.getByText(/OpenCode and DSH automatically approve edit, delete and move requests/).waitFor();
 	for (const [w, h, scale] of [[351, 758, 1], [692, 716, 1], [692, 420, 1.4], [351, 420, 1.4]]) {
 		await resize(w, h, scale);
 		await warning.getByText(/Both role overrides/).scrollIntoViewIfNeeded();
