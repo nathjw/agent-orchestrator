@@ -45,6 +45,8 @@ type launchProvider struct {
 	events      chan ports.ChatEvent
 	starts      chan ports.ChatStartConfig
 	sends       chan string
+	only        ports.PermissionMode
+	approvals   chan ports.PermissionMode
 }
 
 func (*launchProvider) Agent(h domain.AgentHarness) (ports.Agent, bool) {
@@ -56,6 +58,9 @@ func (p *launchProvider) Driver(h domain.AgentHarness) (ports.ChatDriver, error)
 		return nil, ports.ErrChatUnsupported
 	}
 	return p, nil
+}
+func (p *launchProvider) SupportsPermissionMode(mode ports.PermissionMode) bool {
+	return p.only == "" || p.only == mode
 }
 func (*launchProvider) Harness() domain.AgentHarness { return domain.HarnessCodex }
 func (p *launchProvider) Probe(context.Context) (ports.ChatCapabilities, error) {
@@ -83,6 +88,7 @@ func (*launchProvider) ProviderConversationID() string   { return "thread" }
 func (p *launchProvider) Events() <-chan ports.ChatEvent { return p.events }
 func (p *launchProvider) Close() error                   { close(p.events); return nil }
 func (p *launchProvider) SendTurn(_ context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	p.approvals <- msg.Settings.Approval
 	p.sends <- msg.Text
 	return ports.ChatTurnRef{ProviderTurnID: "first"}, nil
 }
@@ -143,7 +149,7 @@ func launchServices(t *testing.T, st *sqlite.Store, dir string) androidLaunchSer
 	t.Helper()
 	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(dir, "worktrees")})
 	require.NoError(t, err)
-	provider := &launchProvider{events: make(chan ports.ChatEvent), starts: make(chan ports.ChatStartConfig, 8), sends: make(chan string, 8)}
+	provider := &launchProvider{events: make(chan ports.ChatEvent), starts: make(chan ports.ChatStartConfig, 8), sends: make(chan string, 8), approvals: make(chan ports.PermissionMode, 8)}
 	chatSvc := chat.New(chat.Options{Store: st, Reader: st, PageReader: chat.SnapshotPageReaderFunc(st.LoadConversationSnapshotRange), Sessions: st, Drivers: provider, NewID: uuid.NewString, DataDir: dir, Log: discardLogger()})
 	t.Cleanup(func() { chatSvc.StopAll(context.Background()) })
 	prefs := &launchSettings{}
@@ -520,6 +526,103 @@ func TestAndroidTaskMemoryChoice(t *testing.T) {
 			require.Empty(t, h.provider.starts)
 			h.deliverOpening(t, row.ID)
 			require.Len(t, h.provider.sends, 1)
+		})
+	}
+}
+
+func TestAndroidLaunchPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		task                 string
+		only, override, want domain.PermissionMode
+	}{
+		{"inherit", "planning", "", "", "accept-edits"},
+		{"explicit", "implementation", "", "auto", "auto"},
+		{"back to project", "implementation", "", "", "accept-edits"},
+		{"standalone", "", "", "", "auto"},
+		{"explicit full access", "", "", "default", "default"},
+		{"default only", "", "default", "default", "default"},
+		{"bypass only", "planning", "bypass-permissions", "bypass-permissions", "bypass-permissions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newLaunchHost(t, "test")
+			ctx := t.Context()
+			h.provider.only = tc.only
+			offer := h.check(t, "agents/chat/permission-modes?agents=codex", "", 200)
+			require.Contains(t, offer, `"launchApprovalCheck":true`)
+			if tc.only != "" {
+				require.Contains(t, offer, fmt.Sprintf(`"modes":[%q]`, tc.only))
+			}
+			require.Empty(t, h.provider.starts)
+			fields := map[string]any{"mode": "chat", "clientRequestId": "first", "harness": "codex", "prompt": "Compare", "useMemories": false,
+				"attachments":          []any{map[string]string{"mimeType": "text/plain", "data": "bm90ZXM="}},
+				"expectedApprovalMode": tc.want}
+			if tc.override != "" {
+				fields["approvalMode"] = tc.override
+			}
+			receiptPath := standaloneReceipt
+			var before domain.ProjectRecord
+			if tc.task != "" {
+				project := domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now(),
+					Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AgentConfig: domain.AgentConfig{Permissions: "accept-edits"}}}
+				if tc.only == "bypass-permissions" {
+					project.Config.AgentConfig.Permissions = tc.only
+				}
+				require.NoError(t, h.store.UpsertProject(ctx, project))
+				var err error
+				before, _, err = h.store.GetProject(ctx, "lab")
+				require.NoError(t, err)
+				fields["projectId"], fields["taskType"], fields["branch"] = "lab", tc.task, "lab-task"
+				fields["expectedLaunchKey"] = before.WorkerLaunchDefaults("codex").Key
+				receiptPath = "projects/lab/task-receipts/first"
+			}
+			data, err := json.Marshal(fields)
+			require.NoError(t, err)
+			body := string(data)
+			if tc.only != "" {
+				delete(fields, "approvalMode")
+				if tc.task == "" {
+					fields["expectedApprovalMode"] = "auto"
+				}
+				stale, err := json.Marshal(fields)
+				require.NoError(t, err)
+				require.Contains(t, h.check(t, "sessions", string(stale), 400), "CHAT_PERMISSION_MODE_UNSUPPORTED")
+				require.Empty(t, h.provider.starts)
+			}
+			h.check(t, "sessions", body, 201)
+			var receipt controllers.TaskReceiptResponse
+			require.NoError(t, json.Unmarshal([]byte(h.check(t, receiptPath, "", 200)), &receipt))
+			require.NotEmpty(t, receipt.SessionID)
+			require.Contains(t, h.check(t, "sessions", body, 201), string(receipt.SessionID))
+			if tc.override == "" {
+				fields["approvalMode"] = tc.want
+			} else {
+				delete(fields, "approvalMode")
+			}
+			fields["expectedApprovalMode"] = tc.want
+			changed, err := json.Marshal(fields)
+			require.NoError(t, err)
+			require.Contains(t, h.check(t, "sessions", string(changed), 409), "CLIENT_REQUEST_CONFLICT")
+			rows, err := h.store.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.Equal(t, tc.want, rows[0].Metadata.Permissions)
+			require.False(t, rows[0].UseMemories)
+			require.False(t, rows[0].AutoReviewEnabled)
+			require.Len(t, h.provider.starts, 1)
+			require.Equal(t, tc.want, (<-h.provider.starts).Permissions)
+			if tc.task != "planning" {
+				h.deliverOpening(t, receipt.SessionID)
+			}
+			require.Eventually(t, func() bool { return len(h.provider.sends) > 0 }, 3*time.Second, 10*time.Millisecond)
+			require.Len(t, h.provider.sends, 1)
+			require.Contains(t, <-h.provider.sends, "Compare")
+			require.Equal(t, tc.want, <-h.provider.approvals)
+			if tc.task != "" {
+				after, _, err := h.store.GetProject(ctx, "lab")
+				require.NoError(t, err)
+				require.Equal(t, before.Config, after.Config)
+			}
 		})
 	}
 }

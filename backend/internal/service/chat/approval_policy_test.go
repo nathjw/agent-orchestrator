@@ -631,3 +631,23 @@ func TestAndroidApprovalStaleCatalog(t *testing.T) {
 		t.Fatalf("dispatch %+v, provider %s", sent, rejoined.actualMode)
 	}
 }
+
+func TestAndroidLaunchModelPolicy(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	driver := &policyDriver{fakeConversation: newFakeConversation(), options: []ports.ChatConfigOption{
+		{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+	}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityConfigOptions] = true
+	driver.setCapabilities(caps)
+	svc := chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: driver}}, NewID: uuid.NewString})
+	defer svc.StopAll(ctx)
+	_, err := svc.Start(ctx, chat.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Model: "haiku", Permissions: "auto", CheckLaunchApproval: true})
+	if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || len(driver.sentMessages()) != 0 {
+		t.Fatalf("unexpected model fallback: %v, %v", err, driver.sentMessages())
+	}
+}

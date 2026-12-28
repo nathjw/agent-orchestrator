@@ -5,6 +5,8 @@ import { useFieldFocus, useView, type Scope } from "./Workspace";
 import type { GroupCost } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
+import { LaunchApproval } from "./LaunchApproval";
+import type { LaunchPolicy } from "./launchPolicy";
 import { MemorySwitch, type MemoryChoice } from "./LaunchMemories";
 import { mergeHelp, SettingSwitch } from "./SettingSwitch";
 import { automationKey, launchAutomation, outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
@@ -65,6 +67,8 @@ interface Controls {
 	settings: WorkSettings;
 	options?: WorkOptions;
 	memory?: MemoryChoice;
+	policy?: LaunchPolicy;
+	refresh?: () => void;
 	change: (next: WorkSettings) => void;
 }
 
@@ -147,6 +151,8 @@ export function AgentFields(props: Controls) {
 			change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
 		<ProviderFields settings={s} patch={patch} options={options} showAccount={mode === "direct"}
 			defaultModel={defaults?.config.model} model={selected?.model} />
+		{mode === "direct" && props.policy && props.refresh && <LaunchApproval policy={props.policy} recipient="Lead agent"
+			change={approval => patch({ approval })} refresh={props.refresh} />}
 		{memorySwitch(props)}
 		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
 	</div>;
@@ -201,8 +207,8 @@ export function launchSections(props: Controls): SettingSection[] {
 				selected?.group?.name || s.group || "No group"].filter(Boolean).join(" · "),
 			fields: <TaskFields {...props} /> },
 		{ name: "Agent", summary: label(s.worker || defaults?.worker || "") + " · " + model,
-			detail: [selected?.effort || selected?.model?.defaultEffort || "Default effort",
-				"Memories " + (s.useMemories === true ? "On" : "Off"), s.budget ? "$" + s.budget + " USD" : "Unlimited"].join(" · "),
+			detail: [selected?.effort || selected?.model?.defaultEffort || "Default effort", props.policy?.summary,
+				"Memories " + (s.useMemories === true ? "On" : "Off"), s.budget ? "$" + s.budget + " USD" : "Unlimited"].filter(Boolean).join(" · "),
 			inline: memorySwitch(props),
 			fields: <AgentFields {...props} /> },
 		{ name: "Reviewers", summary: "Review",
@@ -211,8 +217,8 @@ export function launchSections(props: Controls): SettingSection[] {
 	];
 }
 
-export function WorkSummary({ memory, attachments, brief, options, host, preview, groupCost, queuePolicy }: {
-	memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost;
+export function WorkSummary({ policy, memory, attachments, brief, options, host, preview, groupCost, queuePolicy }: {
+	policy?: LaunchPolicy; memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost;
 	queuePolicy?: { autoMerge: boolean; autoReview: boolean };
 }) {
 	const { settings: s, files } = brief;
@@ -232,7 +238,8 @@ export function WorkSummary({ memory, attachments, brief, options, host, preview
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
 			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
 			{memory && <><dt>Memories</dt><dd>{s.useMemories === true ? "On" : "Off"} · {memory.note}</dd></>}
-			<dt>Permissions</dt><dd>{defaults.config.permissions || "Host default"}</dd>
+			{queuePolicy ? <><dt>Permissions</dt><dd>{defaults.config.permissions || "Host default"}</dd></> :
+				<><dt>Approval policy</dt><dd>{policy?.summary || "Unconfirmed"}</dd></>}
 			<dt>Max cost</dt><dd>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</dd>
 			{groupCost?.maxCostUsd != null && <><dt>Group limit</dt><dd>${groupCost.maxCostUsd} USD · Shared</dd></>}
 		</dl>

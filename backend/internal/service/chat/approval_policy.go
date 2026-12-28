@@ -219,6 +219,33 @@ func (c *Controller) reconnectedApprovalUnconfirmed(ctx context.Context) bool {
 	return false
 }
 
+// Some providers expose model-dependent permissions only after session/new.
+// Check their selected mode before publishing the controller or sending a turn.
+func launchApprovalMatches(ctx context.Context, harness domain.AgentHarness, conv ports.ChatConversation, expected ports.PermissionMode) bool {
+	if harness != domain.HarnessClaudeCode && harness != domain.HarnessOpenCodeV2 {
+		return true
+	}
+	if !conv.Capabilities()[ports.ChatCapabilityConfigOptions] {
+		return true
+	}
+	config, ok := conv.(ports.ChatConfigOptionController)
+	if !ok {
+		return false
+	}
+	options, err := config.ListConfigOptions(ctx)
+	if err != nil {
+		return false
+	}
+	for _, option := range permissionConfigOptions(harness, options) {
+		if option.ID == "mode" && option.Category != "model" && option.Type == ports.ChatConfigOptionSelect &&
+			slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.PermissionMode != "" }) &&
+			selectedPermission(option, option.Current.Select) != expected {
+			return false
+		}
+	}
+	return true
+}
+
 func selectedPermission(option ports.ChatConfigOption, value string) domain.PermissionMode {
 	for _, choice := range option.Choices {
 		if choice.Value == value {

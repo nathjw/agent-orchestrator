@@ -1,11 +1,13 @@
 import { HostError, type PairedClient, type Session, type StandaloneBody } from "./client";
 import { instance, valid } from "./discovery";
+import type { LaunchPolicy } from "./launchPolicy";
 import { memoryChoice } from "./LaunchMemories";
 import { known, providerOptions, type WorkSettings } from "./workSettings";
 
-export type ChatSettings = Pick<WorkSettings, "worker" | "model" | "effort" | "account" | "useMemories">;
+export type ChatSettings = Pick<WorkSettings, "approval" | "worker" | "model" | "effort" | "account" | "useMemories">;
 export interface Opening {
 	body: StandaloneBody;
+	policy?: string;
 	ids: string[];
 	acknowledged?: string;
 	conflict?: boolean;
@@ -45,10 +47,11 @@ export function chatSelection(settings: ChatSettings, options: Options) {
 	return { selected, login, issue };
 }
 
-export function openingBody(id: string, prompt: string, settings: ChatSettings, options: Options): StandaloneBody {
+export function openingBody(id: string, prompt: string, settings: ChatSettings, options: Options, policy: LaunchPolicy): StandaloneBody {
 	const { selected, login, issue } = chatSelection(settings, options);
-	if (issue || !prompt.trim() || typeof settings.useMemories !== "boolean") throw new HostError("getStandaloneLaunch", 409);
+	if (issue || !policy.effective || policy.harness !== settings.worker || !prompt.trim() || typeof settings.useMemories !== "boolean") throw new HostError("getStandaloneLaunch", 409);
 	return {
+		...policy.fields,
 		clientRequestId: id, prompt, displayName: prompt.trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, ""), harness: options.worker,
 		model: selected?.id, effort: settings.effort || undefined,
 		...(login && (login.signedIn ? { accountId: login.id } : { expectedDefaultAccountId: login.id })),

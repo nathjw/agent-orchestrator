@@ -163,8 +163,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .callTimeout(11, TimeUnit.MINUTES).readTimeout(11, TimeUnit.MINUTES).build()
         else if (operation.upload != null || operation.preview != null) {
             val builder = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
-            // Standalone startup delivers the first turn before sending response headers.
-            if (operation.standaloneLaunch) builder.readTimeout(120, TimeUnit.SECONDS)
+            // Standalone and guarded task launches can wait for provider startup.
+            if (operation.waitForProvider) builder.readTimeout(120, TimeUnit.SECONDS)
             builder.build()
         } else client
         val call = transport.newCall(request.build())
@@ -201,6 +201,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 null
             }
             if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            if (response.isSuccessful && operation.launchAgent != null)
+                checkLaunchModes(operation.launchAgent, requireNotNull(body))
             if (response.isSuccessful && approval != null && approval.change?.containsKey("approvalMode") != true)
                 ApprovalScope(approval.session).check(requireNotNull(body))
             return mapOf("status" to status, "body" to (body ?: emptyMap<String, Any>()),

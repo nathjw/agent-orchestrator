@@ -154,6 +154,9 @@ async function journey(ref) {
 	await click("Use " + ref);
 	await fill(".draft textarea", "Review the route filter");
 	await click("Settings");
+	await click("Codex", ".brief-settings .setting-summary");
+	await click("Approval policy", ".setting-fields button");
+	await click("Ask for approval", ".policy-options label");
 	await click("Review", ".brief-settings .setting-summary");
 	await click("Auto Review", '[role="switch"][aria-checked="false"]');
 	await click("Auto Merge PRs", '[role="switch"][aria-checked="false"]');
@@ -166,6 +169,7 @@ async function journey(ref) {
 	await click("Attach files");
 	await content("Survey.md");
 	const launch = window.launchLab.writes[0].body;
+	if (launch.approvalMode !== "accept-edits" || launch.expectedApprovalMode !== launch.approvalMode) throw new Error("Wrong lead policy");
 	if (launch.workflowRef !== ref) throw new Error("Wrong version");
 	if (!launch.autoReview || !launch.autoMerge || !launch.workflowPublisher) throw new Error("Wrong PR settings");
 	if (!launch.useMemories || launch.expectedMemoryKey !== window.launchLab.memories.key) throw new Error("Wrong lead memory choice");

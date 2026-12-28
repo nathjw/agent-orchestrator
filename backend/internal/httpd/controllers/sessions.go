@@ -367,7 +367,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	standaloneRequest := in.ProjectID == "" && in.TaskParentID == "" && in.ClientRequestID != ""
-	if (in.AutoReview != nil || in.ExpectedMemoryKey != "" || standaloneRequest) && !allowLaunchControl(w, r) {
+	if (in.AutoReview != nil || in.ExpectedMemoryKey != "" || in.ExpectedApprovalMode != "" || standaloneRequest) && !allowLaunchControl(w, r) {
 		return
 	}
 	pairedTask := pairedDevice(r.Context()) && launchOperator(r) &&
@@ -422,6 +422,16 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Mode = mode
+	if in.ExpectedApprovalMode != "" && !pairedDevice(r.Context()) {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "DEVICE_REQUIRED", "A paired device is required", nil)
+		return
+	}
+	if in.ExpectedApprovalMode != "" && (!in.ExpectedApprovalMode.Valid() || mode != domain.SessionModeChat ||
+		in.TaskParentID != "" || in.ParentSessionID != "" || (in.Kind != "" && in.Kind != domain.KindWorker) ||
+		in.ClientRequestID == "" || (!standaloneRequest && in.ExpectedLaunchKey == "")) {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_APPROVAL_MODE", "Expected approval mode requires a direct Chat launch", nil))
+		return
+	}
 	if !in.ApprovalMode.Valid() {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
 		return
@@ -477,6 +487,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{
+		ExpectedApprovalMode: in.ExpectedApprovalMode,
 		ExpectedMemoryKey:    in.ExpectedMemoryKey,
 		PairedTaskLaunch:     pairedTask,
 		ExpectedLaunchKey:    in.ExpectedLaunchKey,

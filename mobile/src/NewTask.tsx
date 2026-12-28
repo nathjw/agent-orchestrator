@@ -11,10 +11,11 @@ import { ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
+import { launchPolicy, useLaunchModes } from "./launchPolicy";
 import { useTaskReview } from "./taskReview";
 import { checkTask, needsReceipt, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
-import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
+import { catalogue, initialSettings, taskMemories, selection, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
 import { DraftField, ReadingPane, useClearView, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
@@ -82,7 +83,7 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 interface Automation { autoReview: boolean; autoMerge: boolean }
 // Version 2 uploads always include useMemories. The native bridge cannot
 // reproduce the omitted field of an unversioned request, even for Off.
-interface Attempt { id: string; hash: string; draft?: string; version?: 2; automation?: Automation }
+interface Attempt { id: string; hash: string; draft?: string; version?: 2; automation?: Automation; approval?: WorkSettings["approval"]; policy?: string }
 
 // A committed launch is final even when policy readback fails or another
 // operator has since changed the task. Never treat that as a failed spawn.
@@ -156,11 +157,22 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		initialChoice.current = undefined;
 		if (typeof settings.useMemories !== "boolean") change({ ...settings, useMemories });
 	}, [attempt, sending, verified, client, config.error, settings, memory.key]);
-	const invalid = options && workIssue(brief, options, "direct");
+	const selected = options && selection(settings, options);
+	const worker = options?.defaults.worker ?? "";
+	const modes = useLaunchModes(verified ? client : undefined, project, worker, settings.account || selected?.account?.id,
+		selected?.modelId || selected?.model?.id);
+	const policy = launchPolicy(worker, settings.approval, modes.offer, options?.defaults.config.permissions ?? "");
+	const refresh = () => { config.refresh(); modes.refresh(); };
+	const invalid = options && (workIssue(brief, options, "direct") || (policy.issue ?
+		{ section: "Agent" as const, field: "Approval policy", message: policy.issue } : undefined));
 	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
+		if (result.policy && policy.effective && !result.policy.issue && result.policy.identity !== policy.identity) {
+			result.issues.push("Approval policy changed. Choose Edit and check the new policy.");
+			modes.refresh();
+		}
 		if (attempt?.draft && await digest(draftKey) !== attempt.draft)
 			result.issues.push("This request changed. Restore the original or prepare a separate draft.");
 		return result;
@@ -213,7 +225,13 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		if (latest.current === matchedKey) clearDraft();
 		// A late receipt can leave an edited brief for another task. Require
 		// a new merge opt-in if the recovered request already used this one.
-		else if (settings.autoMerge && attempt?.automation?.autoMerge) change({ ...settings, autoMerge: undefined });
+		else if (attempt) {
+			const used = settings.approval && settings.approval.harness === attempt.approval?.harness &&
+				settings.approval.mode === attempt.approval.mode;
+			if (used || settings.autoMerge && attempt.automation?.autoMerge)
+				change({ ...settings, autoMerge: attempt.automation?.autoMerge ? undefined : settings.autoMerge,
+					approval: used ? undefined : settings.approval });
+		}
 		remember(undefined);
 		nav.replace(taskRoute(row));
 		client?.invalidate();
@@ -260,7 +278,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		setAside(false);
 		try {
 			// The checkpoint waits for draft writes before retiring the receipt.
-			change({ ...settings, autoReview: undefined, autoMerge: undefined });
+			change({ ...settings, autoReview: undefined, autoMerge: undefined, approval: undefined });
 			await commitAttempt(undefined, controller.signal);
 			report("");
 		} catch {
@@ -310,18 +328,23 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					latest.current !== draftKey) {
 					confirm("");
 					check.refresh();
-					config.refresh();
-					report("Launch details changed. " + (fresh.preview?.panel?.active ?
-						"Review the updated settings and publisher before starting." : "Choose Edit and review the new settings."));
+					refresh();
+					report(fresh.policy?.issue || (fresh.policy?.identity !== result.policy?.identity && fresh.policy ?
+						"Approval policy changed. Check " + result.policy?.summary + " in Settings." :
+						"Launch details changed. " + (fresh.preview?.panel?.active ?
+						"Review the updated settings and publisher before starting." : "Choose Edit and review the new settings.")));
 					return;
 				}
 				const body = launchBody(brief, fresh, consent, !!attempt && !attempt.automation);
 				const automation = body.autoMerge === undefined ? undefined :
 					{ autoReview: body.autoReview ?? fresh.options.defaults.autoReview, autoMerge: body.autoMerge };
 				const upload = { scope: address.scope, ids: files.filter(local).map(f => f.id), retained: [] };
+				// Keep a pre-policy receipt byte-identical after upgrading the host.
+				if (attempt && !attempt.policy) delete body.expectedApprovalMode;
+				const policy = fresh.policy!.identity;
 				const hash = await digest(JSON.stringify([upload, body]));
 				const original = await digest(draftKey);
-				if (attempt && (hash !== attempt.hash || attempt.draft && original !== attempt.draft)) {
+				if (attempt && (attempt.policy && attempt.policy !== policy || hash !== attempt.hash || attempt.draft && original !== attempt.draft)) {
 					review(false);
 					confirm("");
 					report("This request changed. Restore the original or prepare a separate draft.");
@@ -329,7 +352,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 				}
 				if (signal.aborted || client.signal.aborted) return;
 				try {
-					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2, automation }, signal);
+					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2, automation, approval: settings.approval, policy }, signal);
 					saved = true;
 				} catch {
 					confirm("");
@@ -351,12 +374,12 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			// Rejecting a retry cannot settle the original launch with a missing receipt.
 			if (submitted && !uncertain && !attempt) {
 				remember(undefined);
-				config.refresh();
+				refresh();
 			}
 			confirm("");
 			review(false);
 			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." :
-				(submitted ? "" : "No launch sent. ") + problem(cause));
+				(submitted ? "" : "No launch sent. ") + problem(cause, result.policy?.summary));
 		} finally {
 			if (saved && !submitted && !attempt) remember(undefined);
 			active.current = null;
@@ -392,11 +415,11 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
 		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
-		sections={launchSections({ mode: "direct", scope, settings, options, memory, change: next => { change(next); report(""); } })}
+		sections={launchSections({ mode: "direct", scope, settings, options, memory, policy, refresh, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
-			<button className="ghost" disabled={!client || config.loading && !config.verified} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
+			<button className="ghost" disabled={!client || config.loading && !config.verified} onClick={() => { hide(); refresh(); }}>Refresh settings</button>
 			<strong>{projectLabel} · {project}</strong>
 			<small>{host.label} · {host.address} · {connection(host)}</small>
 			<small>{taskSummary} · Chat</small>
@@ -420,7 +443,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			{settingAside && (incomplete || missing) && <Confirmation title="Set aside this launch?" cancel={() => setAside(false)}
 				confirmLabel="Set aside" disabled={!writable || sending} confirm={() => void separate()}>
 				Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
-				brief and files. PR choices reset for the separate task. Nothing is sent until you review and start it.
+				brief and files. PR choices reset for the separate task. Approval policy returns to inheritance. Nothing is sent until you review and start it.
 			</Confirmation>}
 			{reviewing && <Sheet title="Start this task?" close={close} actions={<>
 				<button className="secondary" onClick={close} disabled={sending}>Edit</button>
@@ -438,9 +461,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					{problemField?.section && <button className="secondary" disabled={sending} onClick={() => {
 						close();
 						fix(problemField);
-						config.refresh();
+						refresh();
 					}}>Fix {problemField.field} · {problemField.message}</button>}
-					<WorkSummary memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
+					<WorkSummary policy={result.policy} memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
 						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
 							local(file) && open({ ...address, file: file.id, name: file.name })} />}
 						preview={result.preview} groupCost={result.groupCost} />
@@ -448,7 +471,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 						consent={value => { confirm(value && current ? result.identity : ""); report(""); }} />
 				</div>}
 				{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
-					onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}
+					onClick={() => { confirm(""); check.refresh(); refresh(); }}>Retry preview</button>}
 				{viewer}
 			</Sheet>}
 			{unverified && <Sheet title="Task started" close={() => complete(unverified.row, unverified.matchedKey)}

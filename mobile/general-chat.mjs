@@ -79,14 +79,13 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await page.evaluate(() => { sessionStorage.noProjects = "1"; });
 	await page.reload();
 	await button("General Chat").tap();
-	await page.getByText(before ? "No general Chat sessions." : "Start a conversation").waitFor();
+	await page.getByText("Start a conversation").waitFor();
 	for (const size of [[351, 758], [692, 716]]) {
 		await resize(...size);
 		await capture("general-" + (before ? "before-" : "after-") + size[0]);
 		assert.equal((await page.locator("header").boundingBox()).height, 52);
 		if (!before) await target(plus);
 	}
-	if (before) return;
 	await resize(351, 758);
 	await page.locator(".empty-chats button").tap();
 	assert.ok(await first.evaluate(e => e === document.activeElement));
@@ -124,6 +123,13 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await page.getByLabel("Effort", { exact: true }).selectOption("medium");
 	await page.getByRole("switch", { name: "Use memories" }).tap();
 	await resize(692, 716);
+	await capture("ux44-general-" + (before ? "before" : "after"));
+	if (before) return;
+	await button(/^Approval policy.*Agent default · Approve for me/).tap();
+	assert.equal(await page.getByText(/Project default|Remember for this project/).count(), 0);
+	await page.getByRole("radio", { name: /^Approve for me/ }).tap();
+	await button(/^Approval policy.*Approve for me/).waitFor();
+	assert.equal(await page.evaluate(() => window.openings.length), 0);
 	await capture("general-settings");
 	await back();
 	await button("Attach files").tap();
@@ -144,6 +150,7 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	assert.deepEqual(opening.ids, ["one", "two"]);
 	assert.deepEqual(opening.body, { clientRequestId: opening.scope.instance, prompt: "Compare the routes\nCheck access after heavy rain.",
 		displayName: "Compare the routes\nCheck access after heavy rain.", harness: "codex", useMemories: true,
+		approvalMode: "auto", expectedApprovalMode: "auto",
 		expectedMemoryKey: "c".repeat(64), accountId: "test-1", model: "stream", effort: "medium" });
 	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => /^(spawn|send|stage|create)/.test(op))), ["spawnStandalone"]);
 	await page.locator(".reply textarea").fill("And on Sunday?");
@@ -196,9 +203,21 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await page.evaluate(() => { delete sessionStorage.offline; });
 	await button("Reconnect").tap();
 	await page.waitForFunction(() => document.querySelector(".chat-arrow:enabled"));
+	await page.evaluate(() => { window.launchLab.modes = ["default"]; });
+	await button("More").tap();
+	await button("Chat settings").tap();
+	await page.getByLabel("Agent", { exact: true }).selectOption("claude-code");
+	await button(/^Approval policy.*Use agent permissions/).tap();
+	assert.ok(await page.getByRole("radio", { name: /^Use agent permissions/ }).isChecked());
+	await back();
+	await back();
 	await first.press("Control+Enter");
 	await first.press("Control+Enter");
 	await page.waitForFunction(() => window.openings.length === 2);
+	assert.deepEqual(await page.evaluate(() => {
+		const { harness, approvalMode, expectedApprovalMode, useMemories } = window.openings[1].body;
+		return [harness, approvalMode, expectedApprovalMode, useMemories];
+	}), ["claude-code", "default", "default", false]);
 	await page.evaluate(() => {
 		window.silent = true;
 		window.accept();

@@ -235,6 +235,8 @@ type UnavailableChatAgent struct {
 // the permission modes it runs in.
 type ChatPermissionModesResponse struct {
 	Agents []ChatAgentPermissionModes `json:"agents"`
+	// LaunchApprovalCheck indicates that spawn can verify the reviewed effective mode.
+	LaunchApprovalCheck bool `json:"launchApprovalCheck,omitempty"`
 }
 
 // ChatAgentPermissionModes is one agent's permission modes, strictest first; a
@@ -784,6 +786,8 @@ type SpawnSessionRequest struct {
 	// switch through the durable interface-transition endpoint. An unsupported
 	// explicit request fails rather than quietly producing the other kind of session.
 	Mode domain.SessionMode `json:"mode,omitempty" enum:"chat,tui"`
+	// ExpectedApprovalMode checks the effective Chat policy without overriding inheritance.
+	ExpectedApprovalMode domain.PermissionMode `json:"expectedApprovalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	// ApprovalMode overrides the project/default policy for this spawn.
 	ApprovalMode domain.PermissionMode `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	Prompt       string                `json:"prompt,omitempty" maxLength:"102400"`

@@ -1221,14 +1221,32 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// if it is unavailable for this harness or installation, fall back to TUI.
 	modeExplicitlyRequested := cfg.RequestedMode.Valid()
 	mode := m.resolveSessionMode(ctx, cfg.Kind, cfg.RequestedMode)
-	if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
+	catalog, hasCatalog := m.chat.(chatPermissionModeLister)
+	// A reviewed launch must not acquire a native default during upload.
+	if cfg.ExpectedApprovalMode != "" {
+		if mode != domain.SessionModeChat || agentConfig.Permissions != cfg.ExpectedApprovalMode {
+			return domain.SessionRecord{}, 0, 0, ports.ErrChatPermissionModeUnsupported
+		}
+		if cfg.AgentConfig.Permissions == "" && hasCatalog && (agentConfig.Permissions == ports.PermissionModeBypassPermissions ||
+			agentConfig.Permissions == ports.PermissionModeDefault && cfg.Harness == domain.HarnessCodex) {
+			// A previously multi-mode agent may now only offer a grant that
+			// requires an explicit selection, even if the project matches.
+			modes, err := catalog.PermissionModes(ctx, cfg.Harness)
+			if err != nil || len(modes) < 2 {
+				return domain.SessionRecord{}, 0, 0, ports.ErrChatPermissionModeUnsupported
+			}
+		}
+		// These providers can change permission modes after applying a model.
+		// Wait for confirmation before committing the creation receipt.
+		if cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2 {
+			cfg.Async = false
+		}
+	} else if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
 		// with no alternate modes keeps its native approval behavior. Never
 		// select bypass implicitly for agents without an approval channel.
-		if catalog, ok := m.chat.(interface {
-			PermissionModes(context.Context, domain.AgentHarness) ([]ports.PermissionMode, error)
-		}); ok {
+		if hasCatalog {
 			modes, err := catalog.PermissionModes(ctx, cfg.Harness)
 			if err == nil && len(modes) == 1 && modes[0] == ports.PermissionModeDefault && agentConfig.Permissions != ports.PermissionModeDefault {
 				cfg.AgentConfig.Permissions = ports.PermissionModeDefault

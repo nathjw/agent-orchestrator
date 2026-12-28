@@ -18,7 +18,7 @@ const back = async () => act(async () => { expect(window.aoBack?.()).toBe(true);
 function paired(handle = "north") {
 	const host = { handle, label: handle, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle, generation: "1" };
-	const state = { writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
+	const state = { modes: ["default", "accept-edits", "auto", "bypass-permissions"], writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
 		committed: "", reserved: "", failDelivery: "", defaultModel: "",
 		hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
 		release: () => {}, receiptSupport: true, login: false, saved: false };
@@ -37,6 +37,7 @@ function paired(handle = "north") {
 			case "getAgentReadiness":
 			case "ensureAgentReadiness": return reply({ agents: [{ id: "codex", installation: { state: "installed" },
 				authentication: { state: "unknown" }, effectiveReadiness: state.ready ? "ready" : "not_ready" }] });
+			case "listChatPermissionModes": return reply({ launchApprovalCheck: true, agents: [{ agent: args.agents, modes: state.modes }] });
 			case "getAgentModels": return reply({ agentId: "codex", models: state.defaultModel ? [
 				{ id: state.defaultModel, label: state.defaultModel, isDefault: true, efforts: ["high"] }] : [] });
 			case "listAgentAccounts": return reply({ accounts: state.login ? [
@@ -50,6 +51,7 @@ function paired(handle = "north") {
 			case "spawnStandalone":
 				state.writes.push(args.body);
 				if (state.failDelivery) {
+					if (state.failDelivery === "CHAT_PERMISSION_MODE_UNSUPPORTED") return reply({ code: state.failDelivery }, 400);
 					if (state.failDelivery !== "ACCOUNT_CHANGED") state.reserved = args.body.clientRequestId;
 					return reply({ code: state.failDelivery }, 409);
 				}
@@ -151,13 +153,16 @@ it("allows separation when preflight finds an incomplete ID without a saved requ
 	expect(state.opened).toBe(false);
 });
 
-it("unlocks settings after the host rejects a launch without reserving the ID", async () => {
+it.each([
+	["ACCOUNT_CHANGED", /Check the account/],
+	["CHAT_PERMISSION_MODE_UNSUPPORTED", /Agent default · Approve for me is unavailable/],
+] as const)("unlocks settings after %s without reserving the ID", async (code, message) => {
 	const { state, view } = paired();
-	state.failDelivery = "ACCOUNT_CHANGED";
+	state.failDelivery = code;
 	render(view);
 	await compose();
 	await send();
-	await screen.findByText(/Check the account/);
+	await screen.findByText(message);
 	expect(state.operations.filter(op => op === "getStandaloneReceipt")).toHaveLength(2);
 	expect(button("Chat settings")).toBeEnabled();
 	expect(field()).toHaveValue("Same title");
@@ -319,4 +324,30 @@ it("resolves a timed-out upload on a fresh connection without submitting again",
 	header("New chat");
 	await waitFor(() => expect(restored.state.opened).toBe(true));
 	expect(restored.state.writes).toHaveLength(0);
+});
+
+it("requires an informed bypass-only choice and never retries under another policy", async () => {
+	const { view, state } = paired();
+	state.modes = ["bypass-permissions"];
+	render(view);
+	await compose("Look at the map");
+	await screen.findByText(/only offers Bypass permissions/);
+	expect(button("Send message")).toBeDisabled();
+	header("Chat settings");
+	fireEvent.click(screen.getByRole("button", { name: /^Approval policy/ }));
+	const bypass = screen.getByRole("radio", { name: /Bypass permissions.*Never asks before acting/ });
+	expect(bypass).not.toBeChecked();
+	expect(screen.getAllByRole("radio")).toHaveLength(1);
+	fireEvent.click(bypass);
+	await back();
+	expect(state.writes).toHaveLength(0);
+	await send();
+	await screen.findByRole("button", { name: "Retry first message" });
+	expect(state.writes[0]).toMatchObject({ approvalMode: "bypass-permissions", expectedApprovalMode: "bypass-permissions" });
+	state.modes = ["auto"];
+	await send("Retry first message");
+	await screen.findByText(/Bypass permissions is unavailable/);
+	expect(field()).toHaveValue("Look at the map");
+	expect(state.writes).toHaveLength(1);
+	expect(state.operations.filter(op => /^(send|set|create|getTask|listTaskGroups)/.test(op))).toEqual([]);
 });

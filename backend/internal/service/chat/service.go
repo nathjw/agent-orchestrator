@@ -969,6 +969,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if err != nil {
 		return nil, err
 	}
+	if cfg.CheckLaunchApproval && !launchApprovalMatches(ctx, cfg.Harness, conv, cfg.Permissions) {
+		_ = cleanupUnpublishedConversation(conv, true)
+		return nil, ports.ErrChatPermissionModeUnsupported
+	}
 	liveReconnect := false
 	if reconnected, ok := conv.(ports.ChatLiveReconnector); ok {
 		liveReconnect = reconnected.ReconnectedLive()

@@ -2,6 +2,7 @@ import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-defaul
 import { missingFiles, supportsLaunch, taskInputSummary, taskRequirements } from "../../packages/product-ui/src/workflow-inputs";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type Group, type LaunchBody, type PairedClient } from "./client";
+import type { ApprovalPick } from "./launchPolicy";
 import { memoryChoice } from "./LaunchMemories";
 import { tooLong, type FileEntry } from "./files";
 
@@ -18,6 +19,7 @@ export const outputs: Record<Output, string> = {
 
 export interface WorkSettings {
 	// Direct launches only. Queue policy belongs to the queue form.
+	approval?: ApprovalPick;
 	autoReview?: boolean;
 	autoMerge?: boolean;
 	// Only newly seeded direct drafts can request the initial host default.

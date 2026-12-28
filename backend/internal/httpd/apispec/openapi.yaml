@@ -20725,6 +20725,8 @@ components:
           items:
             $ref: '#/components/schemas/ChatAgentPermissionModes'
           type: array
+        launchApprovalCheck:
+          type: boolean
       required:
       - agents
       type: object
@@ -30413,6 +30415,13 @@ components:
           type: string
         effortOverride:
           type: boolean
+        expectedApprovalMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
         expectedDefaultAccountId:
           description: Require this new-session default account, including a CLI login.
             Exclusive with accountId.

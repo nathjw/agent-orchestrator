@@ -634,6 +634,30 @@ returns 404 and an archived project returns 409 on preview. Neither falls back
 to standalone. A missing memory field or an unimplemented route (404 or 501)
 means the capability is unknown. Keep the draft and never infer consent.
 
+##### Approval policy for one launch
+
+Choose **Approval policy** under **Settings → Agent** in New task or under
+**Chat settings** before the first General Chat message. **Project default**
+uses the reviewed worker permissions. **Agent default** uses the standalone
+Chat default. Desktop's local preferences stay on Desktop.
+
+Read `listChatPermissionModes` at `GET /agents/chat/permission-modes?agents=codex`
+for the selected harness. An omitted entry can mean readiness is pending.
+The editor checks up to ten times, three seconds apart. A missing route on an
+older host still allows the unchanged inherited request.
+
+An override sends `approvalMode` on the original upload. Inheritance omits it.
+A native-only harness needs explicit `default`. Codex Full access and a
+bypass-only offer require an explicit choice. When the catalog advertises
+`launchApprovalCheck`, include `expectedApprovalMode` to check the effective
+policy after upload. Claude Code and OpenCode can report a model-dependent
+mode during startup, so these guarded launches wait for provider confirmation
+before committing the receipt. No choice changes a project or an existing Chat.
+
+Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
+`TestAndroidLaunchPolicy` checks the first driver send and receipt replay.
+`TestAndroidLaunchModelPolicy` checks a provider dropping Auto at startup.
+
 ##### Direct Implementation review and merge
 
 On the paired device connection, `getTaskLaunch` advertises support with
