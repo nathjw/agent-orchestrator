@@ -1374,7 +1374,10 @@ func TestMarkPRMergedPreservesObservedFactsAndEmitsCDC(t *testing.T) {
 	}
 
 	mergedAt := now.Add(time.Minute)
-	if err := s.MarkPRMerged(ctx, pr.URL, "merge-sha", mergedAt); err != nil {
+	if err := s.MarkPRMerged(ctx, pr.URL, "", "merge-sha", mergedAt); err == nil {
+		t.Fatal("accepted merge without a verified head")
+	}
+	if err := s.MarkPRMerged(ctx, pr.URL, pr.HeadSHA, "merge-sha", mergedAt); err != nil {
 		t.Fatal(err)
 	}
 

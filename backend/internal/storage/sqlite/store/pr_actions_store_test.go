@@ -61,7 +61,7 @@ func TestMarkPRStateUpdatesStateOnlyAndEmitsCDC(t *testing.T) {
 		}
 	}
 
-	if err := s.MarkPRMerged(ctx, pr.URL, "merge-sha", now.Add(time.Hour)); err != nil {
+	if err := s.MarkPRMerged(ctx, pr.URL, pr.HeadSHA, "merge-sha", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkPRState(ctx, pr.URL, domain.PRStateClosed, now.Add(2*time.Hour)); err == nil {

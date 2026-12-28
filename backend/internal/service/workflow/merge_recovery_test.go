@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 type mergeProvider struct {
@@ -389,6 +390,7 @@ type mergeSCM struct {
 	ports.SCMStacker
 	pr            domain.PullRequest
 	reads, writes int
+	onMerge       func()
 }
 
 func (s *mergeSCM) PullRequestStack(context.Context, ports.SCMPRRef) (ports.SCMStack, bool, error) {
@@ -407,10 +409,94 @@ func (s *mergeSCM) MergePullRequest(_ context.Context, r ports.SCMMergeRequest) 
 	if r.ExpectedHeadSHA != s.pr.HeadSHA || r.PR.URL != s.pr.URL {
 		panic("unfenced merge")
 	}
-	if s.writes == 1 {
+	if s.onMerge != nil {
+		s.onMerge()
+	} else if s.writes == 1 {
 		return ports.SCMMergeResult{}, ports.ErrSCMNotMergeable
 	}
 	return ports.SCMMergeResult{MergeCommitSHA: "merged"}, nil
+}
+
+func TestImplementationMergeDelayedPollDuringWrite(t *testing.T) {
+	h, sessions := previewRoot(t, false)
+	_, err := h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, true, 0)
+	must(t, err)
+	host := liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	stale := readyPR(h, sessions, 1, strings.Repeat("a", 40))
+	stale.Repo = "a/b"
+	saveMergePR(h, stale)
+	provider := &mergeSCM{pr: stale}
+	host.Merge.Runtime.Merger = prsvc.NewActionService(prsvc.ActionDeps{
+		Store: h.Store, MergeWriter: h.Store, Lifecycle: host.Lifecycle,
+		Reader: provider, Stacker: provider, Merger: provider,
+	})
+	h.candidates(a, "eligible-A")
+	require.Len(t, h.view().Commands, 1)
+
+	current := readyPR(h, sessions, 1, strings.Repeat("b", 40))
+	current.Repo = stale.Repo
+	saveMergePR(h, current)
+	provider.pr = current
+	must(t, host.Lifecycle.ApplySCMObservation(h.ctx, h.id.Root, scm.RecordedObservation(current, nil)))
+	provider.onMerge = func() {
+		// The final guard already checked B. An earlier open poll for A
+		// commits before the provider returns its successful merge of B.
+		saveMergePR(h, stale)
+		row, found, err := h.Store.GetPR(h.ctx, current.URL)
+		must(t, err)
+		require.True(t, found)
+		require.False(t, row.Merged)
+		require.Equal(t, stale.HeadSHA, row.HeadSHA)
+	}
+	advanceLive(h, host)
+	require.Equal(t, 1, provider.writes)
+	row, found, err := h.Store.GetPR(h.ctx, current.URL)
+	must(t, err)
+	require.True(t, found)
+	require.True(t, row.Merged)
+	require.Equal(t, current.HeadSHA, row.HeadSHA)
+	require.Equal(t, "merged", row.MergeCommitSHA)
+	require.Equal(t, "closed/"+current.HeadSHA, h.view().State.Subjects["pr/"+current.URL].Identity)
+
+	full, scoped := mergeInspections(t, h)
+	var evidence []*MergeEvidence
+	var targets []string
+	for _, step := range full.Steps {
+		if step.Name == "ao.merge" {
+			require.NotNil(t, step.Merge)
+			targets = append(targets, step.Target)
+			evidence = append(evidence, step.Merge)
+		}
+	}
+	require.Equal(t, []string{stale.URL + " " + stale.HeadSHA, current.URL + " " + current.HeadSHA}, targets)
+	require.Equal(t, flow.MergeUnsent, evidence[0].Response)
+	require.False(t, evidence[0].Confirmed)
+	require.Equal(t, flow.MergeAccepted, evidence[1].Response)
+	require.True(t, evidence[1].Confirmed)
+	require.Equal(t, "workflow", evidence[1].Attribution)
+	var safe []*MergeEvidence
+	for _, step := range scoped.Steps {
+		if step.Merge != nil {
+			safe = append(safe, step.Merge)
+		}
+	}
+	require.Equal(t, evidence, safe)
+
+	// Refresh the session view from the persisted result, without a repair poll.
+	sessions.current.PRs[0].HeadSHA, sessions.current.PRs[0].Merged = row.HeadSHA, row.Merged
+	var completed int
+	host.Sessions = completionReceiver{calls: &completed, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+	for range 3 {
+		advanceLive(h, host)
+	}
+	require.Equal(t, "success", h.view().State.Outcome)
+	require.Equal(t, 1, completed)
+	require.Equal(t, 1, provider.writes)
 }
 
 func TestImplementationMergeFreshProbe(t *testing.T) {

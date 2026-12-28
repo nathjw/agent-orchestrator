@@ -310,7 +310,7 @@ func (b *layerBook) GetPR(ctx context.Context, url string) (domain.PullRequest, 
 	return pr, ok, nil
 }
 
-func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _ string, _ time.Time) error {
+func (b *layerBook) MarkPRMerged(ctx context.Context, prURL, _, _ string, _ time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

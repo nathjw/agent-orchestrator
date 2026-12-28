@@ -17,7 +17,7 @@ import (
 )
 
 // Inspect the same immutable attempt through both authorised readers.
-func mergeStep(t *testing.T, h *harness) StepView {
+func mergeInspections(t *testing.T, h *harness) (Inspection, AgentRun) {
 	t.Helper()
 	v, err := h.InspectRun(h.ctx, h.id.Root, nil)
 	must(t, err)
@@ -28,6 +28,12 @@ func mergeStep(t *testing.T, h *harness) StepView {
 	ctx := caller.WithAgentIdentity(caller.With(h.ctx, id), id, string(actor.ProjectID), actor.CreatedAt.UTC().Format(time.RFC3339Nano))
 	scoped, err := h.InspectAgentRun(ctx, h.id.Root)
 	must(t, err)
+	return v, scoped
+}
+
+func mergeStep(t *testing.T, h *harness) StepView {
+	t.Helper()
+	v, scoped := mergeInspections(t, h)
 	for _, step := range v.Steps {
 		if step.Name != "ao.merge" {
 			continue

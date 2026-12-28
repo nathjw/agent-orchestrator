@@ -341,7 +341,7 @@ func TestLaterPRCycleKeepsFailedOriginalReceiptWithoutBlockingOrReplay(t *testin
 				t.Fatal("fixture did not preserve failed-root case", original)
 			}
 			rt.ready[original.ID], rt.merged[original.ID] = false, false
-			followupPR(t, st, original, 2)
+			pr := followupPR(t, st, original, 2)
 			sweep(t, s, 3)
 			i := read(t, s, original.ID)
 			if i.State != "in_progress" || i.Phase != "running" || i.PRCycle != 1 || i.Error != "" {
@@ -368,7 +368,7 @@ func TestLaterPRCycleKeepsFailedOriginalReceiptWithoutBlockingOrReplay(t *testin
 				t.Fatal("historical failure rewritten", receipt, err)
 			}
 			rt.ready[i.ID], rt.merged[i.ID] = true, true
-			if err := st.MarkPRMerged(t.Context(), "https://github.com/example/repo/pull/2", "next-merge", time.Now()); err != nil {
+			if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "next-merge", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			sweep(t, s, 2)
