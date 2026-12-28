@@ -229,10 +229,12 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 h2 { margin: 0; font-size: 1.2rem; }
 .actions { padding-block: .75rem; flex-wrap: wrap; }
 .actions button { flex: 1 0 7rem; }
+.actions button.implement { flex-basis: 11rem; }
 .actions.recovery { padding: 0; }
 .actions.recovery button { padding-inline: .375rem; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
 .task-settings small { display: block; margin-block: .25rem; }
+.summary > button.task-settings { padding-block: 0; text-align: start; }
 button.setting-switch.ghost { color: inherit; justify-content: space-between; width: 100%; padding: .25rem 0; }
 .setting-switch span {
 	flex: none; display: flex; padding: 3px; background: var(--muted-foreground);

@@ -4,7 +4,7 @@ import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/i
 import type { components } from "../../frontend/src/api/schema";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { AcceptPlanning } from "./AcceptPlanning";
-import type { PairedClient, Session } from "./client";
+import type { PairedClient, Session, Workflow } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
 import type { Artifact } from "./Evidence";
@@ -14,7 +14,7 @@ import { describe, itemTitle, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
-import { useTaskRead } from "./taskReview";
+import type { useTaskRead } from "./taskReview";
 import { useQueue } from "./useQueue";
 import { useAppendDraft, useView } from "./Workspace";
 
@@ -85,7 +85,7 @@ function proposalRevisions(results: Delivery[], queue?: Queue) {
 		.map(ref => proposalFacts(ref, queue));
 }
 
-function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Props & {
+export function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Props & {
 	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[]; feedback?: boolean;
 }) {
 	const queue = useQueue();
@@ -153,13 +153,14 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 	</section>;
 }
 
-export function PlanningResults({ open, lead, nav, client, host, refreshTask, stale, recovery, teamBlocked, agents }: Props & {
+export type PlanQuery = ReturnType<typeof useTaskRead<Workflow>>;
+
+export function PlanningResults({ open, lead, nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, switchAction, query }: Props & {
 	open: (file: Artifact) => void; host: Host; recovery?: React.ReactNode; refreshTask: () => void; stale: boolean; teamBlocked?: boolean; agents: Session[];
+	switchAction?: React.ReactNode; query: PlanQuery;
 }) {
 	const project = lead.projectId ?? "";
-	const scope = { project, instance: instance(lead), form: "deliveries" };
 	const queue = useQueue();
-	const query = useTaskRead(client, project, scope.instance, (api, signal) => workflow(api, lead, signal));
 	const task = query.value;
 	const actual = task ? current(task) : [];
 	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
@@ -197,6 +198,7 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 		return { result, checks: checks.value?.slice(start, offset) ?? [] };
 	}).reverse();
 	return <>
+		{switchAction}
 		<QueryState query={query} name="Planning deliveries" />
 		<QueryState query={checks} name="delivery evidence" />
 		<QueryState query={run} name="workflow evidence" />

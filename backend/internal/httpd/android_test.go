@@ -185,7 +185,7 @@ func (s *androidSessions) SetAutoReview(ctx context.Context, id domain.SessionID
 }
 
 func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
-	if (id == "lab-2" || id == "lab-3") && s.store != nil {
+	if (id == "lab-2" || id == "lab-3" || id == "lab-4") && s.store != nil {
 		rec, _, err := s.store.GetSession(ctx, id)
 		return domain.Session{SessionRecord: rec, InteractionState: "available"}, err
 	}
@@ -247,19 +247,25 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	queue, store := androidQueue(t)
 	workflows := androidRun(t, store)
 	now := time.Now()
-	// Use a separate stored Implementation task. The launch fixture above
+	// Convert a stored Planning team before editing its automation. The launch fixture above
 	// returns a synthetic Planning session for lab-1.
 	lead, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker,
-		Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
+		Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Harness: domain.HarnessCodex, TaskType: domain.TaskPlanning,
 		CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
 	if err != nil || lead.ID != "lab-2" {
-		t.Fatalf("create implementation lead: %v (%s)", err, lead.ID)
+		t.Fatalf("create planning lead: %v (%s)", err, lead.ID)
 	}
 	child, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindTaskAgent,
-		TaskParentID: lead.ID, Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
+		TaskParentID: lead.ID, Harness: domain.HarnessCodex, TaskType: domain.TaskPlanning,
 		CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
 	if err != nil || child.ID != "lab-3" {
 		t.Fatalf("create task agent: %v (%s)", err, child.ID)
+	}
+	other, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindWorker,
+		Harness: domain.HarnessCodex, TaskType: domain.TaskPlanning, CreatedAt: now, UpdatedAt: now,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
+	if err != nil || other.ID != "lab-4" {
+		t.Fatalf("create lost-reply task: %v (%s)", err, other.ID)
 	}
 	tasks := &androidSessions{store: store, files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
@@ -274,8 +280,9 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 		}
 		// Let the real store commit, then close the HTTP connection before
 		// the client can observe the receipt. Never drop a read or registration.
-		if r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
-			r.URL.Path == "/api/v1/sessions/lab-2/auto-merge" && loseMergeReply.Swap(false)) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/sessions/lab-4/workflow/implement" ||
+			r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
+				r.URL.Path == "/api/v1/sessions/lab-2/auto-merge" && loseMergeReply.Swap(false)) {
 			router.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}
@@ -301,6 +308,20 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 			other, _, err := codes.Issue()
 			if err != nil || os.WriteFile(filepath.Join(dir, "second"), []byte(other), 0600) != nil {
 				t.Fatal("cannot prepare second device")
+			}
+		case "deliver-plan":
+			if _, _, err := store.AddSessionArtifacts(t.Context(), lead.ID, []domain.SessionArtifactRegistration{{Path: "plan.md"}}, now); err != nil {
+				t.Fatal(err)
+			}
+			plan, found, err := store.GetTaskWorkflow(t.Context(), lead.ID)
+			if err != nil || !found {
+				t.Fatalf("read plan: %v", err)
+			}
+			if _, err := store.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{
+				RequestID: "delivery", ExpectedRevision: plan.Revision, Summary: "Plan ready",
+				References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}},
+			}); err != nil {
+				t.Fatal(err)
 			}
 		case "lose-merge-reply":
 			loseMergeReply.Store(true)
@@ -342,7 +363,13 @@ func (androidBudget) TaskCostLimit(_ context.Context, id domain.SessionID) (doma
 func (*androidSessions) TaskGroupCosts(context.Context, domain.ProjectID, string) ([]domain.TaskGroupCost, error) {
 	return []domain.TaskGroupCost{{GroupID: "park", TaskCount: 1}}, nil
 }
-func (*androidSessions) TaskWorkflow(_ context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+func (s *androidSessions) SwitchWorkflow(ctx context.Context, id domain.SessionID, revision int64, ref string) (domain.TaskWorkflow, error) {
+	return session.NewWithDeps(session.Deps{Store: s.store}).SwitchWorkflow(ctx, id, revision, ref)
+}
+func (s *androidSessions) TaskWorkflow(ctx context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+	if id == "lab-2" || id == "lab-4" {
+		return session.NewWithDeps(session.Deps{Store: s.store}).TaskWorkflow(ctx, id)
+	}
 	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 3}, nil
 }
 func (*androidSessions) ApplyTaskCommand(_ context.Context, r taskworkflow.Request) (domain.TaskWorkflow, error) {

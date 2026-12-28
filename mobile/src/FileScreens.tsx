@@ -9,7 +9,8 @@ import { instance } from "./discovery";
 import { ArtifactLinks, Evidence, PreviewContents, sizeLabel, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
 import { Companion, type Navigation } from "./Shell";
-import { PlanningResults } from "./PlanningResults";
+import { QueryState } from "./TaskList";
+import { DeliveryCard, PlanningResults, type PlanQuery } from "./PlanningResults";
 import { Sheet } from "./Surface";
 import { useView } from "./Workspace";
 
@@ -31,15 +32,33 @@ export function WorkflowLinks({ refs = [], text }: { refs?: Reference[]; text?: 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open }: Props & {
+export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open, switchAction, query }: Props & {
+	switchAction?: React.ReactNode; query: PlanQuery;
 	agents: Session[]; teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
 	open: (file: Artifact) => void;
 }) {
 	const planning = row.taskType === "planning" && !row.taskParentId;
+	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
+	const history = row.taskType === "implementation" && !row.taskParentId && row.kind === "worker";
+	const task = history ? query.value : undefined;
+	const previous = task?.planningResults?.filter(r => !r.current && r.epoch < task.epoch &&
+		(!pin || r.id === pin.id && task.revision > pin.revision)).reverse() ?? [];
 	return <>
-		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents }} />}
-		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
-		<TaskFiles {...{ row, host, open }} />
+		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, switchAction, query }} />}
+		{history && <>
+			<QueryState query={query} name="plan history" />
+			{query.error && <button className="secondary" onClick={query.refresh}>Refresh plan history</button>}
+			{!!previous.length && <strong>Plan history</strong>}
+			{previous.map(result => <DeliveryCard key={result.id} lead={row} {...{ result, open, client, nav }} />)}
+			{pin && task && !previous.length && <>
+				<p role="status">The linked delivery is unavailable. Choose Results to see the task’s history.</p>
+				{recovery}
+			</>}
+		</>}
+		{(!history || !pin) && <>
+			{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && !history && <p>No files listed.</p>}
+			<TaskFiles {...{ row, host, open }} />
+		</>}
 	</>;
 }
 

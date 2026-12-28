@@ -83,6 +83,7 @@ type Interaction = { expected: Schema["ChatInteractionReference"] };
 export type GateInput = Pick<Schema["WorkflowGateInput"], "run" | "key" | "evidence" | "requestId" | "revision"> &
 	({ operation: "recheck"; choice?: never; notes?: never } | { operation?: never; choice: string; notes: string });
 interface TaskWrites {
+	switchToImplementation: Path<"switchToImplementation"> & Pick<Schema["ControllersSwitchToImplementationRequest"], "expectedRevision">;
 	setSessionAutoReview: Path<"setSessionAutoReview"> & Schema["ControllersSetSessionAutoReviewRequest"];
 	setTaskAutoMerge: Path<"setTaskAutoMerge"> & Schema["SetTaskAutoMergeRequest"];
 	decideWorkflowGate: Path<"decideWorkflowGate"> & GateInput;
@@ -175,10 +176,10 @@ export class HostError extends Error {
 	get unsupported() {
 		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
 			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
-			// Decoding can fail after a PUT committed. Only an explicit
+			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge"].includes(this.operation);
+			!["updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
 	}
 }
 
