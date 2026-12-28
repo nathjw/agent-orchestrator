@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
@@ -83,6 +84,7 @@ func (*androidVersions) ReadVersion(_ domain.SessionRecord, version domain.Sessi
 type androidSessions struct {
 	controllers.SessionService
 	controllers.TaskGroupStore
+	store      *sqlite.Store
 	files      *attachmentstore.Store
 	created    atomic.Bool
 	standalone atomic.Bool
@@ -175,7 +177,18 @@ func (*androidProjects) Get(context.Context, domain.ProjectID) (project.GetResul
 	return project.GetResult{Project: &project.Project{Config: &domain.ProjectConfig{MemoryDirectory: "/lab/memories"}}}, nil
 }
 
+func (s *androidSessions) SetAutoReview(ctx context.Context, id domain.SessionID, enabled bool) (domain.Session, error) {
+	if _, err := s.store.SetSessionAutoReview(ctx, id, enabled, time.Now()); err != nil {
+		return domain.Session{}, err
+	}
+	return s.Get(ctx, id)
+}
+
 func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	if id == "lab-2" && s.store != nil {
+		rec, _, err := s.store.GetSession(ctx, id)
+		return domain.Session{SessionRecord: rec, InteractionState: "available"}, err
+	}
 	if id == "general-1" && s.standalone.Load() {
 		row, err := s.Get(ctx, "lab-1")
 		row.ID, row.ProjectID, row.TaskGroupID, row.TaskType, row.DisplayName = id, "", "", "", "Compare"
@@ -228,20 +241,29 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	projects := &androidProjects{}
 	live := &fakeEventSubscriber{}
 	queue, store := androidQueue(t)
-	tasks := &androidSessions{files: attachmentstore.New(t.TempDir())}
+	workflows := androidRun(t, store)
+	now := time.Now()
+	child, err := store.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "lab", Kind: domain.KindTaskAgent,
+		TaskParentID: "lab-1", Harness: domain.HarnessCodex, TaskType: domain.TaskImplementation,
+		CreatedAt: now, UpdatedAt: now, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}})
+	if err != nil || child.ID != "lab-2" {
+		t.Fatalf("create task agent: %v (%s)", err, child.ID)
+	}
+	tasks := &androidSessions{store: store, files: attachmentstore.New(t.TempDir())}
 	router := NewRouterWithControl(config.Config{}, discardLogger(), nil, APIDeps{
-		Workflows: androidRun(t, store), WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
+		Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidChat{}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
 	}, ControlDeps{})
 	var mutations atomic.Int64
-	var loseQueueReply atomic.Bool
+	var loseQueueReply, loseMergeReply atomic.Bool
 	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.URL.Path != devicePairPath {
 			mutations.Add(1)
 		}
-		// Let the real queue commit, then close the HTTP connection before
+		// Let the real store commit, then close the HTTP connection before
 		// the client can observe the receipt. Never drop a read or registration.
-		if r.Method == http.MethodPut && r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) {
+		if r.Method == http.MethodPut && (r.URL.Path == "/api/v1/projects/lab/work-queue" && loseQueueReply.Swap(false) ||
+			r.URL.Path == "/api/v1/sessions/lab-1/auto-merge" && loseMergeReply.Swap(false)) {
 			router.ServeHTTP(httptest.NewRecorder(), r)
 			panic(http.ErrAbortHandler)
 		}
@@ -268,6 +290,8 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 			if err != nil || os.WriteFile(filepath.Join(dir, "second"), []byte(other), 0600) != nil {
 				t.Fatal("cannot prepare second device")
 			}
+		case "lose-merge-reply":
+			loseMergeReply.Store(true)
 		case "lose-queue-reply":
 			loseQueueReply.Store(true)
 		case "count":

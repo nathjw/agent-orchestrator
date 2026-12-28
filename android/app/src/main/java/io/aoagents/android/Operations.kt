@@ -10,9 +10,10 @@ private fun String.isHtmlArtifact() = endsWith(".html", ignoreCase = true) || en
 
 private fun Map<*, *>.text(key: String) = (get(key) as? String) ?: fail(Status.CANCELLED)
 private fun Map<*, *>.identifier(key: String) = text(key).also { require(segment.matches(it)) }
-private fun Map<*, *>.positive(key: String): Long {
+private fun Map<*, *>.positive(key: String) = integer(key, 1.0)
+private fun Map<*, *>.integer(key: String, minimum: Double): Long {
     val n = get(key) as? Double ?: fail(Status.CANCELLED)
-    require(n in 1.0..9007199254740991.0 && n % 1 == 0.0)
+    require(n in minimum..9007199254740991.0 && n % 1 == 0.0)
     return n.toLong()
 }
 
@@ -347,6 +348,18 @@ internal class Operation private constructor(
                     Operation(route("work-requests").newBuilder()
                         .addQueryParameter("callerSessionId", args.identifier("callerSessionId"))
                         .addQueryParameter("limit", "100").build())
+                }
+                "getTaskAutoMerge" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/auto-merge"))
+                }
+                "setTaskAutoMerge", "setSessionAutoReview" -> {
+                    val merge = name == "setTaskAutoMerge"
+                    if (merge) fields("sessionId", "enabled", "revision") else fields("sessionId", "enabled")
+                    val body = mutableMapOf<String, Any>("enabled" to (args["enabled"] as Boolean))
+                    if (merge) body["revision"] = args.integer("revision", 0.0)
+                    val suffix = if (merge) "auto-merge" else "auto-review"
+                    Operation(route("sessions/${args.identifier("sessionId")}/$suffix"), json.toJson(body), put = true)
                 }
                 "getTaskCostLimit" -> {
                     fields("sessionId")
