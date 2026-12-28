@@ -61,6 +61,33 @@ type ProxyResponse = Writable & {
 	flushHeaders?: () => void;
 };
 
+function unavailablePage(res: ProxyResponse) {
+	if (res.headersSent || res.destroyed) return;
+	res.writeHead(409, { "content-type": "text/plain", "cache-control": "no-store", "content-security-policy": REMOTE_RENDER_CSP });
+	res.end("Page unavailable. Reopen the artifact to try again.");
+}
+
+// Without a declared length, withhold the entire document until it fits.
+// Even the first chunk could contain a script that Chromium would execute.
+async function sendBoundedPage(res: ProxyResponse, headers: OutgoingHttpHeaders, body: Readable, cutOff?: () => boolean) {
+	const chunks: Buffer[] = [];
+	let size = 0;
+	try {
+		for await (const chunk of body) {
+			size += chunk.length;
+			if (size > MAX_HTML_ARTIFACT_BYTES) return unavailablePage(res);
+			chunks.push(chunk);
+		}
+		if (cutOff?.()) return unavailablePage(res);
+	} catch {
+		return unavailablePage(res);
+	}
+	if (res.destroyed || res.headersSent) return;
+	res.writeHead(200, { ...headers, "content-length": size });
+	for (const chunk of chunks) res.write(chunk);
+	res.end();
+}
+
 // The HTTP/2 session could not carry this host's requests (no HTTP/2 on the
 // host or an intermediary, or the session failed); HTTP/1.1 takes over.
 class UpstreamHttp2Unavailable extends Error {}
@@ -251,6 +278,8 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			delete out["sec-fetch-mode"];
 			delete out["sec-fetch-dest"];
 		}
+		// The document budget applies to the bytes Chromium interprets.
+		if (previewKind === "render") out["accept-encoding"] = "identity";
 		out.host = upstream.host;
 		out.authorization = `Bearer ${entry.password}`;
 		if (entry.hostId) out["x-ao-expected-host-id"] = entry.hostId;
@@ -531,12 +560,13 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			// Never promote an error body or redirect to an executable document.
 			const host = req.headers.host ?? (req as Http2ServerRequest).authority;
 			const expected = previewHosts.get(host.toLowerCase().replace(/:\d+$/, ""))?.entityTag;
+			const encoding = upstreamHeaders["content-encoding"];
+			const length = upstreamHeaders["content-length"];
 			if (status !== 200 || (expected && upstreamHeaders.etag !== expected)
-				|| Number(upstreamHeaders["content-length"]) > MAX_HTML_ARTIFACT_BYTES) {
-				body.resume();
-				res.writeHead(409, { "content-type": "text/plain", "cache-control": "no-store", "content-security-policy": REMOTE_RENDER_CSP });
-				res.end("Page unavailable. Reopen the artifact to try again.");
-				return;
+				|| (encoding !== undefined && encoding.toLowerCase() !== "identity")
+				|| (length !== undefined && (!/^\d+$/.test(length) || Number(length) > MAX_HTML_ARTIFACT_BYTES))) {
+				body.destroy();
+				return unavailablePage(res);
 			}
 		}
 		// HTTP/2 carries only 200-599 as a final status: writeHead would throw on
@@ -595,6 +625,10 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		if (!vary.some((value) => value === "*" || value.toLowerCase() === "origin")) vary.push("origin");
 		Object.assign(headers, corsHeaders, { vary: vary.join(", ") });
 		if (kind !== undefined) delete headers["set-cookie"];
+		if (kind === "render" && method !== "HEAD" && headers["content-length"] === undefined) {
+			void sendBoundedPage(res, headers, body, cutOff);
+			return;
+		}
 		res.writeHead(status, headers);
 		// Node holds the header block until the first body byte or an explicit
 		// flush. An SSE upstream (GET /api/v1/events) can go arbitrarily long

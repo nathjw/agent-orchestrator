@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+import { MAX_HTML_ARTIFACT_BYTES } from "../shared/html-artifact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -69,7 +71,7 @@ afterEach(async () => {
 });
 
 async function startUpstream(
-	handler: (req: IncomingMessage, seen: Seen[]) => { status: number; body: string; headers?: Record<string, string> },
+	handler: (req: IncomingMessage, seen: Seen[]) => { status: number; body: string | Buffer; headers?: Record<string, string> },
 ): Promise<{ port: number; seen: Seen[] }> {
 	const seen: Seen[] = [];
 	upstream = createServer((req, res) => {
@@ -1786,6 +1788,35 @@ describe("remote mobile control browser boundary", () => {
 });
 
 describe("render-only origins", () => {
+	it.each(["gzip", "chunked"])("rejects oversized %s iframe bytes after a small successful preflight", async mode => {
+		const page = Buffer.alloc(MAX_HTML_ARTIFACT_BYTES + 1, 65);
+		const bytes = mode === "gzip" ? gzipSync(page) : page;
+		let encoding: string | undefined;
+		const { port } = await startUpstream((request, seen) => {
+			const headers: Record<string, string> = { etag: '"live"' };
+			if (seen.length === 1) return { status: 200, body: "ok", headers: { ...headers, "content-length": "2" } };
+			encoding = request.headers["accept-encoding"];
+			if (mode === "gzip") {
+				headers["content-encoding"] = "gzip";
+				headers["content-length"] = String(bytes.length);
+			} else headers["transfer-encoding"] = "chunked";
+			return { status: 200, headers, body: bytes };
+		});
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+		const preflight = await fetch(proxy.base + "/api/v1/sessions/owner/preview/files/report.html?source=artifact&raw=true");
+		expect(await preflight.text()).toBe("ok");
+		const url = new URL(proxy.renderUrl!("owner", { artifactPath: "report.html", entityTag: preflight.headers.get("etag")! }));
+		const response = await new Promise<IncomingMessage>((resolve, reject) => {
+			httpRequest({ hostname: "127.0.0.1", port: Number(url.port), path: "/", headers: { Host: url.host, "accept-encoding": "gzip" } }, resolve)
+				.on("error", reject).end();
+		});
+		let body = "";
+		for await (const chunk of response) if (body.length < 100) body += chunk.toString("utf8", 0, 100);
+		expect(response.statusCode).toBe(409);
+		expect(body).toMatch(/^Page unavailable/);
+		expect(encoding).toBe("identity");
+	});
+
 	it("binds the authenticated HTML route to the selected version and refuses a replacement after preflight", async () => {
 		let tag = "saved";
 		const { port, seen } = await startUpstream(() => ({ status: 200, body: `<h1>${tag}</h1>`, headers: { etag: `"${tag}"` } }));
