@@ -331,7 +331,12 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 		return err
 	}
 	if err := m.ReconcileSessionOutputType(ctx, id); err != nil {
-		return err
+		if found && rec.WorkflowRef != "" {
+			return err
+		}
+		// Terminal PRs can fall out of polling after this observation.
+		// An artifact scan failure must not suppress their notifications.
+		slog.WarnContext(ctx, "lifecycle: reconcile session output type", "session", id, "err", err)
 	}
 	var reactionErr error
 	if found && rec.WorkflowRef != "" {
