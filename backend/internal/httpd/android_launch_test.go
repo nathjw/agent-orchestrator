@@ -106,12 +106,12 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(dir, "worktrees")})
 	require.NoError(t, err)
 	provider := &launchProvider{events: make(chan ports.ChatEvent), starts: make(chan ports.ChatStartConfig, 8), sends: make(chan string, 8)}
-	chatSvc := chat.New(chat.Options{Store: st, Sessions: st, Drivers: provider, NewID: uuid.NewString, DataDir: dir, Log: discardLogger()})
+	chatSvc := chat.New(chat.Options{Store: st, Reader: st, PageReader: chat.SnapshotPageReaderFunc(st.LoadConversationSnapshotRange), Sessions: st, Drivers: provider, NewID: uuid.NewString, DataDir: dir, Log: discardLogger()})
 	t.Cleanup(func() { chatSvc.StopAll(context.Background()) })
 	prefs := &launchSettings{}
 	defaults := settings.New(prefs, chatSvc, settings.Offering{}, nil)
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lifecycle.New(st, nil), DataDir: dir, Logger: discardLogger()})
-	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: session.New(manager, st), Settings: defaults}, ControlDeps{})
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: session.New(manager, st), Settings: defaults, Conversations: chatSvc}, ControlDeps{})
 	lan := NewMobileLAN(router, id, 0, discardLogger())
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
 	require.NoError(t, err)
@@ -243,6 +243,17 @@ func TestAndroidStandaloneLaunch(t *testing.T) {
 		snapshot, err := host.store.LoadConversationSnapshot(ctx, conv.ID)
 		require.NoError(t, err)
 		require.Len(t, snapshot.Turns, 1)
+		path := "sessions/" + string(row.ID) + "/conversation"
+		var thread controllers.ConversationSnapshotResponse
+		require.NoError(t, json.Unmarshal([]byte(host.check(t, path+"?limit=12", "", 200)), &thread))
+		require.Equal(t, string(row.ID), string(thread.SessionID))
+		require.Len(t, thread.Messages, 1)
+		require.Contains(t, thread.Messages[0].Text, "Compare")
+		host.check(t, path+"/messages", `{"text":"Next question","clientMessageId":"follow-up"}`, 202)
+		followUp, err := host.store.LoadConversationSnapshot(ctx, conv.ID)
+		require.NoError(t, err)
+		require.Len(t, followUp.Messages, 2)
+		require.Equal(t, "follow-up", followUp.Messages[1].ClientMessageID)
 		projects, err := host.store.ListProjects(ctx)
 		require.NoError(t, err)
 		require.Empty(t, projects)

@@ -1,0 +1,216 @@
+import "@testing-library/jest-dom/vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { it, expect, vi } from "vitest";
+import type { NativePort } from "./bridge";
+import { PairedClient, type StandaloneBody } from "./client";
+import { ProjectHome } from "./ProjectHome";
+import { Workspace } from "./Workspace";
+import { header, menu } from "./test/navigation";
+import { full, phone } from "./test/setup";
+
+const button = (name: string) => screen.getByRole("button", { name });
+const field = () => screen.getByLabelText("First message");
+const write = (value: string) => fireEvent.change(field(), { target: { value } });
+const row = { id: "one", harness: "codex", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "1",
+	statusReadiness: "ready", status: "idle", displayName: "Same title" };
+const back = async () => act(async () => { expect(window.aoBack?.()).toBe(true); });
+
+function paired(handle = "north") {
+	const host = { handle, label: handle, status: "ONLINE" as const, address: "https://example.invalid" };
+	const scope = { handle, generation: "1" };
+	const state = { writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
+		committed: "", hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
+		release: () => {}, receiptSupport: true, login: false, saved: false };
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		const { op, args } = request;
+		if (op === "cancel" || op === "checkpoint") return;
+		state.operations.push(op);
+		const reply = (body: object, status = 200) => queueMicrotask(() =>
+			port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) })));
+		switch (op) {
+			case "getInbox": return reply({ entries: [], hasMore: false });
+			case "listSessions": return reply({ sessions: [{ ...row, id: "unrelated" }] });
+			case "getStandaloneLaunch": return state.legacy ? reply({}, 501) :
+				reply({ worker: args.worker, chatHarnesses: ["codex"], memories: { source: state.source, status: "available", key: "a".repeat(64) } });
+			case "getAgentReadiness":
+			case "ensureAgentReadiness": return reply({ agents: [{ id: "codex", installation: { state: "installed" },
+				authentication: { state: "unknown" }, effectiveReadiness: state.ready ? "ready" : "not_ready" }] });
+			case "getAgentModels": return reply({ agentId: "codex", models: [] });
+			case "listAgentAccounts": return reply({ accounts: state.login ? [
+				{ id: "device", provider: "codex", device: true, default: true, loggedIn: true, signedIn: false }] : [] });
+			case "getStandaloneReceipt": {
+				if (!state.receiptSupport) return reply({}, 501);
+				if (state.incomplete) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
+				return reply({ clientRequestId: state.wrongId ? "other" : args.clientRequestId, projectId: "",
+					sessionId: state.committed === args.clientRequestId ? row.id : "" });
+			}
+			case "spawnStandalone":
+				state.writes.push(args.body);
+				state.saved = Object.values(phone.get(handle) ?? {}).some(value => JSON.parse(value)?.body?.clientRequestId === args.body.clientRequestId);
+				state.release = () => { state.committed = args.body.clientRequestId; reply({ session: row }, 201); };
+				if (state.hold) return;
+				return reply({}, 504);
+			case "getSession": return reply({ session: { ...state.session, id: args.sessionId } });
+			case "listTaskAgents": return reply({ agents: [] });
+			case "getSessionConversation":
+				state.opened = true;
+				return reply({ sessionId: args.sessionId, conversationId: "id", controller: "ready", mode: "chat",
+					messages: [], activities: [], turns: [] });
+			default: throw new Error(op);
+		}
+	} };
+	const lost = vi.fn();
+	const client = new PairedClient(port, scope, lost);
+	client.reconciled(0);
+	const view = <Workspace handle={handle} port={{ postMessage() {}, onmessage: null }}>
+		<ProjectHome host={host} client={client} data={{ ...scope, projects: [], synced: 0 }}
+			warning="" reconnect={vi.fn()} manage={vi.fn()} />
+	</Workspace>;
+	return { view, state, client, lost };
+}
+
+async function compose(text = "Same title") {
+	fireEvent.click(button("General Chat"));
+	await screen.findByText("Same title");
+	header("New chat");
+	expect(field()).toHaveFocus();
+	write(text);
+}
+
+async function send(label = "Send message") {
+	await waitFor(() => expect(button(label)).toBeEnabled());
+	fireEvent.click(button(label));
+}
+
+it("checks exact receipts, retries only an identical upload and never creates a follow-up", async () => {
+	const { state, view } = paired();
+	state.login = true;
+	render(view);
+	await compose();
+	await send();
+	expect(await screen.findByRole("button", { name: "Retry first message" })).toBeVisible();
+	expect(state.saved).toBe(true);
+	expect(state.writes[0]).toMatchObject({ prompt: "Same title", expectedDefaultAccountId: "device", useMemories: true });
+	expect(state.writes[0]).not.toHaveProperty("projectId");
+	write("Changed");
+	expect(button("Retry first message")).toBeDisabled();
+	write("Same title");
+	state.hold = true;
+	await send("Retry first message");
+	await waitFor(() => expect(state.writes).toHaveLength(2));
+	expect(state.writes[1]).toEqual(state.writes[0]);
+	fireEvent.keyDown(field(), { key: "Enter", ctrlKey: true });
+	await act(async () => state.release());
+	await waitFor(() => expect(state.opened).toBe(true));
+	expect(state.writes).toHaveLength(2);
+	expect(state.operations.filter(op => /^(send|create|spawnSession|stage|getTask|listTaskGroups)/.test(op))).toEqual([]);
+});
+
+it("keeps two hosts and edited drafts apart across navigation and a late acknowledgement", async () => {
+	const a = paired(), b = paired("south");
+	a.state.hold = true;
+	const first = render(a.view);
+	await compose("North");
+	await send();
+	await waitFor(() => expect(a.state.writes).toHaveLength(1));
+	write("North later");
+	await back();
+	expect(button("New chat")).toBeVisible();
+	first.unmount();
+	const other = render(b.view);
+	await compose("South");
+	await act(async () => a.state.release());
+	expect(field()).toHaveValue("South");
+	expect(b.state.operations).not.toContain("getSession");
+	expect(a.state.opened).toBe(false);
+	other.unmount();
+	render(a.view);
+	fireEvent.click(button("General Chat"));
+	header("New chat");
+	await waitFor(() => expect(a.state.opened).toBe(true));
+	await back();
+	header("New chat");
+	expect(field()).toHaveValue("North later");
+	expect(a.state.writes).toHaveLength(1);
+});
+
+it.each(["legacy", "receipt", "readiness", "storage"])("keeps the first message when blocked by %s", async reason => {
+	const { state, view } = paired();
+	state.legacy = reason === "legacy";
+	state.ready = reason !== "readiness";
+	state.receiptSupport = reason !== "receipt";
+	render(view);
+	await compose();
+	if (reason === "storage") full.add("north");
+	if (!state.legacy) await send();
+	await screen.findByText(reason === "storage" ? /Couldn’t save the first message/ :
+		reason === "readiness" ? /Check installation/ : /Update AO on the host/);
+	expect(field()).toHaveValue("Same title");
+	expect(state.writes).toHaveLength(0);
+	if (state.legacy) {
+		await back();
+		fireEvent.click(screen.getByText("Same title"));
+		await waitFor(() => expect(state.opened).toBe(true));
+	}
+});
+
+it.each(["incomplete", "wrongId", "project", "child", "terminal", "wrongAgent", "replaced"])("blocks %s receipts", async reason => {
+	const { state, view } = paired();
+	state.hold = true;
+	state.source = "project";
+	render(view);
+	await compose();
+	await send();
+	await waitFor(() => expect(state.writes).toHaveLength(1));
+	expect(state.writes[0].useMemories).toBe(false);
+	state.incomplete = reason === "incomplete";
+	state.wrongId = reason === "wrongId";
+	if (reason === "project") Object.assign(state.session, { projectId: "lab" });
+	if (reason === "child") Object.assign(state.session, { taskParentId: "lead" });
+	if (reason === "terminal") state.session.mode = "tui";
+	if (reason === "wrongAgent") state.session.harness = "claude-code";
+	if (reason === "replaced") state.session.createdAt = "2";
+	await act(async () => state.release());
+	await screen.findByText(/Couldn’t verify this chat|hasn’t finished/);
+	expect(field()).toHaveValue("Same title");
+	expect(state.opened).toBe(false);
+	expect(button("Retry first message")).toBeDisabled();
+});
+
+it("leaves no pending creation when Back closes a draft in the drawer flow", async () => {
+	const { state, view } = paired();
+	render(view);
+	await compose("Keep");
+	menu("General Chat");
+	await screen.findByRole("button", { name: "New chat" });
+	header("New chat");
+	expect(field()).toHaveValue("Keep");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(state.writes).toHaveLength(0);
+});
+
+it("resolves a timed-out upload on a fresh connection without submitting again", async () => {
+	const original = paired();
+	original.state.hold = true;
+	const first = render(original.view);
+	await compose();
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	vi.useFakeTimers();
+	try {
+		original.lost.mockImplementation(() => original.client.close());
+		await act(async () => { fireEvent.click(button("Send message")); });
+		expect(original.state.writes).toHaveLength(1);
+		await act(async () => vi.advanceTimersByTimeAsync(140001));
+		expect(original.lost).toHaveBeenCalledOnce();
+		expect(field()).toHaveValue("Same title");
+	} finally { vi.useRealTimers(); }
+	first.unmount();
+	const restored = paired();
+	restored.state.committed = original.state.writes[0].clientRequestId;
+	render(restored.view);
+	fireEvent.click(button("General Chat"));
+	header("New chat");
+	await waitFor(() => expect(restored.state.opened).toBe(true));
+	expect(restored.state.writes).toHaveLength(0);
+});

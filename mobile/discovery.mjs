@@ -1,5 +1,6 @@
 import { checkTimes, timeHost } from "./times.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
+import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
 import { checkScreens } from "./screens.mjs";
@@ -57,7 +58,9 @@ try {
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const memories = process.argv.includes("--memories");
-	const launch = memories || process.argv.includes("--launch");
+	const general = process.argv.includes("--general");
+	if (general) await page.addInitScript(generalHost);
+	const launch = general || memories || process.argv.includes("--launch");
 	const run = process.argv.includes("--run");
 	if (run || inbox) await page.addInitScript(runHost, await inspections());
 	const results = process.argv.includes("--results");
@@ -70,7 +73,7 @@ try {
 	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
-	if (run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
+	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
 	if (budget) await page.emulateMedia({ reducedMotion: "reduce" });
@@ -204,6 +207,7 @@ try {
 					{ kind: "needs_input", ref: "question", updated: row.updatedAt, status: "unread" };
 				return reply({ status: 200, body: { hasMore: false, entries: [{ ...entry, ...event }] } });
 			}
+			if (window.generalReply?.(op, args, reply)) return;
 			if (window.inboxReply?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
 			if (window.runReply?.(op, args, tasks, reply)) return;
@@ -213,7 +217,7 @@ try {
 			if (op === "getInbox") return reply({ status: 200, body: { entries: [], hasMore: false } });
 			let body = window.teamReply?.(op, args, tasks[0]);
 			if (body) return reply({ status: 200, body });
-			if (op === "listProjects") body = { projects };
+			if (op === "listProjects") body = { projects: sessionStorage.noProjects ? [] : projects };
 			else if (op === "listTaskGroups") body = { groups: ["park", "map"].map((id, i) =>
 				({ id, name: i ? "Maps" : "Parks", revision: 1, projectId: "lab-0" })) };
 			else if (op === "listSessions") {
@@ -271,6 +275,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (feedback) {
 		await checkFeedback({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (general) {
+		await checkGeneral({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (memories) {
 		await checkMemories({ page, button, before, capture, back, metrics });

@@ -146,3 +146,11 @@ export async function receipt(api: PairedClient, projectId: string, clientReques
 	if (session?.id !== body.sessionId || !projectWorker(session, projectId)) throw new HostError("getTaskReceipt");
 	return session;
 }
+
+export function needsReceipt(cause: unknown) {
+	// Native decoding can fail after the host committed a successful response.
+	if (!(cause instanceof HostError) || cause.failure === "INCOMPATIBLE") return true;
+	if (cause.unsupported || cause.failure === "STALE" || cause.failure === "CANCELLED") return false;
+	return !cause.status || cause.status >= 500 || cause.status === 408 ||
+		/CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "");
+}

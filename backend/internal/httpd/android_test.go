@@ -66,8 +66,9 @@ func (*androidVersions) ReadVersion(_ domain.SessionRecord, _ domain.SessionArti
 type androidSessions struct {
 	controllers.SessionService
 	controllers.TaskGroupStore
-	files   *attachmentstore.Store
-	created atomic.Bool
+	files      *attachmentstore.Store
+	created    atomic.Bool
+	standalone atomic.Bool
 }
 
 func (*androidSessions) TaskLaunchDefaults(_ context.Context, p domain.ProjectID, worker domain.AgentHarness) (sessionmanager.TaskLaunchDefaults, error) {
@@ -83,7 +84,33 @@ func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id 
 	return "", nil
 }
 
+func (*androidSessions) StandaloneLaunch(_ context.Context, worker domain.AgentHarness) sessionmanager.LaunchMemories {
+	if worker == domain.HarnessCodex {
+		return sessionmanager.LaunchMemories{Status: "available", Source: "host", Key: strings.Repeat("d", 64)}
+	}
+	return sessionmanager.LaunchMemories{Status: "unsupported"}
+}
+
+func (s *androidSessions) StandaloneReceipt(_ context.Context, id string) (domain.SessionID, error) {
+	if id == "first-chat" && s.standalone.Load() {
+		return "general-1", nil
+	}
+	return "", nil
+}
+
 func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
+	if cfg.ClientRequestID == "first-chat" {
+		if cfg.ProjectID != "" || cfg.TaskParentID != "" || cfg.Kind != domain.KindWorker || cfg.RequestedMode != domain.SessionModeChat ||
+			cfg.Harness != "codex" || cfg.Async || cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey != "" || cfg.WorkflowRef != "" ||
+			cfg.TaskGroup != nil || cfg.ClientRequestHash == "" || cfg.UseMemoriesOverride == nil || !*cfg.UseMemoriesOverride ||
+			cfg.ExpectedMemoryKey != strings.Repeat("d", 64) || cfg.AgentAccountID != "chosen" || cfg.AgentConfig.Model != "atlas" ||
+			cfg.AgentConfig.Effort != "high" || len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" ||
+			!s.standalone.CompareAndSwap(false, true) {
+			return domain.Session{}, 0, 0, apierr.Invalid("UNEXPECTED_LAUNCH", "Incorrect standalone chat", nil)
+		}
+		row, err := s.Get(ctx, "general-1")
+		return row, len(cfg.Prompt), 0, err
+	}
 	enabled := cfg.ClientRequestID == "first-launch"
 	if cfg.ProjectID != "lab" || (!enabled && cfg.ClientRequestID != "opt-out") ||
 		cfg.UseMemoriesOverride == nil || *cfg.UseMemoriesOverride != enabled ||
@@ -131,7 +158,12 @@ func (*androidProjects) Get(context.Context, domain.ProjectID) (project.GetResul
 	return project.GetResult{Project: &project.Project{Config: &domain.ProjectConfig{MemoryDirectory: "/lab/memories"}}}, nil
 }
 
-func (*androidSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	if id == "general-1" && s.standalone.Load() {
+		row, err := s.Get(ctx, "lab-1")
+		row.ID, row.ProjectID, row.TaskGroupID, row.TaskType, row.DisplayName = id, "", "", "", "Compare"
+		return row, err
+	}
 	if id != "lab-1" {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Missing task")
 	}

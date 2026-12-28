@@ -64,6 +64,8 @@ function Orchestrator({ project, client, nav }: { project: string; client?: Pair
 export function ProjectHome({ host, data, client, manage, reconnect, warning, cold, started }: Props) {
 	// Undefined is the chooser. The daemon uses the empty project for standalone sessions.
 	const [destination, save] = useView<{ id: string; from?: string; inboxSource?: InboxSource } | undefined>({ project: "" }, "destination", undefined);
+	const [, generalHistory] = useView<Route[]>({ project: "" }, "history", []);
+	const [, generalSearch] = useView({ project: "", form: "Tasks" }, "searching", false);
 	const [switching, show] = useView({ project: "" }, "switch-project", false);
 	const id = destination?.id;
 	// Project links remount the whole Shell. Restore the opener once on
@@ -128,6 +130,12 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		search.show(false);
 		show(false);
 	}
+	function openGeneral() {
+		closeProjects();
+		generalHistory([{ page: "Tasks" }]);
+		generalSearch(false);
+		if (id !== "") save({ id: "", from: current?.id });
+	}
 	const projects = <Projects counts={counts} inbox={inbox} host={displayHost} active={active} name={name} search={search}
 		selected={id} missing={!!id && !current} refresh={refresh}
 		manage={() => {
@@ -136,7 +144,11 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 			closeProjects();
 			manage("projects", switching ? () => show(true) : undefined);
 		}}
-		choose={next => { closeProjects(); if (next !== id) save({ id: next }); }} />;
+		choose={next => {
+			if (next === "") return openGeneral();
+			closeProjects();
+			if (next !== id) save({ id: next });
+		}} />;
 	const banner = (!live || warning) && <div className="offline" role="status">
 		<span>{warning} Last known data · {new Date(data.synced).toLocaleString()}</span>
 		<button className="ghost" onClick={reconnect}>Reconnect</button>
@@ -159,7 +171,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 				save(destination?.from !== undefined ? { id: destination.from } : undefined);
 				return true;
 			}}
-			tools={(nav, tool) => <ProjectTools project={id} nav={nav} current={tool} general={() => { closeProjects(); save({ id: "", from: id }); }} />}
+			tools={(nav, tool) => <ProjectTools project={id} nav={nav} current={tool} general={openGeneral} />}
 			screens={{
 				Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
 					other={other} switchProject={(next, inboxSource) => save({ id: next, from: id, inboxSource })} />, detail },

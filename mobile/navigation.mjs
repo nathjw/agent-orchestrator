@@ -132,7 +132,13 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	if (before) return;
 	await button("Menu").click();
 	await button("General Chat").click();
-	await page.getByText("No general Chat sessions.").waitFor();
+	await page.getByText("Start a conversation").waitFor();
+	await page.locator(".empty-chats button").tap();
+	await page.getByLabel("First message").fill("Keep this draft");
+	await back();
+	await page.locator('header [aria-label="New chat"]').tap();
+	assert.equal(await page.getByLabel("First message").inputValue(), "Keep this draft");
+	await back();
 	await button("Menu").click();
 	assert.equal(await button("Queue").count(), 0);
 	assert.equal(await button("Project orchestrator").count(), 0);

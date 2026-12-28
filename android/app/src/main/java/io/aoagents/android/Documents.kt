@@ -23,7 +23,10 @@ internal data class FileScope(val host: String, val project: String, val owner: 
             fun field(key: String) = (fields[key] as String).also { require(it.length <= 512) }
             return FileScope(host, field("project"), field("owner"), field("instance"), field("draft"),
                 field("version"), field("kind")).also {
-                require(it.kind in setOf("chat", "launch", "queue") && it.draft.isNotBlank() &&
+                if (it.kind == "standalone") {
+                    require(it.project.isEmpty() && it.owner == "standalone" && creationId.matches(it.instance) &&
+                        it.draft == "first" && it.version == "1")
+                } else require(it.kind in setOf("chat", "launch", "queue") && it.draft.isNotBlank() &&
                     it.owner.isNotBlank() && it.instance.isNotBlank() && it.version.isNotBlank())
             }
         }

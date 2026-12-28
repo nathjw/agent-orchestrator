@@ -160,20 +160,27 @@ export async function digest(payload: string) {
 type Intent = { id: string; hash: string; steer?: boolean };
 
 interface Props {
+	opening?: {
+		editor: ChatControls["editor"]; send: () => void; sending: boolean; locked: boolean; retry: boolean;
+	};
 	controls?: ChatControls;
 	client?: PairedClient; handle: string; scope: FileScope;
 	disabled?: boolean;
 	closed?: boolean;
 }
 
+export function composerView(scope: FileScope) {
+	return { project: scope.project, instance: scope.instance, agent: scope.owner,
+		version: scope.version, form: scope.kind + "/" + scope.draft };
+}
+
 export function FileComposer(props: Props) {
 	return <Composer key={JSON.stringify([props.handle, props.scope])} {...props} />;
 }
 
-function Composer({ controls, client, handle, scope, disabled, closed }: Props) {
+function Composer({ opening, controls, client, handle, scope, disabled, closed }: Props) {
 	const address = { handle, scope };
-	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
-		version: scope.version, form: scope.kind + "/" + scope.draft };
+	const view = composerView(scope);
 	const [draft, setDraft] = useDraft(view);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save] = useView<Intent | undefined>(view, "intentId", undefined);
@@ -183,7 +190,8 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const commit = useCommitView<Intent>(view, "intentId");
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
 	const [pending, picking] = useState(false);
-	const [sending, lock] = useState(false);
+	const [delivering, lock] = useState(false);
+	const sending = delivering || !!opening?.sending;
 	const [error, report] = useState("");
 	const [expanded, expand] = useState(false);
 	const [reviewing, review] = useState(false);
@@ -208,7 +216,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const quote = controls?.quote;
 	const running = controls && activeTurn(controls.snapshot);
 	const busy = running || controls?.snapshot.controller === "busy";
-	const label = busy ? "Queue message" : "Send message";
+	const label = opening?.retry ? "Retry first message" : busy ? "Queue message" : "Send message";
 	function clearDraft() {
 		dispose(address, files);
 		change(undefined);
@@ -242,10 +250,14 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	}, [controls?.snapshot, sending, attempt, savedGuidance, payload]);
 	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt && !savedGuidance) return null;
 	const readOnly = !!closed;
-	const oversized = tooLong(prompt, true, files);
+	const oversized = tooLong(prompt, !opening, files);
 	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
-		!prompt.trim() && !files.length;
+		!prompt.trim() && (!!opening || !files.length);
 	async function send(checkReceipt = false) {
+		if (opening) {
+			if (!blocked) opening.send();
+			return;
+		}
 		const recovery = checkReceipt ? guidance : undefined;
 		if (!client || active.current || (checkReceipt ? !recovery : attempt?.steer)) return;
 		if (recovery ? !writable || disabled : blocked) return;
@@ -325,7 +337,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
 		<AttachmentRows files={files} preview={file => {
 			if (local(file)) open({ ...address, file: file.id, name: file.name });
-		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={file => {
+		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={opening?.locked ? undefined : file => {
 			change(files.filter(f => f !== file));
 			dispose(address, [file]);
 			report("");
@@ -348,14 +360,14 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 					controls?.editor.current?.focus();
 				}}>Start separate reply</button>
 			</>}
-			{sending && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
+			{delivering && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
 			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
 		</div>
 		<div className="reply-line">
 			<button className="ghost" aria-label={picker.error ? "Retry selection" : "Attach files"}
-				disabled={sending || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
-			<DraftField scope={view} editor={controls?.editor} submit={() => send()} label={"Message " + target}
-				placeholder={"Message " + recipient} expanded={expanded} />
+				disabled={sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
+			<DraftField scope={view} editor={opening?.editor ?? controls?.editor} submit={() => send()} label={opening ? "First message" : "Message " + target}
+				placeholder={opening ? "Message" : "Message " + recipient} expanded={expanded} />
 			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
 				aria-busy={sending || pending} aria-description={status || undefined}
 				disabled={blocked || attempt?.steer} onClick={() => send()}><ChatArrow /></button>

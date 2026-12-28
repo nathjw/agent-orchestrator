@@ -233,6 +233,31 @@ class OperationTest {
         }
     }
 
+    @Test fun standaloneCanOnlyLaunchTheScopedFirstMessage() {
+        val launch = """{"scope":{"project":"","owner":"standalone","instance":"first","draft":"first","kind":"standalone","version":"1"},
+            "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Compare","clientRequestId":"first","useMemories":false}}"""
+        val sink = Buffer()
+        val op = operation("spawnStandalone", launch)
+        assertEquals("/api/v1/sessions", op.url.encodedPath)
+        op.upload!!.writeTo(sink)
+        val body = json.fromJson(sink.readUtf8()) as Map<*, *>
+        assertFalse("projectId" in body)
+        assertEquals("chat", body["mode"])
+        assertEquals("worker", body["kind"])
+        for (key in listOf("projectId", "kind", "mode", "taskType", "taskParentId", "workflowRef", "expectedLaunchKey", "attachments")) {
+            assertThrows(Exception::class.java) { operation("spawnStandalone", launch.replace("false", """false,"$key":"other" """)) }
+        }
+        for (bad in listOf(launch.replace("Compare", " "), launch.replace("false", "true"),
+            launch.replace("standalone", "launch"), launch.replace("\"project\":\"\"", "\"project\":\"lab\""),
+            launch.replace("first", ".."), launch.replaceFirst("first", "two"))) {
+            assertThrows(Exception::class.java) { operation("spawnStandalone", bad) }
+        }
+        assertThrows(Exception::class.java) { operation("spawnSession", launch) }
+        assertThrows(Exception::class.java) { operation("getStandaloneLaunch", """{"worker":"codex","projectId":"lab"}""") }
+        assertThrows(Exception::class.java) { operation("getStandaloneReceipt", """{"clientRequestId":"../other"}""") }
+        assertNull(operation("getStandaloneLaunch", """{"worker":""}""").url.query)
+    }
+
     @Test fun launchChecksAndUploadsStayProjectScoped() {
         val project = """"projectId":"lab""""
         val preview = """{$project,"workflowRef":"team.research@2","worker":"codex","taskType":"planning","fileCount":2,"promptProvided":true}"""

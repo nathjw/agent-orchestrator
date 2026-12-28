@@ -140,6 +140,19 @@ class DraftsTest {
         assertEquals(receipt, restored["workspace"])
     }
 
+    @Test fun firstMessageAndPendingRequestStayWithTheirStandaloneCreation() {
+        val registry = HostRegistry(store)
+        val session = open(registry)["session"]
+        val key = """["","first","standalone","standalone/first","1","form"]"""
+        val value = """{"body":{"clientRequestId":"first","prompt":"Hello"},"ids":[]}"""
+        val copy = mapOf(key to value, key.replace("form", "draft") to field("Later edit"))
+        registry.draft(patch(session, 2, copy, receipt))
+        assertThrows(IllegalArgumentException::class.java) {
+            registry.draft(patch(session, 3, mapOf(key to value.replace("first", "second"))))
+        }
+        assertEquals(copy, open(HostRegistry(store))["entries"])
+    }
+
     @Test fun limitsAndNonReferenceFileDataFailWithoutEvictingThePreviousDraft() {
         val registry = HostRegistry(store)
         val session = open(registry)["session"]

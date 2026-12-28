@@ -4,7 +4,7 @@ import okhttp3.HttpUrl
 import java.util.Base64
 
 private val segment = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
-private val creationId = Regex("[A-Za-z0-9_-]{1,64}")
+internal val creationId = Regex("[A-Za-z0-9_-]{1,64}")
 
 private fun Map<*, *>.text(key: String) = (get(key) as? String) ?: fail(Status.CANCELLED)
 private fun Map<*, *>.identifier(key: String) = text(key).also { require(segment.matches(it)) }
@@ -30,20 +30,28 @@ private fun Map<*, *>.workflowRef() = text("workflowRef").also {
     require(it.length in 3..256 && it.matches(Regex("[^\\s@]+@[1-9][0-9]*")))
 }
 
-// Construct nested integer fields explicitly. Moshi decodes generic JSON
-// numbers as Double, while the daemon requires integer revisions and IDs.
-private fun launchFields(body: Map<*, *>): Map<*, *> {
-    val strings = mapOf("displayName" to 100, "accountId" to 128, "expectedDefaultAccountId" to 128, "model" to 256, "effort" to 32)
-    require(body.keys.all { it in strings.keys || it in setOf("prompt", "taskType", "clientRequestId",
-        "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
-        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey") })
-    require(body.text("taskType") in taskKinds && body.text("harness") in chatAgents)
-    require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
+private val chatStrings = mapOf("displayName" to 100, "accountId" to 128, "expectedDefaultAccountId" to 128,
+    "model" to 256, "effort" to 32)
+
+private fun checkChatFields(body: Map<*, *>) {
+    require(body.text("harness") in chatAgents)
+    require("accountId" !in body || "expectedDefaultAccountId" !in body)
     require(body["useMemories"] is Boolean)
     if (body["useMemories"] == true) {
         require(body["harness"] != "claude-code" && body.text("expectedMemoryKey").matches(Regex("[0-9a-f]{64}")))
     } else require("expectedMemoryKey" !in body)
-    for ((key, max) in strings) if (key in body) require(body.text(key).length in 1..max)
+    for ((key, max) in chatStrings) if (key in body) require(body.text(key).length in 1..max)
+}
+
+// Construct nested integer fields explicitly. Moshi decodes generic JSON
+// numbers as Double, while the daemon requires integer revisions and IDs.
+private fun launchFields(body: Map<*, *>): Map<*, *> {
+    require(body.keys.all { it in chatStrings.keys || it in setOf("prompt", "taskType", "clientRequestId",
+        "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
+        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey") })
+    require(body.text("taskType") in taskKinds)
+    require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
+    checkChatFields(body)
     val fields = body.toMutableMap()
     if ("displayName" in body) fields["displayNameExplicit"] = true
     if ("maxCostUsd" in body) fields["maxCostUsd"] = body.positive("maxCostUsd").also { require(it <= 1000000000) }
@@ -55,7 +63,6 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
     }
     if ("requestedOutput" in body) require(body.text("taskType") == "planning" &&
         body.text("requestedOutput") in setOf("plan", "artifact", "exploration", "work_proposals"))
-    require("accountId" !in body || "expectedDefaultAccountId" !in body)
     require(("workflowRef" in body) == ("workflowReaderKey" in body))
     if ("workflowRef" in body) {
         body.workflowRef()
@@ -201,6 +208,20 @@ internal class Operation private constructor(
                     val agent = args.identifier("agent")
                     require(agent in chatAgents)
                     Operation(route("agents/$agent/models").newBuilder().addQueryParameter("catalogOnly", "true").build())
+                }
+                "getStandaloneLaunch" -> {
+                    fields("worker")
+                    val worker = args.text("worker")
+                    require(worker.isEmpty() || worker in chatAgents)
+                    val url = route("standalone/launch").newBuilder()
+                    if (worker.isNotEmpty()) url.addQueryParameter("worker", worker)
+                    Operation(url.build())
+                }
+                "getStandaloneReceipt" -> {
+                    fields("clientRequestId")
+                    val id = args.text("clientRequestId")
+                    require(creationId.matches(id))
+                    Operation(route("standalone/receipts/$id"))
                 }
                 "getTaskLaunch" -> {
                     fields("projectId", "worker")
@@ -554,7 +575,7 @@ internal class Operation private constructor(
                     val payload = body + ("revision" to body.positive("revision"))
                     Operation(route("${item()}/move"), json.toJson(payload))
                 }
-                "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem" -> {
+                "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem" -> {
                     fields("scope", "ids", "retained", "body")
                     val scope = FileScope.parse(host, args["scope"])
                     val body = args["body"] as Map<*, *>
@@ -577,6 +598,15 @@ internal class Operation private constructor(
                         require(scope.kind == "chat" && body.isEmpty() && selected.isNotEmpty())
                         return Operation(route("sessions/${scope.owner}/attachments"),
                             upload = Upload(body, selected, retained, false))
+                    }
+                    if (name == "spawnStandalone") {
+                        require(scope.kind == "standalone" && scope.instance == body.text("clientRequestId"))
+                        require(body.keys.all { it in chatStrings || it in setOf("prompt", "clientRequestId",
+                            "harness", "useMemories", "expectedMemoryKey") })
+                        require(body.text("prompt").isNotBlank() && body.text("prompt").toByteArray().size <= 102400)
+                        checkChatFields(body)
+                        return Operation(route("sessions"), upload = Upload(body + mapOf("kind" to "worker",
+                            "mode" to "chat"), selected, retained, false))
                     }
                     require(segment.matches(scope.project))
                     require(body.text("prompt").toByteArray().size in (if (body["draft"] == true) 0 else 1)..102400)

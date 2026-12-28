@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+
+// Synthetic secondary. Retain a committed request across recreation, independently
+// of the phone's encrypted draft fixture. Only the exact ID can recover it.
+export function generalHost() {
+	const rows = JSON.parse(sessionStorage.generalRows ?? "[]");
+	window.openings = [];
+	window.generalReply = (op, args, reply) => {
+		const ok = body => { reply({ status: 200, body }); return true; };
+		if (op === "listSessions" && args.project === "" && !sessionStorage.delayTasks)
+			return ok({ sessions: rows.map(r => r.session) });
+		if (op === "listAgentAccounts") return ok({ accounts: [{ id: "test-1", provider: "codex", signedIn: true }] });
+		if (op === "getStandaloneLaunch") {
+			return ok({ worker: args.worker, chatHarnesses: ["codex", "claude-code"],
+				memories: args.worker === "codex" ? window.launchLab.memories : { status: "unsupported" } });
+		}
+		if (op === "spawnStandalone") {
+			window.openings.push(args);
+			const { clientRequestId, harness, prompt, displayName } = args.body;
+			const session = { id: "chat-" + rows.length, kind: "worker", mode: "chat", harness, displayName,
+				createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-01T08:00:00Z", prs: [],
+				interactionState: "available", statusReadiness: "ready", status: "idle" };
+			const accept = () => {
+				rows.unshift({ session, clientRequestId, texts: [prompt] });
+				sessionStorage.generalRows = JSON.stringify(rows);
+				if (window.silent) return;
+				if (window.drop) reply({ status: 504, body: {} });
+				else ok({ session });
+			};
+			if (window.hold) window.accept = accept;
+			else accept();
+			return true;
+		}
+		if (op === "getStandaloneReceipt") return ok({ ...args, projectId: "",
+			sessionId: rows.find(r => r.clientRequestId === args.clientRequestId)?.session.id ?? "" });
+		const row = rows.find(r => r.session.id === args.sessionId);
+		if (!row) return false;
+		if (op === "getSession") return ok({ session: row.session });
+		if (op === "getSessionConversation") return ok({ sessionId: args.sessionId, conversationId: "first",
+			turns: [], activities: [], controller: "ready", mode: "chat", latestSequence: row.texts.length,
+			messages: row.texts.map((text, i) => ({ kind: "message", id: "sent-" + i, sequence: i + 1, role: "user", text })) });
+		if (op === "sendSessionConversationMessage") {
+			row.texts.push(args.text);
+			return ok({ duplicate: false, state: "accepted" });
+		}
+		return false;
+	};
+}
+
+export async function checkGeneral({ page, button, before, capture, back }) {
+	const first = page.getByLabel("First message", { exact: true });
+	const send = button("Send message");
+	const plus = page.locator('header [aria-label="New chat"]');
+	const resize = async (width, height, scale = 1) => {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(async value => {
+			window.aoWindow = value;
+			window.dispatchEvent(new Event("ao-window"));
+			await document.fonts.ready;
+			await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+		}, { ime: height < 500, scale });
+	};
+	const target = async el => {
+		const box = await el.boundingBox();
+		assert.ok(box && box.height >= 48 && box.width >= 48 && box.y >= 0 &&
+			box.y + box.height <= page.viewportSize().height, JSON.stringify(box));
+	};
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.evaluate(() => { sessionStorage.noProjects = "1"; });
+	await page.reload();
+	await button("General Chat").tap();
+	await page.getByText(before ? "No general Chat sessions." : "Start a conversation").waitFor();
+	for (const size of [[351, 758], [692, 716]]) {
+		await resize(...size);
+		await capture("general-" + (before ? "before-" : "after-") + size[0]);
+		assert.equal((await page.locator("header").boundingBox()).height, 52);
+		if (!before) await target(plus);
+	}
+	if (before) return;
+	await resize(351, 758);
+	await page.locator(".empty-chats button").tap();
+	assert.ok(await first.evaluate(e => e === document.activeElement));
+	await page.keyboard.type("Compare the routes");
+	await back();
+	await plus.tap();
+	assert.equal(await first.inputValue(), "Compare the routes");
+	await first.press("End");
+	await first.press("Enter");
+	await page.keyboard.type("Check access after heavy rain.");
+	await resize(351, 338);
+	await target(send);
+	await target(button("Attach files"));
+	assert.equal(await first.evaluate(el => getComputedStyle(el).fontSize), "16px");
+	await capture("general-writing");
+	await button("Chat settings").tap();
+	await page.getByLabel("Agent", { exact: true }).selectOption("claude-code");
+	await page.getByText("Claude Code uses its own memories.").waitFor();
+	await page.getByLabel("Agent", { exact: true }).selectOption("codex");
+	await page.getByLabel("Account", { exact: true }).selectOption("test-1");
+	await page.getByLabel("Model", { exact: true }).selectOption("stream");
+	await page.getByLabel("Effort", { exact: true }).selectOption("medium");
+	await page.getByRole("switch", { name: "Use memories" }).tap();
+	await resize(692, 716);
+	await capture("general-settings");
+	await back();
+	await button("Attach files").tap();
+	await button(/^2 files/).waitFor();
+	await resize(692, 415);
+	await page.evaluate(() => { window.hold = true; window.drop = true; });
+	await target(send);
+	await send.tap();
+	await page.waitForFunction(() => window.accept);
+	await resize(351, 338);
+	assert.ok(await page.locator(".chat-arrow").isDisabled());
+	await first.fill("Another idea");
+	await page.evaluate(() => window.accept());
+	await page.locator('[data-anchor="sent-0"]').waitFor();
+	const [opening] = await page.evaluate(() => window.openings);
+	assert.equal(opening.scope.instance, opening.body.clientRequestId);
+	assert.equal(opening.scope.project, "");
+	assert.deepEqual(opening.ids, ["one", "two"]);
+	assert.deepEqual(opening.body, { clientRequestId: opening.scope.instance, prompt: "Compare the routes\nCheck access after heavy rain.",
+		displayName: "Compare the routes\nCheck access after heavy rain.", harness: "codex", useMemories: true,
+		expectedMemoryKey: "c".repeat(64), accountId: "test-1", model: "stream", effort: "medium" });
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => /^(spawn|send|stage|create)/.test(op))), ["spawnStandalone"]);
+	await page.locator(".reply textarea").fill("And on Sunday?");
+	await send.tap();
+	await page.locator('[data-anchor="sent-1"]').waitFor();
+	await back();
+	await button(/^Compare the routes/).waitFor();
+	await resize(351, 758);
+	await capture("general-populated");
+	await button("More").tap();
+	await button("Appearance").tap();
+	await page.getByLabel("Light").check();
+	await back();
+	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+	await button("Search").tap();
+	await page.getByLabel("Search tasks").fill("nothing");
+	await page.getByText("No matching tasks.").waitFor();
+	assert.equal(await page.locator(".empty-chats").count(), 0);
+	await button("Clear search").tap();
+	await back();
+	await plus.tap();
+	assert.equal(await first.inputValue(), "Another idea");
+	await resize(351, 340, 1.4);
+	await target(send);
+	await capture("general-light-large");
+	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+	await page.getByText(/Offline. Reconnect to check this chat/).waitFor();
+	assert.ok(await send.isDisabled());
+	await resize(351, 340, 1.4);
+	await target(send);
+	await page.evaluate(() => { delete sessionStorage.offline; });
+	await button("Reconnect").tap();
+	await page.waitForFunction(() => document.querySelector(".chat-arrow:enabled"));
+	await first.press("Control+Enter");
+	await first.press("Control+Enter");
+	await page.waitForFunction(() => window.openings.length === 2);
+	await page.evaluate(() => {
+		window.silent = true;
+		window.accept();
+	});
+	await page.getByText("Starting chat…").waitFor();
+	await page.reload();
+	await page.locator('[data-anchor="sent-0"]').getByText("Another idea").waitFor();
+	assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.generalRows).length), 2);
+	assert.equal(await page.evaluate(() => window.openings.length), 0);
+	await back();
+	await back();
+	await button("General Chat").waitFor();
+}

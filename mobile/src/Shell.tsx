@@ -17,6 +17,7 @@ export type Detail =
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
 		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
+	| { kind: "newChat" }
 	| { kind: "brief"; lane?: string; origin?: string }
 	| { kind: "settings"; page: string; group?: string };
 export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
@@ -90,7 +91,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const primaryChat = detail?.kind === "task" && detail.tab === "Chat";
 	const foldedReply = backToEvidence && !primaryChat;
 	const reader = detail?.kind === "task" && (detail.tab === "Changes" || detail.tab === "Results");
-	const canList = !!detail && !editor && detail.kind !== "settings" && !compare && !preview && size.split;
+	const canList = !!detail && !editor && detail.kind !== "newChat" && detail.kind !== "settings" && !compare && !preview && size.split;
 	const dual = !chooser && !!detail && (compare || !!preview || canList && !collapsed) && size.split;
 	const before = history.slice(0, -1);
 	const content = useRef<HTMLDivElement>(null);
@@ -196,7 +197,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;
 		previous.current = route;
-		if (!changed) return;
+		if (!changed || detail?.kind === "newChat") return;
 		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
 		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]") :
 			!detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
@@ -289,7 +290,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || reader ? {
+					{detail && !(chooser && detail.kind === "newChat") && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || reader ? {
 						pane, split: size.split, reply: setReply, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
 					} : undefined}>
 						{screen.detail?.(detail, navigation)}

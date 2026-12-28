@@ -138,13 +138,15 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const selected = nav.route.detail;
 	const names = groups.value;
 	const groupLabel = (id: string) => names?.get(id) ?? id;
+	const newChat = () => nav.open({ kind: "newChat" });
 	const view = filters.status === "All" ? project ? "Tasks" : "General Chat" : filters.status;
 	const summary = [filters.status !== "All" && filters.status, types[filters.type as Session["taskType"]],
 		groupLabel(filters.group), filters.search].filter(Boolean).join(" · ");
 	return <>
 		<ScreenHeader title={view} info={<small>{count} matching tasks{summary && " · " + summary}</small>}
 			search={{ scope, exclusive: true, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
-			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } : undefined}>
+			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } :
+				{ label: "New chat", icon: <PlusIcon />, run: newChat }}>
 			<Views label="Task status" tabs={statuses} current={filters.status} select={status => update({ status })} />
 			<HeaderOptions>
 				{project && <>
@@ -177,8 +179,12 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needs && attention.value?.more && <button className="secondary" disabled={!client || attention.loading} onClick={attention.more}>Check more requests</button>}
 			{query.value && !visible.length && !alerts?.length && !unknown && !query.loading &&
 				(!needs || !attention.loading && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
-				<p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
-					project ? "No tasks in this project. Use New task to get started." : "No general Chat sessions."}</p>}
+				(!project && !active && !more ? <section className="empty-chats">
+					<h2>Start a conversation</h2>
+					<p>Chat directly on this host without a project.</p>
+					<button onClick={newChat}><PlusIcon />New chat</button>
+				</section> : <p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
+					"No tasks in this project. Use New task to get started."}</p>)}
 			{visible.map(({ row, id, status, entry }) => {
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
 				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
