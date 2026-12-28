@@ -26,6 +26,7 @@ export function runHost(inspections, id = "river-200") {
 		const { run } = lab;
 		const lead = { ...tasks.find(task => task.id === id), displayName: "Review offline storage limits", taskLifecycle: lab.held ? "on_hold" : "open",
 			workflowRef: run.workflowRef, taskType: run.taskType, status: "idle" };
+		if (lab.chart) lead.artifactFiles = [lab.chart];
 		const agents = [...new Set(run.steps.map(s => s.agentSession).filter(Boolean))].map(id =>
 			({ ...lead, id, taskParentId: lead.id, workflowRef: undefined, displayName: "Field analyst" }));
 		let body;
@@ -157,6 +158,30 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button(/Review in Run/).press("Enter");
 	await choose("revise").click();
 	await notes.fill(draft);
+	if (!before) {
+		// Add one pinned delivery to the actual gate inspection. The review
+		// controls must remain untouched while the native reader owns Back.
+		await page.evaluate(() => {
+			const lab = window.runLab;
+			lab.chart = { id: "chart", path: "chart.html", size: 1842, registered: true, sha256: "3".repeat(64) };
+			lab.run.steps.find(s => s.control).presented = { kind: "artifact", sessionId: "river-200",
+				projectId: "lab-0", artifactId: "chart", reference: "chart.html", version: 2, fingerprint: "2".repeat(64) };
+		});
+		await button("Refresh run").click();
+		await page.locator(".run-gate").getByRole("button", { name: /chart.html · v2 · Preview HTML/ }).tap();
+		await page.waitForFunction(() => !!window.report);
+		assert.deepEqual(await page.evaluate(() => window.report.args), { projectId: "lab-0", sessionId: "river-200",
+			createdAt: "2026-11-01T08:00:00Z", artifactId: "chart", path: "chart.html", version: 2, saved: true,
+			fingerprint: "2".repeat(64), size: 1842, light: false });
+		await page.evaluate(() => window.finishReport());
+		await dialog.waitFor({ state: "detached" });
+		assert.equal(await notes.inputValue(), draft);
+		assert.deepEqual(await writes(), []);
+		assert.equal(await page.evaluate(() => window.calls.includes("previewVersion")), false);
+		await page.evaluate(() => { delete window.runLab.run.steps.find(s => s.control).presented; });
+		await button("Refresh run").click();
+		await button(/chart.html/).waitFor({ state: "hidden" });
+	}
 	const question = page.getByText("Is this specification ready to use?", { exact: true }).first();
 	await details.evaluate(el => { el.scrollTop = 0; });
 	if (before) {

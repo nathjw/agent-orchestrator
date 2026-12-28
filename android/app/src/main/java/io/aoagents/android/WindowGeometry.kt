@@ -5,6 +5,7 @@ import android.text.format.DateFormat
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.core.util.Consumer
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -44,16 +45,21 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
 
     fun attach(view: WebView) {
         browser = view
-        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> publish() }
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> view.post { publish() } }
     }
 
     fun detach() { browser = null }
 
     private var report: ViewGroup? = null
 
-    fun report(layer: ViewGroup?) {
+    private var beside = false
+    private var layout: ((Boolean, Boolean) -> Unit)? = null
+
+    fun report(layer: ViewGroup?, split: Boolean = false, changed: ((Boolean, Boolean) -> Unit)? = null) {
         report = layer
-        if (layer != null) publish()
+        beside = split
+        layout = changed
+        publish()
     }
 
     fun publish() {
@@ -79,14 +85,28 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
             }
             "{vertical:$vertical,start:$start,end:$end}"
         }
+        // Separate native bounds. A page can never draw over or intercept
+        // input in the trusted window, including its dialogs and keyboard.
+        val density = activity.resources.displayMetrics.density
+        val width = root.width - root.paddingLeft - root.paddingRight
+        val fits = fold == null && width >= 660 * density * maxOf(scale, 1f) &&
+            view.height >= 250 * density * maxOf(scale, 1f)
+        val split = beside && fits
+        val params = view.layoutParams as FrameLayout.LayoutParams
+        val margin = if (split) width / 2 else 0
+        if (params.rightMargin != margin) view.layoutParams = params.apply { rightMargin = margin }
+        layout?.invoke(fits, split)
         report?.let { layer ->
+            val bounds = layer.layoutParams as FrameLayout.LayoutParams
+            val start = if (split) width - margin else 0
+            if (bounds.leftMargin != start) layer.layoutParams = bounds.apply { leftMargin = start }
             layer.setPadding(margins.left, margins.top, margins.right, margins.bottom)
             val header = layer.getChildAt(0)
             val height = (52 * maxOf(scale, 1f) * activity.resources.displayMetrics.density + .5f).toInt()
             if (header.layoutParams.height != height) header.layoutParams = header.layoutParams.apply { this.height = height }
         }
         view.evaluateJavascript(
-            "window.aoWindow={scale:$scale,ime:$ime,hour24:$hour24,hinge:$hinge};window.dispatchEvent(new Event('ao-window'))",
+            "window.aoWindow={scale:$scale,ime:$ime,reportBeside:$split,hour24:$hour24,hinge:$hinge};window.dispatchEvent(new Event('ao-window'))",
             null,
         )
     }

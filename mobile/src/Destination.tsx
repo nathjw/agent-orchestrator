@@ -266,7 +266,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					</button>)}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
 					target.tab === "Team" ? unavailable ? <p role="alert">Task agents unavailable.</p> :
-						<Team lead={lead} agents={agents} nav={nav} client={client} /> :
+						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} /> :
 					target.tab === "Summary" ? <>
 						{row.mode === "chat" && row.status === "needs_input" && <button onClick={() =>
 							nav.open(taskRoute(lead, { tab: "Chat" }, row.taskParentId ? row : undefined))}>Review request in Chat</button>}

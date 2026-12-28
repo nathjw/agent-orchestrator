@@ -1,6 +1,10 @@
 <resources>
     <string name="report_back">Back</string>
-    <string name="report_revision">v%1$d</string>
+    <string name="report_current">Current · v%1$d ▾</string>
+    <string name="report_saved">Saved · v%1$d ▾</string>
+    <string name="report_versions">Version history · %1$s</string>
+    <string name="report_expand">Expand report</string>
+    <string name="report_split">Show beside task</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#151618</item>
         <item name="android:colorAccent">#99C1FF</item>

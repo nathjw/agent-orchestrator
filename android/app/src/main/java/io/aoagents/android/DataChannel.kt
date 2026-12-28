@@ -131,9 +131,15 @@ internal class DataChannel(
                             requireNotNull(previews)) { page ->
                             enqueue {
                                 if (html !== work || work.cancelled) page.close()
-                                else requireNotNull(viewer).show(page) { failure ->
-                                    val message = if (failure == null) mapOf("status" to 200, "body" to mapOf("closed" to true))
-                                        else mapOf("failure" to failure)
+                                else if (page.artifact.verifyOnly) {
+                                    page.close()
+                                    deliver(mapOf("status" to 200, "body" to mapOf("verified" to true)), true)
+                                } else requireNotNull(viewer).show(page) { result ->
+                                    val message = when (result) {
+                                        null -> mapOf("status" to 200, "body" to mapOf("closed" to true))
+                                        "VERSIONS" -> mapOf("status" to 200, "body" to mapOf("versions" to true))
+                                        else -> mapOf("failure" to result)
+                                    }
                                     deliver(message, true)
                                 }
                             }

@@ -96,6 +96,7 @@ conversation_read = threading.Event()
 # Only the paired adaptive test serves this report. Script after the complete
 # dataset exercises the pinned binary route well past either JSON/text limit.
 report = b""
+saved_report = b""
 leak = threading.Event()
 
 
@@ -130,7 +131,8 @@ window.onload = async () => {
     return bar;
   }));
   draw(0);
-  document.querySelector('#chart').onclick = () => {draw(12); result.textContent = 'Crossings ' + samples.length};
+  let count = 0;
+  document.querySelector('#chart').onclick = () => {draw(12); result.textContent = 'Crossings ' + samples.length + ' count ' + ++count};
 };
 </script>""").replace("PORT", port).encode()
 
@@ -189,14 +191,18 @@ class Listener(BaseHTTPRequestHandler):
             task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
                                           sha256=fingerprint, size=len(report))]
             if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
-                return self.reply(200, path=path, versions=[dict(version=2, size=len(report), fileFingerprint=fingerprint)])
-            if self.path == "/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion=2":
+                return self.reply(200, path=path, versions=[dict(version=v, size=len(data), fileFingerprint=hashlib.sha256(data).hexdigest())
+                                                          for v, data in ((2, report), (1, saved_report))])
+            for version, data in ((2, report), (1, saved_report)):
+                if self.path != f"/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion={version}":
+                    continue
+                fingerprint = hashlib.sha256(data).hexdigest()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("ETag", f'"{fingerprint}"')
-                self.send_header("Content-Length", str(len(report)))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                return self.wfile.write(report)
+                return self.wfile.write(data)
         # A delivered plan opens Results. Keep the authenticated Chat check
         # on an ordinary task while the Inbox has a separate pending delivery.
         plan = dict(task, id="lab-2", displayName="Compare trail maps")
@@ -217,7 +223,9 @@ class Listener(BaseHTTPRequestHandler):
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
             conversation_read.set()
             return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
-                              capabilities=[], messages=[], turns=[], activities=[], hasMoreBefore=False)
+                              capabilities=[], messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
+                                  text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [],
+                              turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
         if self.path != "/healthz":
@@ -386,7 +394,7 @@ if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("sh
     raise RuntimeError("Expected an isolated emulator")
 
 def check_adaptive(port):
-    global report
+    global report, saved_report
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     for phase in ("AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
@@ -396,6 +404,8 @@ def check_adaptive(port):
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")
             report = interactive_report(port)
+            saved_report = report.replace(b"North bridge open", b"Bridge checks underway").replace(
+                b"'Crossings ' + samples.length + ' count '", b"'Saved count '")
             online.set()
         adb("shell", "am", "force-stop", package)
         result = subprocess.check_output([

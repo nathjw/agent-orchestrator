@@ -1,9 +1,10 @@
 import { createPortal } from "react-dom";
+import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
-import { artifactAtPath } from "../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink } from "../../packages/shared/artifacts/links";
+import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
+import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type FileScope, type PairedClient, type Preview, type QueueDownload } from "./client";
 import { instance, useLive } from "./discovery";
@@ -15,7 +16,7 @@ import { ReadingPane, useView, type Scope } from "./Workspace";
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
 	handle: string; project: string; sessionId: string; path: string;
-	pinned?: boolean; instance?: string; artifactId?: string; version?: number; fingerprint?: string;
+	html?: boolean; deliveredVersion?: number; pinned?: boolean; instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
 interface QueueFile { handle: string; generation?: string; download: QueueDownload; invalid?: boolean }
@@ -44,6 +45,21 @@ export function artifactReference(handle: string, link: string, version?: number
 	if (!parsed || version !== undefined && (!Number.isSafeInteger(version) || version < 1)) return;
 	return { handle, project: parsed.projectId === "__standalone__" ? "" : parsed.projectId,
 		sessionId: parsed.sessionId, path: parsed.path, version };
+}
+
+// Only structured artifact outputs may resolve a relative path against
+// the reporting session. Never promote a workspace path or a generic attachment.
+export function ReportChip({ handle, reference, project, sessionId, open, fallback }: {
+	handle: string; reference: string; project?: string; sessionId?: string; open: (target: Artifact) => void; fallback?: ReactNode;
+}) {
+	if (typeof reference !== "string") return fallback;
+	const href = reference.startsWith("ao://") ? reference :
+		sessionId && !reference.includes(":") ? artifactLink(project || "__standalone__", sessionId, reference) : "";
+	const target = artifactReference(handle, href);
+	if (!target || !isHtmlArtifact(target)) return fallback;
+	return <button className="secondary" onClick={() => open(target)}>
+		<FileTextIcon />Preview HTML · {target.sessionId} · {target.path}
+	</button>;
 }
 
 export function sizeLabel(bytes: number) {
@@ -76,7 +92,7 @@ export function ArtifactLinks({ text, handle, open }: { text: string; handle: st
 		if (links.size >= 16) break;
 	}
 	return Array.from(links, ([link, target]) => <button className="secondary" key={link} onClick={() => open(target)}>
-		<FileTextIcon />{target.sessionId} · {target.path}
+		<FileTextIcon />{target.sessionId} · {target.path}{isHtmlArtifact(target) && " · Preview HTML"}
 	</button>);
 }
 
@@ -91,10 +107,17 @@ export async function versions(api: PairedClient, target: Artifact, signal: Abor
 		target.instance && instance(session) !== target.instance) throw missing;
 	const file = target.artifactId ? session.artifactFiles?.find(f => f.id === target.artifactId) :
 		artifactAtPath(session.artifactFiles, target.path);
-	if (!file) throw missing;
+	// A stable ID may follow a rename. A saved HTML reference must never
+	// become a text preview just because the current path changed suffix.
+	if (!file || !session.createdAt || (target.html || isHtmlArtifact(target)) && !isHtmlArtifact(file)) throw missing;
 	const { body } = await api.read("listSessionArtifactVersions", { sessionId, path: file.path }, signal);
 	if (body.path !== file.path || !Array.isArray(body.versions)) throw missing;
-	return { session, path: file.path, artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
+	const html = isHtmlArtifact(file);
+	if (html && body.versions.some((v, i, rows) => !Number.isSafeInteger(v?.version) || v.version < 1 ||
+		i > 0 && rows[i - 1].version <= v.version || !Number.isSafeInteger(v.size) || v.size < 0 ||
+		!/^[0-9a-f]{64}$/.test(v.fileFingerprint))) throw missing;
+	return { session, html, registered: file.registered, size: file.size, path: file.path,
+		artifactId: file.id, owner: instance(session), versions: body.versions, current: file.sha256 };
 }
 
 function errorLabel(error: unknown, saved = false) {
@@ -158,7 +181,7 @@ function usePreview({ api, target, version, tools, onConflict }: {
 	const [data, set] = useState<{ generation: string; key: string; value?: LoadedPreview; error?: string }>();
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
-		if (!api || !local && !saved && !version) return;
+		if (!api || !local && !saved && (!version || isHtmlArtifact(target))) return;
 		const client = api;
 		const controller = new AbortController();
 		const { signal } = controller;
@@ -251,10 +274,12 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 	const file = "file" in target ? undefined : target;
 	const connection = useRef(client?.scope);
 	if (client) connection.current = client.scope;
+	const report = file && (file.html || isHtmlArtifact(file));
 	const history = useLive(file ? api : undefined, file?.project ?? "",
-		JSON.stringify([connection.current, file?.handle, file?.sessionId, file?.path, file?.artifactId, file?.instance]),
-		(client, signal) => versions(client, file!, signal));
+		JSON.stringify([connection.current, file?.handle, file?.project, file?.sessionId, file?.path, file?.artifactId, file?.instance]),
+		(client, signal) => versions(client, file!, signal), { watch: !report });
 	const record = history.value;
+	const html = report || record?.html;
 	const rows = record?.versions ?? [];
 	const current = file && rows.find(row => file.version !== undefined ? row.version === file.version :
 		!(file.fingerprint || record?.current) || row.fileFingerprint === (file.fingerprint || record?.current));
@@ -264,11 +289,13 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 			instance: record.owner, fingerprint: row.fileFingerprint });
 	}
 	useEffect(() => {
-		if (file && pinned && (!file.fingerprint || !file.instance || !file.version)) choose(pinned);
+		if (!html && file && pinned && (!file.fingerprint || !file.instance || !file.version)) choose(pinned);
 	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
-	const preview = usePreview({ api: ready ? api : undefined,
+	const preview = usePreview({ api: ready && !html ? api : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
+	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
+		refresh={history.refresh} select={select} />;
 	const name = "file" in target ? target.name : record?.path ?? target.path;
 	const subtitle = file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
@@ -351,7 +378,8 @@ export function Evidence({ client, target, select, alongside, queue, inline, act
 	client?: PairedClient; target: Target; select: (next?: Target) => void; alongside?: boolean; queue?: QueueSelection;
 }) {
 	const slot = useContext(Companion);
-	const pane = alongside && (slot?.split || slot?.reveal) ? slot.pane : undefined;
+	const native = "sessionId" in target && (target.html || isHtmlArtifact(target));
+	const pane = !native && alongside && (slot?.split || slot?.reveal) ? slot.pane : undefined;
 	const close = () => select(undefined);
 	const latest = useRef(close);
 	latest.current = close;

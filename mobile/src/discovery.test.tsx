@@ -1232,7 +1232,10 @@ it("removes answered request links when the roster becomes idle before the conve
 	vi.useFakeTimers();
 	const { client, respond, calls } = paired();
 	const agent: Session = { ...task, id: "member", taskParentId: task.id, status: "needs_input" };
-	const view = (row: Session) => <Team lead={task} agents={[row]} client={client} nav={{} as Navigation} />;
+	const port = { postMessage: vi.fn(), onmessage: null };
+	const view = (row: Session) => <Workspace handle={client.scope.handle} port={port}>
+		<Team handle={client.scope.handle} lead={task} agents={[row]} client={client} nav={{} as Navigation} />
+	</Workspace>;
 	const app = render(view(agent));
 	const pending = { mode: "chat", sessionId: agent.id, conversationId: "chat", messages: [], turns: [],
 		activities: [{ id: "q", kind: "activity", activityKind: "user_input", status: "pending", summary: "Pick a route" }] };

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type CSSProperties } from "react";
 
 interface Hinge { vertical: boolean; start: number; end: number }
-interface Metrics { scale: number; ime: boolean; hour24?: boolean; hinge?: Hinge | null }
+interface Metrics { scale: number; ime: boolean; hour24?: boolean; reportBeside?: boolean; hinge?: Hinge | null }
 declare global {
 	interface Window { aoWindow?: Metrics }
 }
@@ -26,7 +26,7 @@ export function measure(width: number, height: number, ratio: number, metrics?: 
 		[horizontal ? "gridTemplateRows" : "gridTemplateColumns"]: horizontal ? "calc(" + start + "px - var(--bar)) 1fr" : start + "px 1fr",
 		gap: end - start,
 	} : {};
-	return { safe, grid, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
+	return { safe, grid, reportBeside: !!metrics?.reportBeside, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
 		short: (Number(safe.height) || height) < 410 * scale };
 }
 

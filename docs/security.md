@@ -177,11 +177,15 @@ a text-only Markdown subset. Raster and PDF decoders run in an isolated
 service with no app permissions. Only a bounded rasterized PNG is served once
 to an image element from a random same-origin path.
 
-Task files can open the current registered HTML artifact on explicit request.
+Registered HTML artifacts open on explicit request from Chat, Files, Team,
+Results and workflow evidence. Live links resolve to an exact saved revision.
 Kotlin checks the paired generation, session creation time, project, registration,
 artifact ID and path. It downloads the pinned revision into an unlinked file,
-checks the ETag, length, digest and complete UTF-8, then rechecks the latest
-version and owner. Only the close result or a failure crosses back to React.
+checks the ETag, length, digest and complete UTF-8, then rechecks the owner
+and revision. A live open must also still match the latest file. A saved
+selection stays pinned until changed. The version picker disposes of the
+page before returning to the shell. Planning can verify a delivery without
+opening a page. No HTML bytes cross back to React.
 Each report uses a new WebView and a one-use main-frame response on a
 fresh random .invalid host. The CSP sandbox gives inline scripts an opaque
 origin and DOM storage is disabled. Reports share one dedicated profile

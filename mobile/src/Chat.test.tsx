@@ -1340,7 +1340,7 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	expect(screen.getByText("#12 Footbridge")).toBeVisible();
 	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
 	expect(screen.getByText("Cancelled")).toBeVisible();
-	expect(button("Map preview")).toBeVisible();
+	expect(button(/^Map preview\s*· Preview HTML$/)).toBeVisible();
 	expect(screen.queryByText("Reasoning")).toBeNull();
 	expect(screen.getByText("Reasoning is part of my own prose.")).toBeVisible();
 	expect(screen.queryByText("the map")).toBeNull();
@@ -1394,7 +1394,7 @@ it.each(["retained", "missing", "mismatched"])("honours a %s render revision whe
 	const { state, view, connect, calls } = fixture();
 	const fingerprint = "1".repeat(64);
 	const path = "trail.html";
-	state.session = { ...row, artifactFiles: [{ id: "map", path, sha256: "2".repeat(64) }] } as Session;
+	state.session = { ...row, artifactFiles: [{ id: "map", path, registered: true, size: 12, sha256: "2".repeat(64) }] } as Session;
 	state.chat.activities = [{ kind: "activity", id: "page", sequence: 2, revision: 1, createdAt: "", status: "completed",
 		activityKind: "system", summary: "Map", detail: { event: "render", render: {
 			id: "r", title: "Map", height: 400, path: "/api/v1/sessions/one/renders/r",
@@ -1409,9 +1409,11 @@ it.each(["retained", "missing", "mismatched"])("honours a %s render revision whe
 	await act(async () => calls[0].respond(200, { path, versions }));
 	if (calls[1]?.op === "listSessionArtifactVersions") await act(async () => calls[1].respond(200, { path, versions }));
 	if (availability === "retained") {
-		expect(calls.at(-1)).toMatchObject({ op: "previewVersion", args: { version: 1, fingerprint, path } });
-		await act(async () => calls.at(-1)!.respond(200, { kind: "text", text: "First map" }));
-		expect(screen.getByText("First map")).toBeVisible();
+		expect(calls.at(-1)).toMatchObject({ op: "openHtmlArtifact", args: { projectId: "park", sessionId: "one",
+			artifactId: "map", createdAt: "now", size: 10, saved: true, version: 1, fingerprint, path } });
+		expect(screen.queryByText("Copy")).toBeNull();
+		await act(async () => calls.at(-1)!.respond(200, { closed: true }));
+		expect(screen.queryByRole("dialog")).toBeNull();
 	} else {
 		expect(screen.getByText(/Version 1 is unavailable/)).toBeVisible();
 		expect(calls).toHaveLength(1);

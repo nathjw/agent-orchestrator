@@ -114,6 +114,7 @@ jobs:
           node mobile/discovery.mjs
           node mobile/discovery.mjs --files
           node mobile/discovery.mjs --html
+          node mobile/discovery.mjs --html-routes
           node mobile/discovery.mjs --saved
           node mobile/discovery.mjs --changes
           node mobile/discovery.mjs --team

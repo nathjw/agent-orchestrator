@@ -168,19 +168,32 @@ internal class IsolatedHtmlViewer(
             view.webViewClient = DocumentClient(document, url, { root.removeCallbacks(timeout) }, { finish("VIEWER") })
             val artifact = document.artifact
             val ink = if (artifact.light) Color.rgb(21, 22, 24) else Color.WHITE
+            fun control(label: String, action: () -> Unit) = Button(root.context).apply {
+                text = label
+                isAllCaps = false
+                setTextColor(ink)
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x4499c1ff), null, android.graphics.drawable.ColorDrawable(ink))
+                minWidth = dp(48)
+                minimumWidth = dp(48)
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { action() }
+            }
+            val split = control("") { layout(!beside) }
+            var sharing: Boolean? = null
+            changeLayout = update@{ fits, shared ->
+                split.visibility = if (fits) View.VISIBLE else View.GONE
+                if (sharing == shared) return@update
+                sharing = shared
+                split.text = if (shared) "⤢" else "◫"
+                split.contentDescription = root.context.getString(if (shared) R.string.report_expand else R.string.report_split)
+                shell.importantForAccessibility = if (shared) accessibility else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                shell.focusable = if (shared) focusable else View.NOT_FOCUSABLE
+                shell.isFocusableInTouchMode = shared && touchFocusable
+            }
             val header = LinearLayout(root.context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(Button(context).apply {
-                    text = context.getString(R.string.report_back)
-                    isAllCaps = false
-                    setTextColor(ink)
-                    background = android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(0x4499c1ff), null, android.graphics.drawable.ColorDrawable(ink))
-                    minWidth = dp(48)
-                    minimumWidth = dp(48)
-                    setPadding(dp(10), 0, dp(10), 0)
-                    setOnClickListener { back() }
-                }, -2, -1)
+                addView(control(context.getString(R.string.report_back)) { back() }, -2, -1)
                 addView(TextView(context).apply {
                     text = artifact.path.substringAfterLast('/')
                     textSize = 16f
@@ -189,28 +202,34 @@ internal class IsolatedHtmlViewer(
                     ellipsize = TextUtils.TruncateAt.MIDDLE
                     isAccessibilityHeading = true
                 }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(TextView(context).apply {
-                    text = context.getString(R.string.report_revision, artifact.version)
-                    setTextColor(ink)
-                    setPadding(dp(8), 0, dp(12), 0)
-                })
+                val label = context.getString(if (document.current) R.string.report_current else R.string.report_saved, artifact.version)
+                addView(control(label) { finish("VERSIONS") }.apply {
+                    contentDescription = context.getString(R.string.report_versions, label)
+                }, -2, -1)
+                addView(split, dp(52), -1)
             }
             layer.orientation = LinearLayout.VERTICAL
             layer.setBackgroundColor(if (artifact.light) Color.WHITE else Color.rgb(21, 22, 24))
             layer.addView(header, -1, dp(52))
             layer.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-            // Keep the trusted frame foregrounded to observe disconnect and
-            // revocation. The opaque overlay owns all touch, focus and TalkBack.
+            // Keep the trusted frame foregrounded for disconnect and revocation.
             layer.isClickable = true
             layer.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             shell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             shell.isFocusable = false
             root.addView(layer)
-            geometry.report(layer)
+            layout(false)
             header.getChildAt(0).requestFocus()
             root.postDelayed(timeout, 20000)
             root.postDelayed(expiry, 15 * 60_000L)
             view.loadUrl(url)
+        }
+
+        private var beside = false
+        private lateinit var changeLayout: (Boolean, Boolean) -> Unit
+        private fun layout(shared: Boolean) {
+            beside = shared
+            geometry.report(layer, shared, changeLayout)
         }
 
         fun dp(value: Int) = (value * root.resources.displayMetrics.density).roundToInt()

@@ -10,8 +10,9 @@ import java.nio.charset.CharacterCodingException
 internal data class HtmlArtifact(
     val project: String, val session: String, val createdAt: String, val id: String,
     val path: String, val version: Long, val size: Int, val fingerprint: String, val light: Boolean,
+    val saved: Boolean = false, val verifyOnly: Boolean = false,
 ) {
-    fun checkOwner(body: Map<*, *>) {
+    fun checkOwner(body: Map<*, *>): Boolean {
         val row = body["session"] as? Map<*, *> ?: fail(Status.STALE)
         val files = row["artifactFiles"] as? List<*> ?: fail(Status.STALE)
         val file = files.filterIsInstance<Map<*, *>>().singleOrNull { it["id"] == id || it["path"] == path }
@@ -19,15 +20,21 @@ internal data class HtmlArtifact(
         // Standalone owners omit projectId on the wire. An explicit invalid value must still fail.
         val ownerProject = if ("projectId" in row) row["projectId"] else ""
         if (row["id"] != session || ownerProject != project || row["createdAt"] != createdAt ||
-            file["registered"] != true || file["id"] != id || file["path"] != path ||
-            file["sha256"] != fingerprint || file["size"] != size.toDouble()) fail(Status.STALE)
+            file["registered"] != true || file["id"] != id || file["path"] != path) fail(Status.STALE)
+        val live = file["sha256"] == fingerprint && file["size"] == size.toDouble()
+        if (!saved && !live) fail(Status.STALE)
+        return live
     }
 
-    fun checkVersion(body: Map<*, *>) {
-        // The list contract is newest first. A previous save can have the very same digest.
-        val latest = (body["versions"] as? List<*>)?.firstOrNull() as? Map<*, *> ?: fail(Status.STALE)
-        if (body["path"] != path || latest["version"] != version.toDouble() ||
-            latest["fileFingerprint"] != fingerprint || latest["size"] != size.toDouble()) fail(Status.STALE)
+    fun checkVersion(body: Map<*, *>): Boolean {
+        // Same bytes can be saved twice. Only a deliberate pin may open an older row.
+        val rows = body["versions"] as? List<*> ?: fail(Status.STALE)
+        val row = rows.filterIsInstance<Map<*, *>>().singleOrNull { it["version"] == version.toDouble() }
+            ?: fail(Status.STALE)
+        val latest = rows.first() === row
+        if (body["path"] != path || !saved && !latest ||
+            row["fileFingerprint"] != fingerprint || row["size"] != size.toDouble()) fail(Status.STALE)
+        return latest
     }
 }
 
@@ -55,6 +62,8 @@ internal fun validateHtml(stream: InputStream, work: Work, token: String) {
 // A single unlinked descriptor changes owners only after the entire pinned
 // response, UTF-8 and current registration have been checked.
 internal class HtmlDocument private constructor(val artifact: HtmlArtifact, private val file: RandomAccessFile) : Closeable {
+    var current = false
+        private set
     val stream = object : InputStream() {
         override fun read() = file.read()
         override fun read(bytes: ByteArray, offset: Int, length: Int) = file.read(bytes, offset, length)
@@ -74,7 +83,7 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
                 check(result["body"] as Map<*, *>)
                 return null
             }
-            read("getSession", session, artifact::checkOwner)?.let { return it }
+            read("getSession", session) { artifact.checkOwner(it) }?.let { return it }
             val file = scratch(dir)
             var transferred = false
             try {
@@ -85,8 +94,11 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
                 validateHtml(page.stream, work, host.token)
                 file.seek(0)
                 // Detect replacement or a new save during a slow transfer.
-                read("listSessionArtifactVersions", session + ("path" to artifact.path), artifact::checkVersion)?.let { return it }
-                read("getSession", session, artifact::checkOwner)?.let { return it }
+                var latest = false
+                read("listSessionArtifactVersions", session + ("path" to artifact.path)) {
+                    latest = artifact.checkVersion(it)
+                }?.let { return it }
+                read("getSession", session) { page.current = artifact.checkOwner(it) && latest }?.let { return it }
                 work.check()
                 ready(page)
                 transferred = true

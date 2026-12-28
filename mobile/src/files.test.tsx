@@ -470,3 +470,71 @@ it("moves a single raster between a sheet, inline reader and companion portal", 
 	}
 	expect(calls.map(c => c.op)).toEqual(["previewLocal"]);
 });
+
+it("keeps saved HTML scoped to the owner and generation across reconnect, including standalone owners", async () => {
+	const path = "lab #1/Bridge ?%23.HtM";
+	const url = artifactLink("__standalone__", "child", path);
+	const calls: Array<{ handle: string; generation: string; args: object; finish: () => void }> = [];
+	function host(handle: string, generation: string, createdAt: string) {
+		const fingerprint = (handle === "home" ? "a" : "b").repeat(64);
+		const port: NativePort = { onmessage: null, postMessage(raw) {
+			const request = JSON.parse(raw);
+			const reply = (body: unknown) => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+				data: JSON.stringify({ ...request, status: 200, body }),
+			})));
+			if (request.op === "getSession") return reply({ session: { id: "child", createdAt, artifactFiles: [
+				{ path, id: "stable", kind: "file", size: 10, registered: true, sha256: "2".repeat(64) },
+			] } });
+			if (request.op === "listSessionArtifactVersions") return reply({ path, versions: [
+				{ version: 2, fileFingerprint: "2".repeat(64), size: 10 }, { version: 1, fileFingerprint: fingerprint, size: 8 },
+			] });
+			if (request.op === "cancel") return;
+			calls.push({ ...request, finish: () => reply({ closed: true }) });
+		} };
+		const client = new PairedClient(port, { handle, generation }, vi.fn());
+		const target = artifactReference(handle, url, 1)!;
+		return <Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>;
+	}
+	const app = render(host("home", "1", "old"));
+	fireEvent.click(screen.getByText("Read"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	app.rerender(host("home", "2", "old"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	for (const [index, call] of calls.entries()) expect(call).toMatchObject({ op: "openHtmlArtifact",
+		handle: "home", generation: String(index + 1), args: { projectId: "", sessionId: "child", createdAt: "old",
+			artifactId: "stable", path, version: 1, saved: true, size: 8, fingerprint: "a".repeat(64) } });
+	await act(async () => calls[0].finish());
+	expect(screen.getByRole("dialog")).toBeVisible();
+	app.rerender(host("home", "3", "replacement"));
+	await screen.findByText(/saved revision changed/);
+	expect(calls).toHaveLength(2);
+	app.rerender(host("office", "4", "other"));
+	fireEvent.click(screen.getByText("Read"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	expect(calls[2]).toMatchObject({ op: "openHtmlArtifact", handle: "office", generation: "4",
+		args: { path, sessionId: "child", version: 1, createdAt: "other", fingerprint: "b".repeat(64) } });
+	await act(async () => calls[1].finish());
+	expect(screen.getByRole("dialog")).toBeVisible();
+	expect(document.querySelector("iframe, pre, .source")).toBeNull();
+	await act(async () => calls[2].finish());
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each(["unregistered", "oversized", "ambiguous", "empty", "renamed"])("fails closed for %s HTML", async problem => {
+	const target = { ...artifactReference(handle, artifactLink("lab", "archived", "report.html"), 1)!, artifactId: "stable" };
+	const path = problem === "renamed" ? "report.txt" : target.path;
+	const version = { version: 1, fileFingerprint: "1".repeat(64), size: problem === "oversized" ? 16777217 : problem === "empty" ? 0 : 12 };
+	const { client, calls } = paired(op => {
+		if (op === "getSession") return { body: { session: { projectId: "lab", id: "archived", createdAt: "one",
+			artifactFiles: [{ path, id: "stable", registered: problem !== "unregistered" }] } } };
+		if (op === "listSessionArtifactVersions") return { body: { path, versions: problem === "ambiguous" ? [version, version] : [version] } };
+		return { body: { kind: "text", text: "<script>never display this</script>" } };
+	});
+	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByRole("alert");
+	expect(screen.getByText("Retry preview")).toBeVisible();
+	expect(calls.every(({ op }) => ["getSession", "listSessionArtifactVersions"].includes(op))).toBe(true);
+	expect(document.querySelector("iframe, .source")).toBeNull();
+	expect(document.body).not.toHaveTextContent("never display this");
+});

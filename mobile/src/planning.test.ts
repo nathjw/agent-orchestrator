@@ -116,3 +116,24 @@ it("resolves the exact completed assistant turn and rejects another conversation
 	chat.conversationId = "new";
 	expect((await check()).error).toBeTruthy();
 });
+
+it("verifies delivered HTML for acceptance without opening the viewer or reading text", async () => {
+	const ref = { ...file, reference: "charts/bridge.HTM" };
+	const owner = { ...lead, taskParentId: lead.id, id: "reader",
+		artifactFiles: [{ id: ref.artifactId, path: ref.reference, registered: true, size: 200000 }] };
+	const read = vi.fn(async (op: string) => ({ body: op === "getSession" ? { session: owner } :
+		op === "listSessionArtifactVersions" ? { path: ref.reference, versions: [{ version: 2, size: 200000, fileFingerprint: ref.fingerprint }] } :
+			{ verified: true } }));
+	const api = { read, scope: { handle: "phone" } } as unknown as PairedClient;
+	const signal = new AbortController().signal;
+	const checks = await inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, signal);
+	expect(read.mock.calls.map(([op]) => op)).toEqual(["getSession", "listSessionArtifactVersions"]);
+	expect(await verifyFiles(api, checks, signal)).toBeUndefined();
+	expect(read).toHaveBeenLastCalledWith("openHtmlArtifact", { projectId: "lab", sessionId: "reader",
+		createdAt: owner.createdAt, artifactId: ref.artifactId, path: ref.reference, version: 2, size: 200000,
+		fingerprint: ref.fingerprint, light: false, saved: true, verifyOnly: true }, signal);
+	owner.artifactFiles[0].path = "renamed.txt";
+	const [changed] = await inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, signal);
+	expect(changed.error).toBeTruthy();
+	expect(changed.file).toBeUndefined();
+});

@@ -6,6 +6,7 @@ import { confirmed, targets } from "../../frontend/src/renderer/lib/workflow-act
 import type { Card, Run, Step } from "../../frontend/src/renderer/lib/workflow-run";
 import type { Session } from "./client";
 import { taskRoute, title } from "./discovery";
+import { WorkflowLinks } from "./FileScreens";
 import { Sheet } from "./Surface";
 import { Companion, type Navigation } from "./Shell";
 import { ReadingPane, useView, type Scope } from "./Workspace";
@@ -19,12 +20,14 @@ export function context(step: Step) {
 
 export function Pins({ step }: { step: Step }) {
 	return <>
+		<WorkflowLinks refs={step.presented ? [step.presented] : []} />
+		<WorkflowLinks text={step.detail} />
 		{[...targets(step)].map(([url, head]) => <p key={url}>{url} · {head || "Revision unavailable"}</p>)}
 		{step.kind !== "human" && step.inputVersions?.map((v, i) => <small key={i}>{v.input} · {v.id} · {v.version ? "v" + v.version : "Version unavailable"}</small>)}
 		{step.detail && !step.decision && <div className="source">{step.detail}</div>}
 		{(step.evidence || step.request || step.subjects?.length) && <details>
 			<summary>Original request and evidence</summary>
-			{step.request && <div className="source">{step.request}</div>}
+			{step.request && <><WorkflowLinks text={step.request} /><div className="source">{step.request}</div></>}
 			{step.subjects?.map((s, i) => <p key={i}>{s.scope} · {s.identity} · v{s.version}</p>)}
 			<small>{step.effectKey} {step.evidence} {step.sourceEvidence}</small>
 		</details>}
@@ -94,7 +97,7 @@ export function Documents({ step, run, scope, pane, beside, dismiss }: {
 					{!full && <button className="ghost" ref={opener} onClick={() => setMode("full")}>Expand evidence</button>}
 				</div>
 				{both && tab === "Changes" ? <Changes previous={previous.content} current={candidate.content} /> :
-					<div className="source">{file.content}</div>}
+					<><WorkflowLinks text={file.content} /><div className="source">{file.content}</div></>}
 				{feedback?.map(s =>
 					<div key={s.effectKey} data-anchor={s.effectKey}><strong>Previous decision · {s.decision!.choice}</strong>
 						{s.decision!.notes && <div className="prose">{s.decision!.notes}</div>}</div>)}
@@ -150,7 +153,7 @@ export function RecordDetails({ card, lead, agents, nav }: {
 			{(["candidate", "previous", "plan"] as const).map(field => s[field] && <details key={field}>
 				<summary>{field === "plan" ? s.planApproved ? "Approved plan" : "Provided plan" :
 					field === "candidate" ? "Candidate" : "Previous version"}</summary>
-				<small>{s[field].version}</small><div className="source">{s[field].content}</div>
+				<small>{s[field].version}</small><WorkflowLinks text={s[field].content} /><div className="source">{s[field].content}</div>
 			</details>)}
 		</>}
 	</section>;
