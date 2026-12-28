@@ -209,11 +209,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const running = controls && activeTurn(controls.snapshot);
 	const busy = running || controls?.snapshot.controller === "busy";
 	const label = busy ? "Queue message" : "Send message";
-	function clear() {
+	function clearDraft() {
 		dispose(address, files);
 		change(undefined);
 		setDraft(undefined);
-		save(undefined);
 		controls?.removeQuote();
 	}
 	const selection = files.map(f => local(f) ? f.id : f.path);
@@ -221,25 +220,26 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const payload = JSON.stringify([scope, prompt, "", "planning", "", selection, ...(quote ? [quote] : [])]);
 	const current = useRef(payload);
 	current.current = payload;
-	// A receipt can arrive through history after cancellation or recreation.
-	// Compare the editable copy again after hashing, including the quote and file identities.
+	// History and explicit lookup confirm the same receipt. Only remove the
+	// matching phone copy, and never retire a separate send's request ID.
+	function confirmReceipt(receipt: Intent, hash: string) {
+		if (receipt.hash === hash && current.current === payload) clearDraft();
+		if (receipt === savedGuidance) saveGuidance(undefined);
+		else save(undefined);
+	}
 	useEffect(() => {
-		if (!controls || sending || !attempt || !recorded(controls.snapshot, attempt.id)) return;
+		if (!controls || sending) return;
+		const receipt = [attempt, savedGuidance].find(item => item && recorded(controls.snapshot, item.id));
+		if (!receipt) return;
 		let live = true;
 		void digest(payload).then(hash => {
 			if (!live || active.current) return;
-			if (hash === attempt.hash && current.current === payload) clear();
-			else save(undefined);
-			report("");
-			controls.echo({ id: attempt.id, text: "", status: "Message recorded" });
+			confirmReceipt(receipt, hash);
+			if (!attempt || receipt === attempt) report("");
+			controls.echo({ id: receipt.id, text: "", status: "Message recorded" });
 		});
 		return () => { live = false; };
-	}, [controls?.snapshot, sending, attempt, payload]);
-	// An older receipt can settle independently of a new reply, even when
-	// the new submission is itself awaiting confirmation.
-	useEffect(() => {
-		if (controls && savedGuidance && recorded(controls.snapshot, savedGuidance.id)) saveGuidance(undefined);
-	}, [controls?.snapshot, savedGuidance]);
+	}, [controls?.snapshot, sending, attempt, savedGuidance, payload]);
 	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt && !savedGuidance) return null;
 	const readOnly = !!closed;
 	const oversized = tooLong(prompt, true, files);
@@ -269,9 +269,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 					{ sessionId: scope.owner, clientMessageId: recovery.id, text: "", recoverOnly: true }, client.version, controller.signal);
 				if (!body.providerTurnId) throw new Error("UNCERTAIN");
 				if (controller.signal.aborted) return;
-				if (recovery === savedGuidance) saveGuidance(undefined);
-				else if (retry && current.current === payload) clear();
-				else save(undefined);
+				confirmReceipt(recovery, hash);
 				controls?.echo({ id: recovery.id, text: "", status: "Guidance accepted", activityId: body.activityId });
 				return;
 			}
@@ -292,9 +290,10 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 				}, controller.signal);
 			if (controller.signal.aborted) return;
 			if (current.current === payload) {
-				clear();
+				clearDraft();
 				expand(false);
-			} else save(undefined);
+			}
+			save(undefined);
 			controls?.echo({ ...echo, status: result.notice, queued: result.queued, turnId: result.turnId });
 		} catch (error) {
 			if (!controller.signal.aborted && error instanceof HostError) {
@@ -384,7 +383,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 		</Sheet>}
 		{viewer}
 		{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}
-			confirm={() => { clear(); confirmDiscard(false); review(false); }}>
+			confirm={() => { clearDraft(); save(undefined); confirmDiscard(false); review(false); }}>
 			Your unsaved edits and file selections will be lost.
 		</Confirmation>}
 	</>;

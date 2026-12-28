@@ -156,7 +156,7 @@ class ViewStore {
 		// lands. A crash between commits can leave a receipt, never a
 		// previously submitted draft with its request identity stripped.
 		if (this.drafts.legacy || this.drafts.atRisk && value === undefined &&
-			(name.endsWith('"intentId"]') || name.endsWith('"attempt"]'))) this.deferred = true;
+			(name.endsWith('"intentId"]') || name.endsWith('"guidanceReceipt"]') || name.endsWith('"attempt"]'))) this.deferred = true;
 		if (this.deferred) return;
 		this.checkpoint();
 	};

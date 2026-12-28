@@ -110,7 +110,15 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 	for (const seq of [...needed].sort((a, b) => b - a)) {
 		if (!needed.has(seq)) continue;
 		if (budget-- <= 0) break;
-		const range = await page(seq + 1);
+		let range: Conversation;
+		try {
+			range = await page(seq + 1);
+		} catch (error) {
+			// Even one message with its activities can exceed the bridge limit.
+			// Keep the usable head and leave this range unverified for refresh.
+			if (error instanceof HostError && error.failure === "LIMIT") continue;
+			throw error;
+		}
 		if (identity(range) !== identity(next)) throw new HostError("getSessionConversation", 409);
 		for (const m of range.messages) if (needed.delete(m.sequence)) messages.set(m.id, m);
 		// Sequences absent inside this authoritative range were removed.

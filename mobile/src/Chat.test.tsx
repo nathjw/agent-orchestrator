@@ -26,18 +26,24 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
-	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined, earlier: undefined as ((before: number) => Conversation) | undefined };
+	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined,
+		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { state.saved = request.workspace; return; }
-		const respond = (status: number, body: object) => {
-			const data = JSON.stringify({ ...request, status, body });
+		const respond = (status: number, body: object, failure?: string) => {
+			const data = JSON.stringify({ ...request, status, body, failure });
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSession") respond(200, { session: row });
-		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence ? state.earlier?.(request.args.beforeSequence) ?? state.page ?? state.chat : state.chat);
+		else if (request.op === "getSessionConversation") {
+			const { beforeSequence, limit } = request.args;
+			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
+			if (range === "LIMIT") respond(0, {}, range);
+			else respond(200, range ?? state.chat);
+		}
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
 	let generation = 0;
@@ -250,18 +256,20 @@ it("sends the rendered excerpt when tapping Quote without selecting text", async
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
 });
 
-async function upgraded(migrated = false) {
+async function upgraded(migrated = false, attached = false) {
 	const f = fixture();
 	const version = JSON.stringify(["main", null]);
 	const instance = JSON.stringify(["one", "now"]);
 	const scope = { project: "park", owner: "one", instance, kind: "chat", draft: "reply", version };
 	const key = (name: string) => JSON.stringify(["park", instance, "one", "chat/reply", version, name]);
-	const hash = await digest(JSON.stringify([scope, "Go north", "", "planning", "", []]));
+	const files = attached ? [{ name: "map.png", path: "map.png", bytes: 52, mimeType: "image/png" }] : [];
+	const hash = await digest(JSON.stringify([scope, "Go north", "", "planning", "", files.map(f => f.path)]));
 	const draft = { text: "Go north", start: 0, end: 0, top: 0, direction: "none" };
 	if (migrated) phone.set("test", { [key("draft")]: JSON.stringify(draft) });
 	f.state.saved = JSON.stringify({ v: 1, handle: "test", entries: [
 		[key("intentId"), { id: "old", hash, steer: true }],
 		...(migrated ? [] : [[key("draft"), draft]]),
+		...(attached ? [[key("files"), files]] : []),
 	] });
 	f.state.chat.turns = [running];
 	f.state.chat.capabilities = ["steer"];
@@ -962,6 +970,68 @@ it("never resends unchanged guidance as a separate reply", async () => {
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go north");
 });
 
+function acceptGuidance(chat: Conversation) {
+	chat.activities.push({ id: "receipt", kind: "activity", activityKind: "system", status: "completed",
+		sequence: ++chat.latestSequence, revision: 1, createdAt: "", summary: "Steered",
+		detail: { event: "steer", clientMessageId: "old", text: "Accepted guidance" } });
+}
+
+it.each(["history", "lookup"])("never resends unchanged guidance after late acceptance via %s", async path => {
+	const { state, calls, view, connect } = await upgraded(false, path === "history");
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Start separate reply" }));
+	let finishDeletion!: () => void;
+	const deletion = new Promise<void>(resolve => { finishDeletion = resolve; });
+	if (path === "history") {
+		delayed.set("test", deletion);
+		expect(button("1 file · map.png")).toBeVisible();
+		acceptGuidance(state.chat);
+		act(() => client.invalidate());
+		await screen.findByText("Accepted guidance", {}, { timeout: 2000 });
+	} else {
+		fireEvent.click(button("More"));
+		fireEvent.click(button("Check guidance receipt"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0].args).toMatchObject({ clientMessageId: "old", recoverOnly: true });
+		delayed.set("test", deletion);
+		await act(async () => calls[0].respond(202, { providerTurnId: "live" }));
+	}
+	act(() => client.reconciled(client.version));
+	await waitFor(() => expect(screen.getByLabelText(/^Message Codex/)).toHaveValue(""));
+	expect(screen.queryByLabelText("1 file · map.png")).toBeNull();
+	// A restart during deletion must still recover the original receipt.
+	expect(state.saved).toContain("guidanceReceipt");
+	await act(async () => finishDeletion());
+	await waitFor(() => expect(state.saved).not.toContain("guidanceReceipt"));
+	expect(JSON.stringify(phone.get("test"))).not.toMatch(/Go north|map.png/);
+	expect(button("Queue message")).toBeDisabled();
+	fireEvent.click(button("Queue message"));
+	expect(calls.filter(c => c.op === "sendSessionConversationMessage")).toHaveLength(0);
+});
+
+it("keeps a separate send and its retry ID when old guidance lands mid-flight", async () => {
+	const { state, calls, view, connect } = await upgraded();
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Start separate reply" }));
+	text("New direction");
+	fireEvent.click(button("Queue message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	acceptGuidance(state.chat);
+	act(() => client.invalidate());
+	await screen.findByText("Accepted guidance", {}, { timeout: 2000 });
+	await act(async () => calls[0].respond(500, {}));
+	act(() => client.reconciled(client.version));
+	await waitFor(() => expect(state.saved).not.toContain("guidanceReceipt"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("New direction");
+	fireEvent.click(button("Retry · Queue message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args).toEqual(calls[0].args);
+	expect(calls[1].args.clientMessageId).not.toBe("old");
+	await act(async () => calls[1].respond(202, { state: "queued", turnId: "fresh" }));
+});
+
 it("leaves a Desktop image-only edit queued for normal delivery", async () => {
 	const { state, view, connect } = fixture();
 	addQueue(state.chat);
@@ -1005,4 +1075,47 @@ it.each(["delivered", "cancelled"])("verifies a %s prompt after a burst exhausts
 	if (outcome === "delivered") expect(await screen.findByText("Delivered prompt")).toBeVisible();
 	expect(screen.queryByText("Same text")).toBeNull();
 	expect(screen.getByText("First reply")).toBeVisible();
+});
+
+it("keeps the live thread usable when an off-page prompt exceeds every page size", async () => {
+	const { calls, state, view, connect } = fixture();
+	addQueue(state.chat);
+	const older = structuredClone(state.chat);
+	state.chat.messages = [state.chat.messages[2], message(4, "Live answer")];
+	Object.assign(state.chat, { oldestSequence: 3, latestSequence: 4, hasMoreBefore: true });
+	const sizes: number[] = [];
+	state.earlier = (_, limit) => { sizes.push(limit); return "LIMIT"; };
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Live answer");
+	expect(sizes).toEqual([12, 4, 1]);
+	text("Independent draft");
+	expect(button("Queue message")).toBeEnabled();
+	fireEvent.click(screen.getByRole("button", { name: /^Show 2 queued/ }));
+	expect(screen.getByText(/Queue details unverified/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: /^Steer/ })).toBeNull();
+	expect(calls).toHaveLength(0);
+	state.earlier = () => older;
+	act(() => { client.invalidate(); client.reconciled(client.version); });
+	await screen.findByRole("button", { name: "Steer through message 2" }, { timeout: 2000 });
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Independent draft");
+});
+
+it("carries oversized departures into the next successful refresh", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	const client = connect();
+	render(view(client));
+	await screen.findByRole("button", { name: /^Show 2 queued/ });
+	const old = state.chat;
+	state.chat = { ...snapshot(), hasMoreBefore: true, oldestSequence: 4, latestSequence: 4, messages: [message(4, "New answer")] };
+	state.earlier = () => "LIMIT";
+	act(() => client.invalidate());
+	await screen.findByText("New answer", {}, { timeout: 2000 });
+	expect(screen.queryByText("Same text")).toBeNull();
+	expect(screen.queryByRole("button", { name: /^Show 2 queued/ })).toBeNull();
+	state.earlier = () => ({ ...snapshot(), messages: [old.messages[0], { ...old.messages[1], text: "Delivered" }] });
+	act(() => client.invalidate());
+	await screen.findByText("Delivered", {}, { timeout: 2000 });
+	expect(screen.queryByText("Same text")).toBeNull();
 });
