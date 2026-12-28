@@ -584,7 +584,8 @@ it("keeps pending details scoped after disconnect and ignores a late result from
 
 it("keeps the exact archived queue choice valid and out of new task choices", async () => {
 	const archived = { ...definition("team.release@7", true, "implementation"), family: { ...family, archived: true, name: "Old release" } };
-	api.get.mockImplementation(async (_, id) => id ? { data: { ...catalogue, archived: [archived] } }
+	const builtIn = definition("ao.implementation@1", true, "implementation");
+	api.get.mockImplementation(async (_, id) => id ? { data: { ...catalogue, definitions: [builtIn], archived: [archived] } }
 		: { data: { types: [{ type: "implementation" }] } });
 	api.post.mockResolvedValue({ data: { definition: archived } });
 	const onChange = vi.fn();
@@ -595,7 +596,7 @@ it("keeps the exact archived queue choice valid and out of new task choices", as
 	await screen.findByText("Archived");
 	const fields = screen.getAllByRole("button", { name: "Workflow" });
 	expect(fields[0]).toHaveValue(archived.ref);
-	expect(fields[1]).toHaveValue("");
+	expect(fields[1]).toHaveValue(builtIn.ref);
 	expect(screen.queryByText(/does not support/)).toBeNull();
 	expect(onChange).not.toHaveBeenCalled();
 });

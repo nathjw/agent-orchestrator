@@ -47,6 +47,8 @@ func TestSeedRecordPreservesAutomationRunIdentity(t *testing.T) {
 }
 
 type fakeStore struct {
+	// The background launch can publish progress while Spawn commits the workflow.
+	provisionMu                        sync.Mutex
 	cleanupMu                          sync.Mutex
 	cleanupFacts                       map[domain.SessionID]domain.SessionCleanupRecord
 	sessions                           map[domain.SessionID]domain.SessionRecord
@@ -307,6 +309,8 @@ func (f *fakeStore) SetSessionProvisionState(_ context.Context, id domain.Sessio
 }
 
 func (f *fakeStore) SetSessionProvisionSteps(_ context.Context, id domain.SessionID, steps []domain.SessionProvisionStep, now time.Time) error {
+	f.provisionMu.Lock()
+	defer f.provisionMu.Unlock()
 	rec, ok := f.sessions[id]
 	if !ok {
 		return nil

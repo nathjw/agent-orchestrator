@@ -11,6 +11,8 @@ export function launchHost() {
 		taskType, ref, published: true, revision: 3, family: { name, description },
 		requirements: { question: { type: "Text", nonBlank: true }, evidence: { type: "Artifact[]", minItems } },
 	}));
+	// The workday fixture pins this panel to the revision from the Go inspection.
+	const design = workflows.find(w => w.ref === "field.design@2");
 	workflows.push({ ...workflows[1], ref: "lab.research-brief@3", family: { name: "Research brief" },
 		requirements: { question: { type: "Text", nonBlank: true }, documents: { type: "Artifact[]", minItems: 2 } } });
 	workflows.push({ taskType: "implementation", ref: "ao.implementation@1", published: true, revision: 1,
@@ -18,7 +20,7 @@ export function launchHost() {
 	const reviewers = [{ harness: "codex" }, { harness: "claude-code" }];
 	const agents = reviewers.map(({ harness }) => ({ id: harness, installation: { state: "installed" },
 		authentication: { state: "authorized" }, effectiveReadiness: "ready" }));
-	window.launchLab = { workflows, reviewers, login: "field-review", worker: "codex",
+	window.launchLab = { workflows, design, reviewers, login: "field-review", worker: "codex",
 		memories: { status: "available", source: "host", key: "c".repeat(64) }, writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
@@ -42,7 +44,7 @@ export function launchHost() {
 			lab.checks.push(args);
 			const definition = workflows.find(w => w.ref === args.workflowRef);
 			return finish({ definition, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
-				maxTurns: 4, ...(args.workflowRef === "field.design@2" && { panel: { active: true, matches: true, key: "panel", reviewers },
+				maxTurns: 4, ...(definition === design && { panel: { active: true, matches: true, key: "panel", reviewers },
 					workflowPublisher: { id: 14, login: lab.login }, humanSteps: ["approve-design"] }) });
 		}
 		if (op === "spawnSession") {

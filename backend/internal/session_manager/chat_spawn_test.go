@@ -2146,6 +2146,8 @@ func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T)
 }
 
 func (s *fakeStore) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
+	s.provisionMu.Lock()
+	defer s.provisionMu.Unlock()
 	rec := s.sessions[id]
 	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil
 	rec.WorkflowLaunch.Brief = brief
