@@ -210,7 +210,8 @@ export function TaskList({ project, client, nav, attention }: Props) {
 					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
 				</button>;
 			})}
-			{more && <button className="secondary" disabled={!query.verified || paging} aria-busy={paging} onClick={() => {
+			{more && <button className="secondary" data-destination={JSON.stringify(["more", listScope, query.value?.pages])}
+				disabled={!query.verified || paging} aria-busy={paging} onClick={() => {
 				setBatch(query.value!.pages); loadMore();
 			}}>Load more</button>}
 		</ReadingPane>

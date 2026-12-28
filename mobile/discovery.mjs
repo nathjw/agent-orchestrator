@@ -250,7 +250,13 @@ try {
 					agentCreated: row.createdAt, title: row.displayName, chat: true };
 				const event = args.view === "attention" ? { kind: "approval", ref: "permit" } :
 					{ kind: "needs_input", ref: "question", updated: row.updatedAt, status: "unread" };
-				return reply({ status: 200, body: { hasMore: busy && args.page < 5, entries: [{ ...entry, ...event }] } });
+				const entries = [{ ...entry, ...event }];
+				const extra = busy && args.view === "attention" && window.extraRequests >= args.page;
+				if (extra) {
+					const added = requests[5 - args.page];
+					entries.push({ ...entry, ...event, task: added.id, agent: added.id, title: added.displayName });
+				}
+				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;

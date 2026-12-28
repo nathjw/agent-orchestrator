@@ -111,8 +111,10 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
 				</button>;
 			})}
-			{query.previous && <button className="secondary" disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}>Earlier pages</button>}
-			{query.value?.more && <button className="secondary" disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.more}>
+			{query.previous && <button className="secondary" data-destination={JSON.stringify(["previous", project, activity, query.value?.pages])}
+				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}>Earlier pages</button>}
+			{query.value?.more && <button className="secondary" data-destination={JSON.stringify(["more", project, activity, query.value?.pages])}
+				disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.more}>
 				Partial count · Load more {activity ? "activity" : "requests"}</button>}
 			{!activity && (other.length === 1 ? links("list") : other.length > 1 &&
 				<details className="other-projects"><summary>{other.length} other projects need you</summary>{links("list")}</details>)}
