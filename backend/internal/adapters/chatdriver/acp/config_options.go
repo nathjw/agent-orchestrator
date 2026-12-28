@@ -218,21 +218,32 @@ func (c *conversation) configOptionOffers(id, value string) (offered, known bool
 	return false, false
 }
 
-// configOptionValueNamed is the value of the choice shown under name, or "".
-func (c *conversation) configOptionValueNamed(id, name string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i := range c.configOptions {
-		if c.configOptions[i].ID != id {
-			continue
-		}
-		for _, choice := range c.configOptions[i].Choices {
-			if strings.EqualFold(strings.TrimSpace(choice.Name), name) {
+// ResolveValue prefers the exact ID. Only a binding-supplied name can
+// resolve a pinned version to an alias in the provider's current catalog.
+func (o SessionOption) ResolveValue(selector ports.ChatConfigOption) string {
+	if selector.ID == o.ID && selector.Type == ports.ChatConfigOptionSelect && o.Name != "" && !choiceOffered(selector.Choices, o.Value) {
+		for _, choice := range selector.Choices {
+			if choice.Value != "" && strings.EqualFold(strings.TrimSpace(choice.Name), o.Name) {
 				return choice.Value
 			}
 		}
 	}
-	return ""
+	return o.Value
+}
+
+func (c *conversation) ResolveModelOption(model string, selector ports.ChatConfigOption) string {
+	c.mu.Lock()
+	optionsFor := c.optionsFor
+	legacy := c.legacyModel && !c.modelConfigOption
+	c.mu.Unlock()
+	if optionsFor != nil && !legacy {
+		for _, option := range optionsFor(ports.ChatTurnSettings{Model: model}) {
+			if option.ID == "model" && option.Value != "" {
+				return option.ResolveValue(selector)
+			}
+		}
+	}
+	return model
 }
 
 // configOptionCurrent is a select option's current value, or "" when the

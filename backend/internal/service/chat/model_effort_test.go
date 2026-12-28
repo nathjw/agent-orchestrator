@@ -371,3 +371,60 @@ func TestAndroidProviderSelection(t *testing.T) {
 		})
 	}
 }
+
+type pinnedClaude struct{ providerSelectors }
+
+func (c pinnedClaude) ListConfigOptions(ctx context.Context) ([]ports.ChatConfigOption, error) {
+	options, err := c.providerSelectors.ListConfigOptions(ctx)
+	options[0].Choices = append(options[0].Choices, ports.ChatConfigOptionChoice{Value: "opus", Name: "Opus 5.5"})
+	return options, err
+}
+
+func (c pinnedClaude) ResolveModelOption(model string, selector ports.ChatConfigOption) string {
+	if model == "claude-opus-5-5" && selector.ID == "model" {
+		return "opus"
+	}
+	return model
+}
+
+func TestAndroidPinnedModelEffort(t *testing.T) {
+	ctx := t.Context()
+	driver := pinnedClaude{providerSelectors{&claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "opus", effort: "high"}}}
+	driver.setCapabilities(ports.ChatCapabilities{ports.ChatCapabilityConfigOptions: true})
+	h := newHarnessWithConversationAndStoreForHarness(t, driver, func(st *sqlite.Store) chat.Store { return st }, domain.HarnessClaudeCode)
+	pin := func(model string) chat.ModelEffort {
+		t.Helper()
+		settings := h.ctrl.Settings()
+		settings.Model = model
+		if _, err := h.svc.SetTurnSettings(ctx, testSession, settings); err != nil {
+			t.Fatal(err)
+		}
+		view, err := h.svc.ModelEffort(ctx, testSession, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	const full = "claude-opus-5-5"
+	alias := pin("opus")
+	view := pin(full)
+	if view.Model != "opus" || view.ReasoningEffort != "high" || len(view.Options) != 2 {
+		t.Fatalf("pinned model lost its matching selector: %q/%q (%d options)", view.Model, view.ReasoningEffort, len(view.Options))
+	}
+	low := "low"
+	change := chat.ModelEffortChange{Revision: alias.Revision, ReasoningEffort: &low}
+	if _, err := h.svc.ModelEffort(ctx, testSession, &change); !errors.Is(err, chat.ErrModelEffortChanged) || len(driver.calls) != 0 {
+		t.Fatalf("stale alias accepted: %v, %v", err, driver.calls)
+	}
+	change.Revision = view.Revision
+	updated, err := h.svc.ModelEffort(ctx, testSession, &change)
+	if err != nil || updated.Model != "opus" || updated.ReasoningEffort != low || len(driver.calls) != 1 || driver.calls[0] != "effort:low" {
+		t.Fatalf("effort-only edit: %v, %v", err, driver.calls)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := driver.sentMessages()[0].Settings; sent.Model != full || sent.Effort != low || h.ctrl.Settings().Model != full {
+		t.Fatalf("lost pinned model on dispatch: %+v", sent)
+	}
+}

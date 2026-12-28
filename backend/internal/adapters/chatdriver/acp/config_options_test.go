@@ -200,3 +200,29 @@ func TestAndroidEarlyEffort(t *testing.T) {
 		c.replaceConfigOptions(catalog)
 	}
 }
+
+func TestAndroidModelOptionDispatch(t *testing.T) {
+	const pinned = "claude-opus-5-5"
+	selector := ports.ChatConfigOption{
+		ID: "model", Type: ports.ChatConfigOptionSelect, Current: ports.ChatConfigOptionValue{Select: "opus"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "opus", Name: " Opus 5.5 "}},
+	}
+	c := &conversation{
+		sessionID: "test", configOptions: []ports.ChatConfigOption{selector},
+		optionsFor: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model, Name: "Opus 5.5"}}
+		},
+	}
+	var resolver ports.ChatModelOptionResolver = c
+	if got := resolver.ResolveModelOption(pinned, selector); got != selector.Current.Select {
+		t.Fatalf("picker resolved %q", got)
+	}
+	// Dispatch must recognize the already-selected alias without a setter.
+	if err := c.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Model: pinned}); err != nil {
+		t.Fatal(err)
+	}
+	c.legacyModel = true
+	if got := resolver.ResolveModelOption(pinned, selector); got != pinned {
+		t.Fatalf("legacy selector incorrectly resolved %q", got)
+	}
+}

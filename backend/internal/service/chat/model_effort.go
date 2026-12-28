@@ -120,9 +120,15 @@ func (c *Controller) modelEffort(ctx context.Context, rec domain.SessionRecord) 
 		for _, o := range view.Options {
 			if o.ID == "model" {
 				providerModel = true
-				if settings.Model == "" {
+				model := settings.Model
+				if resolver, ok := config.(ports.ChatModelOptionResolver); ok && model != "" {
+					model = resolver.ResolveModelOption(model, o)
+				}
+				if settings.Model == "" || model == o.Current.Select {
+					// Display the provider choice while keeping the full pin in
+					// the revision and the stored next-turn settings.
 					view.Model = o.Current.Select
-				} else if settings.Model != o.Current.Select {
+				} else {
 					unconfirmed = true
 				}
 			} else if settings.ReasoningEffort == "" {

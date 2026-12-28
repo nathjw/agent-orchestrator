@@ -635,6 +635,12 @@ type ChatConfigOption struct {
 	Choices     []ChatConfigOptionChoice
 }
 
+// ChatModelOptionResolver maps a stored turn model to the provider selector
+// value used at dispatch, without changing the stored model or provider.
+type ChatModelOptionResolver interface {
+	ResolveModelOption(model string, selector ChatConfigOption) string
+}
+
 // ChatConfigOptionController is implemented by conversations whose provider
 // exposes session configuration. Set returns the complete post-change catalog:
 // changing a model can add or remove effort and fast-mode choices, so callers
