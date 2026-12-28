@@ -114,6 +114,10 @@ vi.mock("../hooks/useWorkspaceQuery", async (original) => ({
 
 const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" };
 
+function readerConflict() {
+	return Object.assign(new Error("Reader changed"), { name: "TaskCreateError", code: "TASK_CHANGED", status: 409 });
+}
+
 function renderPage() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} /></QueryClientProvider>;
@@ -492,6 +496,45 @@ describe("NewChatPage", () => {
 		}));
 	});
 
+	it.each(["empty", "committed", "offline"])("reconciles a lost workflow send when the retry gets TASK_CHANGED (%s receipt)", async outcome => {
+		const id = "reader-retry";
+		const text = "Compare sources";
+		const files = [{ name: "notes.txt", mimeType: "text/plain", data: btoa("Notes") }];
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: id, requestText: text, composerText: text, attachments: [] });
+		h.replay = { ...h.replay, workflowRef: "team.study@2", workflowReaderKey: "A" };
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(readerConflict()).mockResolvedValueOnce("accepted");
+		h.remoteGet.mockReset().mockResolvedValue({ data: { projectId: "proj-1", clientRequestId: id, sessionId: outcome === "committed" ? "existing" : "" } });
+		if (outcome === "offline") h.remoteGet.mockRejectedValueOnce(new TypeError("Offline"));
+		const page = renderPage();
+		const retry = () => Promise.resolve(h.workspace!.onSend!(text, undefined, id));
+		await act(async () => { await expect(h.workspace!.onSend!(text, files, id)).rejects.toThrow("Failed to fetch"); });
+		h.replay = { ...h.replay, workflowReaderKey: "B" };
+		h.panelValid = false;
+		page.refresh();
+		await act(async () => { await retry().catch(() => undefined); });
+		expect(h.launch.mock.calls[1][1]).toMatchObject({ clientRequestId: id, attachments: files, replay: { workflowReaderKey: "A" } });
+		expect(h.remoteGet).toHaveBeenCalledWith("/api/v1/projects/{projectId}/task-receipts/{clientRequestId}",
+			expect.objectContaining({ params: { path: { projectId: "proj-1", clientRequestId: id } } }));
+		if (outcome === "committed") {
+			await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "existing" } })));
+			expect(h.launch).toHaveBeenCalledTimes(2);
+		} else {
+			if (outcome === "offline") {
+				expect(screen.getByRole("alert")).toHaveTextContent(/receipt/i);
+				await act(async () => { await expect(retry()).rejects.toThrow("Review workflow"); });
+			}
+			expect(screen.getByRole("status")).toHaveTextContent(/Review.*team.study@2/);
+			expect(h.workspace!.sendBlockedReason).toBeDefined();
+			h.panelValid = true;
+			page.refresh();
+			expect(h.workspace!.sendBlockedReason).toBeUndefined();
+			expect(h.launch).toHaveBeenCalledTimes(2);
+			await act(async () => { await retry(); });
+			expect(h.launch.mock.calls[2]).toEqual([text, { clientRequestId: id, attachments: files, retryPending: true, replay: h.replay }]);
+		}
+		expect(JSON.parse(localStorage.getItem("ao.newTask.pendingLaunch.v1")!).local).toBeUndefined();
+	});
+
 	it("retries a lost launch with the original panel and ID when the frozen preview fails", async () => {
 		const id = "panel-retry";
 		const text = "Review this change";
@@ -551,10 +594,16 @@ describe("NewChatPage", () => {
 		})));
 	});
 
-	it.each(["reordered", "separate", "ordinary workflow", "pre-upgrade"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
+	it.each(["reordered", "separate", "ordinary workflow", "pre-upgrade", "pre-upgrade conflict"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
 		h.preparedSessionId = "prepared";
-		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("next");
-		const ordinary = selection === "ordinary workflow" || selection === "pre-upgrade";
+		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		if (selection === "pre-upgrade conflict") h.launch.mockImplementationOnce(async () => {
+			h.replay.workflowReaderKey = "updated";
+			throw readerConflict();
+		});
+		h.launch.mockResolvedValueOnce("next");
+		const legacy = selection.startsWith("pre-upgrade");
+		const ordinary = selection === "ordinary workflow" || legacy;
 		if (ordinary) {
 			h.recoveryControls = true;
 			h.replay.workflowRef = "team.optional-files@1";
@@ -592,12 +641,12 @@ describe("NewChatPage", () => {
 			h.recoveryControls = false;
 		}
 		purgeFileAttachments(chatDraftScopeKey({ sessionId: scope, incarnation: scope }));
-		if (selection === "pre-upgrade") {
+		if (legacy) {
 			const journal = "ao.newTask.pendingLaunch.v1";
 			const saved = JSON.parse(localStorage.getItem(journal)!);
 			delete saved[key].replay.workflowReaderKey;
 			localStorage.setItem(journal, JSON.stringify(saved));
-			h.remoteGet.mockImplementation(async (path: string) => path.endsWith("/task-receipts/{clientRequestId}") ?
+			h.remoteGet.mockReset().mockImplementation(async (path: string) => path.endsWith("/task-receipts/{clientRequestId}") ?
 				{ data: { projectId: "proj-1", clientRequestId: original.clientRequestId, sessionId: "" } } : { data: {} });
 			open();
 			await user.click(retry());
@@ -623,6 +672,13 @@ describe("NewChatPage", () => {
 		await user.click(retry());
 		await waitFor(() => expect(h.launch).toHaveBeenCalledTimes(2));
 		expect(h.launch.mock.calls[1]).toEqual(["Question", { ...original, retryPending: true }]);
+		if (selection === "pre-upgrade conflict") {
+			await screen.findByText(/No task was recorded/);
+			await user.click(retry());
+			await waitFor(() => expect(h.launch.mock.calls[2]).toEqual(["Question", {
+				...original, replay: { ...original.replay, workflowReaderKey: "updated" }, retryPending: true,
+			}]));
+		}
 		expect(JSON.parse(localStorage.getItem("ao.newTask.pendingLaunch.v1")!)[key]).toBeUndefined();
 	});
 

@@ -11,7 +11,7 @@ import { prepareCreatedRemoteSession, useRemoteWorkspaces, useWorkspaceQuery, wo
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { fetchWorkspacePaths } from "../hooks/useSessionWorkspaceFiles";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
 import { clientForSessionHost, connectionRevisionForHost, labelForHost } from "../lib/host-clients";
@@ -243,13 +243,13 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const verifyRetry = !!(recovery || (pendingLaunch ? pendingLaunch.replay.workflowRef : workflow));
 	const pendingDelivery = verifyRetry && readChatSessionDraft(draftScope).composer.delivery;
 	const missingJournal = pendingDelivery && pendingDelivery.state === "dispatching" && !Array.isArray(pendingLaunch?.documents);
-	// A pre-upgrade send has no reader pin. Only a receipt can settle it
-	// without a fresh review. Keep the original delivery ID throughout.
+	// A missing or rejected reader pin cannot settle an earlier lost send.
+	// Only an empty receipt allows review with the original delivery ID.
 	const [reviewId, setReviewId] = useState<string>();
-	const unpinned = pendingLaunch?.projectId !== STANDALONE_WORKSPACE_ID &&
-		!!pendingLaunch?.replay.workflowRef && !pendingLaunch.replay.workflowReaderKey;
-	const reviewing = unpinned && reviewId === pendingLaunch?.clientMessageId;
-	const checkReceipt = unpinned && !reviewing;
+	const needsReceipt = pendingLaunch?.projectId !== STANDALONE_WORKSPACE_ID &&
+		!!pendingLaunch?.replay.workflowRef && (!pendingLaunch.replay.workflowReaderKey || pendingLaunch.receiptRequired === true);
+	const reviewing = needsReceipt && reviewId === pendingLaunch?.clientMessageId;
+	const checkReceipt = needsReceipt && !reviewing;
 	const needsFiles = Boolean(pendingLaunch?.documents?.length && !retryFiles);
 	const reviewed = reviewing ? task.launchSnapshot() : undefined;
 	const reviewBlocked = reviewing && (accountBlocked || !task.workflowPreviewReady || !reviewed?.workflowReaderKey ||
@@ -344,9 +344,9 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		if (retryBlocked || (verifyRetry && pendingLaunch && !saved)) {
 			throw new Error(retryBlocked ?? "The pending launch changed. Reopen this draft.");
 		}
-		if (saved && checkReceipt) {
-			if (saved.projectId !== target.projectId) throw new Error("Reopen the original project to check this receipt.");
-			const sessionId = await taskReceipt(target.hostId, saved).catch(() => undefined);
+		const reconcile = async (attempt: PendingLaunch) => {
+			if (attempt.projectId !== target.projectId) throw new Error("Reopen the original project to check this receipt.");
+			const sessionId = await taskReceipt(target.hostId, attempt).catch(() => undefined);
 			if (!mounted.current || targetRef.current.hostId !== target.hostId || targetRef.current.projectId !== target.projectId ||
 				!readPendingLaunch(hostKey, draftScope, clientMessageId)) throw new Error("The pending launch changed.");
 			if (sessionId === undefined) {
@@ -356,17 +356,18 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 			}
 			if (sessionId) {
 				await openSession(sessionId, { clientMessageId, text, createdAt: new Date().toISOString() },
-					saved.settings, saved.replay.mode ?? task.effectiveInterface, target);
+					attempt.settings, attempt.replay.mode ?? task.effectiveInterface, target);
 				resolveLaunch(clientMessageId);
 				return;
 			}
-			const { taskType, workflowRef, requestedOutput } = saved.replay;
+			const { taskType, workflowRef, requestedOutput } = attempt.replay;
 			task.workflowControl?.onChange({ taskType, workflowRef, requestedOutput });
 			setRefusedRetry(undefined);
 			setReviewId(clientMessageId);
 			// Keep the composer delivery unresolved until the user retries explicitly.
 			throw new Error("Review workflow settings before retrying.");
-		}
+		};
+		if (saved && checkReceipt) return reconcile(saved);
 		if (saved && (verifyRetry || saved.replay.workflowRef)) {
 			if (!saved.documents || saved.documents.length !== (retryFiles?.length ?? 0) ||
 				JSON.stringify(saved.documents) !== JSON.stringify(pendingLaunch?.documents)) {
@@ -411,7 +412,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 				// Persist the reviewed request before dispatch so a lost response replays it exactly.
 				if (!replay.workflowReaderKey || replay.workflowRef !== saved.replay.workflowRef ||
 					!readPendingLaunch(hostKey, draftScope, clientMessageId) ||
-					!writePendingLaunch(hostKey, { ...saved, replay, settings })) {
+					!writePendingLaunch(hostKey, { ...saved, replay, settings, receiptRequired: undefined })) {
 					throw new Error("Couldn’t save the reviewed workflow. Check the selection and retry.");
 				}
 			}
@@ -442,6 +443,18 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
 		} catch (error) {
 			setEcho(undefined);
+			if (saved?.replay.workflowRef && saved.projectId !== STANDALONE_WORKSPACE_ID &&
+				error instanceof Error && "status" in error && error.status === 409 && apiErrorCode(error) === "TASK_CHANGED") {
+				// A reviewed retry may have replaced the original replay. Keep the
+				// latest attempt and require another receipt even after a reload.
+				const attempt = readPendingLaunch(hostKey, draftScope, clientMessageId);
+				if (!attempt || attempt.projectId !== target.projectId) throw new Error("The pending launch changed.");
+				setReviewId(undefined);
+				if (!writePendingLaunch(hostKey, { ...attempt, receiptRequired: true })) {
+					throw new Error("Couldn’t save the receipt check. Check your tasks before retrying.");
+				}
+				return reconcile(attempt);
+			}
 			// Only a refusal from the daemon is final: it returns the brief with the
 			// reason. A lost response, or a failure after the session may have started,
 			// stays uncertain, so the composer retries with the same request id. A refused
@@ -744,7 +757,15 @@ function sendIsUncertain(error: unknown): boolean {
 	return error.name !== "TaskCreateError";
 }
 
-type PendingLaunch = { documents?: DocumentCheck[]; clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings; taskAgentName?: string };
+type PendingLaunch = {
+	documents?: DocumentCheck[];
+	clientMessageId: string;
+	projectId: string;
+	replay: LaunchReplay;
+	settings: LaunchSettings;
+	taskAgentName?: string;
+	receiptRequired?: boolean;
+};
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
 
 async function taskReceipt(hostId: string | undefined, { projectId, clientMessageId }: PendingLaunch) {
