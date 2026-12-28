@@ -397,9 +397,9 @@ def check_adaptive(port):
     global report, saved_report
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
-    for phase in ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
-                  "WorkdayTest#cover", "WorkdayTest#expanded", "HtmlViewerTest#interactiveReport",
-                  "HtmlViewerTest#reclaimAfterRestart"):
+    for phase in ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate",
+                  "AdaptiveTest#isolatedFilePreviews", "WorkdayTest#cover", "WorkdayTest#expanded",
+                  "HtmlViewerTest#interactiveReport", "HtmlViewerTest#reclaimAfterRestart"):
         if phase == "HtmlViewerTest#interactiveReport":
             if registrations != 1 or health_checks != 1:
                 raise RuntimeError("Unexpected network action on layout change")

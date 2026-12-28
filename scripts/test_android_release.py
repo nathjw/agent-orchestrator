@@ -143,8 +143,8 @@ class SignedAPKTest(unittest.TestCase):
         resources = dump("resources")
         self.assertIn(f"resource {normal} {self.info['applicationId']}:mipmap/ic_launcher:", resources)
         self.assertNotIn(":drawable/icon:", resources)
+        # Release optimization shortens paths, so use the packaged icon path.
         path, = re.findall(r"application: label='[^']+' icon='([^']+)'", dump("badging"))
-        self.assertTrue(path.endswith("/ic_launcher.xml"))
         icon = dump("xmltree", path)
         self.assertEqual(re.findall(r"E: ([\w-]+)", icon), ["adaptive-icon", "background", "foreground", "monochrome"])
         layers = re.findall(r"android:drawable\(.*?\)=@(0x\w+)", icon)
