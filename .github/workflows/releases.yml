@@ -58,7 +58,10 @@ jobs:
         name: Validate tag and select platforms
         run: |
           matrix=$(python3 scripts/release.py matrix --tag "$RELEASE_TAG" --targets "$RELEASE_TARGETS")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          # Validate the complete target set first. Android has its own job so signing
+          # can start as soon as the unsigned APK is ready.
+          archives=$(jq -ce '.include |= map(select(.target != "android"))' <<< "$matrix")
+          echo "matrix=$archives" >> "$GITHUB_OUTPUT"
       - id: android
         name: Check Android configuration and published versions before tagging
         env:
@@ -96,8 +99,6 @@ jobs:
     needs: prepare
     permissions:
       contents: read
-    outputs:
-      unsigned_sha256: ${{ steps.android.outputs.sha256 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -109,15 +110,19 @@ jobs:
     env:
       RELEASE_TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - &tag-checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
-          fetch-depth: 0
+          fetch-depth: 1
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.22.3'
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+          cache: ${{ (startsWith(env.RELEASE_TARGET, 'client-') || env.RELEASE_TARGET == 'android') && 'npm' || '' }}
+      - &python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -125,27 +130,15 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - name: Check the tag still points to the requested commit
+      - &check-tag
+        name: Check the tag still points to the requested commit
         run: test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-      - name: Test release tooling
+      - &test-tools
+        name: Test release tooling
         run: python -m unittest discover -s scripts -p 'test_release*.py'
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-        if: matrix.target == 'android'
-        with:
-          distribution: temurin
-          java-version: '17.0.16+8'
-      - id: android
-        name: Build and inspect unsigned production APK
-        if: matrix.target == 'android'
-        env:
-          PREVIOUS: ${{ needs.prepare.outputs.previous }}
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
-          python scripts/android_release.py build --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" --directory "$RUNNER_TEMP/release"
-          sha256=$(sha256sum "$RUNNER_TEMP/release/unsigned.apk" | cut -d' ' -f1)
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/tmux-cache
+        if: startsWith(matrix.target, 'daemon-linux-')
       - name: Build tagged source and verify archive
-        if: matrix.target != 'android'
         run: |
           python scripts/release.py build --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release" --linux-client-builder native
           python scripts/release.py verify --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release"
@@ -157,7 +150,45 @@ jobs:
         run: python scripts/releases/smoke-native.py "$RUNNER_TEMP"/release/*.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ matrix.target == 'android' && 'unsigned-android' || format('release-{0}', matrix.target) }}
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  android:
+    name: Build and test android
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RELEASE_TARGET: android
+    outputs:
+      unsigned_sha256: ${{ steps.android.outputs.sha256 }}
+    steps:
+      - *tag-checkout
+      - *node
+      - *python
+      - *check-tag
+      - *test-tools
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '17.0.16+8'
+      - id: android
+        name: Build and inspect unsigned production APK
+        env:
+          PREVIOUS: ${{ needs.prepare.outputs.previous }}
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          python scripts/android_release.py build --tag "$RELEASE_TAG" --previous-code "$PREVIOUS" --directory "$RUNNER_TEMP/release"
+          sha256=$(sha256sum "$RUNNER_TEMP/release/unsigned.apk" | cut -d' ' -f1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-android
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
           retention-days: 1
@@ -165,7 +196,7 @@ jobs:
 
   sign:
     name: Sign Android APK
-    needs: [prepare, build]
+    needs: [prepare, android]
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -174,7 +205,7 @@ jobs:
       actions: read
     env:
       PREVIOUS: ${{ needs.prepare.outputs.previous }}
-      UNSIGNED_SHA256: ${{ needs.build.outputs.unsigned_sha256 }}
+      UNSIGNED_SHA256: ${{ needs.android.outputs.unsigned_sha256 }}
     steps:
       - name: Require deployment restrictions on the release environment
         env:
@@ -222,7 +253,7 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    needs: [prepare, build, sign]
+    needs: [prepare, build, android, sign]
     # Stable and preview share one Android version sequence across tags.
     concurrency:
       group: publish-android

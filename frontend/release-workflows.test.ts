@@ -99,7 +99,6 @@ describe("release workflow", () => {
     expect(build).toContain("actions/upload-artifact@");
     expect(publish).toContain("actions/download-artifact@");
     expect(publish).not.toContain("gh release download");
-    expect(publish).toContain("needs: [prepare, build, sign]");
     expect(publish).toContain("group: publish-android");
     expect(publish).toContain("subject-path: ${{ runner.temp }}/release/*");
     expect(publish).toContain("printf '%s\\0' \"$RUNNER_TEMP/release\"/*");
@@ -111,9 +110,12 @@ describe("release workflow", () => {
 
   it("isolates Android signing and keeps the unsigned artifact out of publication", async () => {
     type Step = { id?: string; run?: string; uses?: string; env?: Record<string, string>; with?: Record<string, string> };
-    type Job = { permissions: unknown; needs: string[]; environment?: string; steps: Step[] };
+    type Job = {
+      permissions: unknown; needs: string | string[]; environment?: string; steps: Step[];
+      env?: Record<string, string>; outputs?: Record<string, string>;
+    };
     const source = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
-    const { prepare, build, sign, publish } = (load(source) as { jobs: Record<string, Job> }).jobs;
+    const { prepare, build, android, sign, publish } = (load(source) as { jobs: Record<string, Job> }).jobs;
     const check = prepare.steps.find(step => step.id === "android")!;
     expect(prepare.steps.indexOf(check)).toBeLessThan(prepare.steps.findIndex(step => step.run?.includes("POST")));
     expect(check.env?.HAS_STORE).toBe("${{ secrets.AO_ANDROID_KEYSTORE_BASE64 != '' }}");
@@ -128,12 +130,22 @@ describe("release workflow", () => {
         expect(result.stdout).toContain("::error::Set AO_ANDROID_KEYSTORE_BASE64");
       }
     }
-    expect(build.permissions).toEqual({ contents: "read" });
-    expect(build.environment).toBeUndefined();
-    expect(build.steps.find(step => step.id === "android")?.run).toContain("android_release.py build");
-    expect(build.steps.at(-1)?.with?.name).toContain("'unsigned-android'");
+    for (const builder of [build, android]) {
+      expect(builder.needs).toBe("prepare");
+      expect(builder.permissions).toEqual({ contents: "read" });
+      expect(builder.environment).toBeUndefined();
+      expect(builder.steps.find(step => step.uses?.startsWith("actions/checkout"))?.with).toMatchObject({
+        ref: "refs/tags/${{ env.RELEASE_TAG }}", "fetch-depth": 1, "persist-credentials": false,
+      });
+    }
+    expect(build.steps.at(-1)?.with?.name).toBe("release-${{ matrix.target }}");
+    expect(android.steps.find(step => step.id === "android")?.run).toContain("android_release.py build");
+    expect(android.steps.at(-1)?.with?.name).toBe("unsigned-android");
+    expect(android.outputs?.unsigned_sha256).toBe("${{ steps.android.outputs.sha256 }}");
     expect(sign.environment).toBe("release");
-    expect(sign.needs).toEqual(["prepare", "build"]);
+    expect(sign.needs).toEqual(["prepare", "android"]);
+    expect(sign.env?.UNSIGNED_SHA256).toBe("${{ needs.android.outputs.unsigned_sha256 }}");
+    expect(sign.steps.find(step => step.uses?.includes("download-artifact"))?.with?.name).toBe("unsigned-android");
     expect(sign.permissions).toEqual({ contents: "read", actions: "read" });
     expect(sign.steps.find(step => step.uses?.startsWith("actions/checkout"))?.with).toMatchObject({
       ref: "refs/heads/main", "persist-credentials": false,
@@ -148,6 +160,7 @@ describe("release workflow", () => {
     expect(sign.steps[sign.steps.indexOf(signing) - 1].run).toMatch(/GITHUB_SHA[\s\S]*android_release.py check/);
     expect(signing.run).toContain('--unsigned-sha256 "$UNSIGNED_SHA256"');
     expect(sign.steps.at(-1)?.with).toMatchObject({ name: "signed-android", path: "${{ runner.temp }}/signed/" });
+    expect(publish.needs).toEqual(["prepare", "build", "android", "sign"]);
     expect(publish.steps.filter(step => step.uses?.includes("download-artifact"))
       .map(step => step.with?.pattern ?? step.with?.name)).toEqual(["release-*", "signed-android"]);
     expect(publish.steps.map(step => step.run).join("\n")).toMatch(/android_release.py verify[\s\S]*release.py upload/);

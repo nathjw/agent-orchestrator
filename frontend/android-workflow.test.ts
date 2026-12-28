@@ -195,8 +195,16 @@ describe("required Android PR checks", () => {
 		const pairing = commands("android-pairing");
 		expect(pairing).toContainEqual(expect.stringContaining("AO_ANDROID_FIXTURE="));
 		expect(pairing).toContainEqual(expect.stringMatching(/^timeout \d+ python3 android\/pairing-smoke\.py --contracts$/));
-		expect(pairing).toContain("android/gradlew -p android lintDebug testDebugUnitTest assembleDebug");
-		const adaptive = commands("android-adaptive");
+		expect(pairing.at(-1)).toBe("bash android/emulator-smoke.sh pairing android/gradlew -p android lintDebug testDebugUnitTest assembleDebug");
+		const emulatorBuild = (suite: "adaptive" | "upgrade") => {
+			const steps = workflow.jobs["android-" + suite].steps;
+			const lines = steps.findLast(step => step.run)!.run!.trim().split("\n");
+			const timeout = suite === "adaptive" ? "timeout 720 " : "";
+			expect(lines[0]).toBe(`bash android/emulator-smoke.sh ${suite} ${timeout}bash -eo pipefail /dev/fd/3 3<<'BUILD'`);
+			expect(lines.at(-1)).toBe("BUILD");
+			return lines.slice(1, -1);
+		};
+		const adaptive = emulatorBuild("adaptive");
 		expect(adaptive.filter(line => /assembleFixture|AO_WORKFLOW_TEST_INSPECTIONS|go test|workday\.mjs/.test(line))).toEqual([
 			"android/gradlew -p android assembleFixture",
 			expect.stringContaining("AO_WORKFLOW_TEST_INSPECTIONS="),
@@ -206,13 +214,13 @@ describe("required Android PR checks", () => {
 		]);
 		expect(adaptive).toContain("node mobile/discovery.mjs --run");
 		expect(adaptive).toContain("node mobile/discovery.mjs --inbox");
-		const upgrade = commands("android-upgrade");
+		const upgrade = emulatorBuild("upgrade");
 		expect(upgrade).toContain('bash android/candidates.sh "$AO_ANDROID_CANDIDATES"');
 		expect(upgrade).toContainEqual(expect.stringContaining("test_android_release.py"));
 		for (const suite of ["pairing", "adaptive", "upgrade"]) {
 			const runs = commands("android-" + suite);
 			expect(runs).toContainEqual(expect.stringContaining("system-images;android-35;google_apis;x86_64"));
-			expect(runs.at(-1)).toBe("bash android/emulator-smoke.sh " + suite);
+			expect(runs.filter(line => line.startsWith("bash android/emulator-smoke.sh "))).toHaveLength(1);
 		}
 		expect(frontend.name).toBe("Frontend");
 		expect(frontend.needs).toEqual(["frontend-build", "frontend-tests", "journeys", ...androidJobs]);

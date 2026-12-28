@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # Run on a Linux x86_64 host with KVM and the API 35 Google APIs image.
 set -euo pipefail
+# Optional build command runs from the caller's directory while the fresh AVD boots.
+workspace=$PWD
 cd "$(dirname "$0")"
 suite=${1-all}
 case "$suite" in
   all|pairing|adaptive) ;;
   upgrade) : "${AO_ANDROID_CANDIDATES:?Set AO_ANDROID_CANDIDATES for the upgrade suite}" ;;
-  *) echo "Usage: $0 [all|pairing|upgrade|adaptive]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [all|pairing|upgrade|adaptive] [build-command ...]" >&2; exit 2 ;;
 esac
 # sdkmanager installs adb here, but the runner may omit it from PATH.
 export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
-devices=$(adb devices)
+devices=$(adb devices </dev/null)
 if grep -q "^$ANDROID_SERIAL[[:space:]]" <<< "$devices"; then
   echo "$ANDROID_SERIAL already in use" >&2
   exit 1
@@ -36,9 +38,16 @@ grep -qx 'hw.keyboard=yes' "$ANDROID_AVD_HOME/ao.avd/config.ini"
 "$ANDROID_HOME/emulator/emulator" -avd ao -port 5554 -no-window -no-audio -no-snapshot \
   -no-boot-anim -gpu off -feature -Vulkan -cores 2 -no-metrics &
 pid=$!
+if (( $# > 1 )); then
+  shift
+  (cd "$workspace" && "$@")
+  kill -0 "$pid"  # Never run checks if our emulator exited during the build.
+fi
 timeout 300 bash -ec 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed) == 1 ]]; do sleep 2; done'
 # sys.boot_completed can precede the launcher's boot receivers on a cold AVD.
 timeout 120 adb shell cmd activity wait-for-broadcast-idle
+# A long build can outlast the first display timeout. Wake before smoke.sh dismisses the keyguard.
+timeout 15 adb shell input keyevent KEYCODE_WAKEUP
 # Emit only fixed stage names, elapsed seconds and exit codes, including timeouts.
 phase() {
   local stage=$1 start=$SECONDS result=0

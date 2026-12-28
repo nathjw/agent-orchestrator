@@ -8,6 +8,7 @@ export function partition(packages) {
     storage: ['./internal/storage/sqlite', './internal/storage/sqlite/store'],
     sessions: ['./internal/service/chat', './internal/session_manager'],
     controllers: ['./internal/httpd/controllers'],
+    workflow: ['./internal/service/workflow'],
     services: [],
     remaining: [],
   };
@@ -33,7 +34,7 @@ if (import.meta.main) {
   console.log(group, packages);
   const run = (command, ...args) => execFileSync(command, args, { stdio: 'inherit' });
   const test = (...flags) => run('go', 'test', '-race', '-count=1', '-timeout=10m', ...flags, ...packages);
-  if (group === 'storage' || group === 'sessions') {
+  if (group === 'storage' || group === 'sessions' || group === 'workflow') {
     run('../.github/scripts/go-test-parallel.sh', '4', ...packages);
   } else if (group === 'controllers') {
     // The guard has a 100 ms DB admission limit. Run it alone on this runner.
