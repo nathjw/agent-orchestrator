@@ -1,3 +1,4 @@
+import { WorkflowSummary } from "./WorkflowSummary";
 import { useEffect, useRef, useState } from "react";
 import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
@@ -210,7 +211,7 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 			</>}
 			{!changed && deliveries.map(({ result, checks }) =>
 				<DeliveryCard key={result.id} {...{ result, lead, client, open, nav, checks }} feedback={task.lifecycle === "open"} />)}
-			{task.waitReason && <p>{task.waitReason} · {task.nextAction}</p>}
+			{task.waitReason && <WorkflowSummary task={task} showLifecycle={!!task.operation} />}
 			{run.value && <Research run={run.value} />}
 			{queue?.view?.items.filter(i => i.leadSessionId === lead.id).map(item =>
 				<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
