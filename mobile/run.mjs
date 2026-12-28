@@ -1,4 +1,4 @@
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -52,7 +52,7 @@ export function runHost(inspections, id = "river-200") {
 			case "listTaskAgents": body = { agents }; break;
 			case "getTaskWorkflow": body = { task: { lifecycle: lead.taskLifecycle, taskId: id, revision: 2,
 				workflowRun: run.run, workflowRef: run.workflowRef, epoch: run.epoch } }; break;
-			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
+			case "getTaskCostLimit": body = { taskId: id, revision: 0, maxCostUsd: null, reached: false, stopPending: false }; break;
 			case "getWorkflowRun":
 				lab.reads++;
 				body = args.draftFor === run.run ? { ...run, draftQuestion: lab.question } : run;
@@ -403,7 +403,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		window.ordered("lab-0", "river-199");
 	});
 	await page.waitForFunction(() => window.held.has("getSession"));
-	assert.ok(await review.isDisabled());
+	assert.ok(await review.isEnabled());
 	await coordinateTap(page);
 	await page.waitForFunction(() => window.runLab.messages?.length);
 	assert.deepEqual(await page.evaluate(() => window.runLab.messages.map(m => [m.sessionId, m.text])),
@@ -519,12 +519,24 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await confirm.click();
 	await page.getByText(/task or decision changed/).waitFor();
 	assert.deepEqual(await writes(), []);
+	await start("retargeted-draft", "-changed-target");
+	await choose("approve").click();
+	await notes.fill("Only for the original target");
+	await review.click();
+	await page.evaluate(() => { window.runLab.run.steps.find(s => s.control).target = "another PR"; });
+	await confirm.click();
+	await page.getByText(/decision target changed/).waitFor();
+	assert.deepEqual(await writes(), []);
+	await page.getByLabel(/Phone notes/).last().waitFor();
+	assert.equal(await page.getByLabel(/Phone notes/).last().inputValue(), "Only for the original target");
+	assert.equal(await notes.inputValue(), "");
+	assert.equal(await choose("approve").getAttribute("aria-pressed"), "false");
 	await start("retargeted-draft");
 	await choose("approve").click();
 	await review.click();
 	await page.evaluate(() => window.runLab.run.steps.at(-1).candidate.version = "replacement");
 	await confirm.click();
-	await page.getByText(/task or decision changed/).waitFor();
+	await page.getByText(/decision evidence changed/).waitFor();
 	assert.deepEqual(await writes(), []);
 	await start("draft-three");
 	await choose("revise").click();
@@ -548,9 +560,10 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		await start("draft-three");
 		await choose(choice).click();
 		await notes.fill("");
-		await review.click();
-		await confirm.click();
+		await tapDuringRefresh(page, review, ["getSession"]);
+		await tapDuringRefresh(page, confirm, ["getWorkflowRun"], "getTaskCostLimit");
 		await page.getByText("Decision recorded · " + choice).waitFor();
+		assert.equal((await writes()).length, 1);
 		const [answer] = await writes();
 		assert.equal(answer.choice, choice);
 		assert.equal(answer.notes, "");

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { PairedClient, Session, Workflow } from "./client";
-import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked, verifyFiles,
+import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked, teamKey, verifyFiles,
 	type Delivery, type Reference } from "./planning";
 import type { Queue } from "./queue";
 
@@ -59,7 +59,7 @@ it("accepts a confirmed retry only for the same execution path", () => {
 });
 
 it("describes queue neighbours and dependent work without including drafts or promising admission", () => {
-	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true },
+	const queue = { queue: { running: true }, lanes: [{ id: "lane", name: "Research", paused: true, maxConcurrency: 1 },
 		{ id: "other", name: "Review", paused: false }], items: [
 		{ id: "origin", leadSessionId: lead.id, state: "in_progress", laneId: "lane" },
 		{ id: "draft", state: "pending", draft: true, laneId: "lane" },
@@ -71,6 +71,12 @@ it("describes queue neighbours and dependent work without including drafts or pr
 		{ id: "cross", lane: "Review", reason: undefined }, { id: "same", reason: "Lane paused" },
 	] });
 	const reviewed = reviewKey(lead, task, queue, []);
+	queue.items[4].revision++;
+	queue.items[1].revision++;
+	expect(reviewKey({ ...lead, updatedAt: "later" }, task, queue, [])).toBe(reviewed);
+	queue.lanes[0].maxConcurrency = 2;
+	expect(reviewKey(lead, task, queue, [])).not.toBe(reviewed);
+	queue.lanes[0].maxConcurrency = 1;
 	queue.lanes[1].paused = true;
 	expect(reviewKey(lead, task, queue, [])).not.toBe(reviewed);
 	queue.queue.running = false;
@@ -136,4 +142,21 @@ it("verifies delivered HTML for acceptance without opening the viewer or reading
 	const [changed] = await inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, signal);
 	expect(changed.error).toBeTruthy();
 	expect(changed.file).toBeUndefined();
+});
+
+
+it("pins team instances and linked proposal identity while ignoring unrelated activity", async () => {
+	const child = { ...lead, id: "child", taskParentId: lead.id };
+	const other = { ...child, id: "other" };
+	expect(teamKey(lead, [child, other])).toEqual(teamKey(lead, [other, { ...child, updatedAt: "later" }]));
+	expect(teamKey(lead, [child])).not.toEqual(teamKey(lead, [{ ...child, createdAt: "later" }]));
+	expect(teamKey(lead, [{ ...child, taskAgentLocked: true }])).toBeUndefined();
+	const ref: Reference = { kind: "proposal", reference: "row", sessionId: lead.id, projectId: lead.projectId };
+	const item = { id: "row", revision: 1, createdAt: "one", raisedByAgent: { sessionId: lead.id } };
+	const queue = { items: [item] } as Queue;
+	const check = async () => reviewKey(lead, task, queue, await inspectResults({} as PairedClient, lead,
+		[{ ...result, references: [ref] }], queue, new AbortController().signal));
+	const original = await check();
+	item.createdAt = "two";
+	expect(await check()).not.toBe(original);
 });

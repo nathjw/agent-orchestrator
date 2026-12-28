@@ -7,6 +7,7 @@ import { agent, archived, instance, taskRoute, title, useLive, useWriteState, va
 import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
 import { QueryState, TaskStatus } from "./TaskList";
+import { refused, useTaskRead, useTaskReview } from "./taskReview";
 import { useView } from "./Workspace";
 
 const dollars = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumFractionDigits: 3 });
@@ -26,18 +27,16 @@ function Spend({ name, value }: { name: string; value: Budget | GroupCost }) {
 	</div>;
 }
 
-function useGroupCosts(projectId: string, client?: PairedClient) {
-	return useLive(projectId ? client : undefined, projectId, projectId, async (api, signal) => {
-		const [costs, groups] = await Promise.all([api.read("listTaskGroupCosts", { projectId }, signal),
-			api.read("listTaskGroups", { projectId }, signal)]);
-		if (costs.body.projectId !== projectId || !Array.isArray(costs.body.groups)) throw new HostError("listTaskGroupCosts");
-		return costs.body.groups.map(value => ({ value, name: groups.body.groups.find(g =>
-			g.projectId === projectId && g.id === value.groupId)?.name ?? value.groupId }));
-	});
+async function groupCosts(api: PairedClient, projectId: string, signal: AbortSignal) {
+	const [costs, groups] = await Promise.all([api.read("listTaskGroupCosts", { projectId }, signal),
+		api.read("listTaskGroups", { projectId }, signal)]);
+	if (costs.body.projectId !== projectId || !Array.isArray(costs.body.groups)) throw new HostError("listTaskGroupCosts");
+	return costs.body.groups.map(value => ({ value, name: groups.body.groups.find(g =>
+		g.projectId === projectId && g.id === value.groupId)?.name ?? value.groupId }));
 }
 
 export function Usage({ project, client, nav, group, requests }: { requests?: Entry[]; group?: string; project: string; client?: PairedClient; nav: Navigation }) {
-	const groups = useGroupCosts(project, client);
+	const groups = useLive(project ? client : undefined, project, project, (api, signal) => groupCosts(api, project, signal));
 	const usage = useLive(client, project, project, async (api, signal) =>
 		(await api.read("getTaskUsage", { projectId: project }, signal)).body.tasks);
 	const [error, report] = useState("");
@@ -95,14 +94,27 @@ const effects = {
 	release_hold: "Remove the hold without starting the team. Resume is a separate action.",
 	resume: "Start the lead again. The host may restore the conversation, replay the saved prompt or start fresh.",
 };
+export async function readBudget(api: PairedClient, signal: AbortSignal, sessionId: string) {
+	const { body } = await api.read("getTaskCostLimit", { sessionId }, signal);
+	if (body.taskId !== sessionId || !Number.isSafeInteger(body.revision) || body.revision < 0 ||
+		body.maxCostUsd !== null && (!Number.isSafeInteger(body.maxCostUsd) || body.maxCostUsd < 0) ||
+		typeof body.reached !== "boolean" || typeof body.stopPending !== "boolean")
+		throw new HostError("getTaskCostLimit", 409);
+	return body;
+}
+
+export function limits(lead: Session, budget: Budget) {
+	return [lead.taskGroupId, lead.taskGroupRevision, budget.maxCostUsd, budget.revision, !!stopped(budget)];
+}
+
 export async function readState(api: PairedClient, signal: AbortSignal, expected: Session): Promise<State> {
 	const args = { sessionId: expected.id };
-	const [session, workflow, cost] = await Promise.all([api.read("getSession", args, signal),
-		api.read("getTaskWorkflow", args, signal), api.read("getTaskCostLimit", args, signal)]);
-	const lead = session.body.session, task = workflow.body.task, budget = cost.body;
+	const [session, workflow, budget] = await Promise.all([api.read("getSession", args, signal),
+		api.read("getTaskWorkflow", args, signal), readBudget(api, signal, expected.id)]);
+	const lead = session.body.session, task = workflow.body.task;
 	if (!valid(lead) || instance(lead) !== instance(expected) || lead.projectId !== expected.projectId || lead.taskParentId ||
-		task.taskId !== lead.id || budget.taskId !== lead.id || lead.taskLifecycle !== task.lifecycle ||
-		!Number.isSafeInteger(task.revision) || typeof budget.reached !== "boolean" || typeof budget.stopPending !== "boolean")
+		task.taskId !== lead.id || lead.taskLifecycle !== task.lifecycle ||
+		!Number.isSafeInteger(task.revision) || task.revision < 1 || !Number.isSafeInteger(task.epoch) || task.epoch < 1)
 		throw new HostError("getTaskWorkflow", 409);
 	return { lead, task, budget };
 }
@@ -120,11 +132,26 @@ export function available({ lead, task, budget }: State): Command | undefined {
 	return "hold";
 }
 
+async function readControls(api: PairedClient, signal: AbortSignal, expected: Session) {
+	const state = await readState(api, signal, expected);
+	const { lead, task, budget } = state;
+	const group = lead.taskGroupId && lead.projectId ?
+		(await groupCosts(api, lead.projectId, signal)).find(g => g.value.groupId === lead.taskGroupId) : undefined;
+	if (lead.taskGroupId && !group) throw new HostError("listTaskGroupCosts", 409);
+	const cost = group?.value;
+	const budgetKey = JSON.stringify([limits(lead, budget), cost?.revision, cost?.maxCostUsd, !!cost?.reached, !!cost?.resumeRequired]);
+	const action = cost?.reached || cost?.resumeRequired ? undefined : available(state);
+	const key = JSON.stringify([instance(lead), task.epoch, task.revision, task.executor, task.workflowRun, lead.interactionState,
+		action === "resume" && [lead.harness, lead.model, lead.mode, lead.branch, lead.terminalGeneration],
+		lead.queueOwned, lead.taskType, action, budgetKey]);
+	return { ...state, group, action, key, budgetKey };
+}
+
 export function TaskControls({ client, lead, stale }: { client?: PairedClient; lead: Session; stale: boolean }) {
 	const project = lead.projectId ?? "";
-	const state = useLive(client, project, instance(lead), (api, signal) => readState(api, signal, lead));
-	const groups = useGroupCosts(lead.taskGroupId ? project : "", client);
-	const [confirm, ask] = useState<{ action: Command; revision: number; client: PairedClient }>();
+	const state = useTaskRead(client, project, instance(lead), (api, signal) => readControls(api, signal, lead));
+	const [confirm, ask] = useState<{ key: string; client: PairedClient }>();
+	const [unsupported, disable] = useState<{ client: PairedClient; action: Command }>();
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const [uncertain, setUncertain] = useView<boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
@@ -132,55 +159,73 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
 	const data = state.value;
-	const action = data && available(data);
+	const action = data?.action;
 	const refreshing = data?.task.operation || data?.budget.stopPending || data?.lead.taskOperationId;
 	useEffect(() => {
 		if (!client || state.loading || state.error) return;
 		const timer = setTimeout(state.refresh, refreshing ? 3000 : 15000);
 		return () => clearTimeout(timer);
 	}, [client, state.loading, state.error, state.synced, refreshing]);
-	const eligible = readiness !== "offline" && !stale && !state.error && !pending && !uncertain;
-	const enabled = eligible && readiness === "ready" && !state.loading;
+	const eligible = readiness === "ready" && state.verified && !stale && !!action &&
+		!(unsupported?.client === client && unsupported?.action === action);
+	const enabled = eligible && !pending && !uncertain;
+	const check = useTaskReview(client, project, eligible ? data.key : undefined);
 	useEffect(() => {
-		if (!eligible || confirm?.client !== client || confirm?.action !== action || confirm?.revision !== data?.task.revision)
+		if (!confirm) return;
+		if (!eligible || confirm.client !== client || confirm.key !== data.key) {
 			ask(undefined);
-	}, [eligible, client, action, data?.task.revision, confirm]);
+			fail("Task state, access or limits changed. Check the latest task state.");
+		}
+	}, [eligible, client, data?.key, confirm]);
 	async function apply() {
-		if (!client?.writable || !action || !enabled || confirm?.client !== client || confirm.action !== action || active.current) return;
+		if (!client || !action || !enabled || confirm?.client !== client || confirm.key !== data.key || active.current) return;
 		const controller = new AbortController();
 		active.current = controller;
 		setPending(true);
 		ask(undefined);
 		fail("");
-		const guard = client.guard(project, [lead.id]);
+		const sessionId = lead.id;
+		const requestId = crypto.randomUUID();
+		let sent = false;
+		const dispatched = () => { sent = true; setUncertain(true); };
 		try {
-			const fresh = await readState(client, controller.signal, lead);
-			if (fresh.task.revision !== confirm.revision || available(fresh) !== action) throw new HostError("task", 409);
-			const sessionId = lead.id;
-			setUncertain(true);
-			if (action === "resume") {
-				const { body } = await client.write("resumeAgent", { sessionId, expectedOpenRevision: confirm.revision }, guard, controller.signal);
-				if (!body.ok || body.sessionId !== sessionId) throw new Error();
-			} else {
-				const { body } = await client.write("applyTaskCommand", { sessionId, command: action,
-					expectedRevision: fresh.task.revision, requestId: crypto.randomUUID() }, guard, controller.signal);
-				if (body.task.taskId !== sessionId) throw new Error();
-			}
-			setUncertain(undefined);
-		} catch (e) {
-			if (e instanceof HostError && (e.unsupported || e.failure === "STALE" || e.status >= 400 && e.status < 500)) {
+			await check(controller.signal, [sessionId], async guard => {
+				const fresh = await readControls(client, controller.signal, lead);
+				if (fresh.key !== confirm.key) {
+					const fact = fresh.task.epoch !== data.task.epoch ? "cycle" :
+						fresh.budgetKey !== data.budgetKey ? "budget" : "revision or permissions";
+					fail("Task " + fact + " changed. Nothing sent. Check the latest task state.");
+					return;
+				}
+				if (action === "resume") {
+					const { body } = await client.write("resumeAgent", { sessionId, expectedOpenRevision: data.task.revision },
+						guard, controller.signal, dispatched);
+					if (!body.ok || body.sessionId !== sessionId) throw new Error();
+				} else {
+					const { body } = await client.write("applyTaskCommand", { sessionId, command: action,
+						expectedRevision: data.task.revision, requestId }, guard, controller.signal, dispatched);
+					if (body.task.taskId !== sessionId || body.task.epoch !== data.task.epoch) throw new Error();
+				}
 				setUncertain(undefined);
-				fail(e.unsupported ? labels[action] + " unavailable. Update AO on the host." :
-					"Host refused this action. Check the latest task state. " + (e.body?.code ?? ""));
-			} else fail("Couldn’t confirm the action. Check the host before trying again.");
+			});
+		} catch (e) {
+			if (e instanceof HostError && e.unsupported && !e.failure) {
+				disable({ client, action });
+				setUncertain(undefined);
+				fail(labels[action] + " unavailable. Update AO on the host.");
+			} else if (!sent) fail("Couldn’t verify the latest task state. Nothing sent. Check task state again.");
+			else if (refused(e)) {
+				setUncertain(undefined);
+				fail("Host refused this action. Check the latest task state. " + (e.body?.code ?? ""));
+			}
 		} finally {
-			guard.dispose();
 			active.current = undefined;
 			setPending(false);
-			if (!client.signal.aborted) { state.refresh(); client.invalidate(); }
+			state.afterAttempt();
+			if (!client.signal.aborted) client.invalidate();
 		}
 	}
-	const group = groups.value?.find(g => g.value.groupId === data?.lead.taskGroupId);
+	const group = data?.group;
 	return <>
 		<div data-anchor="task">
 			<strong>Lead · {agent(lead)} · {lead.id}</strong>
@@ -192,28 +237,28 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 			{data.task.waitReason && <p>{data.task.waitReason} {data.task.nextAction}</p>}
 			<strong data-anchor="usage">Usage and limits</strong>
 			<Spend name="Task spend · USD" value={data.budget} />
-			<QueryState query={groups} name="group costs" />
 			{group && <Spend {...group} />}
 			<strong data-anchor="controls">Task controls</strong>
 			{refreshing && <p role="status">Shutdown or task change in progress · {data.task.operation?.phase.replaceAll("_", " ")}
 				{" "}Wait for the host to confirm.</p>}
-			{(stopped(data.budget) || data.lead.taskCostLimitReached) && <p>
-				{data.budget.groupReached || data.budget.groupResumeRequired ? "Group budget stop" : "Task budget stop"} · Review limits on Desktop.
+			{(stopped(data.budget) || data.lead.taskCostLimitReached || group?.value.reached || group?.value.resumeRequired) && <p>
+				{data.budget.groupReached || data.budget.groupResumeRequired || group?.value.reached || group?.value.resumeRequired ? "Group budget stop" : "Task budget stop"} · Review limits on Desktop.
 			</p>}
 			{restriction(data.lead) && !refreshing && !action && <p>{restriction(data.lead)}</p>}
 			{action && <button disabled={!enabled} onClick={() => client &&
-				ask({ action, revision: data.task.revision, client })}>{labels[action]}</button>}
+				ask({ key: data.key, client })}>{labels[action]}</button>}
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
 			{pending && <p role="status">Waiting for the host…</p>}
 			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Refresh and review the task before acting.</p>}
 			{error && <p role="alert">{error}</p>}
-			{confirm && confirm.client === client && confirm.action === action && confirm.revision === data.task.revision &&
+			{confirm && confirm.client === client && action && confirm.key === data.key &&
 				<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
 					{title(lead)} · {lead.id}. {effects[action]}
 				</Confirmation>}
 		</>}
-		<button disabled={!client || pending || !!state.loading} className="secondary" onClick={() => {
-			state.refresh(); groups.refresh(); setUncertain(undefined);
+		<button disabled={!client || pending || state.loading && !state.verified} className="secondary" onClick={() => {
+			if (uncertain) { state.afterAttempt(); setUncertain(undefined); }
+			else state.refresh();
 		}}>Check task state</button>
 	</>;
 }

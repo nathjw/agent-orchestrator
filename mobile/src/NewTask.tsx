@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { BriefEditor } from "./BriefEditor";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
-import type { PairedClient, Session } from "./client";
+import { StaleWrite, type PairedClient, type Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
@@ -11,6 +11,7 @@ import { ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
+import { useTaskReview } from "./taskReview";
 import { checkTask, needsReceipt, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
 import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
@@ -66,14 +67,14 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 		<section className="published-list">
 			<ScreenHeader title="Published workflows" info="Select a version for New task. Edit definitions on Desktop." />
 			{query.error && <p role="alert">{problem(query.error)}</p>}
-			{query.loading && <p role="status">Checking published versions…</p>}
+			{query.loading && !query.verified && <p role="status">Checking published versions…</p>}
 			{workflows && !workflows.length && <p>No published task entry points. Publish a compatible workflow on Desktop.</p>}
 			{workflows?.map(d => <PublishedEntry key={d.ref} project={project} nav={nav} definition={d}
-				disabled={!client || !!query.error || !!query.loading} />)}
+				disabled={!query.verified} />)}
 			{drafts.filter(ref => !workflows?.some(d => d.ref === ref)).map(ref =>
 				<button key={ref} data-anchor={ref} className="secondary" onClick={event =>
 					nav.open({ kind: "brief", origin: "published-" + ref }, event.currentTarget)}>Continue phone draft · {ref}</button>)}
-			<button className="ghost" disabled={!client || query.loading} onClick={query.refresh}>Refresh workflows</button>
+			<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refresh}>Refresh workflows</button>
 		</section>
 	</ReadingPane>;
 }
@@ -100,6 +101,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const [access, setAccess] = useState<"checking" | "expired" | "ready">("checking");
 	const [error, report] = useState("");
 	const [reviewing, review] = useState(false);
+	const [reviewNumber, nextReview] = useState(0);
+	const [reviewed, pin] = useState("");
 	const [opening, protect] = useState(false);
 	const [consent, confirm] = useState("");
 	const [sending, send] = useState(false);
@@ -118,7 +121,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const config = useLive(client, project, "settings/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal));
 	const options = config.value;
-	const verified = writable && config.verified && !config.loading && !config.error;
+	const verified = writable && config.verified;
 	const memory = verified && options ? taskMemories(options) :
 		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
 	// Decide once, even if typing starts before the first response. An old
@@ -137,7 +140,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	}, [attempt, sending, verified, client, config.error, settings, memory.key]);
 	const invalid = options && workIssue(brief, options, "direct");
 	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
-	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewing]);
+	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewNumber]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
 		if (attempt?.draft && await digest(draftKey) !== attempt.draft)
@@ -147,10 +150,15 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const result = check.value;
 	const publisher = result?.preview?.panel?.active;
 	const problemField = result?.fieldIssue;
-	const consentIdentity = reviewing && writable && !check.error && check.verified ? result?.identity : undefined;
-	const current = result && !!consentIdentity && !check.loading && !result.issues.length;
+	const consentIdentity = reviewing && verified && check.verified ? result?.identity : undefined;
+	const current = result && !!consentIdentity && !result.issues.length;
 	const checked = !!current && consent === result.identity;
-	const disabled = opening || blocked || sending || !current || !!publisher && !checked;
+	const changed = current && !!reviewed && reviewed !== consentIdentity;
+	const approved = current && (publisher ? checked : !changed);
+	const disabled = opening || blocked || sending || !approved;
+	useLayoutEffect(() => {
+		if (current && !reviewed) pin(result.identity);
+	}, [current, consentIdentity, reviewed]);
 
 	// A fast preview can put Start task directly under a second tap on Review.
 	useEffect(() => {
@@ -196,15 +204,15 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		JSON.stringify([client?.scope, attempt?.id, sending]), async (api, signal) =>
 			(await receipt(api, project, attempt!.id, signal)) ?? null);
 	useEffect(() => {
-		if (!attempt || !lookup.value || !lookup.verified || lookup.loading || !client || sending) return;
+		if (!attempt || !lookup.value || !lookup.verified || !client || sending) return;
 		let live = true;
 		const found = lookup.value;
 		void digest(draftKey).then(hash => {
 			if (live && !client.signal.aborted) complete(found, hash === attempt.draft);
 		});
 		return () => { live = false; };
-	}, [attempt, lookup.value, lookup.loading, lookup.verified, client, sending, draftKey]);
-	const missing = lookup.value === null && lookup.verified && !lookup.loading;
+	}, [attempt, lookup.value, lookup.verified, client, sending, draftKey]);
+	const missing = lookup.value === null && lookup.verified;
 	const receiptOnly = !!attempt && attempt.version !== 2;
 	const waiting = !!attempt && (!missing || receiptOnly);
 
@@ -238,58 +246,62 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		confirm("");
 	}
 
+	const checkLaunch = useTaskReview(client, project, !blocked && approved ? consentIdentity : undefined);
 	async function start() {
 		if (disabled || waiting || !client || !result || active.current) return;
 		const controller = new AbortController();
 		active.current = controller;
 		const { signal } = controller;
-		const guard = client.guard(project, []);
 		send(true);
 		report("");
 		let submitted = false;
+		let saved = false;
+		const id = attempt?.id ?? crypto.randomUUID();
 		try {
-			if (attempt) {
-				const found = await receipt(client, project, attempt.id, signal);
-				if (found) {
-					const same = await digest(draftKey) === attempt.draft;
-					if (!signal.aborted && !client.signal.aborted) complete(found, same);
+			await checkLaunch(signal, [], async guard => {
+				if (attempt) {
+					const found = await receipt(client, project, attempt.id, signal);
+					if (found) {
+						const same = await digest(draftKey) === attempt.draft;
+						if (!signal.aborted && !client.signal.aborted) complete(found, same);
+						return;
+					}
+				}
+				const fresh = await reviewLaunch(client, address, brief, signal);
+				if (fresh.identity !== result.identity || fresh.issues.length ||
+					latest.current !== draftKey) {
+					confirm("");
+					check.refresh();
+					config.refresh();
+					report("Launch details changed. " + (fresh.preview?.panel?.active ?
+						"Review the updated settings and publisher before starting." : "Choose Edit and review the new settings."));
 					return;
 				}
-			}
-			const fresh = await reviewLaunch(client, address, brief, signal);
-			if (fresh.identity !== result.identity || fresh.issues.length || !guard.current() ||
-				latest.current !== draftKey) {
-				confirm("");
-				check.refresh();
-				config.refresh();
-				report("Launch details changed. Review the updated settings and publisher before starting.");
-				return;
-			}
-			const body = launchBody(brief, fresh, consent);
-			const upload = { scope: address.scope, ids: files.filter(local).map(f => f.id), retained: [] };
-			const hash = await digest(JSON.stringify([upload, body]));
-			const original = await digest(draftKey);
-			if (attempt && (hash !== attempt.hash || attempt.draft && original !== attempt.draft)) {
-				review(false);
-				confirm("");
-				report("This request changed. Restore the original or prepare a separate draft.");
-				return;
-			}
-			const id = attempt?.id ?? crypto.randomUUID();
-			if (signal.aborted || client.signal.aborted) return;
-			try {
-				await commitAttempt({ id, hash, draft: original, version: 2 }, signal);
-			} catch {
-				confirm("");
-				review(false);
-				report("Couldn’t save the launch ID. Check device storage and review again.");
-				return;
-			}
-			if (signal.aborted || client.signal.aborted || latest.current !== draftKey) return;
-			submitted = true;
-			const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, guard, signal);
-			const row = checkTask(response.body.session, project);
-			if (!signal.aborted && !client.signal.aborted) complete(row, true);
+				const body = launchBody(brief, fresh, consent);
+				const upload = { scope: address.scope, ids: files.filter(local).map(f => f.id), retained: [] };
+				const hash = await digest(JSON.stringify([upload, body]));
+				const original = await digest(draftKey);
+				if (attempt && (hash !== attempt.hash || attempt.draft && original !== attempt.draft)) {
+					review(false);
+					confirm("");
+					report("This request changed. Restore the original or prepare a separate draft.");
+					return;
+				}
+				if (signal.aborted || client.signal.aborted) return;
+				try {
+					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2 }, signal);
+					saved = true;
+				} catch {
+					confirm("");
+					review(false);
+					report("Couldn’t save the launch ID. Check device storage and review again.");
+					return;
+				}
+				if (latest.current !== draftKey) throw new StaleWrite("spawnSession");
+				const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, guard, signal, () => { submitted = true; });
+				const row = checkTask(response.body.session, project);
+				if (!signal.aborted && !client.signal.aborted) complete(row, true);
+			});
 		} catch (cause) {
 			if (signal.aborted) return;
 			const uncertain = submitted && needsReceipt(cause);
@@ -300,9 +312,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			}
 			confirm("");
 			review(false);
-			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." : problem(cause));
+			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." :
+				(submitted ? "" : "No launch sent. ") + problem(cause));
 		} finally {
-			guard.dispose();
+			if (saved && !submitted && !attempt) remember(undefined);
 			active.current = null;
 			send(false);
 		}
@@ -317,7 +330,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{attempt && !sending && <>
 			<p role="status">{missing ? missingMessage :
 				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
-			<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
+			<button className="secondary" disabled={!writable || lookup.loading && !lookup.verified} onClick={lookup.refresh}>Check original receipt</button>
 			{(incomplete || missing) && <button className="secondary" disabled={!writable} onClick={() => setAside(true)}>
 				{incomplete ? "Set aside launch" : "Prepare separate draft"}
 			</button>}
@@ -340,7 +353,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
-			<button className="ghost" disabled={!client || config.loading} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
+			<button className="ghost" disabled={!client || config.loading && !config.verified} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
 			<strong>{projectLabel} · {project}</strong>
 			<small>{host.label} · {host.address} · {connection(host)}</small>
 			<small>{taskSummary} · Chat</small>
@@ -351,6 +364,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			protect(event.detail > 0);
 			report("");
 			confirm("");
+			pin("");
+			nextReview(n => n + 1);
 			review(true);
 		}}>
 			{attempt ? "Review retry" : "Review & start"}
@@ -370,8 +385,11 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					attempt ? "Retry identical request" : "Start task"}</button>
 			</>}>
 				{error && <p role="alert">{error}</p>}
+				{changed && !error && !checked && <p role="alert">{publisher ?
+					"Launch details changed. Review the settings and confirm the publisher again." :
+					"Launch details changed. Choose Edit and review the new settings."}</p>}
 				{!writable && <p role="status">Reconnect and review before starting.</p>}
-				{check.loading && <p role="status">Checking agents, accounts and workflow…</p>}
+				{check.loading && !check.verified && <p role="status">Checking agents, accounts and workflow…</p>}
 				{check.error && <p role="alert">{problem(check.error)}</p>}
 				{result && <div className="review-layout">
 					{problemField?.section && <button className="secondary" disabled={sending} onClick={() => {
@@ -385,7 +403,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 						preview={result.preview} groupCost={result.groupCost}
 						autoMerge={false} autoReview={result.options.defaults.autoReview} reviewers={result.options.defaults.reviewers} />
 					<WorkReadiness issues={result.issues} preview={result.preview} checked={checked} disabled={sending || !current}
-						consent={value => confirm(value && current ? result.identity : "")} />
+						consent={value => { confirm(value && current ? result.identity : ""); report(""); }} />
 				</div>}
 				{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
 					onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}

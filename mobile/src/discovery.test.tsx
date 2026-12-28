@@ -1210,8 +1210,8 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	</Workspace>;
 	const read = async (revision: number, reached = false) => {
 		await respond("getSession", { session: lead });
-		await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", revision } });
-		await respond("getTaskCostLimit", { taskId: lead.id, reached, stopPending: false });
+		await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", epoch: 1, revision } });
+		await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, maxCostUsd: null, reached, stopPending: false });
 	};
 	client.reconciled(0);
 	const app = render(view(true));
@@ -1405,4 +1405,48 @@ it("restarts session pages from the head when an ordered event crossed the first
 	await respond("listSessions", { sessions: [] });
 	expect((await next).rows.map(row => row.displayName)).toEqual(["Fresh"]);
 	client.close();
+});
+
+it.each(["unchanged", "epoch", "budget", "authority", "replacement", "lock"])(
+	"checks the original task during a held status refresh (%s)", async change => {
+	const { client, port, calls, respond } = paired();
+	const lead: Session = { ...task, taskLifecycle: "on_hold", interactionState: "blocked" };
+	const workflow = { taskId: lead.id, lifecycle: "on_hold", revision: 4, epoch: 1, executor: "worker" };
+	const budget = { taskId: lead.id, reached: false, stopPending: false, maxCostUsd: 8, revision: 1 };
+	client.reconciled(0);
+	render(<Workspace port={port} handle="Home"><TaskControls client={client} lead={lead} stale={false} /></Workspace>);
+	await respond("getSession", { session: lead });
+	await respond("getTaskWorkflow", { task: workflow });
+	await respond("getTaskCostLimit", budget);
+	fireEvent.click(button("Move to active"));
+	const dialog = screen.getByRole("dialog");
+	const confirm = within(dialog).getByRole("button", { name: "Move to active" });
+	confirm.focus();
+	vi.useFakeTimers();
+	const event = { projectId: "same", sessionId: lead.id, type: "session_updated", seq: "1" };
+	act(() => { client.invalidate(event); vi.advanceTimersByTime(600); });
+	const held = calls.at(-1)!;
+	expect(held.op).toBe("getTaskCostLimit");
+	await respond("getSession", { session: lead });
+	await respond("getTaskWorkflow", { task: workflow });
+	expect(confirm).toHaveFocus();
+	expect(confirm).toBeEnabled();
+	fireEvent.click(confirm);
+	act(() => client.invalidate({ ...event, sessionId: "another", seq: "2" }));
+	await respond("getSession", { session: { ...lead, updatedAt: "later", taskAgentLocked: change === "lock",
+		createdAt: change === "replacement" ? "replacement" : lead.createdAt } });
+	await respond("getTaskWorkflow", { task: { ...workflow, epoch: change === "epoch" ? 2 : 1,
+		executor: change === "authority" ? "queue" : workflow.executor } });
+	await respond("getTaskCostLimit", { ...budget, reportedCostUsd: 2, maxCostUsd: change === "budget" ? 6 : 8 });
+	await act(async () => held.reply(budget));
+	const writes = calls.filter(c => c.op === "applyTaskCommand");
+	if (change === "unchanged") {
+		expect(writes.map(c => c.args)).toEqual([{ sessionId: lead.id, expectedRevision: 4,
+			command: "release_hold", requestId: expect.any(String) }]);
+		await respond("applyTaskCommand", { task: { ...workflow, lifecycle: "open", revision: 5 } });
+		expect(button("Move to active")).toBeDisabled();
+	} else {
+		expect(writes).toEqual([]);
+		expect(screen.getByRole("alert")).toHaveTextContent("Nothing sent");
+	}
 });

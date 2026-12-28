@@ -9,12 +9,13 @@ import { decisionRound } from "../../frontend/src/renderer/lib/workflow-status";
 import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/workflow-history";
 import { CompanionChat } from "./Chat";
 import type { PairedClient, Session } from "./client";
-import { instance, taskRoute, useLive, type Task } from "./discovery";
+import { instance, taskRoute, type Task } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { RunArtifacts, WorkflowFiles } from "./FileScreens";
 import type { Host } from "./hosts";
 import { launchEditor } from "./NewTask";
 import { initialSettings, type WorkSettings } from "./workSettings";
+import { useTaskRead } from "./taskReview";
 import { Research } from "./PlanningResults";
 import { gateId, inspect, permitted, sameRun, type Inspection } from "./run";
 import { OldNotes, RunDecision } from "./RunDecision";
@@ -102,7 +103,7 @@ function History({ view, tab, scope, ...props }: Props & { view: RunView; tab: s
 const tabs = ["Current", "Activity", "Agents"] as const;
 type Tab = typeof tabs[number];
 
-function RunBody({ inspection, refresh, decisionStale, ...props }: Props & { inspection: Inspection; refresh: () => void; decisionStale: boolean }) {
+function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }: Props & { inspection: Inspection; refresh: () => void; afterAttempt: () => void; decisionStale: boolean }) {
 	const { lead, client, nav, host, target } = props;
 	const { run, task } = inspection;
 	const project = lead.projectId ?? "";
@@ -110,6 +111,7 @@ function RunBody({ inspection, refresh, decisionStale, ...props }: Props & { ins
 	const scope = { ...base, version: JSON.stringify([run.run, run.epoch, run.snapshot, ...(target.evidence ? [target.stepId, target.evidence] : [])]) };
 	const [tab, select] = useView<Tab>(scope, "tab", "Current");
 	const [side, show] = useView(scope, "beside", "auto");
+	const [submitting, lock] = useState<string>();
 	const [notice, setNotice] = useState<{ text: string; key?: string; revision?: number }>();
 	const report = (text: string, uncertain?: Step) => setNotice({ text, key: uncertain?.key, revision: uncertain?.revision });
 	const recorded = notice?.key && run.steps.find(s => s.effectKey === notice.key && s.revision === notice.revision)?.decision;
@@ -229,7 +231,8 @@ function RunBody({ inspection, refresh, decisionStale, ...props }: Props & { ins
 							{(step.candidate || step.previous) && <Documents {...docs} pane={paired}
 								beside={slot ? () => show(id) : undefined} dismiss={() => show("")} />}
 							{step.control === "recheck" && <Pins step={step} />}
-							<RunDecision {...{ inspection, client, lead, step, refresh, report, host }} stale={decisionStale} scope={base}
+							<RunDecision {...{ inspection, client, lead, step, report, host, lock }} scope={base}
+								refresh={afterAttempt} stale={decisionStale || !!submitting && submitting !== id}
 								expandDecision={paired ? () => show("") : undefined} />
 							{step.control === "decide" && <Pins step={step} />}
 							<small>{context(step)}</small>
@@ -270,9 +273,9 @@ function RunBody({ inspection, refresh, decisionStale, ...props }: Props & { ins
 	</>;
 }
 
-export function WorkflowRun({ refreshTask, taskRefreshing, ...props }: Props & { refreshTask: () => void; taskRefreshing: boolean }) {
+export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: () => void }) {
 	const { lead, client } = props;
-	const query = useLive(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
+	const query = useTaskRead(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
 	const run = query.value?.run;
 	const { open, viewer } = useEvidence({ project: lead.projectId ?? "", form: "workflow-files", instance: instance(lead) }, client);
@@ -292,7 +295,7 @@ export function WorkflowRun({ refreshTask, taskRefreshing, ...props }: Props & {
 			open(owner ? { ...file, instance: instance(owner) } : file);
 		} }}>
 			<RunBody {...props} key={JSON.stringify([run.run, run.epoch, run.snapshot])} inspection={{ run, task }}
-				refresh={refresh} decisionStale={!props.taskVerified || taskRefreshing || !query.verified || query.refreshing} />
+				refresh={refresh} afterAttempt={() => { refreshTask(); query.afterAttempt(); }} decisionStale={!props.taskVerified || !query.verified} />
 			{viewer}
 		</RunArtifacts.Provider> :
 			<section><strong>{lead.workflowRef}</strong>
