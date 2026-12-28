@@ -77,6 +77,28 @@ func (q *Queries) CancelCompletedWorkQueueFollowup(ctx context.Context, arg Canc
 	return result.RowsAffected()
 }
 
+const carryImplementationShutdownPauses = `-- name: CarryImplementationShutdownPauses :exec
+UPDATE work_queue_pauses
+SET generation=generation+1, snapshot_json=json_set(snapshot_json,'$.generation',generation+1)
+WHERE generation>0 AND json_extract(snapshot_json,'$.generation')=generation
+ AND (item_id,generation) IN (
+   SELECT i.id,q.generation FROM work_queue_items i
+   JOIN project_work_queues q ON q.project_id=i.project_id
+   WHERE q.project_id=?1 AND q.running=1
+    AND i.state='in_progress' AND i.phase='paused' AND i.cancel_requested=0
+    AND COALESCE(json_extract(i.settings_json,'$.taskType'),'') IN ('','implementation')
+    AND COALESCE(json_extract(i.settings_json,'$.workflowRef'),'')=''
+    AND COALESCE(json_extract(i.settings_json,'$.workflowSnapshot'),'')=''
+ )
+`
+
+// Only daemon shutdown advances the epoch without changing intent. Carry
+// current captures atomically with that advance, never across Stop/Start.
+func (q *Queries) CarryImplementationShutdownPauses(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, carryImplementationShutdownPauses, projectID)
+	return err
+}
+
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
 WHERE work_queue_items.id=?4 AND revision=?5

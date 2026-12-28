@@ -285,8 +285,16 @@ func (s *Store) GetWorkQueuePause(ctx context.Context, item string) (domain.Work
 func (s *Store) AdvanceWorkQueueEpoch(ctx context.Context, project domain.ProjectID, now time.Time) (domain.ProjectWorkQueue, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	row, err := s.qw.AdvanceWorkQueueEpoch(ctx, gen.AdvanceWorkQueueEpochParams{ProjectID: string(project), UpdatedAt: now})
-	return workQueueFromGen(row), err
+	var out domain.ProjectWorkQueue
+	err := s.inTx(ctx, "advance queue epoch", func(q *gen.Queries) error {
+		if err := q.CarryImplementationShutdownPauses(ctx, string(project)); err != nil {
+			return err
+		}
+		row, err := q.AdvanceWorkQueueEpoch(ctx, gen.AdvanceWorkQueueEpochParams{ProjectID: string(project), UpdatedAt: now})
+		out = workQueueFromGen(row)
+		return err
+	})
+	return out, err
 }
 
 // ClearWorkQueuePause consumes a snapshot only after restoration has succeeded.

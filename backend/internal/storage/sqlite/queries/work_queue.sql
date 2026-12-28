@@ -260,6 +260,22 @@ INSERT INTO work_queue_pauses(item_id,generation,snapshot_json) VALUES (?,?,?) O
 -- name: GetWorkQueuePause :one
 SELECT snapshot_json FROM work_queue_pauses WHERE item_id = ? ORDER BY generation DESC LIMIT 1;
 
+-- name: CarryImplementationShutdownPauses :exec
+-- Only daemon shutdown advances the epoch without changing intent. Carry
+-- current captures atomically with that advance, never across Stop/Start.
+UPDATE work_queue_pauses
+SET generation=generation+1, snapshot_json=json_set(snapshot_json,'$.generation',generation+1)
+WHERE generation>0 AND json_extract(snapshot_json,'$.generation')=generation
+ AND (item_id,generation) IN (
+   SELECT i.id,q.generation FROM work_queue_items i
+   JOIN project_work_queues q ON q.project_id=i.project_id
+   WHERE q.project_id=sqlc.arg(project_id) AND q.running=1
+    AND i.state='in_progress' AND i.phase='paused' AND i.cancel_requested=0
+    AND COALESCE(json_extract(i.settings_json,'$.taskType'),'') IN ('','implementation')
+    AND COALESCE(json_extract(i.settings_json,'$.workflowRef'),'')=''
+    AND COALESCE(json_extract(i.settings_json,'$.workflowSnapshot'),'')=''
+ );
+
 -- name: AdvanceWorkQueueEpoch :one
 UPDATE project_work_queues SET generation=generation+1, revision=revision+1, updated_at=? WHERE project_id=? RETURNING *;
 

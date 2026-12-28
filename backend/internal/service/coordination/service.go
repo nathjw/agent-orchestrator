@@ -702,21 +702,19 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
-		if err != nil || held {
-			// A crash can leave an already committed recovery turn behind
-			// the queue fence. Observe its exact receipt only. A miss must
-			// never fall through to another submission.
-			if err == nil && domain.WorkQueueRecoveryInput(w) && w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" &&
-				(w.Phase == "dispatching" || w.Phase == "running") && !workflowAgent(w) {
-				_, err = s.observeChat(ctx, w)
-				return err
+		if err != nil {
+			return err
+		}
+		if held {
+			if domain.WorkQueueRecoveryInput(w) || w.Operation == "spawn" && strings.HasPrefix(w.ID, domain.WorkQueueLeadRequestID("")) {
+				return s.observeHeldQueueWork(ctx, w)
 			}
 			// A hold fences delivery and paused lead continuations. It need
 			// not prevent recording an orchestrator notice's exact result.
-			if _, notice := domain.WorkQueueAttentionItem(w); err == nil && notice && w.Phase != "finished" {
+			if _, notice := domain.WorkQueueAttentionItem(w); notice && w.Phase != "finished" {
 				return s.d.Store.ReconcileWorkQueueAttention(ctx, w.ID, s.d.Now().UTC())
 			}
-			return err
+			return nil
 		}
 	}
 	if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
@@ -1099,47 +1097,82 @@ func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome
 	return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, excerpt, message, s.d.Now().UTC())
 }
 
-func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
-	if store, ok := s.d.Store.(PauseStore); ok {
-		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.CallerSessionID, w.TargetSessionID, w.TargetTurnID)
-		if err != nil {
-			return err
-		}
-		if consumed {
-			return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Replaced by correlated checkpoint pause notice", s.d.Now().UTC())
-		}
-	}
-	if w.WakeState != "pending" && w.WakeState != "dispatching" {
-		return nil
-	}
-	if _, _, joined, err := s.d.Store.CoordinationJoinForMember(ctx, w.ID); err != nil {
-		return err
-	} else if joined {
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
-	}
-	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
-	if err != nil {
-		return err
-	}
-	if !found {
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Caller session was deleted", s.d.Now().UTC())
-	}
-	if _, _, accepted, err := s.d.Store.CoordinationChatTurn(ctx, caller.ID, domain.CoordinationWakeDeliveryID(w.ID)); err != nil {
-		return err
-	} else if accepted {
-		// This queue acceptance is durable even if the caller subsequently
-		// changed interface, stopped, or withdrew the queued message.
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
-	}
+// A crash may leave a committed turn or callback behind the queue hold.
+// Observe exact receipts only. In particular, never submit on a miss.
+func (s *Service) observeHeldQueueWork(ctx context.Context, w domain.CoordinationWork) error {
 	if w.Operation == "spawn" {
 		var envelope launchEnvelope
 		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
 			return err
 		}
-		if envelope.unboundImplementation() && (w.AcceptedAt == nil || w.Outcome == "delivery_unknown" || strings.HasPrefix(w.ID, domain.WorkQueueLeadRequestID(""))) {
-			return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Inspect the pre-upgrade Implementation receipt before continuing", s.d.Now().UTC())
+		if !envelope.unboundImplementation() {
+			return nil
+		}
+		if w.Phase == "finished" {
+			_, err := s.wakeRecipient(ctx, w)
+			return err
 		}
 	}
+	if w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" &&
+		(w.Phase == "dispatching" || w.Phase == "running") && !workflowAgent(w) {
+		_, err := s.observeChat(ctx, w)
+		return err
+	}
+	return nil
+}
+
+// wakeRecipient settles already accepted or superseded callbacks without
+// starting delivery. A remaining recipient still needs dispatch authorization.
+func (s *Service) wakeRecipient(ctx context.Context, w domain.CoordinationWork) (*domain.SessionRecord, error) {
+	if store, ok := s.d.Store.(PauseStore); ok {
+		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.CallerSessionID, w.TargetSessionID, w.TargetTurnID)
+		if err != nil {
+			return nil, err
+		}
+		if consumed {
+			return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Replaced by correlated checkpoint pause notice", s.d.Now().UTC())
+		}
+	}
+	if w.WakeState != "pending" && w.WakeState != "dispatching" {
+		return nil, nil
+	}
+	if _, _, joined, err := s.d.Store.CoordinationJoinForMember(ctx, w.ID); err != nil {
+		return nil, err
+	} else if joined {
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+	}
+	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Caller session was deleted", s.d.Now().UTC())
+	}
+	if _, _, accepted, err := s.d.Store.CoordinationChatTurn(ctx, caller.ID, domain.CoordinationWakeDeliveryID(w.ID)); err != nil {
+		return nil, err
+	} else if accepted {
+		// This queue acceptance is durable even if the caller subsequently
+		// changed interface, stopped, or withdrew the queued message.
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+	}
+	if w.Operation == "spawn" {
+		var envelope launchEnvelope
+		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
+			return nil, err
+		}
+		if envelope.unboundImplementation() && (w.AcceptedAt == nil || w.Outcome == "delivery_unknown" || strings.HasPrefix(w.ID, domain.WorkQueueLeadRequestID(""))) {
+			return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Inspect the pre-upgrade Implementation receipt before continuing", s.d.Now().UTC())
+		}
+	}
+	return &caller, nil
+}
+
+func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
+	recipient, err := s.wakeRecipient(ctx, w)
+	if err != nil || recipient == nil {
+		return err
+	}
+	caller := *recipient
 	blocked, err := s.executionBlocked(ctx, caller)
 	if err != nil {
 		return err

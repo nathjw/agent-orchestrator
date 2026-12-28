@@ -244,7 +244,7 @@ func resumeAdoption(t *testing.T, h *harness) domain.SessionRecord {
 }
 
 func TestImplementationAdoptionQueue(t *testing.T) {
-	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "active pause"} {
+	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "stop start", "active pause", "lead turn", "pending wake", "deferred merge", "paused lane"} {
 		t.Run(mode, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
@@ -254,7 +254,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, err)
 			queue, err = h.Store.SetWorkQueueRunning(ctx, "project", queue.Revision, true, "ready", h.now)
 			must(t, err)
-			_, err = h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "legacy", Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{AutoMerge: mode == "followup", Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+			_, err = h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "legacy", Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{AutoMerge: mode == "followup" || mode == "deferred merge", Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
 			must(t, err)
 			i, ok, err := h.Store.ClaimWorkQueueItem(ctx, "project", "attempt", "dispatch", h.now)
 			must(t, err)
@@ -262,7 +262,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			unbindQueueFixture(h, i.ID)
 			require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
 			key := domain.WorkQueueLeadRequestID(i.ID)
-			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, WakeState: "unavailable", CreatedAt: h.now})
+			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, CreatedAt: h.now})
 			must(t, err)
 			rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ClientRequestID: domain.CoordinationWorkDeliveryID(key), ClientRequestHash: "hash", Kind: domain.KindWorker, ProjectID: "project", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 			must(t, err)
@@ -284,7 +284,12 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, h.Store.BindTurnToProvider(ctx, "turn", "turn", h.now))
 			must(t, h.Store.AcceptCoordinationChatTurn(ctx, key, "turn", h.now))
 			must(t, h.Store.SettleTurn(ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
-			must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "", "", h.now))
+			if mode != "lead turn" {
+				must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "", "", h.now))
+			}
+			if mode != "lead turn" && mode != "pending wake" {
+				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(ctx, key))
+			}
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			i.DispatchAccepted = true
@@ -294,7 +299,14 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, h.Store.UpdateWorkQueueItem(ctx, i))
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
-			if mode == "shutdown" || mode == "stop" || mode == "active pause" {
+			if mode == "paused lane" {
+				must(t, h.Store.SetWorkQueueLaneConcurrency(ctx, i.ProjectID, i.LaneID, 2))
+				_, err := h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: i.ProjectID, ID: "waiting", LaneID: i.LaneID, CreationHash: "second", Prompt: "second", Parallelisable: true, CreatedAt: h.now, Settings: i.Settings})
+				must(t, err)
+				must(t, h.Store.SetWorkQueueLanePaused(ctx, i.ProjectID, i.LaneID, true))
+			}
+			switch mode {
+			case "shutdown", "stop", "stop start", "active pause", "lead turn", "pending wake", "deferred merge", "paused lane":
 				// The previous daemon advanced the intent generation and paused even idle leads.
 				queue, err = h.Store.AdvanceWorkQueueEpoch(ctx, i.ProjectID, h.now)
 				must(t, err)
@@ -307,14 +319,32 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				} else {
 					must(t, (workqueue.SessionRuntime{Store: h.Store}).Capture(ctx, i, queue.Generation))
 				}
-				if mode == "stop" {
+				if mode == "stop" || mode == "stop start" {
 					stale := inventory(h, "")
 					require.Equal(t, store.AdoptionReady, stale.State)
-					_, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, false, "ready", h.now)
+					queue, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, false, "ready", h.now)
 					must(t, err)
 					require.ErrorIs(t, h.Store.AdoptImplementation(ctx, stale), domain.ErrTaskChanged)
 				}
-				if mode != "shutdown" {
+				if mode == "stop start" {
+					_, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, true, "ready", h.now)
+					must(t, err)
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).PrepareShutdown(ctx))
+				}
+				if mode == "lead turn" || mode == "pending wake" {
+					reconcilePausedLead(t, h, key, mode)
+				}
+				if mode == "deferred merge" {
+					pr := readyPR(h, &observedSessions{}, 1, "A")
+					require.Contains(t, inventory(h, "").Reason, "merge")
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).PrepareShutdown(ctx))
+					h.restart()
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).Recover(ctx))
+					require.Contains(t, inventory(h, "").Reason, "merge")
+					pr.Merged, pr.Closed = true, true
+					saveMergePR(h, pr)
+				}
+				if mode == "stop" || mode == "stop start" || mode == "active pause" {
 					h.restart()
 					must(t, h.Store.ReconcileImplementationOwners(ctx, true))
 					after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
@@ -363,8 +393,8 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				must(t, db.Close())
 				h.restart()
 			}
-			if mode == "shutdown" {
-				// The failed write must leave both the owner and the capture intact.
+			if i.Phase == "paused" {
+				// Adoption consumes the capture only when ownership commits.
 				_, paused, err := h.Store.GetWorkQueuePause(ctx, i.ID)
 				must(t, err)
 				require.True(t, paused)
@@ -389,7 +419,20 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			require.Equal(t, i.Revision+1, after.Revision)
-			if mode == "shutdown" {
+			if mode == "paused lane" {
+				lanes, err := h.Store.ListWorkQueueLanes(ctx, i.ProjectID)
+				must(t, err)
+				require.Len(t, lanes, 1)
+				require.True(t, lanes[0].Paused)
+				_, claimed, err := h.Store.ClaimWorkQueueItem(ctx, i.ProjectID, "other", "other", h.now)
+				must(t, err)
+				require.False(t, claimed)
+				waiting, _, err := h.Store.GetWorkQueueItem(ctx, "waiting")
+				must(t, err)
+				require.Equal(t, "pending", waiting.State)
+			}
+			if i.Phase == "paused" {
+				require.Equal(t, rec.ID, after.LeadSessionID)
 				require.Equal(t, "running", after.Phase)
 				require.Equal(t, implementation, after.Settings.WorkflowRef)
 			}
@@ -434,6 +477,37 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			}
 		})
 	}
+}
+
+func reconcilePausedLead(t *testing.T, h *harness, key, mode string) {
+	t.Helper()
+	h.restart()
+	ctx := h.ctx
+	queue := workqueue.New(workqueue.Deps{Store: h.Store})
+	must(t, queue.Recover(ctx))
+	driver := &queueLead{}
+	co := coordination.New(coordination.Deps{Store: h.Store, HoldWork: queue.HoldWork, Messenger: driver, Spawner: driver})
+	lead, err := co.Get(ctx, key)
+	must(t, err)
+	held, err := queue.HoldWork(ctx, lead)
+	must(t, err)
+	require.True(t, held)
+	require.Equal(t, "pending", lead.WakeState)
+	if mode == "lead turn" {
+		require.Equal(t, "running", lead.Phase)
+	} else {
+		require.Equal(t, "finished", lead.Phase)
+	}
+	require.Equal(t, store.AdoptionBlocked, inventory(h, "").State)
+	for range 2 {
+		must(t, co.Process(ctx, key))
+	}
+	lead, err = co.Get(ctx, key)
+	must(t, err)
+	require.Zero(t, driver.sends)
+	require.Zero(t, driver.spawns)
+	require.Equal(t, "completed", lead.Outcome)
+	require.Equal(t, "unavailable", lead.WakeState)
 }
 
 func TestImplementationAdoptionPR(t *testing.T) {
