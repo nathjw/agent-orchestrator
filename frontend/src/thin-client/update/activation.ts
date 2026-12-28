@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-	exists, installation, parseVersions, readTransaction, removeTree, workDirectory, type Installation, type Transaction,
+	acquireActivation, exists, installation, parseVersions, readJournal, readTransaction, releaseActivation,
+	workDirectory, type Installation, type Transaction,
 } from "./install";
 import { launch, startMonitor } from "./native";
+import { refreshLauncher } from "./launcher";
 import { check, compareStable } from "./releases";
 
 function alive(pid: number) {
@@ -54,8 +56,7 @@ async function finish(root: string, tx: Transaction, success: boolean) {
 		if (versions !== tx.original) await pointer(root, work, tx.original);
 		await move(candidate, join(work, "failed"));
 	}
-	await unlink(join(root, ".activate"));
-	await removeTree(work);
+	await releaseActivation(root, tx.id);
 }
 
 async function waitFor(file: string, alive: () => boolean, timeout: number) {
@@ -73,20 +74,8 @@ export async function activate(install: Installation, tag: string, folder: strin
 	const { root, current, versions: original } = install;
 	check(compareStable(tag, current) > 0);
 	const tx = { id: randomUUID(), parent: process.pid, original, tag };
-	const lock = join(root, ".activate");
 	const destination = join(root, "releases", tag);
-	const work = workDirectory(root, tx.id);
-	await mkdir(work);
-	try {
-		// Publish a flushed journal and acquire the lock in one no-replace
-		// operation. A directory rename could replace an empty installer lock.
-		const journal = join(work, "update.json");
-		await writeFile(journal, JSON.stringify(tx), { flag: "wx", flush: true });
-		await link(journal, lock);
-	} catch (error) {
-		await removeTree(work);
-		throw error;
-	}
+	const work = await acquireActivation(root, tx);
 	try {
 		const latest = await installation(current.slice(1));
 		check(latest.versions === original && latest.access === install.access && !await exists(destination));
@@ -168,8 +157,20 @@ export async function monitor(install: Installation, id: string) {
 // Called after mounting the trusted UI. An interrupted monitor can leave its
 // journal either side of the atomic pointer change. Never break installer locks.
 export async function acknowledge(install: Installation) {
+	const failed = await recover(install);
+	if (!failed) void refreshLauncher(install);
+	return failed;
+}
+
+async function recover(install: Installation) {
 	const { root, versions } = install;
-	const tx = await readTransaction(root);
+	const tx = await readJournal(root);
+	if (tx && "kind" in tx) {
+		// The launcher never moves versions or packages. Only reclaim its
+		// verified journal once the publisher is known to have exited.
+		if (!alive(tx.parent)) await releaseActivation(root, tx.id);
+		return process.env.AO_CLIENT_ATTEMPT === "retry";
+	}
 	if (!tx) return process.env.AO_CLIENT_ATTEMPT === "retry";
 	const work = workDirectory(root, tx.id);
 	const file = join(work, "monitor");

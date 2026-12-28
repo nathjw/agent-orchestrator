@@ -55,10 +55,9 @@ desktop_quote() {
 	printf '"%s"' "$value"
 }
 
-# GNOME and other Wayland compositors match a running window to a .desktop entry
-# by WM_CLASS. Without one the taskbar falls back to a generic icon, so install
-# a per-user entry and icon for the packaged app. Failure here must not stop the
-# client from starting.
+# Match the unmanaged Electron desktop name on Wayland and X11. Only the
+# managed installer and confirmed client own ao-managed-client.desktop.
+# Failure to install a development shortcut must not stop the client.
 install_desktop_entry() {
 	local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
 	local applications="$data_home/applications"
@@ -79,7 +78,7 @@ Comment=Thin Electron client for an independently managed Agent Orchestrator dae
 Exec=env $(desktop_quote "AO_DATA_DIR=$AO_DATA_DIR") $(desktop_quote "$executable")
 Icon=ao-remote
 StartupNotify=true
-StartupWMClass=orchestrator
+StartupWMClass=ao-remote
 Categories=Development;
 EOF
 	mv -f -- "$temporary" "$desktop" || { rm -f -- "$temporary"; return 0; }

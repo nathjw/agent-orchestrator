@@ -444,11 +444,16 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		await button("Earlier messages").click();
 		await pane.locator('[data-anchor="m' + oldest + '"]').waitFor();
 	}
+	// Let the final prepend restore its anchor before scrolling into that page.
+	// Otherwise its ResizeObserver can undo the scroll before the scroll event.
+	await settle(page);
 	await pane.evaluate(el => { el.scrollTop = 350; });
+	const position = await anchor();
+	await page.waitForFunction(([item, offset]) => JSON.parse(sessionStorage.view).entries.some(([, value]) =>
+		value?.item === item && value.top === 350 && Math.round(value.offset) === offset), position);
 	await editor.focus();
 	await editor.evaluate(el => el.setSelectionRange(4, 10));
 	await page.evaluate(() => window.burst());
-	const position = await anchor();
 	await pane.getByText(/97 98 99/).waitFor();
 	assert.deepEqual(await anchor(), position);
 	await unfold();

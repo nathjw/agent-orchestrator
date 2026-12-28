@@ -41,6 +41,7 @@ confirmLeave: vi.fn(),
 		windows: [0, 1].map(() => ({ setEnabled: vi.fn(), webContents: { send: vi.fn() } })),
 		createIcon: vi.fn(),
 		setIcon: vi.fn(),
+		desktopName: vi.fn(),
 		appId: vi.fn(),
 		appDetails: vi.fn(),
 		readShortcut: vi.fn(),
@@ -55,6 +56,7 @@ vi.mock("electron", () => ({
 		setPath: vi.fn(),
 		setName: vi.fn(),
 		setAppUserModelId: mocks.appId,
+		setDesktopName: mocks.desktopName,
 		commandLine: { appendSwitch: vi.fn(), hasSwitch: mocks.hasSwitch },
 		enableSandbox: mocks.enableSandbox,
 		whenReady: mocks.whenReady,
@@ -405,6 +407,23 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
 		else delete (process as { resourcesPath?: string }).resourcesPath;
 	}
+});
+
+it.each([true, false])("associates the packaged Linux window with its own desktop file (managed %s)", async managed => {
+	directory = await mkdtemp(join(tmpdir(), "ao linux desktop "));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", managed ? directory : "");
+	vi.stubGlobal("process", { ...process, platform: "linux", resourcesPath: directory });
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	mocks.appState.isPackaged = true;
+	await import("./main");
+	await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+	expect(mocks.desktopName).toHaveBeenCalledExactlyOnceWith(managed ? "ao-managed-client.desktop" : "ao-remote.desktop");
+	expect(mocks.desktopName).toHaveBeenCalledBefore(mocks.whenReady);
+	const icon = join(directory, "icon.png");
+	expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({ icon }));
+	expect(mocks.createIcon).toHaveBeenCalledWith(icon);
+	expect(mocks.setIcon).toHaveBeenCalledOnce();
 });
 
 it("quits a duplicate managed desktop before Electron initializes the shared profile", async () => {

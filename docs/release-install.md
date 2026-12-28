@@ -38,13 +38,18 @@ Managed desktop installs refuse downgrades. Selecting a preview once keeps futur
 
 ## Desktop
 
-### Repair the macOS Applications icon
+### Desktop launcher icons
+
+Managed Linux and macOS upgrades refresh the standard launcher artwork.
+After an in-app update, the newly activated client checks the launcher again.
+Keep your existing pin. Customized shortcuts and artwork stay in place.
+On Linux, the application menu and running window use `ao-managed-client.desktop`.
+Unmanaged builds use `ao-remote.desktop`.
 
 If `~/Applications/Agent Orchestrator.app` shows a generic icon or is missing from Apps,
 quit the client and rerun the desktop installer with the original access mode (`public` or `gh`).
 Look for `Repaired macOS launcher` even if the installer also reports the version is already installed.
 Use `--version TAG` to stay on a specific release.
-In-app updates leave the launcher in place.
 
 ### Private downloads
 

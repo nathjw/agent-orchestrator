@@ -1,5 +1,5 @@
 import * as fs from "node:fs";
-import { access, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, readFile, realpath, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { extract } from "./native";
@@ -82,7 +82,35 @@ export function workDirectory(root: string, id: string) {
 	return join(root, ".activate-" + id);
 }
 
-export async function readTransaction(root: string): Promise<Transaction | undefined> {
+type Refresh = { id: string; parent: number; kind: "launcher" };
+type Journal = Transaction | Refresh;
+
+function journalName(tx: Journal) {
+	return "kind" in tx ? "launcher.json" : "update.json";
+}
+
+// Publish the flushed ownership record and acquire the mutex in a single
+// no-replace operation. Directories are reserved for manual installers.
+export async function acquireActivation(root: string, tx: Journal) {
+	const work = workDirectory(root, tx.id);
+	await mkdir(work);
+	try {
+		const journal = join(work, journalName(tx));
+		await writeFile(journal, JSON.stringify(tx), { flag: "wx", flush: true });
+		await link(journal, join(root, ".activate"));
+		return work;
+	} catch (error) {
+		await removeTree(work);
+		throw error;
+	}
+}
+
+export async function releaseActivation(root: string, id: string) {
+	await unlink(join(root, ".activate"));
+	await removeTree(workDirectory(root, id));
+}
+
+export async function readJournal(root: string): Promise<Journal | undefined> {
 	const lock = join(root, ".activate");
 	const stat = await lstat(lock, { bigint: true }).catch(error => {
 		if (error.code !== "ENOENT") throw error;
@@ -91,12 +119,18 @@ export async function readTransaction(root: string): Promise<Transaction | undef
 	if (!stat?.isFile()) return;
 	const tx = JSON.parse(await readFile(lock, "utf8"));
 	check(typeof tx.id === "string" && /^[a-f0-9-]{36}$/.test(tx.id) && Number.isSafeInteger(tx.parent) && tx.parent > 0);
-	check(compareStable(tx.tag, parseVersions(tx.original)) > 0);
+	if ("kind" in tx) check(tx.kind === "launcher");
+	else check(compareStable(tx.tag, parseVersions(tx.original)) > 0);
 	const work = workDirectory(root, tx.id);
 	await plain(work, true);
-	const journal = await lstat(join(work, "update.json"), { bigint: true });
+	const journal = await lstat(join(work, journalName(tx)), { bigint: true });
 	check(journal.isFile() && stat.dev === journal.dev && stat.ino === journal.ino);
 	return tx;
+}
+
+export async function readTransaction(root: string): Promise<Transaction | undefined> {
+	const tx = await readJournal(root);
+	return tx && !("kind" in tx) ? tx : undefined;
 }
 
 export async function installation(version: string, execPath = process.execPath, home = homedir()): Promise<Installation> {
@@ -126,17 +160,22 @@ export async function installation(version: string, execPath = process.execPath,
 		check(await exists(join(root, "releases", current, ".update-" + id)));
 		versions = current + "\n" + active + "\n";
 	}
+	const exe = await installedExecutable(root, target, current);
+	check(await realpath(exe) === await realpath(execPath));
+	return { root, target, access: marker.access, versions, current };
+}
+
+export async function installedExecutable(root: string, target: string, current: string) {
 	const folder = join(root, "releases", current);
 	const { exe, build } = await verifyPackage(folder, target, current);
-	check(await realpath(exe) === await realpath(execPath));
 	const receipt = join(folder, "ao-client.json");
 	await plain(receipt);
 	const feed = JSON.parse(await readFile(receipt, "utf8"));
 	check(feed.publisher === publisher && feed.component === "client" && feed.formatVersion === 1 &&
-		feed.tag === current && feed.version === version && feed.sourceCommit === build.sourceCommit &&
+		feed.tag === current && feed.version === current.slice(1) && feed.sourceCommit === build.sourceCommit &&
 		feed.channel === (current.includes("-") ? "prerelease" : "stable") &&
 		Array.isArray(feed.targets) && feed.targets.some((entry: { target: string }) => entry.target === target));
-	return { root, target, access: marker.access, versions, current };
+	return exe;
 }
 
 export async function stage(install: Installation, release: Release, scratch: string, progress: (percent?: number) => void) {

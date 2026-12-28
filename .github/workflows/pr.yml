@@ -400,7 +400,8 @@ jobs:
       - name: Test release tools, native updates and installation
         run: |
           node --test scripts/runtime/download-archive.test.mjs
-          python3 -m unittest discover -s scripts -p 'test_release*.py'
+          # Include the offline POSIX desktop installs and upgrades skipped on Windows.
+          python3 -m unittest discover -v -s scripts -p 'test_release*.py'
           python3 -m unittest discover -s scripts -p 'test_local_daemon.py'
           cd backend
           go test -count=1 ./internal/service/daemonupdate
