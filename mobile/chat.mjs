@@ -58,6 +58,11 @@ export function chatHost(screens) {
 	};
 	window.chatReply = (op, args) => {
 		if (op === "getSessionConversation") {
+			if (window.feedbackRows) return {
+				sessionId: args.sessionId, conversationId: "feedback", mode: "chat", turns: [settled], controller: "ready",
+				messages: window.feedbackRows.filter(m => m.kind === "message"), activities: window.feedbackRows.filter(m => m.kind === "activity"),
+				oldestSequence: 1, latestSequence: window.feedbackRows.length, hasMoreBefore: false,
+			};
 			if (screens && args.sessionId === "river-197") return {
 				sessionId: args.sessionId, conversationId: "export", mode: "chat", turns: [settled], controller: "ready",
 				messages: messages.slice(167, 179), activities: [], oldestSequence: 168, latestSequence: 179, hasMoreBefore: true,
@@ -132,6 +137,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		const row = [...el.querySelectorAll("[data-anchor]")].find(r => r.getBoundingClientRect().bottom > top);
 		return [row.dataset.anchor, Math.round(row.getBoundingClientRect().top - top)];
 	});
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		await settle(page);
+		await reach(editor, button("Queue message"));
+		assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
+	}
+	await cover();
+	await settle(page);
 	const pre = pane.locator("pre");
 	assert.ok(await pre.evaluate(el => el.scrollWidth > el.clientWidth));
 	await capture("chat-compact");

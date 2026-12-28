@@ -42,8 +42,12 @@ import type { ConversationActivity, ConversationMessage } from "../../types/conv
 import { ChatMarkdown, FileReference, SessionLabelLink } from "./ChatMarkdown";
 import { humanBubbleClass, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
+import {
+	forgeURL, pullRequestText, readPullRequestAutomation,
+	type PullRequestAutomation, type FailedCheck,
+} from "../../../../../packages/shared/chat/pull-request-automation";
 
-export type PullRequestRef = { number: number; title?: string; url?: string };
+export type { PullRequestRef, FailedCheck, ReviewComment } from "../../../../../packages/shared/chat/pull-request-automation";
 
 export type FileFeedback = {
 	path: string;
@@ -57,184 +61,14 @@ export type FileFeedback = {
 	feedback: string;
 };
 
-export type FailedCheck = { name: string; url?: string; log?: string };
-export type ReviewComment = { path?: string; line?: number; author: string; body: string };
 export type AutomationNotice = "orchestratorReplaced" | "contextCarried" | "reviewTask";
 
 export type Automation =
 	| { kind: "fileFeedback"; comments: FileFeedback[] }
 	| { kind: "gitAction"; action: SessionGitActionKind; base?: string; prNumber?: number; files?: string[] }
 	| { kind: "browserFeedback"; annotations: ParsedBrowserAnnotationMessage }
-	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
-	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[] }
-	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string }
-	| { kind: "reviewFeedback"; events: ReviewFeedbackEvent[] }
-	| { kind: "reviewSnapshot"; pr: PullRequestRef; body: string }
-	| { kind: "mergeConflict"; pr: PullRequestRef }
+	| PullRequestAutomation
 	| { kind: "notice"; notice: AutomationNotice };
-
-type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "changesRequested" | "reviewSnapshot" }>;
-
-/* -------------------------------------------------------------------------- */
-/* reading                                                                     */
-/* -------------------------------------------------------------------------- */
-
-// `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
-const PR_IDENTITY = /PR #(\d+)(?: ("(?:[^"\\\n]|\\.)*"))?(?: \([^\n]*? → [^\n]*?\))?/;
-const PR_LINE = /\nPR: (\S+)\s*$/;
-// A GitHub or GitLab login, or the daemon's stand-in.
-const LOGIN = String.raw`[\w.-]+(?:\[bot\])?|unknown reviewer`;
-
-function pullRequest(text: string, url?: string): PullRequestRef | undefined {
-	const match = PR_IDENTITY.exec(text.split("\n", 1)[0]!);
-	if (!match) return undefined;
-	let title: string | undefined;
-	if (match[2]) {
-		try {
-			title = JSON.parse(match[2]) as string;
-		} catch {
-			title = match[2].slice(1, -1);
-		}
-	}
-	return { number: Number(match[1]), title, url };
-}
-
-// One check as lifecycle's formatCIFailureMessage writes it. The log tail's fence is
-// longer than any backtick run inside it, so a log line cannot end the section.
-const FAILED_CHECK = /\nFailed: ([^\n]*) \(([^()\n]*)\)(?:\nFailure URL: (\S+))?(?:\n\nLog tail \(last \d+ lines?\):\n(`{3,})\n([\s\S]*?)\n\4)?\n/y;
-
-function failedChecks(text: string): FailedCheck[] | null {
-	const checks: FailedCheck[] = [];
-	let at = text.indexOf("\n") + 1;
-	while (at > 0) {
-		FAILED_CHECK.lastIndex = at;
-		const match = FAILED_CHECK.exec(text);
-		if (!match) break;
-		checks.push({ name: match[1]!, url: match[3], log: match[5] });
-		at = FAILED_CHECK.lastIndex;
-	}
-	return checks.length > 0 && text.startsWith("\nUse the included log tail", at) ? checks : null;
-}
-
-// Comment bodies are free text, so a body line can look like the next comment's
-// heading. Headings must number 1..N for the N the message announces; anything
-// else is not read as comments.
-function reviewComments(text: string, announced: number): ReviewComment[] | null {
-	const closing = text.lastIndexOf("\n\nAddress each comment and push fixes.");
-	const headings = [...text.matchAll(new RegExp(String.raw`\n\n(\d+)\. ([^\n]+) \(@(${LOGIN})\):\n`, "g"))];
-	if (closing < 0 || headings.length !== announced || headings.some((heading, index) => Number(heading[1]) !== index + 1)) return null;
-	return headings.map((heading, index) => {
-		const end = headings[index + 1]?.index ?? closing;
-		const lines = text.slice(heading.index! + heading[0].length, end).replace(/\s+$/, "").split("\n");
-		while (lines.length > 0 && /^ {3}(?:https?:\/\/\S+|Thread ID: .*)$/.test(lines.at(-1)!)) lines.pop();
-		const at = heading[2] === "(general)" ? undefined : /^(.*?)(?::(\d+))?$/.exec(heading[2]!);
-		return { path: at?.[1] || undefined, line: at?.[2] ? Number(at[2]) : undefined, author: heading[3]!, body: lines.join("\n").trim() };
-	});
-}
-
-// Read from the end: the review URL and ID follow the free-text body.
-function changesRequested(text: string): { body: string; url?: string } | null {
-	const closing = text.lastIndexOf("\n\nAddress the requested changes and push.");
-	if (closing < 0) return null;
-	let rest = text.slice(0, closing);
-	const id = /\nReview ID: [^\n]*$/.exec(rest);
-	if (id) rest = rest.slice(0, id.index);
-	const url = /\n\nReview URL: (\S+)$/.exec(rest);
-	if (url) rest = rest.slice(0, url.index);
-	const bodyAt = rest.indexOf("\n\nReview body:\n");
-	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
-}
-
-// New batches separate authored bodies from metadata in JSON fields. Persisted
-// prose batches retain their original text beneath a neutral PR heading.
-function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFeedback" }> | null {
-	const structured = /^Orchestrator review feedback \(v1\):\n([^\n]+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text);
-	if (structured) {
-		try {
-			const payload: unknown = JSON.parse(structured[1]!);
-			if (!feedbackObject(payload) || typeof payload.pr !== "string" || !Array.isArray(payload.comments) || !Array.isArray(payload.reviews)) return null;
-			const pr = feedbackPullRequest(payload.pr);
-			if (!pr) return null;
-			const comments: ReviewComment[] = [];
-			const events: ReviewFeedbackEvent[] = [];
-			for (const comment of payload.comments) {
-				if (!feedbackObject(comment) || typeof comment.author !== "string" || typeof comment.body !== "string"
-					|| (comment.path !== undefined && typeof comment.path !== "string")
-					|| (comment.line !== undefined && (typeof comment.line !== "number" || !Number.isSafeInteger(comment.line) || comment.line < 0))) return null;
-				comments.push({ author: comment.author, body: comment.body, path: comment.path as string | undefined, line: comment.line as number | undefined });
-			}
-			if (comments.length) events.push({ kind: "reviewComments", pr, comments });
-			for (const review of payload.reviews) {
-				if (!feedbackObject(review) || typeof review.author !== "string" || typeof review.body !== "string"
-					|| (review.url !== undefined && typeof review.url !== "string")) return null;
-				events.push({ kind: "changesRequested", pr: { ...pr, url: review.url as string | undefined || pr.url }, author: review.author, body: review.body });
-			}
-			return events.length ? { kind: "reviewFeedback", events } : null;
-		} catch {
-			return null;
-		}
-	}
-	const footerAt = text.lastIndexOf("\nPR: ");
-	const footer = /^\nPR: (https?:\/\/\S+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text.slice(footerAt));
-	if (!footer) return null;
-	const pr = feedbackPullRequest(footer[1]!);
-	if (!pr) return null;
-	const body = text.slice(0, footerAt).trimEnd();
-	const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(body);
-	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(body);
-	if (!announced && !reviewer) return null;
-	// Prose metadata is indistinguishable from authored body lines. Preserve
-	// old payloads intact instead of inferring identities or stripping text.
-	return { kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr, body }] };
-}
-
-function feedbackObject(value: unknown): value is Record<string, unknown> {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
-function feedbackPullRequest(url: string): PullRequestRef | null {
-	try {
-		const parsed = new URL(url);
-		const number = Number(/\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(parsed.pathname)?.[1]);
-		return /^https?:$/.test(parsed.protocol) && Number.isSafeInteger(number) && number > 0 ? { number, url } : null;
-	} catch {
-		return null;
-	}
-}
-
-function readPullRequestNudge(text: string): Automation | null {
-	const prURL = PR_LINE.exec(text)?.[1];
-	if (text.startsWith("There are merge conflicts on ")) {
-		const pr = pullRequest(text, prURL);
-		return pr ? { kind: "mergeConflict", pr } : null;
-	}
-	if (text.startsWith("CI is failing on ")) {
-		const pr = pullRequest(text, prURL);
-		const checks = pr ? failedChecks(text) : null;
-		return pr && checks ? { kind: "ciFailing", pr, checks } : null;
-	}
-	const announced = /^The following (\d+) unresolved review comment\(s\) are on /.exec(text);
-	if (announced) {
-		const pr = pullRequest(text, prURL);
-		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
-		return pr && comments ? { kind: "reviewComments", pr, comments } : null;
-	}
-	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
-	if (reviewer) {
-		const review = changesRequested(text.replace(PR_LINE, ""));
-		const pr = review ? pullRequest(text, review.url ?? prURL) : undefined;
-		return pr && review ? { kind: "changesRequested", pr, author: reviewer[1], body: review.body } : null;
-	}
-	// AO's own reviewer, before its findings became GitHub reviews; only old history carries these.
-	if (text.startsWith("[AO reviewer] ")) {
-		const url = /^PR: (\S+)$/m.exec(text)?.[1];
-		const number = Number(/\/pull\/(\d+)/.exec(url ?? "")?.[1]);
-		if (!url || !number) return null;
-		const body = /\n\nReview body:\n([\s\S]*?)(?=\n\nReview \d+\n|$)/.exec(text)?.[1] ?? "";
-		return { kind: "changesRequested", pr: { number, url }, body: body.trim() };
-	}
-	return null;
-}
 
 // The "- Key: value" lines file-annotations' commentLines writes under "File context:".
 function fileFeedback(block: string): FileFeedback | null {
@@ -304,22 +138,25 @@ function readNotice(text: string): Automation | null {
 }
 
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
-export function readAutomation(text: string): Automation | null {
+export function readAutomation(text: string, message?: ConversationMessage): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readReviewFeedback(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ??
+		(!message || pullRequestText(message) ? readPullRequestAutomation(text) : null) ??
+		readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says.
-const automationOf = cachedBy((item) =>
-	item.kind === "message" && !item.senderSessionId && !/^\s*\[from /.test(item.text) ? readAutomation(item.text) : null,
-);
+const automationOf = cachedBy((item) => {
+	if (item.kind !== "message" || item.senderSessionId || /^\s*\[from /.test(item.text)) return null;
+	return readAutomation(item.text, item);
+});
 
 /* -------------------------------------------------------------------------- */
 /* drawing                                                                     */
 /* -------------------------------------------------------------------------- */
 
 type UserAction = Extract<Automation, { kind: "fileFeedback" | "gitAction" | "browserFeedback" }>;
-type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
+type PullRequestEventData = Exclude<PullRequestAutomation, { kind: "reviewFeedback" }>;
 
 /** An automation message drawn as what it is, or `fallback` when AO cannot tell. */
 export function AutomationMessage({ message, queued, fallback }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode }) {
@@ -341,10 +178,10 @@ function ReviewFeedbackEvents({ automation }: { automation: Extract<Automation, 
 
 /** Automated feedback can arrive during a turn; human and agent steers keep their own attribution. */
 export function SteeredReviewFeedback({ activity, fallback }: { activity: ConversationActivity; fallback: ReactNode }) {
-	const detail = activity.detail;
-	const automation = detail?.origin === "automation" && !detail.senderSessionId && !detail.senderDisplayName
-		? readReviewFeedback((detail.text ?? "").trim()) : null;
-	return automation ? <ReviewFeedbackEvents automation={automation} /> : <>{fallback}</>;
+	const text = pullRequestText(activity);
+	const automation = text && readPullRequestAutomation(text);
+	if (!automation) return <>{fallback}</>;
+	return automation.kind === "reviewFeedback" ? <ReviewFeedbackEvents automation={automation} /> : <PullRequestEvent automation={automation} />;
 }
 
 /** The Browser annotations a steer carried, or null for any other steer. */
@@ -503,20 +340,6 @@ function NoticeLine({ notice }: { notice: AutomationNotice }) {
 	);
 }
 
-// The forges AO reads PRs from. A URL in the message's text is a link only to
-// these, so a message that merely looks like AO's cannot send the user elsewhere.
-const FORGE_HOSTS = new Set(["github.com", "gitlab.com"]);
-
-function forgeURL(url: string | undefined): string | undefined {
-	if (!url) return undefined;
-	try {
-		const { protocol, hostname } = new URL(url);
-		return protocol === "https:" && FORGE_HOSTS.has(hostname) ? url : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 /** `children` linked to `url` when it is on a known forge; plain text otherwise. */
 function ForgeLink({ url, className, children }: { url?: string; className?: string; children?: ReactNode }) {
 	const href = forgeURL(url);
@@ -531,9 +354,10 @@ function ForgeLink({ url, className, children }: { url?: string; className?: str
 const GITHUB_HTML = GITHUB_HTML_REHYPE_NO_IMAGES;
 
 /** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
-function PullRequestEvent({ automation }: { automation: PullRequestAutomation }) {
+function PullRequestEvent({ automation }: { automation: PullRequestEventData }) {
 	const { pr } = automation;
-	const link = <ForgeLink url={pr.url} className="font-medium text-foreground">#{pr.number}</ForgeLink>;
+	const url = automation.kind === "changesRequested" ? automation.reviewURL || pr.url : pr.url;
+	const link = <ForgeLink url={url} className="font-medium text-foreground">#{pr.number}</ForgeLink>;
 	const strong = (text: string) => <span className="font-medium text-foreground">{text}</span>;
 	let tone = "text-status-in-review";
 	let heading: ReactNode;
@@ -606,7 +430,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 			<div className="flex min-w-0 items-center gap-2">
 				<CircleX aria-hidden="true" className="size-3 shrink-0 text-status-exited" />
 				<ForgeLink url={check.url} className="min-w-0 truncate font-medium text-foreground">
-					{check.name}
+					{check.name}{check.state === "cancelled" && " · Cancelled"}
 				</ForgeLink>
 				{check.log ? (
 					<Pressable

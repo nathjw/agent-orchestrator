@@ -3,8 +3,8 @@ import { memo, type ReactNode } from "react";
 
 const nodeLimit = 12000;
 
-function withinLimits(text: string) {
-	if (text.length > 102400) return false;
+function withinLimits(text: string, remaining: number) {
+	if (remaining <= 0 || text.length > 102400) return false;
 	const lines = text.split(/\r\n?|\n/, 2001);
 	if (lines.length > 2000) return false;
 	// Marked pads sparse rows while lexing. Every column in a table's
@@ -22,14 +22,17 @@ function withinLimits(text: string) {
 			const columns = line.split("|").filter(cell => cell.includes("-")).length;
 			width = Math.max(width, columns);
 		}
-		if (cells + width * height > nodeLimit) return false;
+		if (cells + width * height > remaining) return false;
 	}
 	return true;
 }
 
 // Only consume the lexer. Untrusted prose cannot create HTML, navigate
 // the WebView or initiate image requests. Link activation goes to the owner.
-function documentNodes(text: string, open: (href: string) => void, explicit: boolean) {
+// Create one renderer per message and call it synchronously for each body
+// in source order. Both the sparse-table estimate and actual nodes use the
+// remaining allowance. Never share a mutable budget across React renders.
+export function createMarkdownRenderer(open: (href: string) => void, explicit = false) {
 	let remaining = nodeLimit;
 	function charge(count: number) {
 		remaining -= count;
@@ -78,15 +81,17 @@ function documentNodes(text: string, open: (href: string) => void, explicit: boo
 			}
 		});
 	}
-	return render(marked.lexer(text));
+	return (text: string) => {
+		// Keep pathological markup selectable without building a huge element tree.
+		if (withinLimits(text, remaining)) {
+			try { return render(marked.lexer(text)); } catch { /* literal fallback */ }
+		}
+		return <p className="literal">{text}</p>;
+	};
 }
 
 export const Markdown = memo(function Markdown({ text, open, explicitLinks = false }: {
 	text: string; open: (href: string) => void; explicitLinks?: boolean;
 }) {
-	// Keep pathological markup selectable without building a huge element tree.
-	if (withinLimits(text)) {
-		try { return documentNodes(text, open, explicitLinks); } catch { /* literal fallback */ }
-	}
-	return <p className="literal">{text}</p>;
+	return createMarkdownRenderer(open, explicitLinks)(text);
 });

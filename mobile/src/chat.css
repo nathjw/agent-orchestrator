@@ -115,3 +115,17 @@
 .queued-entry + .queued-entry { border-top: 1px solid var(--border); padding-top: var(--pad); }
 .chat:has(> .queued-replies) > .reply { max-height: min(75%, 100% - 96px); }
 .ime .chat:has(.answer-fields textarea:focus) .queued-replies { display: none; }
+
+.pr-event { border-inline-start: 3px solid var(--color-status-in-review); padding-inline-start: .75rem; }
+.pr-event.failure { border-color: var(--color-status-exited); }
+.pr-event > div + div { margin-top: .375rem; }
+.pr-line { display: flex; align-items: center; gap: .5rem; font-weight: 600; }
+.pr-line svg { color: var(--color-status-in-review); width: 1.125rem; height: 1.125rem; }
+.failure .pr-line svg { color: var(--color-status-exited); }
+.pr-line strong { font-weight: 600; }
+.failure .pr-line strong { color: var(--red); }
+.pr-line svg + button { flex: none; max-width: 42%; }
+.pr-event.failure .pr-line > strong { flex: none; max-width: 42%; }
+.pr-event small { font-size: .875rem; }
+.pr-event .document-link { min-width: 48px; min-height: 48px; }
+.pr-event details pre, .pr-original pre { max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
