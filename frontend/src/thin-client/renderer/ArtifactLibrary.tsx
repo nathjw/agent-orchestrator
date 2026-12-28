@@ -1,3 +1,4 @@
+import { OpenLibraryArtifact, type ArtifactSelection } from "../../renderer/lib/artifact-inspector-state";
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
 import { Fragment, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -81,8 +82,8 @@ function HostLibrary({
 	const connection = useHostConnection(hostId);
 	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const router = useRouter();
-	const [selection, setSelection] = useState<{ sessionId: string; path?: string; artifactId?: string; key: number } | null>(() =>
-		owner ? { sessionId: owner, path, key: Date.now() } : null,
+	const [selection, setSelection] = useState<{ sessionId: string; artifact?: ArtifactSelection; key: number } | null>(() =>
+		owner ? { sessionId: owner, artifact: path ? { path, projectId } : undefined, key: Date.now() } : null,
 	);
 	useBackNavigation(selection !== null, () => setSelection(null), -1);
 	const [search, setSearch] = useState("");
@@ -232,13 +233,15 @@ function HostLibrary({
 			</nav>
 		);
 		return (
-			<SessionArtifactsView
-				key={`${selected.id}:${selection.key}`}
-				hostId={hostId}
-				session={session}
-				request={selection.path ? { key: selection.key, path: selection.path, artifactId: selection.artifactId, projectId } : undefined}
-				renderBreadcrumb={breadcrumb}
-			/>
+			<OpenLibraryArtifact.Provider value={(sessionId, artifact) => setSelection({ sessionId, artifact, key: selection.key + 1 })}>
+				<SessionArtifactsView
+					key={`${selected.id}:${selection.key}`}
+					hostId={hostId}
+					session={session}
+					request={selection.artifact ? { ...selection.artifact, key: selection.key } : undefined}
+					renderBreadcrumb={breadcrumb}
+				/>
+			</OpenLibraryArtifact.Provider>
 		);
 	}
 	const files = (session: Session) => (
@@ -248,7 +251,7 @@ function HostLibrary({
 				<button
 					type="button"
 					className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-raised"
-					onClick={() => setSelection({ sessionId: session.id, path: file.path, artifactId: file.id, key: Date.now() })}
+					onClick={() => setSelection({ sessionId: session.id, artifact: { path: file.path, artifactId: file.id, projectId }, key: Date.now() })}
 				>
 					<Package aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 					<span className="truncate" title={file.path}>

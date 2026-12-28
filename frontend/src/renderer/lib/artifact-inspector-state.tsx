@@ -9,6 +9,9 @@ export type ArtifactSelection = {
 	savedVersion?: number;
 	savedFingerprint?: string;
 };
+/** The library owns its viewer independently of the active session inspector. */
+export const OpenLibraryArtifact = createContext<((sessionId: string, artifact: ArtifactSelection) => void) | undefined>(undefined);
+
 type OwnerState = {
 	selection: ArtifactSelection | null;
 	requestKey?: number;

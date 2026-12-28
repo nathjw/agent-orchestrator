@@ -187,3 +187,29 @@ it("downloads v1 and handles Back from full screen, saved page and viewer in ord
 	expect(screen.getByTitle("HTML page")).toBeVisible();
 	expect(document.querySelector("iframe, pre")).toBeNull();
 });
+
+it("opens the saved child page directly from a library owner's result without leaving a session request", async () => {
+	useUiStore.setState({ workspaceFileOpenRequest: null });
+	const lead = { id: "lead", kind: "worker", projectId: "project", displayName: "Project lead" };
+	const child = { ...owner, kind: "worker", taskParentId: "lead" };
+	const task = { taskId: "lead", planningResults: [{
+		id: "result", current: true, references: [{ kind: "artifact", artifactId: file.id, reference: path, sessionId: "child",
+			projectId: "project", caption: "Crossings", version: 1, fingerprint }],
+	}] };
+	const normalGet = api.get.getMockImplementation()!;
+	api.get.mockImplementation(async route => {
+		if (route.endsWith("/sessions")) return { data: { sessions: [lead] } };
+		if (route.endsWith("/workflow")) return { data: { task } };
+		if (route.endsWith("/task-agents")) return { data: { agents: [child] } };
+		return normalGet(route);
+	});
+	client.setQueryData(["task-results", "a", "lead"], task);
+	render(wrap(<ArtifactLibrary hostId="a" projectId="project" />));
+	fireEvent.click(await screen.findByText("Project lead"));
+	await screen.findByTitle("Crossings");
+	fireEvent.click(screen.getByRole("button", { name: "Open in Artifacts" }));
+	expect(await screen.findByTitle(file.name)).toHaveAttribute("src", page("a"));
+	expect(screen.getByText("Saved version 1")).toBeVisible();
+	expect(api.renderUrl).toHaveBeenLastCalledWith("a", "child", expect.objectContaining({ artifactPath: path, savedVersion: 1, savedFingerprint: fingerprint }));
+	expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+});
