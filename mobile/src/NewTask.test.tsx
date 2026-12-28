@@ -20,7 +20,7 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
@@ -51,6 +51,7 @@ function fixture(initial?: string) {
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
 		if (op === "previewWorkflow") return reply({ ...(req.args.workflowRef === definition.ref && {panel, workflowPublisher:state.publisher}), definition:{...definition,ref:req.args.workflowRef}, readerKey: state.readerKey, digest: "pin" });
 		if (op === "spawnSession") {
+			if (state.timeout) return reply({}, 504);
 			if (state.incompatible) return queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
 				data: JSON.stringify({ ...req, failure: "INCOMPATIBLE" }),
 			})));
@@ -210,6 +211,35 @@ it("preserves an explicit Off and the reviewed login when an unused memory previ
 	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
 	expect(writes()).toHaveLength(1);
 	expect(writes()[0].args.body).toMatchObject({ useMemories: false, workflowPublisher: state.publisher });
+});
+
+it("requires a new receipt after dispatching a retry with the same launch ID", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.timeout = state.noReceipt = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	// The retry preflight still finds no receipt. The retry creates the task
+	// and loses its reply, so only the next receipt can resolve the launch.
+	state.holdSave = true;
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(state.acknowledge).toBeDefined());
+	state.noReceipt = false;
+	state.hold = "getTaskReceipt";
+	state.acknowledge!();
+	await waitFor(() => expect(state.release).toBeDefined());
+	expect(writes()).toHaveLength(2);
+	expect(writes()[1].args).toEqual(writes()[0].args);
+	expect(screen.queryByRole("button", { name: "Prepare separate draft" })).toBeNull();
+	expect(button("Review retry").disabled).toBe(true);
+	expect(brief().value).toBe("Compare routes");
+	state.release!();
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(replace.mock.calls[0][0]).toMatchObject({ sessionId: "lab-9" });
+	expect(writes()).toHaveLength(2);
 });
 
 it("keeps a newer brief through a late receipt without another start", async () => {

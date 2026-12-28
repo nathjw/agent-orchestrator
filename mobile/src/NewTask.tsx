@@ -200,8 +200,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 
 	// No confirmation survives navigation. Only read the receipt on reconnect,
 	// including when local file descriptors were lost with the process.
+	// A retry reuses the ID, but its dispatch invalidates any earlier miss.
+	const [dispatches, recordDispatch] = useState(0);
 	const lookup = useLive(attempt && !sending ? client : undefined, project,
-		JSON.stringify([client?.scope, attempt?.id, sending]), async (api, signal) =>
+		JSON.stringify([client?.scope, attempt?.id, dispatches, sending]), async (api, signal) =>
 			(await receipt(api, project, attempt!.id, signal)) ?? null);
 	useEffect(() => {
 		if (!attempt || !lookup.value || !lookup.verified || !client || sending) return;
@@ -298,7 +300,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					return;
 				}
 				if (latest.current !== draftKey) throw new StaleWrite("spawnSession");
-				const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, guard, signal, () => { submitted = true; });
+				const response = await client.write("spawnSession", { ...upload, body: { ...body, clientRequestId: id } }, guard, signal, () => {
+					submitted = true;
+					recordDispatch(n => n + 1);
+				});
 				const row = checkTask(response.body.session, project);
 				if (!signal.aborted && !client.signal.aborted) complete(row, true);
 			});
