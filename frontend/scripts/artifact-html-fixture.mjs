@@ -51,15 +51,24 @@ export async function verifyHtmlArtifact({ page, app, expect, evidence, baseline
 	await button("Return to panel").click();
 	await expect(document.getByRole("button")).toHaveText("Checks: 1");
 	await button("Maximize").click();
-	const box = await document.getByRole("button").boundingBox();
-	assert.ok(box);
-	// Wait for hit testing to catch up with the cross-origin frame's move.
+	// Chromium can drop clicks just after a cross-origin frame moves even
+	// when hover already matches. Require a stable pointer target first.
+	const counter = document.getByRole("button");
+	let target, stableSince;
 	await expect.poll(async () => {
-		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-		return document.locator("button:hover").count();
-	}).toBe(1);
-	await document.getByRole("button").click();
-	await expect(document.getByRole("button")).toHaveText("Checks: 2");
+		const box = await counter.boundingBox();
+		assert.ok(box);
+		const x = box.x + box.width / 2, y = box.y + box.height / 2;
+		await page.mouse.move(x, y);
+		if (target?.x !== x || target.y !== y || !await counter.evaluate(el => el.matches(":hover"))) {
+			target = { x, y };
+			stableSince = performance.now();
+		}
+		return performance.now() - stableSince;
+	}).toBeGreaterThan(500);
+	await expect(counter).toHaveText("Checks: 1");
+	await counter.click();
+	await expect(counter).toHaveText("Checks: 2");
 	await button("Back to current").click();
 	await check(2);
 }
