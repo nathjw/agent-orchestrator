@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { instance, presentation, title, useLive } from "./discovery";
 
@@ -89,6 +89,32 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepartures?: number[] };
+
+// The poll may have observed a cancellation before this page was retained.
+// Check again on prefix replay too. Keep departures out of the transcript
+// until refreshQueue reads the sequence and can distinguish delivery from removal.
+function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSnapshot {
+	const merged: ThreadSnapshot = mergeHistory(older, current);
+	if (merged === current) return current;
+	const queued = new Set(waitingTurns(older).map(t => t.id));
+	if (!queued.size) return merged;
+	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
+	const departures = new Set(current.pendingDepartures);
+	merged.messages = merged.messages.flatMap(message => {
+		if (message.sequence >= current.oldestSequence! || message.role !== "user" ||
+			!message.turnId || !queued.has(message.turnId)) return [message];
+		const turn = live.get(message.turnId);
+		if (turn && matchesPrompt(turn, message)) return [message];
+		const cached = turn && current.offPage?.find(m => matchesPrompt(turn, m));
+		if (cached && cached.sequence === message.sequence) return [cached];
+		departures.add(message.sequence);
+		return [];
+	});
+	merged.pendingDepartures = [...departures];
+	merged.offPage = current.offPage?.filter(m => m.sequence < merged.oldestSequence!);
+	return merged;
+}
+
 async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
 	page: (before: number) => Promise<Conversation>, budget: number, headStart: number) {
 	const queued = waitingTurns(next);
@@ -142,15 +168,12 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
 export function useConversation(api: PairedClient | undefined, scope: FileScope, anchor?: string, sequence?: number, turnId?: string) {
-	const earlier = useRef(false);
-	const query = useLive(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
+	const query = useLive<ThreadSnapshot>(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
 		const page = (before?: number) => readPage(client, scope.owner, signal, before);
 		let next: ThreadSnapshot = await page();
 		let headStart = next.oldestSequence ?? 0;
 		const same = previous && identity(previous) === identity(next);
 		if (same && next.latestSequence < previous.latestSequence) return previous;
-		const requested = earlier.current;
-		earlier.current = false;
 		// Stitch a burst larger than one page back to the retained history.
 		// Cursors must decrease. Keep recovery bounded even on a busy host.
 		let remaining = 8;
@@ -179,7 +202,6 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 				}
 			}
 		}
-		if (requested && next.hasMoreBefore) await prepend();
 		// A returned response pins a specific message even when another
 		// message from the same turn is already on this page.
 		const matches = (item: Message | Activity) => anchor ? item.id === anchor : item.turnId === turnId;
@@ -194,10 +216,26 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 	const busy = query.value?.controller === "busy" || query.value?.messages.some(m => m.streaming);
 	useEffect(() => {
 		if (!api || query.loading || query.error) return;
-		const timer = setTimeout(query.refresh, restoring ? 100 : busy ? 900 : 15000);
+		const timer = setTimeout(query.refreshIfIdle, restoring ? 100 : busy ? 900 : 15000);
 		return () => clearTimeout(timer);
 	}, [api, query.loading, query.synced, query.error, busy, restoring]);
-	return { ...query, earlier: () => { earlier.current = true; query.refresh(); } };
+	function earlier() {
+		const chat = query.value;
+		const cursor = chat?.oldestSequence;
+		if (!chat?.hasMoreBefore || !cursor) return;
+		const branch = identity(chat);
+		query.prepend({
+			matches: current => identity(current) === branch && current.hasMoreBefore,
+			async read(client, signal) {
+				const older = await readPage(client, scope.owner, signal, cursor);
+				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
+				// The live snapshot owns overlapping sequences, removals and turns.
+				// Never join across a branch change or an unfilled gap.
+				return current => (current.oldestSequence ?? Infinity) <= cursor ? prependHistory(older, current) : current;
+			},
+		});
+	}
+	return { ...query, earlier };
 }
 
 export function restriction(row: Session) {

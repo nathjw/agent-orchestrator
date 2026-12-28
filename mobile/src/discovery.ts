@@ -98,6 +98,15 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	const matches = snapshot.project === project && snapshot.key === key && (!client || snapshot.handle === handle);
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
+	const request = useRef<() => void>(undefined);
+	type Prepend = (current: T) => T;
+	type PageRead = {
+		matches: (current: T) => boolean;
+		read: (api: PairedClient, signal: AbortSignal) => Promise<Prepend>;
+	};
+	const page = useRef<(request: PageRead) => void>(undefined);
+	const [prepending, setPrepending] = useState(false);
+	const [failedPage, setFailedPage] = useState<{ error: HostError; matches: PageRead["matches"] }>();
 	latest.current = read;
 	useEffect(() => {
 		if (!client) return;
@@ -109,24 +118,74 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		// Keep reading anchors and history for the same pairing. Reuse of a
 		// paging cursor additionally requires the original live connection.
 		let previous = matches ? snapshot.value : undefined;
+		const active = () => !signal.aborted && !client.signal.aborted && client.continuity === continuity;
+		// A cursor read can finish on either side of a live snapshot. Apply
+		// it immediately and replay just its prefix on an overlapping head.
+		const prefixes: Prepend[] = [];
+		let readingPage: (PageRead & { controller: AbortController }) | undefined;
+		setPrepending(false);
+		setFailedPage(undefined);
+		function cancelPage() {
+			readingPage?.controller.abort();
+			readingPage = undefined;
+			setPrepending(false);
+		}
+		page.current = async request => {
+			if (readingPage || previous === undefined || !active() || !request.matches(previous)) return;
+			const pageController = new AbortController();
+			readingPage = { ...request, controller: pageController };
+			setPrepending(true);
+			setFailedPage(undefined);
+			try {
+				const prepend = await request.read(client, pageController.signal);
+				if (!active() || pageController.signal.aborted || previous === undefined) return;
+				const value = prepend(previous);
+				if (running) prefixes.push(prepend);
+				previous = value;
+				set(old => ({ ...old, value }));
+			} catch (cause) {
+				if (!active() || pageController.signal.aborted) return;
+				const error = cause instanceof HostError ? cause : new HostError("read");
+				if ([403, 404, 410].includes(error.status)) {
+					controller.abort();
+					set({ handle, project, key, error });
+					setPrepending(false);
+				} else if (error.failure === "LIMIT") {
+					// A response size limit says nothing about the live connection.
+					setFailedPage({ error, matches: request.matches });
+				} else set(old => ({ ...old, error, verifiedOn: undefined }));
+			} finally {
+				if (active() && !pageController.signal.aborted) {
+					readingPage = undefined;
+					setPrepending(false);
+				}
+			}
+		};
 		async function update() {
 			if (!client || signal.aborted || client.signal.aborted) return;
 			running = true;
 			pending = false;
 			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
-				const value = await latest.current(client, signal, previous);
-				if (signal.aborted || client.signal.aborted || client.continuity !== continuity) return;
+				const head = await latest.current(client, signal, previous);
+				if (!active()) return;
+				if (readingPage && !readingPage.matches(head)) cancelPage();
+				const value = prefixes.reduce<T>((current, prepend) => prepend(current), head);
 				previous = value;
+				setFailedPage(failure => failure?.matches(value) ? failure : undefined);
 				set({ handle, project, key, continuity, value, synced: Date.now(), verifiedOn: client.signal });
 			} catch (cause) {
-				if (signal.aborted || client.signal.aborted || client.continuity !== continuity) return;
+				if (!active()) return;
 				const error = cause instanceof HostError ? cause : new HostError("read");
-				if ([403, 404, 410].includes(error.status)) previous = undefined;
+				if ([403, 404, 410].includes(error.status)) {
+					previous = undefined;
+					if (readingPage) cancelPage();
+				}
 				const retained = previous;
 				set(old => ({ handle, project, key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
 			} finally {
 				running = false;
+				prefixes.length = 0;
 				if (pending && !signal.aborted) schedule();
 			}
 		}
@@ -134,18 +193,34 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			if (running) pending = true;
 			else timer ??= setTimeout(() => { timer = undefined; void update(); }, 600);
 		}
+		// A manual refresh can share the current read. Mutation recovery still
+		// uses refresh() below to invalidate an older in-flight response.
+		request.current = () => {
+			if (running) return;
+			clearTimeout(timer);
+			timer = undefined;
+			void update();
+		};
 		const unsubscribe = watch && client.subscribe(change => {
 			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
 		});
 		void update();
-		return () => { controller.abort(); clearTimeout(timer); if (unsubscribe) unsubscribe(); };
+		return () => {
+			request.current = page.current = undefined;
+			controller.abort();
+			readingPage?.controller.abort();
+			clearTimeout(timer);
+			if (unsubscribe) unsubscribe();
+		};
 	}, [client, continuity, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);
 	// Loading describes a read, never a mutation or an outstanding receipt.
 	// Consumers keep those locks independently, even during passive refresh.
 	const verified = matches && !!client && !client.signal.aborted && snapshot.verifiedOn === client.signal &&
 		snapshot.continuity === continuity;
 	return { ...(matches ? snapshot : {}), verified, refreshing: verified && !!snapshot.loading,
-		refresh: () => retry(n => n + 1) };
+		pageError: verified ? failedPage?.error : undefined, prepending,
+		prepend: (readPage: PageRead) => { if (verified) page.current?.(readPage); },
+		refreshIfIdle: () => request.current?.(), refresh: () => retry(n => n + 1) };
 }
 
 export function valid(row: Session) {
@@ -157,7 +232,10 @@ export function valid(row: Session) {
 
 export interface Page { rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal }
 export async function sessions(client: PairedClient, signal: AbortSignal, project: string,
-	history: boolean, pages: number, previous?: Page, orchestrator = false): Promise<Page> {
+	history: boolean, pages: number | (() => number), previous?: Page, orchestrator = false): Promise<Page> {
+	// A tap during a live read can extend that very walk. Always continue
+	// from its own cursor, even if a new event has queued another refresh.
+	const limit = () => typeof pages === "number" ? pages : pages();
 	const rows = new Map<string, Session>();
 	const cursors = new Set<string>();
 	const { generation } = client.scope;
@@ -165,7 +243,7 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 	// Load more can continue a settled snapshot. An invalidation or a fresh
 	// connection requires new cursors even if the filter did not change.
 	const append = previous?.signal === client.signal && previous.generation === generation && previous.version === version &&
-		previous.pages < pages && previous.cursor;
+		previous.pages < limit() && previous.cursor;
 	let cursor = append ? previous.cursor : "";
 	let count = append ? previous.pages : 0;
 	if (append) {
@@ -187,7 +265,7 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 		if (typeof cursor !== "string" || cursors.has(cursor)) throw new HostError("listSessions");
 		cursors.add(cursor);
 		count++;
-	} while (cursor && count < pages);
+	} while (cursor && count < limit());
 	const ordered: Session[] = [];
 	for (const old of previous?.rows ?? []) {
 		const row = rows.get(instance(old));

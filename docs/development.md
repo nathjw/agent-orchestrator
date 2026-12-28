@@ -123,6 +123,7 @@ timeout 45 python3 android/pairing-smoke.py --contracts
 timeout 60 node mobile/discovery.mjs --budget
 node mobile/discovery.mjs --screens
 node mobile/discovery.mjs --refresh
+node mobile/discovery.mjs --busy
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
 node mobile/discovery.mjs --menus
@@ -367,6 +368,11 @@ Send, Queue message, Review and Mark pending are on screen. The fixture
 holds bridge replies with `holdNext`, advances the stream with `ordered`
 and counts clicks and writes from coordinate taps. Use `--baseline` with
 the earlier bundle to capture the dropped taps.
+
+Run `node mobile/discovery.mjs --busy` to hold a live conversation poll while
+paging, then follow one draft through Chat, Queue review and back. The same
+check covers task and Inbox paging and a list update between touch down and
+release. With `--baseline` it captures the original dropped history tap.
 
 #### Android Queue
 

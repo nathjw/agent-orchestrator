@@ -1861,3 +1861,78 @@ it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submi
 	await act(async () => calls[2].respond(200, { ...catalog, model: route(team) }));
 	expect(button(/^Model & effort/)).toHaveTextContent(label);
 });
+
+it("allows a local Earlier messages retry without interrupting a busy composer", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), controller: "busy", turns: [running], oldestSequence: 2, latestSequence: 2,
+		hasMoreBefore: true, messages: [message(2, "Current reply")] };
+	state.earlier = () => "LIMIT";
+	render(view(client));
+	await screen.findByText("Current reply");
+	text("Keep this draft");
+	const history = button("Earlier messages");
+	fireEvent.click(history);
+	expect(await screen.findByText(/Tap Earlier messages to retry/)).toBeVisible();
+	expect(button("Queue message")).toBeEnabled();
+	expect(button("Earlier messages")).toBe(history);
+	state.earlier = () => snapshot();
+	fireEvent.click(history);
+	expect(await screen.findByText("First reply")).toBeVisible();
+	expect(screen.queryByText(/Tap Earlier messages to retry/)).toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
+it.each(["branch", "offline", "progress"])("binds a double history tap to one cursor across %s", async change => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), oldestSequence: 2, latestSequence: 2, hasMoreBefore: true,
+		messages: [message(2, "Current reply")] };
+	const app = render(view(client));
+	await screen.findByText("Current reply");
+	text("Keep this draft");
+	const older = vi.fn(() => snapshot());
+	state.earlier = older;
+	let release!: () => void;
+	state.holdPage = done => { release = done; };
+	const history = button("Earlier messages");
+	fireEvent.click(history);
+	fireEvent.click(history);
+	expect(older).toHaveBeenCalledExactlyOnceWith(2, 12);
+	state.holdPage = undefined;
+	if (change === "offline") {
+		act(() => client.close());
+		app.rerender(view());
+	} else {
+		state.chat = { ...state.chat, activeBranchId: change === "branch" ? "replacement" : undefined,
+			messages: [message(2, "New reply")] };
+		act(() => client.invalidate(progress));
+		await screen.findByText("New reply");
+		if (change === "branch") expect(button("Earlier messages")).toBeEnabled();
+	}
+	await act(async () => release());
+	expect(screen.queryAllByText("First reply")).toHaveLength(change === "progress" ? 1 : 0);
+	if (change !== "branch") expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
+it("coalesces link taps and refuses a child whose lead is missing", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.messages[0].text = "[Open agent](ao://sessions/park/child)";
+	state.session = { ...row, id: "child", taskParentId: "missing", updatedAt: "now", kind: "worker" };
+	const reads = vi.spyOn(client, "read");
+	render(view(client));
+	fireEvent.click(await screen.findByText("Open agent"));
+	const follow = button("Open conversation");
+	fireEvent.click(follow);
+	fireEvent.click(follow);
+	await screen.findByText(/This conversation isn’t available/);
+	expect(reads.mock.calls.filter(([op]) => op === "getSession").map(([, args]) => args))
+		.toEqual([{ sessionId: "child" }, { sessionId: "missing" }]);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	client.close();
+});

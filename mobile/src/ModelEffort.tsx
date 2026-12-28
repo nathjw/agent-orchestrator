@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { distinctRouteLabels } from "../../frontend/src/renderer/lib/model-labels";
 import { groupBy } from "../../frontend/src/renderer/lib/workflow-activity";
 import { HostError, type Conversation, type FileScope, type ModelEffort, type PairedClient, type Session } from "./client";
-import { acceptsMessages, checkDestination } from "./conversation";
+import { acceptsMessages, chatWrite, checkDestination } from "./conversation";
 import { agent, useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
 import { Sheet } from "./Surface";
@@ -148,11 +148,14 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 		const body = { revision: view.revision, ...(modelChanged && { model: selection.model }),
 			...(effortChanged && !available.dependent && available.efforts.length && { reasoningEffort: selection.reasoningEffort }) };
 		try {
-			const latest = await checkDestination(client, scope, signal, chat, lead, row);
-			if (unavailable(latest, row, false) || latest.harness !== chat.harness ||
-				["config_options", "models"].some(cap => latest.capabilities?.includes(cap) !== chat.capabilities?.includes(cap))) throw new Error();
-			uncertain.current = true;
-			const result = await client.write("changeSessionConversationModelEffort", { sessionId, body }, guard, signal);
+			const operation = "changeSessionConversationModelEffort";
+			const { result, latest } = await chatWrite(client, scope, lead, signal, guard, operation, async checkedGuard => {
+				const latest = await checkDestination(client, scope, signal, chat, lead, row);
+				if (unavailable(latest, row, false) || latest.harness !== chat.harness ||
+					["config_options", "models"].some(cap => latest.capabilities?.includes(cap) !== chat.capabilities?.includes(cap))) throw new Error();
+				const result = await client.write(operation, { sessionId, body }, checkedGuard, signal, () => { uncertain.current = true; });
+				return { result, latest };
+			});
 			if (signal.aborted) return;
 			const current = checked(result.body, latest);
 			if (current.model !== selection.model || !available.dependent && current.reasoningEffort !== selection.reasoningEffort) throw new Error();

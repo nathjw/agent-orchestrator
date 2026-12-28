@@ -169,21 +169,29 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}, [handle]);
 	const session = parseSessionLink(link);
 	const navigation = useRef<AbortController | undefined>(undefined);
-	useEffect(() => () => navigation.current?.abort(), [link]);
+	const [opening, setOpening] = useState(false);
+	useLayoutEffect(() => {
+		setOpening(false);
+		return () => { navigation.current?.abort(); navigation.current = undefined; };
+	}, [client, link]);
 	async function follow() {
-		if (!session || !client) return;
-		navigation.current?.abort();
+		if (!session || !client || navigation.current) return;
+		setOpening(true);
 		const controller = new AbortController();
 		navigation.current = controller;
 		try {
 			const { body: { session: target } } = await client.read("getSession", { sessionId: session.sessionId }, controller.signal);
 			if (!valid(target) || target.id !== session.sessionId || (target.projectId ?? "") !== scope.project) throw new Error();
 			const parent = target.taskParentId && (await client.read("getSession", { sessionId: target.taskParentId }, controller.signal)).body.session;
-			if (parent && (!valid(parent) || parent.id !== target.taskParentId || (parent.projectId ?? "") !== scope.project)) throw new Error();
+			if (target.taskParentId && (!parent || !valid(parent) || parent.taskParentId || parent.id !== target.taskParentId || (parent.projectId ?? "") !== scope.project)) throw new Error();
 			if (client.signal.aborted || controller.signal.aborted) return;
 			inspect("");
 			nav.open(taskRoute(parent || target, {}, parent ? target : undefined));
-		} catch { if (!controller.signal.aborted) report("This conversation isn’t available here."); }
+		} catch {
+			if (!controller.signal.aborted) { inspect(""); report("This conversation isn’t available here."); }
+		} finally {
+			if (navigation.current === controller) { navigation.current = undefined; setOpening(false); }
+		}
 	}
 	const interrupting = useRef<AbortController | undefined>(undefined);
 	useLayoutEffect(() => () => interrupting.current?.abort(), [client, eligible, turn?.id, turn?.providerTurnId]);
@@ -370,7 +378,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		{link && <Sheet title="Link destination" close={() => inspect("")} small>
 			<label>Select to copy<textarea readOnly value={link} onFocus={e => e.currentTarget.select()} /></label>
 			{session && (session.projectId === "__standalone__" ? "" : session.projectId) === scope.project ?
-				<button disabled={!client} onClick={follow}>Open conversation</button> : <p>Open this link outside AO.</p>}
+				<button disabled={!client || opening} aria-busy={opening} onClick={follow}>Open conversation</button> : <p>Open this link outside AO.</p>}
 		</Sheet>}
 	</>;
 }
@@ -390,6 +398,11 @@ export function Chat(props: Props) {
 	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
 	const missing = chat && (messageId ? ![...chat.messages, ...chat.activities].some(item =>
 		item.id === messageId && (!turnId || item.turnId === turnId)) : !!turnId);
+	const earlier = !changed && chat?.hasMoreBefore && <>
+		<button className={missing ? undefined : "ghost earlier"} data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
+			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>
+		{query.pageError && <small role="alert">This page is too large for the phone. Tap Earlier messages to retry.</small>}
+	</>;
 	return <div className="chat">
 		<QueryState query={query} name="conversation" />
 		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}
@@ -399,10 +412,9 @@ export function Chat(props: Props) {
 			{changed || missing ? <section className="missing-target">
 				<p role="status">{changed ? "The linked conversation is no longer available." :
 					(messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
-				{!changed && chat.hasMoreBefore && <button disabled={!client || query.loading} onClick={query.earlier}>Earlier messages</button>}
+				{earlier}
 				{props.recovery}
-			</section> : <Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
-				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <Thread earlier={earlier} {...props} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

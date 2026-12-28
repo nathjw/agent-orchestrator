@@ -104,7 +104,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					resetEditor(n => n + 1);
 					if (latest) advance(latest, false);
 				}} saved={row => advance(row, true)} />}
-		</section> : !query.loading && <>
+		</section> : (!query.loading || query.verified) && <>
 			<Reference {...context} target={target} reason="This revision is unavailable. Go back to the queue or check the original reference on Desktop." />
 			{latest && <button className="secondary" onClick={() => nav.open(itemRoute(latest))}>Open revision {latest.revision}</button>}
 		</>}
@@ -222,7 +222,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	}
 	const tools = <>
 		<button className="ghost" onClick={() => showCopy(true)}>Copy task reference</button>
-		<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refresh}>Refresh details</button>
+		<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refreshIfIdle}>Refresh details</button>
 	</>;
 	const recovery = <Reference {...context} target={target} />;
 	return <>

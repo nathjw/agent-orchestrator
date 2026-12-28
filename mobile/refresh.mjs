@@ -7,6 +7,7 @@ export async function observeControl(locator) {
 	await locator.scrollIntoViewIfNeeded();
 	await locator.evaluate(node => {
 		const focus = document.activeElement;
+		const label = node.ariaLabel || node.textContent;
 		const path = [];
 		for (let el = node; el; el = el.parentElement) path.push(el);
 		const trace = window.tapTrace = { changes: [], clicks: 0 };
@@ -18,18 +19,18 @@ export async function observeControl(locator) {
 			}
 		});
 		observer.observe(document.body, { subtree: true, childList: true, attributeOldValue: true,
-			attributeFilter: ["disabled", "aria-disabled", "inert"] });
+			attributeFilter: ["disabled", "aria-disabled", "inert", "hidden", "aria-hidden"] });
 		node.addEventListener("click", () => { observer.disconnect(); trace.clicks++; }, true);
 		window.tapPoint = () => {
 			const rect = node.getBoundingClientRect();
 			const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
 			return { x, y, focus: focus === document.activeElement, hit: node.contains(document.elementFromPoint(x, y)),
-				enabled: node.isConnected && !node.closest(':disabled, [aria-disabled="true"], [inert]') };
+				enabled: label === (node.ariaLabel || node.textContent) && node.isConnected && !node.closest(':disabled, [aria-disabled="true"], [inert]') };
 		};
 	});
 }
 
-export async function coordinateTap(page, during = () => {}) {
+export async function dispatchTouch(page, during) {
 	const { x, y, focus, hit, enabled } = await page.evaluate(() => window.tapPoint());
 	assert.ok(focus && hit && enabled, JSON.stringify({ x, y, focus, hit, enabled }));
 	const input = await page.context().newCDPSession(page);
@@ -38,6 +39,10 @@ export async function coordinateTap(page, during = () => {}) {
 	await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	await input.detach();
 	await settle(page);
+}
+
+export async function coordinateTap(page, during = () => {}) {
+	await dispatchTouch(page, during);
 	assert.deepEqual(await page.evaluate(() => window.tapTrace), { changes: [], clicks: 1 });
 }
 

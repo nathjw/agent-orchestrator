@@ -281,14 +281,15 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 	const query = useTaskRead(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
 	const run = query.value?.run;
+	const checking = query.loading && !query.verified;
 	const { open, viewer } = useEvidence({ project: lead.projectId ?? "", form: "workflow-files", instance: instance(lead) }, client);
 	function refresh() {
 		refreshTask();
-		query.refresh();
+		query.refreshIfIdle();
 	}
 	useEffect(() => {
 		if (!client || query.loading || query.error || run?.active === false) return;
-		const timer = setTimeout(query.refresh, 5000);
+		const timer = setTimeout(query.refreshIfIdle, 5000);
 		return () => clearTimeout(timer);
 	}, [query.synced, query.loading, query.error, client, run]);
 	return <>
@@ -302,11 +303,11 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 			{viewer}
 		</RunArtifacts.Provider> :
 			<section><strong>{lead.workflowRef === implementationRef ? implementationLabel : lead.workflowRef}</strong>
-				{!query.loading && (task ? <WorkflowSummary task={task} /> :
+				{!checking && (task ? <WorkflowSummary task={task} /> :
 					<p>{query.error ? "Inspect this run on Desktop." : "No run available yet."}</p>)}
-				{!query.loading && (props.target.runId || props.target.stepId || props.target.version) &&
+				{!checking && (props.target.runId || props.target.stepId || props.target.version) &&
 					<Reference host={props.host} project={lead.projectId ?? ""} target={props.target} />}
-				<button disabled={!client || query.loading} onClick={refresh}>Refresh run</button>
+				<button disabled={!client || checking} onClick={refresh}>Refresh run</button>
 			</section>}
 	</>;
 }

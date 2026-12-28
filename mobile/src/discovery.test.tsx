@@ -8,7 +8,7 @@ import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
 import { readBudget, TaskControls } from "./TaskControls";
-import { canReply } from "./conversation";
+import { canReply, useConversation } from "./conversation";
 import { Workspace } from "./Workspace";
 import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
 import { Destination } from "./Destination";
@@ -32,7 +32,7 @@ function paired(label = "Home", editor = false, saved = "") {
 	const scope = { handle: label, generation: "g" };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
-	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number) => void }[] = [];
+	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
@@ -62,8 +62,8 @@ function paired(label = "Home", editor = false, saved = "") {
 				return;
 			}
 		}
-		calls.push({ ...request, reply(body, status = 200) {
-			receiver(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) }));
+		calls.push({ ...request, reply(body, status = 200, failure?: string) {
+			receiver(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status, failure }) }));
 		} });
 	} };
 	const clientPort: import("./bridge").NativePort = port;
@@ -1461,4 +1461,145 @@ it.each(["unchanged", "epoch", "budget", "authority", "replacement", "lock"])(
 		expect(writes).toEqual([]);
 		expect(screen.getByRole("alert")).toHaveTextContent("Nothing sent");
 	}
+});
+
+it("extends the held task read once and abandons its cursor when switching to Archived", async () => {
+	vi.useFakeTimers();
+	const { view, client, respond, calls } = paired("Home", true);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task], nextCursor: "old" });
+	const more = button("Load more");
+	more.focus();
+	client.invalidate();
+	await act(() => vi.advanceTimersByTimeAsync(600));
+	expect(more).toHaveFocus();
+	expect(more).toBeEnabled();
+	fireEvent.click(more);
+	fireEvent.click(more);
+	await respond("listSessions", { sessions: [task], nextCursor: "fresh" });
+	expect(calls.filter(c => c.op === "listSessions").map(c => c.args.cursor)).toEqual(["", "", "fresh"]);
+	const late = calls.at(-1)!;
+	choose("Archived");
+	await respond("listSessions", { sessions: [{ ...task, isTerminated: true, displayName: "Old task" }] });
+	await act(async () => late.reply({ sessions: [{ ...task, id: "other" }] }));
+	expect(button(/Old task/)).toBeVisible();
+	expect(screen.queryByText("Site plan")).toBeNull();
+	client.close();
+});
+
+it("keeps Inbox windows separate when a tap crosses a page boundary during refresh", async () => {
+	const home = paired();
+	home.inbox.manual = true;
+	const hook = renderHook(() => useInbox(home.client));
+	const page = async (n: number) => {
+		expect(home.calls.at(-1)?.args.page).toBe(n);
+		await home.respond("getInbox", { hasMore: true, entries: [
+			{ project: "same", title: "Check queue", kind: "queue", ref: "q" + n },
+		] });
+	};
+	await page(1);
+	for (const last of [2, 3]) {
+		act(() => hook.result.current.more());
+		for (let n = 1; n <= last; n++) await page(n);
+	}
+	for (const forward of [true, false]) {
+		act(() => hook.result.current.refreshIfIdle());
+		expect(hook.result.current.paging).toBeFalsy();
+		const move = forward ? hook.result.current.more : hook.result.current.previous!;
+		act(() => { move(); move(); });
+		expect(hook.result.current.paging).toBe(true);
+		await page(forward ? 1 : 4);
+		if (forward) await page(4);
+		else for (const n of [1, 2, 3]) await page(n);
+		expect(hook.result.current.value?.rows.map(e => e.ref)).toEqual(forward ? ["q4"] : ["q1", "q2", "q3"]);
+	}
+	home.client.close();
+});
+
+const liveHead = { sessionId: task.id, conversationId: "field", mode: "chat", controller: "busy",
+	messages: [], turns: [], activities: [], oldestSequence: 20, latestSequence: 30, hasMoreBefore: true };
+const chatScope = { kind: "chat" as const, owner: task.id, project: "same", instance: instance(task), draft: "reply", version: "1" };
+
+it.each(["poll", "history"])("does not restore a denied conversation from the competing read (%s denied)", async denied => {
+	vi.useFakeTimers();
+	const { client, respond, calls } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	act(() => hook.result.current.earlier());
+	expect(calls).toHaveLength(3);
+	const [poll, history] = calls.slice(1);
+	const [blocked, late] = denied === "poll" ? [poll, history] : [history, poll];
+	await act(async () => blocked.reply({}, 403));
+	await act(async () => late.reply(denied === "poll" ? { ...liveHead, oldestSequence: 8 } : liveHead));
+	expect(hook.result.current.error?.status).toBe(403);
+	expect(hook.result.current.value).toBeUndefined();
+	expect(hook.result.current.verified).toBe(false);
+	act(() => hook.result.current.refresh());
+	await respond("getSessionConversation", liveHead);
+	expect(hook.result.current.verified).toBe(true);
+	client.close();
+});
+
+it.each(["poll", "history"])("rechecks an off-page departure during history merge (%s first)", async first => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const prompt = { kind: "message", role: "user", text: "Cancelled on Desktop", id: "m", turnId: "q", sequence: 15, revision: 1 };
+	const second = { ...prompt, text: "Queued", id: "m2", turnId: "q2", sequence: 14 };
+	const messages = [second, prompt];
+	const turns = messages.map(m => ({ id: m.turnId, state: "queued",
+		queuedPrompt: { messageId: m.id, sequence: m.sequence, revision: 1 } }));
+	const older = { ...liveHead, oldestSequence: 8, messages, turns };
+	await respond("getSessionConversation", { ...liveHead, turns });
+	await respond("getSessionConversation", older);
+	expect(hook.result.current.value?.offPage).toEqual(messages);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	act(() => hook.result.current.earlier());
+	const [poll, history] = calls.slice(2);
+	if (first === "poll") await act(async () => poll.reply(liveHead));
+	await act(async () => history.reply(older));
+	if (first === "history") await act(async () => poll.reply(liveHead));
+	expect(hook.result.current.value?.oldestSequence).toBe(8);
+	expect(hook.result.current.value?.messages).toEqual([]);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	await respond("getSessionConversation", liveHead);
+	expect(calls.at(-1)?.args.beforeSequence).toBe(16);
+	const delivered = { ...second, text: "Delivered", revision: 2 };
+	await respond("getSessionConversation", { ...liveHead, oldestSequence: 5, messages: [delivered] });
+	expect(hook.result.current.loading).toBeFalsy();
+	expect(hook.result.current.value?.messages).toEqual([delivered]);
+	expect(hook.result.current.value?.pendingDepartures).toEqual([]);
+	client.close();
+});
+
+it.each(["poll", "history"])("keeps a history LIMIT retry separate from the live poll (%s first)", async first => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	act(() => hook.result.current.earlier());
+	const poll = calls[1];
+	if (first === "poll") await act(async () => poll.reply(liveHead));
+	for (const limit of [12, 4, 1]) {
+		const page = calls.at(-1)!;
+		expect(page.args).toMatchObject({ beforeSequence: 20, limit });
+		await act(async () => page.reply({}, 0, "LIMIT"));
+	}
+	if (first === "history") await act(async () => poll.reply(liveHead));
+	expect(hook.result.current.verified).toBe(true);
+	expect(hook.result.current.error).toBeUndefined();
+	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	expect(calls).toHaveLength(6);
+	await respond("getSessionConversation", liveHead);
+	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	act(() => hook.result.current.earlier());
+	expect(calls[6].args.beforeSequence).toBe(20);
+	await respond("getSessionConversation", { ...liveHead, oldestSequence: 8 });
+	expect(hook.result.current.pageError).toBeUndefined();
+	expect(hook.result.current.value?.oldestSequence).toBe(8);
+	client.close();
 });

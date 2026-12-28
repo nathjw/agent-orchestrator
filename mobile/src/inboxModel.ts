@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type PairedClient } from "./client";
 import { useLive } from "./discovery";
@@ -96,26 +96,44 @@ export function useInbox(client?: PairedClient, project?: string) {
 	const activity = project !== undefined;
 	// Cap automatic refresh even after paging deeply through history.
 	const [pages, set] = useState(1);
-	const first = pages - (pages - 1) % windowPages;
+	const requested = useRef(1);
+	const start = (end: number) => end - (end - 1) % windowPages;
 	const query = useLive(client, project ?? "", JSON.stringify(["inbox", project]), async (api, signal) => {
 		const rows = new Map<string, Entry>();
 		let more = true;
-		for (let page = first; more && page <= pages; page++) {
+		let first = start(requested.current);
+		let page = first;
+		// Read the requested extent after each reply. A window change
+		// discards the old range, never mixing pages from two windows.
+		while (more && page <= requested.current) {
 			const { body } = await api.read("getInbox", { view: activity ? "activity" : "attention", project: project ?? "", page }, signal);
 			if (!Array.isArray(body?.entries) || typeof body.hasMore !== "boolean" ||
 				!body.entries.every(e => valid(e, activity, project ?? "")))
 				throw new HostError("getInbox", 0, undefined, undefined, "INCOMPATIBLE");
+			if (first !== start(requested.current)) {
+				rows.clear();
+				first = page = start(requested.current);
+				continue;
+			}
+			page++;
 			for (const entry of body.entries) rows.set(entryKey(entry), entry);
 			more = body.hasMore;
 		}
-		return { rows: [...rows.values()], more: more && pages < 1000 };
+		return { rows: [...rows.values()], more: more && page <= 1000, pages: requested.current, first };
 	}, { hostWide: !activity });
-	function move(to: number) { set(to); query.refresh(); }
+	const first = query.value?.first ?? 1;
+	const paging = query.loading && pages !== query.value?.pages;
+	function move(to: number) {
+		if (!query.verified || paging) return;
+		requested.current = to;
+		set(to);
+		query.refreshIfIdle();
+	}
 	// A later window has a partial count, but its individual requests can
 	// still be current. Keep cached rows in Inbox without applying them to Tasks.
 	const current = query.verified;
-	return { ...query, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
-		previous: first > 1 ? () => move(first - 1) : undefined, more: () => move(pages + 1) };
+	return { ...query, paging, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
+		previous: first > 1 ? () => move(first - 1) : undefined, more: () => { if (query.value?.more) move(query.value.pages + 1); } };
 }
 
 export type InboxQuery = ReturnType<typeof useInbox>;

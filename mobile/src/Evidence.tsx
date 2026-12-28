@@ -58,7 +58,7 @@ export function ReportChip({ handle, reference, project, sessionId, open, fallba
 		sessionId && !reference.includes(":") ? artifactLink(project || "__standalone__", sessionId, reference) : "";
 	const target = artifactReference(handle, href);
 	if (!target || !isHtmlArtifact(target)) return fallback;
-	return <button className="secondary" onClick={() => open(target)}>
+	return <button className="secondary" data-destination={href} onClick={() => open(target)}>
 		<FileTextIcon />Preview HTML · {target.sessionId} · {target.path}
 	</button>;
 }
@@ -92,7 +92,7 @@ export function ArtifactLinks({ text, handle, open }: { text: string; handle: st
 		if (target) links.set(link, target);
 		if (links.size >= 16) break;
 	}
-	return Array.from(links, ([link, target]) => <button className="secondary" key={link} onClick={() => open(target)}>
+	return Array.from(links, ([link, target]) => <button className="secondary" key={link} data-destination={link} onClick={() => open(target)}>
 		<FileTextIcon />{target.sessionId} · {target.path}{isHtmlArtifact(target) && " · Preview HTML"}
 	</button>);
 }
