@@ -353,8 +353,8 @@ func nestedDesign(t *testing.T, final bool) {
 		require.Equal(t, writers[0].AgentRequest, writers[1].Conversation.Previous)
 		require.Equal(t, "continued", writers[1].Conversation.State)
 	}
-	if s := second.Steps[len(second.Steps)-1]; s.Draft == nil || s.Draft.Continuation != "implement" {
-		t.Fatalf("missing implementation consequence %#v", s.Draft)
+	if s := second.Steps[len(second.Steps)-1]; s.Guidance == nil || s.Guidance.Choices[0].Kind != "implement" {
+		t.Fatalf("missing implementation consequence %#v", s.Guidance)
 	}
 	if final {
 		must(t, h.Decide(h.ctx, h.id, h.gate("revise")))
@@ -365,7 +365,7 @@ func nestedDesign(t *testing.T, final bool) {
 		}
 		third := inspectStable(h)
 		step := third.Steps[len(third.Steps)-1]
-		if step.Draft == nil || step.Draft.Continuation != "implement" || step.Location.Round != step.Draft.Limit {
+		if step.Guidance == nil || step.Guidance.Choices[0].Kind != "implement" || !step.Guidance.Choices[1].FinalRevision {
 			t.Fatalf("wrong final draft %+v", step)
 		}
 		recordInspection(t, "final-design", third)

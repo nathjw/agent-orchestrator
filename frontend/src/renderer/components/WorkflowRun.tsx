@@ -619,7 +619,7 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 								{(!question || headline.reason !== question || headline.focus !== card) &&
 									<strong className="whitespace-pre-wrap">{question || card.title}</strong>}
 								<PinnedTargets step={step} />
-								{!step.draft && step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
+								{!step.guidance?.round && step.location?.iterations?.length ? <p>Iteration {step.location.iterations.join(" › ")}</p> : null}
 								{step.status === "inspection" && current.advice && <p>{current.advice}</p>}
 								{step.previous && current.steps.filter(c => c.step?.decision?.notes && c.step.candidate?.version === step.previous?.version)
 									.map(c => <p key={c.id}>Previous decision · {c.step!.decision!.choice} · {c.step!.decision!.notes}</p>)}

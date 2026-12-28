@@ -165,6 +165,9 @@ func (t *schema) validate(p string, v any) error {
 	}
 	switch t.kind {
 	case "Text":
+		if _, unknown := v.(unknownText); unknown && len(t.enum) == 0 {
+			return nil
+		}
 		if x, ok := v.(string); ok && (len(t.enum) == 0 || slices.Contains(t.enum, x)) {
 			return nil
 		}

@@ -1,3 +1,4 @@
+import { consequence, decisionRound } from "../lib/workflow-status";
 import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { components } from "../../api/schema";
@@ -169,7 +170,7 @@ function target(trace: Trace, at: number) {
 function caption(step: Step, node?: Node) {
 	if (step.exit) return;
 	if (step.answer) {
-		if (node?.kind === "human") return label(step.answer.value);
+		if (node?.kind === "human") return step.answer.value;
 		if (step.title === "Sample event") return operation(step.answer.value);
 		return node ? nodeTitle(node) : step.detail;
 	}
@@ -248,8 +249,9 @@ function Playback({ trace, position, move, submit, submitted }: {
 				{node?.condition && <p>Tested {node.condition}</p>}
 				{step.output && <pre className={codeBlock}>{pretty(step.output)}</pre>}
 				{awaiting && status === "invalid" && <p role="alert" className="text-destructive">{technical(trace.reason)}</p>}
+				{req?.kind === "decision" && <DecisionOptions request={req} />}
 				{awaiting && reply}
-				{step.request && <Request request={step.request} node={node} round={step.location.round} />}
+				{step.request && <Request request={step.request} node={node} />}
 				{!awaiting && reply}
 				<details><summary className="cursor-pointer">Technical details</summary>
 					<pre className={codeBlock}>{JSON.stringify({ snapshot: trace.snapshot, node, location: step.location, request: req?.key }, null, 2)}</pre>
@@ -317,7 +319,16 @@ function pretty(value: string) {
 	} catch { return value; }
 }
 
-function Request({ request: r, node, round }: { request: Schema["WorkflowSampleRequest"]; node?: Node; round?: number }) {
+function DecisionOptions({ request }: { request: Schema["WorkflowSampleRequest"] }) {
+	return <section className="space-y-2" aria-label="Decision choices">
+		<strong>{decisionRound(request)}</strong>
+		{request.choices?.map(choice => <p key={choice}>
+			<strong>{choice}</strong> · {consequence(request, choice)} {request.required?.includes(choice) && "Notes required."}
+		</p>)}
+	</section>;
+}
+
+function Request({ request: r, node }: { request: Schema["WorkflowSampleRequest"]; node?: Node }) {
 	const agent = r.reader;
 	return <>
 		{agent && <div className="space-y-2 rounded-lg border border-border bg-background p-3">
@@ -328,7 +339,6 @@ function Request({ request: r, node, round }: { request: Schema["WorkflowSampleR
 			<p className="whitespace-pre-wrap">{agent.instructions}</p>
 		</div>}
 		{r.prompt && <div><strong>Step prompt</strong><p className="whitespace-pre-wrap">{r.prompt}</p></div>}
-		{r.loop && <p>Draft {round} of {r.loop.limit}. {label(r.loop.returns)} returns the file. {label(r.loop.stops)} stops the workflow. {r.loop.rejection} {round === r.loop.limit ? "Another revision ends the workflow. " + (r.loop.exhaustion ?? "") : "A revision sends the file and notes back to the writer."}</p>}
 		{r.inputs && <dl className="divide-y divide-border rounded-lg border border-border bg-background px-3">
 			{Object.entries(r.inputs).map(([name,value]) => <div key={name} className="py-2">
 				<dt className="font-medium">{port(name)} {r.origins?.[name] && <span className={subtle}>from {r.origins[name]}</span>}</dt>

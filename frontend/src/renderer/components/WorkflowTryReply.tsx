@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { components } from "../../api/schema";
-import { label, operation } from "../lib/workflow-language";
+import { operation } from "../lib/workflow-language";
 import { Button } from "./ui/button";
 import { subtle } from "./AgentTemplateSummary";
 
@@ -26,7 +26,7 @@ export function SampleReply({ request, answer, pending, save }: {
 		<h3 className="font-semibold">{pending ? "Supply a sample" : "Change sample reply"}</h3>
 		{choices && <label className="block">{decision ? "Decision" : "Event"}
 			<select className={field} value={value} onChange={e => change(e.target.value)}>
-				{choices.map(c => <option key={c} value={c}>{decision ? label(c) : operation(c)}</option>)}
+				{choices.map(c => <option key={c} value={c}>{decision ? c : operation(c)}</option>)}
 			</select>
 		</label>}
 		{decision && <label className="block">Example notes

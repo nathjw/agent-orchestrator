@@ -117,8 +117,8 @@ export function scopedStatus(view: RunView, card: Card, scope: MapScope): Status
 		c.node.choices?.some(value => guard.condition === c.node!.binding + ".choice = " + value));
 	if (!gate?.node) return card;
 	const step = view.map.occurrences.get(gate.node.id)?.findLast(c => c.step &&
-		c.step.location?.round === scope.iterations?.at(-1))?.step;
-	if (step?.draft && step.decision && !step.superseded && step.status !== "superseded" &&
+		occurrenceOf(c) === scope.occurrence && JSON.stringify(c.step.location?.iterations) === JSON.stringify(scope.iterations))?.step;
+	if (step?.decision && !step.superseded && step.status !== "superseded" &&
 		guard.condition !== gate.node.binding + ".choice = " + step.decision.choice)
 		return { tone: "skipped", text: "Wasn’t needed · Chose " + step.decision.choice };
 	return card;

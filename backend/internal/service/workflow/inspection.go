@@ -30,7 +30,7 @@ type StepView struct {
 	InputVersions     []InputVersion            `json:"inputVersions,omitempty"`
 	Presented         *domain.PlanningReference `json:"presented,omitempty"`
 	Deliverable       string                    `json:"deliverable,omitempty"`
-	Draft             *flow.DraftLoop           `json:"draft,omitempty"`
+	Guidance          *flow.DecisionGuidance    `json:"guidance,omitempty"`
 	AgentSource       string                    `json:"agentSource,omitempty" enum:"linked,independent"`
 	RequestedSettings string                    `json:"requestedSettings,omitempty"`
 
@@ -374,9 +374,14 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 				Superseded: cmd.Superseded, Location: graph.Location(e.Path), Path: e.Path, Name: e.Name,
 				Attempt: e.Attempt, Revision: cmd.Revision, Status: cmd.Status,
 			}
-			if e.TaskAgent() || e.Name == "ao.present" || e.Session == "lead" {
+			if e.TaskAgent() || e.Name == "ao.present" || e.Session == "lead" || e.Kind == "human" && step.Status == "gate" {
 				step.Origins = graph.InputOrigins(e.Path)
 				for _, k := range slices.Sorted(maps.Keys(e.Inputs)) {
+					if e.Kind == "human" {
+						if _, pin := e.Inputs[k].(flow.Ref); !pin || k != "candidate" && k != "previous" {
+							continue
+						}
+					}
 					refs := flow.Effect{Inputs: flow.Record{k: e.Inputs[k]}}.AssignedArtifacts()
 					for _, ref := range slices.Sorted(maps.Keys(refs)) {
 						if _, ok := versions[ref]; !ok {
@@ -505,9 +510,6 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			if step.Status == "gate" && (!out.GraphAvailable || !out.CurrentEpoch || allowed(ctx, q, row, state, e, c.now()) != nil) {
 				step.Status = "blocked"
 			}
-			if e.Kind == "human" {
-				step.Draft = graph.DraftDecision(step.Location, state.Context["assign"] == true)
-			}
 			if step.Status == "gate" {
 				step.Control = "decide"
 				step.Key, step.Evidence, step.Choices, step.RequireNotes = e.Key, e.Evidence, e.Choices, e.RequireNotes
@@ -529,6 +531,9 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 						}
 						evidence[k] = map[string]string{"version": ref.ID, "content": string(content)}
 					}
+				}
+				if step.Control == "decide" {
+					step.Guidance = graph.ExplainDecision(state, e)
 				}
 				if len(evidence) > 0 {
 					b, _ := json.MarshalIndent(evidence, "", "  ")

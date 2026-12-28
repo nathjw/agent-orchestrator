@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -53,85 +54,173 @@ func reference(e *expression, path ...string) bool {
 	return e != nil && e.op == "ref" && slices.Equal(e.path, path)
 }
 
-// Planning wraps a finite file-producing workflow in a single call before
-// presentation. Only follow that entry call, never search for a similar guard.
-func (p Plan) entry() (*program, string) {
-	if p.PresentationPort() != "" {
-		return p.root.steps[0].body[0].child, "$/0/then/0/call"
+// DecisionGuidance describes a pending gate, never a receipt or permission.
+// The iteration belongs to this exact invocation, including its outer rounds.
+type DecisionGuidance struct {
+	Round   int            `json:"round,omitempty"`
+	Limit   int            `json:"limit,omitempty"`
+	Draft   bool           `json:"draft,omitempty"`
+	Choices []ChoiceEffect `json:"choices"`
+}
+
+type ChoiceEffect struct {
+	Choice        string `json:"choice"`
+	Kind          string `json:"kind" enum:"unknown,decision,agent,revision,present,deliverable,implement,end,complete,handled,handlerEnd"`
+	NextRound     int    `json:"nextRound,omitempty"`
+	Outcome       string `json:"outcome,omitempty" enum:"rejected,exhausted,insufficient"`
+	Reason        string `json:"reason,omitempty"`
+	FinalRevision bool   `json:"finalRevision,omitempty"`
+}
+
+// An unresolved text field can travel unchanged through typed bindings.
+// Comparing one must stop evaluation, even when comparing it with itself.
+// The private type cannot be supplied by a decoded workflow or response.
+type unknownText uint8
+
+const (
+	unknownNotes unknownText = iota
+	unknownActor
+)
+
+type decisionPreview struct {
+	locationParents
+	gate                                      Effect
+	round                                     int
+	choice, candidate, nextWriter, nextPrefix string
+	carried                                   bool
+}
+
+func (v *decisionPreview) decision() Ref {
+	return Ref{Kind: "Decision", ID: v.gate.Key, Fields: Record{
+		"choice": v.choice, "evidence": v.gate.Evidence, "notes": unknownNotes, "actor": unknownActor,
+	}}
+}
+
+func (v *decisionPreview) matches(value any) bool {
+	file, ok := value.(Ref)
+	return ok && file.Kind == "Artifact" && v.candidate != "" && file.ID == v.candidate
+}
+
+func (v *decisionPreview) revisionInputs(inputs Record) bool {
+	var file, notes bool
+	for _, value := range inputs {
+		file = file || v.matches(value)
+		notes = notes || value == unknownNotes
 	}
-	return p.root, "$"
+	return file && notes
 }
 
-// Match the compiled data flow, including the caller's continuation. Unknown
-// author-defined branches retain their exact choices without predictions.
-type DraftLoop struct {
-	Rejection    string `json:"rejection,omitempty"`
-	Exhaustion   string `json:"exhaustion,omitempty"`
-	Limit        int    `json:"limit"`
-	Returns      string `json:"returns"`
-	Stops        string `json:"stops"`
-	Continuation string `json:"continuation,omitempty" enum:"present,implement"`
-}
-
-func (p Plan) DraftDecision(loc Location, assigning bool) *DraftLoop {
-	if loc.Round == 0 || loc.Handler != "" || p.root == nil {
+// ExplainDecision uses the ordinary evaluator on a private copy. Stop at
+// competing reservations, missing evidence or the normal evaluation budget.
+// Bound the additional work even for large authored lists and event streams.
+func (p Plan) ExplainDecision(s RunState, gate Effect) *DecisionGuidance {
+	if p.root == nil || s.Plan != p.hash || s.Run == "" || s.Outcome != "" || s.Hold != "" ||
+		gate.Kind != "human" || gate.Key == "" || s.Pending[gate.Path].Key != gate.Key ||
+		!gate.MatchesEvidence() || !s.GateSourceCurrent(gate) || len(s.Pending) != 1 ||
+		len(gate.Choices) > 32 || len(s.Facts) > 128 || len(s.Results) > 4096 {
 		return nil
 	}
-	var visit func(*program, string, string) *DraftLoop
-	visit = func(fn *program, prefix, continuation string) *DraftLoop {
-		for i, n := range fn.steps {
-			path := prefix + "/" + strconv.Itoa(i)
-			if n.kind == "call" && i+1 < len(fn.steps) {
-				next := fn.steps[i+1]
-				action := ""
-				if assigning && next.kind == "call" && reference(next.inputs["plan"], n.id, "spec") &&
-					reference(next.child.leadInputs["plan"], "in", "plan") && len(next.child.steps) > 0 {
-					start := next.child.steps[0]
-					if start.kind == "if" && reference(start.expr, "ctx", "assign") && len(start.body) == 1 && start.body[0].session == "lead" {
-						action = "implement"
-					}
-				}
-				if hint := visit(n.child, path+"/call", action); hint != nil {
-					return hint
-				}
-			}
-			if n.kind != "repeat" || path+"/round/1" != loc.Node || len(n.body) != 4 || loc.Round > n.count || i+1 >= len(fn.steps) || fn.steps[i+1].ending.Outcome != "exhausted" {
+	if _, answered := s.Replies[gate.Key]; answered || !s.Pending[gate.Path].MatchesEvidence() ||
+		p.root.checkInputs("$.inputs", s.Inputs, s.Context["assign"] == true) != nil {
+		return nil
+	}
+	if _, known := s.Context["assign"].(bool); !known {
+		return nil
+	}
+	v := decisionPreview{gate: gate}
+	var n *node
+	loc := p.locate(gate.Path, nil, &n, &v.locationParents)
+	if n == nil || n.kind != "human" || n.name != gate.Name || loc.Occurrence != gate.Occurrence || !slices.Equal(n.choices, gate.Choices) ||
+		!slices.Equal(n.notes, gate.RequireNotes) || s.Pending[gate.Path].Evidence != gate.Evidence {
+		return nil
+	}
+	g := &DecisionGuidance{}
+	if pin, ok := gate.Inputs["candidate"].(Ref); ok && pin.Kind == "Artifact" {
+		v.candidate = pin.ID
+	}
+	if v.repeat != "" {
+		v.round = loc.Round
+		g.Round, g.Limit = v.round, v.limit
+		prefix := v.repeat + "/round/" + strconv.Itoa(loc.Round) + "/"
+		v.nextPrefix = v.repeat + "/round/" + strconv.Itoa(loc.Round+1) + "/"
+		// A candidate is a draft only if this iteration actually produced
+		// it. Identify the same writer in the next dynamic iteration.
+		for path, value := range s.Results {
+			if !strings.HasPrefix(path, prefix) || !v.matches(value) {
 				continue
 			}
-			writer, gate := n.body[0], n.body[1]
-			if writer.kind != "agent" || gate.kind != "human" || !reference(gate.inputs["candidate"], writer.id) ||
-				!reference(n.next["previous"], writer.id) || !reference(n.next["notes"], gate.id, "notes") ||
-				!reference(writer.inputs["changes"], "state", "notes") || !reference(writer.inputs["previous"], "state", "previous") {
-				return nil
-			}
-			hint := &DraftLoop{Exhaustion: fn.steps[i+1].ending.Reason, Limit: n.count, Continuation: continuation}
-			for _, condition := range n.body[2:] {
-				if condition.kind != "if" || condition.expr.op != "eq" || !reference(condition.expr.args[0], gate.id, "choice") || len(condition.other) != 0 || len(condition.body) != 1 || condition.body[0].kind != "end" {
-					return nil
+			var writer *node
+			p.locate(path, nil, &writer, nil)
+			if writer != nil && writer.kind == "agent" && taskAgentSession(writer.session) {
+				if g.Draft {
+					g.Draft, v.nextWriter = false, ""
+					break
 				}
-				choice, _ := condition.expr.args[1].literal.(string)
-				end := condition.body[0]
-				if !slices.Contains(gate.choices, choice) {
-					return nil
-				}
-				if end.ending.Outcome == "rejected" {
-					hint.Stops = choice
-					hint.Rejection = end.ending.Reason
-				}
-				if reference(end.inputs["spec"], writer.id) && reference(end.inputs["approval"], gate.id) {
-					hint.Returns = choice
-				}
-			}
-			if hint.Stops != "" && hint.Returns != "" && hint.Stops != hint.Returns {
-				return hint
+				g.Draft = true
+				v.nextWriter = v.nextPrefix + strings.TrimPrefix(path, prefix)
 			}
 		}
-		return nil
 	}
-	fn, prefix := p.entry()
-	action := ""
-	if prefix != "$" && reference(p.root.steps[0].body[1].inputs["file"], p.root.steps[0].body[0].id, "spec") {
-		action = "present"
+	for _, choice := range gate.Choices {
+		v.choice = choice
+		g.Choices = append(g.Choices, v.predict(p, s))
 	}
-	return visit(fn, prefix, action)
+	return g
+}
+
+func (v decisionPreview) predict(p Plan, s RunState) ChoiceEffect {
+	effect := ChoiceEffect{Choice: v.choice, Kind: "unknown"}
+	r := round{Decision: Decision{State: s.clone()}, plan: p, budget: 64, preview: &v}
+	out := r.evaluate()
+	if r.Yield || len(r.State.Pending) != 0 || len(r.queue) > 1 {
+		return effect
+	}
+	if v.handler != "" {
+		if exit := r.State.HandlerExits[v.handler]; exit != nil {
+			effect.Kind, effect.Outcome, effect.Reason = "handlerEnd", exit.Outcome, exit.Reason
+			return effect
+		}
+		if r.State.Results[v.handler] == true {
+			effect.Kind = "handled"
+			return effect
+		}
+	}
+	if len(r.State.Failures) != 0 {
+		return effect
+	}
+	if len(r.queue) == 0 {
+		if out.exit != nil {
+			effect.Kind, effect.Outcome, effect.Reason = "end", out.exit.Outcome, out.exit.Reason
+			effect.FinalRevision = v.round == v.limit && v.carried && v.nextWriter != "" && out.exit.Outcome == "exhausted"
+		} else if out.end == "success" {
+			effect.Kind = "complete"
+			// Try can run a finite document directly, without the task
+			// wrapper. Only describe the selected return value there.
+			if outputs, ok := out.value.(Record); ok && v.matches(outputs[p.root.deliverable]) {
+				effect.Kind = "deliverable"
+			}
+		}
+		return effect
+	}
+	next := r.queue[0]
+	if next.gated || next.signal != nil || next.effect.Occurrence != v.gate.Occurrence {
+		return effect
+	}
+	e := next.effect
+	switch {
+	case e.Kind == "action" && e.Name == "ao.present" && v.matches(e.Inputs["file"]):
+		effect.Kind = "present"
+	case e.Session == "lead" && s.Context["assign"] == true && v.matches(e.Inputs["plan"]):
+		effect.Kind = "implement"
+	case e.TaskAgent() && e.Path == v.nextWriter && v.revisionInputs(e.Inputs):
+		effect.Kind = "revision"
+	case e.Kind == "human":
+		effect.Kind = "decision"
+	case e.TaskAgent():
+		effect.Kind = "agent"
+	}
+	if effect.Kind != "unknown" && v.nextPrefix != "" && strings.HasPrefix(e.Path, v.nextPrefix) {
+		effect.NextRound = v.round + 1
+	}
+	return effect
 }

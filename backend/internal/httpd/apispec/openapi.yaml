@@ -32576,6 +32576,40 @@ components:
             type: string
           type: array
       type: object
+    WorkflowChoiceEffect:
+      properties:
+        choice:
+          type: string
+        finalRevision:
+          type: boolean
+        kind:
+          enum:
+          - unknown
+          - decision
+          - agent
+          - revision
+          - present
+          - deliverable
+          - implement
+          - end
+          - complete
+          - handled
+          - handlerEnd
+          type: string
+        nextRound:
+          type: integer
+        outcome:
+          enum:
+          - rejected
+          - exhausted
+          - insufficient
+          type: string
+        reason:
+          type: string
+      required:
+      - choice
+      - kind
+      type: object
     WorkflowConversation:
       properties:
         basis:
@@ -32595,6 +32629,21 @@ components:
       - basis
       - scope
       - state
+      type: object
+    WorkflowDecisionGuidance:
+      properties:
+        choices:
+          items:
+            $ref: '#/components/schemas/WorkflowChoiceEffect'
+          type: array
+        draft:
+          type: boolean
+        limit:
+          type: integer
+        round:
+          type: integer
+      required:
+      - choices
       type: object
     WorkflowDecisionView:
       properties:
@@ -32665,28 +32714,6 @@ components:
       required:
       - version
       - content
-      type: object
-    WorkflowDraftLoop:
-      properties:
-        continuation:
-          enum:
-          - present
-          - implement
-          type: string
-        exhaustion:
-          type: string
-        limit:
-          type: integer
-        rejection:
-          type: string
-        returns:
-          type: string
-        stops:
-          type: string
-      required:
-      - limit
-      - returns
-      - stops
       type: object
     WorkflowDraftOrigin:
       properties:
@@ -33677,6 +33704,8 @@ components:
           type: string
         conversation:
           $ref: '#/components/schemas/WorkflowConversation'
+        guidance:
+          $ref: '#/components/schemas/WorkflowDecisionGuidance'
         inputs:
           additionalProperties:
             type: string
@@ -33685,8 +33714,6 @@ components:
           type: string
         kind:
           type: string
-        loop:
-          $ref: '#/components/schemas/WorkflowDraftLoop'
         name:
           type: string
         origins:
@@ -33857,14 +33884,14 @@ components:
           type: string
         detail:
           type: string
-        draft:
-          $ref: '#/components/schemas/WorkflowDraftLoop'
         effectKey:
           type: string
         evidence:
           type: string
         failed:
           type: boolean
+        guidance:
+          $ref: '#/components/schemas/WorkflowDecisionGuidance'
         inputVersions:
           items:
             $ref: '#/components/schemas/WorkflowInputVersion'

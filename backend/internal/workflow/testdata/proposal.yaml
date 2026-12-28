@@ -1,0 +1,43 @@
+apiVersion: ao/v1
+id: lab.proposal@1
+agents:
+  author: {template: ao.specification-writer@1}
+inputs:
+  prompt: Text
+  files: "Artifact[]"
+  seed: "Artifact?"
+outputs: {proposal: Artifact, response: Decision}
+deliverable: proposal
+steps:
+  - repeat: 3
+    initial: {previous: $in.seed, notes: ""}
+    steps:
+      - id: context
+        transform: {question: $in.prompt}
+      - id: candidate
+        agent: author
+        session: fresh
+        prompt: "Write a scoped specification. Incorporate any revision notes and include verification. Leave the checkout unchanged."
+        with:
+          brief: $context.question
+          files: $in.files
+          previous: $state.previous
+          changes: $state.notes
+        returns: Artifact
+      - id: answer
+        human: "Is this specification ready to use?"
+        with: {candidate: $candidate, previous: $state.previous}
+        choices: [approve, revise, reject]
+        requireNotes: [revise]
+      - if: {eq: [$answer.choice, approve]}
+        then:
+          - end: {proposal: $candidate, response: $answer}
+      - if: {eq: [$answer.choice, reject]}
+        then:
+          - end: rejected
+            reason: "The proposed specification was rejected."
+            guidance: "Check the review notes before preparing a new proposal."
+    next: {previous: $candidate, notes: $answer.notes}
+  - end: exhausted
+    reason: "The final draft still needed changes."
+    guidance: "Review the last draft and the requested changes before starting again."

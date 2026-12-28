@@ -129,7 +129,9 @@ export function Control({
 	const requestKey = ["workflow-request", identity];
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
-	const [selection, select] = useState<string>();
+	const guidance = JSON.stringify([step.name, step.guidance]);
+	const [review, select] = useState<{ choice: string; guidance: string }>();
+	const selection = review?.guidance === guidance ? review.choice : undefined;
 	const group = useId();
 	const lookup = recovery(step);
 	const recheck = step.status === "inspection";
@@ -181,7 +183,7 @@ export function Control({
 							<button type="button" key={choice} aria-label={choice} aria-pressed={selection === choice}
 								aria-describedby={group + i} className="wr-choice"
 								disabled={(step.requireNotes?.includes(choice) && !notes.trim()) || tooLong}
-								onClick={() => select(choice)}>
+								onClick={() => select({ choice, guidance })}>
 								<strong>{choice}</strong>
 								<span id={group + i}>{consequence(step, choice)} {step.requireNotes?.includes(choice) && "Notes required."}</span>
 							</button>

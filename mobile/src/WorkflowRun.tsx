@@ -4,6 +4,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { projectRun, type Card, type Run, type RunView, type Step } from "../../frontend/src/renderer/lib/workflow-run";
+import { decisionRound } from "../../frontend/src/renderer/lib/workflow-status";
 import { withHistory, type HistoryPage } from "../../frontend/src/renderer/lib/workflow-history";
 import { CompanionChat } from "./Chat";
 import type { PairedClient, Session } from "./client";
@@ -215,15 +216,14 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 						const step = s!;
 						const id = gateId(run, step);
 						const docs = { step, run: history.run, scope: { ...base, version: id } };
-						const round = step.location?.round;
+						const round = decisionRound(step);
 						const paired = pane && compared?.step === step ? pane : undefined;
 						return <section className="run-gate" key={id} data-anchor={id}>
 							{step.control === "decide" && <small className="task-status attention">
-								Decision needed · {round && step.draft ? "Draft " + round + " of " + step.draft.limit : "Attempt " + step.attempt}
+								Decision needed · {round ?? "Attempt " + step.attempt}
 							</small>}
 							<h2>{step.name}</h2>
 							{step.target && <p>{step.target}</p>}
-							{step.draft && round === step.draft.limit && <p className="task-status attention">This is the final draft. There is no further revision.</p>}
 							{(step.candidate || step.previous) && <Documents {...docs} pane={paired}
 								beside={slot ? () => show(id) : undefined} dismiss={() => show("")} />}
 							{step.control === "recheck" && <Pins step={step} />}

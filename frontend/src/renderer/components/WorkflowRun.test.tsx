@@ -2006,7 +2006,7 @@ it.skipIf(!inspections)("explains the final decision in standalone and nested en
 	host.POST.mockReset();
 	const { user, update } = reader(standalone);
 	expect(await screen.findByText(/Coding won’t start/)).toBeVisible();
-	expect(screen.getByText(/There is no further draft/)).toBeVisible();
+	expect(screen.getByText(/Requesting changes will end this run/)).toBeVisible();
 	await update(nested);
 	expect(await screen.findByText(/Passes this file to the lead/)).toBeVisible();
 	expect(screen.getByRole("heading", { name: "Review draft 3 of 3" })).toBeVisible();
@@ -2261,4 +2261,48 @@ it.skipIf(!inspections)("engine inspections · requests a revision and approves 
 		});
 	}
 	await waitFor(() => expect(screen.queryByRole("button", { name: "approve" })).toBeNull());
+});
+
+it.skipIf(!inspections)("engine inspections · explains the proposal before a revision", async () => {
+	const { update } = reader(inspection("proposal-2"));
+	const revise = await screen.findByRole("button", { name: "revise" });
+	expect(screen.getByRole("heading", { name: "Review draft 2 of 3" })).toBeVisible();
+	expect(revise).toHaveAccessibleDescription(/this file and your notes to the writer for draft 3/);
+	await update(inspection("proposal-3"));
+	await screen.findByRole("heading", { name: "Review draft 3 of 3" });
+	expect(screen.getByRole("button", { name: "revise" })).toHaveAccessibleDescription(/This is the final draft. Requesting changes will end this run.*Notes required/);
+	expect(screen.getByRole("button", { name: "approve" })).toHaveAccessibleDescription(/Planning acceptance/);
+	expect(screen.getByRole("button", { name: "reject" })).toHaveAccessibleDescription(/Stops the run. The proposed specification was rejected/);
+});
+
+it.skipIf(!inspections)("engine inspections · changing guidance clears the confirmation and preserves notes", async () => {
+	const run = inspection("proposal-2");
+	const { user, update } = reader(run);
+	const notes = await screen.findByLabelText("Decision notes");
+	await user.type(notes, "Keep my feedback");
+	await user.click(screen.getByRole("button", { name: "revise" }));
+	await update({ ...run, steps: run.steps.map(step => ({ ...step })) });
+	expect(screen.getByRole("button", { name: "Confirm “revise”" })).toBeEnabled();
+	await update({ ...run, steps: run.steps.map(step => ({ ...step, guidance: undefined })) });
+	expect(screen.getByLabelText("Decision notes")).toHaveValue("Keep my feedback");
+	expect(await screen.findByRole("button", { name: "Choose an answer" })).toBeDisabled();
+	expect(screen.getByRole("button", { name: "revise" })).toHaveAccessibleDescription(/depends on the workflow/);
+});
+
+it.skipIf(!inspections)("engine inspections · keeps compact guidance scoped to the current gate even with partial history", () => {
+	const run = inspection("proposal-3");
+	const step = run.steps.find(s => s.control === "decide")!;
+	const partial = { ...run, steps: [step], truncated: true };
+	expect(projectRun(partial).headline.next).toBe("Choosing “revise” will end this run.");
+	const check = { ...step, candidate: undefined, previous: undefined, inputVersions: undefined, name: "Continue?",
+		guidance: { round: 2, limit: 4, choices: [{ choice: "revise", kind: "decision" as const, nextRound: 3 }] } };
+	const summary = projectRun({ ...partial, steps: [check] }).headline;
+	expect(summary.title).toBe("Round 2 of 4");
+	expect(summary.next).not.toMatch(/end this run|draft/);
+	for (const unavailable of [{ ...partial, topology: undefined }, { ...partial, graphAvailable: false },
+		{ ...partial, steps: [{ ...step, candidate: undefined }] }, { ...partial, steps: [{ ...step, superseded: true }] }]) {
+		const view = projectRun(unavailable);
+		expect(view.actions).toHaveLength(0);
+		expect(view.headline.next).not.toBe("Choosing “revise” will end this run.");
+	}
 });

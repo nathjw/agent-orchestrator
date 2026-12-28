@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { consequence, recovery } from "../../frontend/src/renderer/lib/workflow-status";
+import { consequence, decisionRound, recovery } from "../../frontend/src/renderer/lib/workflow-status";
 import type { Step } from "../../frontend/src/renderer/lib/workflow-run";
 import { digest } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
@@ -21,7 +21,7 @@ function OldNote({ scope, note, step }: { scope: Scope; note: Note; step?: Step 
 	if (!text) return null;
 	return <section className="run-card">
 		<strong>{step?.decision ? "Already answered · " + step.decision.choice : "Earlier decision · No longer available"}</strong>
-		<small>Run {note.run} · Step revision {note.revision}{note.round && " · Draft " + note.round}</small>
+		<small>Run {note.run} · Step revision {note.revision}{note.round && " · Round " + note.round}</small>
 		{step?.decision?.notes && <p className="source">Recorded notes · {step.decision.notes}</p>}
 		<label>Phone notes · select to copy<textarea readOnly value={text} onFocus={e => e.target.select()} /></label>
 		<button className="ghost" onClick={() => {
@@ -76,6 +76,7 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 		return () => observer.disconnect();
 	}, []);
 	const lookup = step.control === "recheck";
+	const round = !lookup && decisionRound(step);
 	const key = JSON.stringify([reviewId(lead, inspection, step), choice, draft.text]);
 	const [comparison] = useView(editor, "comparison", "Current");
 	const changed = confirmation && (key !== confirmation.key || client !== confirmation.client);
@@ -154,8 +155,7 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 			{changed ? <p role="alert">The reviewed version changed. Close and check the latest run.</p> : <section className="decision-review">
 				<strong>{title(lead)} · {lead.id}</strong>
 				<small>{host.label} · {host.address} · {lead.projectId}</small>
-				<strong>{step.name}{step.location?.round && " · Draft " + step.location.round}</strong>
-				{step.draft && step.location?.round === step.draft.limit && <p>This is the final draft.</p>}
+				<strong>{step.name}{round && " · " + round}</strong>
 				{step.target && <p>{step.target}</p>}
 				{!lookup && <strong className="prose">{choice}</strong>}
 				<p className="task-status attention">{lookup ? lookupNotice : consequence(step, choice)}</p>

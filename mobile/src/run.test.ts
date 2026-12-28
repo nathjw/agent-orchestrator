@@ -73,3 +73,25 @@ it("keeps earlier attempts inspectable without inheriting a historical control",
 	expect(history.run.steps).toEqual([earlier]);
 	expect(projectRun(history.run, false, projectRun(live).presentation).actions).toEqual([]);
 });
+
+it("reviews the exact guidance without granting permission or discarding notes on refresh", async () => {
+	const step: Step = { ...gate, location: { node: "ask", round: 2 }, guidance: { round: 2, limit: 4,
+		choices: [{ choice: "south", kind: "decision", nextRound: 3 }, { choice: "north", kind: "unknown" }] } };
+	const live = { ...run, steps: [step] };
+	expect(permitted(lead, task, live, step)).toBe(true);
+	expect(consequence(step, "north")).toMatch(/depends on the workflow/);
+	expect(consequence(step, "south")).toBe("Continues to round 3.");
+	const revised = { ...step, guidance: { ...step.guidance!, choices: [{ choice: "north", kind: "complete" as const }] } };
+	expect(gateId(live, step)).toEqual(gateId(live, revised));
+	const reviewed = reviewId(lead, { task, run: live }, step);
+	expect(reviewed).not.toEqual(reviewId(lead, { task, run: live }, revised));
+	const state = { getSession: { session: lead }, getTaskWorkflow: { task },
+		getTaskCostLimit: { taskId: lead.id, reached: false, stopPending: false }, getWorkflowRun: { ...live, steps: [revised] } };
+	const read = vi.fn(async (op: keyof typeof state) => ({ body: state[op] }));
+	await expect(verify({ read } as unknown as PairedClient, lead, reviewed, step, "north", "", "id", new AbortController().signal)).rejects.toThrow();
+	for (const patch of [{ control: undefined }, { superseded: true }, { inputVersions: [{ input: "candidate", id: "v1", version: 1 }] },
+		{ previous: { version: "v3", content: "fresh" }, inputVersions: [{ input: "previous", id: "v2", version: 2 }] }]) {
+		const invalid = { ...step, ...patch };
+		expect(permitted(lead, task, { ...live, steps: [invalid] }, invalid)).toBe(false);
+	}
+});

@@ -194,7 +194,14 @@ func (e *expression) eval(env Record) any {
 	case "ref":
 		return project(env, e.path)
 	case "eq":
-		return e.args[0].eval(env) == e.args[1].eval(env)
+		left, right := e.args[0].eval(env), e.args[1].eval(env)
+		if _, unknown := left.(unknownText); unknown {
+			panic(expansionError("decision field is unknown"))
+		}
+		if _, unknown := right.(unknownText); unknown {
+			panic(expansionError("decision field is unknown"))
+		}
+		return left == right
 	case "empty":
 		return len(e.args[0].eval(env).([]any)) == 0
 	case "all":

@@ -226,7 +226,7 @@ func (f invocation) step(n *node, path string, env Record) (out result) {
 		if !stale {
 			// A restored call can feed nested projections without entering
 			// the child again. Validate its complete record before projecting.
-			if n.kind == "call" || n.kind == "parallel" || n.kind == "transform" {
+			if n.kind == "call" || n.kind == "parallel" || n.kind == "transform" || f.preview != nil && n.result != nil {
 				if err := checked(n.result, path, v); err != nil {
 					return f.block(path, err.Error())
 				}
@@ -329,6 +329,9 @@ func (f invocation) execute(n *node, path string, env Record) result {
 			}
 			f.waits = out.waits
 			state = n.next.eval(local)
+			if f.preview != nil && path == f.preview.repeat && i == n.count {
+				f.preview.carried = f.preview.revisionInputs(state)
+			}
 			if err := checked(record(n.inputs.shape()), path+".next", state); err != nil {
 				return f.block(path, err.Error())
 			}
@@ -468,6 +471,13 @@ func (f invocation) external(n *node, path string, env Record) result {
 		return waiting
 	}
 	if e, ok := s.Pending[path]; ok {
+		if f.preview != nil && path == f.preview.gate.Path {
+			if digest(n.inputs.eval(env)) != e.Evidence {
+				return waiting
+			}
+			delete(s.Pending, path)
+			return result{value: f.preview.decision()}
+		}
 		reply, received := s.Replies[e.Key]
 		timedOut := e.timedOut(s.Now, reply, received)
 		if !received && !timedOut {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 // branch assignments, decisions and continuation metadata.
 export async function inspections() {
 	const dir = process.env.AO_WORKFLOW_TEST_INSPECTIONS;
-	return Object.fromEntries(await Promise.all(["draft-two", "draft-three", "receipt", "retargeted-draft", "no-findings"].map(async name =>
+	return Object.fromEntries(await Promise.all(["draft-two", "draft-three", "proposal-2", "proposal-3", "receipt", "retargeted-draft", "no-findings"].map(async name =>
 		[name, JSON.parse(await readFile(join(dir, name + ".json"), "utf8"))])));
 }
 
@@ -400,9 +400,37 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	assert.equal(await choose("revise").getAttribute("aria-pressed"), "false");
 	assert.deepEqual(await page.getByLabel(/Phone notes/).evaluateAll(rows => rows.map(el => el.value)), [draft, "Only for this revision"]);
 	assert.deepEqual(await writes(), []);
+	for (const width of [cover, unfold]) {
+		await width();
+		for (const round of [2, 3]) {
+			await start("proposal-" + round);
+			await page.getByText("Decision needed · Draft " + round + " of 3").waitFor();
+			const consequence = round === 2 ? /this file and your notes to the writer for draft 3/ : /This is the final draft. Requesting changes will end this run/;
+			await choose("revise").getByText(consequence).waitFor();
+			await choose("revise").click();
+			await notes.fill("Check the upload limit");
+			await review.click();
+			await dialog.getByText(consequence).waitFor();
+			await dialog.getByText(new RegExp("Draft " + round + " of 3")).waitFor();
+			await capture("proposal-" + round + (width === cover ? "-phone" : "-wide"));
+			if (round === 3) {
+				await page.evaluate(() => {
+					const gate = window.runLab.run.steps.find(s => s.control);
+					gate.guidance.choices = gate.guidance.choices.map(c => c.choice === "revise" ? { choice: c.choice, kind: "unknown" } : c);
+					window.change();
+				});
+				await dialog.waitFor({ state: "hidden" });
+				await choose("revise").getByText(/depends on the workflow/).waitFor();
+				assert.equal(await notes.inputValue(), "Check the upload limit");
+				assert.deepEqual(await writes(), []);
+			} else await back();
+			await notes.fill("");
+		}
+	}
+	await cover();
 	await start("draft-three");
 	await page.getByText(/Returns this file for Planning acceptance/).waitFor();
-	await page.getByText(/There is no further draft/).waitFor();
+	await page.getByText(/Requesting changes will end this run/).waitFor();
 	assert.equal(await notes.inputValue(), "");
 	assert.equal(await page.getByLabel(/Phone notes/).first().inputValue(), draft);
 	await choose("reject").click();
@@ -424,7 +452,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await page.evaluate(() => window.runLab.drop = true);
 	for (let i = 0; i < 2; i++) {
 		await review.click();
-		await dialog.getByText(/There is no further draft/).waitFor();
+		await dialog.getByText(/Requesting changes will end this run/).waitFor();
 		await confirm.evaluate(el => { el.click(); el.click(); });
 		await page.getByText(i === 0 ? /Reply unconfirmed/ : /Recorded answer · revise/).waitFor();
 		await page.evaluate(() => window.runLab.lost = true);

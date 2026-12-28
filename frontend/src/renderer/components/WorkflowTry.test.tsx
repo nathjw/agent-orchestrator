@@ -235,3 +235,23 @@ it.skipIf(!dir).each([true, false])("engine inspections · pairs both writer ass
 	expect(sample()).toHaveTextContent("New assignment");
 	expect(sample()).toHaveTextContent(/Changes.*Previous/i);
 });
+
+it.skipIf(!dir)("engine inspections · explains both sides of the last revision before replay", async () => {
+	const user = userEvent.setup();
+	host.POST.mockResolvedValueOnce(fixture("proposal"));
+	render(<WorkflowTry scope={scope} definition={fixtureDefinition("testdata/proposal")} repair={vi.fn()} />);
+	await user.click(trigger());
+	await user.click(await screen.findByRole("button", { name: "Play" }));
+	const trace = within(screen.getByRole("navigation", { name: "Sample trace" }));
+	await user.click(trace.getByRole("button", { name: /Is this specification ready.*Round 2/ }));
+	expect(sample()).toHaveTextContent("Draft 2 of 3");
+	expect(sample()).toHaveTextContent("approve · Returns this file as the workflow result.");
+	expect(sample()).toHaveTextContent("Sends this file and your notes to the writer for draft 3.");
+	expect(sample()).not.toHaveTextContent("final draft");
+	await user.click(trace.getByRole("button", { name: /Is this specification ready.*Round 3/ }));
+	expect(sample()).toHaveTextContent("Draft 3 of 3");
+	expect(sample()).toHaveTextContent("revise · This is the final draft. Requesting changes will end this run.");
+	expect(sample()).toHaveTextContent("reject · Stops the run. The proposed specification was rejected.");
+	expect(screen.getByLabelText("Decision")).toHaveValue("revise");
+	expect(host.POST).toHaveBeenCalledTimes(1);
+});

@@ -20,7 +20,7 @@ export function context(step: Step) {
 export function Pins({ step }: { step: Step }) {
 	return <>
 		{[...targets(step)].map(([url, head]) => <p key={url}>{url} · {head || "Revision unavailable"}</p>)}
-		{step.inputVersions?.map((v, i) => <small key={i}>{v.input} · {v.id} · {v.version ? "v" + v.version : "Version unavailable"}</small>)}
+		{step.kind !== "human" && step.inputVersions?.map((v, i) => <small key={i}>{v.input} · {v.id} · {v.version ? "v" + v.version : "Version unavailable"}</small>)}
 		{step.detail && !step.decision && <div className="source">{step.detail}</div>}
 		{(step.evidence || step.request || step.subjects?.length) && <details>
 			<summary>Original request and evidence</summary>
@@ -78,9 +78,9 @@ export function Documents({ step, run, scope, pane, beside, dismiss }: {
 	}, [pane, mode]);
 	const file = both && tab === "Previous" ? previous : candidate ?? previous;
 	if (!file) return null;
-	const round = step.location?.round;
+	const round = step.guidance?.draft && step.guidance.round;
 	const title = both && round && round > 1 ? "Draft " + (round - 1) + " → " + round :
-		both ? "Compare drafts" : candidate ? "Current file" : "Previous file";
+		both ? "Compare files" : candidate ? "Current file" : "Previous file";
 	const full = mode === "full" || (!pane && mode === "focused");
 	const feedback = previous && run.steps.filter(s => s.decision && s.candidate?.version === previous.version);
 	const reader = <div className="run-reader" onFocusCapture={() => { if (!full) setMode("focused"); }}>
@@ -88,7 +88,7 @@ export function Documents({ step, run, scope, pane, beside, dismiss }: {
 			<section>
 				<small>{title} · Step revision {step.revision}</small>
 				<div className="run-tools">
-					{both && <select aria-label="Compare pinned drafts" value={tab} onChange={e => select(e.target.value)}>
+					{both && <select aria-label={round ? "Compare pinned drafts" : "Compare pinned files"} value={tab} onChange={e => select(e.target.value)}>
 						<option>Changes</option><option>Current</option><option>Previous</option>
 					</select>}
 					{!full && <button className="ghost" ref={opener} onClick={() => setMode("full")}>Expand evidence</button>}
