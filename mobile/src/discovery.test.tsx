@@ -773,6 +773,55 @@ it("keeps a missing model fixable after draft review while allowing an unapprove
 		.toMatchObject({ draft: true, settings: { lead: { agentConfig: { model: "test" } } } }));
 });
 
+it("edits a disabled reviewer without enabling automation and follows the row through removal", async () => {
+	const first = { harness: "codex", agentConfig: { permissions: "auto", useMemories: false } };
+	const second = { harness: "codex", agentConfig: { permissions: "auto", model: "saved", useMemories: true } };
+	const item = { ...draft, settings: { ...draft.settings, additionalReviewers: [first, second] } };
+	const { calls, respond } = await editQueue(item);
+	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/Saved reviewers/));
+	fireEvent.click(button(/Approval policy.*Supporting reviewer 2/));
+	expect(await screen.findByRole("radio", { name: /Bypass permissions/ })).toBeDisabled();
+	fireEvent.click(screen.getByRole("radio", { name: /Accept edits/ }));
+	expect(screen.getByLabelText(/Auto Review eligible/)).not.toBeChecked();
+	fireEvent.click(button("Remove reviewer 1"));
+	expect(button(/Approval policy.*Supporting reviewer 1/)).toHaveTextContent("Accept edits");
+	for (let n = 0; n < 2; n++) fireEvent.click(screen.getByLabelText(/Auto Review eligible/));
+	back();
+	expect(calls.some(c => c.op === "editWorkQueueItem")).toBe(false);
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body).toMatchObject({
+		draft: true, settings: { ...draft.settings, additionalReviewers: [
+			{ ...second, agentConfig: { ...second.agentConfig, permissions: "accept-edits" } },
+		] },
+	}));
+});
+
+it("keeps an unsupported lead choice until corrected and retains that phone edit on a promotion race", async () => {
+	const item = { ...draft, settings: { ...draft.settings, lead: { agent: "codex", agentConfig: { model: "test", permissions: "old" } } } };
+	const { calls, respond } = await editQueue(item);
+	expect(button("Save draft")).toBeDisabled();
+	fireEvent.click(button(/Fix Agent .*approval policy/));
+	fireEvent.click(button(/Approval policy.*Lead/));
+	expect(await screen.findByRole("radio", { name: /Accept edits/ })).not.toBeChecked();
+	back();
+	expect(button(/Approval policy.*Lead/)).toHaveTextContent("Unsupported policy");
+	fireEvent.click(button(/Approval policy.*Lead/));
+	fireEvent.click(await screen.findByRole("radio", { name: /Accept edits/ }));
+	back();
+	fireEvent.click(button("Save draft"));
+	const advanced = { ...item, revision: 8, draft: false };
+	await respond("getProjectWorkQueue", { ...queue, items: [advanced] });
+	await respond("getWorkQueueItem", { item: advanced });
+	expect(await screen.findByText(/already pending/)).toBeVisible();
+	expect(screen.getByLabelText("Brief")).toHaveValue("Local edits");
+	fireEvent.click(button(/^Codex · test/));
+	expect(button(/Approval policy.*Lead/)).toHaveTextContent("Accept edits");
+	expect(calls.some(c => c.op === "editWorkQueueItem")).toBe(false);
+});
+
 it("preserves both reviewers’ permissions and memory flags when switching harnesses and back", async () => {
 	const primary = { permissions: "accept-edits", useMemories: false };
 	const support = { permissions: "auto", useMemories: true };

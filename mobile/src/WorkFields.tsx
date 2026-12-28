@@ -5,6 +5,7 @@ import { useFieldFocus, useView, type Scope } from "./Workspace";
 import type { GroupCost } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
+import { rolePolicy } from "./queuePolicy";
 import { LaunchApproval } from "./LaunchApproval";
 import type { LaunchPolicy } from "./launchPolicy";
 import { MemorySwitch, type MemoryChoice } from "./LaunchMemories";
@@ -138,7 +139,7 @@ export function ProviderFields({ settings: s, options, showAccount, model, patch
 	</>;
 }
 
-export function AgentFields(props: Controls) {
+export function AgentFields(props: Controls & { queueApproval?: ReactNode }) {
 	const { mode, scope, settings: s, change, options } = props;
 	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
 	const selected = options && selection(s, options);
@@ -153,6 +154,7 @@ export function AgentFields(props: Controls) {
 			defaultModel={defaults?.config.model} model={selected?.model} />
 		{mode === "direct" && props.policy && props.refresh && <LaunchApproval policy={props.policy} recipient="Lead agent"
 			change={approval => patch({ approval })} refresh={props.refresh} />}
+		{props.queueApproval}
 		{memorySwitch(props)}
 		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
 	</div>;
@@ -238,8 +240,7 @@ export function WorkSummary({ policy, memory, attachments, brief, options, host,
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
 			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
 			{memory && <><dt>Memories</dt><dd>{s.useMemories === true ? "On" : "Off"} · {memory.note}</dd></>}
-			{queuePolicy ? <><dt>Permissions</dt><dd>{defaults.config.permissions || "Host default"}</dd></> :
-				<><dt>Approval policy</dt><dd>{policy?.summary || "Unconfirmed"}</dd></>}
+			<dt>Approval policy</dt><dd>{queuePolicy ? rolePolicy(defaults.worker, defaults.config.permissions).summary : policy?.summary || "Unconfirmed"}</dd>
 			<dt>Max cost</dt><dd>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</dd>
 			{groupCost?.maxCostUsd != null && <><dt>Group limit</dt><dd>${groupCost.maxCostUsd} USD · Shared</dd></>}
 		</dl>
@@ -253,21 +254,24 @@ export function WorkSummary({ policy, memory, attachments, brief, options, host,
 		{s.taskType === "implementation" ? <>
 			<strong>{queuePolicy ? "Auto Review " + (autoReview ? "on" : "off") + " · " + (autoMerge ? "Auto Merge on" : "Manual merge") :
 				automationSummary({ autoReview, autoMerge })}</strong>
-			<ReviewerInfo options={options} preview={preview} autoReview={autoReview} />
+			<ReviewerInfo options={options} preview={preview} autoReview={autoReview} queued={!!queuePolicy} />
 		</> : planningReview}
 	</section>;
 }
 
-function ReviewerInfo({ options, preview, autoReview }: {
+function ReviewerInfo({ options, preview, autoReview, queued }: {
+	queued?: boolean;
 	options: WorkOptions; preview?: Preview; autoReview: boolean;
 }) {
 	const { defaults } = options;
 	return <>
 		{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-		{(autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) => {
+		{(queued || autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) => {
+			if (!r.harness) return null;
 			const row = preview?.panel?.rows?.[i]?.current;
 			return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
-				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>;
+				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email,
+				queued && rolePolicy(r.harness, r.agentConfig?.permissions, true).summary].filter(Boolean).join(" · ")}</p>;
 		})}
 	</>;
 }

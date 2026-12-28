@@ -227,7 +227,7 @@ class DocumentsTest {
         val brief = mapOf("prompt" to "Check", "laneId" to "one", "title" to "Files",
             "category" to "bug", "draft" to true, "dependencyIds" to listOf("other"), "parallelisable" to false,
             "settings" to mapOf("mode" to "chat", "autoReview" to false, "reviewer" to mapOf("harness" to ""),
-                "taskAgents" to emptyList<String>(), "lead" to mapOf("agent" to "codex", "agentConfig" to mapOf("model" to "test"))))
+                "taskAgents" to emptyList<String>(), "lead" to mapOf("agent" to "codex", "agentConfig" to mapOf("model" to "test", "permissions" to "auto"))))
         val create = mapOf("scope" to scope, "ids" to emptyList<String>(), "retained" to emptyList<String>(),
             "body" to brief + ("clientRequestId" to "abc"))
         val edit = create + ("scope" to scope + ("owner" to "item")) + ("body" to brief + ("revision" to 1.0))

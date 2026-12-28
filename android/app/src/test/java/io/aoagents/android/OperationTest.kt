@@ -238,6 +238,27 @@ class OperationTest {
         val body = """{$fields,"settings":$settings,"draft":false,"revision":2,"taskGroup":{"id":"group","revision":4}}"""
         val scope = """{"project":"lab","owner":"item","instance":"sample","version":"2","kind":"queue","draft":"edit"}"""
         val args = """{"scope":$scope,"ids":[],"retained":[],"body":$body}"""
+        val preset = """{"name":"Reader","harness":"codex","agentConfig":{"model":"test","permissions":"default"}}"""
+        val primary = review.replace("false", """false,"permissions":"accept-edits" """)
+        val support = """{"harness":"deepseek-harness","agentConfig":{"permissions":"bypass-permissions"}}"""
+        val roles = args.replace("""[],"reviewer":$review""",
+            """[$preset],"reviewer":$primary,"additionalReviewers":[$support]""")
+        val wire = Buffer()
+        operation("editWorkQueueItem", roles).upload!!.writeTo(wire)
+        val sent = json.fromJson(wire.readUtf8()) as Map<*, *>
+        assertEquals((json.fromJson(roles) as Map<*, *>)["body"], sent - "attachments")
+        for (mode in listOf("default", "auto", "accept-edits", "bypass-permissions")) {
+            for (bad in listOf("1", "true", "null", "{}", "[]", "\"\"", "\"ask\"", "\"bypassPermissions\"")) {
+                assertThrows(Exception::class.java) {
+                    operation("editWorkQueueItem", roles.replace("\"$mode\"", bad))
+                }
+            }
+        }
+        for (required in listOf("auto", "default")) {
+            assertThrows(Exception::class.java) {
+                operation("editWorkQueueItem", roles.replace(""","permissions":"$required" """.trim(), ""))
+            }
+        }
         val op = operation("editWorkQueueItem", args)
         val buffer = Buffer()
         op.upload!!.writeTo(buffer)

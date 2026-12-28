@@ -670,7 +670,12 @@ func TestAndroidQueueApprovalAndShutdown(t *testing.T) {
 	lane := view(t, s).Lanes[0].ID
 	ctx := t.Context()
 	draft := true
-	in := ItemInput{Title: "Review", ClientRequestID: "review", LaneID: lane, Prompt: "Check records", Draft: &draft}
+	settings := settingsFixture()
+	settings.AutoReview = true
+	settings.TaskAgents = []domain.AgentPreset{{Name: "Reader", Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAcceptEdits}}}
+	settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerDeepSeek, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeDefault}}
+	settings.AdditionalReviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Permissions: domain.PermissionModeAuto}}}
+	in := ItemInput{Title: "Review", ClientRequestID: "review", LaneID: lane, Prompt: "Check records", Draft: &draft, Settings: &settings}
 	first, err := s.Create(ctx, "p", in)
 	if err != nil {
 		t.Fatal(err)
@@ -693,6 +698,13 @@ func TestAndroidQueueApprovalAndShutdown(t *testing.T) {
 		t.Fatal("duplicate approval")
 	}
 	sweepUntil(t, s, "approved work never ran", func() bool { return read(t, s, first.ID).Phase == "running" })
+	dispatched := rt.lastSettings
+	if dispatched.Lead.AgentConfig.Permissions != domain.PermissionModeBypassPermissions ||
+		dispatched.TaskAgents[0].AgentConfig.Permissions != domain.PermissionModeAcceptEdits ||
+		dispatched.Reviewer.AgentConfig.Permissions != domain.PermissionModeDefault ||
+		dispatched.AdditionalReviewers[0].AgentConfig.Permissions != domain.PermissionModeAuto {
+		t.Fatal("dispatch did not use the approved role policies")
+	}
 	active := read(t, s, first.ID)
 	if err = s.Cancel(ctx, "p", first.ID, active.Revision); err != nil {
 		t.Fatal(err)

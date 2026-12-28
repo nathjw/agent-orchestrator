@@ -4,3 +4,7 @@
 .dependency { border-bottom: 1px solid var(--border); }
 .dependency small { display: block; margin-top: .25rem; }
 .queue-conflict .queue-brief { max-height: 25dvh; overflow: auto; }
+.work-grid.queue-reviewer {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+	align-items: end;
+}

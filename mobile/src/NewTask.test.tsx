@@ -127,11 +127,11 @@ async function prepare(panel = false) {
 
 it("checks only the lead and active reviewers when a queued preset is unavailable", async () => {
 	const { client, state } = fixture();
-	const taskAgents = [{ name: "Optional", harness: "claude-code", agentConfig: {} }];
+	const taskAgents = [{ name: "Optional", harness: "claude-code", agentConfig: { permissions: "auto" as const } }];
 	const review = await reviewLaunch(client, { handle: "home", scope: { kind: "queue", project: "lab",
 		owner: "row", instance: "row", version: "1", draft: "edit" } },
 		{ settings: initialSettings, title: "Retitled", prompt: "Check routes", files: [] }, new AbortController().signal,
-		{ draft: false, settings: { taskAgents, lead: { agent: "codex", agentConfig: { model: "survey" } },
+		{ draft: false, settings: { taskAgents, lead: { agent: "codex", agentConfig: { model: "survey", permissions: "auto" } },
 			mode: "chat", reviewer: { harness: "codex" }, autoReview: true } });
 	expect(review.issues).toEqual([]);
 	expect(state.requests.find(r => r.op === "ensureAgentReadiness")?.args.agentIds).toEqual(["codex"]);
@@ -609,7 +609,7 @@ it("checks a workflow draft with explicit empty inputs on the paired connection"
 	const settings = { ...initialSettings, workflowRef:"lab.design@2" };
 	const review = await reviewLaunch(client, { handle:"home", scope: { kind:"queue", project:"lab", owner:"row",
 		instance:"row", version:"1", draft:"edit" } }, { settings, title:"Compare", prompt:"  \t", files:[] }, client.signal,
-		{ draft:true, settings: { taskAgents:[], lead:{agent:"codex"}, mode:"chat", reviewer:{harness:"codex"}, autoReview:true, autoMerge:true } });
+		{ draft:true, settings: { taskAgents:[], lead:{agent:"codex", agentConfig:{permissions:"auto"}}, mode:"chat", reviewer:{harness:"codex"}, autoReview:true, autoMerge:true } });
 	expect(review.issues).toEqual([]);
 	expect(state.requests.find(request => request.op === "previewWorkflow")?.args).toEqual({
 		fileCount:0, promptProvided:false, workflowRef:settings.workflowRef, taskType:"implementation", worker:"codex",
