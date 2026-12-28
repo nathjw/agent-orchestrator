@@ -86,6 +86,7 @@ type ListFilter struct {
 // commander is the command-side surface Service delegates to: the
 // *sessionmanager.Manager in production, a fake in tests.
 type commander interface {
+	LaunchInFlight(domain.SessionID) bool
 	LaunchMemories(context.Context, domain.ProjectRecord, domain.AgentHarness) sessionmanager.LaunchMemories
 	Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error)
 	RunBackgroundTask(ctx context.Context, id domain.SessionID, systemPrompt, prompt string) (string, error)
@@ -983,6 +984,11 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 	default:
 		return RestoreModeView(mode)
 	}
+}
+
+// LaunchInFlight checks whether this daemon is still starting the session.
+func (s *Service) LaunchInFlight(id domain.SessionID) bool {
+	return s.manager.LaunchInFlight(id)
 }
 
 // Kill delegates terminal intent and teardown to the internal manager.

@@ -10,6 +10,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/stretchr/testify/require"
 )
 
 type schedulerMemoryStore struct {
@@ -128,6 +130,7 @@ func (f *schedulerMemoryStore) ReleaseAutomationRun(_ context.Context, id domain
 }
 
 type recordingSpawner struct {
+	launching      func(domain.SessionID) bool
 	provision      domain.SessionProvisionState
 	store          *schedulerMemoryStore
 	calls          []ports.SpawnConfig
@@ -136,6 +139,10 @@ type recordingSpawner struct {
 	killFreed      bool
 	spawnErr       error
 	leaveSeedOnErr bool
+}
+
+func (s *recordingSpawner) LaunchInFlight(id domain.SessionID) bool {
+	return s.launching != nil && s.launching(id)
 }
 
 func (s *recordingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
@@ -253,6 +260,101 @@ func TestReconcileCompletesTerminatedSessionForExpiredClaim(t *testing.T) {
 	}
 }
 
+func TestTickDoesNotReplayDeletedAutomationSession(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready bool
+		want  domain.AutomationRunStatus
+	}{
+		{"during setup", false, domain.AutomationRunFailed},
+		{"after drain", true, domain.AutomationRunCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, now := t.Context(), time.Now().UTC()
+			store := sqlitetest.MustOpen(t)
+			require.NoError(t, store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
+			_, err := store.CreateAutomation(ctx, domain.Automation{
+				ID: "a", ProjectID: "p", DisplayName: "Triage", Prompt: "Review", Kind: domain.KindOrchestrator,
+				RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			runID := domain.AutomationRunID("run")
+			_, _, err = store.CreateAutomationRun(ctx, domain.AutomationRun{ID: runID, AutomationID: "a", ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now})
+			require.NoError(t, err)
+			_, claimed, err := store.ClaimNextAutomationRun(ctx, now, now.Add(spawnLease))
+			require.NoError(t, err)
+			require.True(t, claimed)
+			rec, _, err := store.CreateAutomationSession(ctx, domain.SessionRecord{
+				ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex,
+				AutomationRunID: &runID, ProvisionState: domain.SessionProvisionProvisioning, CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			if tc.ready {
+				_, err = store.SetSessionProvisionState(ctx, rec.ID, domain.SessionProvisionReady, "", now)
+				require.NoError(t, err)
+			}
+			_, err = store.MutateSessionRecord(ctx, rec.ID, func(r *domain.SessionRecord) (bool, error) {
+				r.IsTerminated = true
+				r.Activity.State = domain.ActivityExited
+				return true, nil
+			})
+			require.NoError(t, err)
+			deleted, err := store.DeleteTerminatedSession(ctx, rec.ID)
+			require.NoError(t, err)
+			require.True(t, deleted)
+			spawner := &recordingSpawner{store: newSchedulerStore()}
+			svc := New(Deps{Store: store, Spawner: spawner})
+			err = svc.Tick(ctx, now.Add(spawnLease+time.Second))
+			require.Empty(t, spawner.calls, "deleted session's prompt was dispatched again")
+			require.NoError(t, err)
+			run, found, err := store.GetAutomationRun(ctx, runID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, tc.want, run.Status)
+			require.NotNil(t, run.FinishedAt)
+			require.Nil(t, run.LeaseExpiresAt)
+			require.EqualValues(t, 1, run.AttemptCount)
+		})
+	}
+}
+
+func TestTickRecoversOrphanedProvisioningAfterMissedStartupScan(t *testing.T) {
+	ctx, now := t.Context(), time.Now().UTC()
+	store := newSchedulerStore()
+	store.automations["a"] = domain.Automation{ID: "a", ProjectID: "p", Kind: domain.KindOrchestrator, Enabled: true, NextRunAt: now.Add(time.Hour)}
+	lease := now.Add(-time.Second)
+	id := domain.AutomationRunID("orphan")
+	store.runs[id] = domain.AutomationRun{ID: id, AutomationID: "a", Status: domain.AutomationRunSpawning, LeaseExpiresAt: &lease}
+	store.runs["next"] = domain.AutomationRun{ID: "next", AutomationID: "a", Status: domain.AutomationRunPending, ScheduledFor: now}
+	store.sessions["old"] = domain.SessionRecord{ID: "old", AutomationRunID: &id, ProvisionState: domain.SessionProvisionProvisioning}
+	spawner := &recordingSpawner{store: store}
+	svc := New(Deps{Store: store, Spawner: spawner})
+	require.NoError(t, svc.Tick(ctx, now))
+	require.Equal(t, domain.AutomationRunFailed, store.runs[id].Status)
+	require.Equal(t, []domain.SessionID{"old"}, spawner.kills)
+	require.Len(t, spawner.calls, 1)
+	require.Equal(t, domain.AutomationRunID("next"), *spawner.calls[0].AutomationRunID)
+}
+
+func TestTickRechecksReadyLaunchAfterLeavingRegistry(t *testing.T) {
+	now := time.Now().UTC()
+	store := newSchedulerStore()
+	id, lease := domain.AutomationRunID("slow"), now.Add(-time.Second)
+	store.runs[id] = domain.AutomationRun{ID: id, Status: domain.AutomationRunSpawning, LeaseExpiresAt: &lease}
+	store.sessions["lead"] = domain.SessionRecord{ID: "lead", AutomationRunID: &id, ProvisionState: domain.SessionProvisionProvisioning}
+	spawner := &recordingSpawner{store: store, launching: func(session domain.SessionID) bool {
+		rec := store.sessions[session]
+		rec.ProvisionState, rec.AutomationLaunchCompleted = domain.SessionProvisionReady, true
+		store.sessions[session] = rec
+		return false
+	}}
+	svc := New(Deps{Store: store, Spawner: spawner})
+	require.NoError(t, svc.Tick(t.Context(), now))
+	require.Equal(t, domain.AutomationRunRunning, store.runs[id].Status)
+	require.Empty(t, spawner.kills)
+	require.Empty(t, spawner.calls)
+}
+
 func TestTickAsyncAutomationWaitsForProvisioning(t *testing.T) {
 	now := time.Date(2026, time.August, 25, 12, 0, 0, 0, time.UTC)
 	store := newSchedulerStore()
@@ -260,7 +362,9 @@ func TestTickAsyncAutomationWaitsForProvisioning(t *testing.T) {
 	for n, id := range []domain.AutomationRunID{"first", "next"} {
 		store.runs[id] = domain.AutomationRun{ID: id, AutomationID: "a", ScheduledFor: now.Add(time.Duration(n-1) * time.Hour), Status: domain.AutomationRunPending}
 	}
-	spawner := &recordingSpawner{store: store, provision: domain.SessionProvisionProvisioning}
+	spawner := &recordingSpawner{store: store, provision: domain.SessionProvisionProvisioning, launching: func(id domain.SessionID) bool {
+		return id == "scheduled-session-1"
+	}}
 	svc := New(Deps{Store: store, Spawner: spawner})
 	if err := svc.Tick(t.Context(), now); err != nil {
 		t.Fatal(err)

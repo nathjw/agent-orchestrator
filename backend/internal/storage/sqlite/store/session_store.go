@@ -1286,6 +1286,11 @@ WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id = ?1)
   AND retry_of_turn_id IS NOT NULL`, id); err != nil {
 		return false, fmt.Errorf("delete session %s: unlink retries: %w", id, err)
 	}
+	if err := s.qw.WithTx(tx).SettleDeletedAutomationLaunch(ctx, gen.SettleDeletedAutomationLaunchParams{
+		SessionID: id, Now: sql.NullTime{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		return false, fmt.Errorf("delete session %s: settle automation launch: %w", id, err)
+	}
 	// Raw ExecContext for the same sqlc DELETE-parsing reason as DeleteSession.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {
 		return false, fmt.Errorf("delete session %s: clear change log: %w", id, err)

@@ -2721,6 +2721,8 @@ type backgroundTaskCall struct {
 	prompt       string
 }
 
+func (*fakeCommander) LaunchInFlight(domain.SessionID) bool { return false }
+
 func (*fakeCommander) LaunchMemories(context.Context, domain.ProjectRecord, domain.AgentHarness) sessionmanager.LaunchMemories {
 	return sessionmanager.LaunchMemories{Status: "unconfigured"}
 }

@@ -154,6 +154,20 @@ SET status = 'failed', finished_at = ?, claimed_at = NULL,
     lease_expires_at = NULL, error_message = ?, updated_at = ?
 WHERE id = ? AND status IN ('pending', 'spawning', 'running');
 
+-- name: SettleDeletedAutomationLaunch :exec
+-- Permanent deletion would otherwise make an accepted launch look like a
+-- claim that never created a session. Retain its outcome before losing the row.
+UPDATE automation_runs
+SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE sessions.id = sqlc.arg(session_id))
+                  THEN 'completed' ELSE 'failed' END,
+    error_message = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE sessions.id = sqlc.arg(session_id))
+                         THEN NULL ELSE 'Session deleted before automation launch completed' END,
+    finished_at = sqlc.arg(now), updated_at = sqlc.arg(now),
+    claimed_at = NULL, lease_expires_at = NULL
+WHERE status = 'spawning' AND id = (
+    SELECT automation_run_id FROM sessions WHERE sessions.id = sqlc.arg(session_id) AND is_terminated = 1
+);
+
 -- name: ReleaseAutomationRun :execrows
 UPDATE automation_runs
 SET status = 'pending', claimed_at = NULL, lease_expires_at = NULL,

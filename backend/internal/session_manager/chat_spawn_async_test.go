@@ -285,6 +285,9 @@ func TestSpawnAsyncChat_AutomationCompletionRequiresReady(t *testing.T) {
 			if len(*deferred) != 1 || len(launcher.queued) != 1 {
 				t.Fatal("expected queued opening and deferred launch")
 			}
+			if !m.LaunchInFlight(rec.ID) {
+				t.Fatal("deferred launch missing from registry")
+			}
 			if st.sessions[rec.ID].AutomationLaunchCompleted {
 				t.Error("queued prompt marked launch complete")
 			}
@@ -297,6 +300,9 @@ func TestSpawnAsyncChat_AutomationCompletionRequiresReady(t *testing.T) {
 					launcher.drainErr = errors.New("delivery failed")
 				}
 				(*deferred)[0]()
+				if m.LaunchInFlight(rec.ID) {
+					t.Fatal("finished launch still registered")
+				}
 			}
 			got := st.sessions[rec.ID]
 			want := domain.SessionProvisionFailed
