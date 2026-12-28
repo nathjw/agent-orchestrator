@@ -55,12 +55,12 @@ interface SwitchTarget {
 	unavailable?: boolean;
 	queued: boolean;
 	readPlans: boolean;
-	verified: boolean;
-	refresh: () => void;
+	taskRead: Pick<ReturnType<typeof useTaskRead>, "verified" | "loading" | "error" | "afterAttempt">;
 	reply?: HTMLTextAreaElement;
 }
 
-export function useImplementationSwitch({ host, client, row, agents, unavailable, queued, readPlans, verified, refresh, reply }: SwitchTarget) {
+export function useImplementationSwitch({ host, client, row, agents, unavailable, queued, readPlans, taskRead, reply }: SwitchTarget) {
+	const { verified, loading, error: readError, afterAttempt: refresh } = taskRead;
 	const [intent, show] = useState<SwitchIntent>();
 	const [pending, setPending] = useState(false);
 	const [missing, disable] = useState<PairedClient>();
@@ -132,20 +132,25 @@ export function useImplementationSwitch({ host, client, row, agents, unavailable
 
 	const action = visible && <button className="ghost task-settings" aria-label={label} aria-description={reason} disabled={!!reason || pending || !!receipt}
 		onClick={() => show({ client, name: title(row), reply })}><span>{label}{reason && <small>{reason}</small>}</span></button>;
-	const waiting = pending || !!receipt && !verified;
-	const sheet = intent && row && !switched && <Sheet title="Switch to Implementation?" small close={close}
+	const sheet = intent && row && !switched && <Sheet title={receipt ? "Switched to Implementation" : "Switch to Implementation?"} small close={close}
 		returnFocus={intent.reply} dismissDisabled={pending} actions={<>
 			<button className="secondary" disabled={pending} onClick={close}>{finished ? "Close" : "Cancel"}</button>
-			{finished ? <button disabled={!client} onClick={() => { plans.refresh(); refresh(); client?.invalidate(); }}>Check task</button> :
+			{finished ? <button disabled={!client || loading} onClick={() => { plans.refresh(); refresh(); client?.invalidate(); }}>{receipt ? "Refresh task" : "Check task"}</button> :
 				<button className="implement" disabled={!eligible || pending} onClick={submit}>{label}</button>}
 		</>}>
 		<div className="task-settings"><strong>{intent.name}</strong><small>Lead · {row.id} · {host.label}</small></div>
-		<p>This change is permanent. Your conversation, workspace and plan history stay here.</p>
-		<p>PR reviews become available. Automatic actions stay off and no work starts.</p>
-		{waiting && <p role="status">Checking the task…</p>}
-		{!waiting && !eligible && !error && <p role="status">{reason || changed}</p>}
-		{error && <p role="alert">{error}</p>}
-		{finished && verified && row.taskType === "planning" && <small role="status">Current task type · Planning</small>}
+		{receipt ? <>
+			<p role="status">The host confirmed the switch. No work started.</p>
+			{loading ? <p role="status">Refreshing task details…</p> :
+				(readError || !client) && <p role="alert">Couldn’t refresh task details. Refresh to see task settings.</p>}
+		</> : <>
+			<p>This change is permanent. Your conversation, workspace and plan history stay here.</p>
+			<p>PR reviews become available. Automatic actions stay off and no work starts.</p>
+			{pending && <p role="status">Checking the task…</p>}
+			{!pending && !eligible && !error && <p role="status">{reason || changed}</p>}
+			{error && <p role="alert">{error}</p>}
+			{error && verified && row.taskType === "planning" && <small role="status">Current task type · Planning</small>}
+		</>}
 	</Sheet>;
 	return { action, sheet, switched, receipt, close, intent, plans: { ...plans, value: plans.value ?? receipt } };
 }

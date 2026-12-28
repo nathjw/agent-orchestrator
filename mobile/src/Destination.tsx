@@ -176,7 +176,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const implementation = row?.kind === "worker" && !row.taskParentId && row.taskType === "implementation";
 	// Session details do not advertise prior Planning deliveries. Discover
 	// them when choosing a view or restoring a Results link.
-	const change = useImplementationSwitch({ host, client, row, reply, verified: query.verified, refresh: query.afterAttempt,
+	const change = useImplementationSwitch({ host, client, row, reply, taskRead: query,
 		agents: query.value?.agents ?? [], unavailable: query.value?.unavailable,
 		readPlans: planning || implementation && (viewsOpen || results),
 		queued: !!related?.some(item => item.leadSessionId === target.sessionId) });
@@ -208,11 +208,14 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</>}
 	</ReadingPane>;
 	const { lead, agents, unavailable } = query.value!;
+	// File-free tasks can still have response-only deliveries. Keep Results
+	// reachable until the host verifies there is no history.
+	const unknownHistory = implementation && !row.artifactFiles?.length && !hasHistory && !history.verified;
 	const tabs: TaskTab[] = [];
 	if (row.mode === "chat") tabs.push("Chat");
 	if (lead.workflowRef) tabs.push("Run");
 	if (lead.prs.length || lead.branchState || lead.kind === "worker" && lead.taskType === "implementation") tabs.push("Changes");
-	if (row.artifactFiles?.length || row.taskType === "planning" || hasHistory || implementation && results) tabs.push("Results");
+	if (row.artifactFiles?.length || row.taskType === "planning" || hasHistory || unknownHistory || implementation && results) tabs.push("Results");
 	if (lead.kind === "worker") tabs.push("Team", "Details");
 	tabs.push("Summary");
 	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" || target.tab === "Details" ? lead : row;
@@ -229,10 +232,13 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		Chat: recipient, Run: row.taskParentId ? "Lead workflow" : lead.workflowRef,
 		Changes: row.taskParentId ? "Lead task" : lead.prs.length === 1 ? "#" + lead.prs[0].number : undefined,
 		Team: unavailable ? "Unavailable" : agents.length ? (agents.length + 1) + " participants" : "Lead only", Details: "Usage and controls",
-		Results: row.taskType === "planning" ? "Deliveries and files" : hasHistory ? "Plan history and files" : "Files", Summary: "Task information",
+		Results: row.taskType === "planning" ? "Deliveries and files" : hasHistory ? "Plan history and files" :
+			!unknownHistory ? "Files" : !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…",
+		Summary: "Task information",
 	};
 	function select(tab: TaskTab) {
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
+		if (tab === "Results" && history.error) history.refresh();
 		// Only a deliberate selection can release a deep link.
 		const chatPin = hasChatPin(target);
 		if (tab === current && (nav.foldedReply || fullView && !target.result && !chatPin)) return;

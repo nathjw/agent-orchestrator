@@ -35,9 +35,10 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 		await page.setViewportSize({ width: 351, height: 758 });
 		await metrics(false);
 	};
-	const reset = async () => {
+	const reset = async setup => {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
+		if (setup) await page.evaluate(setup);
 		await button(/River Atlas/).tap();
 		await task.tap();
 		await field.waitFor();
@@ -113,7 +114,7 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	await back();
 	await field.waitFor();
 	await button(/^Choose view/).tap();
-	assert.equal(await button("Results").count(), 0);
+	await button("Results").waitFor({ state: "hidden" });
 	await writes([post(9)]);
 
 	await reset();
@@ -145,6 +146,45 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 		attempts.push(post(9));
 		await writes(attempts);
 	}
+	// Reopen a converted task without files or cached workflow data.
+	await reset(() => {
+		const lab = window.resultLab;
+		const delivery = lab.task.planningResults.at(-1);
+		delivery.references = [delivery.references[0]];
+		delete delivery.references[0].supporting;
+		lab.task.planningResults = [delivery];
+		lab.convert();
+		lab.failedRead = "getTaskWorkflow";
+		window.holdNext("getTaskWorkflow");
+	});
+	await button(/^Choose view/).tap();
+	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
+	const views = page.getByRole("dialog", { name: "Views" });
+	await views.getByText("Checking plan history…").waitFor();
+	await page.evaluate(() => window.held.get("getTaskWorkflow")());
+	await views.getByText("Retry plan history").waitFor();
+	await record("history-retry");
+	await page.evaluate(() => { window.resultLab.failedRead = undefined; });
+	await button("Results").tap();
+	await page.getByText("Plan history").waitFor();
+	await button("Inspect evidence").tap();
+	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+	await writes([]);
+
+	await reset();
+	await openMenu();
+	await page.evaluate(() => { window.resultLab.failedRead = "getSession"; });
+	await submit.tap();
+	const committed = page.getByRole("dialog", { name: "Switched to Implementation" });
+	await committed.getByText(/Couldn’t refresh task details/).waitFor();
+	assert.equal(await committed.getByText(/Checking the task/).count(), 0);
+	await record("task-retry");
+	await writes([post(9)]);
+	await page.evaluate(() => { window.resultLab.failedRead = undefined; });
+	await button("Refresh task").tap();
+	await both(false, false);
+	await writes([post(9)]);
+
 	// An Inbox pin follows only its original declaration into history. A
 	// competing Desktop conversion also retires an open acceptance sheet.
 	await reset();
@@ -190,5 +230,5 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	await settle(page);
 	await writes([]);
 	assert.equal(await confirm.count(), 0);
-	console.log("Switch to Implementation · cover and inner · history, automation, conflicts, lost response and host change");
+	console.log("Switch to Implementation · cover and inner · history, refresh retries, automation, conflicts, lost response and host change");
 }

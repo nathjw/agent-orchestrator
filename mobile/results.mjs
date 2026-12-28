@@ -46,6 +46,10 @@ export function resultsHost(direct) {
 		if (lab.leadFile) lead.artifactFiles.push(lab.leadFile);
 		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
 			taskAgentArchived: true, taskAgentLocked: !!lab.locked, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
+		if (lab.implementation && lab.failedRead === op) {
+			reply({ status: 503, body: {} });
+			return true;
+		}
 		let body;
 		switch (op) {
 			case "getInbox":
@@ -176,7 +180,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	}
 	await evidence.waitFor();
 	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
-	await reviewLayout({ page, before, capture }, "results", page.locator(".delivery").first().getByText(/^Trial regional/));
+	const recommendation = page.locator(".delivery").first().getByText(/^Trial regional/);
+	await reviewLayout({ page, before, capture }, "results", recommendation);
+	if (!before) {
+		const restricted = button("Switch to Implementation");
+		assert.ok(await restricted.isDisabled());
+		assert.ok((await restricted.boundingBox()).y > (await recommendation.boundingBox()).y);
+	}
 	await accept.click();
 	await capture((before ? "before" : "after") + "-confirm-results");
 	if (before) return;

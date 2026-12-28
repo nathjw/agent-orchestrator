@@ -161,7 +161,10 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 }) {
 	const project = lead.projectId ?? "";
 	const queue = useQueue();
+	const queueItems = queue?.view?.items.filter(i => i.leadSessionId === lead.id);
 	const task = query.value;
+	// Keep a wrapping queue restriction beside the queue details, below the recommendation.
+	const showWithQueue = !!task && (lead.queueOwned || !!queueItems?.length);
 	const actual = task ? current(task) : [];
 	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
 	const accepted = task?.completionReason === "accepted" && ["completed", "archived"].includes(task.lifecycle);
@@ -198,7 +201,7 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 		return { result, checks: checks.value?.slice(start, offset) ?? [] };
 	}).reverse();
 	return <>
-		{switchAction}
+		{!showWithQueue && switchAction}
 		<QueryState query={query} name="Planning deliveries" />
 		<QueryState query={checks} name="delivery evidence" />
 		<QueryState query={run} name="workflow evidence" />
@@ -218,10 +221,11 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 				<DeliveryCard key={result.id} {...{ result, lead, client, open, nav, checks }} feedback={task.lifecycle === "open"} />)}
 			{task.waitReason && <WorkflowSummary task={task} showLifecycle={!!task.operation} />}
 			{run.value && <Research run={run.value} />}
-			{queue?.view?.items.filter(i => i.leadSessionId === lead.id).map(item =>
+			{queueItems?.map(item =>
 				<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
-					View queue item · {itemTitle(item)} · {describe(item, !!queue.view?.queue.running).phase}
+					View queue item · {itemTitle(item)} · {describe(item, !!queue?.view?.queue.running).phase}
 				</button>)}
+			{showWithQueue && switchAction}
 			{teamBlocked && !accepted && actual.length > 0 &&
 				<p role="status">Check Team before accepting. Agents are locked, stopping or unavailable.</p>}
 			{checks.loading && !checks.verified && <p role="status">Checking delivery evidence…</p>}
