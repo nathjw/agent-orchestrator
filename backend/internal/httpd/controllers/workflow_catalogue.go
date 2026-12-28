@@ -47,17 +47,23 @@ func decodeWorkflowEdit(r *http.Request, in *WorkflowEdit) error {
 		return nil
 	}
 	var wire struct {
-		flow.LaunchCheck
-		FileCount      *int  `json:"fileCount"`
-		PromptProvided *bool `json:"promptProvided"`
+		Task           domain.TaskType `json:"taskType"`
+		Queued         *bool           `json:"queued"`
+		Merge          *bool           `json:"autoMerge"`
+		Draft          *bool           `json:"draft"`
+		FileCount      *int            `json:"fileCount"`
+		PromptProvided *bool           `json:"promptProvided"`
 	}
 	if in.Operation != "preview" || json.Unmarshal(body.Launch, &wire, json.RejectUnknownMembers(true)) != nil ||
+		wire.Task == "" || wire.Task.Validate() != nil || wire.Queued == nil || wire.Merge == nil || wire.Draft == nil ||
 		wire.FileCount == nil || wire.PromptProvided == nil ||
 		*wire.FileCount < 0 || *wire.FileCount > attachmentstore.MaxFiles {
-		return errors.New("Use launch only with preview. Send fileCount (0–8) and promptProvided (true or false) together.")
+		return errors.New("Use launch only with preview. Send taskType, queued, autoMerge, draft, fileCount (0–8) and promptProvided. Include false values.")
 	}
-	in.Launch = &wire.LaunchCheck
-	in.Launch.FileCount, in.Launch.PromptProvided = *wire.FileCount, *wire.PromptProvided
+	in.Launch = &flow.LaunchCheck{
+		Task: wire.Task, Queued: *wire.Queued, Merge: *wire.Merge, Draft: *wire.Draft,
+		FileCount: *wire.FileCount, PromptProvided: *wire.PromptProvided,
+	}
 	return nil
 }
 

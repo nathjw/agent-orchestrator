@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -410,7 +411,7 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 		{"/sessions", `"kind":"worker","harness":"codex","prompt":"fix"`, 201},
 		{"/orchestrators/delegate", `"agent":"codex","brief":"fix"`, 202},
 	} {
-		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowPanelKey":"checked","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
+		body := `{"projectId":"ao","workflowRef":"team.build@1","workflowReaderKey":"readers","workflowPanelKey":"checked","workflowPublisher":{"id":42,"login":"operator"},` + test.fields + `}`
 		keyOnly := strings.Replace(body, `"workflowPublisher":{"id":42,"login":"operator"},`, "", 1)
 		req := httptest.NewRequest("POST", test.path, strings.NewReader(keyOnly))
 		rr := httptest.NewRecorder()
@@ -430,6 +431,8 @@ func TestWorkflowPublisherDirectLaunch(t *testing.T) {
 			t.Fatal(rr.Code, rr.Body.String())
 		}
 	}
+	require.Equal(t, "readers", svc.lastSpawn.WorkflowReaderKey)
+	require.Equal(t, "readers", svc.delegationInput.WorkflowReaderKey)
 	if svc.lastSpawn.WorkflowPanelKey != "checked" || svc.delegationInput.WorkflowPanelKey != "checked" {
 		t.Fatal("lost panel confirmation")
 	}
@@ -987,13 +990,14 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 	}
 	require.True(t, found)
 	require.True(t, choices.LaunchChecks && choices.LaunchInputs)
+	const settings = `{"taskType":"planning","queued":false,"autoMerge":false,"draft":false,`
 	for _, launch := range []string{
-		`null`, `{}`, `[]`, `{"taskType":"planning","hasFiles":true}`, `{"taskType":"planning","hasFiles":false,"queued":true,"draft":true}`,
-		`{"taskType":"planning","hasFiles":true,"fileCount":1,"promptProvided":true}`,
-		`{"fileCount":1}`, `{"promptProvided":true}`, `{"fileCount":null,"promptProvided":false}`, `{"fileCount":1,"promptProvided":null}`,
-		`{"fileCount":-1,"promptProvided":true}`, `{"fileCount":9,"promptProvided":true}`, `{"fileCount":1.5,"promptProvided":true}`,
-		`{"fileCount":1,"fileCount":2,"promptProvided":true}`, `{"FileCount":1,"promptProvided":true}`,
-		`{"fileCount":"2","promptProvided":true}`, `{"fileCount":2,"promptProvided":"false"}`,
+		`null`, `{}`, `[]`, settings + `"hasFiles":true}`, settings + `"hasFiles":false}`,
+		settings + `"hasFiles":true,"fileCount":1,"promptProvided":true}`,
+		settings + `"fileCount":-1,"promptProvided":true}`, settings + `"fileCount":9,"promptProvided":true}`,
+		settings + `"fileCount":1.5,"promptProvided":true}`, settings + `"fileCount":1,"fileCount":2,"promptProvided":true}`,
+		settings + `"FileCount":1,"promptProvided":true}`, settings + `"fileCount":"2","promptProvided":true}`,
+		settings + `"fileCount":2,"promptProvided":"false"}`,
 	} {
 		data := `{"operation":"preview","definition":{"ref":"` + id + `"},"launch":` + launch + `}`
 		w := httptest.NewRecorder()
@@ -1063,8 +1067,29 @@ func TestWorkflowStandaloneImplementationPreview(t *testing.T) {
 	var catalogue controllers.WorkflowCatalogue
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &catalogue))
 	require.True(t, catalogue.LaunchChecks && catalogue.LaunchInputs)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"launch":{"taskType":"implementation","queued":false,"autoMerge":false,"draft":false,"fileCount":0,"promptProvided":false}}`)))
+	preview := func(launch map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		data, err := json.Marshal(launch)
+		require.NoError(t, err)
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, httptest.NewRequest("POST", path, strings.NewReader(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"launch":`+string(data)+`}`)))
+		return out
+	}
+	launch := map[string]any{"taskType": "implementation", "queued": false, "autoMerge": false, "draft": false, "fileCount": 0, "promptProvided": false}
+	for _, field := range []string{"taskType", "queued", "autoMerge", "draft", "fileCount", "promptProvided"} {
+		t.Run(field, func(t *testing.T) {
+			partial := maps.Clone(launch)
+			delete(partial, field)
+			missing := preview(partial)
+			require.Equal(t, 400, missing.Code, missing.Body.String())
+			require.Contains(t, missing.Body.String(), "INVALID_WORKFLOW")
+			partial[field] = nil
+			null := preview(partial)
+			require.Equal(t, 400, null.Code, null.Body.String())
+			require.Contains(t, null.Body.String(), "INVALID_WORKFLOW")
+		})
+	}
+	w = preview(launch)
 	require.Equal(t, 200, w.Code, w.Body.String())
 	var result flow.Preview
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
