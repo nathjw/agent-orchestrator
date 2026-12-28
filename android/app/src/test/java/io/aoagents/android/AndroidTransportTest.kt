@@ -280,6 +280,17 @@ class AndroidTransportTest {
                 val promote = thread + mapOf("turnId" to "2", "body" to review)
                 send("28", "promoteQueuedSessionConversationTurn", promote)
                 assertEquals(mapOf("sourceTurnId" to "2", "activityId" to "activity", "providerTurnId" to "1"), next("28")["body"])
+                send("91", "getSessionConversation", thread + ("limit" to 1))
+                val promoted = next("91")["body"] as Map<*, *>
+                val activity = (promoted["activities"] as List<*>).single() as Map<*, *>
+                assertEquals("activity", activity["id"])
+                val detail = activity["detail"] as Map<*, *>
+                assertEquals("2", detail["sourceTurnId"])
+                assertEquals("desk", detail["clientMessageId"])
+                assertFalse(detail.containsKey("providerInputContent") || detail.containsKey("content"))
+                val summary = (activity["content"] as List<*>).single() as Map<*, *>
+                assertEquals("map.png", summary["name"])
+                assertFalse(summary.containsKey("data"))
                 send("29", "promoteQueuedSessionConversationTurn", promote)
                 assertEquals(409.0, next("29")["status"])
                 send("24", "interruptSessionConversationTurn", thread)

@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,16 +22,18 @@ import (
 // acknowledges the existing turn, including when its first response was lost.
 type androidChat struct {
 	controllers.ConversationService
-	mu       sync.Mutex
-	turns    []domain.ConversationTurn
-	messages []domain.ConversationMessage
+	mu         sync.Mutex
+	turns      []domain.ConversationTurn
+	messages   []domain.ConversationMessage
+	activities []domain.ConversationActivity
 }
 
 func (a *androidChat) Snapshot(_ context.Context, id domain.SessionID) (chat.Snapshot, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := chat.Snapshot{SessionID: id, Mode: domain.SessionModeChat, Controller: ports.ChatControllerReady,
-		Conversation: domain.ConversationRecord{ID: "thread", LatestSequence: int64(len(a.messages))},
+		Conversation: domain.ConversationRecord{ID: "thread", LatestSequence: int64(len(a.messages) + len(a.activities))},
+		Activities:   append([]domain.ConversationActivity(nil), a.activities...),
 		Messages:     append([]domain.ConversationMessage(nil), a.messages...), Turns: append([]domain.ConversationTurn(nil), a.turns...)}
 	if a.active() != nil {
 		s.Controller = ports.ChatControllerBusy
@@ -74,10 +77,10 @@ func (a *androidChat) Send(_ context.Context, id domain.SessionID, msg ports.Cha
 	t := domain.ConversationTurn{ID: fmt.Sprint(n), State: domain.TurnStateRunning, ProviderTurnID: fmt.Sprint(n)}
 	if a.active() != nil {
 		t.State, t.ProviderTurnID = domain.TurnStateQueued, ""
-		t.QueuedPrompt = &domain.QueuedPromptReference{MessageID: "m" + t.ID, Sequence: int64(n)}
+		t.QueuedPrompt = &domain.QueuedPromptReference{MessageID: "m" + t.ID, Sequence: int64(n + len(a.activities))}
 	}
 	a.turns = append(a.turns, t)
-	a.messages = append(a.messages, domain.ConversationMessage{ID: "m" + t.ID, TurnID: t.ID, Role: domain.MessageRoleUser, Origin: msg.Origin, Sequence: int64(n), ClientMessageID: msg.ClientMessageID, Text: msg.Text})
+	a.messages = append(a.messages, domain.ConversationMessage{ID: "m" + t.ID, TurnID: t.ID, Role: domain.MessageRoleUser, Origin: msg.Origin, Sequence: int64(n + len(a.activities)), ClientMessageID: msg.ClientMessageID, Text: msg.Text})
 	return t, nil
 }
 
@@ -95,6 +98,15 @@ func (a *androidChat) PromoteReviewedTurn(_ context.Context, id domain.SessionID
 		review.ActiveTurnID != "1" || review.ProviderTurnID != "1" || len(review.Prefix) != 1 || review.Prefix[0] != (chat.ReviewedPrompt{TurnID: "2", MessageID: "m2"}) {
 		return chat.PromoteQueuedTurnResult{}, chat.ErrPromotionChanged
 	}
+	// Simulate a Desktop attachment large enough to exceed Android's response
+	// limit even if the phone retries with a single-message page.
+	image := []ports.ChatContent{{Type: "image", Name: "map.png", MIMEType: "image/png", Data: base64.StdEncoding.EncodeToString(make([]byte, 500<<10))}}
+	detail, err := json.Marshal(map[string]any{"event": "steer", "sourceTurnId": source, "clientMessageId": a.messages[1].ClientMessageID,
+		"text": a.messages[1].Text, "content": image, "providerInputContent": image})
+	if err != nil {
+		return chat.PromoteQueuedTurnResult{}, err
+	}
+	a.activities = []domain.ConversationActivity{{ID: "activity", TurnID: "1", Sequence: 2, Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Detail: detail}}
 	a.turns, a.messages = a.turns[:1], a.messages[:1]
 	return chat.PromoteQueuedTurnResult{SourceTurnID: source, ProviderTurnID: "1", ActivityID: "activity"}, nil
 }

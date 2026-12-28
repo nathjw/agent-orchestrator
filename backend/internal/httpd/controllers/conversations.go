@@ -993,7 +993,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationSnapshotResponse(snapshot)
+	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true")
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1499,6 +1499,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
+	return conversationPageResponse(s, false)
+}
+
+func conversationPageResponse(s chatsvc.Snapshot, steerSummaries bool) ConversationSnapshotResponse {
 	out := ConversationSnapshotResponse{
 		Goal:                             s.Goal,
 		ContinueTurnID:                   chatsvc.ContinuableTurnID(s.Turns),
@@ -1586,6 +1590,14 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 	}
 
 	for _, activity := range s.Activities {
+		var detail map[string]any
+		var content []ConversationContentSummaryResponse
+		if steerSummaries && activity.Kind == domain.ActivityKindSystem {
+			detail, content = steerSummaryPayload(activity.Detail)
+		}
+		if detail == nil {
+			detail = activityDetailPayload(activity)
+		}
 		out.Activities = append(out.Activities, ConversationActivityResponse{
 			Presentation:   activity.Presentation,
 			Kind:           "activity",
@@ -1596,7 +1608,8 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			ActivityKind:   string(activity.Kind),
 			Status:         string(activity.Status),
 			Summary:        activity.Summary,
-			Detail:         activityDetailPayload(activity),
+			Detail:         detail,
+			Content:        content,
 			RequestID:      activity.RequestID,
 			ProviderItemID: activity.ProviderItemID,
 			CreatedAt:      activity.CreatedAt.UTC().Format(time.RFC3339),
@@ -1634,6 +1647,34 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 	if err := json.Unmarshal([]byte(msg.DeliveryContentJSON), &content); err != nil {
 		return nil, false
 	}
+	return contentSummaries(content), editable
+}
+
+// Read only display fields from a steer. The provider input can contain a
+// second copy of every image in a promoted batch and belongs to host replay.
+func steerSummaryPayload(raw []byte) (map[string]any, []ConversationContentSummaryResponse) {
+	var steer struct {
+		Event           string              `json:"event"`
+		Text            string              `json:"text"`
+		Origin          string              `json:"origin"`
+		ClientMessageID string              `json:"clientMessageId"`
+		SourceTurnID    string              `json:"sourceTurnId"`
+		Content         []ports.ChatContent `json:"content"`
+	}
+	if json.Unmarshal(raw, &steer) != nil || steer.Event != "steer" {
+		return nil, nil
+	}
+	detail := map[string]any{"event": steer.Event, "text": steer.Text, "origin": steer.Origin}
+	if steer.ClientMessageID != "" {
+		detail["clientMessageId"] = steer.ClientMessageID
+	}
+	if steer.SourceTurnID != "" {
+		detail["sourceTurnId"] = steer.SourceTurnID
+	}
+	return detail, contentSummaries(steer.Content)
+}
+
+func contentSummaries(content []ports.ChatContent) []ConversationContentSummaryResponse {
 	summaries := make([]ConversationContentSummaryResponse, 0, len(content))
 	for _, block := range content {
 		// AO's reconstructed-history seed is provider context, not content the
@@ -1680,7 +1721,7 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		}
 		summaries = append(summaries, summary)
 	}
-	return summaries, editable
+	return summaries
 }
 
 // usagePayload maps the conversation's token position onto the wire shape. A nil

@@ -3682,12 +3682,14 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
-	Presentation *domain.MessagePresentation `json:"presentation,omitempty"`
-	Kind         string                      `json:"kind" enum:"activity"`
-	ID           string                      `json:"id"`
-	TurnID       string                      `json:"turnId,omitempty"`
-	Sequence     int64                       `json:"sequence"`
-	Revision     int64                       `json:"revision"`
+	// Content contains display-only steer attachments when steerSummaries is requested.
+	Content      []ConversationContentSummaryResponse `json:"content,omitempty"`
+	Presentation *domain.MessagePresentation          `json:"presentation,omitempty"`
+	Kind         string                               `json:"kind" enum:"activity"`
+	ID           string                               `json:"id"`
+	TurnID       string                               `json:"turnId,omitempty"`
+	Sequence     int64                                `json:"sequence"`
+	Revision     int64                                `json:"revision"`
 	// ActivityKind discriminates the payload in Detail.
 	//
 	// mcp_tool is not command: an MCP call has a server, a tool name, structured

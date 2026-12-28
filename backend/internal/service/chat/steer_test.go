@@ -2,16 +2,21 @@ package chat_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -72,6 +77,9 @@ func (s *steerRecorder) Steer(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, steerCall{turnID: providerTurnID, msg: msg})
+	if strings.TrimSpace(msg.Text) == "" {
+		return ports.ChatTurnRef{}, errors.New("empty steer")
+	}
 	if s.err != nil {
 		return ports.ChatTurnRef{}, s.err
 	}
@@ -1405,5 +1413,46 @@ func TestAndroidReviewedPromotion(t *testing.T) {
 	items := parseDeliveredBatch(t, calls[0].msg.Text)
 	if len(items) != 2 || items[0].Text != "edited" || items[1].Text != "same" {
 		t.Fatal("wrong batch")
+	}
+}
+
+func TestAndroidSteerSnapshot(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	data := base64.StdEncoding.EncodeToString(make([]byte, 500<<10))
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "Read the map", Origin: domain.MessageOriginHuman, ClientMessageID: "desktop", Content: []ports.ChatContent{{Type: "image", Name: "map.png", MIMEType: "image/png", Data: data}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID)
+	if err != nil || len(provider.steers()) != 1 {
+		t.Fatalf("promotion: %v", err)
+	}
+	router := chi.NewRouter()
+	controller := controllers.ConversationsController{Svc: h.svc}
+	router.Route("/api/v1", controller.Register)
+	read := func(query string) []byte {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sessions/"+string(testSession)+"/conversation?limit=1&outputLimit=1024"+query, nil))
+		if w.Code != 200 {
+			t.Fatalf("snapshot status %d", w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	mobile := read("&steerSummaries=true")
+	t.Logf("Android snapshot: %d bytes", len(mobile))
+	if len(mobile) > 524288 || strings.Contains(string(mobile), "providerInput") || strings.Contains(string(mobile), `"data"`) {
+		t.Fatalf("Android snapshot includes replay data (%d bytes)", len(mobile))
+	}
+	var snapshot controllers.ConversationSnapshotResponse
+	if err := json.Unmarshal(mobile, &snapshot); err != nil || len(snapshot.Activities) != 1 {
+		t.Fatalf("activity missing: %v", err)
+	}
+	a := snapshot.Activities[0]
+	if a.ID != result.ActivityID || a.Detail["sourceTurnId"] != turn.ID || a.Detail["clientMessageId"] != "desktop" || a.Detail["text"] != "Read the map" || len(a.Content) != 1 || a.Content[0].Name != "map.png" || a.Content[0].MIMEType != "image/png" {
+		t.Fatal("missing summary or receipt")
+	}
+	if strings.Count(string(read("")), data) != 2 {
+		t.Fatal("original replay content changed")
 	}
 }

@@ -70,12 +70,26 @@ func TestQueuedEditAttachmentChanges(t *testing.T) {
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("edit = %v, want %v", err, tc.wantErr)
 			}
-			if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID); err != nil {
-				t.Fatal(err)
-			}
-			calls := provider.steers()
-			if len(calls) != 1 {
-				t.Fatalf("provider calls = %d", len(calls))
+			var delivered ports.ChatUserMessage
+			_, err = h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID)
+			if tc.text == "" && tc.wantErr == nil {
+				// Native image-only edits must remain available for normal delivery.
+				if !errors.Is(err, chatsvc.ErrSteerContentUnsupported) || len(provider.steers()) != 0 {
+					t.Fatalf("image-only steer = %v, calls = %d", err, len(provider.steers()))
+				}
+				provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+				h.awaitSnapshot(t, func(store.ConversationSnapshot) bool { return provider.sendCallCount() >= 2 })
+				sent := provider.sentMessages()
+				if len(sent) != 2 || sent[1].ClientMessageID != "queued-edit" {
+					t.Fatal("edited message was not delivered once")
+				}
+				delivered = sent[1]
+			} else {
+				calls := provider.steers()
+				if err != nil || len(calls) != 1 {
+					t.Fatalf("steer = %v, provider calls = %d", err, len(calls))
+				}
+				delivered = calls[0].msg
 			}
 			wantText, wantData := tc.text, tc.wantData
 			if tc.wantErr != nil {
@@ -84,11 +98,11 @@ func TestQueuedEditAttachmentChanges(t *testing.T) {
 					wantData = append(wantData, block.Data)
 				}
 			}
-			if calls[0].msg.Text != wantText || len(calls[0].msg.Content) != len(wantData) {
-				t.Fatalf("provider got text %q and %d attachments; want %q and %d", calls[0].msg.Text, len(calls[0].msg.Content), wantText, len(wantData))
+			if delivered.Text != wantText || len(delivered.Content) != len(wantData) {
+				t.Fatalf("provider got text %q and %d attachments; want %q and %d", delivered.Text, len(delivered.Content), wantText, len(wantData))
 			}
 			for i, data := range wantData {
-				if calls[0].msg.Content[i].Data != data {
+				if delivered.Content[i].Data != data {
 					t.Fatalf("attachment %d changed", i)
 				}
 			}

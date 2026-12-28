@@ -10268,6 +10268,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Return guidance receipts and attachment summaries without embedded
+          attachments or provider replay input.
+        in: query
+        name: steerSummaries
+        schema:
+          description: Return guidance receipts and attachment summaries without embedded
+            attachments or provider replay input.
+          type:
+          - "null"
+          - boolean
       - description: Read items older than this conversation sequence. Omit for the
           newest page.
         in: query
@@ -22391,6 +22401,10 @@ components:
           - user_input
           - ao_action
           type: string
+        content:
+          items:
+            $ref: '#/components/schemas/ConversationContentSummaryResponse'
+          type: array
         createdAt:
           type: string
         detail:

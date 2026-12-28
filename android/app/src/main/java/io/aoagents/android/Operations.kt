@@ -377,6 +377,7 @@ internal class Operation private constructor(
                     require(limit <= 24)
                     val url = route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
                         .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
+                        .addQueryParameter("steerSummaries", "true")
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     Operation(url.build())
                 }

@@ -353,6 +353,12 @@ func (c *Controller) promoteQueuedTurn(ctx context.Context, turnID string, revie
 			return PromoteQueuedTurnResult{}, err
 		}
 	}
+	// Both Codex and ACP reject blank steer text before provider I/O.
+	// Check the final input because excerpts and batches can supply text.
+	if strings.TrimSpace(providerMessage.Text) == "" {
+		release()
+		return PromoteQueuedTurnResult{}, ErrSteerContentUnsupported
+	}
 	// Use the selected row's handle for the one provider operation.
 	providerMessage.ClientMessageID = msg.ClientMessageID
 	providerMessage.Origin = msg.Origin

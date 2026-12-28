@@ -254,6 +254,7 @@ class OperationTest {
         val read = operation("getSessionConversation", page)
         assertEquals("9", read.url.queryParameter("beforeSequence"))
         assertEquals("8", read.url.queryParameter("limit"))
+        assertEquals("true", read.url.queryParameter("steerSummaries"))
         for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
             page.replace("limit", "url"))) {
             assertThrows(Exception::class.java) { operation("getSessionConversation", bad) }
