@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
@@ -404,13 +404,20 @@ export function CompanionChat({ pane, hidden, row, ...props }: Omit<Props, "row"
 		count(n => n + 1);
 		return () => count(n => n - 1);
 	}, []);
-	return pane && createPortal(<div className="chat">
+	// Shell keeps the portal node mounted when a native split hides the
+	// companion. A foreground reader must outlive the slot's visibility.
+	const retained = useRef(pane);
+	useLayoutEffect(() => {
+		if (pane || !sheets) retained.current = pane;
+	}, [pane, sheets]);
+	const target = pane ?? (sheets ? retained.current : null);
+	return target && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
 			<PortalSheets.Provider value={present}>
-				<HeaderScope active={!hidden}>
+				<HeaderScope active={!!pane && !hidden}>
 					<Chat row={row ?? props.lead} {...props} client={hidden && !sheets ? undefined : props.client} />
 				</HeaderScope>
 			</PortalSheets.Provider>
 		</Companion.Provider>
-	</div>, pane);
+	</div>, target);
 }

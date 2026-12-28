@@ -61,6 +61,8 @@ export function runHost(inspections, id = "river-200") {
 				body = { sessionId: args.sessionId, controller: "ready", mode: "chat", conversationId: "one",
 					activities: [], turns: [{ id: turn, state: "completed" }], messages: [{ kind: "message", role: "assistant",
 						id: "report", revision: 1, turnId: turn, sequence: 1, text: "Check how storage limits affect saved maps." }] };
+				if (lab.chart && lab.linkReport) body.messages.push({ kind: "message", role: "assistant", id: "chart-link",
+					revision: 1, turnId: turn, sequence: 2, text: "[Chat chart](ao://sessions/lab-0/river-200/artifacts/chart.html)" });
 				break;
 			}
 			case "decideWorkflowGate": {
@@ -305,9 +307,37 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await notes.evaluate(el => el.scrollIntoView({ block: "end" }));
 	await capture("run-expanded");
 	await button("More").click();
+	await page.evaluate(() => {
+		window.runLab.linkReport = true;
+		delete window.report;
+		delete window.cancelledReport;
+	});
 	await button("Beside chat").click();
 	await page.getByText("Check how storage limits affect saved maps.").waitFor();
 	await capture("run-chat");
+	const reportCount = () => page.evaluate(() => window.calls.filter(op => op === "openHtmlArtifact").length);
+	const previous = await reportCount();
+	await page.setViewportSize({ width: 692, height: 716 });
+	await button("Chat chart").tap();
+	await page.waitForFunction(() => !!window.report);
+	assert.equal(await page.evaluate(() => window.report.args.version), 3);
+	const splitReport = async reportBeside => page.evaluate(reportBeside => {
+		window.aoWindow = { ...window.aoWindow, reportBeside };
+		window.dispatchEvent(new Event("ao-window"));
+	}, reportBeside);
+	await splitReport(true);
+	await page.setViewportSize({ width: 346, height: 716 });
+	await page.waitForFunction(() => !document.querySelector(".dual"));
+	await page.getByRole("region", { name: "Alongside" }).waitFor({ state: "hidden" });
+	await page.setViewportSize({ width: 692, height: 716 });
+	await splitReport(false);
+	await page.locator(".companion .document-link").waitFor();
+	assert.equal(await page.evaluate(() => !!window.cancelledReport), false);
+	assert.equal(await reportCount(), previous + 1);
+	await page.evaluate(() => window.finishReport());
+	await dialog.waitFor({ state: "detached" });
+	assert.equal(await notes.inputValue(), draft);
+	await unfold();
 	// An active reply alongside a decision stays in front across a fold.
 	const reply = page.getByRole("textbox", { name: /^Message / });
 	for (const offline of [false, true]) {

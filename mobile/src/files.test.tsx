@@ -538,3 +538,46 @@ it.each(["unregistered", "oversized", "ambiguous", "empty", "renamed"])("fails c
 	expect(document.querySelector("iframe, .source")).toBeNull();
 	expect(document.body).not.toHaveTextContent("never display this");
 });
+
+it.each([2, 3])("refreshes live v2 before retry with v%d current and requires a choice for saved access", async newest => {
+	const path = "report.html";
+	const target = artifactReference(handle, artifactLink("lab", "agent", path))!;
+	let current = 2;
+	let release: (() => void) | undefined;
+	const opens: { version: number; saved?: boolean }[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const request = JSON.parse(raw);
+		const reply = (body: object, failure?: string) => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
+			data: JSON.stringify({ ...request, status: failure ? 409 : 200, body, failure }),
+		})));
+		if (request.op === "getSession") return reply({ session: { id: "agent", projectId: "lab", createdAt: "one",
+			artifactFiles: [{ path, id: "report", registered: true, size: 12, sha256: String(current).repeat(64) }] } });
+		if (request.op === "listSessionArtifactVersions") {
+			const send = () => reply({ path, versions: [3, 2, 1].filter(v => v <= current).map(version =>
+				({ version, fileFingerprint: String(version).repeat(64), size: 12 })) });
+			if (opens.length) release = send;
+			else send();
+		}
+		if (request.op === "openHtmlArtifact") {
+			opens.push(request.args);
+			if (opens.length === 1) current = newest;
+			if (request.args.saved) reply({ closed: true });
+			else reply({}, "STALE");
+		}
+	} };
+	const client = new PairedClient(port, { handle, generation: "1" }, vi.fn());
+	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	fireEvent.click(await screen.findByText("Retry preview"));
+	await waitFor(() => expect(release).toBeDefined());
+	expect(opens.map(o => [o.version, o.saved])).toEqual([[2, undefined]]);
+	await act(async () => release!());
+	await screen.findByText("Current · v" + newest);
+	const liveAttempts = newest === 2 ? 2 : 1;
+	expect(opens).toHaveLength(liveAttempts);
+	expect(opens.every(o => o.version === 2 && !o.saved)).toBe(true);
+	fireEvent.click(screen.getByText((newest === 2 ? "Current" : "Saved") + " · v2"));
+	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+	expect(opens).toHaveLength(liveAttempts + 1);
+	expect(opens.at(-1)).toMatchObject({ version: 2, saved: true });
+});

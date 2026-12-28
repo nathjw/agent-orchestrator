@@ -275,8 +275,11 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 	const connection = useRef(client?.scope);
 	if (client) connection.current = client.scope;
 	const report = file && (file.html || isHtmlArtifact(file));
+	// A report retry must invalidate the previous snapshot synchronously.
+	// useLive.refresh otherwise retains old metadata while fetching the new rows.
+	const [historyAttempt, reload] = useState(0);
 	const history = useLive(file ? api : undefined, file?.project ?? "",
-		JSON.stringify([connection.current, file?.handle, file?.project, file?.sessionId, file?.path, file?.artifactId, file?.instance]),
+		JSON.stringify([connection.current, file?.handle, file?.project, file?.sessionId, file?.path, file?.artifactId, file?.instance, historyAttempt]),
 		(client, signal) => versions(client, file!, signal), { watch: !report });
 	const record = history.value;
 	const html = report || record?.html;
@@ -295,7 +298,7 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 	const preview = usePreview({ api: ready && !html ? api : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
-		refresh={history.refresh} select={select} />;
+		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "file" in target ? target.name : record?.path ?? target.path;
 	const subtitle = file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
