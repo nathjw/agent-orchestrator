@@ -5,6 +5,7 @@ import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
+import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
@@ -87,6 +88,8 @@ function Bubble({ message, turn, name, receipt, quote, open, handle, preview, ca
 	const picked = useRef("");
 	const human = message.origin === "human" || message.authoredByUser;
 	const assistant = message.role === "assistant";
+	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
+	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
 	const { body, attachments } = stagedAttachmentParts(message.text);
 	function selected() {
 		const selection = window.getSelection();
@@ -275,6 +278,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 							editor.current?.focus({ preventScroll: true });
 						}} />;
 					const steer = item.detail?.event === "steer";
+					const feedback = steer && pullRequestEvent(item, visit);
+					if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>{feedback}</article>;
 					const decision = ["user_input", "approval"].includes(item.activityKind);
 					const request = decision && item.status === "pending";
 					const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;

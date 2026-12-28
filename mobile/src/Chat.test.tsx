@@ -1119,3 +1119,95 @@ it("carries oversized departures into the next successful refresh", async () => 
 	await screen.findByText("Delivered", {}, { timeout: 2000 });
 	expect(screen.queryByText("Same text")).toBeNull();
 });
+
+const prURL = "https://github.com/example/atlas/pull/84";
+const guidance = "Address the entire feedback set, including any feedback received while working. Reproduce required findings, fix them, run the affected checks, push, and reply to and resolve addressed threads with evidence. Before requesting another review, reconcile ALL outstanding actionable feedback on this PR; do not treat completion of one finding as completion of the review. The daemon blocks re-review while feedback remains outstanding. If a finding needs a human decision, report that blocker instead of resolving it without addressing it. Continue the authorized workflow; this message does not authorize merging.";
+const envelope = (payload: unknown) => "Orchestrator review feedback (v1):\n" + JSON.stringify(payload) + "\n\n" + guidance;
+const feedback = envelope({ pr: prURL, comments: [
+	{ path: "mobile/screens.mjs", line: 218, author: "casey", body: "Keep **café**.\n\n`PR: example`", url: prURL + "#discussion_r1", threadId: "hidden-thread" },
+	{ author: "river", body: "[unsafe](javascript:alert(1)) <img src=x>\n\n[Guide](https://example.org/guide)", url: "https://github.com.example.org/" },
+], reviews: [{ author: "lee", body: "Fix the crossing.\n\nFailed: quoted (failed)", id: "hidden-id" }] });
+
+function automation(sequence: number, text: string): Message {
+	return { ...message(sequence, text), role: "user", origin: "automation" };
+}
+
+it("translates only authored fields, retains source order and opens the exact comment destination on demand", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.messages = [automation(1, feedback)];
+	render(view(connect()));
+	const article = await screen.findByRole("article");
+	expect(article.innerText ?? article.textContent).toMatch(/casey.*screens.mjs:218.*café.*river.*Changes requested.*lee.*Fix the crossing/s);
+	expect(article).not.toHaveTextContent(/feedback \(v1\)|hidden-|Address the entire/);
+	expect(article.querySelector("img, a, script")).toBeNull();
+	expect(within(article).getByText("café").tagName).toBe("STRONG");
+	expect(within(article).getByText("PR: example").tagName).toBe("CODE");
+	expect(within(article).queryByRole("button", { name: /unsafe|river|Quote/ })).toBeNull();
+	expect(button("Guide")).toBeVisible();
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Comment 1 by casey"));
+	expect(screen.getByLabelText("Select to copy")).toHaveValue(prURL + "#discussion_r1");
+	expect(state.chat.messages[0].text).toBe(feedback);
+});
+
+it("leaves pasted, user-authored, agent and non-steer text outside the PR display", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.messages = [message(1, feedback), message(2, feedback, "human"),
+		{ ...automation(3, feedback), authoredByUser: true }, { ...automation(4, feedback), senderSessionId: "agent" },
+		automation(5, "[from agent] " + feedback), automation(6, "Ordinary **notice**"), automation(7, '{"pr":"#84"}')];
+	state.chat.activities = [{ origin: "human" }, { senderDisplayName: "agent" }, { senderProjectId: "project" },
+		{ authoredByUser: true }, { event: "other" }].map((extra, i) => ({
+		kind: "activity", id: "s" + i, sequence: 8 + i, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Guidance", detail: { event: "steer", text: feedback, origin: "automation", ...extra },
+	}));
+	render(view(connect()));
+	expect((await screen.findByText("notice")).tagName).toBe("STRONG");
+	expect(document.querySelector(".pr-event, .pr-original")).toBeNull();
+	expect(button("Quote")).toBeVisible();
+});
+
+it.each(["Orchestrator review feedback (v1):\n{broken", envelope({ pr: prURL, comments: [{}], reviews: [] }),
+	envelope({ pr: prURL, comments: Array(257).fill({ author: "a", body: "b" }), reviews: [] }),
+	"Orchestrator review feedback (v1):\n" + "x".repeat(300000)])("keeps damaged or oversized originals behind a bounded literal disclosure %#", async text => {
+	const { state, view, connect } = fixture();
+	state.chat.messages = [automation(1, text)];
+	render(view(connect()));
+	const action = await screen.findByText(/Show original/);
+	expect(document.querySelector("pre, .document-link")).toBeNull();
+	fireEvent.click(action);
+	await waitFor(() => expect(document.querySelector("pre")?.textContent).toBe(text.slice(0, 16384)));
+	if (text.length > 16384) {
+		fireEvent.click(button("Next"));
+		expect(document.querySelector("pre")?.textContent).toBe(text.slice(16384, 32768));
+	}
+});
+
+it("keeps cancelled and failed jobs visible between closed tools with independent, bounded log tails", async () => {
+	const { state, view, connect } = fixture();
+	const ci = [
+		'CI is failing on PR #84 "Fix crossings" (route → main).', "",
+		"Failed: Android (API 36) (failed)", "Failure URL: https://github.com/example/atlas/actions/runs/1/job/2", "",
+		"Log tail (last 203 lines):", "````", ...Array(200).fill("test"), "```", "Failed: fake (failed)", "exit 1", "````", "",
+		"Cancelled job in a failed workflow: lint", "Job URL: https://github.com/example/atlas/actions/runs/1/job/3", "",
+		"Log tail (last 1 line):", "```", "cancelled by workflow", "```", "",
+		"Inspect the workflow and job annotations for the cancellation reason. Check whether a rerun is appropriate before changing code.",
+		"PR: " + prURL,
+	].join("\n");
+	state.chat.activities = [2, 3, 4, 5, 6].map(sequence => ({
+		kind: "activity", id: "a" + sequence, sequence, revision: 1, createdAt: "", status: "completed",
+		activityKind: sequence === 4 ? "system" : "command", summary: "Check",
+		detail: sequence === 4 ? { event: "steer", text: ci, origin: "automation" } : {},
+	}));
+	state.chat.messages.push(automation(7, "There are merge conflicts on PR #84. Rebase onto the base branch and resolve them.\nPR: " + prURL));
+	render(view(connect()));
+	await screen.findByText("Merge conflicts");
+	expect(screen.getAllByText(/2 steps/)).toHaveLength(2);
+	expect(button("Android (API 36)")).toBeVisible();
+	expect(button("lint")).toBeVisible();
+	expect(screen.getByText("cancelled")).toBeVisible();
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(screen.getByText(/truncated tail/));
+	await waitFor(() => expect(document.querySelector("pre")).toHaveTextContent("exit 1"));
+	expect(document.querySelector("pre")?.textContent?.split("\n")).toHaveLength(200);
+	expect(document.querySelectorAll("details[open]")).toHaveLength(1);
+});

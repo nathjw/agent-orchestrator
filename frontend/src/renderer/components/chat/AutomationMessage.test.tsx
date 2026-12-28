@@ -185,14 +185,14 @@ describe("reading AO's automation messages", () => {
 			kind: "ciFailing",
 			pr,
 			checks: [
-				{ name: "renderer-smoke", url: "https://github.com/o/r/actions/runs/1/job/2", log: "npm ERR! smoke failed\nexit 1" },
-				{ name: "lint", url: undefined, log: undefined },
+				{ name: "renderer-smoke", state: "failed", url: "https://github.com/o/r/actions/runs/1/job/2", log: "npm ERR! smoke failed\nexit 1" },
+				{ name: "lint", state: "failed", url: undefined, log: undefined },
 			],
 		});
 		expect(readAutomation(reviewComment)).toEqual({
 			kind: "reviewComments",
 			pr,
-			comments: [{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." }],
+			comments: [{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", url: `${URL}#discussion_r1`, body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." }],
 		});
 		expect(readAutomation(changesRequested)).toEqual({
 			kind: "changesRequested",
@@ -222,6 +222,25 @@ describe("reading AO's automation messages", () => {
 });
 
 describe("drawing AO's automation messages", () => {
+	it.each([
+		{ authoredByUser: true }, { senderDisplayName: "Worker" }, { senderProjectId: "lab" },
+		{ origin: "human" as const }, { role: "assistant" as const },
+	])("leaves PR lookalikes with their original sender: %j", (sender) => {
+		draw(structuredFeedbackBatch, sender);
+		expect(screen.queryByTestId("pull-request-event")).toBeNull();
+		expect(screen.getByText("card")).toBeInTheDocument();
+	});
+
+	it("displays the cancellation alongside the failed check and keeps its job link", () => {
+		const mixed = ciFailing.replace("Failed: lint (failed)", "Cancelled job in a failed workflow: lint\nJob URL: https://github.com/o/r/actions/runs/1/job/3")
+			.replace(/Use the included log tail[^\n]+/, "Inspect the workflow and job annotations for the cancellation reason. Check whether a rerun is appropriate before changing code.");
+		draw(mixed);
+		const event = screen.getByTestId("pull-request-event");
+		expect(event).toHaveTextContent("renderer-smoke");
+		expect(within(event).getByRole("link", { name: "lint · Cancelled" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/1/job/3");
+		expect(readAutomation(mixed.replace("exit 1\n```", "exit 1"))).toBeNull();
+	});
+
 	it("draws a mixed batch as one PR feedback event with Markdown and its full body", () => {
 		draw(feedbackBatch);
 		const event = screen.getByTestId("pull-request-event");

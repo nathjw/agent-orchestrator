@@ -1,4 +1,5 @@
 import { checkProjects } from "./projects.mjs";
+import { checkFeedback, feedbackRows } from "./feedback.mjs";
 import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkMenus } from "./menus.mjs";
@@ -39,7 +40,9 @@ try {
 	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
 	const queued = process.argv.includes("--queued");
-	const chat = queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const feedback = process.argv.includes("--feedback");
+	if (feedback) await page.addInitScript(rows => { window.feedbackRows = rows; }, feedbackRows);
+	const chat = feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -117,6 +120,7 @@ try {
 			tasks[6].taskLifecycle = "on_hold";
 		}
 		if (menus) tasks[0].displayName = "Survey creek crossings and check the northern footbridge after heavy rain";
+		if (window.feedbackRows) tasks[3].taskLifecycle = "completed";
 		if (screens) {
 			tasks[0].status = "working";
 			tasks[1].displayName = "Add elevation profiles to the printable route summary";
@@ -249,7 +253,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (screens) {
+	if (feedback) {
+		await checkFeedback({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (screens) {
 		await checkScreens({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (menus) {

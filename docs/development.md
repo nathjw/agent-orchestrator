@@ -129,6 +129,7 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --feedback
 node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
@@ -561,6 +562,11 @@ If an interrupt is unconfirmed, **Retry interrupt** rechecks the active turn
 before submitting. A missing acknowledgement never triggers a background retry.
 Earlier phone drafts saved without a conversation ID are available to copy
 within the same task instance. Reattach files manually.
+
+Use `--feedback` for completed Chat with a synthetic review steer, failing checks
+and a damaged message. It checks link destinations, folded logs, refresh position
+and large text on both phone widths. Set `AO_CAPTURE` for screenshots and add
+`--baseline` with the base bundle in `mobile/.cache/base` for matching views.
 
 Use `--queued` with the production browser fixture for matched queue, review,
 fold and delivery checks. The production browser check with `--chat` uses synthetic messages, simulated
