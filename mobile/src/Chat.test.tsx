@@ -1383,7 +1383,7 @@ it("keeps the live thread usable when an off-page prompt exceeds every page size
 	await screen.findByText("Live answer");
 	expect(sizes).toEqual([12, 4, 1]);
 	text("Independent draft");
-	expect(button("Queue message")).toBeEnabled();
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: /^Show 2 queued/ }));
 	expect(screen.getByText(/Queue details unverified/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: /^Steer/ })).toBeNull();
