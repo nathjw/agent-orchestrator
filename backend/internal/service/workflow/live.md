@@ -1,6 +1,6 @@
 # Project workflows and launch verification
 
-See [Implementation acceptance](pilot.md) for the built-in Implementation scenario, isolated
+See [Implementation acceptance](cutover.md) for the built-in Implementation scenario, isolated
 daemon restart and provider checklist. Implementation uses the workflow engine by default.
 
 ## Launch and inspect
@@ -96,10 +96,9 @@ A timeout, cancellation during submission, lost commit or legacy inspection with
    coordination envelope and session retain runtime choices and authority.
    `workflow.Recompile` reads the pinned catalogue and registry.
    `PinnedImplementation` checks the reference and route and verifies the
-   lane contract before provisioning. A failed check never falls back to
-   the legacy selector.
+   lane contract before provisioning. A failed check blocks provisioning.
 2. `selectWorkflow` commits the root owner and input bytes with creation or
-   prepared task promotion. `Manager.spawn` defers the composed input.
+   prepared task promotion. `Manager.Spawn` defers the composed input.
    `Store.ProvisionWorkflow` commits the brief and trusted assignment choice
    in the same transaction that makes the launch replayable.
    Chat validates the composed prompt and reserves the first queue and
@@ -373,7 +372,7 @@ The recovery and adapter suites cover stale proofs, pauses,
 lost receipts and panel races. These tests make no provider or model calls.
 
 For live verification use a disposable repository and authorised agents.
-Create one preview and one ordinary task, restart while the preview is held,
+Create a pinned copy and a default task, restart while the copy is held,
 compare the run IDs, release the hold and accept local work. In a running
 test queue, compare the initial lead, coordination acceptance and lane
 receipt. Check each PR head, native review, complete feedback, correction,
@@ -384,7 +383,7 @@ that each required finding enters the feedback barrier.
 Keep simulated and provider-backed results separate.
 
 
-## Remaining verification before any default change
+## Additional live composition checks
 
 The Electron journey uses a fixture server. The task agent tests use real
 SQLite, controlled harnesses, disposable Git and controlled session
@@ -399,4 +398,4 @@ alternate Design revision on a disposable PR. Inspect all four actual
 requests, change the head mid-pass, interrupt publication, and check
 one verified receipt, one corrective batch, no wake on a clean review,
 independent CI and conflict notifications, exact-head QA and lane release.
-Verify usage in the normal task ledger before changing defaults.
+Verify usage in the normal task ledger.

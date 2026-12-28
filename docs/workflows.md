@@ -25,7 +25,7 @@ AO pins the workflow when a task starts or queue work becomes executable. Changi
 
 For project workflows, Desktop checks that the host enforces the reviewed reader settings. If you upgraded after losing a launch response, **Retry message safely** checks the original task receipt first. A recorded task reopens without another upload. If the host has no record, reattach any original documents, review the workflow and current task settings, then retry with the same request ID.
 
-**Run** shows the PR heads each pass targeted. A superseded merge request can still have a provider response. **Activity** distinguishes a submitted request from a confirmed merge on its original head. If the response was lost, recheck the original target. A confirmed merge can still have unknown attribution. The scoped CLI run summary exposes the same facts under `steps[].merge`. Never repeat a submission based on command status alone. See the [Implementation cutover checks](../backend/internal/service/workflow/pilot.md).
+**Run** shows the PR heads each pass targeted. A superseded merge request can still have a provider response. **Activity** distinguishes a submitted request from a confirmed merge on its original head. If the response was lost, recheck the original target. A confirmed merge can still have unknown attribution. The scoped CLI run summary exposes the same facts under `steps[].merge`. Never repeat a submission based on command status alone. See the [Implementation cutover checks](../backend/internal/service/workflow/cutover.md).
 
 Once the queue consumes a signal, **Run** marks it delivered at the revision that emitted it. Consumption can happen later.
 
