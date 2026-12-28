@@ -590,3 +590,54 @@ WHERE u.project_id=sqlc.arg(project_id) AND u.kind IN ('Queue item','Task','Proj
  AND (u.ref=sqlc.arg(ref) OR instr(g.graph,sqlc.arg(source_key))>0
       OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
 ORDER BY u.kind,u.id LIMIT 21;
+
+-- name: ImplementationRoots :many
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+ AND task_type IN ('','implementation') ORDER BY id;
+
+-- name: ImplementationUnboundItems :many
+SELECT id FROM work_queue_items WHERE lead_session_id='' AND state IN ('pending','in_progress')
+ AND COALESCE(json_extract(settings_json,'$.taskType'),'') IN ('','implementation')
+ ORDER BY id;
+
+-- name: RequireImplementationApproval :execrows
+UPDATE work_queue_items SET error=sqlc.arg(reason),revision=revision+1,updated_at=sqlc.arg(now)
+WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='pending' AND draft=0
+ AND lead_session_id='' AND started_at IS NULL AND error=''
+ AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')='';
+
+-- name: AdoptImplementationItem :execrows
+UPDATE work_queue_items SET settings_json=json_set(settings_json,
+ '$.workflowRef',CAST(sqlc.arg(ref) AS TEXT),'$.workflowSnapshot',CAST(sqlc.arg(snapshot) AS TEXT)),
+ revision=revision+1, updated_at=sqlc.arg(now)
+WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(root)
+ AND pr_cycle=sqlc.arg(cycle) AND cancel_requested=0 AND obsolete_agents=0
+ AND ((state='in_progress' AND phase='running') OR (state='completed' AND outcome='completed'))
+ AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')=''
+ AND COALESCE(json_extract(settings_json,'$.workflowSnapshot'),'')='';
+
+-- name: ImplementationOutstanding :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_chat_openings WHERE workflow_chat_openings.root=sqlc.arg(root) AND withdrawn=0
+ UNION ALL SELECT 1 FROM workflow_runs WHERE workflow_runs.root=sqlc.arg(root)
+ UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=sqlc.arg(item)
+ UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=sqlc.arg(item)
+ UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=sqlc.arg(item)
+);
+
+-- name: WorkflowProviderAttempts :many
+SELECT c.* FROM workflow_commands c JOIN workflow_runs r ON c.run_id=r.id
+WHERE r.executor='engine' AND r.root=sqlc.arg(root)
+ AND c.resource='provider/'||r.root AND c.generation>0 ORDER BY c.rowid;
+
+-- name: AdoptedManualRelease :one
+-- A pre-engine release has no signal to consume. Only the exact saved
+-- manual lane may start a monitor without a delivery contract.
+SELECT EXISTS(SELECT 1 FROM work_queue_items i JOIN workflow_owners o ON o.item=i.id AND o.root=i.lead_session_id
+ WHERE o.root=sqlc.arg(root) AND o.executor='engine' AND o.snapshot=sqlc.arg(snapshot)
+ AND o.request_id='queue-lead-'||i.id AND json_extract(i.settings_json,'$.workflowRef')=o.workflow_ref
+ AND i.id=sqlc.arg(item) AND i.pr_cycle=sqlc.arg(cycle) AND i.revision=sqlc.arg(revision)
+ AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=0
+ AND json_extract(i.settings_json,'$.workflowSnapshot')=o.snapshot
+ AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM workflow_runs p WHERE p.item=i.id AND p.cycle=i.pr_cycle AND p.contract<>''));

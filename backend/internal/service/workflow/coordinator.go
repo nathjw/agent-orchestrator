@@ -164,6 +164,12 @@ func (c *Coordinator) Start(ctx context.Context, l Launch) error {
 			if err != nil {
 				return err
 			}
+			if !released && l.Live && contract == "ready" && l.Context["assign"] == false {
+				released, err = q.AdoptedManualRelease(ctx, gen.AdoptedManualReleaseParams{Root: string(l.Root), Item: l.Item, Cycle: l.Cycle, Revision: l.ItemRevision, Snapshot: s.Plan})
+				if err != nil {
+					return err
+				}
+			}
 			if released && l.Live {
 				// A reopened manual task retains its lane identity and checks,
 				// but this cycle's sole receipt belongs to the previous epoch.

@@ -240,7 +240,7 @@ func (q *Queries) DeletePendingWorkQueueItem(ctx context.Context, arg DeletePend
 }
 
 const editPendingWorkQueueItem = `-- name: EditPendingWorkQueueItem :execrows
-UPDATE work_queue_items SET task_group_id=?,title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,parallelisable=?,lane_id=?,position=?,error='',runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?
+UPDATE work_queue_items SET task_group_id=?,title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,parallelisable=?,lane_id=?,position=?,error=?,runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?
 `
 
 type EditPendingWorkQueueItemParams struct {
@@ -254,6 +254,7 @@ type EditPendingWorkQueueItemParams struct {
 	Parallelisable  bool
 	LaneID          string
 	Position        int64
+	Error           string
 	UpdatedAt       time.Time
 	ID              string
 	ProjectID       string
@@ -272,6 +273,7 @@ func (q *Queries) EditPendingWorkQueueItem(ctx context.Context, arg EditPendingW
 		arg.Parallelisable,
 		arg.LaneID,
 		arg.Position,
+		arg.Error,
 		arg.UpdatedAt,
 		arg.ID,
 		arg.ProjectID,

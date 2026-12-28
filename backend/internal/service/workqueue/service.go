@@ -206,6 +206,23 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 	return out, err
 }
 
+// Saved settings replace defaults as a unit. A proposal can override the
+// inherited reference only when starting from project defaults. Resolve the
+// workflow after this step, so clearing a saved choice stays an explicit Default.
+func (s *Service) launchSettings(ctx context.Context, p domain.ProjectRecord, saved *domain.WorkQueueSettings, ref *string) (*domain.WorkQueueSettings, error) {
+	if saved != nil {
+		return saved, nil
+	}
+	settings, err := s.defaults(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if ref != nil {
+		settings.WorkflowRef = *ref
+	}
+	return &settings, nil
+}
+
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
 	var out domain.WorkQueueView
@@ -355,16 +372,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err := s.lane(ctx, project, in.LaneID); err != nil {
 		return out, err
 	}
-	settings := in.Settings
-	if settings == nil {
-		v, err := s.defaults(ctx, p)
-		if err != nil {
-			return out, err
-		}
-		if workflowRef != nil {
-			v.WorkflowRef = *workflowRef
-		}
-		settings = &v
+	settings, err := s.launchSettings(ctx, p, in.Settings, workflowRef)
+	if err != nil {
+		return out, err
 	}
 	if err := settings.ValidatePrompt(in.Prompt, in.Draft != nil && *in.Draft && raisedBy == nil); err != nil {
 		return out, invalid(err)

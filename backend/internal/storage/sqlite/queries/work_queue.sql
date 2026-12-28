@@ -112,7 +112,7 @@ SELECT CAST(COALESCE(MAX(position),0)+1024 AS INTEGER) FROM work_queue_items WHE
 SELECT COUNT(*) FROM work_queue_items WHERE project_id=? AND state<>'completed';
 
 -- name: EditPendingWorkQueueItem :execrows
-UPDATE work_queue_items SET task_group_id=?,title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,parallelisable=?,lane_id=?,position=?,error='',runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
+UPDATE work_queue_items SET task_group_id=?,title=?,category=?,draft=?,prompt=?,settings_json=?,attachments_json=?,parallelisable=?,lane_id=?,position=?,error=?,runtime_failures=0,revision=revision+1,updated_at=? WHERE id=? AND project_id=? AND state='pending' AND revision=?;
 
 -- name: DeletePendingWorkQueueItem :execrows
 DELETE FROM work_queue_items WHERE id=? AND project_id=? AND state='pending' AND revision=?

@@ -228,3 +228,31 @@ func TestAgentDraftWorkflowReaderTransitions(t *testing.T) {
 		})
 	}
 }
+
+func TestImplementationLaunchPrecedence(t *testing.T) {
+	s, _, _ := fixture(t)
+	project := settingsFixture()
+	project.WorkflowRef = "team.project@3"
+	p := domain.ProjectRecord{Config: domain.ProjectConfig{WorkQueueDefaults: &project}}
+	saved := settingsFixture()
+	saved.WorkflowRef = "team.saved@1"
+	cleared := settingsFixture()
+	for _, tc := range []struct {
+		saved    *domain.WorkQueueSettings
+		override *string
+		want     string
+	}{
+		{nil, nil, project.WorkflowRef},
+		{nil, draftString(saved.WorkflowRef), saved.WorkflowRef},
+		{&saved, nil, saved.WorkflowRef},
+		{&cleared, nil, domain.ImplementationWorkflow},
+	} {
+		settings, err := s.launchSettings(t.Context(), p, tc.saved, tc.override)
+		require.NoError(t, err)
+		choice, err := (workflow.Selection{Ref: settings.WorkflowRef, Task: settings.TaskType}).ForRoot(domain.KindWorker, "")
+		require.NoError(t, err)
+		require.Equal(t, tc.want, choice.Ref)
+	}
+	require.Empty(t, cleared.WorkflowRef)
+	require.Equal(t, "team.project@3", project.WorkflowRef)
+}

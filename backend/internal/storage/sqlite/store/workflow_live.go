@@ -41,16 +41,7 @@ func (s *Store) queueSnapshot(ctx context.Context, item *domain.WorkQueueItem) (
 	if err := settings.TaskType.ValidateWorkflow(settings.WorkflowRef); err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
-	lead := settings.Lead
-	cfg := lead.AgentConfig
-	l, err := s.ResolveWorkflow(ctx, item.ProjectID, workflow.Selection{
-		Assign: true, Prompt: item.Prompt, FileCount: workflow.QueueFileCount(item.Attachments),
-		ReaderKey: readerKey, PanelKey: key, Publisher: expected, Draft: item.Draft,
-		Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview,
-			Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)},
-		Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model,
-		Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge,
-	})
+	l, err := s.ResolveWorkflow(ctx, item.ProjectID, queueSelection(item, true, readerKey, key, expected))
 	if err != nil {
 		var invalid workflowSelectionError
 		if !errors.As(err, &invalid) {
@@ -63,6 +54,20 @@ func (s *Store) queueSnapshot(ctx context.Context, item *domain.WorkQueueItem) (
 	}
 	settings.WorkflowSnapshot = l.Snapshot
 	return l, nil
+}
+
+func queueSelection(item *domain.WorkQueueItem, assign bool, readerKey, key string, expected *domain.WorkflowPublisher) workflow.Selection {
+	settings := &item.Settings
+	lead := settings.Lead
+	cfg := lead.AgentConfig
+	return workflow.Selection{
+		Assign: assign, Prompt: item.Prompt, FileCount: workflow.QueueFileCount(item.Attachments),
+		ReaderKey: readerKey, PanelKey: key, Publisher: expected, Draft: item.Draft,
+		Review: &workflow.ReviewerSelection{Worker: string(lead.Harness), AutoReview: &settings.AutoReview,
+			Reviewers: append([]domain.ReviewerConfig{settings.Reviewer}, settings.AdditionalReviewers...)},
+		Ref: settings.WorkflowRef, Task: settings.TaskType, Harness: string(lead.Harness), Model: cfg.Model,
+		Effort: cfg.Effort, Permissions: string(cfg.Permissions), Queued: true, Merge: settings.AutoMerge,
+	}
 }
 
 func saveGraph(ctx context.Context, q *gen.Queries, l domain.WorkflowLaunch) error {
@@ -125,7 +130,11 @@ func selectWorkflow(ctx context.Context, q *gen.Queries, rec domain.SessionRecor
 			return domain.ErrTaskChanged
 		}
 	}
-	n, err := q.SelectWorkflow(ctx, gen.SelectWorkflowParams{WorkflowRef: rec.WorkflowRef, Snapshot: l.Snapshot, Item: l.Item, RequestID: l.RequestID, Brief: l.Brief, Root: string(rec.ID), Provisioned: attach})
+	return bindWorkflow(ctx, q, rec.ID, rec.WorkflowRef, l, attach)
+}
+
+func bindWorkflow(ctx context.Context, q *gen.Queries, id domain.SessionID, ref string, l domain.WorkflowLaunch, attach bool) error {
+	n, err := q.SelectWorkflow(ctx, gen.SelectWorkflowParams{WorkflowRef: ref, Snapshot: l.Snapshot, Item: l.Item, RequestID: l.RequestID, Brief: l.Brief, Root: string(id), Provisioned: attach})
 	if err == nil && n != 1 {
 		return domain.ErrTaskChanged
 	}

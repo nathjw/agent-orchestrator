@@ -455,6 +455,17 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		if err != nil {
 			return err
 		}
+		// A pre-cutover approval has no trusted binding. An agent must not
+		// clear its admission error by cycling through draft and pending.
+		var admissionError string
+		if old.Error == approvalRequired {
+			if actor != "" || !item.Draft && item.Settings.WorkflowRef == "" {
+				return fmt.Errorf("%w: %s", domain.ErrWorkQueueWorkflow, approvalRequired)
+			}
+			if item.Draft {
+				admissionError = approvalRequired
+			}
+		}
 		if actor != "" {
 			if old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision {
 				return domain.ErrWorkQueueConflict
@@ -510,7 +521,7 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		if err := saveGraph(ctx, q, launch); err != nil {
 			return err
 		}
-		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), Parallelisable: item.Parallelisable, UpdatedAt: item.UpdatedAt})
+		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{Error: admissionError, TaskGroupID: group, ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), Parallelisable: item.Parallelisable, UpdatedAt: item.UpdatedAt})
 		if err := queueChanged(n, err); err != nil {
 			return err
 		}

@@ -481,6 +481,10 @@ func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, select
 	if err != nil {
 		return domain.WorkflowLaunch{}, err
 	}
+	return s.resolveWorkflow(ctx, id, selection, docs)
+}
+
+func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection, docs []flow.Definition) (domain.WorkflowLaunch, error) {
 	launch, err := selection.Resolve(docs)
 	if err != nil {
 		return launch, workflowSelectionError{err}
@@ -844,4 +848,28 @@ func (s *Store) SimulationDefinitions(ctx context.Context, id domain.ProjectID) 
 		return nil, errors.New("simulation project unavailable")
 	}
 	return workflowDefinitions(ctx, s.qr, id)
+}
+
+// ResolveRootWorkflow is for new launches and ordinary task handover only.
+// Return the effective reference alongside its host-validated binding so
+// admission, input reservation and persistence can all use the same choice.
+func (s *Store) ResolveRootWorkflow(ctx context.Context, project domain.ProjectID, kind domain.SessionKind, parent domain.SessionID, selection flow.Selection) (string, domain.WorkflowLaunch, error) {
+	effective, err := selection.ForRoot(kind, parent)
+	if err != nil || effective.Ref == "" {
+		return "", domain.WorkflowLaunch{}, err
+	}
+	docs, err := workflowDefinitions(ctx, s.qr, project)
+	if err != nil {
+		return "", domain.WorkflowLaunch{}, err
+	}
+	for _, d := range docs {
+		if d.Ref == effective.Ref && d.Family != nil && d.Family.Archived {
+			return "", domain.WorkflowLaunch{}, workflowSelectionError{errors.New("restore the archived workflow or choose a published revision")}
+		}
+	}
+	launch, err := s.resolveWorkflow(ctx, project, effective, docs)
+	if err != nil {
+		return "", domain.WorkflowLaunch{}, err
+	}
+	return effective.Ref, launch, nil
 }
