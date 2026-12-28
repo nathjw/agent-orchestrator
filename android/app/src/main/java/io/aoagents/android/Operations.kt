@@ -176,6 +176,7 @@ internal class Operation private constructor(
     val largeRead: Boolean = false,
     val stream: Boolean = false,
     val taskLifecycle: Boolean = false,
+    val standaloneLaunch: Boolean = false,
     val noContent: Boolean = false,
     val upload: Upload? = null,
     val edit: Boolean = false,
@@ -605,7 +606,7 @@ internal class Operation private constructor(
                             "harness", "useMemories", "expectedMemoryKey") })
                         require(body.text("prompt").isNotBlank() && body.text("prompt").toByteArray().size <= 102400)
                         checkChatFields(body)
-                        return Operation(route("sessions"), upload = Upload(body + mapOf("kind" to "worker",
+                        return Operation(route("sessions"), standaloneLaunch = true, upload = Upload(body + mapOf("kind" to "worker",
                             "mode" to "chat"), selected, retained, false))
                     }
                     require(segment.matches(scope.project))

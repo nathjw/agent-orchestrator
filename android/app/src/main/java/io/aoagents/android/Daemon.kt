@@ -152,8 +152,12 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         // Keep this below the bridge deadline, with room for the identity probes.
         else if (operation.taskLifecycle) client.newBuilder()
             .callTimeout(11, TimeUnit.MINUTES).readTimeout(11, TimeUnit.MINUTES).build()
-        else if (operation.upload != null || operation.preview != null)
-            client.newBuilder().callTimeout(120, TimeUnit.SECONDS).build() else client
+        else if (operation.upload != null || operation.preview != null) {
+            val builder = client.newBuilder().callTimeout(120, TimeUnit.SECONDS)
+            // Standalone startup delivers the first turn before sending response headers.
+            if (operation.standaloneLaunch) builder.readTimeout(120, TimeUnit.SECONDS)
+            builder.build()
+        } else client
         val call = transport.newCall(request.build())
         work.start(call)
         call.execute().use { response ->

@@ -233,9 +233,26 @@ class OperationTest {
         }
     }
 
-    @Test fun standaloneCanOnlyLaunchTheScopedFirstMessage() {
-        val launch = """{"scope":{"project":"","owner":"standalone","instance":"first","draft":"first","kind":"standalone","version":"1"},
+    private val standalone = """{"scope":{"project":"","owner":"standalone","instance":"first","draft":"first","kind":"standalone","version":"1"},
             "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Compare","clientRequestId":"first","useMemories":false}}"""
+
+    @Test fun standaloneWaitsForColdStartBeforeResponseHeaders() {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+            server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+            server.enqueue(MockResponse().setResponseCode(201).setHeadersDelay(12, java.util.concurrent.TimeUnit.SECONDS)
+                .setBody("""{"session":{"id":"one"}}"""))
+            val op = Operation.from(origin, "spawnStandalone", json.fromJson(standalone) as Map<*, *>)
+            Daemon(origin, Work()).use { assertEquals(201, it.execute(host, op) {}["status"]) }
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test fun standaloneCanOnlyLaunchTheScopedFirstMessage() {
+        val launch = standalone
         val sink = Buffer()
         val op = operation("spawnStandalone", launch)
         assertEquals("/api/v1/sessions", op.url.encodedPath)
