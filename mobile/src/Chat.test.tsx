@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { delayed, phone } from "./test/setup";
+import { digest } from "./Attachments";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
@@ -36,7 +37,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSession") respond(200, { session: row });
-		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence === 3 && state.page ? state.page : state.chat);
+		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence && state.page ? state.page : state.chat);
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
 	let generation = 0;
@@ -167,7 +168,9 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	text("Keep this draft");
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "queued", turnId: "queued" }));
 	expect(field).toHaveValue("Keep this draft");
-	expect(screen.getByRole("status")).toHaveTextContent("Queued");
+	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getByText("Queued")).toBeVisible();
+	expect(screen.queryByText("Steer")).toBeNull();
 	state.chat.messages.push(message(2, "From Desktop", "desktop"), message(3, sent, clientMessageId));
 	state.chat.latestSequence = 3;
 	await screen.findByText("From Desktop");
@@ -247,6 +250,22 @@ it("sends the rendered excerpt when tapping Quote without selecting text", async
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
 });
 
+async function upgraded() {
+	const f = fixture();
+	const version = JSON.stringify(["main", null]);
+	const instance = JSON.stringify(["one", "now"]);
+	const scope = { project: "park", owner: "one", instance, kind: "chat", draft: "reply", version };
+	const key = (name: string) => JSON.stringify(["park", instance, "one", "chat/reply", version, name]);
+	const hash = await digest(JSON.stringify([scope, "Go north", "", "planning", "", []]));
+	f.state.saved = JSON.stringify({ v: 1, handle: "test", entries: [
+		[key("intentId"), { id: "old", hash, steer: true }],
+		[key("draft"), { text: "Go north", start: 0, end: 0, top: 0, direction: "none" }],
+	] });
+	f.state.chat.turns = [running];
+	f.state.chat.capabilities = ["steer"];
+	return f;
+}
+
 const guardRefusals = [
 	{ status: 409, code: "TASK_AGENT_READ_ONLY" },
 	{ status: 503, code: "UPDATE_IN_PROGRESS" },
@@ -255,17 +274,16 @@ const guardRefusals = [
 it.each([
 	...guardRefusals, { status: 503, code: "CHAT_CONTROLLER_NOT_READY" },
 ])("keeps uncertain guidance receipt-only when lookup returns $code", async ({ status, code }) => {
-	const { state, calls, view, connect } = fixture();
-	state.chat.turns = [running];
-	state.chat.capabilities = ["steer"];
+	const { calls, view, connect } = await upgraded();
 	const client = connect();
 	render(view(client));
 	await screen.findByText("First reply");
-	text("Go north");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go north");
 	fireEvent.click(button("More"));
-	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
-	fireEvent.click(button("Steer current turn"));
-	fireEvent.click(button("Send guidance"));
+	expect(screen.queryByText("Steer current turn")).toBeNull();
+	expect(screen.queryByText("Discard phone copy")).toBeNull();
+	fireEvent.click(button("Close More"));
+	fireEvent.click(button("Check guidance receipt"));
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(409, { code: "CHAT_STEER_UNCERTAIN" }));
 	act(() => client.reconciled(client.version));
@@ -274,6 +292,7 @@ it.each([
 	fireEvent.click(button("Check guidance receipt"));
 	await waitFor(() => expect(calls).toHaveLength(2));
 	expect(calls.map(c => c.op)).toEqual(["steerSessionConversationTurn", "steerSessionConversationTurn"]);
+	expect(calls[0].args).toEqual({ sessionId: "one", text: "", clientMessageId: "old", recoverOnly: true });
 	expect(calls[1].args).toEqual({ sessionId: row.id, clientMessageId: calls[0].args.clientMessageId, text: "", recoverOnly: true });
 	await act(async () => calls[1].respond(status, { code }));
 	act(() => client.reconciled(client.version));
@@ -350,11 +369,8 @@ it("warns about queued messages from other clients even when none are visible", 
 	await screen.findByText("First reply");
 	text("Change direction");
 	fireEvent.click(button("More"));
-	await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
-	fireEvent.click(button("Steer current turn"));
-	expect.soft(screen.getByRole("dialog")).toHaveTextContent(/send.*queued messages.*Desktop.*now/i);
-	fireEvent.click(button("Cancel"));
-	fireEvent.click(button("More"));
+	expect(screen.queryByText("Steer current turn")).toBeNull();
+	expect(screen.queryByText("Steer")).toBeNull();
 	fireEvent.click(button("Interrupt"));
 	expect(screen.getByRole("dialog")).toHaveTextContent(/cancel.*queued.*Desktop/i);
 });
@@ -394,37 +410,19 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	expect(button("Retry · Send message")).toBeEnabled();
 });
 
-it.each([
-	...guardRefusals, { status: 400, code: "CHAT_RESET_COMMAND_BLOCKED" },
-])("unlocks guidance after $code on initial dispatch", async ({ status, code }) => {
-	const { state, calls, view, connect } = fixture();
-	state.chat.turns = [running];
-	state.chat.capabilities = ["steer"];
+it("retains the edited draft after recovering a pre-upgrade guidance receipt", async () => {
+	const { calls, view, connect } = await upgraded();
 	const client = connect();
 	render(view(client));
 	await screen.findByText("First reply");
-	const draft = code === "CHAT_RESET_COMMAND_BLOCKED" ? "/clear" : "Go west";
-	text(draft);
-	const steer = async () => {
-		fireEvent.click(button("More"));
-		await waitFor(() => expect(button("Steer current turn")).toBeEnabled());
-		fireEvent.click(button("Steer current turn"));
-		fireEvent.click(button("Send guidance"));
-	};
-	await steer();
-	await waitFor(() => expect(calls).toHaveLength(1));
-	await act(async () => calls[0].respond(status, { code }));
-	act(() => client.reconciled(client.version));
-	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue(draft);
-	expect(screen.queryByText("Check guidance receipt")).toBeNull();
 	text("Go west");
-	await steer();
-	await waitFor(() => expect(calls).toHaveLength(2));
-	expect(calls[1].args.text).toBe("Go west");
-	expect(calls[1].args.recoverOnly).toBeUndefined();
-	expect(calls[1].args.clientMessageId).not.toBe(calls[0].args.clientMessageId);
-	await act(async () => calls[1].respond(202, { providerTurnId: "live" }));
-	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("");
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(202, { providerTurnId: "live" }));
+	act(() => client.reconciled(client.version));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go west");
+	expect(screen.queryByText("Check guidance receipt")).toBeNull();
+	expect(button("Queue message")).toBeEnabled();
 });
 
 it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconnect without replay after %s", async outcome => {
@@ -723,15 +721,18 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	expect(calls.map(call => call.op)).toEqual(["interruptSessionConversationTurn"]);
 });
 
-it.each(["Steer current turn", "Interrupt", "Review answer"])("drops %s review across reconnect without replay", async action => {
+it.each(["Steer through message 2", "Interrupt", "Review answer"])("drops %s review across reconnect without replay", async action => {
 	const { view, connect, calls, state } = pending();
-	state.chat.capabilities = ["steer"];
+	addQueue(state.chat);
 	const client = connect();
 	const app = render(view(client));
 	await screen.findByText("First reply");
 	text("Do not send on resume");
 	if (action === "Review answer") answer();
-	else {
+	else if (action.startsWith("Steer")) {
+		fireEvent.click(screen.getByRole("button", { name: /^Show 2 queued/ }));
+		fireEvent.click(button(action));
+	} else {
 		fireEvent.click(button("More"));
 		fireEvent.click(button(action));
 	}
@@ -744,4 +745,171 @@ it.each(["Steer current turn", "Interrupt", "Review answer"])("drops %s review a
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Do not send on resume");
 	expect(calls).toHaveLength(0);
+});
+
+function addQueue(chat: Conversation) {
+	chat.controller = "busy";
+	chat.capabilities = ["steer"];
+	chat.turns = [{ ...running, providerTurnId: "provider" }];
+	for (const id of ["desk", "phone"]) {
+		const sequence = ++chat.latestSequence;
+		const prompt = { ...message(sequence, "Same text", id), turnId: id };
+		chat.messages.push(prompt);
+		chat.turns.push({ id, state: "queued", requestedAt: "", queuedPrompt: { messageId: prompt.id, sequence, revision: 1 } });
+	}
+}
+
+it("keeps the current delivery order through page merges, even with tied or misleading timestamps", () => {
+	const head = snapshot();
+	addQueue(head);
+	const older = structuredClone(head);
+	head.oldestSequence = 3;
+	head.hasMoreBefore = true;
+	head.turns[2].requestedAt = "later";
+	head.turns.reverse();
+	head.messages = head.messages.slice(2);
+	const merged = mergeHistory(older, head);
+	expect(merged.turns.map(t => t.id)).toEqual(["phone", "desk", "live"]);
+	expect(merged.messages.map(m => m.sequence)).toEqual([1, 2, 3]);
+});
+
+it("fetches off-page prompts, keeps approvals and automation visible and reviews them in the prefix", async () => {
+	const { state, calls, view, connect } = pending(true);
+	addQueue(state.chat);
+	const first = state.chat.messages[1];
+	first.origin = "automation";
+	first.text = "Automated report";
+	state.chat.messages[2].content = [{ type: "excerpt", text: "Quoted" }, { type: "image", name: "map.jpg" }];
+	state.page = { ...state.chat, messages: [first], activities: [] };
+	state.chat.messages = state.chat.messages.slice(2);
+	state.chat.hasMoreBefore = true;
+	state.chat.oldestSequence = 4;
+	render(view(connect()));
+	const queue = await screen.findByRole("button", { name: /^Show 2 queued/ });
+	expect(screen.getByText("Permission needed")).toBeVisible();
+	expect(screen.queryByText("Steer")).toBeNull();
+	fireEvent.click(queue);
+	fireEvent.click(button("Steer through message 2"));
+	const sheet = screen.getByRole("dialog");
+	expect(sheet).toHaveTextContent(/Codex.*one.*Automated report.*Quoted.*map.jpg.*Same text/);
+	expect(calls).toHaveLength(0);
+	const confirm = button("Steer 2 messages");
+	act(() => { fireEvent.click(confirm); fireEvent.click(confirm); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0]).toMatchObject({ op: "promoteQueuedSessionConversationTurn", args: { sessionId: "one", turnId: "phone",
+		body: { activeTurnId: "live", providerTurnId: "provider", prefix: [
+			{ turnId: "desk", messageId: "3", revision: 1 }, { turnId: "phone", messageId: "4", revision: 1 },
+		] } } });
+	await act(async () => calls[0].respond(202, { sourceTurnId: "phone", activityId: "a", providerTurnId: "provider" }));
+});
+
+it.each(["reorder", "cancel", "turn", "edited"])("requires a new choice on desktop %s between review and submit", async change => {
+	const { state, calls, view, connect } = fixture();
+	addQueue(state.chat);
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	fireEvent.click(button("Steer through message 2"));
+	if (change === "reorder") state.chat.turns.reverse();
+	if (change === "cancel") state.chat.turns.splice(1, 1);
+	if (change === "turn") state.chat.turns[0].id = "successor";
+	if (change === "edited") state.chat.turns[1].queuedPrompt!.revision++;
+	fireEvent.click(button("Steer 2 messages"));
+	await screen.findByText(/queue or running turn changed/);
+	expect(calls).toHaveLength(0);
+});
+
+it.each([
+	{ status: 202, body: { sourceTurnId: "other", activityId: "a", providerTurnId: "provider" } },
+	{ status: 202, body: { sourceTurnId: "desk", activityId: "", providerTurnId: "provider" } },
+	{ status: 202, body: { sourceTurnId: "desk", activityId: "a", providerTurnId: "other" } },
+	{ status: 409, body: { code: "CHAT_PROMOTION_UNCERTAIN" } }, { status: 0, body: {} },
+])("reconciles an uncertain promotion without replay after $status $body", async ({ status, body }) => {
+	const { state, calls, view, connect } = fixture();
+	addQueue(state.chat);
+	const client = connect();
+	const app = render(view(client));
+	const steer = await screen.findByRole("button", { name: "Steer" });
+	text("My next draft");
+	act(() => { fireEvent.click(steer); fireEvent.click(steer); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("promoteQueuedSessionConversationTurn");
+	expect(calls[0].args).not.toHaveProperty("text");
+	await act(async () => calls[0].respond(status, body));
+	await screen.findByText(/Steer unconfirmed/);
+	app.unmount();
+	client.close();
+	render(view(connect()));
+	expect(await screen.findByRole("button", { name: "Steer" })).toBeDisabled();
+	state.chat.turns.splice(1, 1);
+	state.chat.messages.splice(1, 1);
+	state.chat.activities.push({ kind: "activity", id: "a", activityKind: "command", sequence: ++state.chat.latestSequence,
+		turnId: "live", revision: 1, status: "completed", summary: "Steered", createdAt: "",
+		detail: { event: "steer", origin: "human", sourceTurnId: "desk", text: "Accepted guidance" } });
+	await screen.findByText("Accepted guidance", {}, { timeout: 2500 });
+	expect(screen.queryByText(/Steer unconfirmed/)).toBeNull();
+	expect(button("Steer")).toBeEnabled();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("My next draft");
+	expect(calls).toHaveLength(1);
+});
+
+it.each([...guardRefusals, { status: 409, code: "CHAT_NO_ACTIVE_TURN" },
+	{ status: 400, code: "CHAT_UNSUPPORTED_STEER_CONTENT" }, { status: 409, code: "CHAT_PROMOTION_CHANGED" },
+	{ status: 400, code: "CHAT_RESET_COMMAND_BLOCKED" }])("keeps the separate draft after $code", async ({ status, code }) => {
+	const { state, calls, view, connect } = fixture();
+	addQueue(state.chat);
+	render(view(connect()));
+	const steer = await screen.findByRole("button", { name: "Steer" });
+	text("Keep this draft");
+	fireEvent.click(steer);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(status, { code }));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
+	expect(screen.queryByText("Check guidance receipt")).toBeNull();
+	expect(calls).toHaveLength(1);
+});
+
+it.each(["unsupported", "older host", "unconfirmed target", "offline"])("keeps queued replies readable without steering on %s", async reason => {
+	const { state, view, connect, calls } = fixture();
+	addQueue(state.chat);
+	if (reason === "unsupported") state.chat.capabilities = [];
+	if (reason === "older host") delete state.chat.turns[1].queuedPrompt;
+	if (reason === "unconfirmed target") delete state.chat.turns[0].providerTurnId;
+	const app = render(view(connect()));
+	const list = await screen.findByRole("button", { name: /^Show 2 queued/ });
+	if (reason === "offline") app.rerender(view());
+	expect(screen.queryByText("Steer")).toBeNull();
+	fireEvent.click(list);
+	const sheet = within(screen.getByRole("dialog"));
+	expect(sheet.getByRole("status")).toHaveTextContent(/Offline|can’t take guidance|unverified|No confirmed/);
+	expect(sheet.queryByText(/Steer through/)).toBeNull();
+	expect(calls).toHaveLength(0);
+});
+
+it("reconciles identical phone echoes by client and source ID, keeping the Desktop copy separate", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.chat.turns = [{ ...running, providerTurnId: "provider" }];
+	state.chat.controller = "busy";
+	state.chat.capabilities = ["steer"];
+	const client = connect();
+	render(view(client));
+	await screen.findByText("First reply");
+	for (let i = 0; i < 2; i++) {
+		text("Same text");
+		await waitFor(() => expect(button("Queue message")).toBeEnabled());
+		fireEvent.click(button("Queue message"));
+		await waitFor(() => expect(calls).toHaveLength(i + 1));
+		await act(async () => calls[i].respond(202, { duplicate: false, state: "queued", turnId: "phone" + i }));
+		act(() => client.reconciled(client.version));
+	}
+	expect(screen.getByRole("button", { name: /^Show 2 queued/ })).toBeVisible();
+	expect(screen.queryByText("Steer")).toBeNull();
+	addQueue(state.chat);
+	state.chat.turns[2].id = "phone0";
+	state.chat.messages[2].turnId = "phone0";
+	state.chat.messages[2].clientMessageId = calls[0].args.clientMessageId;
+	await screen.findByRole("button", { name: /^Show 3 queued/ }, { timeout: 2000 });
+	expect(button("Steer")).toBeEnabled();
+	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getAllByRole("article")).toHaveLength(1);
+	expect(calls).toHaveLength(2);
 });

@@ -2,7 +2,7 @@ import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { NativePort } from "./bridge";
 import { HostError, type FileScope, type PairedClient, type Conversation, type Excerpt } from "./client";
-import { acceptsMessages, activeTurn, checkDestination, checkQuote, recorded } from "./conversation";
+import { acceptsMessages, checkDestination, checkQuote, recorded } from "./conversation";
 
 declare global {
 	interface Window { aoDocuments?: NativePort }
@@ -81,14 +81,14 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
-	chat?: Conversation; quote?: Excerpt; steer?: boolean; beforeDelivery?: () => Promise<void>;
+	chat?: Conversation; quote?: Excerpt; beforeDelivery?: () => Promise<void>;
 	files: FileEntry[]; prompt: string; requestId: string;
 }
 
 // No operation starts from render or reconnect. Callers lock the reviewed
 // selection during submission. Recheck the owner and revision at the host.
 export async function submitFiles(api: PairedClient, input: Submission, staged: (entries: FileEntry[]) => void, signal: AbortSignal):
-	Promise<{ notice: string; activityId?: string; turnId?: string }> {
+	Promise<{ notice: string; queued?: boolean; turnId?: string }> {
 	const { files, scope, handle, prompt, requestId } = input;
 	const { owner: sessionId } = scope;
 	const checked = api.version;
@@ -104,10 +104,6 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		if (recorded(current, requestId)) return { notice: "Message recorded" };
 		if (!acceptsMessages(current)) throw stale;
 		checkQuote(current, input.quote);
-		if (input.steer) {
-			if (input.quote || !input.chat || !current.capabilities?.includes("steer") ||
-				!activeTurn(current) || activeTurn(input.chat)?.id !== activeTurn(current)?.id) throw stale;
-		}
 		const fresh = selected.filter(f => !f.staged);
 		if (fresh.length) {
 			const { body } = await api.write("stageSessionAttachments",
@@ -124,22 +120,16 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		if (fresh.length && input.chat) {
 			const latest = await checkDestination(api, scope, signal, input.chat);
 			checkQuote(latest, input.quote);
-			if (!acceptsMessages(latest) || input.steer && (!latest.capabilities?.includes("steer") ||
-				activeTurn(latest)?.id !== activeTurn(current)?.id)) throw stale;
+			if (!acceptsMessages(latest)) throw stale;
 		}
 		const args = { sessionId, text, clientMessageId: requestId };
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 		await input.beforeDelivery?.();
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		if (input.steer) {
-			const { body } = await api.write("steerSessionConversationTurn", args, checked, signal);
-			if (!body.providerTurnId) throw new Error("UNCERTAIN");
-			return { notice: "Guidance accepted", activityId: body.activityId };
-		}
 		const { body } = await api.write("sendSessionConversationMessage",
 			{ ...args, excerpts: input.quote ? [input.quote] : undefined }, checked, signal);
 		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
-		return { turnId: body.turnId, notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
+		return { turnId: body.turnId, queued: body.state === "queued", notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
 	}
 	// Work items and direct launches require their own review and receipt paths.
 	throw stale;

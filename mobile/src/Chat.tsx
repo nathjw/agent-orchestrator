@@ -17,6 +17,7 @@ import { Confirmation, PortalSheets, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
+import { queuedReplies, QueuedReplies } from "./QueuedReplies";
 import "./chat.css";
 
 interface Props {
@@ -56,12 +57,12 @@ function Diagnostics({ rows, scope }: { rows: Activity[]; scope: Scope }) {
 	</details>;
 }
 
-function timeline(chat: Conversation) {
+function timeline(chat: Conversation, hidden: Set<string>) {
 	const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
 	const rows: (Message | Activity | Activity[])[] = [];
 	const seen = new Set<string>();
 	for (const item of items) {
-		if (seen.has(item.id)) continue;
+		if (seen.has(item.id) || item.kind === "message" && hidden.has(item.id)) continue;
 		seen.add(item.id);
 		if (item.kind === "activity" && !item.presentation && item.detail?.event !== "steer" &&
 			!["user_input", "approval", "error"].includes(item.activityKind)) {
@@ -138,7 +139,11 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [work, seed] = useDraft(queueScope(scope.project, origin));
 	const [creations, list] = useCreations(scope.project);
 	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
-	const [echo, show] = useState<Echo>();
+	const [echoes, setEchoes] = useState<Echo[]>([]);
+	function show(value?: Echo) {
+		setEchoes(previous => value ? [...previous.filter(e => e.id !== value.id), value] :
+			previous.filter(e => e.status !== "Sending…"));
+	}
 	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
 	const [problem, report] = useState("");
@@ -160,15 +165,15 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}, [confirm, client, eligible, turn?.id]);
 	const waiting = posting || locked && acknowledged === stopping;
 	const retry = locked && !waiting;
-	const sent = echo && (recorded(chat, echo.id) ||
-		!!echo.turnId && chat.messages.some(m => m.turnId === echo.turnId && m.role === "user") ||
-		!!echo.activityId && chat.activities.some(a => a.id === echo.activityId));
+	const unconfirmed = echoes.filter(e => !recorded(chat, e.id) &&
+		!(e.turnId && (e.queued && turns.has(e.turnId) || chat.messages.some(m => m.turnId === e.turnId && m.role === "user") ||
+			chat.activities.some(a => a.detail?.sourceTurnId === e.turnId))) &&
+		!(e.activityId && chat.activities.some(a => a.id === e.activityId)));
 	useEffect(() => {
-		if (sent) {
-			if (echo.status === "Message recorded") markRecorded(echo.id);
-			show(undefined);
-		}
-	}, [sent, echo]);
+		if (unconfirmed.length === echoes.length) return;
+		for (const echo of echoes) if (!unconfirmed.includes(echo) && echo.status === "Message recorded") markRecorded(echo.id);
+		setEchoes(unconfirmed);
+	}, [chat, echoes]);
 	useEffect(() => {
 		if (stopping && !locked && !stale) stop(undefined);
 	}, [locked, stopping, stale]);
@@ -229,7 +234,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		}
 	}
 	const answers = useAnswers(lead, row, chat);
-	const rows = useMemo(() => timeline(chat), [chat]);
+	const queue = useMemo(() => queuedReplies(chat), [chat]);
+	const rows = useMemo(() => timeline(chat, queue.hidden), [chat, queue]);
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
@@ -280,13 +286,16 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				})}
 				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p>}
-				{echo && !sent && <article className="human" data-anchor={echo.id}>
+				{unconfirmed.map(echo => !echo.queued && <article key={echo.id} className="human" data-anchor={echo.id}>
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
-				</article>}
+				</article>)}
 			</ReadingPane>
 		</div>
 		{closed && problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
+		<QueuedReplies client={client} scope={scope} view={view} row={row} lead={lead} target={target}
+			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
+			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,

@@ -98,3 +98,20 @@
 .team-member summary { min-height: 48px; padding-block: .75rem; color: var(--blue); }
 .missing-target { overflow: auto; padding: var(--pad); }
 .primary:has(> .beside-reader) > .reading { display: none; }
+
+.queued-replies {
+	display: flex; flex: none; align-items: center; margin: 0 6px;
+	background: var(--selected); border-radius: .875rem;
+}
+.queued-replies .ghost { padding: 4px .75rem; min-height: 48px; }
+.queued-replies button:first-child { flex: 1; justify-content: flex-start; gap: .5rem; font-size: .875rem; }
+.queued-replies strong { flex: none; }
+.queued-replies span {
+	white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+	font-weight: 400; color: var(--foreground);
+}
+.queued-entry { white-space: pre-wrap; gap: .5rem; user-select: text; }
+.queued-entry blockquote { margin: 0; border-left: 3px solid var(--blue); padding-inline: .75rem; }
+.queued-entry + .queued-entry { border-top: 1px solid var(--border); padding-top: var(--pad); }
+.chat:has(> .queued-replies) > .reply { max-height: min(75%, 100% - 96px); }
+.ime .chat:has(.answer-fields textarea:focus) .queued-replies { display: none; }
