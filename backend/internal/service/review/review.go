@@ -891,8 +891,24 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
 	}
 
-	if run.TriggerSource == domain.ReviewTriggerAuto && run.Status == domain.ReviewRunRunning && !strings.HasPrefix(run.BatchID, reviewcore.WorkflowBatchID("")) && !strings.HasPrefix(run.ID, reviewcore.WorkflowPrefix) {
-		return domain.ReviewRun{}, errRunSuperseded
+	if run.TriggerSource == domain.ReviewTriggerAuto && run.Status == domain.ReviewRunRunning {
+		// Internal drafts and supporting reports have independent batch IDs.
+		// Their persisted synthesis parent owns the automatic reservation.
+		owner := run
+		if run.ParentRunID != "" {
+			parent, found, err := s.store.GetReviewRun(ctx, run.ParentRunID)
+			if err != nil {
+				return domain.ReviewRun{}, err
+			}
+			if !found || parent.SessionID != workerID || parent.ParentRunID != "" || parent.TriggerSource != domain.ReviewTriggerAuto ||
+				parent.Status != domain.ReviewRunRunning || parent.PanelSnapshot == "" || parent.PanelDispatched {
+				return domain.ReviewRun{}, errRunSuperseded
+			}
+			owner = parent
+		}
+		if !strings.HasPrefix(owner.BatchID, reviewcore.WorkflowBatchID("")) && !strings.HasPrefix(owner.ID, reviewcore.WorkflowPrefix) {
+			return domain.ReviewRun{}, errRunSuperseded
+		}
 	}
 	if targets, ok := s.store.(ports.ReviewTargetStore); ok && run.ParentRunID == "" {
 		req, found, err := targets.GetReviewRequest(ctx, run.ID)

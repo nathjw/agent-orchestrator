@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
 type panelLauncher struct {
@@ -1095,4 +1098,41 @@ func TestImplementationNativePanelWithoutNewTargets(t *testing.T) {
 	if len(launcher.specs) != before+1 || launcher.specs[before].RunID != root.Run.ID {
 		t.Fatal("expected one primary synthesis")
 	}
+}
+
+type interruptedPanelStore struct{ *sqlite.Store }
+
+func (s interruptedPanelStore) CreateReviewPanel(ctx context.Context, ids []string, snapshot string, rows []domain.Review, runs []domain.ReviewRun) error {
+	if err := s.Store.CreateReviewPanel(ctx, ids, snapshot, rows, runs); err != nil {
+		return err
+	}
+	panic("stopped after panel commit")
+}
+
+func TestLegacyPanelInterruptedBeforeLaunch(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	seedReviewWorker(t, st, worker)
+	launcher := &panelLauncher{}
+	deps := Deps{Store: interruptedPanelStore{st}, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}}, Launcher: launcher}
+	require.PanicsWithValue(t, "stopped after panel commit", func() {
+		_, _ = New(deps).triggerBatch(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+	})
+	deps.Store = st
+	for range 2 {
+		require.NoError(t, New(deps).ReconcileReviewPanels(ctx))
+	}
+	runs, err := st.ListReviewRunsBySession(ctx, worker.ID)
+	require.NoError(t, err)
+	require.Len(t, runs, 3)
+	for _, run := range runs {
+		require.Equal(t, domain.ReviewRunFailed, run.Status, run.ID)
+	}
+	require.Empty(t, launcher.specs)
+	require.NoError(t, st.WorkflowRead(ctx, func(q *gen.Queries) error {
+		busy, err := q.TaskHasUnsettledWork(ctx, worker.ID)
+		require.False(t, busy.Bool)
+		return err
+	}))
 }

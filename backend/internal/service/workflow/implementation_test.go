@@ -1428,6 +1428,15 @@ func (l *synthesisLauncher) Notify(_ context.Context, _ string, s core.LaunchSpe
 }
 
 func TestImplementationNativePanelRecovery(t *testing.T) {
+	testNativePanel(t, false)
+}
+
+func TestImplementationNativePanelSubmissions(t *testing.T) {
+	testNativePanel(t, true)
+}
+
+func testNativePanel(t *testing.T, submit bool) {
+	t.Helper()
 	h := fixture(t, implementation, false)
 	h.now = h.now.Add(time.Minute)
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
@@ -1475,8 +1484,26 @@ func TestImplementationNativePanelRecovery(t *testing.T) {
 			}
 			continue
 		}
-		_, err = h.Store.UpdateReviewRunResult(h.ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false)
-		must(t, err)
+		if submit {
+			if len(launcher.syntheses) != 0 {
+				t.Fatal("synthesis before the last report")
+			}
+			accepted, err := a.Review.SubmitMany(h.ctx, h.id.Root, []reviews.SubmittedReview{{RunID: run.ID, Verdict: domain.VerdictApproved, Body: "clean"}})
+			must(t, err)
+			if len(accepted) != 1 || accepted[0].ID != run.ID || accepted[0].Status != domain.ReviewRunComplete {
+				t.Fatal("report not accepted", accepted)
+			}
+		} else {
+			_, err = h.Store.UpdateReviewRunResult(h.ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false)
+			must(t, err)
+		}
+	}
+	if submit {
+		must(t, a.Review.ReconcileReviewPanels(h.ctx))
+		if len(runs) != 3 || len(launcher.syntheses) != 1 || launcher.syntheses[0] != primary {
+			t.Fatal("expected two accepted reports and one synthesis", launcher.syntheses)
+		}
+		return
 	}
 	observe("reports complete")
 	c := h.claim("ao.requestNativeReview")

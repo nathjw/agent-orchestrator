@@ -327,11 +327,6 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	if err != nil || !found || (!worker.TaskType.Eligibility().ImplementationReview && !worker.TaskType.Eligibility().RequestedPRReview) {
 		return err
 	}
-	if current.Status == domain.ReviewRunRunning && current.TriggerSource == domain.ReviewTriggerAuto && !strings.HasPrefix(current.BatchID, WorkflowBatchID("")) {
-		// An old automatic panel cannot authorise new synthesis on recovery.
-		_, err := e.store.UpdateReviewRunResult(ctx, current.ID, domain.ReviewRunFailed, domain.VerdictNone, "Review interrupted by upgrade. Check published results before requesting a fresh review.", "", current.AutoInjectReview)
-		return err
-	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, root.SessionID)
 	if err != nil {
 		return err
@@ -339,6 +334,26 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	rows, err := e.store.ListReviewsBySession(ctx, root.SessionID)
 	if err != nil {
 		return err
+	}
+	if current.TriggerSource == domain.ReviewTriggerAuto && !strings.HasPrefix(current.BatchID, WorkflowBatchID("")) {
+		if snapshot.Main.RunID == "" || current.BatchID == "" || snapshot.Main.BatchID != current.BatchID || snapshot.Main.WorkerID != current.SessionID {
+			return ErrInvalid
+		}
+		// No pre-upgrade automatic report can be submitted or synthesized.
+		// Settle every pending member, even if a prior sweep already failed
+		// the parent. Reports use separate batches and share the first parent.
+		for i, run := range runs {
+			member := run.ParentRunID == snapshot.Main.RunID
+			main := run.ParentRunID == "" && run.BatchID == current.BatchID
+			if (!member && !main) || run.Status != domain.ReviewRunRunning {
+				continue
+			}
+			if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, "Review interrupted by upgrade. Check published results before requesting a fresh review.", "", run.AutoInjectReview); err != nil {
+				return err
+			}
+			runs[i].Status = domain.ReviewRunFailed
+		}
+		return e.retirePanelMembers(ctx, snapshot.Main.RunID, rows, runs)
 	}
 	if current.Status != domain.ReviewRunRunning {
 		if err := e.retirePanelMembers(ctx, snapshot.Main.RunID, rows, runs); err != nil {
