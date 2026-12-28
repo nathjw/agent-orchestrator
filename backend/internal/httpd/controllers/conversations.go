@@ -961,14 +961,25 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 	}
 
 	if req.ApprovalRevision != nil {
-		if req.Model != "" || req.ReasoningEffort != "" || req.PlanMode || req.FastMode || req.AutoCompactWindow != "" {
+		if req.PreserveApprovalMode || req.Model != "" || req.ReasoningEffort != "" || req.PlanMode || req.FastMode || req.AutoCompactWindow != "" {
 			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_INVALID", "choose only the approval policy", nil)
 			return
 		}
 		c.approvalPolicy(w, r, &chatsvc.ApprovalChange{Revision: *req.ApprovalRevision, Value: req.ApprovalMode})
 		return
 	}
-	settings, err := c.Svc.SetTurnSettings(r.Context(),
+	set := c.Svc.SetTurnSettings
+	if req.PreserveApprovalMode {
+		svc, ok := c.Svc.(interface {
+			SetTurnSettingsPreservingApproval(context.Context, domain.SessionID, domain.ConversationSettings) (domain.ConversationSettings, error)
+		})
+		if !ok {
+			apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+			return
+		}
+		set = svc.SetTurnSettingsPreservingApproval
+	}
+	settings, err := set(r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")), domain.ConversationSettings{
 			Model:           req.Model,
 			ReasoningEffort: req.ReasoningEffort,
@@ -1405,6 +1416,8 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, err error) {
 
 func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err error, fallbackCode, fallbackMessage string) {
 	switch {
+	case errors.Is(err, chatsvc.ErrApprovalUnconfirmed):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_APPROVAL_UNCONFIRMED", chatsvc.ErrApprovalUnconfirmed.Error(), nil)
 	case errors.Is(err, chatsvc.ErrFullTransferModelFixed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_TRANSFER_MODEL_FIXED", err.Error(), nil)
 	case errors.Is(err, chatsvc.ErrChatResetCommand):

@@ -3525,6 +3525,8 @@ type ChangeConversationModelEffortRequest struct {
 // Every field is optional and an empty value means "use the provider's default",
 // so clearing a choice and never making one are the same thing.
 type ConversationTurnSettingsPayload struct {
+	// Keep the current policy when editing other fields from a cached snapshot.
+	PreserveApprovalMode bool `json:"preserveApprovalMode,omitempty"`
 	// Only for a guarded approval change. Omit for ordinary settings.
 	ApprovalRevision *string `json:"approvalRevision,omitempty"`
 	Model            string  `json:"model,omitempty"`

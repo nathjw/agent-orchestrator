@@ -54,6 +54,13 @@ func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, cha
 	return view, nil
 }
 
+func (a *androidChat) SetTurnSettingsPreservingApproval(_ context.Context, _ domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	settings.ApprovalMode = a.policy
+	return settings, nil
+}
+
 func TestAndroidApprovalContract(t *testing.T) {
 	t.Setenv("AO_DATA_DIR", t.TempDir())
 	service := &androidChat{model: "river"}
@@ -68,7 +75,9 @@ func TestAndroidApprovalContract(t *testing.T) {
 		{"config-options/model", `{"approvalRevision":"%s","value":"auto"}`, 400},
 		{"config-options/mode", `{"approvalRevision":"%s","value":"build"}`, 400},
 		{"settings", `{"approvalRevision":"%s","approvalMode":"accept-edits"}`, 200},
+		{"settings", `{"approvalRevision":"%s","preserveApprovalMode":true,"approvalMode":"accept-edits"}`, 400},
 		{"settings", `{"approvalRevision":"%s","approvalMode":"accept-edits"}`, 409},
+		{"settings", `{"model":"river","fastMode":true,"approvalMode":"default","preserveApprovalMode":true}`, 200},
 	} {
 		method := http.MethodPatch
 		if test.body == "" {
@@ -81,8 +90,8 @@ func TestAndroidApprovalContract(t *testing.T) {
 		if rec.Code != test.status {
 			t.Errorf("%s: %d %s", test.path, rec.Code, rec.Body.String())
 		}
-		if rec.Code == 200 && method == http.MethodPatch && !strings.Contains(rec.Body.String(), `"model":"river"`) {
-			t.Fatal("lost model")
+		if rec.Code == 200 && method == http.MethodPatch && (!strings.Contains(rec.Body.String(), `"model":"river"`) || !strings.Contains(rec.Body.String(), `"approvalMode":"accept-edits"`)) {
+			t.Fatal("lost model or policy")
 		}
 	}
 	if service.policy != "accept-edits" || len(service.messages) != 0 {

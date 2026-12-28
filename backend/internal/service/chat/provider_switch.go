@@ -110,7 +110,7 @@ func (s *Service) applyPicksToActiveTarget(ctx context.Context, id domain.Sessio
 	if picked.Model == current.Model && picked.ReasoningEffort == current.ReasoningEffort && picked.ApprovalMode == current.ApprovalMode {
 		return nil
 	}
-	if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked); err != nil {
+	if _, err := s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), picked, request.PermissionMode == ""); err != nil {
 		return &domain.ProviderSwitchError{
 			Kind:   domain.ProviderSwitchRefusalUnsupported,
 			Detail: fmt.Sprintf("%s is already active and did not take the picked settings: %v", request.TargetHarness, err),

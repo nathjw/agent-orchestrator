@@ -7863,6 +7863,7 @@ export interface components {
             fastMode?: boolean;
             model?: string;
             planMode?: boolean;
+            preserveApprovalMode?: boolean;
             reasoningEffort?: string;
         };
         ConversationUsageLimitResponse: {

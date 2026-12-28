@@ -2047,3 +2047,20 @@ it("keeps a pending choice through progress and requires review after Desktop ch
 	expect(button("Apply")).toBeDisabled();
 	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
 });
+
+it("explains OpenCode Auto and keeps the native policy fixed while a request can replay", async () => {
+	const { calls, client, state } = await policyFixture({ ...row, harness: "opencode-v2" });
+	const policy = { ...livePolicy, harness: "opencode-v2", approvalMode: "default" };
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: { ...policy, providerBusy: true } }));
+	const auto = screen.getByRole("radio", { name: /Auto-approve.*every request.*Allow once.*commands/ });
+	expect(auto).toBeDisabled();
+	expect(screen.getByText(/Wait for the current turn to finish/)).toBeVisible();
+	state.chat = { ...state.chat, settings: { approvalMode: "default" } };
+	act(() => client.invalidate(progress));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(200, { options: [], approvalPolicy: policy }));
+	expect(auto).toBeEnabled();
+	fireEvent.click(auto);
+	expect(button("Apply")).toBeEnabled();
+	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
+});

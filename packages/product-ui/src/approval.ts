@@ -32,7 +32,13 @@ const CODEX_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: st
 	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
 };
 
+const OPENCODE_APPROVAL_COPY: typeof APPROVAL_COPY = {
+	...APPROVAL_COPY,
+	auto: { label: "Auto-approve", description: "Approves every request that offers Allow once, including commands" },
+};
+
 export function approvalCopyFor(harness?: string) {
+	if (harness === "opencode-v2") return OPENCODE_APPROVAL_COPY;
 	return harness === "codex" ? CODEX_APPROVAL_COPY : harness === "deepseek-harness" ? DSH_APPROVAL_COPY : APPROVAL_COPY;
 }
 

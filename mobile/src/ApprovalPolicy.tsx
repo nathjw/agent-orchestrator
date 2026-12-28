@@ -76,10 +76,12 @@ export function livePolicy(body: PolicyCatalog, chat: Conversation, row: Session
 	const current = choices.find(c => !c.disabled && c.value === (option ? option.currentValue : approvalMode) && c.mode === approvalMode);
 	const reason = !choices.length ? "This agent doesn’t offer approval policy changes." :
 		!current ? "The agent hasn’t confirmed an approval policy." :
-		policy.providerBusy ? "This provider changes permissions immediately. Wait for the current turn to finish." :
+		policy.providerBusy ? "Wait for the current turn to finish before changing this agent’s policy." :
 		choices.filter(c => !c.disabled).length < 2 ? "This agent offers only one policy." : "";
 	const note = known(limits?.requested) && current ?
-		copy[limits.requested].label + " is unavailable for " + (limits.model || "this model") + ". Using " + current.label + "." : "";
+		copy[limits.requested].label + " is unavailable for " + (limits.model || "this model") + ". Using " + current.label + "." :
+		harness === "claude-code" && !option && !approvalModes.includes("default") && current ?
+			"This agent can’t reset to its own permissions without a provider permission selector." : "";
 	return { current, choices, reason, note, revision, provider: !!option, harness };
 }
 

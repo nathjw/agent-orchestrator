@@ -253,6 +253,8 @@ type Controller struct {
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
 	configMu sync.Mutex
+	// Written with sendMu and configMu held. Either lock suffices to read.
+	approvalBlocked bool
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
 	unconfirmedEfforts []ports.ChatConfigOption
@@ -1622,6 +1624,9 @@ func (c *Controller) sendLocked(
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if c.approvalBlocked {
+		return domain.ConversationTurn{}, ErrApprovalUnconfirmed
+	}
 	if !c.DispatchGate.Enter() {
 		return domain.ConversationTurn{}, dispatch.ErrPaused
 	}
@@ -1785,6 +1790,9 @@ func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.Conve
 }
 
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+	if c.approvalBlocked {
+		return domain.ConversationTurn{}, ErrApprovalUnconfirmed
+	}
 	if !c.DispatchGate.Enter() {
 		return domain.ConversationTurn{}, dispatch.ErrPaused
 	}
@@ -2441,6 +2449,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return nil
 	}
 
+	if c.approvalBlocked {
+		return ErrApprovalUnconfirmed
+	}
 	if pending, err := c.workflowOpeningPending(ctx); err != nil || pending {
 		return err
 	}

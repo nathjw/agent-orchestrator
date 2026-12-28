@@ -1157,6 +1157,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, fmt.Errorf("settle uncertain queued batch: %w", err)
 		}
+		controller.approvalBlocked = controller.reconnectedApprovalUnconfirmed(ctx)
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
@@ -2986,9 +2987,19 @@ func (s *Service) SetConfigOption(
 		return nil, err
 	}
 	defer release()
+	if configID == "mode" {
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+	}
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
-	return s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
+	options, err := s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
+	// Only an explicit, confirmed provider selection with a matching
+	// durable policy can release a failed permission restoration.
+	if configID == "mode" && err == nil && permissionConfirmed(options, value.Select, controller.Settings().ApprovalMode) {
+		controller.approvalBlocked = false
+	}
+	return options, err
 }
 
 func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.SessionRecord, controller *Controller, configID string, value ports.ChatConfigOptionValue, modelEffortOnly bool) ([]ports.ChatConfigOption, error) {
@@ -3214,6 +3225,16 @@ func (s *Service) SetTurnSettings(
 	id domain.SessionID,
 	settings domain.ConversationSettings,
 ) (domain.ConversationSettings, error) {
+	return s.updateTurnSettings(ctx, id, settings, false)
+}
+
+// SetTurnSettingsPreservingApproval accepts Desktop edits based on an older
+// snapshot without reapplying the snapshot's policy over a later phone choice.
+func (s *Service) SetTurnSettingsPreservingApproval(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	return s.updateTurnSettings(ctx, id, settings, true)
+}
+
+func (s *Service) updateTurnSettings(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
@@ -3222,7 +3243,7 @@ func (s *Service) SetTurnSettings(
 		return domain.ConversationSettings{}, err
 	}
 	defer release()
-	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings)
+	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings, preserveApproval)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -3234,14 +3255,17 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	return s.setTurnSettings(ctx, controller, owner, settings)
+	return s.setTurnSettings(ctx, controller, owner, settings, false)
 }
 
-func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
+	if preserveApproval {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}

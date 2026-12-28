@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 var ErrApprovalChanged = errors.New("conversation or approval choices changed")
+
+var ErrApprovalUnconfirmed = errors.New("provider permissions could not be restored; confirm the permission mode in Desktop before sending")
 
 type ApprovalChange struct {
 	Revision, ConfigID, Value string
@@ -72,34 +75,82 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	if !slices.Contains(view.Modes, mode) || mode == view.Mode {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
+	next.ApprovalMode = mode
 	if change.ConfigID != "" {
 		// A provider setter is immediate. Do not mutate a running agent,
 		// or import model/effort defaults from the returned catalog.
+		option := view.Options[0]
 		config := c.conv.(ports.ChatConfigOptionController)
-		options, err := config.SetConfigOption(ctx, change.ConfigID, ports.ChatConfigOptionValue{Select: change.Value})
+		err := setProviderPermission(ctx, config, rec.Harness, change.Value, mode)
+		if err == nil {
+			if isOpenCodeHarness(rec.Harness) {
+				next.OpenCodeMode = change.Value
+			}
+			err = c.SetSettings(ctx, next)
+		}
 		if err != nil {
+			// Even a cancelled setter can have reached the agent. Retain both
+			// locks until the prior selection is verified or dispatch is fenced.
+			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if restoreErr := setProviderPermission(restore, config, rec.Harness, option.Current.Select, view.Mode); restoreErr != nil {
+				c.approvalBlocked = true
+				return ApprovalPolicy{}, errors.Join(ErrApprovalUnconfirmed, err, restoreErr)
+			}
 			return ApprovalPolicy{}, err
 		}
-		if len(options) == 0 {
-			options, err = config.ListConfigOptions(ctx)
-			if err != nil {
-				return ApprovalPolicy{}, err
-			}
-		}
-		if !slices.ContainsFunc(permissionConfigOptions(rec.Harness, options), func(o ports.ChatConfigOption) bool {
-			return o.ID == change.ConfigID && o.Type == ports.ChatConfigOptionSelect && o.Current.Select == change.Value && selectedPermission(o, change.Value) == mode
-		}) {
-			return ApprovalPolicy{}, ErrApprovalChanged
-		}
-		if isOpenCodeHarness(rec.Harness) {
-			next.OpenCodeMode = change.Value
-		}
-	}
-	next.ApprovalMode = mode
-	if err := c.SetSettings(ctx, next); err != nil {
+	} else if err := c.SetSettings(ctx, next); err != nil {
 		return ApprovalPolicy{}, err
 	}
 	return s.approvalPolicy(ctx, c, rec)
+}
+
+func setProviderPermission(ctx context.Context, config ports.ChatConfigOptionController, harness domain.AgentHarness, value string, mode domain.PermissionMode) error {
+	options, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: value})
+	if err != nil {
+		return err
+	}
+	if len(options) == 0 {
+		options, err = config.ListConfigOptions(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if !permissionConfirmed(permissionConfigOptions(harness, options), value, mode) {
+		return ErrApprovalChanged
+	}
+	return nil
+}
+
+func permissionConfirmed(options []ports.ChatConfigOption, value string, mode domain.PermissionMode) bool {
+	return mode != "" && slices.ContainsFunc(options, func(o ports.ChatConfigOption) bool {
+		return o.ID == "mode" && o.Type == ports.ChatConfigOptionSelect && o.Category != "model" && o.Current.Select == value && selectedPermission(o, value) == mode
+	})
+}
+
+// A surviving provider may have accepted a mode change just before the
+// daemon lost its connection. Claude skips session/set_mode for Default, so
+// a stale grant would otherwise survive the very next dispatch.
+func (c *Controller) reconnectedApprovalUnconfirmed(ctx context.Context) bool {
+	if c.harness != domain.HarnessClaudeCode || ports.NormalizePermissionMode(c.settings.ApprovalMode) != domain.PermissionModeDefault ||
+		!c.Capabilities()[ports.ChatCapabilityConfigOptions] {
+		return false
+	}
+	config, ok := c.conv.(ports.ChatConfigOptionController)
+	if !ok {
+		return true
+	}
+	options, err := config.ListConfigOptions(ctx)
+	if err != nil {
+		return true
+	}
+	for _, o := range permissionConfigOptions(c.harness, options) {
+		if o.ID == "mode" && o.Type == ports.ChatConfigOptionSelect && o.Category != "model" {
+			mode := selectedPermission(o, o.Current.Select)
+			return mode != "" && mode != domain.PermissionModeDefault
+		}
+	}
+	return false
 }
 
 func selectedPermission(option ports.ChatConfigOption, value string) domain.PermissionMode {
@@ -168,7 +219,6 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 				break
 			}
 			view.Options = append(view.Options, o)
-			view.ProviderBusy = c.busy() || c.State() == ports.ChatControllerBusy
 			view.Mode = selectedPermission(o, o.Current.Select)
 			view.Modes = nil
 			for _, choice := range o.Choices {
@@ -185,6 +235,19 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 				view.Mode = ""
 			}
 		}
+	}
+	// ACP reattaches with the saved policy before replaying outstanding
+	// requests. A busy change would also change how the old turn is answered.
+	if rec.Harness != domain.HarnessCodex {
+		view.ProviderBusy = c.busy() || c.State() == ports.ChatControllerBusy
+	}
+	// Claude's native Default omits session/set_mode. It cannot undo a
+	// previously selected mode without a confirmed provider selector.
+	if rec.Harness == domain.HarnessClaudeCode && len(view.Options) == 0 && view.Mode != domain.PermissionModeDefault {
+		view.Modes = slices.DeleteFunc(view.Modes, func(m domain.PermissionMode) bool { return m == domain.PermissionModeDefault })
+	}
+	if c.approvalBlocked {
+		view.Mode = ""
 	}
 	if !c.settingsReady(rec, account) {
 		return ApprovalPolicy{}, ErrNoController

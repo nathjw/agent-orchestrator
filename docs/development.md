@@ -733,9 +733,11 @@ delivery, and `--team` for independent lead and child choices. The
 account.
 
 **More → Approval policy** shows the confirmed policy for the selected
-conversation. Apply changes native settings from the next dispatch, including
-an already queued reply. Provider permission selectors change the session
-immediately and require an idle turn. Reviewers have fixed permissions.
+conversation. Codex changes take effect on the next dispatch, including an
+already queued reply. ACP agents must be idle so a reconnect cannot replay a
+pending request under a new policy. Provider selectors change the session
+immediately. Claude needs a mapped selector to reset its permissions to
+Default. Reviewers have fixed permissions.
 Pending one-off decisions stay on their own cards.
 
 Android reads `conversation/config-options?approvalPolicy=true`. The guarded
@@ -746,6 +748,12 @@ Under the dispatch and settings locks the daemon checks the current recipient,
 model, settings and provider options. The client reads back the result even
 when an acknowledgement was lost. Older hosts without a scoped response
 remain read-only for this action.
+
+After a failed provider update the daemon restores and verifies the prior
+selection. If that fails, confirm the provider permission in Desktop before
+sending more work. A change to the stored policy emits a conversation update.
+Desktop sends `preserveApprovalMode` on unrelated edits so even a delayed
+snapshot cannot undo the new choice.
 
 Use `--chat`, `--team` and `--general` for the browser journeys. With the
 debug APK and `AO_ANDROID_FIXTURE` prepared as for pairing, run

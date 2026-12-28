@@ -23641,6 +23641,8 @@ components:
           type: string
         planMode:
           type: boolean
+        preserveApprovalMode:
+          type: boolean
         reasoningEffort:
           type: string
       type: object
