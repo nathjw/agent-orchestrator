@@ -16,6 +16,14 @@ export function dispose(address: Address, entries: FileEntry[]) {
 
 const chatLengthError = "Shorten the message to 100 KiB or less, including file references.";
 
+// Send can append this reply and then fail dispatching an older queued
+// prompt. Only retire the ID for failures known to precede recording.
+function messageRefused(error: unknown) {
+	return error instanceof HostError && ([401, 403, 413].includes(error.status) ||
+		["INVALID_BODY", "CHAT_MESSAGE_EMPTY", "TASK_AGENT_READ_ONLY", "UPDATE_IN_PROGRESS",
+			"ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"].includes(error.body?.code ?? ""));
+}
+
 function steerRefused(error: HostError) {
 	const code = error.body?.code ?? "";
 	// Receipt lookup can prove a stored rejection. A failure to perform
@@ -73,7 +81,7 @@ function failure(error: unknown, files: FileEntry[] = [], dispatched = false) {
 		return "Choose up to 8 files, 50 MiB each and 100 MiB total, including saved files.";
 	if (error instanceof Error && error.message === "STALE")
 		return "File access expired. Remove the unavailable files and select them again.";
-	if (error instanceof HostError && error.status >= 400 && error.status < 500)
+	if (error instanceof HostError && error.status >= 400 && error.status < 500 && (!dispatched || messageRefused(error)))
 		return "The host refused this request. Check the conversation and your access.";
 	if (!dispatched) return "Message not sent. Check the connection and try again.";
 	return "Delivery uncertain. Check the conversation before retrying.";
@@ -336,9 +344,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		} catch (error) {
 			// Only retire this attempt. A refused retry cannot settle an earlier
 			// ambiguous dispatch, even when both used the same clientMessageId.
-			const refused = error instanceof HostError && (error.status >= 400 && error.status < 500 ||
-				error.status === 501 || error.body?.code === "UPDATE_IN_PROGRESS");
-			if (committed && currentAttempt() === committed && (!dispatched || refused)) save(attempt);
+			if (committed && currentAttempt() === committed && (!dispatched || messageRefused(error))) save(attempt);
 			if (recovery && error instanceof HostError && steerRefused(error)) {
 				if (recovery === savedGuidance) saveGuidance(undefined);
 				else save(undefined);
@@ -361,7 +367,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
 	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
 	const delivery = attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "";
-	const status = controls?.interruptStatus || error || [delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
+	const notice = controls?.interruptStatus || error || delivery;
+	const status = [notice, validation !== notice && validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = guidance && !sending &&
 		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
 	const extras = <>

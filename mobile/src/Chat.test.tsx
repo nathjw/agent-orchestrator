@@ -27,7 +27,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
-	const state = { chat: snapshot(), session: recipient, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+	const state = { chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
@@ -40,7 +40,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
-		else if (request.op === "getSession") respond(200, { session: state.session });
+		else if (request.op === "getSession") respond(state.sessionStatus, { session: state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -349,6 +349,50 @@ it("keeps a lost acknowledgement visible after a rejected oversized quote", asyn
 	expect(calls).toHaveLength(1);
 });
 
+it("reconciles the original ID when a 400 follows a durable enqueue", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = await act(async () => render(view(client)));
+	text("Check the crossing");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const { clientMessageId } = calls[0].args;
+	await act(async () => calls[0].respond(400, { code: "CHAT_CONFIG_OPTION_INVALID" }));
+	expect(state.saved).toContain(clientMessageId);
+	expect(screen.getByRole("alert")).toHaveTextContent("Delivery uncertain");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Check the crossing");
+	app.unmount();
+	client.close();
+	state.chat.messages.push(message(++state.chat.latestSequence, "Check the crossing", clientMessageId));
+	render(view(connect()));
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	expect(screen.getAllByText("Check the crossing")).toHaveLength(1);
+	expect(state.saved).not.toContain("intentId");
+	expect(calls.map(call => call.op)).toEqual(["sendSessionConversationMessage"]);
+});
+
+it("reuses an ambiguous message ID on manual retry but clears a known intake refusal", async () => {
+	const { state, calls, view, connect } = fixture();
+	await act(async () => { render(view(connect())); });
+	text("Send once");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(400, { code: "CHAT_CONFIG_OPTION_INVALID" }));
+	fireEvent.click(button("Retry · Send message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args).toEqual(calls[0].args);
+	await act(async () => calls[1].respond(202, { duplicate: true }));
+	expect(state.saved).not.toContain("intentId");
+	text("New reply");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	await act(async () => calls[2].respond(409, { code: "TASK_AGENT_READ_ONLY" }));
+	expect(screen.getByRole("alert")).toHaveTextContent("read-only");
+	expect(state.saved).not.toContain("intentId");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("New reply");
+});
+
 it("restores the quote and unsent text on recreation and never replays a lost receipt on reconnect", async () => {
 	const { state, calls, view, connect } = fixture();
 	const client = connect();
@@ -564,7 +608,7 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	expect(button("Retry · Send message")).toBeEnabled();
 });
 
-it("verifies a restored quote at its original sequence when newer messages have filled the page", async () => {
+it.each(["edited", "closed", "stopped"])("verifies a restored quote on an older page (%s)", async change => {
 	const { state, calls, view, connect } = fixture();
 	const client = connect();
 	const app = await act(async () => render(view(client)));
@@ -572,13 +616,15 @@ it("verifies a restored quote at its original sequence when newer messages have 
 	text("My answer");
 	app.unmount();
 	state.page = state.chat;
-	state.page.messages[0].revision++;
+	if (change === "closed") state.page.threadState = { status: "closed" };
+	else if (change === "stopped") state.page.controller = "stopped";
+	else state.page.messages[0].revision++;
 	state.chat = { ...snapshot(), oldestSequence: 13, latestSequence: 13, hasMoreBefore: true,
 		messages: [message(13, "New reply")] };
 	state.earlier = vi.fn(() => state.page!);
 	await act(async () => { render(view(client)); });
 	fireEvent.click(button("Send message"));
-	await screen.findByText(/quoted reply changed/);
+	await screen.findByText(change === "edited" ? /quoted reply changed/ : /isn’t accepting messages/);
 	expect(state.earlier).toHaveBeenCalledWith(2, 12);
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("My answer");
 	expect(calls).toHaveLength(0);
@@ -869,7 +915,7 @@ it("keeps the same permission review through an unrelated change but drops it on
 });
 
 it.each([false, true])("blocks a pending request during an unconfirmed interrupt (permission %s)", async approval => {
-	const { view, connect, calls } = pending(approval);
+	const { view, connect, calls, state } = pending(approval);
 	const client = connect();
 	render(view(client));
 	await screen.findByText("First reply");
@@ -880,6 +926,12 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(500, {}));
 	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
+	state.sessionStatus = 500;
+	fireEvent.click(button("More"));
+	fireEvent.click(button("Retry interrupt"));
+	await act(async () => { fireEvent.click(button("Interrupt")); });
+	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
+	expect(state.saved).toContain("interruptPending");
 	expect(button(approval ? "Allow once" : "Review answer")).toBeDisabled();
 	expect(button("Queue message")).toBeDisabled();
 	fireEvent.keyDown(screen.getByLabelText(/^Message Codex/), { key: "Enter", ctrlKey: true });

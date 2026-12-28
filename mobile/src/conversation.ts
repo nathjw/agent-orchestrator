@@ -24,6 +24,7 @@ export async function checkQuote(api: PairedClient, chat: Conversation, signal: 
 	const page = sequence && chat.hasMoreBefore && sequence < (chat.oldestSequence ?? 0)
 		? await readPage(api, chat.sessionId, signal, sequence + 1) : chat;
 	if (identity(page) !== identity(chat)) throw new ChatChanged("branch");
+	if (!acceptsMessages(page)) throw new ChatChanged("closed");
 	const source = page.messages.find(m => m.id === quote.messageId);
 	// The host still validates an older off-page excerpt with no cursor.
 	if (chat.conversationId !== quote.conversationId || (source ?

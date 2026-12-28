@@ -162,27 +162,29 @@ it.each(["progress", "replacement lead", "other project", "locked", "closed", "f
 		if (writes.length) expect(writes[0].args).toMatchObject({ sessionId: child.id, clientMessageId: "unique", text: expect.stringContaining(path) });
 	});
 
-it("keeps an unconfirmed receipt visible through picker and validation errors after recreation", async () => {
+it.each([false, true])("keeps the delivery status through picker and validation errors (recreated %s)", async recreated => {
 	const { client, calls } = attachmentHost([]);
 	const view = (initial?: string) => <Workspace port={checkpoint} handle={handle} initial={initial}>
 		<FileComposer client={client} {...address} /></Workspace>;
 	const first = render(view());
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "Check this route" } });
-	const send = () => screen.getByRole("button", { name: "Send message" });
+	const send = () => screen.getByRole("button", { name: /Send message/ });
 	await waitFor(() => expect(send()).toBeEnabled());
 	fireEvent.click(send());
 	await screen.findByText(/Delivery uncertain/);
-	const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
-	first.unmount();
-	render(view(saved));
-	const receipt = /Previous attempt unconfirmed. Check the host/;
+	if (recreated) {
+		const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
+		first.unmount();
+		render(view(saved));
+	}
+	const receipt = recreated ? /Previous attempt unconfirmed. Check the host/ : /Delivery uncertain/;
 	expect(await screen.findByText(receipt)).toBeVisible();
 	expect(send()).toHaveAttribute("aria-description", expect.stringMatching(receipt));
 	expect(screen.getByRole("textbox")).toHaveValue("Check this route");
 	picker("DENIED");
 	await waitFor(() => expect(send()).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
-	expect(await screen.findByRole("alert")).toHaveTextContent("SVG is unsupported");
+	await screen.findByText(/SVG is unsupported/);
 	expect(screen.getByRole("alert")).toHaveTextContent(receipt);
 	fireEvent.change(screen.getByRole("textbox"), { target: { value: "x".repeat(102401) } });
 	expect(screen.getByRole("alert")).toHaveTextContent("Shorten the message");

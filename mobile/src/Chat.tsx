@@ -213,7 +213,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				acknowledge(confirm.turn);
 			});
 		} catch (error) {
-			if (controller.signal.aborted) return;
+			// A failed retry cannot settle the original unconfirmed interrupt.
+			if (controller.signal.aborted || retry) return;
 			if (!dispatched || error instanceof HostError && (error.status >= 400 && error.status < 500 || error.unsupported)) {
 				stop(undefined);
 				report("Interrupt not applied. Check the current turn and access.");
