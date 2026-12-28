@@ -108,7 +108,8 @@ a{color:#97cffa}footer{margin-top:110vh}section{height:130px;display:flex;align-
 i{flex:1;background:#94e8cd;border-radius:5px 5px 0 0}</style>
 <small>River Atlas / field survey</small><h2>North bridge open</h2>
 <p>Follow the marked western approach. The ford is still underwater.</p>
-<section></section><button id="chart">Change chart</button><p id="result">Waiting</p>
+<p id="result" role="status">Waiting</p>
+<section></section><button id="chart">Change chart</button>
 <a href="http://127.0.0.1:PORT/forbidden">Leave report</a>
 <img id="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=">
 <footer>Last crossing</footer>

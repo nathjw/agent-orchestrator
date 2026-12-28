@@ -80,8 +80,10 @@ class HtmlViewerTest {
         device.setOrientationNatural()
         device.executeShellCommand("wm size 2260x2400")
         text("Crossings 400000")
-        device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
-            device.displayWidth / 2, device.displayHeight / 4, 12)
+        repeat(2) {
+            device.swipe(device.displayWidth / 2, device.displayHeight * 3 / 4,
+                device.displayWidth / 2, device.displayHeight / 4, 12)
+        }
         text("Last crossing")
         text("Back").click()
         open()
