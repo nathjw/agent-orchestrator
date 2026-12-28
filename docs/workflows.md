@@ -17,9 +17,11 @@ Open a project, select **New task**, choose an [agent](harnesses.md) and describ
 Project tasks use project worker settings. General sessions use a scratch folder and the defaults in **Host settings → Session defaults**.
 One-off model and effort choices apply only to the current draft.
 
-### Try the Implementation workflow engine
+### Implementation v1 (Default)
 
-In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Standalone tasks offer **Use workflow engine (preview)**. If the host cannot check workflow inputs, update AO on the host and reconnect. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
+Start an Implementation task in a project, in a standalone workspace or from a queue. AO selects `ao.implementation@1` unless you choose another compatible published version. The CLI and API use the same default when you omit the workflow. Choose Auto Review and Auto Merge independently. Manual review remains available.
+
+AO pins the workflow when a task starts or queue work becomes executable. Changing project defaults does not change approved work. If an older queue item needs approval, open it, check the workflow and accounts, then save it. Update AO on the host and reconnect if workflow input checks are unavailable.
 
 For project workflows, Desktop checks that the host enforces the reviewed reader settings. If you upgraded after losing a launch response, **Retry message safely** checks the original task receipt first. A recorded task reopens without another upload. If the host has no record, reattach any original documents, review the workflow and current task settings, then retry with the same request ID.
 
@@ -166,10 +168,10 @@ Use **Validate and preview** to check [task agent availability](../backend/inter
 For a project task from the CLI, substitute your project and brief.
 
 ```sh
-ao spawn --project demo --name "Check imports" --prompt "Check the imports and report locally" --workflow ao.implementation@1 --notify none
+ao spawn --project demo --name "Check imports" --prompt "Check the imports and report locally" --notify none
 ```
 
-Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Omit `--workflow` to opt out. Omitting the prompt opens an interactive session. A fork of a preview task retains the workflow without repeating the brief. Root forks of custom panels start with Auto Review off because publisher consent belongs to the original task. Native review forks keep the project default.
+Use `--standalone --agent <harness>` in place of `--project demo` for a general session. Use `--workflow ID@VERSION` to choose a compatible project copy. Omitting the prompt opens an interactive session. A root fork retains the workflow without repeating the brief. Root forks of custom panels start with Auto Review off because publisher consent belongs to the original task. Native review forks keep the project default.
 
 For a custom automatic panel, run `ao workflows preview --project demo --file workflow.yaml` on an operator connection. Check the returned `workflowPublisher.id` and `workflowPublisher.login`. Confirm those values for this launch with `ao spawn --project demo --name "Implement the plan" --workflow team.design-first@2 --workflow-publisher ID:LOGIN --notify none`. Replace the revision, ID and login with the previewed values. If the host sign-in changed, restore the approved account or preview and confirm again.
 

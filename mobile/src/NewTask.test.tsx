@@ -37,14 +37,14 @@ function fixture(initial?: string) {
 			reply({ defaults, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
 		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation" }, { type: "planning" }, { type: "pr_review" }] });
 		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
-			...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
+			{ ...definition, ref:"ao.implementation@1" }, ...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
 			{ ...definition, published: false }, { ...definition, taskType: undefined }, { ...definition, family: { archived: true } },
 		], examples: [definition], templates: [definition] });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent] });
 		if (op === "listTaskGroups") return reply({ groups: [] });
 		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply(catalog);
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
-		if (op === "previewWorkflow") return reply({ panel, workflowPublisher: state.publisher, definition, readerKey: state.readerKey, digest: "pin" });
+		if (op === "previewWorkflow") return reply({ ...(req.args.workflowRef === definition.ref && {panel, workflowPublisher:state.publisher}), definition:{...definition,ref:req.args.workflowRef}, readerKey: state.readerKey, digest: "pin" });
 		if (op === "spawnSession") {
 			if (state.incompatible) return queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
 				data: JSON.stringify({ ...req, failure: "INCOMPATIBLE" }),
@@ -124,7 +124,7 @@ it("checks and starts one default task and opens its exact conversation once", a
 	expect(replace.mock.calls[0][0]).toMatchObject({ sessionId: "lab-9", agent: "lab-9", tab: "Chat" });
 	expect(writes()).toHaveLength(1);
 	expect(writes()[0].args).toMatchObject({ scope: { project: "lab" }, ids: [],
-		body: { taskType: "implementation", harness: "codex", expectedLaunchKey: state.defaults.key, prompt: "Compare routes" } });
+		body: { workflowRef:"ao.implementation@1",workflowReaderKey:state.readerKey,taskType: "implementation", harness: "codex", expectedLaunchKey: state.defaults.key, prompt: "Compare routes" } });
 	expect(writes()[0].args.body).not.toHaveProperty("workflowPublisher");
 	expect(state.requests.filter(r => r.op === "ensureAgentReadiness")).toHaveLength(2);
 });
@@ -202,8 +202,8 @@ it("shares validation and fields with a queue draft without granting direct laun
 	const { client, writes } = fixture();
 	const options = await workOptions(client, "lab", "", client.signal);
 	expect(options.types).toEqual(["implementation", "planning"]);
-	expect(options.workflows.map(d => d.ref)).toEqual(["lab.design@3", "lab.design@2"]);
-	const wf = options.workflows[0];
+	expect(options.workflows.map(d => d.ref)).toEqual(["ao.implementation@1", "lab.design@3", "lab.design@2"]);
+	const wf = options.workflows[1];
 	wf.requirements = { question: { type:"Text", nonBlank:true }, documents: { type: "Artifact[]", minItems: 2 } };
 	const settings = { ...initialSettings, workflowRef: wf.ref };
 	const value = { settings, title: "Compare", prompt: "Question", files: [] };
@@ -653,6 +653,6 @@ it.each(["discard", "launch"])("clears the old type on %s so the next eligible d
 	const second = fixture(first.state.saved);
 	Object.assign(second.state.defaults, { memories: available });
 	render(second.view);
-	await waitFor(() => expect(button("Settings").getAttribute("aria-description")).toContain("Implementation · Default workflow · Memories On"));
+	await waitFor(() => expect(button("Settings").getAttribute("aria-description")).toContain("Implementation v1 (Default) · Memories On"));
 	expect(brief().value).toBe("");
 });

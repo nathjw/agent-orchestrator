@@ -225,7 +225,7 @@ func TestResumeDoesNotReplayLiveOrCompletedTerminalWork(t *testing.T) {
 				store.requests = []domain.CoordinationWork{{ID: "completed", TargetSessionID: lead, Phase: "finished", Outcome: "completed", CompletedAt: &done}}
 			}
 			runtime := SessionRuntime{Sessions: sessions, Store: store, Coordination: coordination.New(coordination.Deps{Store: st})}
-			if err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: lead}, 2); err != nil {
+			if err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: lead, Settings: domain.WorkQueueSettings{WorkflowRef: domain.ImplementationWorkflow, WorkflowSnapshot: "approved"}}, 2); err != nil {
 				t.Fatal(err)
 			}
 			requests, err := st.ListOutstandingCoordinationWork(t.Context(), 100)
@@ -240,7 +240,7 @@ func TestResumeRejectsUncertainDeliveryBeforeStartingAnyController(t *testing.T)
 	sessions := &resumeSessions{}
 	store := &resumeStore{requests: []domain.CoordinationWork{{ID: "uncertain", Phase: "finished", Outcome: "delivery_unknown"}}}
 	runtime := SessionRuntime{Sessions: sessions, Store: store}
-	err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"}, 2)
+	err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead", Settings: domain.WorkQueueSettings{WorkflowRef: domain.ImplementationWorkflow, WorkflowSnapshot: "approved"}}, 2)
 	if err == nil || !strings.Contains(err.Error(), "uncertain delivery") || sessions.started != 0 || sessions.resumed != 0 {
 		t.Fatal("uncertain work was replayed", err, sessions.started, sessions.resumed)
 	}

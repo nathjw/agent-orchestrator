@@ -73,7 +73,8 @@ if the project's current defaults name a workflow.
 
 The API accepts only the reference in `workflowRef`. An empty string clears
 it on edit. Null is invalid. Check `item.settings.workflowRef` on raise, read
-or edit and `items[].workflowRef` on list. Default has no reference. A workflow
+or edit and `items[].workflowRef` on list. A draft may omit its reference. Approval pins Implementation to
+`ao.implementation@1` unless a compatible revision was selected. A workflow
 edit reports `workflowRef` in `changedFields`. The daemon resolves the snapshot.
 A person can change **Workflow** before approval, when the daemon validates it
 again. A draft cannot start, even in a running lane.

@@ -1,12 +1,5 @@
-// This file is the end-to-end regression guard for the SCM observer lane wired
-// in PR #114 (issue #108). It wires a real sqlite.Store, a real lifecycle.Manager
-// with a recording messenger spy, and a canned observe/scm.Provider into the
-// real observe/scm.Observer, then drives Observer.Poll directly (never the
-// ticker) to assert the full observation -> reducer -> store -> messenger path.
-// Provider/store/lifecycle unit coverage already live in their own packages;
-// this file's job is to catch wiring regressions only an integration view can
-// see — e.g. a nil messenger, a wrong RepoOriginURL plumbing, or a dedup
-// signature that does not persist across polls.
+// Exercise the real SCM observer, SQLite store and lifecycle manager up to
+// the workflow handoff. Only the compiled run may act on the recorded facts.
 package integration
 
 import (
@@ -26,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 var scmTestRepo = ports.SCMRepo{
@@ -157,7 +151,8 @@ func (p *cannedSCMProvider) SCMCredentialsAvailable(context.Context) (bool, erro
 // so writes/lifecycle/messenger state never leak between cases.
 type scmFixture struct {
 	store    *sqlite.Store
-	lcm      *lifecycle.Manager
+	captures map[string][]ports.SCMObservation
+	failNext bool
 	spy      *scmMessengerSpy
 	provider *cannedSCMProvider
 	observer *scmobserve.Observer
@@ -170,19 +165,6 @@ type lifecycleMarkTerminator struct {
 }
 
 func (t lifecycleMarkTerminator) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
-	return true, t.lcm.MarkTerminated(ctx, id)
-}
-
-type failOnceTerminator struct {
-	lcm   *lifecycle.Manager
-	calls int
-}
-
-func (t *failOnceTerminator) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
-	t.calls++
-	if t.calls == 1 {
-		return false, errors.New("transient runtime teardown failure")
-	}
 	return true, t.lcm.MarkTerminated(ctx, id)
 }
 
@@ -206,7 +188,12 @@ func newSCMFixture(t *testing.T, branch string) *scmFixture {
 	}); err != nil {
 		t.Fatalf("UpsertProject: %v", err)
 	}
+	ref, launch, err := store.ResolveRootWorkflow(ctx, "octo", domain.KindWorker, "", flow.Selection{Harness: "codex", Model: "test", Effort: "default", Permissions: "auto"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	sess, err := store.CreateSession(ctx, domain.SessionRecord{
+		WorkflowRef: ref, WorkflowLaunch: launch, Harness: domain.HarnessCodex,
 		ProjectID:    "octo",
 		Kind:         domain.KindWorker,
 		Metadata:     domain.SessionMetadata{Branch: branch, WorkspacePath: "/ws/octo"},
@@ -218,6 +205,9 @@ func newSCMFixture(t *testing.T, branch string) *scmFixture {
 		t.Fatalf("CreateSession: %v", err)
 	}
 
+	if err := store.ProvisionWorkflow(ctx, sess.ID, "", false); err != nil {
+		t.Fatal(err)
+	}
 	spy := &scmMessengerSpy{}
 	lcm := lifecycle.New(store, spy)
 	lcm.SetCompletionTerminator(lifecycleMarkTerminator{lcm: lcm})
@@ -229,15 +219,27 @@ func newSCMFixture(t *testing.T, branch string) *scmFixture {
 		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
 		ScopedIdentityResolver: multi,
 	})
-	return &scmFixture{
+	f := &scmFixture{
 		store:    store,
-		lcm:      lcm,
+		captures: make(map[string][]ports.SCMObservation),
 		spy:      spy,
 		provider: provider,
 		observer: observer,
 		session:  sess,
 		now:      now,
 	}
+	lcm.SetWorkflowObserver(func(_ context.Context, id domain.SessionID, obs ports.SCMObservation) error {
+		if id != sess.ID {
+			t.Fatalf("observation for wrong root %q", id)
+		}
+		f.captures[obs.PR.URL] = append(f.captures[obs.PR.URL], obs)
+		if f.failNext {
+			f.failNext = false
+			return errors.New("transient workflow capture failure")
+		}
+		return nil
+	})
+	return f
 }
 
 func (f *scmFixture) enableTerminateOnPRMerge(t *testing.T) {
@@ -306,12 +308,25 @@ func mergedSCMObservation(prURL string, num int, headSHA string) ports.SCMObserv
 	}
 }
 
-// TestSCMObserverEndToEnd is the wiring regression guard for issue #109. It
-// drives Observer.Poll against a real sqlite.Store + real lifecycle.Manager so
-// the observation -> reducer -> store -> messenger pipeline the daemon runs in
-// production stays connected end-to-end after PR #114.
+func (f *scmFixture) assertNoLegacyDispatch(t *testing.T, urls ...string) {
+	t.Helper()
+	if msgs := f.spy.snapshot(); len(msgs) != 0 {
+		t.Fatalf("observer sent legacy nudges: %+v", msgs)
+	}
+	rec, ok, err := f.store.GetSession(t.Context(), f.session.ID)
+	if err != nil || !ok || rec.IsTerminated || rec.Activity.State == domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
+		t.Fatalf("observer changed task execution: found=%v state=%v lifecycle=%v err=%v", ok, rec.Activity.State, rec.TaskLifecycle, err)
+	}
+	for _, url := range urls {
+		sig, err := f.store.GetPRLastNudgeSignature(t.Context(), url)
+		if err != nil || sig != "" {
+			t.Fatalf("unexpected legacy nudge signature for %s: %q %v", url, sig, err)
+		}
+	}
+}
+
 func TestSCMObserverEndToEnd(t *testing.T) {
-	t.Run("CI failing observation persists rows, nudges once, and is idempotent on re-poll", func(t *testing.T) {
+	t.Run("CI failure persists rows and reaches the workflow once", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		const (
@@ -363,56 +378,17 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 			t.Fatalf("pr_checks row mismatch: %+v", got)
 		}
 
-		// Exactly one nudge reached the messenger, containing the log tail the
-		// agent needs to fix CI.
-		msgs := f.spy.snapshot()
-		if len(msgs) != 1 {
-			t.Fatalf("messenger captured %d nudges, want 1: %+v", len(msgs), msgs)
-		}
-		nudge := msgs[0]
-		if nudge.session != f.session.ID {
-			t.Fatalf("nudge addressed to session %q, want %q", nudge.session, f.session.ID)
-		}
-		if !strings.Contains(nudge.body, "CI is failing") {
-			t.Fatalf("nudge body missing CI-failure cue: %q", nudge.body)
-		}
-		if !strings.Contains(nudge.body, logTail) {
-			t.Fatalf("nudge body missing log tail %q: %q", logTail, nudge.body)
-		}
-
-		// Persisted dedup signature proves the lifecycle wrote its
-		// nudge-acknowledgement state through, so a daemon restart would not
-		// re-fire the same nudge against the same observation.
-		sigBeforeSecondPoll, err := f.store.GetPRLastNudgeSignature(ctx, prURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature: %v", err)
-		}
-		if sigBeforeSecondPoll == "" {
-			t.Fatalf("last_nudge_signature not persisted after first nudge")
-		}
-
-		// A second identical Poll must produce zero additional nudges. This
-		// exercises the hash-match short-circuit in prepareForPersistence —
-		// the production fallback the observer relies on when the upstream
-		// ETag guard misses. The ETag-driven 304 short-circuit on the same
-		// SHA is covered by the unit tests in observe/scm/observer_test.go
-		// (Poll_RepoETag304SkipsListPRs, Poll_CIETagChangeRefreshesWhenRepoUnchanged).
 		if err := f.observer.Poll(ctx); err != nil {
 			t.Fatalf("second Poll: %v", err)
 		}
-		if got := f.spy.count(); got != 1 {
-			t.Fatalf("nudges after idempotent re-poll = %d, want 1", got)
+		captures := f.captures[prURL]
+		if len(captures) != 1 || captures[0].PR.HeadSHA != headSHA || len(captures[0].CI.FailedChecks) != 1 || captures[0].CI.FailedChecks[0].LogTail != logTail {
+			t.Fatalf("expected one workflow observation with the failing log: %+v", captures)
 		}
-		sigAfterSecondPoll, err := f.store.GetPRLastNudgeSignature(ctx, prURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature after re-poll: %v", err)
-		}
-		if sigAfterSecondPoll != sigBeforeSecondPoll {
-			t.Fatalf("idempotent re-poll mutated last_nudge_signature: before=%q after=%q", sigBeforeSecondPoll, sigAfterSecondPoll)
-		}
+		f.assertNoLegacyDispatch(t, prURL)
 	})
 
-	t.Run("Merged observation terminates the session and sends no nudge", func(t *testing.T) {
+	t.Run("Merged observation reaches the workflow without stopping the lead", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		f.enableTerminateOnPRMerge(t)
@@ -429,24 +405,17 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 			t.Fatalf("Poll: %v", err)
 		}
 
-		rec, ok, err := f.store.GetSession(ctx, f.session.ID)
-		if err != nil || !ok {
-			t.Fatalf("GetSession: ok=%v err=%v", ok, err)
+		if got := f.captures[prURL]; len(got) != 1 || !got[0].PR.Merged {
+			t.Fatalf("missing merged observation: %+v", got)
 		}
-		if rec.IsTerminated || rec.Activity.State != domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
-			t.Fatalf("merged observation should stop execution and preserve task lifecycle: %+v", rec)
-		}
-		if got := f.spy.count(); got != 0 {
-			t.Fatalf("merged observation must not nudge, got %d msgs: %+v", got, f.spy.snapshot())
-		}
+		f.assertNoLegacyDispatch(t, prURL)
 	})
 
-	t.Run("Merged teardown failure remains live and retries on the next poll", func(t *testing.T) {
+	t.Run("Failed workflow handoff retries a merged observation on the next poll", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		f.enableTerminateOnPRMerge(t)
-		terminator := &failOnceTerminator{lcm: f.lcm}
-		f.lcm.SetCompletionTerminator(terminator)
+		f.failNext = true
 		const prURL = "https://github.com/octocat/hello/pull/78"
 		f.provider.detected["feat/x"] = ports.SCMPRObservation{
 			URL: prURL, Number: 78, SourceBranch: "feat/x", HeadRepo: scmTestRepo.Repo, TargetBranch: "main", HeadSHA: "deadbeef", Author: "octocat", Merged: true,
@@ -456,18 +425,19 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 		if err := f.observer.Poll(ctx); err != nil {
 			t.Fatalf("first Poll: %v", err)
 		}
-		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); rec.IsTerminated {
-			t.Fatalf("failed teardown hid a live session: %+v", rec)
+		pr, ok, err := f.store.GetPR(ctx, prURL)
+		if err != nil || !ok || !pr.Merged || pr.MetadataHash != "" {
+			t.Fatalf("failed capture acknowledged or lost merge: %+v %v", pr, err)
 		}
+		f.assertNoLegacyDispatch(t, prURL)
 		if err := f.observer.Poll(ctx); err != nil {
-			t.Fatalf("second Poll: %v", err)
+			t.Fatal(err)
 		}
-		if terminator.calls != 2 {
-			t.Fatalf("terminator calls = %d, want 2", terminator.calls)
+		pr, ok, err = f.store.GetPR(ctx, prURL)
+		if err != nil || !ok || !pr.Merged || pr.MetadataHash == "" || len(f.captures[prURL]) != 2 {
+			t.Fatalf("merge handoff not retried and acknowledged: %+v %v", pr, err)
 		}
-		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); rec.IsTerminated || rec.Activity.State != domain.ActivityExited {
-			t.Fatalf("successful retry did not stop execution: %+v", rec)
-		}
+		f.assertNoLegacyDispatch(t, prURL)
 	})
 
 	t.Run("Branch with no open PR writes nothing and sends no nudge", func(t *testing.T) {
@@ -542,13 +512,6 @@ func detectedPR(prURL string, num int, src, tgt, headSHA string) ports.SCMPRObse
 	return ports.SCMPRObservation{URL: prURL, HTMLURL: prURL, Number: num, SourceBranch: src, HeadRepo: scmTestRepo.Repo, TargetBranch: tgt, HeadSHA: headSHA, Author: "octocat"}
 }
 
-// TestSCMObserverMultiPREndToEnd is the functional regression guard for the
-// multi-PR-per-session feature. It drives the real store + lifecycle + observer
-// through the three behaviours the feature adds on top of the single-PR lane:
-// branch-prefix attribution of several PRs to one session, the "all PRs
-// merged/closed and at least one merged" completion bar, and the stacked-child
-// merge-conflict nudge suppression. The SCM provider is canned (its own httptest
-// coverage lives in observe/scm), so every other layer runs for real.
 func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 	t.Run("one session owns its root and stacked child PRs from a single repo list", func(t *testing.T) {
 		ctx := context.Background()
@@ -596,7 +559,7 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("session stays alive while a stacked PR is open and terminates once all are merged", func(t *testing.T) {
+	t.Run("stacked merges reach the workflow in order without observer teardown", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		f.enableTerminateOnPRMerge(t)
@@ -634,25 +597,21 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatal("session terminated while the stacked child PR is still open")
 		}
 
-		// Poll 3: the child merges too. Now every PR is merged/closed and at least
-		// one merged, so the session completes and terminates.
+		f.assertNoLegacyDispatch(t, rootURL, childURL)
+		if got := f.captures[rootURL]; len(got) != 2 || !got[1].PR.Merged || len(f.captures[childURL]) != 1 {
+			t.Fatal("expected only root merge", f.captures)
+		}
 		f.provider.observations[202] = mergedSCMObservationBranches(childURL, 202, "sha-child", "feat/x/auth", "feat/x")
 		if err := f.observer.Poll(ctx); err != nil {
 			t.Fatalf("Poll 3: %v", err)
 		}
-		rec, ok, err := f.store.GetSession(ctx, f.session.ID)
-		if err != nil || !ok {
-			t.Fatalf("GetSession: ok=%v err=%v", ok, err)
+		if got := f.captures[childURL]; len(got) != 2 || !got[1].PR.Merged || len(f.captures[rootURL]) != 2 {
+			t.Fatal("expected child merge after root", f.captures)
 		}
-		if rec.IsTerminated || rec.Activity.State != domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
-			t.Fatalf("all merged PRs should stop execution without archiving task: %+v", rec)
-		}
-		if got := f.spy.count(); got != 0 {
-			t.Fatalf("merge-driven completion must not nudge, got %d: %+v", got, f.spy.snapshot())
-		}
+		f.assertNoLegacyDispatch(t, rootURL, childURL)
 	})
 
-	t.Run("stacked child blocked by an open parent is exempt from the rebase nudge", func(t *testing.T) {
+	t.Run("workflow receives both conflicts and owns stack ordering", func(t *testing.T) {
 		ctx := context.Background()
 		f := newSCMFixture(t, "feat/x")
 		const (
@@ -673,44 +632,17 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 			t.Fatalf("clean establishing poll must not nudge, got %d: %+v", got, f.spy.snapshot())
 		}
 
-		// Poll 2: both PRs now report merge conflicts. Only the bottom of the
-		// stack (the root, targeting main) is eligible for the rebase nudge; the
-		// child targets feat/x, the still-open root's source branch, so it is
-		// expected to conflict against its parent until the parent merges and is
-		// suppressed.
 		f.provider.observations[301] = openSCMObservation(rootURL, 301, "sha-root", "feat/x", "main", domain.MergeConflicting)
 		f.provider.observations[302] = openSCMObservation(childURL, 302, "sha-child", "feat/x/auth", "feat/x", domain.MergeConflicting)
 		if err := f.observer.Poll(ctx); err != nil {
 			t.Fatalf("Poll 2: %v", err)
 		}
 
-		msgs := f.spy.snapshot()
-		if len(msgs) != 1 {
-			t.Fatalf("exactly one PR (the stack bottom) should be nudged, got %d: %+v", len(msgs), msgs)
+		for _, url := range []string{rootURL, childURL} {
+			if got := f.captures[url]; len(got) != 2 || !got[1].Mergeability.Conflict {
+				t.Fatalf("missing conflict for %s: %+v", url, got)
+			}
 		}
-		if msgs[0].session != f.session.ID {
-			t.Fatalf("nudge addressed to %q, want %q", msgs[0].session, f.session.ID)
-		}
-		if !strings.Contains(msgs[0].body, "merge conflicts") {
-			t.Fatalf("nudge body missing merge-conflict cue: %q", msgs[0].body)
-		}
-
-		// The persisted dedup signature must be the root's, never the child's —
-		// proving the child was suppressed at the reaction layer, not merely
-		// deduped after sending.
-		rootSig, err := f.store.GetPRLastNudgeSignature(ctx, rootURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature root: %v", err)
-		}
-		if rootSig == "" {
-			t.Fatal("root PR should have a persisted nudge signature")
-		}
-		childSig, err := f.store.GetPRLastNudgeSignature(ctx, childURL)
-		if err != nil {
-			t.Fatalf("GetPRLastNudgeSignature child: %v", err)
-		}
-		if childSig != "" {
-			t.Fatalf("stacked child must not record a nudge signature: %q", childSig)
-		}
+		f.assertNoLegacyDispatch(t, rootURL, childURL)
 	})
 }

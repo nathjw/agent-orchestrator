@@ -109,7 +109,11 @@ func testSessionModelSurvivesRestore(t *testing.T, harness domain.AgentHarness) 
 						mode = domain.SessionModeChat
 					}
 					manager := newManager()
-					rec, _, _, err := manager.Spawn(ctx, ports.SpawnConfig{
+					var task domain.TaskType
+					if kind == domain.KindWorker && operation == "saved_prompt" {
+						task = domain.TaskPlanning
+					}
+					rec, _, _, err := manager.Spawn(ctx, ports.SpawnConfig{TaskType: task,
 						ProjectID: domain.ProjectID(project.ID), Kind: kind, Prompt: "continue the task", RequestedMode: mode,
 						AgentConfig: ports.AgentConfig{Model: selection.spawnModel, Effort: selection.spawnEffort},
 					})

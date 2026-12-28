@@ -43,7 +43,7 @@ func TestWorkQueueHTTPShowsPersistedCompletedFollowupFailure(t *testing.T) {
 	}
 	item.State, item.Phase, item.Outcome, item.LeadSessionID = "completed", "completed", "completed", lead.ID
 	item.CompletedAt = &now
-	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+	if err := sqlitetest.SeedDelivery(t.Context(), st, item); err != nil {
 		t.Fatal(err)
 	}
 	item, err = svc.Item(t.Context(), "p", item.ID)

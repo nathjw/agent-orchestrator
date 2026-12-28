@@ -207,18 +207,23 @@ func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
 }
 
 func TestImplementationLegacyAttentionReceipt(t *testing.T) {
-	_, st, _ := fixture(t)
+	s, st, _ := fixture(t)
 	item := domain.WorkQueueItem{ID: "legacy-item", OrchestratorID: coordinationActor(t, st)}
 	rt := SessionRuntime{Store: st, Coordination: coordination.New(coordination.Deps{Store: st})}
 	p := Progress{State: "needs_attention", Boundary: "0123456789abcdef01234567", Reason: missingPRAttention}
-	_, err := rt.Coordination.TrackQueueInput(t.Context(), attentionID(item.ID, p.Boundary), item.OrchestratorID, "[AO project work queue: review feedback — NO ACTION NEEDED]\nold notice")
+	work, err := rt.Coordination.TrackQueueInput(t.Context(), attentionID(item.ID, p.Boundary), item.OrchestratorID, "[AO project work queue: review feedback — NO ACTION NEEDED]\nold notice")
 	if err != nil {
 		t.Fatal(err)
 	}
+	release, current, err := s.QueueNoticeGate(t.Context(), work)
+	if err != nil || current {
+		t.Fatal("legacy attention may be redelivered without an owner", err)
+	}
+	release()
 	if rt.AttentionScheduled(t.Context(), item, p.Boundary) {
 		t.Fatal("informational notice used as an actionable receipt")
 	}
-	if err := rt.NotifyAttention(t.Context(), item, p); !errors.Is(err, errRecoveryPending) {
+	if err := rt.notifyAttention(t.Context(), item, p); !errors.Is(err, errRecoveryPending) {
 		t.Fatal(err)
 	}
 	if !rt.AttentionScheduled(t.Context(), item, p.Boundary) {

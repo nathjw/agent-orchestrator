@@ -1,3 +1,4 @@
+import { implementationLabel } from "../../../../packages/product-ui/src/workflow-default";
 import { presentationText } from "../lib/workflow-outputs";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { WorkflowChoices } from "../lib/workflow-choices";
@@ -15,13 +16,14 @@ type Props = {
 	value: string;
 	onChange: (ref: string) => void;
 	placeholder?: string;
+ defaultRef?: string;
 	compact?: boolean;
 	disabled?: boolean;
 	allowReselect?: boolean;
 	status?: string;
 };
 
-export function WorkflowPicker({ catalogue, choices, label, value, onChange, disabled, compact, placeholder, status, allowReselect }: Props) {
+export function WorkflowPicker({ defaultRef, catalogue, choices, label, value, onChange, disabled, compact, placeholder, status, allowReselect }: Props) {
 	const [open, setOpen] = useState(false);
 	const [unavailable, showUnavailable] = useState(false);
 	const [history, setHistory] = useState("");
@@ -37,17 +39,17 @@ export function WorkflowPicker({ catalogue, choices, label, value, onChange, dis
 	const issues = [current?.definition.family?.archived && "Archived", current?.blocked].filter(Boolean).join(" · ");
 	const hint = status || issues || (value && !current ? "Missing" :
 		latest && !latest.blocked && !latest.manual && latest.version > version ? "v" + latest.version + " available" : "");
-	const name = value ? current?.name || workflowName(value) : placeholder ?? "Default";
+	const name = value === defaultRef ? implementationLabel : value ? current?.name || workflowName(value) : placeholder ?? "Default";
 	const duplicate = (names.get(name.toLowerCase()) ?? 0) > 1;
 	const query = search.trim().toLowerCase();
 	const exact = query.includes("@");
 	const precise = byRef.has(search.trim());
-	const showDefault = !placeholder && !history && "default".includes(query);
+	const showDefault = !defaultRef && !placeholder && !history && "default".includes(query);
 	const visible = (open ? families : []).flatMap(({ best, versions }) => {
 		if ((history && history !== best.id) || (!query && !history && !unavailable && best.blocked)) return [];
 		const rows = history || exact ? versions : [best];
 		return rows.filter(row => exact ? (precise ? row.ref === search.trim() : row.ref.toLowerCase() === query) :
-			[row.ref, row.name, row.origin, row.description, "v" + row.version].join(" ").toLowerCase().includes(query))
+			[row.ref, row.name, row.ref === defaultRef && implementationLabel, row.origin, row.description, "v" + row.version].join(" ").toLowerCase().includes(query))
 			.map(row => ({ row, best, versions }));
 	});
 	useLayoutEffect(() => {
@@ -82,7 +84,7 @@ export function WorkflowPicker({ catalogue, choices, label, value, onChange, dis
 					className={"flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-foreground hover:bg-muted disabled:opacity-70 " +
 						(compact ? "max-w-64 text-xs" : "max-w-96 border border-border bg-background text-sm")}>
 					<span className="min-w-0 flex-1 truncate text-left">{name}{duplicate && current && " · " + (current.origin === "Built-in" ? current.origin : current.id)}</span>
-					{!!version && <span className="text-xs text-muted-foreground">v{version}</span>}
+					{value !== defaultRef && !!version && <span className="text-xs text-muted-foreground">v{version}</span>}
 					<ChevronsUpDown className="size-3.5 shrink-0" />
 				</button>
 			</PopoverTrigger>
@@ -124,7 +126,7 @@ export function WorkflowPicker({ catalogue, choices, label, value, onChange, dis
 						<button className={style} type="button" disabled={!!row.blocked} aria-pressed={row.ref === value}
 							value={row.ref} onClick={() => select(row.ref)}>
 							<span className="min-w-0 flex-1">
-								<span className="font-medium">{history ? "Version " + row.version : row.name}</span>
+								<span className="font-medium">{history ? "Version " + row.version : row.ref === defaultRef ? implementationLabel : row.name}</span>
 								<span className="ml-1.5 text-xs text-muted-foreground">{history ? row.ref : row.origin}</span>
 								<span className="block text-xs text-muted-foreground">
 									{row.blocked || row.manual || (history ? row === best ? "Latest compatible" : row.ref === value ? "Current selection" : "Published" : row.description)}
@@ -134,7 +136,7 @@ export function WorkflowPicker({ catalogue, choices, label, value, onChange, dis
 								{!history && <span className="block text-xs text-muted-foreground">{row.ref}</span>}
 							</span>
 							{row.ref === value && <Check className="size-4 shrink-0" />}
-							{!history && <span className="rounded bg-muted px-1.5 text-xs">v{row.version}</span>}
+							{!history && row.ref !== defaultRef && <span className="rounded bg-muted px-1.5 text-xs">v{row.version}</span>}
 						</button>
 						{catalogue && !row.blocked && <PlanningAgentSettings definition={row.definition} catalogue={catalogue} />}
 						{!history && versions.length > 1 && <button type="button" className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground hover:underline"

@@ -1,3 +1,4 @@
+import { effectiveWorkflow, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { BriefEditor } from "./BriefEditor";
@@ -40,7 +41,7 @@ function PublishedEntry({ project, nav, definition, disabled }: Pick<Props, "pro
 	const [settings, save] = useSettings(project, origin);
 	const [drafts, list] = usePublishedDrafts(project);
 	const existing = drafts.includes(ref);
-	const resume = existing && "Continue draft · " + (settings.workflowRef || "Default workflow");
+	const resume = existing && "Continue draft · " + workflowLabel(settings);
 	const detail = [purpose(definition), requirements(definition), resume].filter(Boolean);
 	return <button className="ghost published-entry" data-anchor={ref} aria-label={resume || "Use " + ref}
 		aria-description={[workflowName(definition), types[taskType], ...detail].join(" · ")}
@@ -306,7 +307,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		}
 	}
 
-	const workflow = settings.workflowRef || "Default workflow";
+	const taskSummary = effectiveWorkflow(settings) === implementationRef
+		? workflowLabel(settings)
+		: types[settings.taskType] + " · " + workflowLabel(settings);
 	const notices = <>
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
 		{!writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
@@ -331,7 +334,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
-		settingsSummary={types[settings.taskType] + " · " + workflow + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
+		settingsSummary={taskSummary + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
 		sections={launchSections({ mode: "direct", scope, settings, options, memory, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
@@ -339,7 +342,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			<button className="ghost" disabled={!client || config.loading} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
 			<strong>{projectLabel} · {project}</strong>
 			<small>{host.label} · {host.address} · {connection(host)}</small>
-			<small>{types[settings.taskType]} · {workflow} · Chat</small>
+			<small>{taskSummary} · Chat</small>
 			<small>Close keeps this draft on your phone.</small>
 			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 		</>}

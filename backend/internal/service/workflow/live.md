@@ -1,17 +1,17 @@
-# Project workflows and opt-in verification
+# Project workflows and launch verification
 
 See [Implementation acceptance](pilot.md) for the built-in Implementation scenario, isolated
-daemon restart and provider checklist. The default switch remains deferred.
+daemon restart and provider checklist. Implementation uses the workflow engine by default.
 
 ## Launch and inspect
 
 Use a scratch daemon with its own data directory, run file, home, port and
 disposable project. Check the host identity before submitting work. Use
-[the composer or CLI](../../../../docs/workflows.md#try-the-implementation-workflow-engine).
-The normal opt-out is to omit the reference on the next creation. The update removes incompatible workflow state before recovery.
+[the composer or CLI](../../../../docs/workflows.md#implementation-v1-default).
+Omit the reference to exercise default resolution. Verify the saved owner before and after restart.
 
 * Read `GET /api/v1/task-types` on the selected host. The Implementation
-  entry advertises `workflowRefs`. Send `workflowRef: "ao.implementation@1"`
+  entry advertises `workflowRefs`. Compare omission with `workflowRef: "ao.implementation@1"`
   alongside the task type on `POST /api/v1/sessions` or
   `POST /api/v1/orchestrators/delegate`. The task type can still be omitted.
   Keep the same client request ID only for an exact replay.

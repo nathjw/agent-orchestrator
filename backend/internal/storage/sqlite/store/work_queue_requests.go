@@ -119,11 +119,19 @@ func (s *Store) WorkQueueContinuation(ctx context.Context, id string) (string, b
 }
 
 func checkQueueContinuation(ctx context.Context, q *gen.Queries, item string) error {
-	obsolete, err := q.ObsoleteQueueSelection(ctx, item)
+	row, err := q.GetWorkQueueItem(ctx, item)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Informational notifications may reference a non-admitted item.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if obsolete {
+	current, err := itemFromGen(row)
+	if err != nil {
+		return err
+	}
+	if current.ObsoleteAgents || current.Settings.UnboundImplementation() {
 		return domain.ErrWorkQueueConflict
 	}
 	return nil
@@ -277,8 +285,16 @@ func (s *Store) GetWorkQueuePause(ctx context.Context, item string) (domain.Work
 func (s *Store) AdvanceWorkQueueEpoch(ctx context.Context, project domain.ProjectID, now time.Time) (domain.ProjectWorkQueue, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	row, err := s.qw.AdvanceWorkQueueEpoch(ctx, gen.AdvanceWorkQueueEpochParams{ProjectID: string(project), UpdatedAt: now})
-	return workQueueFromGen(row), err
+	var out domain.ProjectWorkQueue
+	err := s.inTx(ctx, "advance queue epoch", func(q *gen.Queries) error {
+		if err := q.CarryImplementationShutdownPauses(ctx, string(project)); err != nil {
+			return err
+		}
+		row, err := q.AdvanceWorkQueueEpoch(ctx, gen.AdvanceWorkQueueEpochParams{ProjectID: string(project), UpdatedAt: now})
+		out = workQueueFromGen(row)
+		return err
+	})
+	return out, err
 }
 
 // ClearWorkQueuePause consumes a snapshot only after restoration has succeeded.

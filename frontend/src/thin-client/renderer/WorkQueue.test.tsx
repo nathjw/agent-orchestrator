@@ -1,3 +1,4 @@
+import { launchClient } from "../../renderer/components/workflow-picker.test-support";
 import { useState } from "react";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { useSelectedAgent } from "../../renderer/lib/task-agent-selection";
@@ -21,7 +22,7 @@ import * as attachmentHooks from "../../renderer/hooks/useFileAttachments";
 const mocks=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),put:vi.fn(),delete:vi.fn(),connected:true,history:undefined as unknown as ReturnType<typeof createHashHistory>}));
 vi.mock("../../renderer/hooks/useHostConnection",()=>({useConnectedHosts:()=>["host"],useHostConnection:()=>({baseUrl:mocks.connected?"http://fixture.localhost":undefined})}));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery",()=>({useAgentReadinessQuery:()=>({data:{agents:[]}})}));
-vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>{if(!mocks.connected)throw new Error("Host is not connected");return {GET:mocks.get,POST:mocks.post,PUT:mocks.put,DELETE:mocks.delete};}}));
+vi.mock("../../renderer/lib/host-clients",()=>({clientForSessionHost:()=>{if(!mocks.connected)throw new Error("Host is not connected");return {...launchClient(mocks.get,mocks.post),PUT:mocks.put,DELETE:mocks.delete};}}));
 vi.mock("@tanstack/react-router",async(original)=>({...await original<typeof import("@tanstack/react-router")>(),useRouter:()=>({history:mocks.history}),Link:({children,params}:{children:React.ReactNode;params:{sessionId:string}})=><a href={`#task/${params.sessionId}`}>{children}</a>}));
 vi.mock("../../renderer/components/CreateProjectAgentSheet",()=>({RequiredAgentField:({label,value}:{label:string;value:string})=><span aria-label={label}>{value}</span>}));
 vi.mock("../../renderer/components/settings/ProjectAgentRoleControls",()=>({AgentModelField:()=>null,InheritReviewerDefaults:({children}:{children:React.ReactNode})=>children}));
@@ -151,7 +152,7 @@ it("allows both automatic defaults to be disabled for a new item",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
  await user.click(dialog.getByRole("checkbox",{name:"Automatic review"}));await user.click(dialog.getByRole("checkbox",{name:"Auto merge"}));
  await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement with manual review and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
- expect(mocks.post.mock.calls[0][1].body.settings).toEqual({...settings,autoReview:false,autoMerge:false});
+ expect(mocks.post.mock.calls[0][1].body.settings).toEqual({...settings,workflowRef:"ao.implementation@1",autoReview:false,autoMerge:false});
 });
 it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{autoReview:false}])("preserves and edits a pending item's saved choices: %j",async(saved)=>{
  const item={...make("first"),prompt:"Saved brief",settings:{...settings,...saved,autoMerge:saved.autoMerge},revision:7};
@@ -159,7 +160,7 @@ it.each([{autoReview:false,autoMerge:false},{autoReview:true,autoMerge:true},{au
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
  const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));const review=dialog.getByRole("checkbox",{name:"Automatic review"});if(saved.autoReview)expect(review).toBeChecked();else expect(review).not.toBeChecked();
  const option=dialog.getByRole("checkbox",{name:"Auto merge"});if(saved.autoMerge)expect(option).toBeChecked();else expect(option).not.toBeChecked();await user.click(review);await user.click(option);await user.click(dialog.getByRole("button",{name:"Save changes"}));
- expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({revision:7,settings:{...settings,autoReview:!saved.autoReview,autoMerge:!saved.autoMerge}})}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({revision:7,settings:{...settings,workflowRef:"ao.implementation@1",autoReview:!saved.autoReview,autoMerge:!saved.autoMerge}})}));
  expect(mocks.post).not.toHaveBeenCalled();
 });
 it("labels completed automatic work as Merged while retaining cancellation labels",()=>{
@@ -358,6 +359,13 @@ data.items=[make("first",{draft:saved,revision:7})];
  mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item options: Implement first"}));
  await user.click(screen.getByRole("menuitem",{name:saved?"Mark as pending":"Mark as draft"}));
+ if(saved){
+ const editor=within(await screen.findByRole("dialog",{name:"Work item"}));
+ await waitFor(()=>expect(editor.getByRole("button",{name:"Save changes"})).toBeEnabled());
+ await user.click(editor.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put.mock.calls[0][1].body).toMatchObject({revision:7,draft:false,workflowReaderKey:"checked",settings:{workflowRef:"ao.implementation@1"}});
+ return;
+ }
  await waitFor(()=>expect(mocks.put).toHaveBeenCalled());
  expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId:"p",itemId:"first"}},body:{title:item.title,prompt:item.prompt,laneId:item.laneId,settings,draft:!saved,revision:7}});
 });
@@ -816,7 +824,7 @@ it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s an
  data.items=[item];
  mocks.get.mockImplementation(async(path:string)=>{
   if(path==="/api/v1/task-types")return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
-  if(path.endsWith("/workflows"))return {data:{examples:[],templates: [],replacement:"{}",definitions:[{ref:workflowRef,published:true,taskType:"implementation",document:"{}",source:"{}"}]}};
+  if(path.endsWith("/workflows"))return {data:{launchInputs:true,launchChecks:true,examples:[],templates: [],replacement:"{}",definitions:[{ref:workflowRef,revision:0,published:true,taskType:"implementation",document:"{}",source:"{}"}]}};
   return {data:path.includes("/items/")?{item}:data};
  });
  const user=await setup();
@@ -826,11 +834,11 @@ it.each(["ao.implementation@1","team.build@1"])("shows an agent's proposed %s an
  expect(workflow).toHaveValue(workflowRef);
  expect(editor.getByRole("checkbox",{name:"Draft"})).toBeChecked();
  expect(mocks.put).not.toHaveBeenCalled();
- await pickWorkflow(user,workflow,"");
+ await pickWorkflow(user,workflow,"ao.implementation@1");
  await user.click(editor.getByRole("button",{name:"Save changes"}));
  const body=mocks.put.mock.calls[0][1].body;
  expect(body).toMatchObject({draft:true,revision:1,settings:{autoReview:true,autoMerge:true}});
- expect(body.settings.workflowRef).toBeUndefined();
+ expect(body.settings.workflowRef).toBe("ao.implementation@1");
  expect(body.settings.workflowSnapshot).toBeUndefined();
 });
 

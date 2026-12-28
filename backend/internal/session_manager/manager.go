@@ -1056,7 +1056,9 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
 	}
 	defer m.DispatchGate.Leave()
-	if err := cfg.TaskType.ValidateWorkflow(cfg.WorkflowRef); err != nil {
+	selection, err := (flow.Selection{Task: cfg.TaskType, Ref: cfg.WorkflowRef}).ForRoot(cfg.Kind, cfg.TaskParentID)
+	cfg.WorkflowRef = selection.Ref
+	if err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	if cfg.WorkflowRef != "" && (cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || cfg.CoordinationRequestID != "") {
@@ -1385,6 +1387,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnPrompt, err)
 			}
 		}
+		reportedBrief := deferInput
 		deferInput = &brief
 		// All three launch paths use the same commit point. A replayable
 		// client request must already have its durable first-turn decision.
@@ -1392,6 +1395,9 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			if cfg.WorkflowLaunch.RequestID != "" {
 				brief = cfg.WorkflowLaunch.Brief
 				assign = true
+			}
+			if reportedBrief != nil {
+				*reportedBrief = brief
 			}
 			return writer.ProvisionWorkflow(context.WithoutCancel(ctx), id, brief, assign)
 		}
@@ -1712,7 +1718,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		if err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
-		if cfg.AutomationRunID != nil {
+		if cfg.AutomationRunID != nil && cfg.WorkflowRef == "" {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 			}
@@ -1724,6 +1730,9 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 		if cfg.ClientRequestID != "" || cfg.WorkflowRef != "" {
 			if err := commitLaunch(ctx, id); err != nil {
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
+			}
+			if cfg.AutomationRunID != nil {
+				rec.AutomationLaunchCompleted = true
 			}
 		}
 		namingHandedOff = true
@@ -1958,7 +1967,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
 	}
-	if cfg.AutomationRunID != nil {
+	if cfg.AutomationRunID != nil && cfg.WorkflowRef == "" {
 		if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}

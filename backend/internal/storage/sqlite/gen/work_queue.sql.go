@@ -77,9 +77,31 @@ func (q *Queries) CancelCompletedWorkQueueFollowup(ctx context.Context, arg Canc
 	return result.RowsAffected()
 }
 
+const carryImplementationShutdownPauses = `-- name: CarryImplementationShutdownPauses :exec
+UPDATE work_queue_pauses
+SET generation=generation+1, snapshot_json=json_set(snapshot_json,'$.generation',generation+1)
+WHERE generation>0 AND json_extract(snapshot_json,'$.generation')=generation
+ AND (item_id,generation) IN (
+   SELECT i.id,q.generation FROM work_queue_items i
+   JOIN project_work_queues q ON q.project_id=i.project_id
+   WHERE q.project_id=?1 AND q.running=1
+    AND i.state='in_progress' AND i.phase='paused' AND i.cancel_requested=0
+    AND COALESCE(json_extract(i.settings_json,'$.taskType'),'') IN ('','implementation')
+    AND COALESCE(json_extract(i.settings_json,'$.workflowRef'),'')=''
+    AND COALESCE(json_extract(i.settings_json,'$.workflowSnapshot'),'')=''
+ )
+`
+
+// Only daemon shutdown advances the epoch without changing intent. Carry
+// current captures atomically with that advance, never across Stop/Start.
+func (q *Queries) CarryImplementationShutdownPauses(ctx context.Context, projectID string) error {
+	_, err := q.db.ExecContext(ctx, carryImplementationShutdownPauses, projectID)
+	return err
+}
+
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
-WHERE (COALESCE(json_extract(settings_json,'$.workflowRef'),'')='' OR (work_queue_items.id=?4 AND revision=?5))
+WHERE work_queue_items.id=?4 AND revision=?5
  AND id=(SELECT c.id FROM work_queue_start_candidates c
  WHERE c.project_id=?6 AND c.pr_review_enabled=CAST(?7 AS BOOLEAN)
  ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING id, project_id, lane_id, position, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id, parallelisable, obsolete_agents, prompt
@@ -1456,18 +1478,6 @@ func (q *Queries) NextWorkQueueItemPosition(ctx context.Context, laneID string) 
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
-}
-
-const obsoleteQueueSelection = `-- name: ObsoleteQueueSelection :one
-SELECT EXISTS(SELECT 1 FROM work_queue_items WHERE id=? AND obsolete_agents)
-`
-
-// Informational notices can have queue metadata without an admitted item.
-func (q *Queries) ObsoleteQueueSelection(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, obsoleteQueueSelection, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const recordWorkQueueDraftMutation = `-- name: RecordWorkQueueDraftMutation :exec

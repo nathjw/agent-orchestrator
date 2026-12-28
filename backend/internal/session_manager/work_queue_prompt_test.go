@@ -87,9 +87,9 @@ func TestQueueSpawnAttachmentBytesAndLaunchFences(t *testing.T) {
 	if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
 		t.Fatal(err)
 	}
-	item := domain.WorkQueueItem{ID: "wq-files", ProjectID: "p", OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4, Name: "spec.txt"}}}
+	item := domain.WorkQueueItem{ID: "wq-files", Settings: domain.WorkQueueSettings{TaskType: domain.TaskPlanning}, ProjectID: "p", OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4, Name: "spec.txt"}}}
 	m.store = queuePromptStore{fakeStore: st, found: true, item: item}
-	cfg := ports.SpawnConfig{ClientRequestID: "work:queue-lead-wq-files", ProjectID: "p", ParentSessionID: "orchestrator", Kind: domain.KindWorker}
+	cfg := ports.SpawnConfig{TaskType: domain.TaskPlanning, ClientRequestID: "work:queue-lead-wq-files", ProjectID: "p", ParentSessionID: "orchestrator", Kind: domain.KindWorker}
 	cfg.WorkflowRef = "team.research@1"
 	files, err := m.queueSpawnAttachments(t.Context(), cfg)
 	if err != nil || len(files) != 1 || string(files[0].Data) != "spec" {
@@ -148,9 +148,9 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 			if err := m.attachments.ForWorkQueue().PutCanonical(t.Context(), "wq-files", name, []byte("spec")); err != nil {
 				t.Fatal(err)
 			}
-			item := domain.WorkQueueItem{ID: "wq-files", ProjectID: chatTestProject, OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4}}}
+			item := domain.WorkQueueItem{ID: "wq-files", Settings: domain.WorkQueueSettings{TaskType: domain.TaskPlanning}, ProjectID: chatTestProject, OrchestratorID: "orchestrator", State: "in_progress", Attachments: []domain.WorkQueueAttachment{{Path: name, Bytes: 4}}}
 			m.store = queuePromptStore{fakeStore: st, found: true, item: item}
-			cfg := asyncChatSpawnConfig("")
+			cfg := planningChatSpawnConfig("")
 			cfg.Async = async
 			cfg.ClientRequestID = "work:queue-lead-wq-files"
 			cfg.ParentSessionID = "orchestrator"

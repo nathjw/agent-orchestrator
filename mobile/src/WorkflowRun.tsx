@@ -1,3 +1,4 @@
+import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
 import { HeaderOptions, Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -254,7 +255,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 						</details>)}
 					{!historyOnly && <div><strong>Pinned sequence</strong><Sequence view={view} /></div>}
 					<details><summary>Run details and files</summary>
-						<p>{run.workflowRef} · Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
+						<p>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef} · Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
 						<p>Snapshot {run.snapshot}</p>
 						{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
 						<WorkflowFiles row={lead} client={client} host={host} run={history.run} />

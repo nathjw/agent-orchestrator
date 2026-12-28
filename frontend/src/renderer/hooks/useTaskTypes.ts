@@ -35,7 +35,7 @@ export function useCatalogue(hostId?: string, projectId?: string, enabled = true
 		queryKey: connection === undefined
 			? ["workflow-catalogue", hostId, projectId]
 			: ["workflow-catalogue", hostId, projectId, connection],
-		enabled: enabled && !!hostId && !!projectId,
+		enabled: enabled && !!projectId,
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/workflows", {
@@ -94,7 +94,7 @@ export function workflowFields(value: WorkflowLaunchFields): WorkflowLaunchField
 	const pin = value.workflowRef ? { workflowRef: value.workflowRef, workflowReaderKey: value.workflowReaderKey } : {};
 	const taskType = value.taskType ?? "implementation";
 	if (taskType === "implementation") return value.workflowRef
-		? { ...pin, workflowPublisher: value.workflowPublisher, workflowPanelKey: value.workflowPanelKey }
+		? { ...pin, ...(value.workflowPublisher && { workflowPublisher: value.workflowPublisher }), ...(value.workflowPanelKey && { workflowPanelKey: value.workflowPanelKey }) }
 		: {};
 	if (taskType === "planning")
 		return {

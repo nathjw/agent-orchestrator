@@ -1,6 +1,7 @@
 package workqueue
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -116,9 +117,30 @@ func TestWorkflowObsoleteQueueFollowup(t *testing.T) {
 }
 
 func TestWorkflowObsoleteQueueClaim(t *testing.T) {
+	checkFencedQueueClaim(t, upgradeObsoleteQueue, "Obsolete workflow agents")
+}
+
+func unbindLegacyItem(t *testing.T, dir, id string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec("UPDATE work_queue_items SET settings_json=json_remove(settings_json,'$.workflowRef','$.workflowSnapshot') WHERE id=?", id)
+	require.NoError(t, err)
+}
+
+func TestUnboundImplementationClaim(t *testing.T) {
+	checkFencedQueueClaim(t, unbindLegacyItem, "Cancel")
+}
+
+func checkFencedQueueClaim(t *testing.T, upgrade func(*testing.T, string, string), diagnostic string) {
+	t.Helper()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s, st, rt := fixtureAt(t, dir)
+	s.d.Defaults = func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+		return settingsFixture(), nil
+	}
 	first := add(t, s, "first", view(t, s).Lanes[0].ID)
 	start(t, s)
 	claimed, ok, err := st.ClaimWorkQueueItem(ctx, "p", "attempt", "dispatch", time.Now())
@@ -130,9 +152,11 @@ func TestWorkflowObsoleteQueueClaim(t *testing.T) {
 	other, err := s.AddLane(ctx, "p", "Independent")
 	require.NoError(t, err)
 	ready := add(t, s, "ready", other.ID)
+	require.Equal(t, domain.ImplementationWorkflow, ready.Settings.WorkflowRef)
+	require.NotEmpty(t, ready.Settings.WorkflowSnapshot)
 
 	// Simulate exit after the atomic claim, before starting the lead.
-	upgradeObsoleteQueue(t, dir, first.ID)
+	upgrade(t, dir, first.ID)
 	s = New(s.d)
 	require.NoError(t, s.Recover(ctx))
 	sweep(t, s, 5)
@@ -145,10 +169,88 @@ func TestWorkflowObsoleteQueueClaim(t *testing.T) {
 	require.Equal(t, claimed.Attempt, current.Attempt)
 	require.Equal(t, claimed.DispatchID, current.DispatchID)
 	require.Empty(t, current.LeadSessionID)
-	require.Contains(t, current.Error, "Obsolete workflow agents")
+	require.Contains(t, current.Error, diagnostic)
+	require.NotContains(t, rt.work, domain.WorkQueueLeadRequestID(first.ID))
 	require.Equal(t, 1, rt.launches)
 	require.NoError(t, s.Cancel(ctx, "p", current.ID, current.Revision))
 	sweep(t, s, 5)
 	require.Equal(t, "cancelled", read(t, s, first.ID).Outcome)
 	require.Equal(t, "running", read(t, s, same.ID).Phase)
+}
+
+func TestUnboundImplementationRecoveryCannotContinue(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, st, rt, co, d, item, root := ownedInputFixtureAt(t, dir, settingsFixture())
+	rt.Sessions = &followupSessions{store: st, caller: item.OrchestratorID, lead: root.TargetSessionID}
+	sweep(t, s, 2)
+	item = read(t, s, item.ID)
+	require.Equal(t, "running", item.Phase)
+	turn := d.turns[domain.CoordinationWorkDeliveryID(root.ID)]
+	require.NoError(t, st.SettleTurn(ctx, turn.conversation, turn.provider, domain.TurnStateInterrupted, "", time.Now()))
+	unbindLegacyItem(t, dir, item.ID)
+	sent := d.submits
+	s = New(s.d)
+	require.NoError(t, s.Recover(ctx))
+	sweep(t, s, 3)
+	require.NoError(t, co.RunOnce(ctx))
+	_, linked, err := st.WorkQueueContinuation(ctx, root.ID)
+	require.NoError(t, err)
+	require.False(t, linked)
+	require.Equal(t, sent, d.submits)
+	receipt, err := co.Get(ctx, root.ID)
+	require.NoError(t, err)
+	require.Equal(t, "interrupted", receipt.Outcome)
+	current := read(t, s, item.ID)
+	generation := view(t, s).Queue.Generation
+	require.ErrorIs(t, rt.Resume(ctx, current, generation), errRecoveryPending)
+	_, err = co.TrackQueueInput(ctx, "queue-retry-unbound", current.LeadSessionID, "continue", queueFollowupMetadata(current, "queue-retry-unbound", "continue"))
+	require.ErrorIs(t, err, domain.ErrWorkQueueConflict)
+	require.Zero(t, current.ResumeGeneration)
+	require.Equal(t, root.TargetSessionID, current.LeadSessionID)
+}
+
+func TestUnboundImplementationChatReceipt(t *testing.T) {
+	for _, id := range []string{"queue-retry-test", "queue-resume-test", "queue-resume-missing"} {
+		t.Run(id, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			s, st, _, co, d, item, root := ownedInputFixtureAt(t, dir, settingsFixture())
+			sweep(t, s, 2)
+			item = read(t, s, item.ID)
+			finishOwnedInput(t, co, d, root, domain.TurnStateCompleted)
+			w, err := co.TrackQueueInput(ctx, id, item.LeadSessionID, "continue", queueFollowupMetadata(item, id, "continue"))
+			require.NoError(t, err)
+			_, err = st.BeginCoordinationDispatch(ctx, id, domain.SessionModeChat, "", time.Now())
+			require.NoError(t, err)
+			// The old sender may have committed a Chat turn before recording acceptance.
+			key := domain.CoordinationWorkDeliveryID(id)
+			if id != "queue-resume-missing" {
+				require.NoError(t, d.Submit(ctx, item.LeadSessionID, "continue", key, w.CallerSessionID, w.MessageMetadata))
+				turn := d.turns[key]
+				require.NoError(t, st.SettleTurn(ctx, turn.conversation, turn.provider, domain.TurnStateCompleted, "", time.Now()))
+			}
+			unbindLegacyItem(t, dir, item.ID)
+			sent := d.submits
+			for range 2 {
+				require.NoError(t, co.Process(ctx, id))
+			}
+			receipt, err := co.Get(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, sent, d.submits)
+			turn, found := d.turns[key]
+			if id == "queue-resume-missing" {
+				require.False(t, found)
+				require.Equal(t, "dispatching", receipt.Phase)
+				require.Nil(t, receipt.AcceptedAt)
+				return
+			}
+			require.True(t, found)
+			require.NotNil(t, receipt.AcceptedAt)
+			require.Equal(t, "finished", receipt.Phase)
+			require.Equal(t, "completed", receipt.Outcome)
+			require.Equal(t, turn.provider, receipt.TargetTurnID)
+			require.Equal(t, "unavailable", receipt.WakeState)
+		})
+	}
 }

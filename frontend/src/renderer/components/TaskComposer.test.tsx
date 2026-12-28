@@ -1,3 +1,5 @@
+import { TaskWorkflowFields } from "./TaskWorkflowFields";
+import { launchClient } from "./workflow-picker.test-support";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixtureTemplates } from "../lib/workflow-fixtures.test-support";
@@ -82,7 +84,7 @@ vi.mock("../lib/api-client", () => ({
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
+	clientForSessionHost: (host?: string) => ({ ...launchClient(host ? h.remoteGet : h.get, host ? h.remotePost : h.post) }),
 	clientForHost: (host: string) => host === "settings-fixture" ? { GET: h.get } : { GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete },
 	connectedHosts: () => h.connectedHostIds,
 	connectionRevisionForHost: () => h.connectionRevision,
@@ -240,6 +242,7 @@ describe("TaskComposer", () => {
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
 		await waitForTaskReady();
 		fireEvent.change(task(), { target: { value: "Fix branch conflict" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		const choose = await screen.findByRole("button", { name: "Choose new branch" });
 		expect(choose).toBeDisabled();
@@ -295,6 +298,7 @@ describe("TaskComposer", () => {
 		h.post.mockResolvedValueOnce({ error: { code: "UNSUPPORTED_EFFORT", message: "unsupported" } });
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await screen.findByRole("button", { name: "Effort" });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		expect(await screen.findByText("The saved effort is unavailable. The agent default is selected. Review it and start again.")).toBeInTheDocument();
 		expect(h.post).toHaveBeenCalledTimes(1);
@@ -375,6 +379,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(startTask()).toBeEnabled());
 		expect(screen.queryByText("No agent is ready on this host. Configure one there first.")).not.toBeInTheDocument();
 		fireEvent.change(task(), { target: { value: "Fix the issue" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("remote-task"));
 		expect(h.remotePost).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
@@ -404,6 +409,7 @@ describe("TaskComposer", () => {
 		render(<Wrap><TaskComposer hostId="box-a" projectId="project-a" onCreated={vi.fn()} /></Wrap>);
 		await waitForTaskReady();
 		fireEvent.change(task(), { target: { value: "Fix it" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await screen.findByText("response lost");
 		fireEvent.click(startTask());
@@ -562,6 +568,7 @@ describe("TaskComposer", () => {
 		fireEvent.click(await screen.findByLabelText("Agent"));
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("GPT-6-Astra");
 		fireEvent.change(task(), { target: { value: "Remember this setup" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body.harness).toBe("codex");
@@ -599,6 +606,7 @@ describe("TaskComposer", () => {
 		await userEvent.click(model);
 		await userEvent.click(await screen.findByRole("menuitem", { name: "GPT-5.5" }));
 		fireEvent.change(task(), { target: { value: "Remember this project setup" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body.model).toBe("gpt-5.5");
@@ -638,6 +646,7 @@ describe("TaskComposer", () => {
 		await userEvent.click(model);
 		await userEvent.click(await screen.findByRole("menuitem", { name: "GPT-5.5" }));
 		fireEvent.change(task(), { target: { value: "This spawn will fail" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		expect(await screen.findByText("Could not start task")).toBeInTheDocument();
@@ -711,6 +720,7 @@ describe("TaskComposer", () => {
 
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		expect(screen.queryByText("Project id failed storage-path validation")).not.toBeInTheDocument();
+		await waitForTaskReady();
 		expect(screen.getByText("Start task")).toBeEnabled();
 	});
 
@@ -727,6 +737,7 @@ describe("TaskComposer", () => {
 
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		fireEvent.change(task(), { target: { value: "Research release options" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("standalone-1"));
@@ -759,6 +770,7 @@ describe("TaskComposer", () => {
   if(autoMerge) await userEvent.setup().click(screen.getByRole("checkbox",{name:"Auto Merge PRs"}));
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		fireEvent.change(task(), { target: { value: "Research release options" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("standalone-1"));
@@ -838,6 +850,7 @@ describe("TaskComposer", () => {
 		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
 
 		expect(await screen.findByRole("button", { name: "Effort" })).toHaveTextContent("High");
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() =>
@@ -1373,12 +1386,13 @@ describe("TaskComposer", () => {
 			target: { files: [new File([new Uint8Array([1, 2, 3])], "slow.txt", { type: "text/plain" })] },
 		});
 		fireEvent.change(task(), { target: { value: "Use the slow file" } });
-		await waitForTaskReady();
-		fireEvent.click(screen.getByText("Start task"));
+		expect(startTask()).toBeDisabled();
 
 		expect(h.post).not.toHaveBeenCalled();
 
 		await act(async () => finishRead());
+		await waitForTaskReady();
+		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body).toMatchObject({
 			attachments: [{ mimeType: "text/plain", data: "AQID" }],
@@ -1415,8 +1429,7 @@ describe("TaskComposer", () => {
 			target: { files: [new File([new Uint8Array([2])], "second.txt", { type: "text/plain" })] },
 		});
 		fireEvent.change(task(), { target: { value: "Use both files" } });
-		await waitForTaskReady();
-		fireEvent.click(screen.getByText("Start task"));
+		expect(startTask()).toBeDisabled();
 		expect(h.post).not.toHaveBeenCalled();
 
 		await act(async () => pendingReads.shift()?.());
@@ -1424,6 +1437,8 @@ describe("TaskComposer", () => {
 		expect(h.post).not.toHaveBeenCalled();
 		await act(async () => pendingReads.shift()?.());
 
+		await waitForTaskReady();
+		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body).toMatchObject({
 			attachments: [
@@ -1451,6 +1466,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(screen.queryByText("notes.txt")).not.toBeInTheDocument());
 
 		fireEvent.change(task(), { target: { value: "No attachment now" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
@@ -1500,6 +1516,7 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("example-model");
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		fireEvent.change(task(), { target: { value: "Do the thing" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith(
@@ -1574,6 +1591,7 @@ describe("TaskComposer", () => {
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={onCreated} /></Wrap>);
 		await waitForTaskReady();
 		fireEvent.change(task(), { target: { value: "Retry past a stale catalog" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("sess-after-refresh"));
@@ -1611,6 +1629,7 @@ describe("TaskComposer", () => {
 		);
 		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "opencode-v2"));
 		fireEvent.change(task(), { target: { value: "Use approval-less Chat" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		const fallback = await screen.findByRole("button", { name: "Start without approvals" });
@@ -1631,6 +1650,7 @@ describe("TaskComposer", () => {
 		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		fireEvent.change(task(), { target: { value: "Say hello" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 		expect(await screen.findByRole("alert")).toHaveTextContent("no session");
 	});
@@ -1668,6 +1688,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "codex"));
 
 		fireEvent.change(task(), { target: { value: "Ship it" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() =>
@@ -1949,6 +1970,7 @@ describe("TaskComposer", () => {
 
 		h.post.mockResolvedValueOnce({ data: { workerId: "sess-unreported-model" } });
 		fireEvent.change(task(), { target: { value: "Use the first model" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalled());
 		expect(h.post.mock.calls[0][1].body).toHaveProperty("model", "gpt-5");
@@ -1990,6 +2012,7 @@ describe("TaskComposer", () => {
 
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("GPT-5");
 		fireEvent.change(task(), { target: { value: "Use project default model" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
@@ -2094,6 +2117,7 @@ describe("TaskComposer", () => {
 		expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("menuitem", { name: "GPT-5.1" }));
 		fireEvent.change(task(), { target: { value: "Use the selected model" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() =>
@@ -2140,6 +2164,7 @@ describe("TaskComposer", () => {
 		expect(screen.queryByRole("menuitem", { name: "GPT Default" })).not.toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 		fireEvent.change(task(), { target: { value: "Use an offered model" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body).toMatchObject({ model: "gpt-other" });
@@ -2164,6 +2189,7 @@ describe("TaskComposer", () => {
 		const model = await screen.findByRole("button", { name: "Model" });
 		await waitFor(() => expect(model).toHaveTextContent("GPT Default"));
 		fireEvent.change(task(), { target: { value: "Use the default model" } });
+		await waitForTaskReady();
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
 		expect(h.post.mock.calls[0][1].body).toMatchObject({ model: "gpt-default" });
@@ -2336,6 +2362,7 @@ describe("TaskComposer", () => {
 		// The mode picker replaces the model picker once the catalog says it lists modes.
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Fast"));
 		fireEvent.change(task(), { target: { value: "Use the first mode" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
 		expect(h.post.mock.calls[0][1].body).toHaveProperty("model", "fast");
@@ -2480,6 +2507,7 @@ describe("TaskComposer draft choices", () => {
 		const effort = await screen.findByRole("button", { name: "Effort" });
 		await waitFor(() => expect(effort).toHaveTextContent("High"));
 		fireEvent.change(task(), { target: { value: "Keep my effort" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
 		expect(delegated()[0]).not.toHaveProperty("effort");
@@ -2521,6 +2549,7 @@ describe("TaskComposer draft choices", () => {
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT A"));
 		fireEvent.change(task(), { target: { value: "Untouched" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
 		expect(localStorage.getItem(PREFERENCES)).toBeNull();
@@ -2536,6 +2565,7 @@ describe("TaskComposer draft choices", () => {
 		fireEvent.click(screen.getByLabelText("Agent"));
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		fireEvent.change(task(), { target: { value: "Back on Codex" } });
+		await waitForTaskReady();
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
 		// Switching agents preserves this draft, without changing future defaults.
@@ -2675,7 +2705,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			h.remotePost.mockResolvedValue({ data: { session: { id: "standalone-defaults-test" } } });
 			h.ensureTargetedReadiness.mockResolvedValue(h.agentCatalog);
 			let launch!: ReturnType<typeof useTaskLaunch>;
-			function Launcher() { launch = useTaskLaunch({ projectId: "__standalone__", hostId: "box-a", taskParentId, taskAgentName: "Helper" }); return null; }
+			function Launcher() { launch = useTaskLaunch({ projectId: "__standalone__", hostId: "box-a", taskParentId, taskAgentName: "Helper" }); return launch.workflowControl ? <TaskWorkflowFields {...launch.workflowControl} /> : null; }
 			const first = render(<Wrap><Launcher /></Wrap>);
 			await waitFor(() => expect(launch.canSubmit).toBe(true));
 			act(() => launch.switchAgent("codex", { model: "local/deepseek", effort: "tiny" }));
@@ -2707,7 +2737,7 @@ describe("useTaskLaunch on the new chat page", () => {
 			let launch!: ReturnType<typeof useTaskLaunch>;
 			function Launcher() {
 				launch = useTaskLaunch({ projectId: "proj-1" });
-				return null;
+				return launch.workflowControl ? <TaskWorkflowFields {...launch.workflowControl} /> : null;
 			}
 			render(<Wrap><Launcher /></Wrap>);
 			await waitFor(() => expect(launch.canSubmit).toBe(true));
@@ -2746,7 +2776,7 @@ describe("useTaskLaunch on the new chat page", () => {
 		let task!: ReturnType<typeof useTaskLaunch>;
 		function Launcher() {
 			task = useTaskLaunch({ projectId: "proj-1" });
-			return <p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p>;
+			return <><TaskWorkflowFields {...task.workflowControl!} /><p>{task.preparedSessionId || "unprepared"}{task.canSubmit ? " ready" : ""}</p></>;
 		}
 		const { unmount } = render(<Wrap><Launcher /></Wrap>);
 		await screen.findByText("proj-1-7 ready");
@@ -2777,28 +2807,31 @@ describe("Chat launch permission capability boundary", () => {
 		});
 		h.post.mockResolvedValue({ data: { session: { id: "standalone-1" }, workerId: "proj-1-1" } });
 		let task!: ReturnType<typeof useTaskLaunch>;
-		function Launcher() { task = useTaskLaunch({ projectId }); return null; }
+		function Launcher() { task = useTaskLaunch({ projectId }); return task.workflowControl ? <TaskWorkflowFields {...task.workflowControl} /> : null; }
 		render(<Wrap><Launcher /></Wrap>);
 		await waitFor(() => expect(task.canSubmit).toBe(true));
 		act(() => task.switchAgent("codex"));
 		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "accept-edits" }));
 		expect(task.turnSettings.approvalMode).toBe("accept-edits");
 		const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
-		await act(async () => { await task.launch("supported permissions"); });
+		await waitFor(()=>expect(task.canSubmit).toBe(true));
+  await act(async () => { await task.launch("supported permissions"); });
 		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "accept-edits" }) }));
 		act(() => task.switchAgent("deepseek-harness"));
 		await waitFor(() => expect(task.agent.value).toBe("deepseek-harness"));
 		expect(task.approvalModes).toEqual(["default"]);
 		expect(task.turnSettings.approvalMode).toBe("default");
 		expect(task.launchSnapshot().approvalMode).toBe("default");
-		await act(async () => { await task.launch("hello"); });
+		await waitFor(()=>expect(task.canSubmit).toBe(true));
+  await act(async () => { await task.launch("hello"); });
 		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "default" }) }));
 		act(() => task.switchAgent("codex"));
 		await waitFor(() => expect(task.agent.value).toBe("codex"));
 		expect(task.approvalModes).toContain("auto");
 		expect(task.turnSettings.approvalMode).toBe("accept-edits");
 		act(() => task.chooseTurnSettings({ ...task.turnSettings, approvalMode: "auto" }));
-		await act(async () => { await task.launch("back on auto"); });
+		await waitFor(()=>expect(task.canSubmit).toBe(true));
+  await act(async () => { await task.launch("back on auto"); });
 		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "auto" }) }));
 	});
 });
@@ -2878,8 +2911,7 @@ describe("saved workflow creation", () => {
   expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",workflowReaderKey:"original",autoMerge:true});
   act(()=>task.workflowControl!.onChange({workflowRef:undefined}));
   await act(async()=>{await task.launch("Default");});
-  expect(delegated().at(-1)).not.toHaveProperty("workflowRef");
-  expect(delegated().at(-1)).not.toHaveProperty("workflowReaderKey");
+  expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",workflowReaderKey:"original"});
   act(()=>task.workflowControl!.onValidityChange(true, undefined, false, "different"));
   await act(async()=>{await task.launch("Retry",{replay:saved});});
   expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",workflowReaderKey:"original",autoMerge:true});
@@ -2925,7 +2957,7 @@ describe("saved workflow creation", () => {
  it("blocks a PR Review draft with a target when the host omits PR Review",async()=>{
   setupTypes(types.filter(option=>option.type!=="pr_review"));
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return task.workflowControl ? <TaskWorkflowFields {...task.workflowControl} /> : null;}
   render(<Wrap><Launcher/></Wrap>);
   act(()=>task.workflowControl!.onChange({taskType:"planning"}));
   await waitFor(()=>expect(task.canSubmit).toBe(true));
@@ -2937,7 +2969,7 @@ describe("saved workflow creation", () => {
  it("switches workflows without leaking automation, output or review targets and replays the saved choice",async()=>{
   setupTypes();
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return task.workflowControl ? <TaskWorkflowFields {...task.workflowControl} /> : null;}
   render(<Wrap><Launcher/></Wrap>);
   await waitFor(()=>expect(task.canSubmit).toBe(true));
   act(()=>task.autoMerge!.onChange(true));
@@ -2953,6 +2985,7 @@ describe("saved workflow creation", () => {
   act(()=>task.workflowControl!.onChange({taskType:"implementation"}));
   await act(async()=>{await task.launch("Retry the plan",{replay:saved});});
   expect(delegated().at(-1)).toMatchObject({taskType:"planning",requestedOutput:"plan",autoMerge:false});
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
   await act(async()=>{await task.launch("Implement");});
   expect(delegated().at(-1)).not.toHaveProperty("review");
   expect(delegated().at(-1)).not.toHaveProperty("requestedOutput");
@@ -2972,7 +3005,7 @@ describe("saved workflow creation", () => {
  });
  it("blocks specialized replay when the catalogue is unavailable and leaves task agents without a picker",async()=>{
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher({parent}:{parent?:string}){task=useTaskLaunch({projectId:"proj-1",taskParentId:parent});return null;}
+  function Launcher({parent}:{parent?:string}){task=useTaskLaunch({projectId:"proj-1",taskParentId:parent});return task.workflowControl ? <TaskWorkflowFields {...task.workflowControl} /> : null;}
   const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
   const view=render(<Wrap queryClient={cache}><Launcher/></Wrap>);
   await waitFor(()=>expect(task.canSubmit).toBe(true));
@@ -2993,7 +3026,7 @@ it("clears workflow drafts when switching hosts and projects",async()=>{
  });
  h.remotePost.mockResolvedValue({data:{workerId:"created"}});
  let current!:ReturnType<typeof useTaskLaunch>;
- function Launcher({host,project}:{host:string;project:string}){current=useTaskLaunch({projectId:project,hostId:host});return null;}
+ function Launcher({host,project}:{host:string;project:string}){current=useTaskLaunch({projectId:project,hostId:host});return current.workflowControl ? <TaskWorkflowFields {...current.workflowControl} /> : null;}
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<Wrap queryClient={cache}><Launcher host="box-a" project="proj-1"/></Wrap>);
  await waitFor(()=>expect(current.canSubmit).toBe(true));
@@ -3023,7 +3056,7 @@ it("defers related membership until launch and replays the same group on a fresh
  let launch!:ReturnType<typeof useTaskLaunch>;
  const related={projectId:"project-a",hostId:"box-a",sourceId:"old",sourceRevision:2,draftId:"new"};
  function Harness({projectId}:{projectId:string}){
-  launch=useTaskLaunch({projectId,hostId:"box-a",related});return null;
+  launch=useTaskLaunch({projectId,hostId:"box-a",related});return launch.workflowControl ? <TaskWorkflowFields {...launch.workflowControl} /> : null;
  }
  const {rerender}=render(<Wrap><Harness projectId="project-a"/></Wrap>);
  await waitFor(()=>expect(launch.canSubmit).toBe(true));
@@ -3159,7 +3192,7 @@ describe("related launch recovery", () => {
 			: { data: { taskPreparation: "token" } });
 		function Harness() {
 			launch = useTaskLaunch({ projectId: group.projectId, hostId: "box-a", related });
-			return launch.groupControl && <TaskGroupPicker {...launch.groupControl} disabled={launch.isSubmitting} />;
+			return <><TaskWorkflowFields {...launch.workflowControl!} />{launch.groupControl && <TaskGroupPicker {...launch.groupControl} disabled={launch.isSubmitting} />}</>;
 		}
 		render(<Wrap><Harness /></Wrap>);
 		await screen.findByRole("option", { name: "Release" });
@@ -3187,13 +3220,13 @@ describe("related launch recovery", () => {
 			await expect(launch.launch(brief, { replay })).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
 		});
 		expect(launch.canSubmit).toBe(false);
-		expect(screen.getByRole("combobox")).toBeDisabled();
+		expect(screen.getByRole("combobox", {name:"Task group"})).toBeDisabled();
 		expect(delegates()).toHaveLength(1);
 		expect(replay.taskGroup?.includeTaskId).toBe("old");
 		await userEvent.click(screen.getByRole("button", { name: "Continue without old" }));
 		await waitFor(() => expect(launch.canSubmit).toBe(true));
 		expect(delegates()).toHaveLength(1);
-		expect(screen.getByRole("combobox")).toHaveValue(group.id);
+		expect(screen.getByRole("combobox", {name:"Task group"})).toHaveValue(group.id);
 		h.remotePost.mockResolvedValue({ data: { workerId: "new" } });
 		await act(async () => { await launch.launch(brief); });
 		const request = delegates()[1][1].body;
@@ -3217,7 +3250,7 @@ describe("related launch recovery", () => {
 			await expect(launch.launch("Brief", { replay: snapshot })).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
 		});
 		expect(launch.canSubmit).toBe(false);
-		expect(screen.getByRole("combobox")).toHaveValue(id ?? group.id);
+		expect(screen.getByRole("combobox", {name:"Task group"})).toHaveValue(id ?? group.id);
 		await userEvent.click(screen.getByRole("button", { name: "Use current group" }));
 		await waitFor(() => expect(launch.canSubmit).toBe(true));
 		h.remotePost.mockResolvedValue({ data: { workerId: "new" } });

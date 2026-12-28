@@ -139,7 +139,7 @@ func TestDirectAutoMergeInheritedReviewer(t *testing.T) {
 			sessions.task.SessionRecord = st.rec
 			st.projectConfig = tc.config
 			st.reviews[0].Harness = tc.approved
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if (merger.calls == 1) != tc.merge || (st.state == "merged") != tc.merge {
@@ -174,7 +174,7 @@ func TestDirectAutoMergeRequiresResolvedReviewer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, _, merger := directFixture()
 			svc.Runtime.Reviews = mergeReviewerSettings{settings: domain.TaskReviewerSettings{Reviewers: tc.reviewers}, err: tc.err}
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if merger.calls != 0 || st.state == "merged" {
@@ -297,7 +297,7 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, sessions, m := directFixture()
 			tc.change(svc, st, sessions, m)
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if m.calls != 0 {
@@ -306,7 +306,7 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 			// A new daemon service has no remembered approval or retry identity.
 			fresh, restored, _, next := directFixture()
 			fresh.Store = restored
-			if err := fresh.Reconcile(t.Context()); err != nil {
+			if err := fresh.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if next.calls != 1 || restored.state != "merged" {
@@ -319,7 +319,7 @@ func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	for n := 0; n < 3; n++ {
 		restarted := &TaskMergeService{Store: st, Runtime: svc.Runtime}
-		if err := restarted.Reconcile(t.Context()); err != nil {
+		if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -328,7 +328,7 @@ func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
 	}
 	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "later-pr", Number: 2, HeadSHA: "head"})
 	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "later-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-	if err := svc.Reconcile(t.Context()); err != nil {
+	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if m.calls != 2 {
@@ -340,7 +340,7 @@ func TestDirectAutoMergeMultiplePRs(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "second-pr", Number: 2, HeadSHA: "head"})
 	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "second-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-	if err := svc.Reconcile(t.Context()); err != nil {
+	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if m.calls != 2 || st.state != "merged" {
@@ -348,7 +348,7 @@ func TestDirectAutoMergeMultiplePRs(t *testing.T) {
 	}
 }
 
-func TestDirectAutoMergeStartsWithoutWorkerContinuation(t *testing.T) {
+func TestDirectAutoMergeStartupOnlyProjectsStatus(t *testing.T) {
 	svc, st, _, m := directFixture()
 	st.observed = make(chan struct{}, 1)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -361,7 +361,7 @@ func TestDirectAutoMergeStartsWithoutWorkerContinuation(t *testing.T) {
 	}
 	cancel()
 	<-done
-	if m.calls != 1 || st.state != "merged" {
+	if m.calls != 0 || st.state != "blocked" {
 		t.Fatal(m.calls, st.state)
 	}
 }
@@ -370,7 +370,7 @@ func TestDirectAutoMergeStandaloneTask(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	st.rec.ProjectID = ""
 	sessions.task.ProjectID = ""
-	if err := svc.Reconcile(t.Context()); err != nil {
+	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if m.calls != 1 || st.state != "merged" {
@@ -392,7 +392,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, sessions, merger := directFixture()
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if st.state != "merged" || merger.calls != 1 {
@@ -401,7 +401,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 			original := st.rec
 			tc.close(st)
 			sessions.task.SessionRecord = st.rec
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if st.state != "merged" || merger.calls != 1 {
@@ -414,7 +414,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 			svc.Runtime.FeedbackReady = nil
 			for n := 0; n < 2; n++ {
 				restarted := &TaskMergeService{Store: st, Runtime: svc.Runtime}
-				if err := restarted.Reconcile(t.Context()); err != nil {
+				if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				if st.state != "merged" || merger.calls != 1 {
@@ -425,7 +425,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 			sessions.task.StatusReadiness = "ready"
 			sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "followup", Number: 2, HeadSHA: "head"})
 			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "followup", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if st.state != "blocked" || merger.calls != 1 {
@@ -433,7 +433,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 			}
 			st.rec, st.interrupted = original, false
 			sessions.task.SessionRecord = original
-			if err := svc.Reconcile(t.Context()); err != nil {
+			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if st.state != "merged" || merger.calls != 2 {
@@ -459,7 +459,7 @@ func TestDirectAutoMergeMergedObservationRespectsPolicyAndTrackedPRs(t *testing.
 			case "no tracked PRs":
 				sessions.task.PRs = nil
 			}
-			observed, reason, err := svc.reconcileTask(t.Context(), policy)
+			observed, reason, err := svc.exerciseTaskGuards(t.Context(), policy)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -495,18 +495,18 @@ func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
 		late.readingFeedback = true
 		return true, nil
 	}
-	_, _, err := svc.reconcileTask(t.Context(), st.policy)
+	_, _, err := svc.exerciseTaskGuards(t.Context(), st.policy)
 	if !errors.Is(err, prsvc.ErrPRHeadChanged) {
 		t.Fatalf("final guard error lost: %v", err)
 	}
-	if err := svc.Reconcile(t.Context()); err != nil {
+	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if st.state != "pending" || st.reason != prsvc.ErrPRHeadChanged.Error() || merger.calls != 0 {
 		t.Fatalf("state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
 	}
 	svc.Runtime.Store = st
-	if err := svc.Reconcile(t.Context()); err != nil {
+	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if st.state != "merged" || merger.calls != 1 {

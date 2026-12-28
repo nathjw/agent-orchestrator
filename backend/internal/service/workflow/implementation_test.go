@@ -1247,7 +1247,7 @@ func TestImplementationDeferredLead(t *testing.T) {
 			q := &queueLead{Store: h.Store, target: h.id.Root, uncertain: uncertain}
 			svc := coordination.New(coordination.Deps{Store: q, Spawner: q, Messenger: q, InputGate: q})
 			id := domain.WorkQueueLeadRequestID(item.ID)
-			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}})
+			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: item.ID, WorkflowSnapshot: "approved", QueueGroupID: "group"}})
 			must(t, err)
 			h.start()
 			a := bindPanel(h, nil)
@@ -1428,6 +1428,15 @@ func (l *synthesisLauncher) Notify(_ context.Context, _ string, s core.LaunchSpe
 }
 
 func TestImplementationNativePanelRecovery(t *testing.T) {
+	testNativePanel(t, false)
+}
+
+func TestImplementationNativePanelSubmissions(t *testing.T) {
+	testNativePanel(t, true)
+}
+
+func testNativePanel(t *testing.T, submit bool) {
+	t.Helper()
 	h := fixture(t, implementation, false)
 	h.now = h.now.Add(time.Minute)
 	_, err := h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
@@ -1475,8 +1484,26 @@ func TestImplementationNativePanelRecovery(t *testing.T) {
 			}
 			continue
 		}
-		_, err = h.Store.UpdateReviewRunResult(h.ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false)
-		must(t, err)
+		if submit {
+			if len(launcher.syntheses) != 0 {
+				t.Fatal("synthesis before the last report")
+			}
+			accepted, err := a.Review.SubmitMany(h.ctx, h.id.Root, []reviews.SubmittedReview{{RunID: run.ID, Verdict: domain.VerdictApproved, Body: "clean"}})
+			must(t, err)
+			if len(accepted) != 1 || accepted[0].ID != run.ID || accepted[0].Status != domain.ReviewRunComplete {
+				t.Fatal("report not accepted", accepted)
+			}
+		} else {
+			_, err = h.Store.UpdateReviewRunResult(h.ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "clean", "", false)
+			must(t, err)
+		}
+	}
+	if submit {
+		must(t, a.Review.ReconcileReviewPanels(h.ctx))
+		if len(runs) != 3 || len(launcher.syntheses) != 1 || launcher.syntheses[0] != primary {
+			t.Fatal("expected two accepted reports and one synthesis", launcher.syntheses)
+		}
+		return
 	}
 	observe("reports complete")
 	c := h.claim("ao.requestNativeReview")

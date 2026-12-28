@@ -10,7 +10,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
@@ -166,6 +168,15 @@ func TestImplementationAdoption(t *testing.T) {
 	}
 }
 
+// Seed the persisted settings of a host which never selected a workflow.
+func unbindQueueFixture(h *harness, id string) {
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(h.T, err)
+	_, err = db.ExecContext(h.ctx, `UPDATE work_queue_items SET settings_json=json_remove(settings_json,'$.workflowRef','$.workflowSnapshot') WHERE id=?`, id)
+	must(h.T, err)
+	must(h.T, db.Close())
+}
+
 func TestImplementationApprovalInventory(t *testing.T) {
 	h := fixture(t, implementation, false)
 	ctx := h.ctx
@@ -181,6 +192,9 @@ func TestImplementationApprovalInventory(t *testing.T) {
 		}
 		item, err := h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: id, LaneID: "lane", Draft: id == "draft", CreationHash: id, Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{WorkflowRef: ref, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
 		must(t, err)
+		if id == "legacy" {
+			unbindQueueFixture(h, id)
+		}
 		c := inventory(h, id)
 		if id == "legacy" {
 			require.Equal(t, store.AdoptionReview, c.State)
@@ -230,7 +244,7 @@ func resumeAdoption(t *testing.T, h *harness) domain.SessionRecord {
 }
 
 func TestImplementationAdoptionQueue(t *testing.T) {
-	for _, mode := range []string{"running", "released", "followup", "delayed"} {
+	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "stop start", "active pause", "lead turn", "linked turn", "pending wake", "deferred merge", "paused lane"} {
 		t.Run(mode, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
@@ -240,14 +254,20 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, err)
 			queue, err = h.Store.SetWorkQueueRunning(ctx, "project", queue.Revision, true, "ready", h.now)
 			must(t, err)
-			_, err = h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "legacy", Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{AutoMerge: mode == "followup", Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
+			_, err = h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: "item", LaneID: "lane", CreationHash: "legacy", Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{AutoMerge: mode == "followup" || mode == "deferred merge", Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
 			must(t, err)
 			i, ok, err := h.Store.ClaimWorkQueueItem(ctx, "project", "attempt", "dispatch", h.now)
 			must(t, err)
 			require.True(t, ok)
-			require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
+			linked := mode == "linked turn"
+			pendingLead := linked || mode == "lead turn"
+			pendingWake := pendingLead || mode == "pending wake"
+			if !linked {
+				unbindQueueFixture(h, i.ID)
+				require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
+			}
 			key := domain.WorkQueueLeadRequestID(i.ID)
-			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, WakeState: "unavailable", CreatedAt: h.now})
+			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, CreatedAt: h.now})
 			must(t, err)
 			rec, _, err := h.Store.CreateClientRequestSession(ctx, domain.SessionRecord{ClientRequestID: domain.CoordinationWorkDeliveryID(key), ClientRequestHash: "hash", Kind: domain.KindWorker, ProjectID: "project", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now})
 			must(t, err)
@@ -268,8 +288,20 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, err)
 			must(t, h.Store.BindTurnToProvider(ctx, "turn", "turn", h.now))
 			must(t, h.Store.AcceptCoordinationChatTurn(ctx, key, "turn", h.now))
-			must(t, h.Store.SettleTurn(ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
-			must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "", "", h.now))
+			if linked {
+				// Build the saved link before simulating an upgrade. An unbound
+				// item can no longer reserve a new continuation.
+				completeLeadReplacement(t, h, i, queue.Generation)
+				unbindQueueFixture(h, i.ID)
+			} else {
+				must(t, h.Store.SettleTurn(ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
+			}
+			if !pendingLead {
+				must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "", "", h.now))
+			}
+			if !pendingWake {
+				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(ctx, key))
+			}
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			i.DispatchAccepted = true
@@ -279,6 +311,64 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, h.Store.UpdateWorkQueueItem(ctx, i))
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
+			if mode == "paused lane" {
+				must(t, h.Store.SetWorkQueueLaneConcurrency(ctx, i.ProjectID, i.LaneID, 2))
+				_, err := h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: i.ProjectID, ID: "waiting", LaneID: i.LaneID, CreationHash: "second", Prompt: "second", Parallelisable: true, CreatedAt: h.now, Settings: i.Settings})
+				must(t, err)
+				must(t, h.Store.SetWorkQueueLanePaused(ctx, i.ProjectID, i.LaneID, true))
+			}
+			switch mode {
+			case "shutdown", "stop", "stop start", "active pause", "lead turn", "linked turn", "pending wake", "deferred merge", "paused lane":
+				// The previous daemon advanced the intent generation and paused even idle leads.
+				queue, err = h.Store.AdvanceWorkQueueEpoch(ctx, i.ProjectID, h.now)
+				must(t, err)
+				i.Phase = "paused"
+				must(t, h.Store.UpdateWorkQueueItem(ctx, i))
+				i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
+				must(t, err)
+				if mode == "active pause" {
+					must(t, h.Store.SaveWorkQueuePause(ctx, i.ID, queue.Generation, domain.WorkQueuePause{Generation: queue.Generation, CapturedAt: h.now, Agents: []domain.SessionID{rec.ID}, Active: []domain.SessionID{rec.ID}}))
+				} else {
+					must(t, (workqueue.SessionRuntime{Store: h.Store}).Capture(ctx, i, queue.Generation))
+				}
+				if mode == "stop" || mode == "stop start" {
+					stale := inventory(h, "")
+					require.Equal(t, store.AdoptionReady, stale.State)
+					queue, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, false, "ready", h.now)
+					must(t, err)
+					require.ErrorIs(t, h.Store.AdoptImplementation(ctx, stale), domain.ErrTaskChanged)
+				}
+				if mode == "stop start" {
+					_, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, true, "ready", h.now)
+					must(t, err)
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).PrepareShutdown(ctx))
+				}
+				if pendingWake {
+					reconcilePausedLead(t, h, key, pendingLead)
+				}
+				if mode == "deferred merge" {
+					pr := readyPR(h, &observedSessions{}, 1, "A")
+					require.Contains(t, inventory(h, "").Reason, "merge")
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).PrepareShutdown(ctx))
+					h.restart()
+					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).Recover(ctx))
+					require.Contains(t, inventory(h, "").Reason, "merge")
+					pr.Merged, pr.Closed = true, true
+					saveMergePR(h, pr)
+				}
+				if mode == "stop" || mode == "stop start" || mode == "active pause" {
+					h.restart()
+					must(t, h.Store.ReconcileImplementationOwners(ctx, true))
+					after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
+					must(t, err)
+					_, paused, err := h.Store.GetWorkQueuePause(ctx, i.ID)
+					must(t, err)
+					require.True(t, paused)
+					require.Equal(t, "paused", after.Phase)
+					require.Empty(t, after.Settings.WorkflowRef)
+					return
+				}
+			}
 			if mode == "delayed" {
 				w, _, err := h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: "follow-up", CallerSessionID: caller, TargetSessionID: rec.ID, Operation: "send", RequestHash: "hash", PayloadJSON: "{}", CreatedAt: h.now})
 				must(t, err)
@@ -302,7 +392,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			}
 			c := inventory(h, "")
 			require.Equal(t, store.AdoptionReady, c.State, c)
-			if mode == "running" {
+			if mode == "running" || mode == "shutdown" {
 				// Abort the last write, after saving the queue binding and graph.
 				db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
 				must(t, err)
@@ -315,12 +405,57 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				must(t, db.Close())
 				h.restart()
 			}
-			must(t, h.Store.AdoptImplementation(ctx, c))
-			h.restart()
-			must(t, h.Store.AdoptImplementation(ctx, c))
+			if i.Phase == "paused" {
+				// Adoption consumes the capture only when ownership commits.
+				_, paused, err := h.Store.GetWorkQueuePause(ctx, i.ID)
+				must(t, err)
+				require.True(t, paused)
+				for range 2 {
+					must(t, h.Store.ReconcileImplementationOwners(ctx, true))
+					h.restart()
+				}
+				_, paused, err = h.Store.GetWorkQueuePause(ctx, i.ID)
+				must(t, err)
+				require.False(t, paused)
+				works, err := h.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+				must(t, err)
+				if linked {
+					require.Len(t, works, 2)
+					require.True(t, strings.HasPrefix(works[1].ID, "queue-resume-"))
+					require.Equal(t, "replacement", works[1].TargetTurnID)
+					require.Equal(t, works[1].TargetTurnID, works[0].TargetTurnID)
+					require.Equal(t, "continued result", works[0].ResultExcerpt)
+				} else {
+					require.Len(t, works, 1)
+					require.Equal(t, "turn", works[0].TargetTurnID)
+				}
+				require.Equal(t, key, works[0].ID)
+				require.Equal(t, "completed", works[0].Outcome)
+			} else {
+				must(t, h.Store.AdoptImplementation(ctx, c))
+				h.restart()
+				must(t, h.Store.AdoptImplementation(ctx, c))
+			}
 			after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			require.Equal(t, i.Revision+1, after.Revision)
+			if mode == "paused lane" {
+				lanes, err := h.Store.ListWorkQueueLanes(ctx, i.ProjectID)
+				must(t, err)
+				require.Len(t, lanes, 1)
+				require.True(t, lanes[0].Paused)
+				_, claimed, err := h.Store.ClaimWorkQueueItem(ctx, i.ProjectID, "other", "other", h.now)
+				must(t, err)
+				require.False(t, claimed)
+				waiting, _, err := h.Store.GetWorkQueueItem(ctx, "waiting")
+				must(t, err)
+				require.Equal(t, "pending", waiting.State)
+			}
+			if i.Phase == "paused" {
+				require.Equal(t, rec.ID, after.LeadSessionID)
+				require.Equal(t, "running", after.Phase)
+				require.Equal(t, implementation, after.Settings.WorkflowRef)
+			}
 			require.Equal(t, i.PRCycle, after.PRCycle)
 			require.Equal(t, i.LaneID, after.LaneID)
 			require.Equal(t, i.State, after.State)
@@ -364,6 +499,64 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 	}
 }
 
+func completeLeadReplacement(t *testing.T, h *harness, i domain.WorkQueueItem, generation int64) {
+	t.Helper()
+	ctx := h.ctx
+	must(t, h.Store.SettleTurn(ctx, "chat", "turn", domain.TurnStateInterrupted, "", h.now))
+	h.now = h.now.Add(time.Second)
+	co := coordination.New(coordination.Deps{Store: h.Store, Now: func() time.Time { return h.now }})
+	lead, err := co.Get(ctx, domain.WorkQueueLeadRequestID(i.ID))
+	must(t, err)
+	created, err := co.ContinueQueueWork(ctx, i.ID, generation, lead)
+	must(t, err)
+	require.True(t, created)
+	key, found, err := h.Store.WorkQueueContinuation(ctx, lead.ID)
+	must(t, err)
+	require.True(t, found)
+	_, err = h.Store.BeginCoordinationDispatch(ctx, key, domain.SessionModeChat, "", h.now)
+	must(t, err)
+	_, err = h.Store.AppendUserMessage(ctx, "chat", i.LeadSessionID, "gen", domain.ConversationMessage{
+		ID: "resume", Origin: domain.MessageOriginAutomation, ClientMessageID: domain.CoordinationWorkDeliveryID(key),
+		Text: "Continue", SenderSessionID: string(i.OrchestratorID),
+	}, "replacement", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(ctx, "replacement", "replacement", h.now))
+	must(t, h.Store.AcceptCoordinationChatTurn(ctx, key, "replacement", h.now))
+	must(t, h.Store.SettleTurn(ctx, "chat", "replacement", domain.TurnStateCompleted, "", h.now))
+	must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "continued result", "", h.now))
+}
+
+func reconcilePausedLead(t *testing.T, h *harness, key string, pendingLead bool) {
+	t.Helper()
+	h.restart()
+	ctx := h.ctx
+	queue := workqueue.New(workqueue.Deps{Store: h.Store})
+	must(t, queue.Recover(ctx))
+	driver := &queueLead{}
+	co := coordination.New(coordination.Deps{Store: h.Store, HoldWork: queue.HoldWork, Messenger: driver, Spawner: driver})
+	lead, err := co.Get(ctx, key)
+	must(t, err)
+	held, err := queue.HoldWork(ctx, lead)
+	must(t, err)
+	require.True(t, held)
+	require.Equal(t, "pending", lead.WakeState)
+	if pendingLead {
+		require.Equal(t, "running", lead.Phase)
+	} else {
+		require.Equal(t, "finished", lead.Phase)
+	}
+	require.Equal(t, store.AdoptionBlocked, inventory(h, "").State)
+	for range 2 {
+		must(t, co.Process(ctx, key))
+	}
+	lead, err = co.Get(ctx, key)
+	must(t, err)
+	require.Zero(t, driver.sends)
+	require.Zero(t, driver.spawns)
+	require.Equal(t, "completed", lead.Outcome)
+	require.Equal(t, "unavailable", lead.WakeState)
+}
+
 func TestImplementationAdoptionPR(t *testing.T) {
 	h := fixture(t, implementation, false)
 	id, ctx := h.id.Root, h.ctx
@@ -381,9 +574,18 @@ func TestImplementationAdoptionPR(t *testing.T) {
 	comments := []domain.PullRequestComment{{ID: "one", Body: "original finding", AutoInjectReview: true}}
 	must(t, h.Store.WriteSCMObservation(ctx, pr, nil, nil, nil, comments, ports.ReviewWriteReplace))
 	must(t, host.Lifecycle.ApplySCMObservation(ctx, id, scm.RecordedObservation(pr, nil)))
+	require.Empty(t, sink.inputs)
+	sample := scm.RecordedObservation(pr, nil)
+	_, facts, err := host.Lifecycle.SCMFacts(ctx, id, sample, nil)
+	must(t, err)
+	for _, fact := range facts {
+		if fact.Name == "ao.feedbackReady" {
+			must(t, host.Lifecycle.SendReaction(ctx, id, sample, fact))
+		}
+	}
 	require.Len(t, sink.inputs, 1)
 	h.now = h.now.Add(2 * time.Minute)
-	_, err = host.Review.TriggerAuto(ctx, id, domain.ReviewerClaudeCode)
+	_, err = host.Review.TriggerBatch(ctx, id, domain.ReviewerClaudeCode, reviewcore.AutoBatch{EffectKey: "fixture", Heads: map[string]string{pr.URL: pr.HeadSHA}})
 	must(t, err)
 	runs, err := h.Store.ListReviewRunsBySession(ctx, id)
 	must(t, err)
@@ -570,7 +772,8 @@ func TestImplementationAdoptionAfterPlanning(t *testing.T) {
 	h.restart()
 	c := inventory(h, "")
 	require.Equal(t, task.Epoch+1, c.Epoch)
-	require.Equal(t, store.AdoptionReady, c.State, c)
+	require.Equal(t, store.AdoptionPreserve, c.State, c)
+	require.Equal(t, implementation, c.Ref)
 
 	// Model a receipt from the previous epoch still awaiting inspection.
 	// Even an already inventoried candidate must be rechecked at handover.
@@ -578,12 +781,13 @@ func TestImplementationAdoptionAfterPlanning(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='inspection' WHERE run_id=? AND status='settled'", previous.ID)
 	must(t, err)
-	require.Equal(t, store.AdoptionBlocked, inventory(h, "").State)
-	require.ErrorIs(t, h.Store.AdoptImplementation(ctx, c), domain.ErrTaskChanged)
+	pending, _, err := h.Store.GetTaskWorkflow(ctx, rec.ID)
+	must(t, err)
+	require.Contains(t, pending.WaitReason, "Unconfirmed")
 	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='settled' WHERE run_id=? AND status='inspection'", previous.ID)
 	must(t, err)
 	must(t, db.Close())
-	must(t, h.Store.AdoptImplementation(ctx, c))
+	must(t, h.Store.ReconcileImplementationOwners(ctx, true))
 	sessions.current.SessionRecord, _, err = h.Store.GetSession(ctx, rec.ID)
 	must(t, err)
 	host = liveHost(h, sessions, &feedbackSink{}, &nativeLauncher{})

@@ -145,6 +145,9 @@ SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
 UPDATE workflow_owners SET executor='engine',obsolete_agents=0,workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id='';
 
+-- name: CommitWorkflowAutomation :exec
+UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL;
+
 -- name: ProvisionWorkflow :execrows
 UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
 WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
@@ -591,8 +594,15 @@ WHERE u.project_id=sqlc.arg(project_id) AND u.kind IN ('Queue item','Task','Proj
       OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
 ORDER BY u.kind,u.id LIMIT 21;
 
+-- name: PendingImplementationRoots :many
+SELECT s.id FROM sessions s
+ JOIN workflow_owners o ON o.root=s.id AND o.executor='legacy'
+ JOIN task_workflows t ON t.task_id=s.id AND t.lifecycle IN ('open','on_hold')
+ WHERE s.kind='worker' AND s.task_parent_id IS NULL AND s.is_terminated=0
+ AND s.is_task_preparation=0 AND s.task_type IN ('','implementation') ORDER BY s.id;
+
 -- name: ImplementationRoots :many
-SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL AND is_task_preparation=0
  AND task_type IN ('','implementation') ORDER BY id;
 
 -- name: ImplementationUnboundItems :many
@@ -606,13 +616,27 @@ WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND state='pending' AND dr
  AND lead_session_id='' AND started_at IS NULL AND error=''
  AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')='';
 
+-- name: ImplementationShutdownPause :one
+-- Only the current running intent can own a shutdown capture. An explicit
+-- stop or a later restart of the queue changes the generation. A lane
+-- pause only prevents admission of new cycles.
+SELECT p.snapshot_json FROM work_queue_pauses p
+ JOIN work_queue_items i ON i.id=p.item_id
+ JOIN project_work_queues q ON q.project_id=i.project_id AND q.generation=p.generation
+ WHERE p.item_id=sqlc.arg(item) AND q.running=1 AND q.error='' AND p.generation>0
+ AND i.phase='paused' AND i.error='' AND i.runtime_failures=0
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=i.lane_id AND l.project_id=i.project_id AND l.completed=0)
+ AND json_extract(p.snapshot_json,'$.generation')=p.generation;
+
 -- name: AdoptImplementationItem :execrows
 UPDATE work_queue_items SET settings_json=json_set(settings_json,
  '$.workflowRef',CAST(sqlc.arg(ref) AS TEXT),'$.workflowSnapshot',CAST(sqlc.arg(snapshot) AS TEXT)),
+ phase=CASE WHEN phase='paused' THEN 'running' ELSE phase END,
  revision=revision+1, updated_at=sqlc.arg(now)
 WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.arg(root)
  AND pr_cycle=sqlc.arg(cycle) AND cancel_requested=0 AND obsolete_agents=0
- AND ((state='in_progress' AND phase='running') OR (state='completed' AND outcome='completed'))
+ AND ((state='in_progress' AND (phase='running' OR (phase='paused' AND CAST(sqlc.arg(shutdown_generation) AS INTEGER)>0)))
+   OR (state='completed' AND outcome='completed'))
  AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')=''
  AND COALESCE(json_extract(settings_json,'$.workflowSnapshot'),'')='';
 
@@ -627,6 +651,7 @@ SELECT EXISTS(
  UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=sqlc.arg(item)
  UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=sqlc.arg(item)
  UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=sqlc.arg(item)
+ AND (CAST(sqlc.arg(shutdown_generation) AS INTEGER)=0 OR generation<>sqlc.arg(shutdown_generation))
 );
 
 -- name: WorkflowProviderAttempts :many

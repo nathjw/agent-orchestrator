@@ -1,3 +1,4 @@
+import { effectiveWorkflow } from "../../../../packages/product-ui/src/workflow-default";
 import { workQueuePhase, orderedQueueItems } from "@aoagents/product-ui";
 import { WorkflowEnding } from "../../renderer/components/WorkflowEnding";
 import { useWorkflowRun } from "../../renderer/hooks/useTaskWorkflow";
@@ -135,7 +136,7 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
   if(result.error)return result;
   const saved=result.data!.item;
   // Workflow approval needs the current readers and any publisher consent.
-  if(item.draft && saved.settings.workflowRef){
+  if(item.draft && effectiveWorkflow(saved.settings)){
    setEditor({item:{...saved,draft:false},laneId:saved.laneId});
    return;
   }
@@ -311,7 +312,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const [editingGroup,setEditingGroup]=useState(false);
  const readOnly=Boolean(initial&&initial.state!=="pending");
  type Panel = components["schemas"]["WorkflowPanelPreview"];
- const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean;readerKey?:string}>({valid:!settings.workflowRef});
+ const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean;readerKey?:string}>({valid:!effectiveWorkflow(settings)});
  const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean,readerKey?:string)=>setPanel({valid,preview,active,readerKey}),[]);
  // A saved panel keeps inherited models but loses its preview key. Protect
  // those fields even while the first preview and model catalogues race.
@@ -339,8 +340,8 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
  const save=()=>onSave(requestId,{
   title:title.trim(),prompt,laneId,draft:isDraft,parallelisable,category,dependencyIds,taskGroup,
-  ...(!isDraft && settings.workflowRef && panel.readerKey ? {workflowReaderKey:panel.readerKey} : {}),
-  settings:normalizeWorkItemSettings({...settings,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),
+  ...(!isDraft && effectiveWorkflow(settings) && panel.readerKey ? {workflowReaderKey:panel.readerKey} : {}),
+  settings:normalizeWorkItemSettings({...settings,workflowRef:effectiveWorkflow(settings)||undefined,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),
   attachments:files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}),
  });
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
@@ -370,7 +371,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
       }))}/>
    <label className="block space-y-2 text-sm"><span className="flex items-center justify-between font-medium">Title<span className="text-xs font-normal text-muted-foreground">{initial?"Optional":"Required"}</span></span><Input aria-label="Work item title" required={!initial} autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
      <section aria-label="Work brief" className="space-y-2">
-      <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">{isDraft && settings.workflowRef ? "Required before approval" : "Required"}</span></div>
+      <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">{isDraft && effectiveWorkflow(settings) ? "Required before approval" : "Required"}</span></div>
    <div onDragOver={event=>{if(!attachmentDisabled&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();uploadFiles(Array.from(event.dataTransfer.files));}}} className="overflow-hidden rounded-xl border border-border bg-background focus-within:border-ring/50 focus-within:ring-2 focus-within:ring-ring/10">
    <textarea id="work-item-prompt" onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="block min-h-40 h-[24vh] w-full resize-y bg-transparent p-4 text-sm leading-relaxed outline-none"/>
    <div className="flex flex-wrap items-center gap-2 px-3 empty:hidden">
@@ -420,7 +421,7 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
     {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
      <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Starts when the queue is running, lane capacity allows it and dependencies are complete."}</p>
-     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||(!prompt.trim()&&!(isDraft&&settings.workflowRef))||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
+     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||editingGroup||files.preparing||(!initial&&!title.trim())||(!prompt.trim()&&!(isDraft&&effectiveWorkflow(settings)))||!settingsValid||!panel.valid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
     </div>
    </div>
   </footer>

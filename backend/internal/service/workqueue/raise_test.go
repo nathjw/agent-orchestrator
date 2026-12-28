@@ -35,7 +35,7 @@ func queueActor(t *testing.T, st *sqlite.Store, in domain.SessionRecord) domain.
 }
 
 func TestRaisedDraftKeepsDefaultsProvenanceAndHumanPromotion(t *testing.T) {
-	s, st, rt := fixture(t)
+	s, st, rt := implementationFixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p", DisplayName: "Discovery agent"})
 	category := "bug"
 	in := AgentDraftInput{ClientRequestID: "agent-proposal", Title: "Fix reconnect", Description: "Keep the selected host on reconnect", Category: &category}

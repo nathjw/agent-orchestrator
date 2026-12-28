@@ -371,6 +371,7 @@ func TestLaterPRCycleKeepsFailedOriginalReceiptWithoutBlockingOrReplay(t *testin
 			if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "next-merge", time.Now()); err != nil {
 				t.Fatal(err)
 			}
+			seedCycle(t, st, read(t, s, i.ID))
 			sweep(t, s, 2)
 			followupPR(t, st, read(t, s, i.ID), 3)
 			rt.ready[i.ID], rt.merged[i.ID] = false, false

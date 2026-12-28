@@ -25,9 +25,7 @@ func completedBudgetFixture(t *testing.T, reason string) (*Service, *sqlite.Stor
 	now := time.Now()
 	item.State, item.Phase, item.Outcome, item.CompletedAt = "completed", "completed", "completed", &now
 	item.RuntimeFailures = 2
-	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
-		t.Fatal(err)
-	}
+	seedCycle(t, st, item)
 	item = read(t, s, item.ID)
 	if reason != "" {
 		if changed, err := st.SetWorkQueueFollowupError(t.Context(), item, reason, now); err != nil || !changed {

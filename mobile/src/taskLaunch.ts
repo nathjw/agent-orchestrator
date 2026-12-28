@@ -1,3 +1,4 @@
+import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
@@ -122,7 +123,7 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string):
 		...(account && (!s.account && !account.signedIn ? { expectedDefaultAccountId: account.id } : { accountId: account.id })),
 		maxCostUsd: s.budget ? Number(s.budget) : undefined,
 		taskGroup: group ? { group: { id: group.id, revision: group.revision } } : undefined,
-		workflowRef: s.workflowRef || undefined, workflowReaderKey: preview?.readerKey,
+		workflowRef: effectiveWorkflow(s) || undefined, workflowReaderKey: preview?.readerKey,
 		...(preview?.panel?.active && { workflowPanelKey: preview.panel.key, workflowPublisher: preview.workflowPublisher }),
 	};
 }

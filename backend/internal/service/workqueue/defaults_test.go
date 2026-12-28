@@ -26,10 +26,13 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 		t.Fatalf("defaults not returned: %#v", got)
 	}
 	first := add(t, s, "first-copy", initial.Lanes[0].ID)
-	if !reflect.DeepEqual(first.Settings, defaults) {
+	defaults.WorkflowRef = domain.ImplementationWorkflow
+	defaults.WorkflowSnapshot = first.Settings.WorkflowSnapshot
+	if defaults.WorkflowSnapshot == "" || !reflect.DeepEqual(first.Settings, defaults) {
 		t.Fatalf("defaults not copied: %#v", first.Settings)
 	}
 	// Explicit false choices and an empty preset list override every inherited value.
+	defaults.WorkflowRef, defaults.WorkflowSnapshot = "", ""
 	defaults.TaskType = domain.TaskPlanning
 	defaults.UseMemories = false
 	defaults.AutoReview = false
@@ -56,7 +59,8 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 	explicit := settingsFixture()
 	explicit.TaskType = domain.TaskImplementation
 	custom, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "custom", LaneID: first.LaneID, Prompt: "Custom item", Settings: &explicit})
-	if err != nil || !reflect.DeepEqual(custom.Settings, explicit) {
+	explicit.WorkflowRef, explicit.WorkflowSnapshot = domain.ImplementationWorkflow, custom.Settings.WorkflowSnapshot
+	if err != nil || explicit.WorkflowSnapshot == "" || !reflect.DeepEqual(custom.Settings, explicit) {
 		t.Fatal("explicit item settings overridden", err)
 	}
 }

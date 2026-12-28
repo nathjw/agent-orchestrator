@@ -45,13 +45,15 @@ function paired(label = "Home", editor = false, saved = "") {
 		}
 		const receiver = clientPort.onmessage!;
 		if (editor) {
-			const options: Record<string, object> = {
+			const definition={ref:"ao.implementation@1",taskType:"implementation",revision:0,published:true};
+ const options: Record<string, object> = {
 				getTaskLaunch: { defaults: { key: "launch", projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
 				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
-				getWorkflowCatalogue: { definitions: [], launchInputs: true, launchChecks: true },
+				previewWorkflow:{definition,readerKey:"checked",digest:"pin"},
+ getWorkflowCatalogue: { definitions: [definition], launchInputs: true, launchChecks: true },
 				listTaskGroups: { groups: [] }, listProjects: { projects: [project] },
 			};
 			const body = options[request.op];

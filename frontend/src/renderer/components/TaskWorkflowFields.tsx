@@ -1,3 +1,4 @@
+import { effectiveWorkflow, implementationLabel, implementationRef } from "../../../../packages/product-ui/src/workflow-default";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { conversationPolicy } from "../lib/workflow-language";
 import { presentationText } from "../lib/workflow-outputs";
@@ -78,14 +79,6 @@ function WorkflowSelect<T extends string>({
 	);
 }
 
-function standaloneImplementation(value: WorkflowDraft, refs: string[]) {
-	return (
-		(!value.taskType || value.taskType === "implementation") &&
-		(!value.workflowRef || value.workflowRef === "ao.implementation@1") &&
-		refs.includes("ao.implementation@1")
-	);
-}
-
 type Reviewer = components["schemas"]["DomainReviewerConfig"];
 export type WorkflowValidityChange = (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean, readerKey?: string) => void;
 export type PanelUndo = {
@@ -149,10 +142,9 @@ export function TaskWorkflowFields({
 	const openExamples = useShellMaybe()?.openWorkflowExamples;
 	const connection = useWorkflowConnection(hostId);
 	const types = useTaskTypes(hostId, true, projectId);
-	// Standalone can opt into the built-in only. It still needs the host's counted check.
-	const previewProject = projectId ?? (value.workflowRef === "ao.implementation@1" ? STANDALONE_WORKSPACE_ID : undefined);
+	value = { ...value, workflowRef: effectiveWorkflow(value) || undefined };
+	const previewProject = projectId ?? (value.workflowRef === implementationRef ? STANDALONE_WORKSPACE_ID : undefined);
 	const catalogue = useCatalogue(hostId, previewProject);
-	const refs = types.data?.find((t) => t.type === (value.taskType ?? "implementation"))?.workflowRefs ?? [];
 	const selected = value.taskType ?? "implementation";
 	const choices = useMemo(() => workflowChoices(catalogue.data?.definitions ?? [], d => {
 		if (d.inspectionIssue) return { blocked: "Could not validate · " + d.inspectionIssue };
@@ -168,7 +160,7 @@ export function TaskWorkflowFields({
 	}), [catalogue.data, selected, queueAutoMerge]);
 	const current = choices.byRef.get(value.workflowRef ?? "");
 	const definition = current && !current.blocked ? current.definition : undefined;
-	const standalone = !projectId && standaloneImplementation(value, refs);
+	const standalone = !projectId && value.workflowRef === implementationRef;
 	const picker = useRef<HTMLDivElement>(null);
 	const fix = useRef<HTMLButtonElement>(null);
 	const fileCount = new Set(files?.ids).size;
@@ -196,7 +188,7 @@ export function TaskWorkflowFields({
 	const target = JSON.stringify([scope, definition?.revision, launchChecks, value.requestedOutput, review?.reviewers, draft, disabled, queueAutoMerge, promptProvided, files?.ids, files?.pending]);
 	const check = useQuery({
 		queryKey: ["workflow-preview", hostId, previewProject, value.workflowRef, review, connection, lead, value.requestedOutput, launchChecks, launch, formId, files?.ids, files?.pending, definition?.revision],
-		enabled: !!hostId && !!previewProject && !!definition && editable && launchChecks,
+		enabled: !!previewProject && !!definition && editable && launchChecks,
 		gcTime: 0,
 		retry: false,
 		queryFn: async ({ signal }) => {
@@ -365,7 +357,7 @@ export function TaskWorkflowFields({
 				<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
 					{(catalogue.isError && value.workflowRef ? "Could not check " + value.workflowRef + " on this host." : types.error?.message) ??
 						(value.workflowRef
-							? `This host does not support ${value.workflowRef} for ${taskTypeLabels[selected]}. Choose another revision or Default.`
+							? `This host does not support ${value.workflowRef} for ${taskTypeLabels[selected]}. Update AO on the host or choose a compatible revision.`
 							: `${taskTypeLabels[selected]} is temporarily unavailable.`)}
 				</p>
 			)}
@@ -377,7 +369,7 @@ export function TaskWorkflowFields({
 					{!standalone && <div ref={picker} className={"flex min-w-0 max-w-full items-baseline gap-2 " + (compact ? "text-xs text-muted-foreground" : "")}>
 						<span>Workflow</span>
 						<WorkflowPicker catalogue={catalogue.data} key={JSON.stringify([hostId, projectId, connection, selected])}
-							label="Workflow" compact={compact} disabled={disabled}
+							defaultRef={selected === "implementation" ? implementationRef : undefined} label="Workflow" compact={compact} disabled={disabled}
 							status={catalogue.isError || types.isError ? "Temporarily unavailable" :
 								projectId && catalogue.isPending ? "Loading workflows…" : undefined}
 							value={value.workflowRef ?? ""} choices={choices}
@@ -552,18 +544,7 @@ export function TaskWorkflowFields({
 					)}
 				</>
 			)}
-			{standalone && (
-				<label className="flex items-center gap-2">
-					<input
-						type="checkbox"
-						className="accent-primary"
-						checked={!!value.workflowRef}
-						onChange={event => reset({ ...value, workflowRef: event.target.checked ? "ao.implementation@1" : undefined })}
-					/>
-					Use workflow engine (preview)
-				</label>
-			)}
-			{standalone && value.workflowRef && <span className="text-xs text-muted-foreground">Implementation v1 · {value.workflowRef}</span>}
+			{standalone && <span className="text-xs text-muted-foreground">{implementationLabel}</span>}
 			{previewProject && catalogue.isError && selected !== "pr_review" && <div className="text-xs text-muted-foreground">
 				{!catalogue.data && !value.workflowRef && "Project workflows temporarily unavailable. "}
 				<button type="button" disabled={catalogue.isFetching} className="underline"

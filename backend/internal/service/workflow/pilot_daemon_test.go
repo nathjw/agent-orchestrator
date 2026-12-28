@@ -123,10 +123,21 @@ func TestImplementationPilotDaemon(t *testing.T) {
 		workspace := t.TempDir()
 		_, err := h.Store.MutateSessionRecord(h.ctx, id, func(rec *domain.SessionRecord) (bool, error) {
 			rec.Metadata.WorkspacePath = workspace
-			rec.Activity.State = domain.ActivityExited
+			if id == control {
+				rec.Activity.State = domain.ActivityIdle
+			} else {
+				rec.Activity.State = domain.ActivityExited
+			}
 			return true, nil
 		})
 		must(t, err)
+	}
+	rows, err := h.Store.ImplementationInventory(h.ctx)
+	must(t, err)
+	for _, c := range rows {
+		if c.Root == control {
+			require.Equal(t, "ready", string(c.State), c.Reason)
+		}
 	}
 	must(t, h.Store.Close())
 	identity, err := mobilebridge.EnsureLocalIdentity(h.dir)
@@ -175,9 +186,9 @@ func TestImplementationPilotDaemon(t *testing.T) {
 				}
 				require.Equal(t, 1, copies)
 			}
-			legacy := c.task(t, control)
-			require.Equal(t, "legacy", legacy.Executor)
-			require.Empty(t, legacy.WorkflowRun)
+			adopted := c.task(t, control)
+			require.Equal(t, "engine", adopted.Executor, adopted.NextAction)
+			require.Equal(t, implementation, adopted.WorkflowRef)
 			current := c.task(t, h.id.Root)
 			c.requireDirect(t, current.TaskID)
 			require.Equal(t, h.id.ID, current.WorkflowRun)

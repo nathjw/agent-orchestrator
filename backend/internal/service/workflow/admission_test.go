@@ -333,26 +333,34 @@ func testReviewAdmission(t *testing.T, scenario string) {
 }
 
 func TestImplementationSupervisorReceipt(t *testing.T) {
-	h := fixture(t, implementation, true)
+	h := fixture(t, implementation, false)
 	supervisor, err := h.Store.CreateSession(h.ctx, domain.SessionRecord{ProjectID: "project", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: h.now, UpdatedAt: h.now})
 	must(t, err)
-	item, _, err := h.Store.GetWorkQueueItem(h.ctx, h.launch.Item)
+	// Exercise the durable queue binding. Simulation fixtures strip the
+	// snapshot and cannot authorize a new supervisor input.
+	h.id.Root = supervisor.ID
+	f := launchQueueOn(h, false, uninterrupted, "", "", "")
+	item, runtime := f.item, f.host.Merge.Runtime
+	// Record the controlled lead's accepted Chat turn before the queue goes idle.
+	conv, err := h.Store.CreateConversation(h.ctx, "chat", domain.ConversationScopeSession, item.ProjectID, h.id.Root, h.now)
 	must(t, err)
-	item.OrchestratorID = supervisor.ID
-	must(t, h.Store.UpdateWorkQueueItem(h.ctx, item))
-	item, _, err = h.Store.GetWorkQueueItem(h.ctx, item.ID)
+	must(t, h.Store.ClaimChatControllerGeneration(h.ctx, h.id.Root, "gen"))
+	_, err = h.Store.AppendUserMessage(h.ctx, conv.ID, h.id.Root, "gen", domain.ConversationMessage{
+		ID: "msg", Origin: domain.MessageOriginAutomation, ClientMessageID: f.lead.key, Text: f.lead.brief, SenderSessionID: string(supervisor.ID),
+	}, "turn", h.now)
 	must(t, err)
-	h.launch.ItemRevision = item.Revision
-	root, _, err := h.Store.ReserveCoordinationWork(h.ctx, domain.CoordinationWork{ID: domain.WorkQueueLeadRequestID(item.ID), CallerSessionID: supervisor.ID, TargetSessionID: h.id.Root, Operation: "spawn", RequestHash: "hash", PayloadJSON: "{}", WakeState: "unavailable", CreatedAt: h.now})
-	must(t, err)
-	must(t, h.Store.FinishCoordinationWork(h.ctx, root.ID, "completed", "", "", h.now))
-	h.start()
-	a := bindPanel(h, nil)
-	rec, _, err := h.Store.GetSession(h.ctx, h.id.Root)
-	must(t, err)
-	sessions := &observedSessions{current: domain.Session{SessionRecord: rec}}
-	runtime := workqueue.SessionRuntime{Store: h.Store, Sessions: sessions, Coordination: coordination.New(coordination.Deps{Store: h.Store})}
-	a.Merge = &workqueue.TaskMergeService{Runtime: runtime}
+	must(t, h.Store.BindTurnToProvider(h.ctx, "turn", "turn", h.now))
+	advanceLive(h, f.host)
+	must(t, h.Store.SettleTurn(h.ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
+	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(item.ID), "completed", "", "", h.now))
+	receiver := func(host *Host) *Implementation {
+		o, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+		must(t, err)
+		a, err := host.receiver(h.ctx, o)
+		must(t, err)
+		return a
+	}
+	a := receiver(f.host)
 	h.candidates(a, "idle")
 	c := h.claim("ao.notifySupervisor")
 	if runtime.AttentionScheduled(h.ctx, item, c.Effect.SourceEvidence) {
@@ -360,6 +368,9 @@ func TestImplementationSupervisorReceipt(t *testing.T) {
 	}
 	if r := a.Execute(h.ctx, c); r.Unknown || r.Failure != "" {
 		t.Fatal(r)
+	}
+	if !runtime.AttentionScheduled(h.ctx, item, c.Effect.SourceEvidence) {
+		t.Fatal("missing receipt for the original item and supervisor")
 	}
 	foreign := item
 	foreign.OrchestratorID = h.id.Root
@@ -372,7 +383,7 @@ func TestImplementationSupervisorReceipt(t *testing.T) {
 		t.Fatal("accepted a different queue item")
 	}
 	h.restart()
-	a = bindPanel(h, nil)
+	a = receiver(liveHost(h, f.sessions, &reactionSink{}, &nativeLauncher{}))
 	h.now = h.now.Add(lease + time.Second)
 	a.Authorize = func(context.Context, Claim) error { return errors.New("no new dispatch") }
 	h.dispatch(a)

@@ -17750,7 +17750,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ControllersTaskTypesResponse'
           description: OK
-      summary: Supported task types and opt-in workflow revisions
+      summary: Supported task types and workflow revisions. Implementation defaults
+        to ao.implementation@1
       tags:
       - sessions
   /api/v1/terminal-shells:
@@ -22378,6 +22379,8 @@ components:
           minimum: 1
           type: integer
         workflowRef:
+          description: Published workflow ID@VERSION. Implementation roots default
+            to ao.implementation@1. Task agents inherit their root.
           type: string
       required:
       - expectedRevision
@@ -23879,6 +23882,8 @@ components:
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
         workflowRef:
+          description: Published workflow ID@VERSION. Implementation roots default
+            to ao.implementation@1. Task agents inherit their root.
           type: string
       required:
       - displayName
@@ -24483,6 +24488,8 @@ components:
           description: Require the workflow reader settings shown in this launch preview.
           type: string
         workflowRef:
+          description: Published workflow ID@VERSION. Implementation roots default
+            to ao.implementation@1. Task agents inherit their root.
           type: string
       required:
       - projectId
@@ -30395,6 +30402,8 @@ components:
           description: Require the workflow reader settings shown in this launch preview.
           type: string
         workflowRef:
+          description: Published workflow ID@VERSION. Implementation roots default
+            to ao.implementation@1. Task agents inherit their root.
           type: string
       type: object
     SpawnSessionResponse:

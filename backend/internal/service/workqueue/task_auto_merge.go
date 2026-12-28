@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
@@ -247,52 +246,10 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	if workflow.AllMerged(task.PRs) {
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
-	// Publish observed status through the same revision fence. Only the
-	// workflow may select or dispatch an automatic merge for this owner.
-	if rec.WorkflowRef != "" {
-		return "pending", "Waiting for workflow merge guards", nil
+	if rec.WorkflowRef == "" {
+		return "blocked", "Check Implementation workflow ownership before merging", nil
 	}
-	// Any unmerged PR (including a later follow-up) still needs every guard.
-	task, err = s.permitted(ctx, p)
-	if err != nil {
-		if errors.Is(err, errTaskMergeHeld) {
-			return "blocked", err.Error(), nil
-		}
-		return "pending", err.Error(), nil
-	}
-	if workflow.AllMerged(task.PRs) {
-		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
-	}
-	if s.Runtime.Merger == nil {
-		return "", "", errors.New("auto merge is unavailable on this host")
-	}
-	reason := "Waiting for provider requirements and stack ordering"
-	for _, pr := range task.PRs {
-		if !workflow.MergeEligibility(pr, current.Enabled).OK() {
-			continue
-		}
-		guard := func(ctx context.Context) error {
-			return s.directGuard(ctx, p, pr)
-		}
-		if err := guard(ctx); err != nil {
-			return "", "", taskMergePendingError{err}
-		}
-		_, err := s.Runtime.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, AllowNoChecks: true, BeforeMerge: guard})
-		if err != nil {
-			reason = fmt.Sprintf("PR #%d: %s", pr.Number, err)
-			continue
-		}
-		reason = "Merge confirmed; checking remaining PRs"
-	}
-	// Provider-confirmed durable facts, rather than successful intent, define done.
-	task, err = s.Runtime.Sessions.Get(ctx, p.TaskID)
-	if err != nil {
-		return "", "", err
-	}
-	if workflow.AllMerged(task.PRs) {
-		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
-	}
-	return "pending", reason, nil
+	return "pending", "Waiting for workflow merge guards", nil
 }
 
 func (s *TaskMergeService) directGuard(ctx context.Context, p domain.TaskAutoMerge, pr domain.PRFacts) error {

@@ -61,6 +61,7 @@ func TestWorkflowActivityExactUpdates(t *testing.T) {
 	}
 	original := resolve()
 	item := queueItem(t, s, id, "approved", "lane-a")
+	item.Settings.TaskType = domain.TaskImplementation
 	item.Draft = true
 	item.Settings.WorkflowRef = saved.Ref
 	require.NoError(t, s.EditWorkQueueItem(ctx, item))

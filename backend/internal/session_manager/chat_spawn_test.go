@@ -1846,7 +1846,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	mgr, _, runtime := newChatManager(launcher)
 	ctx := context.Background()
 
-	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{
+	rec, _, _, err := mgr.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning,
 		ProjectID:     chatTestProject,
 		Kind:          domain.KindWorker,
 		Harness:       domain.HarnessCodex,
@@ -1951,7 +1951,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	mgr, st, _ := newChatManager(launcher)
 	ws := mgr.workspace.(*fakeWorkspace)
 
-	_, _, _, err := mgr.Spawn(spawnCtx, ports.SpawnConfig{
+	_, _, _, err := mgr.Spawn(spawnCtx, ports.SpawnConfig{TaskType: domain.TaskPlanning,
 		ProjectID:     chatTestProject,
 		Kind:          domain.KindWorker,
 		Harness:       domain.HarnessCodex,
@@ -2145,7 +2145,20 @@ func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T)
 	}
 }
 
-func (s *workflowStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
+func (s *fakeStore) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brief string, assign bool) error {
+	s.provisionMu.Lock()
+	defer s.provisionMu.Unlock()
+	rec := s.sessions[id]
+	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil
+	rec.WorkflowLaunch.Brief = brief
+	s.sessions[id] = rec
+	if rec.ClientRequestID != "" {
+		return s.CommitClientRequestSession(ctx, id)
+	}
+	return nil
+}
+
+func (s *fakeStore) ResolveWorkflow(_ context.Context, _ domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
 	return selection.Resolve(flow.Builtins())
 }
 

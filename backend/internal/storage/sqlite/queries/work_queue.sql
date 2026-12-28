@@ -133,7 +133,7 @@ WHERE work_queue_items.id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND work_
 
 -- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=sqlc.arg(now),updated_at=sqlc.arg(now)
-WHERE (COALESCE(json_extract(settings_json,'$.workflowRef'),'')='' OR (work_queue_items.id=sqlc.arg(checked_id) AND revision=sqlc.arg(checked_revision)))
+WHERE work_queue_items.id=sqlc.arg(checked_id) AND revision=sqlc.arg(checked_revision)
  AND id=(SELECT c.id FROM work_queue_start_candidates c
  WHERE c.project_id=sqlc.arg(project_id) AND c.pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
  ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING *;
@@ -236,10 +236,6 @@ WHERE (
  AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
 LIMIT 1;
 
--- name: ObsoleteQueueSelection :one
--- Informational notices can have queue metadata without an admitted item.
-SELECT EXISTS(SELECT 1 FROM work_queue_items WHERE id=? AND obsolete_agents);
-
 -- name: GetWorkQueueContinuation :one
 SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;
 
@@ -263,6 +259,22 @@ INSERT INTO work_queue_pauses(item_id,generation,snapshot_json) VALUES (?,?,?) O
 
 -- name: GetWorkQueuePause :one
 SELECT snapshot_json FROM work_queue_pauses WHERE item_id = ? ORDER BY generation DESC LIMIT 1;
+
+-- name: CarryImplementationShutdownPauses :exec
+-- Only daemon shutdown advances the epoch without changing intent. Carry
+-- current captures atomically with that advance, never across Stop/Start.
+UPDATE work_queue_pauses
+SET generation=generation+1, snapshot_json=json_set(snapshot_json,'$.generation',generation+1)
+WHERE generation>0 AND json_extract(snapshot_json,'$.generation')=generation
+ AND (item_id,generation) IN (
+   SELECT i.id,q.generation FROM work_queue_items i
+   JOIN project_work_queues q ON q.project_id=i.project_id
+   WHERE q.project_id=sqlc.arg(project_id) AND q.running=1
+    AND i.state='in_progress' AND i.phase='paused' AND i.cancel_requested=0
+    AND COALESCE(json_extract(i.settings_json,'$.taskType'),'') IN ('','implementation')
+    AND COALESCE(json_extract(i.settings_json,'$.workflowRef'),'')=''
+    AND COALESCE(json_extract(i.settings_json,'$.workflowSnapshot'),'')=''
+ );
 
 -- name: AdvanceWorkQueueEpoch :one
 UPDATE project_work_queues SET generation=generation+1, revision=revision+1, updated_at=? WHERE project_id=? RETURNING *;

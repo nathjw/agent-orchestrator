@@ -151,7 +151,7 @@ func TestPlanningDeliveryHTTPRetriesAfterCompletionAndHolds(t *testing.T) {
 func TestSwitchToImplementationHTTP(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	now := time.Now()
-	root, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	root, err := st.CreateSession(t.Context(), domain.SessionRecord{Harness: domain.HarnessCodex, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestSwitchToImplementationHTTP(t *testing.T) {
 	post(string(body), http.StatusOK, `"lifecycle":"open"`)
 	post(string(body), http.StatusBadRequest, "TASK_TYPE_INELIGIBLE")
 	got, ok, err := st.GetSession(t.Context(), root.ID)
-	if err != nil || !ok || !got.TaskType.Eligibility().ImplementationReview {
+	if err != nil || !ok || got.WorkflowRef != domain.ImplementationWorkflow || !got.TaskType.Eligibility().ImplementationReview {
 		t.Fatal(got.TaskType, err)
 	}
 }

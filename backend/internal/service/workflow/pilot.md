@@ -1,10 +1,10 @@
-# Implementation cutover · 06A (Revision 7)
+# Implementation cutover · 07 (Revision 7)
 
-One release follows 08. In 06A the production default and ownership of
-ordinary tasks are unchanged. The new launch and handover calls are exercised
-only on disposable stores. There is no upgrade switch.
+One release follows 08. The candidate uses the compiled workflow for every
+eligible Implementation root. No intermediate deployment or pilot is needed.
+The installed daemon running the development task is outside this evidence.
 
-## Handover contract for 07
+## Ownership and recovery
 
 * Resolve project, saved and per-launch settings first. Use
   `ResolveRootWorkflow` before reserving input for a new worker root.
@@ -32,6 +32,20 @@ only on disposable stores. There is no upgrade switch.
   independently. Never submit another write to resolve uncertainty.
 
 ## Evidence and release checks
+
+**Controlled on 07.** The scratch daemon test starts with an idle unbound
+control and a provisioned task, attaches the former before controller
+recovery, and verifies owner continuity through hold and restart. It uses a
+disposable current schema. The direct default policy test and queued native
+review test exercise the four review and merge combinations. Queue delivery
+tests check the waiting second item before and after verified release.
+The correction scenario compares omitted selection with a published copy and
+a copy requiring a human decision. The Design first test exercises an explicit
+replacement panel. Empty Chat openings reserve no turn. Tests also cover
+draft promotion, retry with the approved snapshot, and the dispatch and
+wake fences for pre-upgrade requests. These tests use controlled external
+effects. Browser captures compare the task fields with controlled data at
+820, 360 and 768 CSS pixels. They do not verify device pairing.
 
 **Observed across earlier installed builds.** The owner reported 84 successful
 queued runs and three successful direct runs. One additional accepted item
@@ -72,7 +86,7 @@ Revision 7 sequence above supersedes their rollout decisions.
 
 Use `ao.implementation@1` with one Chat lead, one native primary and the
 usual SCM feedback service. No custom workflow is needed.
-**Default** and omitted selections still use the legacy executor.
+In the pilot build, **Default** and omitted selections used the legacy executor.
 
 ## Reproduce without credentials
 
@@ -336,9 +350,7 @@ the following on the same installed candidate and repeat after any fix.
 For each trial append one row with client and daemon build, host platform,
 entry, saved and effective settings, actual executor and revision, expected
 and observed counts, live/controlled/unverified classification, sanitised
-AO evidence reference, gap, fix and retest. Only passing critical live
-journeys and parity checks justify **Ready for supervised use**. A person
-reviews the handoff before adoption. No defaults change here.
+AO evidence reference, gap, fix and retest. The separate pilot approval described in Revision 6 has been superseded.
 
 ## Earlier pilot 01 evidence
 

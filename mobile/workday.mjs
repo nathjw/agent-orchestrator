@@ -50,8 +50,7 @@ function install(run) {
 	const tasks = [{ id: "river-200", projectId: "lab-0", kind: "worker", mode: "chat", taskType: "implementation",
 		displayName: "Trail search filters", taskLifecycle: "open", interactionState: "available", statusReadiness: "ready",
 		harness: "codex", status: "idle", prs: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-01T08:00:00Z" }];
-	const definition = window.launchLab.workflows.find(w => w.taskType === "implementation");
-	definition.ref = run.workflowRef;
+	window.launchLab.design.ref = run.workflowRef;
 	const sent = [];
 	const general = new Map();
 	window.aoData = { postMessage(raw) {

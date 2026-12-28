@@ -91,6 +91,8 @@ func fixture(t *testing.T, root string, queued bool) *harness {
 		if !ok {
 			t.Fatal("not claimed")
 		}
+		// Simulations own their own plan and use the simulation receipt.
+		unbindQueueFixture(h, item.ID)
 		item.LeadSessionID = rec.ID
 		item.Phase = "running"
 		item.UpdatedAt = h.now

@@ -249,3 +249,46 @@ func TestRecoveryAfterHoldReleaseWithoutNewWorkDoesNotResume(t *testing.T) {
 		t.Fatalf("recovery replayed held work: %+v %v", requests, err)
 	}
 }
+
+func TestImplementationResumeDoesNotRequestReviewOnChangedHead(t *testing.T) {
+	ctx := t.Context()
+	s, st, rt, co, _, item, root := ownedInputFixture(t)
+	rt.Sessions = &followupSessions{store: st, caller: item.OrchestratorID, lead: root.TargetSessionID}
+	sweep(t, s, 2)
+	item = read(t, s, item.ID)
+	now := time.Now()
+	pr := domain.PullRequest{URL: "https://github.com/example/repo/pull/1", Number: 1, HeadSHA: "A", SessionID: item.LeadSessionID, UpdatedAt: now}
+	if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertReview(ctx, domain.Review{ID: "primary", SessionID: item.LeadSessionID, ProjectID: item.ProjectID, Harness: domain.ReviewerCodex, PRURL: pr.URL, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertReviewRun(ctx, domain.ReviewRun{
+		ID: "original", ReviewID: "primary", SessionID: item.LeadSessionID, Harness: domain.ReviewerCodex, PRURL: pr.URL,
+		TargetSHA: pr.HeadSHA, TriggerSource: domain.ReviewTriggerAuto, Status: domain.ReviewRunRunning, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := &capturedHoldReviewer{}
+	runtime := SessionRuntime{Store: st, Sessions: rt.Sessions, Reviews: reviewer, Coordination: co}
+	stopQueue(t, s)
+	if err := runtime.Capture(ctx, item, view(t, s).Queue.Generation); err != nil {
+		t.Fatal(err)
+	}
+	pause, found, err := st.GetWorkQueuePause(ctx, item.ID)
+	if err != nil || !found || !pause.Reviewer {
+		t.Fatal("expected saved reviewer", pause, err)
+	}
+	pr.HeadSHA = "B"
+	if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	if err := runtime.Resume(ctx, read(t, s, item.ID), view(t, s).Queue.Generation); err != nil {
+		t.Fatal(err)
+	}
+	if reviewer.starts != 0 {
+		t.Fatal("resume requested a new review on the changed head")
+	}
+}

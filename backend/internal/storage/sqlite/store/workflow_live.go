@@ -22,15 +22,25 @@ import (
 // when a draft becomes executable or its inputs are edited.
 func (s *Store) queueSnapshot(ctx context.Context, item *domain.WorkQueueItem) (domain.WorkflowLaunch, error) {
 	settings := &item.Settings
-	readerKey := item.WorkflowReaderKey
-	item.WorkflowReaderKey = ""
-	if readerKey != "" && (item.Draft || settings.WorkflowRef == "") {
-		return domain.WorkflowLaunch{}, fmt.Errorf("%w: reader verification requires an executable workflow", domain.ErrWorkQueueWorkflow)
-	}
+	// A publisher key must name an explicit panel workflow before defaulting.
 	key := settings.WorkflowPanelKey
 	settings.WorkflowPanelKey = ""
 	if key != "" && (settings.WorkflowRef == "" || !settings.AutoReview || settings.TaskType.WithDefault() != domain.TaskImplementation) {
 		return domain.WorkflowLaunch{}, fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrPanelChanged)
+	}
+	// Empty briefs are stored only on workflow drafts. Resolve their
+	// editable selection now, but leave incomplete input checks for approval.
+	if !item.Draft || strings.TrimSpace(item.Prompt) == "" {
+		selected, err := queueSelection(item, true, "", "", nil).ForRoot(domain.KindWorker, "")
+		if err != nil {
+			return domain.WorkflowLaunch{}, err
+		}
+		settings.WorkflowRef = selected.Ref
+	}
+	readerKey := item.WorkflowReaderKey
+	item.WorkflowReaderKey = ""
+	if readerKey != "" && (item.Draft || settings.WorkflowRef == "") {
+		return domain.WorkflowLaunch{}, fmt.Errorf("%w: reader verification requires an executable workflow", domain.ErrWorkQueueWorkflow)
 	}
 	settings.WorkflowSnapshot = ""
 	expected := settings.WorkflowPublisher
@@ -184,6 +194,9 @@ func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brie
 		}
 		// This update matches only roots with a client request. An interactive
 		// launch without one still records its provisioning receipt above.
+		if err := q.CommitWorkflowAutomation(ctx, id); err != nil {
+			return err
+		}
 		_, err = q.CommitClientRequestSession(ctx, id)
 		return err
 	})
@@ -237,6 +250,16 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 	}
 	t.Executor, t.WorkflowRef, t.WorkflowRun = owner.Executor, owner.WorkflowRef, owner.RunID
 	if owner.Executor != "engine" {
+		if owner.Executor == "legacy" && (t.Lifecycle == domain.TaskOpen || t.Lifecycle == domain.TaskOnHold) {
+			c, _, err := implementationCandidate(ctx, q, t.TaskID)
+			if err == nil && (c.State == AdoptionBlocked || c.State == AdoptionReady) {
+				t.WaitReason = "Implementation workflow pending"
+				t.NextAction = c.Reason
+				if t.NextAction == "" {
+					t.NextAction = "Wait for the host to attach the workflow. Check host logs if this persists."
+				}
+			}
+		}
 		return nil
 	}
 	if owner.Problem != "" {
@@ -380,11 +403,14 @@ func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any,
 	return refs, paths, nil
 }
 
-// Recheck the approved snapshot before occupying a lane. Never replace
+// CheckWorkflowStart rechecks the approved snapshot before occupying a lane. Never replace
 // the selection with a fresh binding when the host configuration changed.
-func (s *Store) checkWorkflowStart(ctx context.Context, i domain.WorkQueueItem) error {
+func (s *Store) CheckWorkflowStart(ctx context.Context, i domain.WorkQueueItem) error {
 	cfg := i.Settings
 	if cfg.WorkflowRef == "" {
+		if cfg.TaskType.WithDefault() == domain.TaskImplementation {
+			return fmt.Errorf("%w: %s", domain.ErrWorkQueueWorkflow, approvalRequired)
+		}
 		return nil
 	}
 	raw, err := s.WorkflowGraph(ctx, cfg.WorkflowSnapshot)

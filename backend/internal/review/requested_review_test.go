@@ -219,7 +219,7 @@ func TestTriggerRejectsAutomaticRerunAndUnknownSource(t *testing.T) {
 		{Source: domain.ReviewTriggerAuto, RejectReviewedHead: true},
 		{Source: "robot"},
 	} {
-		if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", opts); !errors.Is(err, ErrInvalid) {
+		if _, err := eng.triggerBatch(context.Background(), "mer-1", opts); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("opts %+v: err = %v, want ErrInvalid", opts, err)
 		}
 	}
@@ -460,9 +460,9 @@ func trigger(ctx context.Context, e *Engine, workerID domain.SessionID, harness 
 }
 
 func triggerWithSource(ctx context.Context, e *Engine, workerID domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, source domain.ReviewTriggerSource) (TriggerResult, error) {
-	return e.TriggerWithOptions(ctx, workerID, TriggerOptions{Harness: harness, Config: config, Source: source})
+	return e.triggerBatch(ctx, workerID, TriggerOptions{Harness: harness, Config: config, Source: source})
 }
 
 func triggerWithSourceAndMode(ctx context.Context, e *Engine, workerID domain.SessionID, harness domain.ReviewerHarness, config domain.AgentConfig, source domain.ReviewTriggerSource, mode domain.ReviewerInterfaceMode) (TriggerResult, error) {
-	return e.TriggerWithOptions(ctx, workerID, TriggerOptions{Harness: harness, Config: config, Source: source, InterfaceMode: mode})
+	return e.triggerBatch(ctx, workerID, TriggerOptions{Harness: harness, Config: config, Source: source, InterfaceMode: mode})
 }

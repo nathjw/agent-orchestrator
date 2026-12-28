@@ -113,7 +113,7 @@ func TestWorkQueuePublicResumeWaitsForCapturedOwnerRestoration(t *testing.T) {
 		t.Fatal(err)
 	}
 	item.State, item.Phase, item.Outcome, item.LeadSessionID, item.CompletedAt = "completed", "completed", "completed", lead.ID, &now
-	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+	if err := sqlitetest.SeedDelivery(t.Context(), st, item); err != nil {
 		t.Fatal(err)
 	}
 	reconcile := func() {

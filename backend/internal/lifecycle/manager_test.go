@@ -2250,7 +2250,7 @@ func TestPRObservation_CIFailingNudgesAgentWithLogs(t *testing.T) {
 		{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, URL: "https://ci.example/build", LogTail: "boom"},
 		{Name: "lint", CommitHash: "c1", Status: domain.PRCheckCancelled, URL: "https://ci.example/lint"},
 	}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2279,7 +2279,7 @@ func TestPRObservation_CancelledChecksDoNotNudge(t *testing.T) {
 	o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{
 		{Name: "lint", CommitHash: "c1", Status: domain.PRCheckCancelled, URL: "https://ci.example/lint"},
 	}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -2295,7 +2295,7 @@ func TestPRObservation_CIFailureNotInjectedWhenPRPolicyDisabled(t *testing.T) {
 		{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"},
 	}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -2327,7 +2327,7 @@ func TestPRObservation_ReviewCommentsNudgeAgent(t *testing.T) {
 		{ID: "2", Author: "bob", Body: "already handled", Resolved: true, AutoInjectReview: true},
 	}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2358,7 +2358,7 @@ func TestPRObservation_AnchoredBotReviewNudgesAgent(t *testing.T) {
 		{ID: "bot-2", ThreadID: "thread-2", Author: "react-doctor[bot]", IsBot: true, Body: "summary chatter", AutoInjectReview: true},
 	}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2380,7 +2380,7 @@ func TestPRObservation_HumanReplyInBotThreadStillNudgesAgent(t *testing.T) {
 		{ID: "human-1", ThreadID: "thread-1", Author: "alice", Body: "i agree, please fix this", AutoInjectReview: true},
 	}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "i agree, please fix this") {
@@ -2407,7 +2407,7 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 		{ID: "b2", ThreadID: "T3", Author: "worker-account[bot]", IsBot: true, File: "c.go", Line: 1, Body: "bot follow-up", AutoInjectReview: true},
 	}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
 		t.Fatal(err)
 	}
 	all := strings.Join(msg.msgs, "\n---\n")
@@ -2447,7 +2447,7 @@ func TestPRObservation_ReviewFeedbackNotInjectedWhenDisabled(t *testing.T) {
 		Checks:  []ports.PRCheckObservation{{Name: "build", Status: domain.PRCheckFailed, LogTail: "boom"}},
 		Review:  domain.ReviewChangesRequest,
 	}
-	if err := m.ApplyPRObservation(ctx, rec.ID, o); err != nil {
+	if err := m.exerciseReactions(ctx, rec.ID, o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "boom") || strings.Contains(msg.msgs[0], "fix this") {
@@ -2462,7 +2462,7 @@ func TestPRObservation_MixedPersistedCommentDecisions(t *testing.T) {
 		{ID: "1", Author: "alice", Body: "captured while disabled", AutoInjectReview: false},
 		{ID: "2", Author: "alice", Body: "captured while enabled", AutoInjectReview: true},
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2484,7 +2484,7 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 		Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 		Review:  domain.ReviewChangesRequest,
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	// Both actionable items fire — neither is suppressed by the other — in queue
@@ -2499,7 +2499,7 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
 	}
 	// Re-observing the identical state re-nudges nothing: per-item dedup is intact.
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -2525,7 +2525,7 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 		Review:       domain.ReviewChangesRequest,
 		Mergeability: domain.MergeConflicting,
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err == nil {
 		t.Fatal("want the deferred parent-stack read error surfaced")
 	}
 	// CI and review still fired despite the merge-conflict lookup failing; the
@@ -2548,7 +2548,7 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	// Next poll, the read recovers: the merge-conflict nudge now fires while
 	// CI/review stay deduped (their signatures persisted before the error).
 	st.listPRsErr = nil
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 3 {
@@ -2565,7 +2565,7 @@ func TestPRObservation_CINudgeSanitizesLogTailControlChars(t *testing.T) {
 	// A CI log tail with an embedded ANSI escape sequence and a NUL byte; the
 	// agent's pane must receive the visible text without the control bytes.
 	o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "line1\x1b[2Jline2\x00\ttabbed"}}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2585,7 +2585,7 @@ func TestPRObservation_ReviewNudgeSanitizesCommentControlChars(t *testing.T) {
 	st.sessions["mer-1"] = working("mer-1")
 	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Body: "please\x1b]0;pwned\afix this", AutoInjectReview: true}}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2609,7 +2609,7 @@ func TestPRObservation_ChangesRequestedReviewUsesPersistedBodyAndDecision(t *tes
 		{ID: "r3", Author: "carol", State: domain.ReviewChangesRequest, Body: "do not inject", AutoInjectReview: false},
 	}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -2643,7 +2643,7 @@ func TestSCMObservationProjectsToExistingPRReactions(t *testing.T) {
 			}},
 		},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "boom") {
@@ -2667,7 +2667,7 @@ func TestSCMObservationFailedSuiteCancellation(t *testing.T) {
 	}
 	apply := func() {
 		t.Helper()
-		if err := m.ApplySCMObservation(ctx, rec.ID, o); err != nil {
+		if err := m.exerciseSCMReactions(ctx, rec.ID, o); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2715,13 +2715,13 @@ func TestSCMObservationFailedSuiteCancellationReplayOrder(t *testing.T) {
 			},
 		},
 	}
-	if err := m.ApplySCMObservation(ctx, rec.ID, o); err != nil {
+	if err := m.exerciseSCMReactions(ctx, rec.ID, o); err != nil {
 		t.Fatal(err)
 	}
 	// A review-only refresh reads stored checks in name order.
 	slices.Reverse(o.CI.FailedChecks)
 	o.Changed.Review = true
-	if err := New(st, msg).ApplySCMObservation(ctx, rec.ID, o); err != nil {
+	if err := New(st, msg).exerciseSCMReactions(ctx, rec.ID, o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "https://ci.example/Z") || !strings.Contains(msg.msgs[0], "https://ci.example/A") {
@@ -2736,7 +2736,7 @@ func TestSCMObservation_MissingSessionIsIgnored(t *testing.T) {
 		Fetched: true,
 		PR:      ports.SCMPRObservation{URL: "pr1", Number: 1},
 	}
-	if err := m.ApplySCMObservation(ctx, "missing-1", o); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "missing-1", o); err != nil {
 		t.Fatalf("ApplySCMObservation missing session: %v", err)
 	}
 }
@@ -2754,11 +2754,11 @@ func TestSCMObservationUsesPRHeadWhenCIHeadMissing(t *testing.T) {
 			}},
 		},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	o.PR.HeadSHA = "c2"
-	if err := m.ApplySCMObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -2770,7 +2770,7 @@ func TestPRObservation_MergeConflictNudgesAgent(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts") {
@@ -2786,7 +2786,7 @@ func TestPRObservation_CISwitchOffSilencesMergeConflict(t *testing.T) {
 	st.sessions["mer-1"] = working("mer-1")
 	st.prPolicies["pr1"] = false
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -2795,7 +2795,7 @@ func TestPRObservation_CISwitchOffSilencesMergeConflict(t *testing.T) {
 
 	// Turning the switch back on (taking the PR over) brings the nudge back.
 	st.prPolicies["pr1"] = true
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts") {
@@ -2818,7 +2818,7 @@ func TestPRObservation_MergeConflictReArmsAfterConflictClears(t *testing.T) {
 			st.sessions["mer-1"] = working("mer-1")
 			apply := func(state domain.Mergeability) {
 				t.Helper()
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+				if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2844,7 +2844,7 @@ func TestPRObservation_ConsecutiveMergeConflictsStayDeduplicated(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	for range 3 {
-		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
+		if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2863,7 +2863,7 @@ func TestPRObservation_UnknownMergeabilityDoesNotReArm(t *testing.T) {
 			m, st, msg := newManager()
 			st.sessions["mer-1"] = working("mer-1")
 			for _, state := range []domain.Mergeability{domain.MergeConflicting, transient, domain.MergeConflicting} {
-				if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
+				if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: state}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2885,12 +2885,12 @@ func TestPRObservation_MergeConflictDedupSurvivesRestart(t *testing.T) {
 		st := newFakeStore()
 		st.sessions["mer-1"] = working("mer-1")
 		first := New(st, &fakeMessenger{})
-		if err := first.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+		if err := first.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 			t.Fatal(err)
 		}
 
 		restarted := &fakeMessenger{}
-		if err := New(st, restarted).ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+		if err := New(st, restarted).exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 			t.Fatal(err)
 		}
 		if len(restarted.msgs) != 0 {
@@ -2902,15 +2902,15 @@ func TestPRObservation_MergeConflictDedupSurvivesRestart(t *testing.T) {
 		st := newFakeStore()
 		st.sessions["mer-1"] = working("mer-1")
 		first := New(st, &fakeMessenger{})
-		if err := first.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+		if err := first.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 			t.Fatal(err)
 		}
-		if err := first.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
+		if err := first.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
 			t.Fatal(err)
 		}
 
 		restarted := &fakeMessenger{}
-		if err := New(st, restarted).ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+		if err := New(st, restarted).exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 			t.Fatal(err)
 		}
 		if len(restarted.msgs) != 1 {
@@ -2932,7 +2932,7 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 		Checks:       []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 		Mergeability: domain.MergeConflicting,
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -2940,7 +2940,7 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	}
 
 	o.Mergeability = domain.MergeMergeable
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -2955,7 +2955,7 @@ func TestPRObservation_ReArmSkipsStoreWriteWhenNothingArmed(t *testing.T) {
 	m, st, _ := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	for range 2 {
-		if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
+		if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2977,24 +2977,24 @@ func TestPRObservation_ReArmRetriesAfterFailedPersist(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = working("mer-1")
 	m := New(st, &fakeMessenger{})
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 
 	st.signatureWriteErr = errors.New("db locked")
-	if err := m.ApplyPRObservation(ctx, "mer-1", mergeable); err == nil {
+	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err == nil {
 		t.Fatal("a failed re-arm persist should surface to the observer")
 	}
 
 	// Persistence recovers. The next non-conflicting observation must retry the
 	// durable write rather than short-circuit on the now-empty in-memory maps.
 	st.signatureWriteErr = nil
-	if err := m.ApplyPRObservation(ctx, "mer-1", mergeable); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err != nil {
 		t.Fatal(err)
 	}
 
 	restarted := &fakeMessenger{}
-	if err := New(st, restarted).ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := New(st, restarted).exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 	if len(restarted.msgs) != 1 {
@@ -3010,17 +3010,17 @@ func TestPRObservation_ReArmStillNudgesInProcessAfterFailedPersist(t *testing.T)
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 
 	st.signatureWriteErr = errors.New("db locked")
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err == nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}); err == nil {
 		t.Fatal("a failed re-arm persist should surface to the observer")
 	}
 	st.signatureWriteErr = nil
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -3034,12 +3034,12 @@ func TestPRObservation_ReArmStillNudgesInProcessAfterFailedPersist(t *testing.T)
 func TestPRObservation_ReArmStoreFailureSurfacesWithoutLosingNudges(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
 		t.Fatal(err)
 	}
 
 	st.signatureWriteErr = errors.New("db locked")
-	err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{
+	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{
 		Fetched:      true,
 		URL:          "pr1",
 		CI:           domain.CIFailing,
@@ -3060,7 +3060,7 @@ func TestPRObservation_ExitedAgentIsNotNudged(t *testing.T) {
 	rec.Activity.State = domain.ActivityExited
 	st.sessions["mer-1"] = rec
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -3081,7 +3081,7 @@ func TestPRObservation_ReArmClearsConflictWhileSessionExited(t *testing.T) {
 	conflicting := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
 	mergeable := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeMergeable}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -3093,7 +3093,7 @@ func TestPRObservation_ReArmClearsConflictWhileSessionExited(t *testing.T) {
 	exited := working("mer-1")
 	exited.Activity.State = domain.ActivityExited
 	st.sessions["mer-1"] = exited
-	if err := m.ApplyPRObservation(ctx, "mer-1", mergeable); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -3103,7 +3103,7 @@ func TestPRObservation_ReArmClearsConflictWhileSessionExited(t *testing.T) {
 	// The agent is restored and the base advances into a fresh conflict. The
 	// re-arm during the exited window must let this recurrence nudge again.
 	st.sessions["mer-1"] = working("mer-1")
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -3123,7 +3123,7 @@ func TestPRObservation_ReArmClearsConflictSurvivesTerminatedRestore(t *testing.T
 
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 
@@ -3132,7 +3132,7 @@ func TestPRObservation_ReArmClearsConflictSurvivesTerminatedRestore(t *testing.T
 	terminated := working("mer-1")
 	terminated.IsTerminated = true
 	st.sessions["mer-1"] = terminated
-	if err := m.ApplyPRObservation(ctx, "mer-1", mergeable); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", mergeable); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -3142,7 +3142,7 @@ func TestPRObservation_ReArmClearsConflictSurvivesTerminatedRestore(t *testing.T
 	// Restored, then a fresh conflict: the re-arm during the terminated window
 	// must let it nudge again rather than dedup against the stale signature.
 	st.sessions["mer-1"] = working("mer-1")
-	if err := m.ApplyPRObservation(ctx, "mer-1", conflicting); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", conflicting); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 {
@@ -3184,7 +3184,7 @@ func TestPRObservation_MergeConflictReachesNeedsInputSession(t *testing.T) {
 			st.sessions["mer-1"] = rec
 
 			o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 				t.Fatal(err)
 			}
 			gotNudge := len(msg.msgs) == 1
@@ -3218,14 +3218,14 @@ func TestPRObservation_NeedsInputSessionStillWithholdsOtherNudges(t *testing.T) 
 				Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 				Review:  domain.ReviewChangesRequest,
 			}
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+			if err := m.exerciseReactions(ctx, "mer-1", o); err == nil {
 				t.Fatal("suppressed feedback must remain unacknowledged for retry")
 			}
 			if len(msg.msgs) != 0 {
 				t.Fatalf("needs-input session should not receive CI/review nudges, got %v", msg.msgs)
 			}
 			st.sessions["mer-1"] = working("mer-1")
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 				t.Fatal(err)
 			}
 			if len(msg.msgs) == 0 || !strings.Contains(strings.Join(msg.msgs, "\n"), "fix this") {
@@ -3263,7 +3263,7 @@ func TestPRObservation_DeadSessionGetsNoNudgesOfAnyKind(t *testing.T) {
 				Review:       domain.ReviewChangesRequest,
 				Mergeability: domain.MergeConflicting,
 			}
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+			if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 				t.Fatal(err)
 			}
 			if len(msg.msgs) != 0 {
@@ -3286,7 +3286,7 @@ func TestPRObservation_NudgeIncludesPRIdentity(t *testing.T) {
 		CI:           domain.CIFailing,
 		Checks:       []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -3305,7 +3305,7 @@ func TestPRObservation_MergedStaysLiveWhenAutoTerminateDisabled(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	got := st.sessions["mer-1"]
@@ -3326,7 +3326,7 @@ func TestPRObservation_MergedUsesConfiguredTerminator(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 1 {
@@ -3352,7 +3352,7 @@ func TestPRObservation_MergedOnStillWorkingAgentDoesNotTerminate(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	if st.sessions["mer-1"].IsTerminated {
@@ -3373,7 +3373,7 @@ func TestPRObservation_MergedTerminationIsSuppressedDuringSessionMutation(t *tes
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 0 {
@@ -3390,7 +3390,7 @@ func TestPRObservation_MergedTeardownFailureStaysLiveForRetry(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
 	if err == nil || !strings.Contains(err.Error(), "transient teardown failure") {
 		t.Fatalf("ApplyPRObservation err = %v, want teardown failure", err)
 	}
@@ -3406,7 +3406,7 @@ func TestPRObservation_MergedRequiresConfiguredTerminator(t *testing.T) {
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Merged: true}}
 
-	err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
+	err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true})
 	if err == nil || !strings.Contains(err.Error(), "not configured") {
 		t.Fatalf("ApplyPRObservation err = %v, want configuration error", err)
 	}
@@ -3428,7 +3428,7 @@ func TestPRObservation_MergedWithOpenSiblingDoesNotTerminate(t *testing.T) {
 		{URL: "pr1", Merged: true},
 		{URL: "pr2"},
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"]; got.IsTerminated {
@@ -3451,7 +3451,7 @@ func TestPRObservation_LastMergeTerminatesSession(t *testing.T) {
 		{URL: "pr1", Merged: true},
 		{URL: "pr2", Merged: true},
 	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr2", Merged: true}); err != nil {
 		t.Fatal(err)
 	}
 	if terminator.calls != 1 {
@@ -3470,7 +3470,7 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 	rec.TerminateOnPRMerge = true
 	st.sessions["mer-1"] = rec
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", Closed: true}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Closed: true}); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Closed: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"]; got.IsTerminated {
@@ -3492,7 +3492,7 @@ func TestPRObservation_StackedChildConflictSuppressed(t *testing.T) {
 		{URL: "child", SourceBranch: "ao/x/auth", TargetBranch: "ao/x"},
 	}
 	o := ports.PRObservation{Fetched: true, URL: "child", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -3510,7 +3510,7 @@ func TestPRObservation_BottomOfStackConflictNudges(t *testing.T) {
 		{URL: "child", SourceBranch: "ao/x/auth", TargetBranch: "ao/x"},
 	}
 	o := ports.PRObservation{Fetched: true, URL: "parent", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts") {
@@ -3535,7 +3535,7 @@ func TestPRObservation_DedupSurvivesManagerRestart(t *testing.T) {
 
 	first := &fakeMessenger{}
 	m1 := New(st, first)
-	if err := m1.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m1.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatalf("first ApplyPRObservation: %v", err)
 	}
 	if len(first.msgs) != 1 {
@@ -3550,7 +3550,7 @@ func TestPRObservation_DedupSurvivesManagerRestart(t *testing.T) {
 	// persisted payload and suppress the re-send.
 	second := &fakeMessenger{}
 	m2 := New(st, second)
-	if err := m2.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m2.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatalf("second ApplyPRObservation: %v", err)
 	}
 	if len(second.msgs) != 0 {
@@ -3561,7 +3561,7 @@ func TestPRObservation_DedupSurvivesManagerRestart(t *testing.T) {
 	// the persisted state is per-signature, not a blanket "this PR was nudged".
 	o2 := o
 	o2.Checks = []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "different boom"}}
-	if err := m2.ApplyPRObservation(ctx, "mer-1", o2); err != nil {
+	if err := m2.exerciseReactions(ctx, "mer-1", o2); err != nil {
 		t.Fatalf("third ApplyPRObservation: %v", err)
 	}
 	if len(second.msgs) != 1 {
@@ -3580,7 +3580,7 @@ func TestPRObservation_DedupPersistsAcrossPRs(t *testing.T) {
 			Fetched: true, URL: url, CI: domain.CIFailing,
 			Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 		}
-		if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+		if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 			t.Fatalf("ApplyPRObservation for %s: %v", url, err)
 		}
 	}
@@ -3819,11 +3819,11 @@ func TestPRObservation_RetriesAfterMessengerFailure(t *testing.T) {
 	st.sessions["mer-1"] = working("mer-1")
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
 	msg.err = errors.New("temporary send failure")
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err == nil {
 		t.Fatal("want send error")
 	}
 	msg.err = nil
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -4097,7 +4097,7 @@ func TestSCMObservation_ReadyToMergeSuppressedWhileBlocked(t *testing.T) {
 		CI:           ports.SCMCIObservation{Summary: string(domain.CIPassing)},
 		Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 0 {
@@ -4137,7 +4137,7 @@ func TestSendOnce_NoNudgeWhenBlockedAppearsBeforeSend(t *testing.T) {
 	msg := &fakeMessenger{}
 	m := New(bst, msg)
 	o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -4153,7 +4153,7 @@ func TestPRObservation_NudgesSuppressedWhileBlocked(t *testing.T) {
 	rec.Activity.State = domain.ActivityBlocked
 	st.sessions["mer-1"] = rec
 	o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 0 {
@@ -4202,7 +4202,7 @@ func TestSCMObservation_Notifications(t *testing.T) {
 			sink := &fakeNotificationSink{}
 			m := New(st, nil, WithNotificationSink(sink))
 			st.sessions["mer-1"] = working("mer-1")
-			if err := m.ApplySCMObservation(ctx, "mer-1", tc.obs); err != nil {
+			if err := m.exerciseSCMReactions(ctx, "mer-1", tc.obs); err != nil {
 				t.Fatal(err)
 			}
 			if len(sink.intents) != 1 {
@@ -4234,7 +4234,7 @@ func TestSCMObservation_AnchoredBotReviewSuppressesReadyNotification(t *testing.
 		Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)},
 	}
 
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 0 {
@@ -4260,7 +4260,7 @@ func TestSCMObservation_PersistedAnchoredBotReviewSuppressesReadyNotification(t 
 		Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)},
 	}
 
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 0 {
@@ -4286,7 +4286,7 @@ func TestSCMObservation_AnchoredBotReviewResolvesExistingReadyNotification(t *te
 			State: string(domain.MergeMergeable),
 		},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", ready); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", ready); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 1 || sink.intents[0].Type != domain.NotificationReadyToMerge {
@@ -4305,7 +4305,7 @@ func TestSCMObservation_AnchoredBotReviewResolvesExistingReadyNotification(t *te
 			Comments: []ports.SCMReviewCommentObservation{{ID: "bot-1", Author: "react-doctor[bot]", IsBot: true, Body: "avoid this pattern"}},
 		}},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", blocked); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", blocked); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 1 {
@@ -4336,7 +4336,7 @@ func TestSCMObservation_AnchoredBotReviewNudgesAgent(t *testing.T) {
 		}}},
 	}
 
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], `"path":"src/App.tsx","line":42`) || !strings.Contains(msg.msgs[0], "avoid this pattern") {
@@ -4374,7 +4374,7 @@ func TestSCMObservation_ResolvesReadyToMergeWhenNoLongerReady(t *testing.T) {
 			m := New(st, nil, WithNotificationSink(sink))
 			st.sessions["mer-1"] = working("mer-1")
 
-			if err := m.ApplySCMObservation(ctx, "mer-1", tt.obs); err != nil {
+			if err := m.exerciseSCMReactions(ctx, "mer-1", tt.obs); err != nil {
 				t.Fatal(err)
 			}
 			if len(sink.resolutions) != tt.want {
@@ -4403,7 +4403,7 @@ func TestSCMObservation_NotReadyWhenCIOrReviewBlocks(t *testing.T) {
 		sink := &fakeNotificationSink{}
 		m := New(st, nil, WithNotificationSink(sink))
 		st.sessions["mer-1"] = working("mer-1")
-		if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+		if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 			t.Fatal(err)
 		}
 		if len(sink.intents) != 0 {
@@ -4425,7 +4425,7 @@ func TestSCMObservation_ReadyToMergeSuppressedWhileWaitingInput(t *testing.T) {
 		CI:           ports.SCMCIObservation{Summary: string(domain.CIPassing)},
 		Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeMergeable)},
 	}
-	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
+	if err := m.exerciseSCMReactions(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
 	if len(sink.intents) != 0 {
@@ -5080,7 +5080,7 @@ func TestPRObservation_ReviewSnapshotDedup(t *testing.T) {
 	st.comments["pr1"] = comments
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 1 {
@@ -5093,7 +5093,7 @@ func TestPRObservation_ReviewSnapshotDedup(t *testing.T) {
 	}
 
 	sent := len(msg.msgs)
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+	if err := m.exerciseReactions(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != sent {

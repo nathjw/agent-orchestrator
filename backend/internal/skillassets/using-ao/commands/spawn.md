@@ -88,6 +88,10 @@ ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab --notify o
 
 ## Saved workflows
 
+Implementation workers default to `ao.implementation@1`. Use
+`--workflow ID@VERSION` for a compatible published project workflow.
+Additional task agents share their root's workflow.
+
 Choose the task type only at creation. Planning uses the normal agent and Chat
 or Terminal interface; it does not enable a harness plan mode or restrict tools.
 For example:

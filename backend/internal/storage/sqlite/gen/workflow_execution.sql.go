@@ -16,22 +16,25 @@ import (
 const adoptImplementationItem = `-- name: AdoptImplementationItem :execrows
 UPDATE work_queue_items SET settings_json=json_set(settings_json,
  '$.workflowRef',CAST(?1 AS TEXT),'$.workflowSnapshot',CAST(?2 AS TEXT)),
+ phase=CASE WHEN phase='paused' THEN 'running' ELSE phase END,
  revision=revision+1, updated_at=?3
 WHERE id=?4 AND revision=?5 AND lead_session_id=?6
  AND pr_cycle=?7 AND cancel_requested=0 AND obsolete_agents=0
- AND ((state='in_progress' AND phase='running') OR (state='completed' AND outcome='completed'))
+ AND ((state='in_progress' AND (phase='running' OR (phase='paused' AND CAST(?8 AS INTEGER)>0)))
+   OR (state='completed' AND outcome='completed'))
  AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')=''
  AND COALESCE(json_extract(settings_json,'$.workflowSnapshot'),'')=''
 `
 
 type AdoptImplementationItemParams struct {
-	Ref      string
-	Snapshot string
-	Now      time.Time
-	ID       string
-	Revision int64
-	Root     string
-	Cycle    int64
+	Ref                string
+	Snapshot           string
+	Now                time.Time
+	ID                 string
+	Revision           int64
+	Root               string
+	Cycle              int64
+	ShutdownGeneration int64
 }
 
 func (q *Queries) AdoptImplementationItem(ctx context.Context, arg AdoptImplementationItemParams) (int64, error) {
@@ -43,6 +46,7 @@ func (q *Queries) AdoptImplementationItem(ctx context.Context, arg AdoptImplemen
 		arg.Revision,
 		arg.Root,
 		arg.Cycle,
+		arg.ShutdownGeneration,
 	)
 	if err != nil {
 		return 0, err
@@ -331,6 +335,15 @@ func (q *Queries) ClearOldWorkflowSnapshots(ctx context.Context) error {
 	return err
 }
 
+const commitWorkflowAutomation = `-- name: CommitWorkflowAutomation :exec
+UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL
+`
+
+func (q *Queries) CommitWorkflowAutomation(ctx context.Context, id domain.SessionID) error {
+	_, err := q.db.ExecContext(ctx, commitWorkflowAutomation, id)
+	return err
+}
+
 const consumeWorkflowOffer = `-- name: ConsumeWorkflowOffer :execrows
 UPDATE workflow_signals SET receipt=?1,offered=0 WHERE run_id=(
  SELECT r.id FROM workflow_runs r JOIN workflow_owners o ON o.run_id=r.id AND o.root=r.root AND o.executor=r.executor
@@ -561,23 +574,25 @@ SELECT EXISTS(
  UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=?2
  UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=?2
  UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=?2
+ AND (CAST(?3 AS INTEGER)=0 OR generation<>?3)
 )
 `
 
 type ImplementationOutstandingParams struct {
-	Root string
-	Item string
+	Root               string
+	Item               string
+	ShutdownGeneration int64
 }
 
 func (q *Queries) ImplementationOutstanding(ctx context.Context, arg ImplementationOutstandingParams) (bool, error) {
-	row := q.db.QueryRowContext(ctx, implementationOutstanding, arg.Root, arg.Item)
+	row := q.db.QueryRowContext(ctx, implementationOutstanding, arg.Root, arg.Item, arg.ShutdownGeneration)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
 }
 
 const implementationRoots = `-- name: ImplementationRoots :many
-SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL AND is_task_preparation=0
  AND task_type IN ('','implementation') ORDER BY id
 `
 
@@ -602,6 +617,26 @@ func (q *Queries) ImplementationRoots(ctx context.Context) ([]domain.SessionID, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const implementationShutdownPause = `-- name: ImplementationShutdownPause :one
+SELECT p.snapshot_json FROM work_queue_pauses p
+ JOIN work_queue_items i ON i.id=p.item_id
+ JOIN project_work_queues q ON q.project_id=i.project_id AND q.generation=p.generation
+ WHERE p.item_id=?1 AND q.running=1 AND q.error='' AND p.generation>0
+ AND i.phase='paused' AND i.error='' AND i.runtime_failures=0
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=i.lane_id AND l.project_id=i.project_id AND l.completed=0)
+ AND json_extract(p.snapshot_json,'$.generation')=p.generation
+`
+
+// Only the current running intent can own a shutdown capture. An explicit
+// stop or a later restart of the queue changes the generation. A lane
+// pause only prevents admission of new cycles.
+func (q *Queries) ImplementationShutdownPause(ctx context.Context, item string) (string, error) {
+	row := q.db.QueryRowContext(ctx, implementationShutdownPause, item)
+	var snapshot_json string
+	err := row.Scan(&snapshot_json)
+	return snapshot_json, err
 }
 
 const implementationUnboundItems = `-- name: ImplementationUnboundItems :many
@@ -864,6 +899,37 @@ func (q *Queries) ParkQueuedWorkflow(ctx context.Context, root string) (int64, e
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const pendingImplementationRoots = `-- name: PendingImplementationRoots :many
+SELECT s.id FROM sessions s
+ JOIN workflow_owners o ON o.root=s.id AND o.executor='legacy'
+ JOIN task_workflows t ON t.task_id=s.id AND t.lifecycle IN ('open','on_hold')
+ WHERE s.kind='worker' AND s.task_parent_id IS NULL AND s.is_terminated=0
+ AND s.is_task_preparation=0 AND s.task_type IN ('','implementation') ORDER BY s.id
+`
+
+func (q *Queries) PendingImplementationRoots(ctx context.Context) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, pendingImplementationRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pinWorkflowArtifact = `-- name: PinWorkflowArtifact :execrows

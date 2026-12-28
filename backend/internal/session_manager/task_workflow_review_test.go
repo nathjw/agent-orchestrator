@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -34,6 +36,15 @@ func workflowReviewFixture(t *testing.T) (*Manager, *sqlite.Store, *lifecycle.Ma
 	return m, s, life, rt, r
 }
 
+func completeFromDelivery(t *testing.T, m *Manager, id domain.SessionID) error {
+	task, err := m.taskState(t.Context(), id)
+	if err != nil {
+		return err
+	}
+	_, err = m.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: id, Command: domain.TaskComplete, Reason: "prs_settled", RequestID: uuid.NewString(), ExpectedRevision: task.Revision})
+	return err
+}
+
 func TestMergeObservationRequiresCurrentAggregateAcceptance(t *testing.T) {
 	m, s, life, _, r := workflowReviewFixture(t)
 	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: r.ID, Number: 1, Provider: "github", Host: "github.com", Repo: "o/r", Merged: true, MergedAtProvider: time.Now().UTC().Add(-time.Hour), UpdatedAt: time.Now().UTC()}
@@ -42,7 +53,18 @@ func TestMergeObservationRequiresCurrentAggregateAcceptance(t *testing.T) {
 		if err := s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 			t.Fatal(err)
 		}
-		return life.ApplyPRObservation(t.Context(), r.ID, ports.PRObservation{Fetched: true, Merged: true, URL: pr.URL})
+		if err := life.ApplyPRObservation(t.Context(), r.ID, ports.PRObservation{Fetched: true, Merged: true, URL: pr.URL}); err != nil {
+			return err
+		}
+		task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
+		if err != nil || task.Lifecycle != domain.TaskOpen {
+			t.Fatal("observation independently completed task")
+		}
+		if err := completeFromDelivery(t, m, r.ID); err != nil {
+			return err
+		}
+		_, err = m.ArchiveCompletedDelivery(t.Context(), r.ID)
+		return err
 	}
 	state := func(want domain.TaskLifecycle) {
 		t.Helper()
@@ -116,7 +138,7 @@ func TestWorkflowStopsAlreadyReapedTerminalChild(t *testing.T) {
 				if err := s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 					t.Fatal(err)
 				}
-				err = m.CompleteSettledTasks(t.Context())
+				err = completeFromDelivery(t, m, r.ID)
 				want = domain.TaskCompleted
 			} else {
 				_, err = m.Kill(t.Context(), r.ID)
@@ -145,7 +167,7 @@ func TestPromptFailureRollbackPreservesConclusiveStop(t *testing.T) {
 			if stopFails {
 				rt.destroyErr = errors.New("runtime stop unknown")
 			}
-			_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI, Prompt: "work"})
+			_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI, Prompt: "work"})
 			if !errors.Is(err, ErrSpawnDeliverPrompt) {
 				t.Fatalf("spawn: %v", err)
 			}

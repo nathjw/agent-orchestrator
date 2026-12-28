@@ -226,17 +226,27 @@ func (s *Service) SubmitWorkflowAgent(ctx context.Context, input Input) (domain.
 		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
 	}
 	input.workflowAgent = true
-	return s.submit(ctx, input, false)
+	return s.submit(ctx, input, "")
 }
 
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
-	if input.Operation == "spawn" && input.Spawn != nil && input.Spawn.WorkflowRef != "" {
+	if input.Operation == "spawn" && input.Spawn != nil {
 		spec := *input.Spawn
-		spec.DeferInitialPrompt = true
-		input.Spawn = &spec
-		return s.submit(ctx, input, true)
+		kind := spec.Kind
+		if kind == "" {
+			kind = domain.KindWorker
+		}
+		choice, err := (workflow.Selection{Task: spec.TaskType, Ref: spec.WorkflowRef}).ForRoot(kind, spec.TaskParentID)
+		if err != nil {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
+		}
+		if choice.Ref != "" {
+			// Keep omission in the client fingerprint, including across an upgrade.
+			// Only the private durable envelope carries the effective selection.
+			return s.submit(ctx, input, choice.Ref)
+		}
 	}
-	return s.submit(ctx, input, false)
+	return s.submit(ctx, input, "")
 }
 
 // Keep the assignment fence private to the durable envelope. Public callers
@@ -244,6 +254,11 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 type launchEnvelope struct {
 	Input
 	Deferred bool `json:"workflowAssignment,omitempty"`
+}
+
+func (e launchEnvelope) unboundImplementation() bool {
+	p := e.Spawn
+	return p != nil && p.TaskParentID == "" && (p.Kind == "" || p.Kind == domain.KindWorker) && p.TaskType.WithDefault() == domain.TaskImplementation && (!e.Deferred || p.WorkflowRef == "")
 }
 
 func provisionable(in Input) bool {
@@ -254,17 +269,18 @@ func provisionable(in Input) bool {
 	if p.WorkflowRef != "" {
 		return p.WorkflowItem == "" || p.WorkflowSnapshot != "" && in.RequestID == domain.WorkQueueLeadRequestID(p.WorkflowItem)
 	}
-	return p.QueueGroupID != ""
+	return false
 }
 
 func (s *Service) Provision(ctx context.Context, input Input) (domain.CoordinationWork, error) {
 	if input.Operation != "spawn" || !provisionable(input) {
 		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
 	}
-	return s.submit(ctx, input, true)
+	return s.submit(ctx, input, input.Spawn.WorkflowRef)
 }
 
-func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domain.CoordinationWork, error) {
+func (s *Service) submit(ctx context.Context, input Input, ref string) (domain.CoordinationWork, error) {
+	deferred := ref != ""
 	if domain.WorkflowAgentRequest(input.RequestID) != input.workflowAgent {
 		return domain.CoordinationWork{}, domain.ErrCoordinationRequestConflict
 	}
@@ -340,7 +356,13 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 		}
 		sort.Strings(input.AfterRequests)
 	}
-	payload, err := json.Marshal(launchEnvelope{input, deferred})
+	defaulted := deferred && input.Spawn != nil && input.Spawn.WorkflowRef == ""
+	if deferred && !defaulted {
+		spec := *input.Spawn
+		spec.DeferInitialPrompt = true
+		input.Spawn = &spec
+	}
+	payload, err := json.Marshal(launchEnvelope{input, deferred && !defaulted})
 	if err != nil {
 		return domain.CoordinationWork{}, err
 	}
@@ -355,6 +377,16 @@ func (s *Service) submit(ctx context.Context, input Input, deferred bool) (domai
 			return domain.CoordinationWork{}, apierr.Conflict("WORK_REQUEST_ID_CONFLICT", domain.ErrCoordinationRequestConflict.Error(), nil)
 		}
 		return old, nil
+	}
+	if defaulted {
+		spec := *input.Spawn
+		spec.WorkflowRef = ref
+		spec.DeferInitialPrompt = true
+		input.Spawn = &spec
+		payload, err = json.Marshal(launchEnvelope{input, true})
+		if err != nil {
+			return domain.CoordinationWork{}, err
+		}
 	}
 	if s.d.RecoverNativeEvents != nil {
 		if err := s.d.RecoverNativeEvents(ctx); err != nil {
@@ -670,13 +702,19 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
-		if err != nil || held {
+		if err != nil {
+			return err
+		}
+		if held {
+			if domain.WorkQueueRecoveryInput(w) || w.Operation == "spawn" && strings.HasPrefix(w.ID, domain.WorkQueueLeadRequestID("")) {
+				return s.observeHeldQueueWork(ctx, w)
+			}
 			// A hold fences delivery and paused lead continuations. It need
 			// not prevent recording an orchestrator notice's exact result.
-			if _, notice := domain.WorkQueueAttentionItem(w); err == nil && notice && w.Phase != "finished" {
+			if _, notice := domain.WorkQueueAttentionItem(w); notice && w.Phase != "finished" {
 				return s.d.Store.ReconcileWorkQueueAttention(ctx, w.ID, s.d.Now().UTC())
 			}
-			return err
+			return nil
 		}
 	}
 	if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
@@ -686,6 +724,17 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 		var envelope launchEnvelope
 		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
 			return err
+		}
+		if envelope.unboundImplementation() {
+			// A pre-cutover dispatch may already have reached the provider.
+			// Accept only a positive receipt, never issue another input.
+			if w.Phase == "dispatching" {
+				if observed, err := s.observeChat(ctx, w); err != nil || observed {
+					return err
+				}
+				return s.finish(ctx, w, "delivery_unknown", "", "Inspect the original Implementation request before continuing")
+			}
+			return s.finish(ctx, w, "failed", "", "Inspect the pre-upgrade Implementation request before starting new work")
 		}
 		if envelope.Deferred && assignment == nil && !provisionOnly {
 			if w.TargetSessionID == "" && envelope.Spawn != nil && envelope.Spawn.WorkflowItem == "" && envelope.Spawn.WorkflowRef != "" {
@@ -1048,38 +1097,87 @@ func (s *Service) finish(ctx context.Context, w domain.CoordinationWork, outcome
 	return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, excerpt, message, s.d.Now().UTC())
 }
 
-func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
+// A crash may leave a committed turn or callback behind the queue hold.
+// Observe exact receipts only. In particular, never submit on a miss.
+func (s *Service) observeHeldQueueWork(ctx context.Context, w domain.CoordinationWork) error {
+	if w.Operation == "spawn" {
+		var envelope launchEnvelope
+		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
+			return err
+		}
+		if !envelope.unboundImplementation() {
+			return nil
+		}
+		if w.Phase == "finished" {
+			_, err := s.wakeRecipient(ctx, w)
+			return err
+		}
+	}
+	// A saved continuation owns the result even while the original
+	// interrupted turn remains held.
+	if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
+		return err
+	}
+	if w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" &&
+		(w.Phase == "dispatching" || w.Phase == "running") && !workflowAgent(w) {
+		_, err := s.observeChat(ctx, w)
+		return err
+	}
+	return nil
+}
+
+// wakeRecipient settles already accepted or superseded callbacks without
+// starting delivery. A remaining recipient still needs dispatch authorization.
+func (s *Service) wakeRecipient(ctx context.Context, w domain.CoordinationWork) (*domain.SessionRecord, error) {
 	if store, ok := s.d.Store.(PauseStore); ok {
 		consumed, err := store.CooperativePauseConsumesCompletion(ctx, w.CallerSessionID, w.TargetSessionID, w.TargetTurnID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if consumed {
-			return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Replaced by correlated checkpoint pause notice", s.d.Now().UTC())
+			return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Replaced by correlated checkpoint pause notice", s.d.Now().UTC())
 		}
 	}
 	if w.WakeState != "pending" && w.WakeState != "dispatching" {
-		return nil
+		return nil, nil
 	}
 	if _, _, joined, err := s.d.Store.CoordinationJoinForMember(ctx, w.ID); err != nil {
-		return err
+		return nil, err
 	} else if joined {
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
 	}
 	caller, found, err := s.d.Store.GetSession(ctx, w.CallerSessionID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !found {
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Caller session was deleted", s.d.Now().UTC())
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Caller session was deleted", s.d.Now().UTC())
 	}
 	if _, _, accepted, err := s.d.Store.CoordinationChatTurn(ctx, caller.ID, domain.CoordinationWakeDeliveryID(w.ID)); err != nil {
-		return err
+		return nil, err
 	} else if accepted {
 		// This queue acceptance is durable even if the caller subsequently
 		// changed interface, stopped, or withdrew the queued message.
-		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
+		return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
 	}
+	if w.Operation == "spawn" {
+		var envelope launchEnvelope
+		if err := json.Unmarshal([]byte(w.PayloadJSON), &envelope); err != nil {
+			return nil, err
+		}
+		if envelope.unboundImplementation() && (w.AcceptedAt == nil || w.Outcome == "delivery_unknown" || strings.HasPrefix(w.ID, domain.WorkQueueLeadRequestID(""))) {
+			return nil, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Inspect the pre-upgrade Implementation receipt before continuing", s.d.Now().UTC())
+		}
+	}
+	return &caller, nil
+}
+
+func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) error {
+	recipient, err := s.wakeRecipient(ctx, w)
+	if err != nil || recipient == nil {
+		return err
+	}
+	caller := *recipient
 	blocked, err := s.executionBlocked(ctx, caller)
 	if err != nil {
 		return err

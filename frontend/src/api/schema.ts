@@ -5648,7 +5648,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Supported task types and opt-in workflow revisions */
+        /** Supported task types and workflow revisions. Implementation defaults to ao.implementation@1 */
         get: operations["getTaskTypes"];
         put?: never;
         post?: never;
@@ -7390,6 +7390,7 @@ export interface components {
         ControllersSwitchToImplementationRequest: {
             /** Format: int64 */
             expectedRevision: number;
+            /** @description Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root. */
             workflowRef?: string;
         };
         ControllersTaskCommandRequest: {
@@ -7964,6 +7965,7 @@ export interface components {
             /** @description Use shared file memories. Task agents default on when configured; explicit false opts out. */
             useMemories?: null | boolean;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
+            /** @description Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root. */
             workflowRef?: string;
         };
         CoordinationWork: {
@@ -8197,6 +8199,7 @@ export interface components {
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             /** @description Require the workflow reader settings shown in this launch preview. */
             workflowReaderKey?: string;
+            /** @description Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root. */
             workflowRef?: string;
         };
         DelegateTaskResponse: {
@@ -10501,6 +10504,7 @@ export interface components {
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
             /** @description Require the workflow reader settings shown in this launch preview. */
             workflowReaderKey?: string;
+            /** @description Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root. */
             workflowRef?: string;
         };
         SpawnSessionResponse: {

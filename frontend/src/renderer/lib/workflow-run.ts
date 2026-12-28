@@ -1,3 +1,4 @@
+import { implementationRef, implementationLabel } from "../../../../packages/product-ui/src/workflow-default";
 import type { components } from "../../api/schema";
 import { indexMap, recordedPaths } from "./workflow-run-map";
 import { confirmed, groupBy, journal, mergeResult, targets } from "./workflow-activity";
@@ -68,6 +69,7 @@ function unrecorded(run: Run, node: Node, watch: Node | undefined, ended: boolea
 }
 export function version(ref?: string) {
 	if (!ref) return "Workflow";
+ if (ref === implementationRef) return implementationLabel;
 	const number = ref.match(/@(\d+)$/)?.[1];
 	return (plain(workflowName(ref)) ?? "Workflow") + (number ? " v" + number : "");
 }

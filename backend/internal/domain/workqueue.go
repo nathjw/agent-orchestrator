@@ -43,6 +43,12 @@ type WorkQueueSettings struct {
 	Mode                SessionMode      `json:"mode" enum:"chat,tui"`
 }
 
+// UnboundImplementation identifies saved work missing the approved execution
+// binding. Such items may reconcile receipts but must not create new inputs.
+func (s WorkQueueSettings) UnboundImplementation() bool {
+	return s.TaskType.WithDefault() == TaskImplementation && (s.WorkflowRef == "" || s.WorkflowSnapshot == "")
+}
+
 // PrimaryReviewer uses the same persisted preference as Auto Review. Queue
 // launch seeds the owned lead with the admission choice, and saving the task
 // roster updates that preference in the same transaction. An unbound session
@@ -350,7 +356,7 @@ func ValidateWorkQueueTitle(title string) error {
 // A human may save a workflow draft before supplying its question. Keep the
 // same size and content limits, including on incomplete drafts.
 func (s WorkQueueSettings) ValidatePrompt(prompt string, draft bool) error {
-	if draft && s.WorkflowRef != "" && strings.TrimSpace(prompt) == "" && len(prompt) <= 102400 {
+	if draft && (s.WorkflowRef != "" || s.TaskType.WithDefault() == TaskImplementation) && strings.TrimSpace(prompt) == "" && len(prompt) <= 102400 {
 		return nil
 	}
 	return ValidateWorkQueuePrompt(prompt)
@@ -384,6 +390,11 @@ func ValidateWorkQueueLaneConcurrency(maxConcurrency int) error {
 		return fmt.Errorf("choose a max concurrency from 1 to %d", MaxWorkQueueLaneConcurrency)
 	}
 	return nil
+}
+
+// WorkQueueRecoveryInput identifies daemon-generated continuation requests.
+func WorkQueueRecoveryInput(w CoordinationWork) bool {
+	return w.Operation == "send" && (strings.HasPrefix(w.ID, "queue-resume-") || strings.HasPrefix(w.ID, "queue-retry-"))
 }
 
 // WorkQueueLeadRequestID gives retries one immutable lead creation identity.

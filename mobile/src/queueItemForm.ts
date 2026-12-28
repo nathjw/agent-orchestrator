@@ -1,3 +1,4 @@
+import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
 import { HostError, type PairedClient, type QueueBody } from "./client";
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
@@ -188,12 +189,13 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 
 export function reviewedBody(review: QueueReview, consent: string) {
 	const { body, issues, preview, identity } = review;
-	const executableWorkflow = !body.draft && !!body.settings.workflowRef;
+	const workflowRef = effectiveWorkflow(body.settings) || undefined;
+ const executableWorkflow = !body.draft && !!workflowRef;
 	if (issues.length || !identity || executableWorkflow && !preview?.readerKey ||
 		!body.draft && preview?.panel?.active && consent !== identity)
 		throw new HostError("previewWorkflow", 409);
 	return { ...body, ...(executableWorkflow && { workflowReaderKey: preview?.readerKey }),
-		settings: { ...body.settings, ...(preview?.panel?.active && {
+		settings: { ...body.settings, workflowRef, ...(preview?.panel?.active && {
 			workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
 		}) } };
 }

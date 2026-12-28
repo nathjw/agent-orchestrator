@@ -22,11 +22,11 @@ import (
 func previewRoot(t *testing.T, assign bool) (*harness, *observedSessions) {
 	t.Helper()
 	h := fixture(t, implementation, false)
-	l, err := flow.ResolveImplementation(implementation, "codex", "test", "default", "auto", false, false)
+	ref, l, err := h.Store.ResolveRootWorkflow(h.ctx, "project", domain.KindWorker, "", flow.Selection{Harness: "codex", Model: "test", Effort: "default", Permissions: "auto"})
 	must(t, err)
 	l.Files = []domain.WorkflowInput{{Path: "proposal", Content: []byte("pinned")}}
 	rec, fresh, err := h.Store.CreateClientRequestSession(h.ctx, domain.SessionRecord{
-		ClientRequestID: "test-preview", ClientRequestHash: "hash", WorkflowRef: implementation, WorkflowLaunch: l,
+		ClientRequestID: "test-preview", ClientRequestHash: "hash", WorkflowRef: ref, WorkflowLaunch: l,
 		Kind: domain.KindWorker, ProjectID: "project", Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now,
 	})
 	must(t, err)

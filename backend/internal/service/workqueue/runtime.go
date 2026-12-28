@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +37,6 @@ type Runtime interface {
 	Lead(context.Context, string) (domain.SessionRecord, bool, error)
 	Stop(context.Context, domain.WorkQueueItem, int64) error
 	Resume(context.Context, domain.WorkQueueItem, int64) error
-	Merge(context.Context, domain.WorkQueueItem, int64) error
 	Cancel(context.Context, string) error
 	Inspect(context.Context, domain.WorkQueueItem) (Inspection, error)
 	Message(context.Context, domain.WorkQueueItem, string, string, string) (domain.CoordinationWork, error)
@@ -208,13 +206,19 @@ func (r SessionRuntime) launch(ctx context.Context, i domain.WorkQueueItem, defe
 		if saved.CallerSessionID != i.OrchestratorID || saved.Operation != "spawn" || json.Unmarshal([]byte(saved.PayloadJSON), &input) != nil || input.NotificationPolicy != "on-completion" || input.Spawn == nil || input.Spawn.ProjectID != i.ProjectID || input.Spawn.QueueGroupID != i.TaskGroupID {
 			return saved, fmt.Errorf("saved queue launch does not belong to this orchestrator/project or group")
 		}
-		if deferred && saved.Phase == "pending" && saved.TargetSessionID == "" {
+		if deferred && i.Settings.WorkflowRef != "" && saved.Phase == "pending" && saved.TargetSessionID == "" {
 			if err := r.Coordination.ProvisionLead(ctx, i.ID); err != nil {
 				return saved, err
 			}
 		}
 		return saved, nil
 	}
+	if i.Settings.TaskType.WithDefault() == domain.TaskImplementation && (i.Settings.WorkflowRef == "" || !deferred) {
+		return domain.CoordinationWork{}, domain.ErrWorkQueueWorkflow
+	}
+	return r.submitLaunch(ctx, i, deferred)
+}
+func (r SessionRuntime) submitLaunch(ctx context.Context, i domain.WorkQueueItem, deferred bool) (domain.CoordinationWork, error) {
 	name := i.Title
 	if name == "" {
 		name = strings.Split(strings.TrimSpace(i.Prompt), "\n")[0]
@@ -347,6 +351,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
+	if i.Settings.UnboundImplementation() || found && current.Settings.UnboundImplementation() {
+		return errRecoveryPending
+	}
 	if found {
 		if i.State == "completed" && strings.HasPrefix(current.Error, manualInterventionPrefix) {
 			return domain.ErrWorkQueueConflict
@@ -364,6 +371,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 				}
 			}
 		}()
+		i.Settings = current.Settings
 		i.LastTaskHoldAt, i.RootHoldOperationID = current.LastTaskHoldAt, current.RootHoldOperationID
 	}
 	guarded := found
@@ -516,7 +524,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			}
 		}
 	}
-	if snapshot.Reviewer && r.Reviews != nil {
+	// A saved reviewer bit has no head or request identity. Only the
+	// workflow can authorize an automatic Implementation pass after resume.
+	if snapshot.Reviewer && i.Settings.TaskType.WithDefault() != domain.TaskImplementation && r.Reviews != nil {
 		if _, err = r.Reviews.TriggerRequested(ctx, i.LeadSessionID, reviewsvc.TriggerRequest{Source: domain.ReviewTriggerManual}); err != nil {
 			return err
 		}
@@ -897,54 +907,6 @@ func documentSpawnCompleted(i domain.WorkQueueItem, requests []domain.Coordinati
 			w.TargetSessionID == i.LeadSessionID && w.CallerSessionID == i.OrchestratorID &&
 			w.Phase == "finished" && w.Outcome == "completed" && w.AcceptedAt == nil && w.DispatchStartedAt == nil
 	})
-}
-
-// Merge applies the item's explicit permission through the ordinary guarded PR
-// service. Completion remains a separate read of provider-confirmed facts.
-func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if i.Settings.WorkflowRef != "" {
-		return domain.ErrWorkQueueConflict
-	}
-	if !i.Settings.AutoMerge || !i.Settings.TaskType.Eligibility().AutoMerge {
-		return nil
-	}
-	ready, err := r.MergeReady(ctx, i)
-	if err != nil || !ready {
-		return err
-	}
-	task, err := r.Sessions.Get(ctx, i.LeadSessionID)
-	if err != nil {
-		return err
-	}
-	if workflow.AllMerged(task.PRs) {
-		return nil
-	}
-	if r.Merger == nil {
-		return errors.New("auto merge is unavailable on this host")
-	}
-	for _, pr := range task.PRs {
-		if !workflow.MergeEligibility(pr, i.Settings.AutoMerge).OK() {
-			continue
-		}
-		// Capture this reviewed head; never retry an advanced head with old approval.
-		guard := func(ctx context.Context) error {
-			return r.queueGuard(ctx, i, generation, pr)
-		}
-		if err := guard(ctx); err != nil {
-			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) {
-				return nil
-			}
-			return err
-		}
-		_, err := r.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, AllowNoChecks: true, BeforeMerge: guard})
-		if err != nil {
-			if errors.Is(err, prsvc.ErrPRHeadChanged) || errors.Is(err, prsvc.ErrPRPreconditions) || errors.Is(err, prsvc.ErrPRNotMergeable) || errors.Is(err, prsvc.ErrPRStacked) {
-				continue
-			}
-			return fmt.Errorf("auto merge for PR #%d: %w", pr.Number, err)
-		}
-	}
-	return nil
 }
 
 // Cancel consumes cancelled requests after confirmed shutdown.

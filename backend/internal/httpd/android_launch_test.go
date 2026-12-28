@@ -26,6 +26,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -96,6 +98,7 @@ type launchHost struct {
 	store     *sqlite.Store
 	provider  *launchProvider
 	settings  *launchSettings
+	workflow  *workflow.Host
 }
 
 func newLaunchHost(t *testing.T, id string) *launchHost {
@@ -110,15 +113,35 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	t.Cleanup(func() { chatSvc.StopAll(context.Background()) })
 	prefs := &launchSettings{}
 	defaults := settings.New(prefs, chatSvc, settings.Offering{}, nil)
-	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lifecycle.New(st, nil), DataDir: dir, Logger: discardLogger()})
-	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: session.New(manager, st), Settings: defaults, Conversations: chatSvc}, ControlDeps{})
+	lc := lifecycle.New(st, nil)
+	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lc, DataDir: dir, Logger: discardLogger()})
+	sessions := session.New(manager, st)
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: sessions, Settings: defaults, Conversations: chatSvc}, ControlDeps{})
 	lan := NewMobileLAN(router, id, 0, discardLogger())
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
 	require.NoError(t, err)
 	lan.UseDeviceCredentials(devices, nil)
 	_, token, err := devices.Issue("android", "phone", time.Now())
 	require.NoError(t, err)
-	return &launchHost{id, token, lan.handler, st, provider, prefs}
+	live := &workflow.Host{Coordinator: &workflow.Coordinator{Store: st}, Sessions: manager, Lifecycle: lc, DrainChatQueue: chatSvc.DrainQueued,
+		Merge: &workqueue.TaskMergeService{Store: st, Runtime: workqueue.SessionRuntime{Store: st, Sessions: sessions}}}
+	return &launchHost{id, token, lan.handler, st, provider, prefs, live}
+}
+
+// Start after request replay to prove the HTTP handler did not send a second
+// opening and the pinned workflow can still deliver the original one.
+func (h *launchHost) deliverOpening(t *testing.T, id domain.SessionID) {
+	t.Helper()
+	owner, err := h.store.WorkflowOwner(t.Context(), id)
+	require.NoError(t, err)
+	require.Equal(t, "engine", owner.Executor)
+	require.Equal(t, domain.ImplementationWorkflow, owner.WorkflowRef)
+	require.True(t, owner.Assign)
+	require.Empty(t, h.provider.sends)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := h.workflow.Start(ctx, discardLogger())
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return len(h.provider.sends) > 0 }, 5*time.Second, 10*time.Millisecond)
 }
 
 func (h *launchHost) request(path, body string, change func(*http.Request)) *httptest.ResponseRecorder {
@@ -225,6 +248,7 @@ func TestAndroidStandaloneLaunch(t *testing.T) {
 		start := <-host.provider.starts
 		require.Equal(t, row.ID, start.SessionID)
 		require.Equal(t, host == a, strings.Contains(start.SystemPrompt, "PRIVATE INDEX"))
+		host.deliverOpening(t, row.ID)
 		require.Len(t, host.provider.sends, 1)
 		message := <-host.provider.sends
 		require.Equal(t, 1, strings.Count(message, "Compare"))
@@ -451,6 +475,7 @@ func TestAndroidTaskMemoryChoice(t *testing.T) {
 			require.Contains(t, h.check(t, "sessions", body(enabled), 201), string(row.ID))
 			require.Contains(t, h.check(t, "sessions", body(!enabled), 409), "CLIENT_REQUEST_CONFLICT")
 			require.Empty(t, h.provider.starts)
+			h.deliverOpening(t, row.ID)
 			require.Len(t, h.provider.sends, 1)
 		})
 	}

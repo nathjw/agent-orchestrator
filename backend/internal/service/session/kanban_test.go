@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -598,7 +598,7 @@ func TestSessionKanbanIdleWorkerAfterAOReviewDeliveryRequestsChanges(t *testing.
 	manager := lifecycle.New(st, messenger)
 	// Publication must be observed before a later complete provider snapshot
 	// can release the feedback; cached threads alone do not prove readiness.
-	if err := manager.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr/1"}); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+	if ready, err := manager.ReviewFeedbackReady(ctx, rec.ID, "pr/1"); err != nil || ready {
 		t.Fatalf("publication gate: %v", err)
 	}
 	pr, _, err := st.GetPR(ctx, "pr/1")
@@ -611,6 +611,21 @@ func TestSessionKanbanIdleWorkerAfterAOReviewDeliveryRequestsChanges(t *testing.
 	}
 	if err := manager.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr/1", Review: domain.ReviewNone}); err != nil {
 		t.Fatal(err)
+	}
+	if len(messenger.messages) != 0 {
+		t.Fatal("observation dispatched without the engine")
+	}
+	sample := scm.RecordedObservation(pr, nil)
+	_, facts, err := manager.SCMFacts(ctx, rec.ID, sample, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fact := range facts {
+		if fact.Name == "ao.feedbackReady" {
+			if err := manager.SendReaction(ctx, rec.ID, sample, fact); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if len(messenger.messages) != 1 {
 		t.Fatalf("nudges = %v, want the one inline comment", messenger.messages)

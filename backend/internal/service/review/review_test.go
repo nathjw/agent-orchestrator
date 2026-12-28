@@ -711,7 +711,7 @@ func TestTriggerRequestedRefreshesOpenPRsBeforePlanning(t *testing.T) {
 	}
 
 	order = nil
-	if _, err := svc.TriggerAuto(context.Background(), "mer-1", "claude-code"); err != nil {
+	if _, err := svc.TriggerBatch(context.Background(), "mer-1", "claude-code", reviewcore.AutoBatch{EffectKey: "requested"}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(order, ",") != "trigger" {
@@ -965,6 +965,29 @@ func TestTriggerRequestedNamedPRSkipsTheBranchLookup(t *testing.T) {
 	}
 	if strings.Join(order, ",") != "refresh "+url+",trigger "+url || refresher.finds != 0 {
 		t.Fatalf("order = %v finds = %d, want the named PR attached and reviewed without a branch lookup", order, refresher.finds)
+	}
+}
+
+func TestAutomaticReportRequiresOwnedParent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session domain.SessionID
+		batch   string
+		status  domain.ReviewRunStatus
+	}{
+		{"another task", "other", reviewcore.WorkflowBatchID("effect"), domain.ReviewRunRunning},
+		{"legacy panel", "worker", "old", domain.ReviewRunRunning},
+		{"retired panel", "worker", reviewcore.WorkflowBatchID("effect"), domain.ReviewRunFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := domain.ReviewRun{ID: "parent", SessionID: tc.session, BatchID: tc.batch, PanelSnapshot: "saved", Status: tc.status, TriggerSource: domain.ReviewTriggerAuto}
+			report := domain.ReviewRun{ID: "report", SessionID: "worker", ParentRunID: parent.ID, Status: domain.ReviewRunRunning, TriggerSource: domain.ReviewTriggerAuto}
+			st := &fakeStore{batchRuns: []domain.ReviewRun{parent, report}}
+			_, err := New(nil, st).SubmitMany(t.Context(), "worker", []SubmittedReview{{RunID: report.ID, Verdict: domain.VerdictApproved}})
+			if !errors.Is(err, ErrInvalid) || st.updateCalls != 0 {
+				t.Fatal("unowned report accepted", err, st.updateCalls)
+			}
+		})
 	}
 }
 

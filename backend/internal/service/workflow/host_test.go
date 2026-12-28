@@ -242,7 +242,7 @@ const (
 
 func newLiveQueue(t *testing.T, merge bool, interrupt launchInterruption) liveQueue {
 	t.Helper()
-	return launchQueueDefinition(t, merge, interrupt, implementation, domain.TaskImplementation)
+	return launchQueueDefinition(t, merge, interrupt, "", "")
 }
 func launchQueueDefinition(t *testing.T, merge bool, interrupt launchInterruption, ref string, task domain.TaskType) liveQueue {
 	t.Helper()
@@ -503,6 +503,17 @@ func TestLiveImplementationQueue(t *testing.T) {
 			fixture := newLiveQueue(t, merge, uninterrupted)
 			h, host, lead, item, sessions := fixture.h, fixture.host, fixture.lead, fixture.item, fixture.sessions
 			key := domain.WorkQueueLeadRequestID(item.ID)
+			waiting, err := h.Store.CreateWorkQueueItem(h.ctx, domain.WorkQueueItem{ID: "waiting", LaneID: item.LaneID, ProjectID: item.ProjectID, CreationHash: "second", Prompt: "Wait for delivery", Settings: domain.WorkQueueSettings{Lead: item.Settings.Lead, Mode: item.Settings.Mode, TaskAgents: []domain.AgentPreset{}}, CreatedAt: h.now})
+			must(t, err)
+			checkLane := func(released bool) {
+				t.Helper()
+				next, claimed, err := h.Store.ClaimWorkQueueItem(h.ctx, item.ProjectID, "second-attempt", "second-dispatch", h.now)
+				must(t, err)
+				if claimed != released || claimed && next.ID != waiting.ID {
+					t.Fatal("second admission", claimed, next.ID)
+				}
+			}
+			checkLane(false)
 			must(t, h.Store.FinishCoordinationWork(h.ctx, key, "completed", "", "", h.now))
 			pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: h.id.Root, HeadSHA: "A", UpdatedAt: h.now, CI: domain.CIPassing}
 			must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
@@ -521,6 +532,7 @@ func TestLiveImplementationQueue(t *testing.T) {
 				if waiting.State != "in_progress" {
 					t.Fatal("provider result released lane")
 				}
+				checkLane(false)
 				pr.Merged, pr.Closed = true, true
 				sessions.current.PRs[0].Merged, sessions.current.PRs[0].Closed = true, true
 				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
@@ -552,6 +564,12 @@ func TestLiveImplementationQueue(t *testing.T) {
 			if merge && (calls != 1 || h.view().State.Outcome != "success") || !merge && (calls != 0 || h.view().State.Outcome != "") {
 				t.Fatal("settlement", calls, h.view().State.Outcome)
 			}
+			checkLane(true)
+			// Return the lane before testing the original task's later PR cycle.
+			next, _, err := h.Store.GetWorkQueueItem(h.ctx, waiting.ID)
+			must(t, err)
+			next.State, next.Phase, next.Outcome, next.CompletedAt = "completed", "completed", "cancelled", &h.now
+			must(t, h.Store.UpdateWorkQueueItem(h.ctx, next))
 			if !merge {
 				runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
 				advanceLive(h, host)
@@ -600,7 +618,7 @@ func TestQueuedImplementationNativeReview(t *testing.T) {
 		merge := map[bool]string{true: "on", false: "off"}[autoMerge]
 		for _, reviewer := range []domain.ReviewerHarness{"", domain.ReviewerClaudeCode} {
 			t.Run("merge-"+merge+"/review-"+string(reviewer), func(t *testing.T) {
-				f := launchQueueWithReviewer(t, autoMerge, uninterrupted, implementation, domain.TaskImplementation, reviewer)
+				f := launchQueueWithReviewer(t, autoMerge, uninterrupted, "", "", reviewer)
 				h := f.h
 				must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(f.item.ID), "completed", "", "", h.now))
 				h.now = h.now.Add(2 * time.Minute)

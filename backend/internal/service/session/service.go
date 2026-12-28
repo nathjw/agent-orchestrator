@@ -484,6 +484,11 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 // spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
 func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+	selection, err := (workflow.Selection{Task: cfg.TaskType, Ref: cfg.WorkflowRef}).ForRoot(cfg.Kind, cfg.TaskParentID)
+	if err != nil {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
+	}
+	cfg.WorkflowRef = selection.Ref
 	if cfg.WorkflowPanelKey != "" && (cfg.WorkflowRef == "" || cfg.WorkflowPublisher == nil ||
 		cfg.TaskType.WithDefault() != domain.TaskImplementation || cfg.Kind != domain.KindWorker ||
 		cfg.TaskParentID != "" || cfg.ParentSessionID != "" || cfg.Review != nil || cfg.Fork != nil ||
