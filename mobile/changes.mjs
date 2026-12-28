@@ -80,6 +80,10 @@ export function changesHost(sessionId = "river-199") {
 			body = { ...file, sessionId, diff: !args.prNumber && window.edited ? diff.replace("maxDistance", "limitInMile") : diff, diffTruncated: large, size: 234, historical: !!args.prNumber,
 				compareBaseSha: args.expectedBaseSha, fileFingerprint: args.expectedTipSha || (window.edited ? "edit" : "work") };
 		} else if (op === "listReviews") body = { runs, reviews: [{ prUrl: url + 34, targetSha: head, status: "needs_review" }] };
+		else if (op === "listSessionConversationConfigOptions" && args.sessionId === sessionId) body = { options: [], approvalPolicy: {
+			sessionId, harness: task.harness, conversationId: "field", providerBusy: !!window.busy,
+			revision: "c".repeat(64), approvalMode: "auto", approvalModes: ["accept-edits", "auto", "bypass-permissions"],
+		} };
 		else if (op === "getSessionConversation") body = { sessionId, controller: window.busy ? "busy" : "ready", mode: "chat", conversationId: "field",
 			activities: window.companionSteps ? [2, 3].map(sequence => ({
 				kind: "activity", id: "work" + sequence, activityKind: "command", sequence, summary: "Inspect trail " + sequence,
@@ -261,6 +265,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.deepEqual(await selection(), [true, 22, 23]);
 	await button("More").click();
 	await button("Interrupt").waitFor();
+	await button(/Approval policy.*Auto-approve/).waitFor();
 	assert.equal(await button("Steer current turn").count(), 0);
 	await back();
 	await editor.focus();
@@ -460,7 +465,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	assert.equal(await editor.isVisible(), false);
 	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "setSessionAutoReview").length), 1);
+	// Only the foreground chat menu reads policy. Changes menus must leave it alone.
+	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "listSessionConversationConfigOptions").length), 1);
 	const allowed = ["getTaskAutoMerge", "setSessionAutoReview", "getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation", "getSessionMemoryContext",
+		"listSessionConversationConfigOptions",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);
