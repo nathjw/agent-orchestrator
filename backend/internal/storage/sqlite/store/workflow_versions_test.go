@@ -188,3 +188,31 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 	}
 	require.Contains(t, v12.Source, "Inspect the updated design.")
 }
+
+func TestWorkflowLaunchCheckAlwaysUsesPublishedInputs(t *testing.T) {
+	s, id := queueFixture(t)
+	ctx := t.Context()
+	const ref = "team.check@1"
+	for _, example := range flow.ExampleDefinitions() {
+		if example.Ref == "team.research@1" {
+			_, err := s.EditWorkflow(ctx, id, "publish", "", flow.Definition{Ref: ref, Source: strings.Replace(example.Source, example.Ref, ref, 1)})
+			require.NoError(t, err)
+		}
+	}
+	check := &flow.LaunchCheck{Task: domain.TaskPlanning, Queued: true, Draft: true}
+	preview := func(op string) (flow.Preview, error) {
+		return s.EditWorkflowFor(ctx, id, op, "", flow.Definition{Ref: ref}, &flow.ReviewerSelection{Launch: check})
+	}
+	v, err := preview("preview")
+	require.NoError(t, err)
+	require.Len(t, v.InputIssues, 2)
+	require.Equal(t, "min_items", v.InputIssues[0].Code)
+	require.Equal(t, "non_blank", v.InputIssues[1].Code)
+	_, err = preview("validate")
+	require.ErrorContains(t, err, "require a preview")
+	for _, count := range []int{-1, 9} {
+		check.FileCount = count
+		_, err = preview("preview")
+		require.ErrorContains(t, err, "attachment count")
+	}
+}

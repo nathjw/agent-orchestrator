@@ -7382,7 +7382,7 @@ export interface components {
             examples: components["schemas"]["WorkflowDefinition"][];
             /** @description Accepts launch metadata on a workflow preview and checks the selected published task. */
             launchChecks?: boolean;
-            /** @description Accepts fileCount and promptProvided together instead of hasFiles on launch previews. */
+            /** @description Checks fileCount and promptProvided together on launch previews. */
             launchInputs?: boolean;
             management?: boolean;
             maxDepth?: number;
@@ -7400,21 +7400,11 @@ export interface components {
         ControllersWorkflowEdit: {
             base?: string;
             definition: components["schemas"]["WorkflowDefinition"];
-            launch?: components["schemas"]["ControllersWorkflowLaunchPreview"];
+            launch?: components["schemas"]["WorkflowLaunchCheck"];
             moveFrom?: components["schemas"]["WorkflowDraftOrigin"];
             /** @enum {string} */
             operation: "copy" | "draft" | "preview" | "validate" | "publish" | "parse" | "replaceReview";
             review?: components["schemas"]["WorkflowReviewerSelection"];
-        };
-        ControllersWorkflowLaunchPreview: {
-            autoMerge: boolean;
-            draft: boolean;
-            fileCount?: null | number;
-            /** @description Previous API v1 preview only. Omit when sending fileCount and promptProvided. */
-            hasFiles?: null | boolean;
-            promptProvided?: null | boolean;
-            queued: boolean;
-            taskType: string;
         };
         ControllersWorkspaceRepoCandidatesResponse: {
             names: string[];
@@ -11551,6 +11541,14 @@ export interface components {
             /** @enum {string} */
             reason?: "model" | "account" | "availability";
             workflow: string;
+        };
+        WorkflowLaunchCheck: {
+            autoMerge: boolean;
+            draft: boolean;
+            fileCount: number;
+            promptProvided: boolean;
+            queued: boolean;
+            taskType: string;
         };
         WorkflowLibraryRequest: {
             /** @enum {string} */
@@ -21393,6 +21391,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkflowPreview"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Conflict */

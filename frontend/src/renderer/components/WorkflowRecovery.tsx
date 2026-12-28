@@ -7,7 +7,7 @@ import { recoveryScope, saveRunDraft } from "../lib/workflow-recovery";
 import type { Run } from "../lib/workflow-run";
 import { useUiStore } from "../stores/ui-store";
 import { workflowChoices } from "../lib/workflow-choices";
-import { acceptsAssignment, taskRequirements } from "./WorkflowBriefing";
+import { acceptsAssignment, supportsLaunch, taskRequirements } from "./WorkflowBriefing";
 import { stagedAttachmentParts } from "./chat/messageAttachments";
 
 export function WorkflowRecovery({ run, hostId, projectId, id }: {
@@ -34,7 +34,7 @@ function DraftActions({ run, hostId, projectId, id }: {
 	const choices = workflowChoices(catalogue.data?.definitions ?? [], d =>
 		available.includes(d.ref) && !d.inspectionIssue ? {} : undefined);
 	const requiresFiles = !!taskRequirements(choices.byRef.get(run.workflowRef ?? "")?.definition)?.files.minItems;
-	const alternatives = choices.families.map(f => f.best).filter(row => catalogue.data?.launchChecks && row.ref !== run.workflowRef &&
+	const alternatives = choices.families.map(f => f.best).filter(row => supportsLaunch(catalogue.data) && row.ref !== run.workflowRef &&
 		acceptsAssignment(row.definition, run.draftQuestionProvided === true, 0));
 	const scope = JSON.stringify(available);
 	const examples = catalogue.data?.examples?.some(d => !!taskRequirements(d));

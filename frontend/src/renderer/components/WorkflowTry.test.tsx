@@ -173,22 +173,22 @@ it.skipIf(!dir)("engine inspections · missing input shows a remedy without a fi
 	expect(screen.queryByRole("button", { name:"Play" })).toBeNull();
 });
 
-it.each(["", "?"])("replays edited canonical sample inputs from older API v1 traces (%s)", async optional => {
+it("uses the explicit question and documents bindings alongside general inputs", async () => {
 	const user = userEvent.setup();
-	const ports = { prompt: "Text" + optional, files: "Artifact[]" + optional };
-	host.POST.mockResolvedValue({ data: { ports, scenario: "Example", scenarios: ["Example"], status: "invalid", steps: [] } });
+	const ports = { question: "Text", documents: "Artifact[]", flag: "Bool" };
+	host.POST.mockResolvedValue({ data: { ports, promptPort: "question", filesPort: "documents", scenario: "Example", scenarios: ["Example"], status: "invalid", steps: [] } });
 	render(<WorkflowTry scope={scope} definition={definition} repair={vi.fn()} />);
 	await user.click(trigger());
 	await user.click(await screen.findByText("Sample inputs"));
 	fireEvent.change(screen.getByLabelText("Sample prompt"), { target: { value: "Edited question" } });
 	fireEvent.change(screen.getByLabelText(/Mock files/), { target: { value: "notes.md, data.csv" } });
-	expect(screen.queryByLabelText(/Other inputs/)).toBeNull();
+	fireEvent.change(screen.getByLabelText(/Other inputs/), { target: { value: "flag: true" } });
 	await user.click(button("Replay example"));
-	expect(host.POST.mock.calls[1][1].body).toMatchObject({ prompt: "Edited question", files: ["notes.md", "data.csv"], inputs: "" });
+	expect(host.POST.mock.calls[1][1].body).toMatchObject({ prompt: "Edited question", files: ["notes.md", "data.csv"], inputs: "flag: true" });
 });
 
 it.each([
-	{ name: "older ports with incompatible types", trace: { ports: { prompt: "Int", files: "Text[]" } } },
+	{ name: "canonical names without explicit bindings", trace: { ports: { prompt: "Text", files: "Artifact[]" } } },
 	{ name: "current ports without a task binding", trace: { ports: { prompt: "Text", files: "Artifact[]" }, requirements: {} } },
 ])("leaves $name in Other inputs", async ({ trace }) => {
 	const user = userEvent.setup();

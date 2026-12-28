@@ -3209,7 +3209,7 @@ it.skipIf(!process.env.AO_WORKFLOW_TEST_INSPECTIONS).each([false, true])("launch
 	const question = "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.";
 	h.remoteGet.mockImplementation(async (path: string) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }, { type: "implementation" }] } };
-		if (path.endsWith("/workflows")) return { data: { ...data, templates: fixtureTemplates, launchChecks: true } };
+		if (path.endsWith("/workflows")) return { data: { ...data, templates: fixtureTemplates, launchChecks: true, launchInputs: true } };
 		if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
 		if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"] } };
 		return { data: { status: "ok", project: { id: "project", config: { worker: { agent: "codex" } } } } };
@@ -3224,7 +3224,7 @@ it.skipIf(!process.env.AO_WORKFLOW_TEST_INSPECTIONS).each([false, true])("launch
 	fireEvent.change(task(), { target: { value: question } });
 	const picker = await screen.findByRole("button", { name: "Workflow" });
 	await pickWorkflow(user, picker, files.ref);
-	await screen.findByText("Add 1 more file");
+	await screen.findByText("Attach 1 more file.");
 	expect(picker).toHaveTextContent("Research");
 	expect(startTask()).toBeDisabled();
 	await user.click(picker);

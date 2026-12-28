@@ -9,7 +9,7 @@ import { cycleTargets, dependencyLabel, rolePreferences, updateFields, workField
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
-import { outputs, selection, type WorkOptions, type WorkSettings } from "./workSettings";
+import { outputs, requirements, selection, type WorkOptions, type WorkSettings } from "./workSettings";
 
 interface Fields {
 	form: QueueForm;
@@ -44,7 +44,7 @@ export function queueSections({ form, view, change, scope, item, options, client
 					onChange={e => change({ parallelisable: e.target.checked })} />Parallelisable · Allow overlap within lane limits</label>
 			</> },
 		{ name: "Task", summary: types[settings.taskType],
-			detail: [settings.workflowRef || "Default workflow", settings.taskType === "planning" &&
+			detail: [settings.workflowRef || "Default workflow", selected?.workflow && requirements(selected.workflow), settings.taskType === "planning" &&
 				(settings.output ? outputs[settings.output] : "No output preference"), selected?.group?.name || settings.group || "No group"]
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },

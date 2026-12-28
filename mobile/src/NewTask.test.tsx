@@ -18,7 +18,7 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
@@ -34,7 +34,7 @@ function fixture(initial?: string) {
 		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
 			reply({ defaults, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
 		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation" }, { type: "planning" }, { type: "pr_review" }] });
-		if (op === "getWorkflowCatalogue") return reply({ launchInputs: true, launchChecks: true, definitions: [
+		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
 			...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
 			{ ...definition, published: false }, { ...definition, taskType: undefined }, { ...definition, family: { archived: true } },
 		], examples: [definition], templates: [definition] });
@@ -202,7 +202,7 @@ it("shares validation and fields with a queue draft without granting direct laun
 	expect(options.types).toEqual(["implementation", "planning"]);
 	expect(options.workflows.map(d => d.ref)).toEqual(["lab.design@3", "lab.design@2"]);
 	const wf = options.workflows[0];
-	wf.requirements = { sources: { type: "Artifact[]", minItems: 2 } };
+	wf.requirements = { question: { type:"Text", nonBlank:true }, documents: { type: "Artifact[]", minItems: 2 } };
 	const settings = { ...initialSettings, workflowRef: wf.ref };
 	const value = { settings, title: "Compare", prompt: "Question", files: [] };
 	expect(validateWork(value, options, "draft")).toBeUndefined();
@@ -444,5 +444,35 @@ it("opens the exact unavailable workflow in one action after a failed preview", 
 	expect(field.value).toBe("lab.design@2");
 	expect(field.selectedOptions[0].disabled).toBe(true);
 	expect(brief().value).toBe("Compare routes");
+	expect(writes()).toHaveLength(0);
+});
+
+it.each(["launchChecks", "launchInputs"] as const)("keeps unsent text and the pin if refresh loses %s", async capability => {
+	const { view, state, writes } = fixture();
+	render(view);
+	await prepare(true);
+	const count = () => state.requests.filter(request => request.op === "previewWorkflow").length;
+	const before = count();
+	state.capabilities[capability] = false;
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/Update AO on the host.*reconnect/);
+	expect(count()).toBe(before);
+	expect(writes()).toHaveLength(0);
+	expect(brief().value).toBe("Compare routes");
+	fireEvent.click(button("Settings"));
+	expect(screen.getByLabelText<HTMLSelectElement>("Workflow").value).toBe("lab.design@2");
+});
+
+it("checks a workflow draft with explicit empty inputs on the paired connection", async () => {
+	const { client, state, writes } = fixture();
+	const settings = { ...initialSettings, workflowRef:"lab.design@2" };
+	const review = await reviewLaunch(client, { handle:"home", scope: { kind:"queue", project:"lab", owner:"row",
+		instance:"row", version:"1", draft:"edit" } }, { settings, title:"Compare", prompt:"  \t", files:[] }, client.signal,
+		{ draft:true, settings: { taskAgents:[], lead:{agent:"codex"}, mode:"chat", reviewer:{harness:"codex"}, autoReview:true, autoMerge:true } });
+	expect(review.issues).toEqual([]);
+	expect(state.requests.find(request => request.op === "previewWorkflow")?.args).toEqual({
+		fileCount:0, promptProvided:false, workflowRef:settings.workflowRef, taskType:"implementation", worker:"codex",
+		projectId:"lab", queue: {draft:true, autoReview:true, autoMerge:true, reviewers:[{harness:"codex"}]},
+	});
 	expect(writes()).toHaveLength(0);
 });

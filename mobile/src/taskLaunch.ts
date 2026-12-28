@@ -32,7 +32,7 @@ export function problem(error: unknown) {
 export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
 	const { account, model, workflow, group, effort } = selection(s, options);
 	return JSON.stringify([options.defaults, account?.id, account?.email, account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
-		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.family]);
+		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family]);
 }
 
 export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings">): Promise<LaunchReview> {

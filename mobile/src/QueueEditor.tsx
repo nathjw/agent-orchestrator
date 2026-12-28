@@ -15,7 +15,7 @@ import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { WorkTitle, WorkReadiness } from "./WorkFields";
-import { workIssue, workOptions, type FieldIssue, type WorkSettings } from "./workSettings";
+import { draftGuidance, workIssue, workOptions, type FieldIssue, type WorkSettings } from "./workSettings";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
 import "./queue-editor.css";
 
@@ -167,7 +167,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const remote = creating && files.some(f => !local(f));
 	const reason = queueFieldIssue(form, view, item) ?? (remote ? { message: "Reattach or remove files owned by the original item." } :
 		options && workIssue(brief, options, form.draft ? "draft" : "queue"));
-	const blocked = !!missing || !ready || stale || !options || !!reason || config.loading || !!config.error ||
+	const blocked = !!missing || !ready || stale || config.verifiedOn !== client?.signal || !options || !!reason || config.loading || !!config.error ||
 		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (receipt.loading || receipt.value !== null || receipt.error));
 	const key = JSON.stringify([form, brief, client?.scope]);
 	const current = useRef(key);
@@ -317,6 +317,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		}
 	}
 	const pending = !form.draft;
+	const guidance = !pending && options && !reason && !config.error && access === "ready" && draftGuidance(brief, options);
 	const comparison = found ?? (conflict ? latest : undefined);
 	const laneName = view.lanes.find(l => l.id === form.laneId)?.name || form.laneId || "Choose lane";
 	const state = creating ? "Phone only" : (pending ? "Pending" : "Draft") + " · r" + version;
@@ -347,7 +348,10 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		{form.copy && <p>Separate unapproved draft. Files saved on the original stay there.</p>}
 		{!client && <p role="status">Offline. Edits stay on this phone. Reconnect to save.</p>}
 		<QueryState query={query} name="the queue" />
-		<QueryState query={config} name="agent and workflow choices" />
+		{guidance && <p role="status">{guidance}</p>}
+		{config.error?.operation === "getWorkflowCatalogue" && config.error.unsupported ?
+			<p role="alert">Update AO on the host and reconnect to check workflows.</p> :
+			<QueryState query={config} name="agent and workflow choices" />}
 		{(config.error || query.error || stale || error) && <button className="secondary" onClick={refresh}>Refresh</button>}
 		{retired && <>
 			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>

@@ -1,3 +1,4 @@
+import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { useMemo } from "react";
 import { useShellMaybe } from "../lib/shell-context";
 import { useQuery } from "@tanstack/react-query";
@@ -37,7 +38,7 @@ export function useCatalogue(hostId?: string, projectId?: string, enabled = true
 		retry: false,
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/workflows", {
-				params: { path: { projectId: projectId! }, query: { includeArchived: true } },
+				params: { path: { projectId: projectId! }, query: projectId === STANDALONE_WORKSPACE_ID ? { launchOnly: true } : { includeArchived: true } },
 			});
 			if (error || !data?.definitions) {
 				throw new Error("Could not load workflows. Check that this host supports the project catalogue and you have access.");

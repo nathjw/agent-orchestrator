@@ -74,10 +74,10 @@ it("previews inherited direct settings and the saved queue roster independently 
 	const ref = "team.implementation@2";
 	api.get.mockResolvedValue({ data: {
 		types: [{ type: "implementation", workflowRefs: [ref] }],
-		definitions: [{ ref, taskType: "implementation", source: "{}", published: true, revision: 1 }],
+		launchInputs: true, launchChecks: true, definitions: [{ ref, taskType: "implementation", source: "{}", published: true, revision: 1 }],
 		contracts: [], examples: [], replacement: "{}",
 	} });
-	api.post.mockResolvedValue({ data: { panelRoles: ["primary", "support"], maxTurns: 2, width: 2 } });
+	api.post.mockResolvedValue({ data: { definition: { ref, published: true, taskType: "implementation", revision: 1 }, readerKey: "checked", panelRoles: ["primary", "support"], maxTurns: 2, width: 2 } });
 	const direct = { worker: "codex", autoReview: false };
 	const queued = {
 		worker: "claude-code", autoReview: true,
@@ -103,15 +103,16 @@ it.each(["direct", "queued"])("keeps the %s publisher stable across a changed pr
  const user = userEvent.setup();
  api.get.mockResolvedValue({data:{
   types:[{type:"implementation",workflowRefs:[ref]}],
-  definitions:[{ref,taskType:"implementation",published:true,source:"{}",revision:1}],
+  launchInputs: true, launchChecks: true, definitions:[{ref,taskType:"implementation",published:true,source:"{}",revision:1}],
   contracts:[],examples:[],replacement:"{}",
  }});
  const first = {id:1,login:"first"};
  const second = {id:2,login:"second"};
- const preview = (workflowPublisher:typeof first) => ({data:{workflowPublisher,panelRoles:["primary"],width:0,maxTurns:1}});
+ const definition = { ref, taskType:"implementation", published:true, revision:1 };
+ const preview = (workflowPublisher:typeof first) => ({data:{definition,readerKey:"checked",workflowPublisher,panelRoles:["primary"],width:0,maxTurns:1}});
  api.post.mockResolvedValueOnce(preview(first))
   .mockRejectedValueOnce(new Error("Preview unavailable"))
-  .mockResolvedValueOnce({ data: { issues: [
+  .mockResolvedValueOnce({ data: { definition, issues: [
    "reviewers[0]: expected deepseek-harness",
    "reviewers: select a registered GitHub repository for panel comparisons",
   ] } })
@@ -150,7 +151,7 @@ it.each([true, false])("offers only eligible project revisions and keeps a missi
 	api.get.mockResolvedValue({ data: {
 		types: [{ type: "implementation", workflowRefs: ["ao.implementation@1"] }, { type: "planning" }],
 		examples: [{ ref: "team.example@1" }],
-		definitions: [
+		launchInputs: true, launchChecks: true, definitions: [
 			{ ref: "ao.implementation@1", published: true, taskType: "implementation" },
 			{ ref: "team.build@2", published: true, taskType: "implementation" },
 			{ ref: "team.panel@1", published: true },
@@ -199,25 +200,27 @@ it("retains an exact built-in when the project catalogue fails and recovers", as
 	render(<QueryClientProvider client={new QueryClient()}>
 		<TaskWorkflowFields hostId="old" projectId="p" value={{ workflowRef: ref }} onChange={onChange} />
 	</QueryClientProvider>);
-	expect(await screen.findByText("Implementation v1 · " + ref)).toBeVisible();
-	expect(screen.getByRole("checkbox", { name: /Use workflow engine/ })).toBeChecked();
-	api.get.mockResolvedValue({ data: { types, definitions: [{ ref, taskType: "implementation", published: true }] } });
-	api.post.mockResolvedValue({ data: { width: 0, maxTurns: 1 } });
+	expect(await screen.findByRole("alert")).toHaveTextContent(/Update AO.*reconnect/);
+	expect(screen.getByRole("button", { name: "Workflow" })).toHaveValue(ref);
+	expect(api.post).not.toHaveBeenCalled();
+	api.get.mockResolvedValue({ data: { types, launchInputs: true, launchChecks: true, definitions: [{ ref, taskType: "implementation", published: true }] } });
+	api.post.mockResolvedValue({ data: { width: 0, maxTurns: 1, definition: { ref, published:true, taskType:"implementation" }, readerKey:"checked" } });
 	await userEvent.setup().click(screen.getByRole("button", { name: "Retry workflows" }));
 	expect(await screen.findByRole("button", { name: "Workflow" })).toHaveValue(ref);
 	expect(onChange).not.toHaveBeenCalled();
 });
 
 const panelRef = "team.design-first@2";
-function panelCatalogue(ref = panelRef) {
+function panelCatalogue(ref = panelRef, revision = 1) {
 	api.get.mockResolvedValue({
 		data: {
 			types: [{ type: "implementation", workflowRefs: [ref] }],
-			definitions: [{ ref, taskType: "implementation", published: true, source: "{}", revision: 1 }],
+			launchInputs: true, launchChecks: true, definitions: [{ ref, taskType: "implementation", published: true, source: "{}", revision }],
 		},
 	});
 }
 const example = {
+	definition: { ref: panelRef, published: true, taskType: "implementation", revision: 1 }, readerKey: "checked",
 	panelRoles: ["general", "performance-reviewer"],
 	width: 2,
 	maxTurns: 4,
@@ -455,8 +458,8 @@ it.each([true, false])("navigates eligible history by keyboard and keeps the old
 		ref: "team.design-first@" + n, published: n !== 13, taskType: n === 12 ? undefined : "implementation",
 		source: "{}", revision: 25, family: { name: "Design first", description: "Agree first" },
 	}));
-	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], definitions: rows } });
-	api.post.mockResolvedValue({ data: { maxTurns: 1, width: 0 } });
+	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], launchInputs: true, launchChecks: true, definitions: rows } });
+	api.post.mockResolvedValue({ data: { definition: rows[2], readerKey: "checked", maxTurns: 1, width: 0 } });
 	render(<QueryClientProvider client={new QueryClient()}>
 		<TaskWorkflowFields hostId="h" projectId="p" compact={compact} value={{ workflowRef: rows[2].ref }} onChange={onChange} />
 	</QueryClientProvider>);
@@ -489,8 +492,8 @@ it("keeps a late v9 preview out of the v12 selection and clears scoped consent",
 	const older = Promise.withResolvers<unknown>();
 	const old = "team.design-first@9", latest = "team.design-first@12";
 	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }],
-		definitions: [old, latest].map(ref => ({ ref, taskType: "implementation", source: "{}", published: true })) } });
-	api.post.mockReturnValueOnce(older.promise).mockResolvedValue({ data: { maxTurns: 12, width: 1 } });
+		launchInputs: true, launchChecks: true, definitions: [old, latest].map(ref => ({ ref, taskType: "implementation", source: "{}", published: true })) } });
+	api.post.mockReturnValueOnce(older.promise).mockResolvedValue({ data: { definition: {ref:latest, published:true, taskType:"implementation"}, readerKey: "checked", maxTurns: 12, width: 1 } });
 	function Form() {
 		const [value, set] = useState<WorkflowDraft>({ workflowRef: old, workflowPanelKey: "previous", workflowPublisher: { id: 9, login: "old" } });
 		return <><TaskWorkflowFields hostId="h" projectId="p" value={value} onChange={set}/><output>{JSON.stringify(workflowFields(value))}</output></>;
@@ -533,10 +536,10 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 	const ref = "team.compare@4";
 	const other = "team.question@1";
 	const definitions = [ref, other].map(id => ({ ref: id, published: true, taskType: "planning", requirements: { prompt: {type:"Text", nonBlank:true}, files: {type:"Artifact[]", minItems:id === ref ? 1 : 0} } }));
-	api.get.mockResolvedValue({ data: { types: [{type: "planning"}], definitions } });
+	api.get.mockResolvedValue({ data: { types: [{type: "planning"}], launchInputs:true, launchChecks:true, definitions } });
 	const pending = Promise.withResolvers<{ data: { width: number; maxTurns: number } }>();
-	const ok = { data: { width: 2, maxTurns: 3 } };
-	api.post.mockResolvedValue(ok);
+	const ok = { data: { width: 2, maxTurns: 3, definition: definitions[0], readerKey:"checked" } };
+	api.post.mockImplementation(async (_, {body}) => ({data:{...ok.data, definition:body.definition, readerKey:"checked"}}));
 	const attach = vi.fn();
 	const valid = vi.fn();
 	const ready = () => valid.mock.calls.at(-1)?.[0];
@@ -551,7 +554,7 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 		</QueryClientProvider>;
 	}
 	const view = render(<Form ids={[]} />);
-	await screen.findByText(/Add 1 more file/);
+	await screen.findByText(/Attach 1 more file/);
 	expect(ready()).toBe(false);
 	await user.click(screen.getByRole("button", { name: "Attach a file" }));
 	expect(attach).toHaveBeenCalledOnce();
@@ -569,41 +572,22 @@ it.each([false, true])("uses confirmed files on the current form only, compact %
 	expect(ready()).toBe(false);
 	view.rerender(<Form ids={[]} draft={false} />);
 	pending.resolve(ok);
-	await screen.findByText(/Add 1 more file/);
+	await screen.findByText(/Attach 1 more file/);
 	expect(ready()).toBe(false);
 	await user.click(screen.getByRole("button", { name: "Choose another workflow" }));
 	await user.type(screen.getByRole("searchbox"), other + "{Enter}");
 	await waitFor(() => expect(ready()).toBe(true));
-	expect(screen.queryByText(/Add 1 more file/)).toBeNull();
+	expect(screen.queryByText(/Attach 1 more file/)).toBeNull();
 	expect(screen.getByLabelText("Question")).toHaveValue("How could AO support foldable Android phones?");
 	await pickWorkflow(user, screen.getByRole("button", { name: "Workflow" }), ref);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Attach a file" })).toHaveFocus());
-});
-
-it.each([undefined, false])("keeps strict API v1 previews compatible without launch support (queue merge %s)", async queueAutoMerge => {
-	const ref = "ao.implementation@1";
-	const definition = { ref, published: true, revision: 1, taskType: "implementation", source: "implementation" };
-	api.get.mockResolvedValue({ data: { types: [{ type: "implementation" }], definitions: [definition] } });
-	api.post.mockImplementation(async (_, { body }) => {
-		if (Object.keys(body).some(key => !["operation", "definition", "review"].includes(key)))
-			return { error: { code: "INVALID_WORKFLOW", message: "Invalid definition request" } };
-		return { data: { definition, width: 1, maxTurns: 1 } };
-	});
-	const valid = vi.fn();
-	render(<QueryClientProvider client={new QueryClient()}>
-		<TaskWorkflowFields hostId="old" projectId="demo" value={{ workflowRef: ref }} queueAutoMerge={queueAutoMerge}
-			onChange={vi.fn()} onValidityChange={valid} />
-	</QueryClientProvider>);
-	await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
-	expect(api.post.mock.calls[0][1].body).not.toHaveProperty("launch");
-	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
 });
 
 it.skipIf(!inspections)("engine inspections · keeps a missing research pin and separates examples from archived versions", async () => {
 	const data = JSON.parse(readFileSync(join(inspections!, "research-catalogue.json"), "utf8"));
 	const [files, open] = data.definitions;
 	api.get.mockResolvedValue({ data: {
-		...data, types: [{ type: "planning" }], definitions: [files],
+		...data, types: [{ type: "planning" }], launchInputs: true, launchChecks: true, definitions: [files],
 		archived: [{ ...open, family: { ...open.family, archived: true } }],
 	} });
 	const onChange = vi.fn();
@@ -628,7 +612,7 @@ it("uses the published minimum for renamed inputs and offers only known compatib
   request:{type:"Text",nonBlank:true},receipts:{type:"Artifact[]",minItems},
  }}));
  api.get.mockResolvedValue({data:{types:[{type:"planning"}],launchChecks:true,launchInputs:true,definitions}});
- api.post.mockResolvedValue({data:{definition:definitions[0],width:1,maxTurns:1}});
+ api.post.mockResolvedValue({data:{definition:definitions[0],readerKey:"checked",width:1,maxTurns:1}});
  const cache=new QueryClient();
  const changed=vi.fn();
  const valid=()=>changed.mock.calls.at(-1)?.[0];
@@ -641,12 +625,12 @@ it("uses the published minimum for renamed inputs and offers only known compatib
  expect(screen.queryByText(/Use .*lab.survey/)).toBeNull();
  expect(valid()).toBe(false);
  view.rerender(form([]));
- await screen.findByText("Add 2 more files");
+ await screen.findByText("Attach 2 more files.");
  expect(screen.getByText(/Use .*lab.survey/)).toBeVisible();
  expect(screen.queryByText(/Use .*lab.unknown/)).toBeNull();
  expect(screen.queryByText(/Use .*lab.single/)).toBeNull();
  view.rerender(form(["a"]));
- await screen.findByText("Add 1 more file");
+ await screen.findByText("Attach 1 more file.");
  expect(screen.getByText(/Use .*lab.single/)).toBeVisible();
  expect(valid()).toBe(false);
  view.rerender(form(["a","b"]));
@@ -656,67 +640,13 @@ it("uses the published minimum for renamed inputs and offers only known compatib
  view.rerender(form(["a"]));
  expect(valid()).toBe(false);
  view.rerender(form([]));
- expect(screen.getByText("Add 2 more files")).toBeVisible();
-});
-
-it("previews with the preceding API v1 host without sending count fields", async () => {
-	const ref = "lab.legacy@1";
-	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: false };
-	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
-	api.post.mockImplementation(async (_, { body }) => {
-		if (Object.keys(body.launch).some(k => !["taskType", "queued", "autoMerge", "draft", "hasFiles"].includes(k))) {
-			return { error: { message: "Invalid definition request" } };
-		}
-		return { data: { definition, missingSourceFiles: false, width: 1, maxTurns: 1 } };
-	});
-	const valid = vi.fn();
-	const cache = new QueryClient();
-	const form = (ids: string[]) => <QueryClientProvider client={cache}>
-		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
-			onChange={vi.fn()} onValidityChange={valid} files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
-	</QueryClientProvider>;
-	const view = render(form([]));
-	await waitFor(() => expect(valid.mock.calls.at(-1)?.[0]).toBe(true));
-	expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(false);
-	view.rerender(form(["one"]));
-	await waitFor(() => expect(api.post.mock.calls.at(-1)?.[1].body.launch.hasFiles).toBe(true));
-	expect(screen.queryByText(/Files optional/)).toBeNull();
-});
-
-it.each(["catalogue", "preview", "issue"])("honors the older API v1 %s file flag across edits and draft saving", async source => {
-	const ref = "lab.document@1";
-	const definition = { ref, published: true, taskType: "planning", requiresSourceFiles: source === "catalogue" };
-	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], launchChecks: true, definitions: [definition] } });
-	api.post.mockImplementation(async (_, { body }) => ({ data: {
-		definition: { ...definition, requiresSourceFiles: source === "preview" },
-		missingSourceFiles: source === "issue" && !body.launch.hasFiles, width: 1, maxTurns: 1,
-	} }));
-	const valid = vi.fn();
-	const ready = () => valid.mock.calls.at(-1)?.[0];
-	const cache = new QueryClient();
-	const form = (ids: string[], draft = false) => <QueryClientProvider client={cache}>
-		<TaskWorkflowFields hostId="host" projectId="project" value={{ taskType: "planning", workflowRef: ref }}
-			draft={draft} queueAutoMerge={false} onChange={vi.fn()} onValidityChange={valid}
-			files={{ ids, promptProvided: true, pending: false, attach: vi.fn() }} />
-	</QueryClientProvider>;
-	const view = render(form([]));
-	await screen.findByText("Add 1 more file");
-	expect(ready()).toBe(false);
-	view.rerender(form(["one"]));
-	await waitFor(() => expect(ready()).toBe(true));
-	expect(screen.queryByText("Add 1 more file")).toBeNull();
-	view.rerender(form([]));
-	await screen.findByText("Add 1 more file");
-	expect(ready()).toBe(false);
-	view.rerender(form([], true));
-	await screen.findByText(/before approval/);
-	await waitFor(() => expect(ready()).toBe(true));
+ expect(screen.getByText("Attach 2 more files.")).toBeVisible();
 });
 
 it.skipIf(!inspections)("engine inspections · shows mixed policies without introducing a launch override", async () => {
 	const preview = JSON.parse(readFileSync(join(inspections!, "panel-setup-mixed.json"), "utf8"));
 	const workflowRef = preview.definition.ref;
-	panelCatalogue(workflowRef);
+	panelCatalogue(workflowRef, preview.definition.revision);
 	api.post.mockResolvedValue({ data: preview });
 	const user = userEvent.setup();
 	render(<QueryClientProvider client={new QueryClient()}><PanelForm workflowRef={workflowRef} compact /></QueryClientProvider>);
@@ -731,4 +661,71 @@ it.skipIf(!inspections)("engine inspections · shows mixed policies without intr
 	expect(request()).toEqual({ workflowRef, workflowPanelKey: preview.panel.key });
 	await user.click(await screen.findByText(/Use @owner/));
 	expect(request()).toEqual({ workflowRef, workflowPanelKey: preview.panel.key, workflowPublisher: preview.workflowPublisher });
+});
+
+it.each([{}, {launchInputs: true}, {launchChecks: true}])("keeps the exact selection without retrying unsupported launch checks %j", async capabilities => {
+	const ref = "lab.research-brief@3";
+	const definition = { ref, published: true, taskType: "planning" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], definitions: [definition], ...capabilities } });
+	const valid = vi.fn(), change = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="old" projectId="p" value={{ workflowRef: ref, taskType:"planning" }}
+			onChange={change} onValidityChange={valid} />
+	</QueryClientProvider>);
+	expect(await screen.findByRole("alert")).toHaveTextContent(/Update AO.*reconnect/);
+	expect(screen.getByRole("button", { name: "Workflow" })).toHaveValue(ref);
+	expect(valid.mock.calls.at(-1)?.[0]).toBe(false);
+	expect(change).not.toHaveBeenCalled();
+	expect(api.post).not.toHaveBeenCalled();
+});
+
+it("requires a launch check for unknown inputs and ignores a late success after clearing the prompt", async () => {
+	const ref = "lab.research-brief@3";
+	const definition = { ref, published: true, revision: 2, taskType: "planning" };
+	api.get.mockResolvedValue({ data: { types: [{ type: "planning" }], definitions: [definition], launchInputs:true, launchChecks:true } });
+	const valid = vi.fn(), cache = new QueryClient();
+	const late = Promise.withResolvers<unknown>();
+	const checked = { definition, readerKey: "checked", maxTurns: 1, width: 1 };
+	api.post.mockReturnValueOnce(late.promise).mockResolvedValueOnce({ data: { ...checked, inputIssues: [
+		{code:"non_blank", path:"$.inputs.question", message:"Enter non-blank text."},
+		{code:"min_items", path:"$.inputs.documents", minimum:2, actual:0},
+	] } }).mockResolvedValueOnce({data:{definition, maxTurns:1, width:1}});
+	const form = (promptProvided: boolean) => <QueryClientProvider client={cache}>
+		<TaskWorkflowFields hostId="h" projectId="p" value={{workflowRef:ref,taskType:"planning"}} onChange={vi.fn()}
+			onValidityChange={valid} files={{ids:[], promptProvided, pending:false, attach:vi.fn()}}/>
+	</QueryClientProvider>;
+	const view = render(form(true));
+	await screen.findByText("File requirements unavailable");
+	expect(screen.queryByText(/Files optional/)).toBeNull();
+	view.rerender(form(false));
+	await screen.findByText("Attach 2 more files.");
+	expect(api.post.mock.calls[1][1].body.launch).toMatchObject({fileCount:0,promptProvided:false});
+	late.resolve({data:checked});
+	await late.promise;
+	expect(screen.getByText(/Enter a question/)).toBeVisible();
+	expect(valid.mock.calls.at(-1)?.[0]).toBe(false);
+	view.rerender(form(true));
+	await screen.findByText(/Update AO/);
+	expect(valid.mock.calls.at(-1)?.[0]).toBe(false);
+});
+
+it.each([true, false])("requires a current launch check for standalone Implementation (supported %s)", async supported => {
+	const ref = "ao.implementation@1";
+	const definition = { ref, published: true, taskType: "implementation", revision: 0 };
+	api.get.mockResolvedValue({ data: { types: [{ type:"implementation", workflowRefs:[ref] }],
+		launchChecks:true, launchInputs:supported, definitions:[definition] } });
+	api.post.mockResolvedValue({data:{definition, readerKey:"checked", width:1, maxTurns:1}});
+	const valid = vi.fn();
+	render(<QueryClientProvider client={new QueryClient()}>
+		<TaskWorkflowFields hostId="host" value={{workflowRef:ref}} onChange={vi.fn()} onValidityChange={valid} />
+	</QueryClientProvider>);
+	expect(await screen.findByLabelText(/Use workflow engine/)).toBeChecked();
+	if (supported) {
+		await screen.findByText(/1 initial turn/);
+		expect(api.post.mock.calls[0][1].body.launch).toMatchObject({fileCount:0, promptProvided:false, queued:false});
+	} else {
+		await screen.findByText(/Update AO/);
+		expect(api.post).not.toHaveBeenCalled();
+	}
+	expect(valid.mock.calls.at(-1)?.[0]).toBe(supported);
 });
