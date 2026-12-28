@@ -112,6 +112,22 @@ const { data: mask, info: { width, height } } = await sharp(master)
 	.flatten({ background: "black" }).greyscale().threshold(100).raw().toBuffer({ resolveWithObject: true });
 const silhouette = await sharp({ create: { width, height, channels: 3, background: "black" } })
 	.joinChannel(mask, { raw: { width, height, channels: 1 } }).png().toBuffer();
+
+// Android supplies the mask and motion. At xxxhdpi the 108 dp layer is
+// 432 px. A 240 px SVG puts even the rounded key corners within radius
+// (sqrt(2) * 81 + 26) * 240 / 256 = 131.8 px (33 dp safe radius).
+const android = new URL("../android/app/src/main/res/drawable-xxxhdpi/", import.meta.url);
+const keys = source.toString().replace(/<g id="tile">[\s\S]*?<\/g>/, "");
+if (keys === source.toString()) throw new Error("Missing Key Crew background tile");
+async function launcherLayer(name, input) {
+	const png = await sharp(input).resize(240)
+		.extend({ top: 96, bottom: 96, left: 96, right: 96, background: clear })
+		.png().toBuffer();
+	await writeFile(new URL(name, android), png);
+}
+await launcherLayer("launcher_keys.png", Buffer.from(keys));
+await launcherLayer("launcher_monochrome.png", silhouette);
+
 for (const scale of [1, 2]) {
 	const suffix = scale === 1 ? "" : "@2x";
 	const icon = await sharp(silhouette).resize(20 * scale).png().toBuffer();

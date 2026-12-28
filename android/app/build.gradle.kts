@@ -88,14 +88,7 @@ val mobileAssets by tasks.registering(Sync::class) {
     }
     into(layout.buildDirectory.dir("generated/mobileAssets"))
 }
-val brandResources by tasks.registering(Sync::class) {
-    from(workspace.resolve("frontend/assets/icon.png"))
-    into(layout.buildDirectory.dir("generated/brand/drawable-nodpi"))
-}
-android.sourceSets["main"].apply {
-    assets.srcDir(layout.buildDirectory.dir("generated/mobileAssets"))
-    res.srcDir(layout.buildDirectory.dir("generated/brand"))
-}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/mobileAssets"))
 tasks.matching { it.name == "preReleaseBuild" }.configureEach {
     doFirst {
         require(aoVersion != null && commit != null && code != null && code > 0) {
@@ -103,7 +96,7 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
         }
     }
 }
-tasks.named("preBuild") { dependsOn(mobileAssets, brandResources) }
+tasks.named("preBuild") { dependsOn(mobileAssets) }
 
 // Only the disposable fixture APK overrides the production entry. Keep the
 // alternate assets outside mobile/dist, including after incremental builds.
