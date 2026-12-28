@@ -158,12 +158,14 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	const saved = await selection();
 	await pane.hover();
 	await page.mouse.wheel(0, -185);
+	const jump = button("Jump to latest");
+	await jump.waitFor();
 	await settle(page);
 	const top = await pane.evaluate(el => el.scrollTop);
 	await button("More").tap();
 	if (!before) await button(/Model & effort.*Atlas.*High/).waitFor();
 	await capture("model-menu-" + (before ? "before" : "after"));
-	if (before) { await back(); return; }
+	if (before) { await back(); await jump.tap(); return; }
 	await menu.tap();
 	await dialog.getByText(/Linux lab.*river-200/).waitFor();
 	await reach(model, effort, button("Cancel"), button("Apply"));
@@ -202,6 +204,12 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await dialog.getByText(/unconfirmed.*Nimbus.*Medium/).waitFor();
 	await capture("model-reconciled");
 	await back();
+	await settle(page);
+	assert.ok(Math.abs(await pane.evaluate(el => el.scrollTop) - top) <= 2);
+	// The evidence journey starts at the latest message. A fold can clamp
+	// the scroll position without clearing the saved history anchor.
+	await jump.tap();
+	await jump.waitFor({ state: "hidden" });
 	await button("More").tap();
 	await button("Appearance").tap();
 	await page.getByLabel("Light").check();
@@ -227,6 +235,12 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await resize(351, 758);
 	assert.deepEqual(await selection(), saved);
 	assert.equal(await page.evaluate(() => window.modelWrites.length), 2);
+	await button("More").tap();
+	await button("Appearance").tap();
+	await page.getByLabel("Dark").check();
+	await back();
+	await page.emulateMedia({ reducedMotion: null });
+	assert.ok(await pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
 }
 
 export async function checkChat({ page, button, before, capture, back, cover, unfold }) {
