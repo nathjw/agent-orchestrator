@@ -97,16 +97,36 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	await validateSelection({ handle, scope }, files);
 	const selected = files.filter(local);
 	const retained = files.flatMap(f => "path" in f ? [{ path: f.path, bytes: f.bytes }] : []);
-	if (retained.length) throw stale;
-	if (scope.kind === "chat") {
-		const current = await checkDestination(api, scope, signal, input.chat, input.lead);
-		if (recorded(current, requestId)) return { notice: "Message recorded" };
-		if (!acceptsMessages(current)) throw stale;
-		checkQuote(current, input.quote);
+	// Work items and direct launches require their own review and receipt paths.
+	if (retained.length || scope.kind !== "chat") throw stale;
+	const current = await checkDestination(api, scope, signal, input.chat, input.lead);
+	if (recorded(current, requestId)) return { notice: "Message recorded" };
+	if (!acceptsMessages(current)) throw stale;
+	checkQuote(current, input.quote);
+
+	async function recheck() {
+		const latest = await checkDestination(api, scope, signal, input.chat ?? current, input.lead);
+		checkQuote(latest, input.quote);
+		if (!acceptsMessages(latest)) throw stale;
+	}
+	// Only a local refusal proves nothing was dispatched. Share one recheck
+	// across staging and delivery, retaining the original connection and gap boundary.
+	let guard = checked;
+	async function dispatch<T>(write: (guard: WriteGuard) => Promise<T>) {
+		try { return await write(guard); }
+		catch (error) {
+			if (!(error instanceof StaleWrite) || guard !== checked || signal.aborted ||
+				!api.writable || api.continuity !== checked.continuity) throw error;
+		}
+		guard = api.guard(scope.project, [sessionId, input.lead?.id ?? sessionId]);
+		await recheck();
+		return write(guard);
+	}
+	try {
 		const fresh = selected.filter(f => !f.staged);
 		if (fresh.length) {
-			const { body } = await api.write("stageSessionAttachments",
-				{ scope, retained, ids: fresh.map(f => f.id), body: {} }, checked, signal);
+			const { body } = await dispatch(token => api.write("stageSessionAttachments",
+				{ scope, retained, ids: fresh.map(f => f.id), body: {} }, token, signal));
 			if (body.sessionId !== sessionId || body.paths.length !== fresh.length ||
 				!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length) throw stale;
 			let index = 0;
@@ -116,36 +136,16 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 		const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
 		if (overLimit(text)) throw new Error("LENGTH");
 		// Staging can take minutes. Recheck the target after the transfer.
-		if (fresh.length && input.chat) {
-			const latest = await checkDestination(api, scope, signal, input.chat, input.lead);
-			checkQuote(latest, input.quote);
-			if (!acceptsMessages(latest)) throw stale;
-		}
+		if (fresh.length) await recheck();
 		const args = { sessionId, text, clientMessageId: requestId };
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
 		await input.beforeDelivery?.();
 		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		const send = (guard: WriteGuard) => api.write("sendSessionConversationMessage",
-			{ ...args, excerpts: input.quote ? [input.quote] : undefined }, guard, signal);
-		// A matching event during validation or checkpointing may just be
-		// streaming text. Recheck the original destination at most once.
-		async function deliver() {
-			try { return await send(checked); }
-			catch (error) {
-				if (!(error instanceof StaleWrite) || !api.writable || api.continuity !== checked.continuity) throw error;
-			}
-			const guard = api.guard(scope.project, [sessionId, input.lead?.id ?? sessionId]);
-			try {
-				const latest = await checkDestination(api, scope, signal, input.chat ?? current, input.lead);
-				checkQuote(latest, input.quote);
-				if (!acceptsMessages(latest)) throw stale;
-				return await send(guard);
-			} finally { guard.dispose(); }
-		}
-		const { body } = await deliver();
+		const { body } = await dispatch(token => api.write("sendSessionConversationMessage",
+			{ ...args, excerpts: input.quote ? [input.quote] : undefined }, token, signal));
 		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
 		return { turnId: body.turnId, queued: body.state === "queued", notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
+	} finally {
+		if (guard !== checked) guard.dispose();
 	}
-	// Work items and direct launches require their own review and receipt paths.
-	throw stale;
 }

@@ -97,6 +97,19 @@ function attachmentHost(paths: string[]) {
 	});
 }
 
+it("does not reauthorize an attachment across a recovered stream gap", async () => {
+	picker([file("one")]);
+	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md"]);
+	const guard = client.guard(scope.project, [scope.owner]);
+	client.loseContinuity();
+	client.reconciled(client.continuity);
+	const input = { ...address, files: [file("one")], prompt: "Read the map", requestId: "id" };
+	await expect(submitFiles(client, input, vi.fn(), new AbortController().signal, guard))
+		.rejects.toMatchObject({ operation: "stageSessionAttachments", failure: "STALE" });
+	guard.dispose();
+	expect(calls.some(call => /stageSessionAttachments|sendSessionConversationMessage/.test(call.op))).toBe(false);
+});
+
 it("keeps an unconfirmed receipt visible through picker and validation errors after recreation", async () => {
 	const { client, calls } = attachmentHost([]);
 	const view = (initial?: string) => <Workspace port={checkpoint} handle={handle} initial={initial}>

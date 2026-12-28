@@ -25,7 +25,7 @@ import { ReadingPane, useAppendDraft, useDraft, useView, type Scope } from "./Wo
 import "./run.css";
 
 interface Props {
-	lead: Session; agents: Session[]; client?: PairedClient; host: Host; nav: Navigation; stale: boolean; target: Task;
+	lead: Session; agents: Session[]; client?: PairedClient; host: Host; nav: Navigation; taskVerified: boolean; target: Task;
 }
 
 // A separate editor keeps existing New task text, file handles and launch receipts intact.
@@ -102,8 +102,8 @@ function History({ view, tab, scope, ...props }: Props & { view: RunView; tab: s
 const tabs = ["Current", "Activity", "Agents"] as const;
 type Tab = typeof tabs[number];
 
-function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspection; refresh: () => void }) {
-	const { lead, client, nav, host, target, stale } = props;
+function RunBody({ inspection, refresh, decisionStale, ...props }: Props & { inspection: Inspection; refresh: () => void; decisionStale: boolean }) {
+	const { lead, client, nav, host, target } = props;
 	const { run, task } = inspection;
 	const project = lead.projectId ?? "";
 	const base = { project, instance: instance(lead), form: "run" };
@@ -229,7 +229,7 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 							{(step.candidate || step.previous) && <Documents {...docs} pane={paired}
 								beside={slot ? () => show(id) : undefined} dismiss={() => show("")} />}
 							{step.control === "recheck" && <Pins step={step} />}
-							<RunDecision {...{ inspection, client, lead, step, stale, refresh, report, host }} scope={base}
+							<RunDecision {...{ inspection, client, lead, step, refresh, report, host }} stale={decisionStale} scope={base}
 								expandDecision={paired ? () => show("") : undefined} />
 							{step.control === "decide" && <Pins step={step} />}
 							<small>{context(step)}</small>
@@ -266,11 +266,11 @@ function RunBody({ inspection, refresh, ...props }: Props & { inspection: Inspec
 			</section>
 		</ReadingPane>
 		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
-			handle={host.handle} stale={stale} nav={nav} />}
+			handle={host.handle} stale={!props.taskVerified} nav={nav} />}
 	</>;
 }
 
-export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: () => void }) {
+export function WorkflowRun({ refreshTask, taskRefreshing, ...props }: Props & { refreshTask: () => void; taskRefreshing: boolean }) {
 	const { lead, client } = props;
 	const query = useLive(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
@@ -292,7 +292,7 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 			open(owner ? { ...file, instance: instance(owner) } : file);
 		} }}>
 			<RunBody {...props} key={JSON.stringify([run.run, run.epoch, run.snapshot])} inspection={{ run, task }}
-				refresh={refresh} stale={props.stale || !!query.loading || !!query.error || !client} />
+				refresh={refresh} decisionStale={!props.taskVerified || taskRefreshing || !query.verified || query.refreshing} />
 			{viewer}
 		</RunArtifacts.Provider> :
 			<section><strong>{lead.workflowRef}</strong>

@@ -1106,6 +1106,37 @@ it.each(["completed", "on_hold", "archived"])("keeps unsent text and removable f
 	expect(calls.some(c => /stageSessionAttachments|sendSessionConversationMessage/.test(c.op))).toBe(false);
 });
 
+it.each(["streaming", "replacement"])("rechecks before uploading a new attachment after %s during preflight", async change => {
+	const { respond, calls, client } = await openChat();
+	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "ready", messages: [] };
+	await respond("getSessionConversation", chat);
+	attach();
+	await screen.findByText("plan.md");
+	fireEvent.click(button("Send message"));
+	await vi.waitFor(() => expect(calls.at(-1)?.op).toBe("getSession"));
+	act(() => client.invalidate({ type: "session_updated", seq: "1", sessionId: task.id, projectId: project.id }));
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	expect(calls.at(-1)?.op).toBe("getSession");
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", change === "replacement" ? { ...chat, conversationId: "two" } : chat);
+	const writes = () => calls.map(call => call.op).filter(op => /stageSessionAttachments|sendSessionConversationMessage/.test(op));
+	if (change === "replacement") {
+		expect(writes()).toEqual([]);
+		expect(screen.getByText("plan.md")).toBeVisible();
+		return;
+	}
+	expect(calls.at(-1)?.args).toMatchObject({ ids: ["one"], scope: { owner: task.id, project: project.id } });
+	await respond("stageSessionAttachments", { sessionId: task.id, paths: [".ao/attachments/attachment-ab.md"] });
+	await respond("getSession", { session: task });
+	await respond("getSessionConversation", chat);
+	expect(calls.at(-1)?.args.sessionId).toBe(task.id);
+	expect(calls.at(-1)?.args.text).toContain(".ao/attachments/attachment-ab.md");
+	await respond("sendSessionConversationMessage", { duplicate: false });
+	expect(writes()).toEqual(["stageSessionAttachments", "sendSessionConversationMessage"]);
+	expect(screen.getByRole("status")).toHaveTextContent("Message accepted");
+});
+
 it("sends an attachment to a hibernated controller while preserving the task lock", async () => {
 	const { respond, calls } = await openChat();
 	const chat = { sessionId: task.id, mode: "chat", conversationId: "one", turns: [], activities: [], controller: "hibernated", messages: [] };

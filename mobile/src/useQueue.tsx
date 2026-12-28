@@ -50,7 +50,7 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		afterWrite();
 		return outcome.ok;
 	}
-	return { count, epoch, project, client, query, view, state, ready, refresh, afterWrite, submit, result, busy, incompatible,
+	return { count, epoch, mutation, project, client, query, view, state, ready, refresh, afterWrite, submit, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 

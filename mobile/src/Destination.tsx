@@ -33,13 +33,17 @@ interface Context { host: Host; project: string; projectLabel?: string; client?:
 function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; target: Extract<Detail, { kind: "item" }> }) {
 	const { project, client } = context;
 	const queue = useQueue(true);
-	const query = useLive(client, project, JSON.stringify([target.item, target.revision]), (api, signal) =>
-		readItem(api, project, target.item, signal), { epoch: queue?.epoch });
+	const mutation = queue?.mutation;
+	const query = useLive(client, project, JSON.stringify([target.item, target.revision]), async (api, signal) => ({
+		item: await readItem(api, project, target.item, signal), mutation,
+	}), { epoch: queue?.epoch });
+	// The queue may reconcile first. Its receipt cannot verify an older item.
+	const verified = query.verified && query.value?.mutation === mutation;
 	const [edits] = useQueueEdits(project);
 	const editing = edits.find(edit => edit.item === target.item);
 	const [review, requestReview] = useState<number>();
 	const [savedRevision, setSavedRevision] = useState<string>();
-	const latest = query.value;
+	const latest = query.value?.item;
 	const deleted = latest === null;
 	const owner = JSON.stringify([target.item, latest?.createdAt]);
 	const revision = latest && String(latest.revision);
@@ -53,7 +57,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const current = live || revision === target.revision;
 	const item = !replaced && (current || conflict) ? latest : undefined;
 	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
-	const stale = !query.verified || !current || !!(editable && conflict);
+	const stale = !verified || !current || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
@@ -85,7 +89,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				{viewer}
 			</>}
-			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!query.verified}
+			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!verified}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
 				close={() => {
@@ -232,7 +236,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</> : fullView && target.tab === "Run" ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
-				target={target} refreshTask={query.refresh} stale={!!query.error || !!query.loading} />
+				target={target} refreshTask={query.refresh} taskVerified={query.verified} taskRefreshing={query.refreshing} />
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}

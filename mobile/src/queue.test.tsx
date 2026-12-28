@@ -543,7 +543,7 @@ it("disables item writes offline and refuses deletion when the host admitted it 
 	expect(screen.getAllByText(/admitted or changed/).length).toBeGreaterThan(0);
 });
 
-it("reconciles a lost cancellation receipt without repeating the request or deleting history", async () => {
+it.each(["queue", "item"])("reconciles a lost cancellation receipt with the %s response first", async first => {
 	const { snapshot, reply, calls } = fixture();
 	const running = { ...active, prompt: "Go north" };
 	snapshot.items = [running];
@@ -560,8 +560,18 @@ it("reconciles a lost cancellation receipt without repeating the request or dele
 	await reply({}, 504);
 	const stopping = { ...running, cancelRequested: true, phase: "stopping" as const, revision: 5 };
 	snapshot.items = [stopping];
-	await reply({ item: stopping }, 200, "getWorkQueueItem");
-	await reply(snapshot, 200, "getProjectWorkQueue");
+	const list = () => reply(snapshot, 200, "getProjectWorkQueue");
+	const detail = () => reply({ item: stopping }, 200, "getWorkQueueItem");
+	if (first === "queue") {
+		await list();
+		header("More");
+		expect(button("Cancel work")).toBeDisabled();
+		fireEvent.click(button("Close More"));
+		await detail();
+	} else {
+		await detail();
+		await list();
+	}
 	expect(screen.getByText(/Stopping the team/)).toBeVisible();
 	header("More");
 	expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();

@@ -1,3 +1,4 @@
+import { coordinateTap, observeControl } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -65,6 +66,10 @@ export function runHost(inspections, id = "river-200") {
 					revision: 1, turnId: turn, sequence: 2, text: "[Chat chart](ao://sessions/lab-0/river-200/artifacts/chart.html)" });
 				break;
 			}
+			case "sendSessionConversationMessage":
+				(lab.messages ??= []).push(args);
+				body = { duplicate: false };
+				break;
 			case "decideWorkflowGate": {
 				lab.writes.push(args);
 				const step = gate();
@@ -388,6 +393,26 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		await unfold();
 		await page.locator(".companion .reply textarea").waitFor();
 	}
+	// Keep both the five-second poll and a passive task refresh in flight across the tap.
+	await reply.fill("Check pinned maps.");
+	await observeControl(button("Send message"));
+	await page.evaluate(() => window.holdNext("getWorkflowRun"));
+	await page.waitForFunction(() => window.held.has("getWorkflowRun"), null, { timeout: 9000 });
+	await page.evaluate(() => {
+		window.holdNext("getSession");
+		window.ordered("lab-0", "river-199");
+	});
+	await page.waitForFunction(() => window.held.has("getSession"));
+	assert.ok(await review.isDisabled());
+	await coordinateTap(page);
+	await page.waitForFunction(() => window.runLab.messages?.length);
+	assert.deepEqual(await page.evaluate(() => window.runLab.messages.map(m => [m.sessionId, m.text])),
+		[["river-200", "Check pinned maps."]]);
+	assert.deepEqual(await writes(), []);
+	await page.evaluate(() => {
+		window.held.get("getSession")();
+		window.held.get("getWorkflowRun")();
+	});
 	await back();
 	await cover();
 	await open.click();
