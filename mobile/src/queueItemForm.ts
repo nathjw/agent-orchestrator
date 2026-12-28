@@ -3,7 +3,7 @@ import { HostError, StaleWrite, type PairedClient, type WriteGuard, type QueueBo
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { itemContent, sameItem, sameRequest } from "./queueActions";
-import { checkedPolicies, checkOffers, policyIssue, reviewerName } from "./queuePolicy";
+import { checkedPolicies, checkOffers, policyIssue, reviewerName, type ReviewerSource } from "./queuePolicy";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
 import { initialSettings, known, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
 
@@ -20,7 +20,7 @@ export interface QueueForm {
 	copy?: boolean;
 	// Editor-only provenance. A mode can confer different access after a switch.
 	leadPolicyFor?: string;
-	reviewerPolicyFor?: (string | null)[];
+	reviewerSources?: ReviewerSource[];
 }
 
 const settingsKeys = new Set<keyof Settings>(["lead", "mode", "taskType", "workflowRef", "taskAgents", "maxCostUsd",
@@ -104,12 +104,19 @@ export function dependencyLabel(view: Queue, id: string, item?: Item) {
 		id + (view.hasMore ? " · Outside loaded queue" : " · Missing");
 }
 
+export function reviewerSources(form: QueueForm): ReviewerSource[] {
+	const { reviewer, additionalReviewers } = form.settings;
+	return form.reviewerSources ?? [reviewer, ...additionalReviewers ?? []].map((r, original) => ({
+		original, policyFor: r.agentConfig?.permissions ? r.harness : undefined,
+	}));
+}
+
 export function approvalIssue(form: QueueForm, options: WorkOptions): FieldIssue | undefined {
 	const q = form.settings;
 	if (form.leadPolicyFor !== undefined && form.leadPolicyFor !== (q.lead.agent || options.defaults.worker))
 		return { section: "Agent", field: "Lead approval policy", message: "Choose the lead approval policy again for this agent." };
 	const index = [q.reviewer, ...q.additionalReviewers ?? []].findIndex((r, i) => {
-		const source = form.reviewerPolicyFor?.[i];
+		const source = form.reviewerSources?.[i]?.policyFor;
 		return source && source !== r.harness && r.harness !== "claude-code";
 	});
 	if (index >= 0) return { section: "Reviewers", field: reviewerName(index) + " approval policy",
@@ -217,7 +224,7 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 		readQueue(api, project, signal),
 		item && readItem(api, project, item.id, signal),
 		reviewLaunch(api, address, brief, signal, { ...body, inheritedPolicy: form.settings.lead.agentConfig?.permissions === undefined }),
-		checkOffers(api, body.settings, signal, item?.settings ?? displayed?.defaults, body.draft),
+		checkOffers(api, body.settings, signal, item?.settings ?? displayed?.defaults, body.draft, form.reviewerSources),
 	]);
 	if (item) checkReviewedItem(view, item, current ?? null, brief);
 	const group = review.options.groups.find(g => g.id === form.group);

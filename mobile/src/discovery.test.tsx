@@ -34,6 +34,7 @@ function paired(label = "Home", editor = false, saved = "") {
 	const scope = { handle: label, generation: "g" };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
+	const modes = ["default", "accept-edits", "auto"];
 	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
@@ -52,7 +53,7 @@ function paired(label = "Home", editor = false, saved = "") {
 				getTaskLaunch: { defaults: { key: "launch", autoReview: false, projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
-				listChatPermissionModes: { agents: [{ agent: request.args.agents, modes: ["accept-edits", "auto"] }] },
+				listChatPermissionModes: { agents: [{ agent: request.args.agents, modes }] },
 				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				previewWorkflow:{definition,readerKey:"checked",digest:"pin"},
@@ -88,7 +89,7 @@ function paired(label = "Home", editor = false, saved = "") {
 			<ProjectHome host={host} data={{ ...data, projects }} warning="" client={online ? client : undefined}
 				manage={vi.fn()} reconnect={vi.fn()} />
 		</Workspace>;
-	return { view, client, host, port, respond, calls, inbox, saved: () => saved };
+	return { view, client, host, port, respond, calls, inbox, modes, saved: () => saved };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -771,6 +772,69 @@ it("keeps a missing model fixable after draft review while allowing an unapprove
 	await respond("getWorkQueueItem", { item: draft });
 	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body)
 		.toMatchObject({ draft: true, settings: { lead: { agentConfig: { model: "test" } } } }));
+});
+
+it("restores read-only after switching a DeepSeek reviewer to Codex and keeps an omitted supporting policy", async () => {
+	const item = { ...draft, settings: { ...draft.settings, workflowRef: "ao.implementation@1",
+		reviewer: { harness: "deepseek-harness", agentConfig: { permissions: "default" } },
+		additionalReviewers: [{ harness: "codex" }] } };
+	const { calls, respond, modes } = await editQueue(item);
+	modes.push("bypass-permissions");
+	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/Saved reviewers/));
+	fireEvent.change(screen.getByLabelText("Primary reviewer"), { target: { value: "codex" } });
+	const primary = () => button(/Approval policy.*Primary reviewer/);
+	expect(primary()).toHaveTextContent("Choose again");
+	for (const name of [/Read-only/, /^Auto/, /Bypass permissions/, /Read-only/]) {
+		fireEvent.click(primary());
+		fireEvent.click(await screen.findByRole("radio", { name }));
+	}
+	expect(primary()).toHaveTextContent("Read-only (default)");
+	for (const role of [/Approval policy.*Primary reviewer/, /Approval policy.*Supporting reviewer/]) {
+		fireEvent.click(button(role));
+		const selected = await screen.findByRole("radio", { name: /Read-only/ });
+		expect(selected).toBeChecked();
+		expect(selected.closest("label")).not.toHaveClass("warning");
+		back();
+	}
+	back();
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body).toHaveProperty("settings", {
+		...item.settings, reviewer: { harness: "codex", agentConfig: { permissions: "default" } },
+	}));
+});
+
+it.each([true, false])("checks only the surviving reviewer's own policy after removal (edited %s)", async edited => {
+	const first = { harness: "codex", agentConfig: { model: "first", permissions: "bypass-permissions" } };
+	const second = { harness: "codex", agentConfig: { model: "second", permissions: "auto" } };
+	const item = { ...draft, settings: { ...draft.settings, additionalReviewers: [first, second] } };
+	const { calls, respond, modes } = await editQueue(item);
+	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/Saved reviewers/));
+	if (edited) {
+		modes.push("bypass-permissions");
+		fireEvent.click(button(/Approval policy.*Supporting reviewer 2/));
+		fireEvent.click(await screen.findByRole("radio", { name: /Bypass permissions/ }));
+	}
+	fireEvent.click(button("Remove reviewer 1"));
+	const auto = screen.getByLabelText(/Auto Review eligible/);
+	fireEvent.click(auto);
+	fireEvent.click(button("Add supporting reviewer"));
+	fireEvent.click(auto);
+	back();
+	modes.splice(0, modes.length, "accept-edits");
+	fireEvent.click(button("Save draft"));
+	await respond("getProjectWorkQueue", { ...queue, items: [item] });
+	await respond("getWorkQueueItem", { item });
+	if (edited) {
+		expect(await screen.findByRole("button", { name: /Fix Reviewers .*Supporting reviewer 1 · Policy unavailable/ })).toBeVisible();
+		expect(calls.some(c => c.op === "editWorkQueueItem")).toBe(false);
+	} else {
+		await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body)
+			.toHaveProperty("settings.additionalReviewers", [second]));
+	}
 });
 
 it("edits a disabled reviewer without enabling automation and follows the row through removal", async () => {

@@ -12,6 +12,7 @@ import { Sheet } from "./Surface";
 export interface PolicyChoice {
 	value: string;
 	mode: ApprovalMode;
+	look?: ApprovalMode;
 	label: string;
 	description: string;
 	disabled?: string;
@@ -27,7 +28,7 @@ export function ApprovalSelector({ harness, choices, selected, choose, disabled,
 	return <>
 		<div className="policy-options" role="radiogroup" aria-label="Approval policy">
 			{choices.map(choice => {
-				const look = permissionLook(harness, choice.mode);
+				const look = choice.look ?? permissionLook(harness, choice.mode);
 				const warning = look === "bypass-permissions";
 				const Icon = warning ? ShieldAlert : look === "auto" ? ShieldCheck : look === "default" ? Hand : PencilLine;
 				return <label key={choice.value} className={warning ? "warning" : undefined}>

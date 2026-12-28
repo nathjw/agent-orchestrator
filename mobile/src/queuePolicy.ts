@@ -14,32 +14,35 @@ export const reviewerName = (index: number) => index ? "Supporting reviewer " + 
 export function rolePolicy(harness: string, value?: string, reviewer = false) {
 	const copy = approvalCopyFor(harness);
 	const fixed = reviewer && harness === "claude-code";
-	const restricted = reviewer && (!value || value === "default") && !fixed;
-	const codex = harness === "codex";
+	// The daemon starts default reviewers read-only, including Codex.
+	const aliasDefault = harness === "codex" && !reviewer;
 	const modes: ApprovalMode[] = ["auto", "accept-edits", "bypass-permissions"];
-	if (!codex) modes.unshift("default");
+	if (!aliasDefault) modes.unshift("default");
 	const choices: PolicyChoice[] = modes.map(mode => ({
-		value: mode, mode,
+		value: mode, mode, look: mode === "default" && reviewer ? "default" : undefined,
 		label: mode === "default" ? reviewer ? "Read-only (default)" :
 			harness === "claude-code" ? "Use Claude permissions" : copy.default.label :
 			mode === "auto" ? "Auto" : mode === "accept-edits" ? "Accept edits" : copy[mode].label,
 		description: mode === "default" && reviewer ? "Keeps this reviewer read-only" : copy[mode].description,
 	}));
-	const selected = value === "default" && codex ? "bypass-permissions" : value ?? (restricted && !codex ? "default" : undefined);
+	const selected = value === "default" && aliasDefault ? "bypass-permissions" : value ?? (reviewer ? "default" : undefined);
 	const label = choices.find(c => c.value === selected)?.label;
 	const summary = !known(harness) ? "Unavailable agent" : value !== undefined && !isPolicy(value) ? "Unsupported policy" :
 		fixed ? "Read-only · Fixed by Claude Code" :
-		restricted && codex ? value ? "Bypass permissions · Saved default runs read-only" : "Read-only (default)" :
 		label || "Choose a policy";
 	return { choices, selected, summary, fixed };
 }
 
-function policyRoles(settings: Settings) {
+// New rows have no original slot, even when they replace a removed reviewer.
+export type ReviewerSource = { original: number | null; policyFor?: string };
+
+function policyRoles(settings: Settings, sources?: ReviewerSource[]) {
 	return [
-		{ name: "Lead", harness: settings.lead.agent ?? "", value: settings.lead.agentConfig?.permissions, reviewer: false },
-		...(settings.taskAgents ?? []).map(a => ({ name: a.name, harness: a.harness, value: a.agentConfig?.permissions, reviewer: false })),
+		{ key: "lead", name: "Lead", harness: settings.lead.agent ?? "", value: settings.lead.agentConfig?.permissions, reviewer: false },
+		...(settings.taskAgents ?? []).map(a => ({ key: "preset:" + a.name, name: a.name, harness: a.harness, value: a.agentConfig?.permissions, reviewer: false })),
 		...[settings.reviewer, ...settings.additionalReviewers ?? []].map((r, i) =>
-			({ name: reviewerName(i), harness: r.harness, value: r.agentConfig?.permissions, reviewer: true })),
+			({ key: "reviewer:" + (sources ? sources[i]?.original : i), name: reviewerName(i),
+				harness: r.harness, value: r.agentConfig?.permissions, reviewer: true })),
 	];
 }
 
@@ -66,12 +69,13 @@ export function checkedPolicies(settings: Settings): settings is QueueBody["sett
 
 // Recheck changes and the executable team once per harness. An unchanged
 // on-demand preset or disabled reviewer need not be installed to save work.
-export async function checkOffers(api: PairedClient, settings: Settings, signal: AbortSignal, original?: Settings, draft = false) {
-	const previous = original && policyRoles(original);
-	const roles = policyRoles(settings).flatMap((role, i) => {
+export async function checkOffers(api: PairedClient, settings: Settings, signal: AbortSignal, original?: Settings, draft = false,
+	sources?: ReviewerSource[]) {
+	const previous = new Map(original && policyRoles(original).map(role => [role.key, role]));
+	const roles = policyRoles(settings, sources).flatMap((role, i) => {
 		if (role.reviewer && (role.harness === "claude-code" || role.value === undefined)) return [];
-		const prior = previous?.[i];
-		const changed = !prior || prior.name !== role.name || prior.harness !== role.harness || prior.value !== role.value;
+		const prior = previous.get(role.key);
+		const changed = !prior || prior.harness !== role.harness || prior.value !== role.value;
 		if (!changed && (draft || (i !== 0 && !(role.reviewer && settings.autoReview)))) return [];
 		return [{ ...role, changed }];
 	});

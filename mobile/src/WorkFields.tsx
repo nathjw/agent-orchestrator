@@ -255,23 +255,26 @@ export function WorkSummary({ policy, memory, attachments, brief, options, host,
 			<strong>{queuePolicy ? "Auto Review " + (autoReview ? "on" : "off") + " · " + (autoMerge ? "Auto Merge on" : "Manual merge") :
 				automationSummary({ autoReview, autoMerge })}</strong>
 			<ReviewerInfo options={options} preview={preview} autoReview={autoReview} queued={!!queuePolicy} />
-		</> : planningReview}
+		</> : <>
+			{planningReview}
+			{queuePolicy && <ReviewerInfo options={options} autoReview={false} queued inactive />}
+		</>}
 	</section>;
 }
 
-function ReviewerInfo({ options, preview, autoReview, queued }: {
-	queued?: boolean;
+function ReviewerInfo({ options, preview, autoReview, queued, inactive }: {
+	queued?: boolean; inactive?: boolean;
 	options: WorkOptions; preview?: Preview; autoReview: boolean;
 }) {
 	const { defaults } = options;
 	return <>
-		{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
+		{!inactive && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
 		{(queued || autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) => {
 			if (!r.harness) return null;
 			const row = preview?.panel?.rows?.[i]?.current;
 			return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
 				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email,
-				queued && rolePolicy(r.harness, r.agentConfig?.permissions, true).summary].filter(Boolean).join(" · ")}</p>;
+				queued && rolePolicy(r.harness, r.agentConfig?.permissions, true).summary, inactive && "Inactive"].filter(Boolean).join(" · ")}</p>;
 		})}
 	</>;
 }

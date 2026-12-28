@@ -6,7 +6,7 @@ import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types, useLive } from "./discovery";
 import { leadMemories, type Item, type Queue } from "./queue";
-import { cycleTargets, dependencyLabel, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
 import { QueueApproval } from "./QueueApproval";
 import { reviewerName, rolePolicy } from "./queuePolicy";
 import { Sheet } from "./Surface";
@@ -160,8 +160,8 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 	const q = form.settings;
 	const extra = q.additionalReviewers ?? [];
 	const reviewers = [q.reviewer, ...extra];
-	const sources = reviewers.map((r, i) => form.reviewerPolicyFor?.[i] ?? (r.agentConfig?.permissions ? r.harness : null));
-	const patch = (next: Partial<typeof q>, reviewerPolicyFor = sources) => change({ settings: { ...q, ...next }, reviewerPolicyFor });
+	const sources = reviewerSources(form);
+	const patch = (next: Partial<typeof q>, reviewerSources = sources) => change({ settings: { ...q, ...next }, reviewerSources });
 	const [expanded, expand] = useState(false);
 	const configured = reviewers.some(r => !!r.harness);
 	const planning = q.taskType === "planning";
@@ -172,16 +172,18 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 			onChange={e => { expand(false); patch({ autoReview: e.target.checked }); }} />Auto Review eligible PR revisions</label>}
 		{!q.autoReview && configured && <button className="ghost setting-summary" aria-expanded={expanded}
 			onClick={() => expand(!expanded)}>Saved reviewers · Auto Review off</button>}
-		{(q.autoReview || expanded) && reviewers.map((r, i) => <section key={i} className="work-grid queue-reviewer">
+		{(q.autoReview || expanded) && reviewers.map((r, i) => <section key={sources[i].original ?? "new-" + i} className="work-grid queue-reviewer">
 			<ReviewerFields value={r} label={reviewerName(i)} options={options} client={client}
-				reselect={!!sources[i] && sources[i] !== r.harness}
+				reselect={!!sources[i].policyFor && sources[i].policyFor !== r.harness}
 				change={(next, selected) => patch(i ? { additionalReviewers: extra.map((row, n) => n + 1 === i ? next : row) } :
-					{ reviewer: next }, selected ? sources.map((source, n) => i === n ? next.harness : source) : sources)} />
+					{ reviewer: next }, selected ? sources.map((source, n) => i === n ? { ...source, policyFor: next.harness } : source) : sources)} />
 			{i > 0 && !planning && <button className="ghost wide-choice" onClick={() => patch({
 				additionalReviewers: extra.filter((_, n) => n + 1 !== i),
 			}, sources.filter((_, n) => n !== i))}>Remove reviewer {i}</button>}
 		</section>)}
-		{q.autoReview && extra.length < 8 && <button className="secondary" onClick={() => patch({ additionalReviewers: [...extra, { harness: "" }] })}>
+		{q.autoReview && extra.length < 8 && <button className="secondary" onClick={() => patch({
+			additionalReviewers: [...extra, { harness: "" }],
+		}, [...sources, { original: null }])}>
 			<PlusIcon />Add supporting reviewer</button>}
 		{!planning && <label className="choice"><input type="checkbox" checked={!!q.autoMerge}
 			onChange={e => patch({ autoMerge: e.target.checked })} />Auto Merge when the host’s checks pass</label>}

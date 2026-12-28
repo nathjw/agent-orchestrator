@@ -60,7 +60,7 @@ function RoleOptions({ client, project, harness, model, value, reviewer, reselec
 	return <>
 		{invalid && <p role="status">Choose a supported policy for this agent. The prior choice is kept until you select one.</p>}
 		{readOnlyCodex && <p>Reviewer default runs read-only. Choosing Bypass permissions grants full access.</p>}
-		<ApprovalSelector harness={harness} disabled={false} selected={invalid || readOnlyCodex ? undefined : policy.selected}
+		<ApprovalSelector harness={harness} disabled={false} selected={invalid ? undefined : policy.selected}
 			choices={policy.choices.map(choice => available.includes(choice.mode) ? choice :
 				{ ...choice, disabled: "Unavailable for this agent on this host" })}
 			choose={choice => change(choice.mode)} />

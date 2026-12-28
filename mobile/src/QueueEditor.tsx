@@ -10,7 +10,7 @@ import { useQueueEdits } from "./FileScreens";
 import type { Host } from "./hosts";
 import { eligibility, readItem, type Item, type Queue } from "./queue";
 import { itemContent, withQueueGuard } from "./queueActions";
-import { approvalIssue, consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewQueue, updateFields, workFields,
+import { approvalIssue, consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewerSources, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
 import { queueSections, QueueReviewSummary } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
@@ -208,7 +208,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		const { autoReview, additionalReviewers } = next.settings;
 		// Keep configured slots when the reviewer section collapses.
 		if (!autoReview && additionalReviewers?.some(row => !row.harness)) {
-			next.reviewerPolicyFor = next.reviewerPolicyFor?.filter((_, i) => !i || additionalReviewers[i - 1]?.harness);
+			next.reviewerSources = reviewerSources(next).filter((_, i) => !i || additionalReviewers[i - 1]?.harness);
 			next.settings = { ...next.settings, additionalReviewers: additionalReviewers.filter(row => row.harness) };
 		}
 		store(next);
