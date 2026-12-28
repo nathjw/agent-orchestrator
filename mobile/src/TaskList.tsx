@@ -83,10 +83,10 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		[i.title, i.id, i.promptPreview, i.leadSessionId].some(s => s?.toLowerCase().includes(filters.search.trim().toLowerCase()))) : [];
 	const history = filters.status === "Archived";
 	const listScope = { project, form: history ? "archive" : "current" };
-	const [pages, setPages] = useView(listScope, "pages", 1);
+	const [pages, setPages, currentPages] = useView(listScope, "pages", 1);
 	const [, resetAnchor] = useView(listScope, "anchor", undefined);
 	const query = useLive<Page>(client, project, listScope.form, (api, signal, previous) =>
-		sessions(api, signal, project, history, pages, previous));
+		sessions(api, signal, project, history, currentPages, previous));
 	const [baseline, setBaseline] = useView({ project: "" }, "baseline", 0);
 	const [read, mark] = useView<Record<string, number>>({ project: "" }, "seen", {});
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
@@ -107,9 +107,13 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		query.value && query.value.generation !== client.scope.generation;
 	const count = query.value ? visible.length + (partial ? "+" : "") + (unknown ? "?" : "") : unknown ? "?" : "…";
 	const [batch, setBatch] = useState(0);
+	// Sparse-filter lookahead is passive too. A tap can join that page
+	// and authorize the next batch without skipping a cursor.
+	const paging = query.loading && batch === query.value?.pages && pages > batch;
 	function loadMore() {
-		setPages(pages + 1);
-		query.refresh();
+		if (!query.verified || !query.value?.cursor || paging) return;
+		setPages(query.value.pages + 1);
+		query.refreshIfIdle();
 	}
 	// Sparse results (especially general sessions on a busy host) should
 	// not look empty. Bound automatic lookahead and offer another batch.
@@ -175,10 +179,10 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
 			{needs && <QueryState query={attention} name="Inbox" />}
-			{needs && attention.previous && <button className="secondary" disabled={!client || attention.loading} onClick={attention.previous}>Earlier requests</button>}
-			{needs && attention.value?.more && <button className="secondary" disabled={!client || attention.loading} onClick={attention.more}>Check more requests</button>}
-			{query.value && !visible.length && !alerts?.length && !unknown && !query.loading &&
-				(!needs || !attention.loading && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
+			{needs && attention.previous && <button className="secondary" disabled={!attention.verified || attention.paging} onClick={attention.previous}>Earlier requests</button>}
+			{needs && attention.value?.more && <button className="secondary" disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
+			{query.value && !visible.length && !alerts?.length && !unknown && query.verified &&
+				(!needs || attention.verified && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
 				(!project && !active && !more ? <section className="empty-chats">
 					<h2>Start a conversation</h2>
 					<p>Chat directly on this host without a project.</p>
@@ -206,9 +210,9 @@ export function TaskList({ project, client, nav, attention }: Props) {
 					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
 				</button>;
 			})}
-			{more && <button className="secondary" disabled={!client || query.loading} onClick={() => {
-				setBatch(pages); loadMore();
-			}}>{query.loading ? "Loading…" : "Load more"}</button>}
+			{more && <button className="secondary" disabled={!query.verified || paging} aria-busy={paging} onClick={() => {
+				setBatch(query.value!.pages); loadMore();
+			}}>Load more</button>}
 		</ReadingPane>
 	</>;
 }

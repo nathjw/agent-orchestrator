@@ -76,15 +76,15 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				{other.length > 0 && <div role="group" aria-label="Other projects"><strong>Other projects</strong>{links("views")}</div>}
 				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
 			</HeaderOptions>
-			<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
-				onClick={() => { attention.refresh(); updates.refresh(); }}>Refresh Inbox</button></HeaderOptions>
+			<HeaderOptions more><button className="ghost" disabled={!client || query.loading && !query.verified}
+				onClick={() => { attention.refreshIfIdle(); updates.refreshIfIdle(); }}>Refresh Inbox</button></HeaderOptions>
 		</ScreenHeader>
 		<ReadingPane ordered key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
 			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
 			{!client && <p>Offline · Reconnect to check what’s still open.</p>}
 			{query.error && client && !query.error.unsupported && <p>Use More → Refresh Inbox to check again.</p>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
-			{query.value && !rows.length && !incomplete && !query.loading && <section className="inbox-empty">
+			{query.value && !rows.length && !incomplete && <section className="inbox-empty">
 				<h2>{activity ? "No recent activity" : "All caught up"}</h2>
 				{!activity && <p>No open requests in this project.</p>}
 			</section>}
@@ -96,7 +96,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				const actor = e.agent !== e.task ? e.agent : undefined;
 				const cue = [actor, duplicates.has(subject) && owner, e.number && "PR #" + e.number, e.revision && "r" + e.revision,
 					activity && e.updated && new Date(e.updated).toLocaleString(), !detail && "History only"].filter(Boolean).join(" · ");
-				return <button key={key} data-anchor={key} className="task-row inbox-row" disabled={!detail && !activity}
+				return <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)} className="task-row inbox-row" disabled={!detail && !activity}
 					aria-pressed={!!detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
 					onClick={event => open(e, event.currentTarget)}>
 					<span className="task-copy">
@@ -111,8 +111,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
 				</button>;
 			})}
-			{query.previous && <button className="secondary" disabled={!client || query.loading} onClick={query.previous}>Earlier pages</button>}
-			{query.value?.more && <button className="secondary" disabled={!client || query.loading} onClick={query.more}>
+			{query.previous && <button className="secondary" disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.previous}>Earlier pages</button>}
+			{query.value?.more && <button className="secondary" disabled={!query.verified || query.paging} aria-busy={query.paging} onClick={query.more}>
 				Partial count · Load more {activity ? "activity" : "requests"}</button>}
 			{!activity && (other.length === 1 ? links("list") : other.length > 1 &&
 				<details className="other-projects"><summary>{other.length} other projects need you</summary>{links("list")}</details>)}

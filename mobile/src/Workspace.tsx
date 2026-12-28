@@ -452,6 +452,42 @@ export function useReadingAnchor(scope: Scope) {
 	return store.get(key(scope, "anchor")) as Anchor | undefined;
 }
 
+// Chromium can dispatch touch down/up to one row but synthesize the click
+// on its neighbour if a live update moved the list. Follow only the original
+// navigation button, never forward a submission or synthesize a scrolling tap.
+function useNavigationTap() {
+	const touch = useRef<{ id: number; button: HTMLButtonElement; identity: string }>(undefined);
+	const [missing, report] = useState(false);
+	const identity = (button: HTMLButtonElement) => JSON.stringify([
+		button.dataset.anchor, button.dataset.created, button.dataset.destination,
+	]);
+	return {
+		missing,
+		onPointerDownCapture(event: React.PointerEvent) {
+			touch.current = undefined;
+			report(false);
+			if (event.pointerType !== "touch" || !event.isPrimary || !(event.target instanceof Element)) return;
+			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination]");
+			if (button && !button.matches(":disabled")) touch.current = { id: event.pointerId, button, identity: identity(button) };
+		},
+		onPointerCancelCapture() { touch.current = undefined; },
+		onClickCapture(event: React.MouseEvent) {
+			const original = touch.current;
+			if (!original || (event.nativeEvent as PointerEvent).pointerId !== original.id) return;
+			touch.current = undefined;
+			const { button } = original;
+			const available = button.isConnected && button.getClientRects().length && identity(button) === original.identity &&
+				!button.closest(':disabled, [aria-disabled="true"], [inert]');
+			if (available && button.contains(event.target as Node)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (!available) { report(true); return; }
+			button.focus({ preventScroll: true });
+			button.click();
+		},
+	};
+}
+
 export function ReadingPane({ scope, label, children, follow, messageId, ordered }: {
 	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; ordered?: boolean | "groups";
 }) {
@@ -459,6 +495,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	const store = useStore();
 	const id = key(scope, "anchor");
 	const [away, setAway] = useState(false);
+	const { missing, ...tap } = useNavigationTap();
 	function jump() {
 		const pane = ref.current!;
 		store.set(id, undefined);
@@ -626,7 +663,8 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		};
 	}, [store, id, follow, messageId, ordered]);
 	return <>
-		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0}><div>{children}</div></div>
+		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}><div>{children}</div></div>
+		{missing && <p role="status">That destination changed. Choose it again from the updated list.</p>}
 		{follow && away && <button className="chat-arrow latest" aria-label="Jump to latest" onClick={jump}><ChatArrow down /></button>}
 	</>;
 }

@@ -72,7 +72,7 @@ export function createMarkdownRenderer(open: (href: string) => void, explicit = 
 				case "link": case "image": {
 					if (explicit && (token.type === "image" || !token.raw.startsWith("["))) return token.raw;
 					const href = token.href;
-					return /^(https?|ao):\/\//i.test(href) ? <button key={i} className="ghost document-link"
+					return /^(https?|ao):\/\//i.test(href) ? <button key={i} className="ghost document-link" data-destination={href}
 						onClick={() => open(href)}>{token.text || href}</button> : token.raw;
 				}
 				case "text": return token.tokens ? <span key={i}>{children()}</span> : token.text;

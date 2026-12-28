@@ -5,6 +5,7 @@ import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
 import { checkRefresh } from "./refresh.mjs";
+import { checkBusy } from "./busy.mjs";
 import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkMenus } from "./menus.mjs";
@@ -42,7 +43,8 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
-	const refresh = process.argv.includes("--refresh");
+	const busy = process.argv.includes("--busy");
+	const refresh = busy || process.argv.includes("--refresh");
 	const screens = refresh || process.argv.includes("--screens");
 	const menus = process.argv.includes("--menus");
 	const navigation = process.argv.includes("--navigation");
@@ -99,7 +101,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, map, screens, menus, html }) => {
+	await page.addInitScript(({ files, map, screens, menus, html, busy }) => {
 		let handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.replaceHost = () => {
@@ -174,6 +176,7 @@ try {
 			const result = request.op === "pick" ? files : files.find(f => f.id === request.file);
 			queueMicrotask(() => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
 		} };
+		const requests = tasks.slice(1, 6);
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,
 			status: "terminated", prs: [{ number: 7, state: "merged", review: "approved", ci: "passing" }] };
 		let stream;
@@ -189,10 +192,12 @@ try {
 			const request = JSON.parse(raw);
 			const { op, args } = request;
 			if (op !== "cancel") (window.calls ??= []).push(op);
-			window.requests.push({ op, handle: request.handle, generation: request.generation });
+			window.requests.push({ op, args: busy ? args : undefined, handle: request.handle, generation: request.generation });
 			const reply = payload => {
 				const data = JSON.stringify({ ...request, ...payload });
-				deliver(op, () => this.onmessage?.({ data }));
+				const key = busy && op === "getSessionConversation" && args.beforeSequence ? "history" :
+					busy && op === "getInbox" ? args.view : op;
+				deliver(key, () => this.onmessage?.({ data }));
 			};
 			if (op === "openHtmlArtifact") {
 				window.report = request;
@@ -218,6 +223,7 @@ try {
 				window.ordered = (projectId, sessionId = "", type = "session_updated") =>
 					reply({ event: { type, projectId, sessionId, seq: String(++sequence) } });
 				window.unrelated = () => window.ordered("lab-1", "other");
+				if (busy) window.removeFirst = () => { tasks.shift(); window.ordered("lab-0"); };
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
 					tasks[0].updatedAt = "2099-01-01T00:00:00Z";
@@ -239,12 +245,12 @@ try {
 				] } });
 			}
 			if (screens && op === "getInbox") {
-				const row = tasks[1];
+				const row = busy ? requests[args.page - 1] : tasks[1];
 				const entry = { task: row.id, agent: row.id, project: row.projectId, created: row.createdAt,
 					agentCreated: row.createdAt, title: row.displayName, chat: true };
 				const event = args.view === "attention" ? { kind: "approval", ref: "permit" } :
 					{ kind: "needs_input", ref: "question", updated: row.updatedAt, status: "unread" };
-				return reply({ status: 200, body: { hasMore: false, entries: [{ ...entry, ...event }] } });
+				return reply({ status: 200, body: { hasMore: busy && args.page < 5, entries: [{ ...entry, ...event }] } });
 			}
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
@@ -292,7 +298,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, screens, menus, html, map: process.argv.includes("--files") });
+	}, { files, screens, menus, html, busy, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -323,7 +329,7 @@ try {
 		await checkMemories({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (refresh) {
-		await checkRefresh({ page, button, before, capture, metrics });
+		await (busy ? checkBusy : checkRefresh)({ page, button, before, capture, metrics, back });
 		assert.deepEqual(errors, []);
 	} else if (screens) {
 		await checkScreens({ page, button, before, capture, back });

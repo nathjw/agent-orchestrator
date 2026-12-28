@@ -12,7 +12,7 @@ type PREvent = Exclude<PullRequestAutomation, { kind: "reviewFeedback" }>;
 
 function Reference({ url, open, children, label }: { url?: string; open: Open; children: ReactNode; label?: string }) {
 	const href = forgeURL(url);
-	return href ? <button className="ghost document-link" aria-label={label} onClick={() => open(href)}>{children}</button> :
+	return href ? <button className="ghost document-link" data-destination={href} aria-label={label} onClick={() => open(href)}>{children}</button> :
 		<span>{children}</span>;
 }
 

@@ -198,7 +198,14 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await menu.tap();
 	await model.selectOption("nimbus");
 	await effort.selectOption("deep");
-	await button("Apply").tap();
+	await page.evaluate(() => window.holdNext("getSession"));
+	await observeControl(button("Apply"));
+	await coordinateTap(page);
+	await page.waitForFunction(() => window.held.has("getSession"));
+	await page.evaluate(() => {
+		window.ordered("lab-0", "river-200");
+		window.held.get("getSession")();
+	});
 	await dialog.waitFor({ state: "hidden" });
 	assert.deepEqual(await selection(), saved);
 	assert.deepEqual(await page.evaluate(() => window.modelWrites), [
