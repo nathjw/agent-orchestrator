@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/stretchr/testify/require"
 )
 
 type mergeProvider struct {
@@ -198,6 +199,13 @@ func TestImplementationMergeIntervention(t *testing.T) {
 			if len(h.view().Commands) != 0 {
 				t.Fatal("provider still reserved")
 			}
+			want := flow.MergeRefused
+			if tc.name == "access" {
+				want = flow.MergeDenied
+			}
+			if step := mergeStep(t, h); step.Merge.Response != want || step.Merge.Confirmed || step.Merge.Attribution != "" {
+				t.Fatal("incorrect refusal evidence", step.Merge)
+			}
 			// Independent confirmation still settles a manually resolved refusal.
 			confirmMerge(h, host, s, pr)
 			var completed int
@@ -207,6 +215,9 @@ func TestImplementationMergeIntervention(t *testing.T) {
 			}
 			if completed != 1 || h.view().State.Outcome != "success" || len(p.calls) != tc.want {
 				t.Fatal("manual resolution failed", completed, p.calls)
+			}
+			if step := mergeStep(t, h); step.Merge.Response != want || !step.Merge.Confirmed || step.Merge.Attribution != "external" {
+				t.Fatal("incorrect manual merge attribution", step.Merge)
 			}
 		})
 	}
@@ -272,11 +283,16 @@ func TestImplementationUncertainMerge(t *testing.T) {
 			host := liveHost(h, q.sessions, &reactionSink{}, &nativeLauncher{})
 			host.Merge.Runtime.Merger = p
 			h.now = h.now.Add(lease + time.Second)
+			if scenario == "crash" {
+				if expired := mergeStep(t, h); expired.Merge.Response != flow.MergeUnknown {
+					t.Fatal("expired lease still shown in progress", expired.Merge)
+				}
+			}
 			advanceLive(h, host)
 			view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 			must(t, err)
 			step := view.Steps[len(view.Steps)-1]
-			if step.Status != "inspection" || step.Key != claim.Effect.Key || step.Target != pr.URL+" A" || !strings.Contains(step.Detail, reason) || strings.Contains(step.Detail, "sensitive") || len(view.Blockers) == 0 {
+			if step.Status != "inspection" || step.Control != "recheck" || step.MergeOutcome != "unknown" || step.Key != claim.Effect.Key || step.Target != pr.URL+" A" || !strings.Contains(step.Detail, reason) || strings.Contains(step.Detail, "sensitive") || len(view.Blockers) == 0 {
 				t.Fatal(step, view.Blockers)
 			}
 			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store})
@@ -355,6 +371,9 @@ func TestImplementationUncertainMerge(t *testing.T) {
 					detail = step.Detail
 				}
 			}
+			if step := mergeStep(t, h); !step.Merge.Recovered || !step.Merge.Confirmed || step.Merge.Attribution != "unknown" || step.Merge.Response != flow.MergeUnknown {
+				t.Fatal("incorrect recovery attribution", step.Merge)
+			}
 			if !strings.Contains(detail, reason) || !strings.Contains(detail, "Merge confirmed on the original head") {
 				t.Fatal("missing merge recovery detail", detail)
 			}
@@ -371,6 +390,7 @@ type mergeSCM struct {
 	ports.SCMStacker
 	pr            domain.PullRequest
 	reads, writes int
+	onMerge       func()
 }
 
 func (s *mergeSCM) PullRequestStack(context.Context, ports.SCMPRRef) (ports.SCMStack, bool, error) {
@@ -389,10 +409,94 @@ func (s *mergeSCM) MergePullRequest(_ context.Context, r ports.SCMMergeRequest) 
 	if r.ExpectedHeadSHA != s.pr.HeadSHA || r.PR.URL != s.pr.URL {
 		panic("unfenced merge")
 	}
-	if s.writes == 1 {
+	if s.onMerge != nil {
+		s.onMerge()
+	} else if s.writes == 1 {
 		return ports.SCMMergeResult{}, ports.ErrSCMNotMergeable
 	}
 	return ports.SCMMergeResult{MergeCommitSHA: "merged"}, nil
+}
+
+func TestImplementationMergeDelayedPollDuringWrite(t *testing.T) {
+	h, sessions := previewRoot(t, false)
+	_, err := h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, true, 0)
+	must(t, err)
+	host := liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
+	advanceLive(h, host)
+	owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
+	must(t, err)
+	a, err := host.receiver(h.ctx, owner)
+	must(t, err)
+	stale := readyPR(h, sessions, 1, strings.Repeat("a", 40))
+	stale.Repo = "a/b"
+	saveMergePR(h, stale)
+	provider := &mergeSCM{pr: stale}
+	host.Merge.Runtime.Merger = prsvc.NewActionService(prsvc.ActionDeps{
+		Store: h.Store, MergeWriter: h.Store, Lifecycle: host.Lifecycle,
+		Reader: provider, Stacker: provider, Merger: provider,
+	})
+	h.candidates(a, "eligible-A")
+	require.Len(t, h.view().Commands, 1)
+
+	current := readyPR(h, sessions, 1, strings.Repeat("b", 40))
+	current.Repo = stale.Repo
+	saveMergePR(h, current)
+	provider.pr = current
+	must(t, host.Lifecycle.ApplySCMObservation(h.ctx, h.id.Root, scm.RecordedObservation(current, nil)))
+	provider.onMerge = func() {
+		// The final guard already checked B. An earlier open poll for A
+		// commits before the provider returns its successful merge of B.
+		saveMergePR(h, stale)
+		row, found, err := h.Store.GetPR(h.ctx, current.URL)
+		must(t, err)
+		require.True(t, found)
+		require.False(t, row.Merged)
+		require.Equal(t, stale.HeadSHA, row.HeadSHA)
+	}
+	advanceLive(h, host)
+	require.Equal(t, 1, provider.writes)
+	row, found, err := h.Store.GetPR(h.ctx, current.URL)
+	must(t, err)
+	require.True(t, found)
+	require.True(t, row.Merged)
+	require.Equal(t, current.HeadSHA, row.HeadSHA)
+	require.Equal(t, "merged", row.MergeCommitSHA)
+	require.Equal(t, "closed/"+current.HeadSHA, h.view().State.Subjects["pr/"+current.URL].Identity)
+
+	full, scoped := mergeInspections(t, h)
+	var evidence []*MergeEvidence
+	var targets []string
+	for _, step := range full.Steps {
+		if step.Name == "ao.merge" {
+			require.NotNil(t, step.Merge)
+			targets = append(targets, step.Target)
+			evidence = append(evidence, step.Merge)
+		}
+	}
+	require.Equal(t, []string{stale.URL + " " + stale.HeadSHA, current.URL + " " + current.HeadSHA}, targets)
+	require.Equal(t, flow.MergeUnsent, evidence[0].Response)
+	require.False(t, evidence[0].Confirmed)
+	require.Equal(t, flow.MergeAccepted, evidence[1].Response)
+	require.True(t, evidence[1].Confirmed)
+	require.Equal(t, "workflow", evidence[1].Attribution)
+	var safe []*MergeEvidence
+	for _, step := range scoped.Steps {
+		if step.Merge != nil {
+			safe = append(safe, step.Merge)
+		}
+	}
+	require.Equal(t, evidence, safe)
+
+	// Refresh the session view from the persisted result, without a repair poll.
+	sessions.current.PRs[0].HeadSHA, sessions.current.PRs[0].Merged = row.HeadSHA, row.Merged
+	var completed int
+	host.Sessions = completionReceiver{calls: &completed, engine: taskworkflow.New(h.Store, stopEffects{h: h})}
+	for range 3 {
+		advanceLive(h, host)
+	}
+	require.Equal(t, "success", h.view().State.Outcome)
+	require.Equal(t, 1, completed)
+	require.Equal(t, 1, provider.writes)
 }
 
 func TestImplementationMergeFreshProbe(t *testing.T) {

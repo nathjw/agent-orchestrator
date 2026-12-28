@@ -104,7 +104,7 @@ func followupFixtureAt(t *testing.T, dir string, outcome string, grouped bool, c
 		}
 	}
 	original := followupPR(t, st, read(t, s, i.ID), 1)
-	if err := st.MarkPRMerged(t.Context(), original.URL, "original-merge", time.Now()); err != nil {
+	if err := st.MarkPRMerged(t.Context(), original.URL, original.HeadSHA, "original-merge", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	rt.ready[i.ID] = true
@@ -129,7 +129,7 @@ func followupFixtureAt(t *testing.T, dir string, outcome string, grouped bool, c
 func followupPR(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem, number int) domain.PullRequest {
 	t.Helper()
 	pr := domain.PullRequest{URL: fmt.Sprintf("https://github.com/example/repo/pull/%d", number), Number: number,
-		SessionID: i.LeadSessionID, UpdatedAt: time.Now()}
+		SessionID: i.LeadSessionID, HeadSHA: fmt.Sprintf("head-%d", number), UpdatedAt: time.Now()}
 	if err := st.WritePR(t.Context(), pr, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 		if rt.merges != before+1 || read(t, s, i.ID).State != "in_progress" {
 			t.Fatal("follow-up did not enter guarded merge", rt.merges)
 		}
-		if err := st.MarkPRMerged(t.Context(), pr.URL, "merge", time.Now()); err != nil {
+		if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "merge", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		rt.merged[i.ID] = true

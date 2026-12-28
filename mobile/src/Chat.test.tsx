@@ -742,8 +742,9 @@ it.each(["Steer through message 2", "Interrupt", "Review answer"])("drops %s rev
 	const { view, connect, calls, state } = pending();
 	addQueue(state.chat);
 	const client = connect();
-	const app = render(view(client));
-	await screen.findByText("First reply");
+	// The first reply can paint before the answer fields subscribe to draft changes.
+	const app = await act(async () => render(view(client)));
+	expect(screen.getByText("First reply")).toBeVisible();
 	text("Do not send on resume");
 	if (action === "Review answer") answer();
 	else if (action.startsWith("Steer")) {

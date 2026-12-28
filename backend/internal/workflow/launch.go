@@ -71,3 +71,19 @@ func verifiedSnapshot(raw, approved string) (Snapshot, error) {
 	}
 	return snap, nil
 }
+
+// ForRoot applies the launch default after the caller has resolved the project,
+// saved settings and per-launch overrides. It is never a read-time default.
+// Continuations must use their approved snapshot instead.
+func (s Selection) ForRoot(kind domain.SessionKind, parent domain.SessionID) (Selection, error) {
+	if kind != domain.KindWorker || parent != "" {
+		if s.Ref != "" {
+			return s, domain.ErrTaskTypeIneligible
+		}
+		return s, nil
+	}
+	if s.Task.WithDefault() == domain.TaskImplementation && s.Ref == "" {
+		s.Ref = domain.ImplementationWorkflow
+	}
+	return s, s.Task.ValidateWorkflow(s.Ref)
+}

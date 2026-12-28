@@ -83,7 +83,7 @@ func TestReadyCompletionRetiresFailedDeliveryResumePause(t *testing.T) {
 			if pause, found, err := st.GetWorkQueuePause(t.Context(), item.ID); err != nil || !found || len(pause.Agents) != 2 || pause.Stopped {
 				t.Fatal("failed Resume did not retain its owners", pause, found, err)
 			}
-			if err := st.MarkPRMerged(t.Context(), pr.URL, "settled-merge", time.Now()); err != nil {
+			if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "settled-merge", time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			if ready, err := runtime.Ready(t.Context(), read(t, s, item.ID)); err != nil || !ready {

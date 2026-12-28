@@ -125,11 +125,12 @@ function assignmentHistory(cards: Card[]) {
 function stepStatus(run: Run, step: Step, ended: boolean, review?: Review): Status {
 	const action = control(run, step);
 	if (action) return status("attention", action === "decide" ? "Decision needed" : "Check original request");
+	const merge = mergeResult(step);
+	if (step.merge && merge) return merge;
 	if (step.status === "checking") return ended ? unknown : status("waiting", "Checking original request");
 	if (step.status === "inspection" || step.receipt === "unknown" || step.mergeOutcome === "unknown" && !confirmed(step)) return status("unknown", "Outcome unknown");
 	if (superseded(step) || review?.comparison === "superseded" ||
 		step.subjects?.some(s => s.superseded && (s.pr || step.name === "ao.sendConflict"))) return earlier;
-	const merge = mergeResult(step);
 	if (merge) return merge;
 	if (step.received && step.name === "ao.requestCompletion") return status("done", "Requested");
 	if (step.status === "delivered") return status("done", "Delivered to queue");

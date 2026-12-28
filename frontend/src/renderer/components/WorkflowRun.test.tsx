@@ -2344,3 +2344,55 @@ it("sends nothing when the confirmation read fails and keeps notes for fresh rev
 	expect(screen.getByLabelText("Decision notes")).toHaveValue("Check this again");
 	expect(screen.getByRole("button", { name: "Choose an answer" })).toBeDisabled();
 });
+
+it("shows the original merge evidence even after the watch is superseded", () => {
+	for (const [response, attribution, text] of [
+		["accepted", "workflow", "Merged automatically by this workflow."],
+		["unsent", "external", "Merged outside this workflow."],
+		["unknown", "unknown", "PR merged. Who requested the merge is unknown."],
+		["accepted", undefined, "Merge requested. Waiting for confirmation."],
+		["unsent", undefined, "Merge request no longer needed."],
+		["unknown", undefined, "Checking whether the PR merged."],
+	]) {
+		const step = { ...lostMerge, status: "superseded", superseded: true, control: undefined, mergeOutcome: response,
+			merge: { response, confirmed: !!attribution, attribution, recovered: response === "unknown", summary: "private diagnostic" } };
+		const pr = { ...failing, state: attribution ? "merged" : "open", ci: "passing", checks: [] };
+		const view = situation({ steps: [step], pullRequests: [pr], events: [
+			{ revision: 8, changes: [{ kind: "superseded", key: step.effectKey }] },
+		] });
+		expect(view.steps[0].text).toBe(text);
+		expect(view.activity.some(row => row.text.includes(text!))).toBe(true);
+		if (attribution) {
+			expect(view.headline.reason).toContain(text);
+			const changed = situation({ steps: [step], pullRequests: [{ ...pr, head: "replacement" }] });
+			expect(changed.headline.reason).not.toContain(text);
+		}
+	}
+});
+
+it("prefers the accepted attempt over a refusal on the same merged head", () => {
+	const step = { ...lostMerge, status: "superseded", superseded: true, control: undefined, receipt: "unapplied" };
+	const accepted = { ...step, merge: { response: "accepted", confirmed: true, attribution: "workflow" } };
+	const refused = { ...step, effectKey: "previous", merge: { response: "refused", confirmed: true, attribution: "unknown" } };
+	for (const steps of [[refused, accepted], [accepted, refused]]) {
+		const view = situation({ steps, pullRequests: [{ ...failing, state: "merged", ci: "passing", checks: [] }] });
+		expect(view.headline.reason).toContain("Merged automatically by this workflow.");
+	}
+});
+
+it.skipIf(!inspections)("keeps a late acceptance in Activity for engine inspections", async () => {
+	const run = inspection("merge");
+	expect(projectRun(run).activity.filter(row => row.text.includes("Merged automatically by this workflow."))).toHaveLength(1);
+	const { user } = reader(run);
+	await user.click(await screen.findByRole("button", { name: "Open Run" }));
+	await user.click(await screen.findByRole("button", { name: "Activity" }));
+	expect(await screen.findAllByText(/Merged automatically by this workflow/)).not.toHaveLength(0);
+});
+
+it.skipIf(!inspections)("shows live merge claims without an intervention prompt in engine inspections", () => {
+	const view = projectRun(inspection("merge-claimed"));
+	expect(view.headline.tone).toBe("active");
+	expect(view.headline.title).toMatch(/^Merge request/);
+	expect(view.actions).toHaveLength(0);
+	expect(view.steps.find(c => c.step?.name === "ao.merge")?.text).toBe("Merge request in progress.");
+});

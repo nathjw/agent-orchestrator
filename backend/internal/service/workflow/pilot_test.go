@@ -416,15 +416,24 @@ func verifyPilotSteps(t *testing.T, run Inspection, url, a, b, mode string) []st
 	t.Helper()
 	var sequence []string
 	for _, step := range run.Steps {
-		if step.Status == "retired" || step.Status == "superseded" {
+		accepted := step.Merge != nil && step.Merge.Response == "accepted"
+		if !accepted && (step.Status == "retired" || step.Status == "superseded") {
 			continue
 		}
 		if step.Status == "delivered" {
 			sequence = append(sequence, "delivery/"+step.Name)
 			continue
 		}
-		require.Equal(t, "settled", step.Status)
-		if step.Name != mergeQuestion {
+		if step.Name == "ao.merge" {
+			require.Contains(t, []string{"settled", "superseded"}, step.Status)
+			require.True(t, accepted)
+			require.True(t, step.Merge.Confirmed)
+			require.Equal(t, "workflow", step.Merge.Attribution)
+			require.Equal(t, "Merged automatically by this workflow.", step.Detail)
+		} else {
+			require.Equal(t, "settled", step.Status)
+		}
+		if step.Name != mergeQuestion && step.Name != "ao.merge" {
 			require.Zero(t, len(step.Detail))
 		}
 		// With a review in flight the host can reconcile its worker

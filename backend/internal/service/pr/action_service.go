@@ -47,7 +47,7 @@ type actionLifecycle interface {
 }
 
 type mergeStateWriter interface {
-	MarkPRMerged(ctx context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error
+	MarkPRMerged(ctx context.Context, prURL, headSHA, mergeCommitSHA string, mergedAt time.Time) error
 }
 
 // StateWriter records a provider-confirmed PR state change locally.
@@ -309,7 +309,9 @@ func (s *ActionService) recordMerge(ctx context.Context, tracked domain.PullRequ
 	if s.mergeWriter == nil {
 		return
 	}
-	if err := s.mergeWriter.MarkPRMerged(ctx, tracked.URL, mergeCommitSHA, mergedAt); err != nil {
+	// A delayed open poll can replace the stored head during the provider
+	// call. Commit the verified head and merge together before notifying lifecycle.
+	if err := s.mergeWriter.MarkPRMerged(ctx, tracked.URL, fresh.PR.HeadSHA, mergeCommitSHA, mergedAt); err != nil {
 		s.logger.Error("pr merge succeeded but local state persistence failed", "pr", tracked.URL, "err", err)
 		return
 	}

@@ -15571,7 +15571,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: Inspect a pinned workflow, read earlier activity or recover an ended
+      summary: Inspect a pinned workflow, merge evidence, earlier activity or an ended
         run’s question
       tags:
       - sessions
@@ -33446,6 +33446,36 @@ components:
         round:
           type: integer
       type: object
+    WorkflowMergeEvidence:
+      properties:
+        attribution:
+          enum:
+          - workflow
+          - external
+          - unknown
+          type: string
+        confirmed:
+          type: boolean
+        recovered:
+          type: boolean
+        response:
+          enum:
+          - accepted
+          - denied
+          - refused
+          - unknown
+          - unsent
+          - pending
+          - in_progress
+          type: string
+        summary:
+          type: string
+      required:
+      - response
+      - confirmed
+      - recovered
+      - summary
+      type: object
     WorkflowNodeContract:
       properties:
         barrier:
@@ -34302,6 +34332,8 @@ components:
           type: string
         location:
           $ref: '#/components/schemas/WorkflowLocation'
+        merge:
+          $ref: '#/components/schemas/WorkflowMergeEvidence'
         mergeOutcome:
           type: string
         name:

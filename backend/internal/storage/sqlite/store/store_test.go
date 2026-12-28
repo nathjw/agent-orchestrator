@@ -1374,7 +1374,10 @@ func TestMarkPRMergedPreservesObservedFactsAndEmitsCDC(t *testing.T) {
 	}
 
 	mergedAt := now.Add(time.Minute)
-	if err := s.MarkPRMerged(ctx, pr.URL, "merge-sha", mergedAt); err != nil {
+	if err := s.MarkPRMerged(ctx, pr.URL, "", "merge-sha", mergedAt); err == nil {
+		t.Fatal("accepted merge without a verified head")
+	}
+	if err := s.MarkPRMerged(ctx, pr.URL, pr.HeadSHA, "merge-sha", mergedAt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1411,14 +1414,16 @@ func TestMarkPRMergedPreservesObservedFactsAndEmitsCDC(t *testing.T) {
 	// A provider poll may have fetched the old open state before the merge
 	// completed and reach SQLite afterward. That stale observation must not
 	// regress the authoritative merge result.
-	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+	stale := pr
+	stale.HeadSHA = "earlier-head"
+	if err := s.WriteSCMObservation(ctx, stale, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err = s.GetPR(ctx, pr.URL)
 	if err != nil || !found {
 		t.Fatalf("get merged pr after stale observation: found=%v err=%v", found, err)
 	}
-	if !got.Merged || got.Draft || got.Closed || got.MergeCommitSHA != "merge-sha" || !got.StateChangedAt.Equal(mergedAt) || !got.UpdatedAt.Equal(mergedAt) || !got.ObservedAt.Equal(mergedAt) {
+	if !got.Merged || got.Draft || got.Closed || got.HeadSHA != pr.HeadSHA || got.MergeCommitSHA != "merge-sha" || !got.StateChangedAt.Equal(mergedAt) || !got.UpdatedAt.Equal(mergedAt) || !got.ObservedAt.Equal(mergedAt) {
 		t.Fatalf("stale observation regressed merged state: %+v", got)
 	}
 }

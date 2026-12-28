@@ -160,6 +160,16 @@ func (a *Implementation) check(ctx context.Context, c Claim) (b admission, err e
 		if e.Occurrence != "" && b.fact.Key() != e.Occurrence {
 			return ErrStale
 		}
+		if e.Name == "ao.merge" && !c.Reconcile {
+			prior, err := possibleMergeWrites(ctx, q, r.Root, e.Key)
+			if err != nil {
+				return err
+			}
+			target := originalTarget(e)
+			if target.url == "" || prior[target] || target.url != b.fact.Check.PRURL || target.head != b.fact.Check.HeadSHA {
+				return ErrStale
+			}
+		}
 		if e.Guarded {
 			open, err := q.OpenWorkflowCommands(ctx, c.ID)
 			if err != nil {

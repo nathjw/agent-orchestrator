@@ -13,6 +13,77 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const adoptImplementationItem = `-- name: AdoptImplementationItem :execrows
+UPDATE work_queue_items SET settings_json=json_set(settings_json,
+ '$.workflowRef',CAST(?1 AS TEXT),'$.workflowSnapshot',CAST(?2 AS TEXT)),
+ revision=revision+1, updated_at=?3
+WHERE id=?4 AND revision=?5 AND lead_session_id=?6
+ AND pr_cycle=?7 AND cancel_requested=0 AND obsolete_agents=0
+ AND ((state='in_progress' AND phase='running') OR (state='completed' AND outcome='completed'))
+ AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')=''
+ AND COALESCE(json_extract(settings_json,'$.workflowSnapshot'),'')=''
+`
+
+type AdoptImplementationItemParams struct {
+	Ref      string
+	Snapshot string
+	Now      time.Time
+	ID       string
+	Revision int64
+	Root     string
+	Cycle    int64
+}
+
+func (q *Queries) AdoptImplementationItem(ctx context.Context, arg AdoptImplementationItemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, adoptImplementationItem,
+		arg.Ref,
+		arg.Snapshot,
+		arg.Now,
+		arg.ID,
+		arg.Revision,
+		arg.Root,
+		arg.Cycle,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const adoptedManualRelease = `-- name: AdoptedManualRelease :one
+SELECT EXISTS(SELECT 1 FROM work_queue_items i JOIN workflow_owners o ON o.item=i.id AND o.root=i.lead_session_id
+ WHERE o.root=?1 AND o.executor='engine' AND o.snapshot=?2
+ AND o.request_id='queue-lead-'||i.id AND json_extract(i.settings_json,'$.workflowRef')=o.workflow_ref
+ AND i.id=?3 AND i.pr_cycle=?4 AND i.revision=?5
+ AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=0
+ AND json_extract(i.settings_json,'$.workflowSnapshot')=o.snapshot
+ AND COALESCE(json_extract(i.settings_json,'$.autoMerge'),0)=0
+ AND NOT EXISTS(SELECT 1 FROM workflow_runs p WHERE p.item=i.id AND p.cycle=i.pr_cycle AND p.contract<>''))
+`
+
+type AdoptedManualReleaseParams struct {
+	Root     string
+	Snapshot string
+	Item     string
+	Cycle    int64
+	Revision int64
+}
+
+// A pre-engine release has no signal to consume. Only the exact saved
+// manual lane may start a monitor without a delivery contract.
+func (q *Queries) AdoptedManualRelease(ctx context.Context, arg AdoptedManualReleaseParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, adoptedManualRelease,
+		arg.Root,
+		arg.Snapshot,
+		arg.Item,
+		arg.Cycle,
+		arg.Revision,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const advanceWorkflowRun = `-- name: AdvanceWorkflowRun :execrows
 UPDATE workflow_runs SET revision=revision+1,checkpoint=?,blocked=?,active=?,continuation=?,deadline=?,policy=?,
  generation=?,item_revision=?
@@ -477,6 +548,89 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, e
 		&i.Checkpoint,
 	)
 	return i, err
+}
+
+const implementationOutstanding = `-- name: ImplementationOutstanding :one
+SELECT EXISTS(
+ SELECT 1 FROM workflow_chat_openings WHERE workflow_chat_openings.root=?1 AND withdrawn=0
+ -- An epoch change retires pending work, but claimed commands may still
+ -- need reconciliation even after the previous run becomes inactive.
+ UNION ALL SELECT 1 FROM workflow_runs r WHERE r.root=?1
+ AND (r.active=1 OR r.blocked=1 OR EXISTS (SELECT 1 FROM workflow_commands c
+     WHERE c.run_id=r.id AND c.status NOT IN ('settled','retired')))
+ UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=?2
+ UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=?2
+ UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=?2
+)
+`
+
+type ImplementationOutstandingParams struct {
+	Root string
+	Item string
+}
+
+func (q *Queries) ImplementationOutstanding(ctx context.Context, arg ImplementationOutstandingParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, implementationOutstanding, arg.Root, arg.Item)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const implementationRoots = `-- name: ImplementationRoots :many
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+ AND task_type IN ('','implementation') ORDER BY id
+`
+
+func (q *Queries) ImplementationRoots(ctx context.Context) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, implementationRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const implementationUnboundItems = `-- name: ImplementationUnboundItems :many
+SELECT id FROM work_queue_items WHERE lead_session_id='' AND state IN ('pending','in_progress')
+ AND COALESCE(json_extract(settings_json,'$.taskType'),'') IN ('','implementation')
+ ORDER BY id
+`
+
+func (q *Queries) ImplementationUnboundItems(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, implementationUnboundItems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const inheritWorkflowPins = `-- name: InheritWorkflowPins :exec
@@ -1067,6 +1221,33 @@ func (q *Queries) RequeueWorkflowChatOpening(ctx context.Context, arg RequeueWor
 		arg.Root,
 		arg.EffectKey,
 		arg.Generation,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const requireImplementationApproval = `-- name: RequireImplementationApproval :execrows
+UPDATE work_queue_items SET error=?1,revision=revision+1,updated_at=?2
+WHERE id=?3 AND revision=?4 AND state='pending' AND draft=0
+ AND lead_session_id='' AND started_at IS NULL AND error=''
+ AND COALESCE(json_extract(settings_json,'$.workflowRef'),'')=''
+`
+
+type RequireImplementationApprovalParams struct {
+	Reason   string
+	Now      time.Time
+	ID       string
+	Revision int64
+}
+
+func (q *Queries) RequireImplementationApproval(ctx context.Context, arg RequireImplementationApprovalParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, requireImplementationApproval,
+		arg.Reason,
+		arg.Now,
+		arg.ID,
+		arg.Revision,
 	)
 	if err != nil {
 		return 0, err
@@ -2490,6 +2671,56 @@ type WorkflowProblemParams struct {
 func (q *Queries) WorkflowProblem(ctx context.Context, arg WorkflowProblemParams) error {
 	_, err := q.db.ExecContext(ctx, workflowProblem, arg.Problem, arg.Root, arg.RunID)
 	return err
+}
+
+const workflowProviderAttempts = `-- name: WorkflowProviderAttempts :many
+SELECT c.effect_key, c.run_id, c.revision, c.superseded, c.path, c.request, c.request_hash, c.resource, c.final, c.status, c.generation, c.expires, c.decision_id, c.receipt, c.agent_request, c.review_pass, c.result_turn, c.result_json, c.agent_generation, c.agent_previous FROM workflow_commands c JOIN workflow_runs r ON c.run_id=r.id
+WHERE r.executor='engine' AND r.root=?1
+ AND c.resource='provider/'||r.root AND c.generation>0 ORDER BY c.rowid
+`
+
+func (q *Queries) WorkflowProviderAttempts(ctx context.Context, root string) ([]WorkflowCommand, error) {
+	rows, err := q.db.QueryContext(ctx, workflowProviderAttempts, root)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WorkflowCommand{}
+	for rows.Next() {
+		var i WorkflowCommand
+		if err := rows.Scan(
+			&i.EffectKey,
+			&i.RunID,
+			&i.Revision,
+			&i.Superseded,
+			&i.Path,
+			&i.Request,
+			&i.RequestHash,
+			&i.Resource,
+			&i.Final,
+			&i.Status,
+			&i.Generation,
+			&i.Expires,
+			&i.DecisionID,
+			&i.Receipt,
+			&i.AgentRequest,
+			&i.ReviewPass,
+			&i.ResultTurn,
+			&i.ResultJson,
+			&i.AgentGeneration,
+			&i.AgentPrevious,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const workflowQueueBlocked = `-- name: WorkflowQueueBlocked :one

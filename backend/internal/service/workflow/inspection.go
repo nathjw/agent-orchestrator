@@ -8,7 +8,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -34,23 +33,24 @@ type StepView struct {
 	AgentSource       string                    `json:"agentSource,omitempty" enum:"linked,independent"`
 	RequestedSettings string                    `json:"requestedSettings,omitempty"`
 
-	Workflow       string        `json:"workflow,omitempty"`
-	Template       string        `json:"template,omitempty"`
-	Receipt        string        `json:"receipt,omitempty" enum:"accepted,failed,unknown,checking,unapplied"`
-	ReceiptID      string        `json:"receiptId,omitempty"`
-	EffectKey      string        `json:"effectKey,omitempty"`
-	Kind           string        `json:"kind,omitempty"`
-	Occurrence     string        `json:"occurrence,omitempty"`
-	SourceEvidence string        `json:"sourceEvidence,omitempty"`
-	Subjects       []RunSubject  `json:"subjects,omitempty"`
-	ReviewPass     string        `json:"reviewPass,omitempty"`
-	ReviewBatch    string        `json:"reviewBatch,omitempty"`
-	AgentRequest   string        `json:"agentRequest,omitempty"`
-	ReceivedAt     int64         `json:"receivedAt,omitempty"`
-	Superseded     bool          `json:"superseded,omitempty"`
-	Report         *ReviewReport `json:"report,omitempty"`
-	MergeOutcome   string        `json:"mergeOutcome,omitempty"`
-	Control        string        `json:"control,omitempty" enum:"decide,recheck"`
+	Workflow       string         `json:"workflow,omitempty"`
+	Template       string         `json:"template,omitempty"`
+	Receipt        string         `json:"receipt,omitempty" enum:"accepted,failed,unknown,checking,unapplied"`
+	ReceiptID      string         `json:"receiptId,omitempty"`
+	EffectKey      string         `json:"effectKey,omitempty"`
+	Kind           string         `json:"kind,omitempty"`
+	Occurrence     string         `json:"occurrence,omitempty"`
+	SourceEvidence string         `json:"sourceEvidence,omitempty"`
+	Subjects       []RunSubject   `json:"subjects,omitempty"`
+	ReviewPass     string         `json:"reviewPass,omitempty"`
+	ReviewBatch    string         `json:"reviewBatch,omitempty"`
+	AgentRequest   string         `json:"agentRequest,omitempty"`
+	ReceivedAt     int64          `json:"receivedAt,omitempty"`
+	Superseded     bool           `json:"superseded,omitempty"`
+	Report         *ReviewReport  `json:"report,omitempty"`
+	Merge          *MergeEvidence `json:"merge,omitempty"`
+	MergeOutcome   string         `json:"mergeOutcome,omitempty"`
+	Control        string         `json:"control,omitempty" enum:"decide,recheck"`
 
 	Plan          *DocumentVersion `json:"plan,omitempty"`
 	PlanApproved  bool             `json:"planApproved,omitempty"`
@@ -360,6 +360,10 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 		if err != nil {
 			return err
 		}
+		possible, err := possibleMergeWrites(ctx, q, row.Root, "")
+		if err != nil {
+			return err
+		}
 		heads := prHeads(prs)
 		rounds := newReviewRounds(partialCommands)
 		versions := map[string]int64{}
@@ -571,24 +575,14 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			}
 			receipt := step.recordedReceipt(cmd)
 			if e.Name == "ao.merge" {
-				// Never display legacy provider error text. Only the typed
-				// outcome is safe, including after positive reconciliation.
-				if receipt.Merge != nil {
-					step.MergeOutcome = string(receipt.Merge.Outcome)
+				step.Merge = inspectMerge(cmd, e, receipt, prs, possible, c.now())
+				if step.Merge.Response != "pending" && step.Merge.Response != "in_progress" {
+					step.MergeOutcome = string(step.Merge.Response)
 				}
-				if m := receipt.Merge; m != nil && m.Outcome != flow.MergeAccepted {
-					step.Detail = m.Reason
-					if m.At > 0 {
-						step.Detail += " (" + time.UnixMilli(m.At).UTC().Format(time.RFC3339) + ")"
-					}
-				} else if receipt.Failure != "" || step.Status == "inspection" || step.Status == "checking" {
-					step.Detail = "Original merge response unavailable"
-				}
+				step.Detail = mergeDetail(step.Merge, receipt)
 				if cmd.Status == "inspection" || cmd.Status == "checking" {
-					step.Detail += ". No confirmed merge for this PR and head. " + flow.MergeLookupAction
+					step.Detail += " " + flow.MergeLookupAction
 					out.Blockers = append(out.Blockers, flow.MergeUnconfirmed+". "+flow.MergeLookupAction)
-				} else if receipt.Merge != nil && receipt.Merge.Outcome == flow.MergeUnknown && receipt.Failure == "" && cmd.Status == "settled" {
-					step.Detail += ". Merge confirmed on the original head."
 				}
 			}
 			step.review(e, state)

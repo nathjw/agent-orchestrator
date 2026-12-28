@@ -293,7 +293,10 @@ function prRow(run: Run, pr: PR, steps: Card[]) {
 		o.event === "ao.stackConflict" && o.state === "ready" && o.pr === pr.url && o.head === pr.head &&
 		matches(pr, o.subjects) && !o.subjects?.some(s => s.superseded)));
 	const conflict = latest("ao.sendConflict") ?? (observedConflict ? card : undefined);
-	const merge = latest("ao.merge");
+	// A merged head retires its watch. Keep its receipt on that exact PR.
+	const receipts = pr.state === "merged" && pr.head ? steps.filter(c =>
+		c.step?.merge?.confirmed && c.step.name === "ao.merge" && targets(c.step).get(pr.url) === pr.head) : [];
+	const merge = receipts.find(c => c.step?.merge?.response === "accepted") ?? receipts[0] ?? latest("ao.merge");
 	const feedback = notice("ao.sendFeedback", "ao.feedbackReady");
 	const sent = !!ciNotice?.step && confirmed(ciNotice.step);
 	const publications = related.filter(c => c.step?.name === "ao.submitReview" && confirmed(c.step!) && c.review?.comparison !== "superseded");
@@ -380,7 +383,8 @@ export function mergeApproval(run: Run) {
 function delivery(run: Run, row: Row) {
 	const { pr, name, merge, card } = row;
 	if (pr.state === "merged") {
-		return message("merged", name + " merged", "The provider confirmed the merge.", card);
+		const result = merge?.step?.merge?.confirmed ? mergeResult(merge.step) : undefined;
+		return message("merged", name + " merged", result?.text ?? "The provider confirmed the merge.", card);
 	}
 	if (pr.state === "closed") {
 		// A direct task can settle with both merged and closed PRs.

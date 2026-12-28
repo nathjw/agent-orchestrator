@@ -59,9 +59,13 @@ func (s *Store) WriteSCMObservation(ctx context.Context, pr domain.PullRequest, 
 // MarkPRMerged records the authoritative success returned by the provider's
 // merge endpoint without replacing concurrently refreshed CI or review facts.
 // The pr_cdc_update trigger emits the corresponding pr_updated event.
-func (s *Store) MarkPRMerged(ctx context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error {
+func (s *Store) MarkPRMerged(ctx context.Context, prURL, headSHA, mergeCommitSHA string, mergedAt time.Time) error {
+	if headSHA == "" {
+		return fmt.Errorf("mark pr merged %s: missing merged head", prURL)
+	}
 	return s.mutatePR(ctx, prURL, func(ctx context.Context, q *gen.Queries) error {
 		rows, err := q.MarkPRMerged(ctx, gen.MarkPRMergedParams{
+			HeadSha:        headSHA,
 			MergeCommitSha: mergeCommitSHA,
 			StateChangedAt: sql.NullTime{Time: mergedAt, Valid: true},
 			UpdatedAt:      mergedAt,

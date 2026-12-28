@@ -66,16 +66,18 @@ type fakeActionWriter struct {
 	writeErr         error
 	threadWriteErr   error
 	mergedURL        string
+	mergedHead       string
 	mergeCommitSHA   string
 	mergedAt         time.Time
 }
 
-func (f *fakeActionWriter) MarkPRMerged(_ context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error {
+func (f *fakeActionWriter) MarkPRMerged(_ context.Context, prURL, headSHA, mergeCommitSHA string, mergedAt time.Time) error {
 	f.writeCalls++
 	if f.writeErr != nil {
 		return f.writeErr
 	}
 	f.mergedURL = prURL
+	f.mergedHead = headSHA
 	f.mergeCommitSHA = mergeCommitSHA
 	f.mergedAt = mergedAt
 	return nil
@@ -206,8 +208,8 @@ func TestActionServiceMerge_PersistsMergedStateImmediately(t *testing.T) {
 	if writer.writeCalls != 1 {
 		t.Fatalf("writes=%d, want one merged-state write", writer.writeCalls)
 	}
-	if writer.mergedURL != pr.URL || writer.mergeCommitSHA != "merge-sha" || !writer.mergedAt.Equal(mergedAt) {
-		t.Fatalf("persisted merge url=%q sha=%q at=%s", writer.mergedURL, writer.mergeCommitSHA, writer.mergedAt)
+	if writer.mergedURL != pr.URL || writer.mergedHead != pr.HeadSHA || writer.mergeCommitSHA != "merge-sha" || !writer.mergedAt.Equal(mergedAt) {
+		t.Fatalf("persisted merge url=%q head=%q sha=%q at=%s", writer.mergedURL, writer.mergedHead, writer.mergeCommitSHA, writer.mergedAt)
 	}
 	if !result.StateChangedAt.Equal(mergedAt) {
 		t.Fatalf("result stateChangedAt = %s, want %s", result.StateChangedAt, mergedAt)

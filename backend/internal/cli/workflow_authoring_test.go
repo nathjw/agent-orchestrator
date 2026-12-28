@@ -296,7 +296,7 @@ func TestWorkflowRunEvidence(t *testing.T) {
 		t.Skip("workflow-acceptance journeys supplies host responses")
 	}
 	cfg := setConfigEnv(t)
-	for name, reason := range map[string]string{"no-findings": "No briefing was written.", "panel": "lab.general-development@2"} {
+	for name, reason := range map[string]string{"merge": "Merged automatically by this workflow.", "no-findings": "No briefing was written.", "panel": "lab.general-development@2"} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, name+"-scoped.json"))
 			require.NoError(t, err)
@@ -313,7 +313,22 @@ func TestWorkflowRunEvidence(t *testing.T) {
 			out, stderr, err := executeCLI(t, Deps{}, "workflows", "run", "demo-1")
 			require.NoError(t, err, stderr)
 			require.Contains(t, out, reason)
-			if name == "panel" {
+			if name == "merge" {
+				var run svc.AgentRun
+				require.NoError(t, json.Unmarshal([]byte(out), &run))
+				var found bool
+				for _, step := range run.Steps {
+					if step.Merge != nil {
+						require.Equal(t, "superseded", step.Status)
+						require.Equal(t, flow.MergeAccepted, step.Merge.Response)
+						require.True(t, step.Merge.Confirmed)
+						found = true
+					}
+				}
+				require.True(t, found)
+				require.NotContains(t, out, "github.com")
+				require.NotContains(t, out, "effectKey")
+			} else if name == "panel" {
 				var run svc.AgentRun
 				require.NoError(t, json.Unmarshal([]byte(out), &run))
 				var states []string

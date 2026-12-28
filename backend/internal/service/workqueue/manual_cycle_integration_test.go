@@ -18,7 +18,7 @@ func completedBudgetFixture(t *testing.T, reason string) (*Service, *sqlite.Stor
 	if admitted, err := st.ReopenWorkQueueItemForPR(t.Context(), item, view(t, s).Queue.Generation, time.Now()); err != nil || !admitted {
 		t.Fatal("fixture cycle not admitted", admitted, err)
 	}
-	if err := st.MarkPRMerged(t.Context(), pr.URL, "budget-cycle-merge", time.Now()); err != nil {
+	if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "budget-cycle-merge", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	item = read(t, s, item.ID)
