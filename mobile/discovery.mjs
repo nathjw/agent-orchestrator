@@ -12,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { changesHost, checkChanges } from "./changes.mjs";
 import { chatHost, checkChat, checkQueued } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
-import { launchHost, checkLaunch } from "./new-task.mjs";
+import { launchHost, checkLaunch, checkMemories } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
 import { checkDrafts, installDrafts } from "./drafts.mjs";
 import { checkEditor } from "./editor.mjs";
@@ -56,7 +56,8 @@ try {
 	const chat = times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
-	const launch = process.argv.includes("--launch");
+	const memories = process.argv.includes("--memories");
+	const launch = memories || process.argv.includes("--launch");
 	const run = process.argv.includes("--run");
 	if (run || inbox) await page.addInitScript(runHost, await inspections());
 	const results = process.argv.includes("--results");
@@ -270,6 +271,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (feedback) {
 		await checkFeedback({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (memories) {
+		await checkMemories({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (screens) {
 		await checkScreens({ page, button, before, capture, back });

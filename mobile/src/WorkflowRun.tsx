@@ -49,7 +49,7 @@ function ResearchDraft({ run, lead, client, nav }: Props & { run: Run }) {
 				const { body } = await client.read("getWorkflowRun", { sessionId: lead.id, draftFor: run.run }, controller.signal);
 				if (!sameRun(run, body) || !body.currentEpoch || body.exit?.outcome !== "insufficient" ||
 					body.active || body.item || body.lifecycle !== "open" || !body.draftQuestion?.trim()) throw new Error();
-				save({ ...initialSettings, workflowRef: run.workflowRef!, taskType: "planning" });
+				save({ ...initialSettings, useMemories: "fresh", workflowRef: run.workflowRef!, taskType: "planning" });
 				// Staged files belong to the original workspace. An attachment-only brief starts blank.
 				append(scope, stagedAttachmentParts(body.draftQuestion).body);
 			}

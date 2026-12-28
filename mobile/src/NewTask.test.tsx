@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { expect, it, vi } from "vitest";
 import { NewTask } from "./NewTask";
@@ -474,5 +474,99 @@ it("checks a workflow draft with explicit empty inputs on the paired connection"
 		fileCount:0, promptProvided:false, workflowRef:settings.workflowRef, taskType:"implementation", worker:"codex",
 		projectId:"lab", queue: {draft:true, autoReview:true, autoMerge:true, reviewers:[{harness:"codex"}]},
 	});
+	expect(writes()).toHaveLength(0);
+});
+
+const available = { status: "available", source: "host", key: "c".repeat(64) };
+const sheet = () => within(screen.getByRole("dialog", { name: "Settings" }));
+const memorySwitch = () => sheet().getByRole<HTMLButtonElement>("switch", { name: "Use memories" });
+
+it.each([
+	[undefined, "Update AO on the host"],
+	[{ status: "unconfigured" }, "No memories configured"],
+	[{ status: "unsupported" }, "This agent doesn’t support AO memories"],
+	[{ status: "unavailable", source: "project" }, "Project memories are unavailable"],
+	[{ ...available, key: "invalid" }, "Update AO on the host"],
+] as const)("keeps memories off without verified eligibility (%j)", async (memories, reason) => {
+	const { state, view, writes, replace } = fixture();
+	Object.assign(state.defaults, { memories });
+	render(view);
+	await openReview(false);
+	await screen.findByText(new RegExp("Off · " + reason));
+	fireEvent.click(button("Edit"));
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	expect(memorySwitch().disabled).toBe(true);
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	await waitFor(() => expect(button("Start task").disabled).toBe(false));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ useMemories: false });
+	expect(writes()[0].args.body).not.toHaveProperty("expectedMemoryKey");
+});
+
+it.each([false, true])("does not opt an older brief into memories (saved settings %s)", async saved => {
+	const key = (name: string) => JSON.stringify(["lab", "lab", "lab", "launch/new", "1", name]);
+	const entries = [[key("draft"), { text: "Old brief", top: 0, start: 0, end: 0 }]];
+	const { view, state } = fixture(JSON.stringify({ v: 1, handle: "home",
+		entries: saved ? [...entries, [key("settings"), initialSettings]] : entries }));
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
+	expect(brief().value).toBe("Old brief");
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	expect(memorySwitch().disabled).toBe(false);
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+});
+
+it("rechecks the memory key and publisher consent for a published lead", async () => {
+	const { view, state, writes, replace } = fixture();
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await prepare(true);
+	await screen.findByText("On · Host memories");
+	const changed = { ...available, source: "project", key: "d".repeat(64) };
+	Object.assign(state.defaults, { memories: changed });
+	fireEvent.click(button("Start task"));
+	await screen.findByText("On · Project memories");
+	expect(writes()).toHaveLength(0);
+	expect(button("Start task").disabled).toBe(true);
+	fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ useMemories: true, expectedMemoryKey: changed.key });
+});
+
+it("does not retry an uncertain request under a new memory key", async () => {
+	const { view, state, writes } = fixture();
+	Object.assign(state.defaults, { memories: available });
+	state.incompatible = state.noReceipt = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	Object.assign(state.defaults, { memories: { ...available, key: "d".repeat(64) } });
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	fireEvent.click(button("Retry identical request"));
+	await screen.findByText(/This request changed/);
+	expect(writes()).toHaveLength(1);
+	expect(brief().value).toBe("Compare routes");
+});
+
+it("never applies fresh defaults while an earlier launch awaits a receipt", async () => {
+	const key = JSON.stringify(["lab", "lab", "lab", "launch/new", "1", "intentId"]);
+	const { view, state, writes } = fixture(JSON.stringify({ v: 1, handle: "home", entries: [[key, { id: "old", hash: "old" }]] }));
+	state.noReceipt = true;
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	await waitFor(() => expect(memorySwitch().disabled).toBe(false));
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
 	expect(writes()).toHaveLength(0);
 });

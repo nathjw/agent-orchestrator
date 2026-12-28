@@ -4,6 +4,7 @@ import { useFieldFocus, useView, type Scope } from "./Workspace";
 import type { GroupCost } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
+import { MemorySwitch, type MemoryChoice } from "./LaunchMemories";
 import { outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
 	type Preview, type WorkOptions, type WorkSettings } from "./workSettings";
 
@@ -61,6 +62,7 @@ interface Controls {
 	scope: Scope;
 	settings: WorkSettings;
 	options?: WorkOptions;
+	memory?: MemoryChoice;
 	change: (next: WorkSettings) => void;
 }
 
@@ -102,7 +104,13 @@ export function TaskFields({ mode, settings: s, change, options }: Controls) {
 	</>;
 }
 
-export function AgentFields({ mode, scope, settings: s, change, options }: Controls) {
+function memorySwitch({ settings, memory, change }: Controls) {
+	return memory && <MemorySwitch choice={memory} enabled={settings.useMemories === true}
+		change={useMemories => change({ ...settings, useMemories })} />;
+}
+
+export function AgentFields(props: Controls) {
+	const { mode, scope, settings: s, change, options } = props;
 	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
 	const selected = options && selection(s, options);
 	const { defaults } = options ?? {};
@@ -125,6 +133,7 @@ export function AgentFields({ mode, scope, settings: s, change, options }: Contr
 			change={model => patch({ model, effort: "" })} />
 		<Choice label="Effort" value={s.effort} rows={[["", "Default"],
 			...(selected?.model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
+		{memorySwitch(props)}
 		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
 	</div>;
 }
@@ -143,7 +152,8 @@ export function launchSections(props: Controls): SettingSection[] {
 			fields: <TaskFields {...props} /> },
 		{ name: "Agent", summary: label(s.worker || defaults?.worker || "") + " · " + model,
 			detail: [selected?.effort || selected?.model?.defaultEffort || "Default effort",
-				s.budget ? "$" + s.budget + " USD" : "Unlimited"].join(" · "),
+				"Memories " + (s.useMemories === true ? "On" : "Off"), s.budget ? "$" + s.budget + " USD" : "Unlimited"].join(" · "),
+			inline: memorySwitch(props),
 			fields: <AgentFields {...props} /> },
 		{ name: "Reviewers", summary: "Review",
 			detail: !implementation ? "Planning acceptance" : !defaults ? "Project settings" :
@@ -156,8 +166,8 @@ export function launchSections(props: Controls): SettingSection[] {
 	];
 }
 
-export function WorkSummary({ attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
-	attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost; autoMerge: boolean; autoReview: boolean;
+export function WorkSummary({ memory, attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
+	memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost; autoMerge: boolean; autoReview: boolean;
 	reviewers: WorkOptions["defaults"]["reviewers"];
 }) {
 	const { settings: s, files } = brief;
@@ -175,6 +185,7 @@ export function WorkSummary({ attachments, brief, options, host, preview, groupC
 			{s.output && <><dt>Output</dt><dd>{outputs[s.output]}</dd></>}
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
 			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
+			{memory && <><dt>Memories</dt><dd>{s.useMemories === true ? "On" : "Off"} · {memory.note}</dd></>}
 			<dt>Permissions</dt><dd>{defaults.config.permissions || "Host default"}</dd>
 			<dt>Max cost</dt><dd>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</dd>
 			{groupCost?.maxCostUsd != null && <><dt>Group limit</dt><dd>${groupCost.maxCostUsd} USD · Shared</dd></>}

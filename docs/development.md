@@ -136,6 +136,7 @@ node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
+node mobile/discovery.mjs --memories
 node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --drafts
@@ -148,7 +149,7 @@ android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
 (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|StandaloneReceiptAfterSwitch|LaunchControl|LaunchMemories|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|StandaloneReceiptAfterSwitch|LaunchControl|LaunchMemories|TaskMemoryChoice|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
@@ -530,6 +531,17 @@ draft looks up its receipt without sending anything. Retry an unchanged launch
 with the same ID. Inspect Tasks on the host before choosing **Prepare separate
 draft** for a missing receipt or **Set aside launch** for an incomplete one.
 This keeps the draft and permits a separate task. The original request may still complete.
+
+In **Settings**, expand the lead agent to change **Use memories** for this
+launch. The unfolded pane has the same switch. A fresh eligible lead starts
+with memories on. Older drafts and unknown capabilities start off. A saved
+opt-in that becomes unavailable blocks launch until corrected. The draft
+stores the choice, while a fresh scoped preview supplies the key for review
+and upload. Queue, reviewer and child preferences stay separate.
+
+Run `node mobile/discovery.mjs --memories` for the cover and unfolded controls,
+folding with the keyboard open, project changes, recreation and invalidation.
+Use `--memories --baseline` with the base bundle for matched captures.
 
 Run `node mobile/discovery.mjs --launch` after building the mobile app to exercise
 the two research modes, withdrawn versions, reviewer and publisher changes,

@@ -1,7 +1,7 @@
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
-import { known, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
+import { known, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
 export interface LaunchReview {
 	options: WorkOptions;
@@ -18,6 +18,8 @@ export function problem(error: unknown) {
 		if (error.failure === "LIMIT" || error.status === 413) return "The selection is too large. Reduce the files or brief, or use Desktop.";
 		if (error.body?.code === "CLIENT_REQUEST_INCOMPLETE") return "The original launch is incomplete. Check the receipt again or inspect Tasks on the host before setting it aside.";
 		if (error.body?.code === "CLIENT_REQUEST_CONFLICT") return "That request already belongs to another task. Check Tasks on Desktop.";
+		if (/^MEMOR(Y_|IES_)/.test(error.body?.code ?? "") || error.body?.code === "INVALID_MEMORY_CHOICE")
+			return "Couldn’t use AO memories. Check the host settings or turn off Use memories and review again.";
 		if (error.body?.code === "TASK_GROUP_BUDGET") return "Check the group cost limit and release any stop on Desktop.";
 		if (error.body?.code === "WORKFLOW_PANEL_CHANGED") return "Refresh the review panel and GitHub publisher. Check sign-in on the host.";
 		if (/ACCOUNT|AUTH|PUBLISHER/.test(error.body?.code ?? "")) return "Restore the provider sign-in on the host in Desktop → Host settings → Harnesses. Check GitHub sign-in for combined reviews.";
@@ -31,7 +33,7 @@ export function problem(error: unknown) {
 
 export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
 	const { account, model, workflow, group, effort } = selection(s, options);
-	return JSON.stringify([options.defaults, account?.id, account?.email, account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
+	return JSON.stringify([options.defaults, s.useMemories, account?.id, account?.email, account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
 		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family]);
 }
 
@@ -106,10 +108,13 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string):
 	const { options, preview, identity } = review;
 	const { worker, key } = options.defaults;
 	const { group, account } = selection(s, options);
+	const useMemories = s.useMemories === true;
+	const expectedMemoryKey = useMemories ? taskMemories(options).key : undefined;
+	if (useMemories && !expectedMemoryKey) throw new HostError("spawnSession", 409);
 	if (!known(worker) || review.issues.length || !identity || (preview?.panel?.active && consent !== identity))
 		throw new HostError("spawnSession", 409);
 	return {
-		prompt, taskType: s.taskType, expectedLaunchKey: key, harness: worker,
+		prompt, taskType: s.taskType, expectedLaunchKey: key, harness: worker, useMemories, expectedMemoryKey,
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,
 		model: s.model || undefined, effort: s.effort || undefined,
 		// Explicit account picks require a subscription. A CLI device login

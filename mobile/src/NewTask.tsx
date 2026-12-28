@@ -12,7 +12,7 @@ import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
-import { catalogue, initialSettings, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
+import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
 import { DraftField, ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
@@ -21,8 +21,10 @@ export const launchEditor = (project: string, draft = "new") => ({ project, inst
 
 function useSettings(project: string, draft?: string) {
 	const scope = launchEditor(project, draft);
-	const [previous] = useView(scope, "type", initialSettings.taskType);
-	return useView<WorkSettings>(scope, "settings", { ...initialSettings, taskType: previous });
+	const [previous] = useView<WorkSettings["taskType"] | undefined>(scope, "type", undefined);
+	const [saved, save] = useView<WorkSettings | undefined>(scope, "settings", undefined);
+	const settings = saved ?? { ...initialSettings, taskType: previous ?? initialSettings.taskType };
+	return [settings, save, !saved && !previous] as const;
 }
 
 // Keep version-specific drafts reachable even after a publication disappears.
@@ -44,7 +46,7 @@ function PublishedEntry({ project, nav, definition, disabled }: Pick<Props, "pro
 		aria-description={[workflowName(definition), types[taskType], ...detail].join(" · ")}
 		disabled={disabled && !existing} onClick={event => {
 			if (!existing) {
-				save({ ...initialSettings, taskType, workflowRef: ref });
+				save({ ...initialSettings, useMemories: "fresh", taskType, workflowRef: ref });
 				list([...drafts, ref]);
 			}
 			nav.open({ kind: "brief", origin }, event.currentTarget);
@@ -89,7 +91,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const scope = launchEditor(project, origin);
 	const address: Address = { handle: host.handle,
 		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
-	const [settings, change] = useSettings(project, origin);
+	const [settings, change, empty] = useSettings(project, origin);
 	const [, list, published] = usePublishedDrafts(project);
 	const [discarding, discard] = useState(false);
 	const [title, rename] = useView(scope, "title", "");
@@ -120,8 +122,20 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const config = useLive(client, project, "settings/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal));
 	const options = config.value;
+	const verified = writable && config.verifiedOn === client?.signal && !config.loading && !config.error;
+	const memory = verified && options ? taskMemories(options) :
+		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
+	// Decide once, even if typing starts before the first response. An old
+	// draft may contain only text, with no saved settings at all.
+	const fresh = useRef(!attempt && (settings.useMemories === "fresh" ||
+		(empty && !draft.text && !title && !files.length && !origin)));
+	useLayoutEffect(() => {
+		if (!fresh.current || (!verified && client && !config.error)) return;
+		fresh.current = false;
+		if (typeof settings.useMemories !== "boolean") change({ ...settings, useMemories: !!memory.key });
+	}, [verified, client, config.error, settings, memory.key]);
 	const invalid = options && workIssue(brief, options, "direct");
-	const blocked = !writable || config.verifiedOn !== client?.signal || !options || !!invalid || config.loading || !!config.error || picking || access !== "ready";
+	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewing]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
@@ -273,7 +287,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			if (signal.aborted) return;
 			const uncertain = submitted && needsReceipt(cause);
 			// Rejecting a retry cannot settle the original launch with a missing receipt.
-			if (submitted && !uncertain && !attempt) remember(undefined);
+			if (submitted && !uncertain && !attempt) {
+				remember(undefined);
+				config.refresh();
+			}
 			confirm("");
 			review(false);
 			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." : problem(cause));
@@ -308,8 +325,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
-		settingsSummary={types[settings.taskType] + " · " + workflow}
-		sections={launchSections({ mode: "direct", scope, settings, options, change: next => { change(next); report(""); } })}
+		settingsSummary={types[settings.taskType] + " · " + workflow + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
+		sections={launchSections({ mode: "direct", scope, settings, options, memory, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
@@ -352,7 +369,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 						fix(problemField);
 						config.refresh();
 					}}>Fix {problemField.field} · {problemField.message}</button>}
-					<WorkSummary brief={brief} options={result.options} host={host.label + " · " + host.address}
+					<WorkSummary memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
 						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
 							local(file) && open({ ...address, file: file.id, name: file.name })} />}
 						preview={result.preview} groupCost={result.groupCost}

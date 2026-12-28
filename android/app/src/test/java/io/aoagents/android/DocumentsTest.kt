@@ -233,7 +233,7 @@ class DocumentsTest {
         val edit = create + ("scope" to scope + ("owner" to "item")) + ("body" to brief + ("revision" to 1.0))
         val launch = create + ("scope" to scope + ("kind" to "launch")) +
             ("body" to mapOf("prompt" to "Check", "taskType" to "planning", "clientRequestId" to "abc",
-                "expectedLaunchKey" to "a".repeat(64), "harness" to "codex"))
+                "useMemories" to false, "expectedLaunchKey" to "a".repeat(64), "harness" to "codex"))
         for ((name, input) in listOf("createFileDraft" to create, "editWorkQueueItem" to edit, "spawnSession" to launch)) {
             val op = Operation.from(url, name, input)
             assertNotNull(op.upload)

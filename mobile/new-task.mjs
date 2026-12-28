@@ -16,7 +16,8 @@ export function launchHost() {
 	const reviewers = [{ harness: "codex" }, { harness: "claude-code" }];
 	const agents = reviewers.map(({ harness }) => ({ id: harness, installation: { state: "installed" },
 		authentication: { state: "authorized" }, effectiveReadiness: "ready" }));
-	window.launchLab = { workflows, reviewers, login: "field-review", worker: "codex", writes: [], checks: [], fail: "" };
+	window.launchLab = { workflows, reviewers, login: "field-review", worker: "codex",
+		memories: { status: "available", source: "host", key: "c".repeat(64) }, writes: [], checks: [], fail: "" };
 	window.launchReply = (op, args, tasks, reply) => {
 		const lab = window.launchLab;
 		const finish = body => { reply({ status: 200, body }); return true; };
@@ -24,7 +25,8 @@ export function launchHost() {
 		if (op === "getTaskTypes") return finish({ types: ["planning", "implementation", "pr_review"].map(type => ({ type })) });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
 		if (op === "getTaskLaunch") return finish({ chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
-			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: "lab-0", key: lab.worker.repeat(8),
+			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
+				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
 				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: true } });
 		if (op === "getAgentModels") return finish({ agentId: args.agent, customModelEntry: "direct", models: lab.alias ? [] : [
 			{ id: "atlas", label: "Atlas", isDefault: true, efforts: ["low", "high"] },
@@ -359,7 +361,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.deepEqual(first.ids, ["one", "two"]);
 	assert.equal(first.scope.project, "lab-0");
 	assert.deepEqual(first.body, { prompt: question, taskType: "planning", expectedLaunchKey: "claude-code".repeat(8),
-		harness: "codex", displayName: "Compare creek crossings", requestedOutput: "artifact", model: "stream",
+		harness: "codex", useMemories: true, expectedMemoryKey: "c".repeat(64), displayName: "Compare creek crossings", requestedOutput: "artifact", model: "stream",
 		effort: "medium", accountId: "survey", maxCostUsd: 24, taskGroup: { group: { id: "map", revision: 1 } },
 		workflowRef: "field.documents@2", workflowReaderKey: "b".repeat(64), clientRequestId: first.body.clientRequestId });
 	await cover();
@@ -422,6 +424,9 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	const sent = await writes();
 	assert.equal(sent.length, 3);
 	assert.equal(sent[2].scope.draft, "published-field.design@2");
+	assert.equal(sent[2].body.harness, "claude-code");
+	assert.equal(sent[2].body.useMemories, false);
+	assert.ok(!("expectedMemoryKey" in sent[2].body));
 	assert.equal(sent[2].body.workflowRef, "field.design@2");
 	assert.deepEqual(sent[2].body.workflowPublisher, { id: 14, login: "new-review" });
 	assert.equal(sent[2].body.workflowPanelKey, "panel");
@@ -434,4 +439,147 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await back();
 	assert.equal(await brief.count(), 0);
 	console.log("Direct Chat launch, inherited model, Terminal receipt recovery, pinned research, removed version, changed reviewers and publisher, single creation after lost receipt, upload retry, Back and recreation passed");
+}
+
+export async function checkMemories({ page, button, before, capture, back, metrics }) {
+	const resize = async (width, height, ime = false) => {
+		await page.setViewportSize({ width, height });
+		await metrics(ime);
+	};
+	const shot = name => capture("memories-" + (before ? "before-" : "after-") + name);
+	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	const settings = button("Settings");
+	const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
+	const toggle = page.getByRole("switch", { name: "Use memories" });
+	const submit = button("Review & start");
+	const lead = page.getByLabel("Lead agent", { exact: true });
+	const openAgent = async () => {
+		await settings.tap();
+		await sheet.getByRole("button", { name: /Unlimited/ }).tap();
+	};
+	const check = async enabled => {
+		await toggle.scrollIntoViewIfNeeded();
+		assert.equal(await toggle.getAttribute("aria-checked"), String(enabled));
+		const box = await toggle.boundingBox();
+		assert.ok(box.width >= 48 && box.height >= 48 && box.x >= 0);
+		return box;
+	};
+	await resize(351, 758);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await button(/River Atlas/).tap();
+	await button("New task").tap();
+	const question = "Compare the two creek crossings.";
+	await brief.tap();
+	await brief.pressSequentially(question);
+	await submit.tap({ trial: true });
+	await shot("cover");
+	if (!before) assert.match(await settings.innerText(), /Memories On/);
+	await openAgent();
+	await lead.waitFor();
+	if (!before) await check(true);
+	await shot("settings");
+	await back();
+	await resize(692, 716);
+	if (!before) {
+		const box = await check(true);
+		console.log("Unfolded memory switch", box.width, box.height);
+	}
+	await shot("inner");
+	await submit.tap();
+	await page.getByText("Permissions", { exact: true }).scrollIntoViewIfNeeded();
+	if (!before) await page.getByText("On · Host memories").waitFor();
+	await shot("review");
+	await back();
+	if (before) return;
+
+	await toggle.tap();
+	await check(false);
+	await brief.tap();
+	await brief.press("End");
+	await brief.press("Shift+ArrowLeft");
+	for (const [w, h] of [[692, 457], [351, 425], [351, 758]]) {
+		await resize(w, h, h < 500);
+		assert.ok(await brief.evaluate(el => el === document.activeElement && el.selectionEnd === el.selectionStart + 1));
+		assert.equal(await brief.inputValue(), question);
+		assert.match(await settings.innerText(), /Memories Off/);
+	}
+	await button("Attach files").tap();
+	await button(/Preview Field report/).waitFor();
+	await page.reload();
+	await button(/Preview Field report/).waitFor();
+	assert.equal(await brief.inputValue(), question);
+	assert.match(await settings.innerText(), /Memories Off/);
+	await openAgent();
+	await check(false);
+	await toggle.press("Space");
+	await check(true);
+	await lead.selectOption("claude-code");
+	await sheet.getByText("Claude Code uses its own memories.", { exact: true }).waitFor();
+	await check(true);
+	await back();
+	assert.ok(await submit.isDisabled());
+	await button(/^Fix Agent/).tap();
+	assert.ok(await toggle.evaluate(el => document.activeElement === el));
+	await shot("unsupported");
+	await toggle.tap();
+	await check(false);
+	assert.ok(await toggle.isDisabled());
+	await lead.selectOption("codex");
+	await sheet.getByText("Host memories", { exact: true }).waitFor();
+	await check(false);
+	await back();
+	await back();
+	const switchProject = async name => {
+		await button("Menu").tap();
+		await button(/Switch project or host/).tap();
+		await button(name).tap();
+	};
+	await switchProject("Project 1");
+	await button("New task").tap();
+	await submit.waitFor();
+	await page.getByText(/Memories On/).waitFor();
+	assert.equal(await brief.inputValue(), "");
+	await back();
+	await switchProject(/River Atlas/);
+	await button("More").tap();
+	await button("Appearance").tap();
+	await page.getByLabel("Light").check();
+	await back();
+	await button("New task").tap();
+	assert.equal(await brief.inputValue(), question);
+	assert.match(await settings.innerText(), /Memories Off/);
+	await page.evaluate(() => {
+		window.aoWindow = { scale: 1.5, ime: true };
+		window.dispatchEvent(new Event("ao-window"));
+	});
+	await page.setViewportSize({ width: 351, height: 425 });
+	await openAgent();
+	await lead.hover();
+	await page.mouse.wheel(0, 340);
+	const box = await check(false);
+	console.log("Large type memory switch", box.width, box.height);
+	await shot("large-light");
+	await toggle.tap();
+	await back();
+	await resize(351, 758);
+	await submit.tap();
+	await page.getByText("On · Host memories").waitFor();
+	await page.evaluate(() => { window.launchLab.memories = { status: "unavailable", source: "project" }; });
+	await button("Start task").tap();
+	await button(/^Fix Use memories/).tap();
+	assert.equal(await page.evaluate(() => window.launchLab.writes.length), 0);
+	await sheet.getByText("Project memories are unavailable.", { exact: true }).waitFor();
+	await toggle.tap();
+	await back();
+	assert.equal(await brief.inputValue(), question);
+	await submit.tap();
+	await page.getByText("Off · Project memories are unavailable.").waitFor();
+	await button("Start task").tap();
+	await page.getByRole("textbox", { name: /^Message / }).waitFor();
+	const [sent] = await page.evaluate(() => window.launchLab.writes);
+	assert.equal(sent.body.useMemories, false);
+	assert.ok(!("expectedMemoryKey" in sent.body));
+	assert.equal(sent.body.prompt, question);
+	assert.deepEqual(sent.ids, ["one", "two"]);
+	console.log("Memory default, opt-out, fold, files, recreation, worker change, unavailable review and explicit Off passed");
 }
