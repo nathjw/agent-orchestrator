@@ -176,9 +176,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const unavailable = !!missing || !ready || stale || !config.verified || config.value?.mutation !== mutation || !options || !!reason ||
 		picking || access !== "ready" || conflict || !!retired;
 	const blocked = unavailable || busy || !!(creating && attempt && (!receipt.verified || receipt.loading || receipt.value !== null));
-	const key = JSON.stringify([form, brief, client?.scope, unavailable]);
-	const current = useRef(key);
-	current.current = key;
+	// A live read can show our own new revision before the write reply.
+	// Availability gates dispatch. The receipt belongs to the submitted copy.
+	const key = JSON.stringify([address, form, brief]);
+	const current = useRef({ key, client, unavailable });
+	current.current = { key, client, unavailable };
+	const showConflict = conflict && !busy;
 	const isEdit = lane === undefined;
 	// Pin the complete phone copy once, before background reads can advance
 	// its source. The host sees only read operations until an explicit save.
@@ -199,7 +202,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	function dismiss() { show(undefined); approve(""); }
 	// Reconciliation gates Save. Submission checks the complete review identity
 	// again, so unrelated activity need not interrupt reading or clear consent.
-	useEffect(() => { dismiss(); setReviewIssue(undefined); }, [conflict, client, client?.continuity]);
+	useEffect(() => { dismiss(); setReviewIssue(undefined); }, [showConflict, client, client?.continuity]);
 	function change(patch: Partial<QueueForm>) {
 		const next = { ...form, ...patch };
 		const { autoReview, additionalReviewers } = next.settings;
@@ -250,10 +253,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		let sent = false;
 		let intent: Attempt | undefined;
 		let first: QueueReview | undefined;
+		const sameCopy = () => !signal.aborted && current.current.key === key && current.current.client === client;
+		const canSubmit = () => sameCopy() && !current.current.unavailable;
 		const checked = async (guard: WriteGuard) => {
-			if (key !== current.current) return;
+			if (!canSubmit()) return;
 			const result = await reviewQueue(client, address, { ...form, draft: asDraft }, brief, options, signal, item, view);
-			if (signal.aborted || key !== current.current) return;
+			if (!canSubmit()) return;
 			if (!guard.current()) throw new StaleWrite("queue");
 			if (result.issues.length) {
 				// The review may have discovered a newer catalogue than the open editor.
@@ -294,15 +299,15 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				try { await checkpoint(intent, signal); }
 				catch { report("Couldn’t save recovery details on this phone. Nothing sent."); return; }
 			}
-			if (signal.aborted || key !== current.current) return;
+			if (!canSubmit()) return;
 			return writeQueueItem(client, address, {
 				review: result, confirmedIdentity: confirmed?.identity, consent, item, requestId: intent?.id,
 				dispatched: () => { sent = true; },
-			}, { ...guard, current: () => key === current.current && guard.current() }, signal);
+			}, { ...guard, current: () => canSubmit() && guard.current() }, signal);
 		};
 		try {
 			const row = await withQueueGuard(client, project, signal, checked);
-			if (!row || signal.aborted || key !== current.current) return;
+			if (!row || !sameCopy()) return;
 			clear();
 			saved(row);
 		} catch (cause) {
@@ -347,7 +352,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	</>;
 	const notices = <>
 		{busy && !review && <small role="status">Checking with host…</small>}
-		{(conflict || found) && <section className="queue-conflict" tabIndex={-1}>
+		{(showConflict || found) && <section className="queue-conflict" tabIndex={-1}>
 			<strong className="queue-alert">{status}</strong>
 			<div className="work-grid">
 				{comparison && <HostCopy item={comparison} view={view} />}
@@ -445,7 +450,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 						local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
 				} />
 				{busy && <small role="status">Checking with host…</small>}
-				{(error || unavailable) && <p role="alert" ref={warning}>
+				{!busy && (error || unavailable) && <p role="alert" ref={warning}>
 					{error || reason?.message || missing || "Close the review and refresh the work item."}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
 					disabled={blocked} consent={value => approve(value ? review.identity : "")} />

@@ -172,9 +172,16 @@ export function checkReviewedItem(view: Queue, item: Item, current: Item | null,
 		throw new ItemChanged("The brief or its links changed. Check the host copy before saving.");
 }
 
+// Draft launch checks omit executable consent, but the saved payload
+// still includes the active panel key. Bind rechecks to that same key.
+function panelKey({ preview }: LaunchReview) {
+	return preview?.panel?.active ? preview.panel.key : undefined;
+}
+
 export function reviewDifference(previous: QueueReview, next: QueueReview) {
 	if (previous.lane !== next.lane || previous.effect !== next.effect) return "The lane or start conditions changed.";
 	if (JSON.stringify(previous.dependencies) !== JSON.stringify(next.dependencies)) return "The prerequisites changed.";
+	if (panelKey(previous) !== panelKey(next)) return "The workflow review panel changed.";
 	if (previous.preview?.readerKey !== next.preview?.readerKey) return "Workflow readers changed.";
 	if (previous.preview?.workflowPublisher?.login !== next.preview?.workflowPublisher?.login) return "The workflow publisher changed.";
 	return "Work settings or links changed.";
@@ -218,7 +225,7 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 	const effect = consequence(view, form, current ?? undefined);
 	const source = current && [current.createdAt, current.revision, itemContent(current), current.dependencies, current.dependents];
 	const links = form.dependencyIds.map(id => view.items.find(row => row.id === id)?.createdAt);
-	const identity = JSON.stringify([review.identity, body, source, group?.revision, lane, dependencies, links, effect]);
+	const identity = JSON.stringify([review.identity, body, panelKey(review), source, group?.revision, lane, dependencies, links, effect]);
 	return { ...review, body, brief, identity, dependencies, lane: lane?.name ?? "", effect };
 }
 
@@ -231,7 +238,7 @@ export function reviewedBody(review: QueueReview, consent: string) {
 		throw new HostError("previewWorkflow", 409);
 	return { ...body, ...(executableWorkflow && { workflowReaderKey: preview?.readerKey }),
 		settings: { ...body.settings, workflowRef, ...(preview?.panel?.active && {
-			workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
+			workflowPanelKey: panelKey(review), workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
 		}) } };
 }
 

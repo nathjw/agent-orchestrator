@@ -571,6 +571,25 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 		await coordinateTap(page, during);
 		console.log(name, op, await page.evaluate(() => window.tapTrace));
 	}
+	// The event stream can publish our own commit before its write reply.
+	await fresh();
+	await tap("Review");
+	await page.evaluate(() => window.holdNext("editWorkQueueItem"));
+	await tap("Mark pending");
+	await held("editWorkQueueItem");
+	await page.evaluate(() => window.ordered("lab-0"));
+	await page.locator('button[aria-label^="Choose view · Work item"][aria-label$="Revision 4"]').waitFor({ state: "attached" });
+	assert.ok(await review.isVisible());
+	assert.equal(await page.locator(".queue-conflict").count(), 0);
+	await release("editWorkQueueItem");
+	await page.getByText("Pending item saved · Revision 4").waitFor();
+	assert.equal((await edits()).length, 1);
+	assert.equal(await page.locator(".queue-conflict").count(), 0);
+	await tap("More");
+	await button("Edit work item").waitFor();
+	assert.equal(await button("Continue phone edits").count(), 0);
+	console.log("Live revision 4 before the receipt, 1 edit, phone copy cleared");
+
 	await fresh();
 	await tap("More");
 	await refresh("Move to lane or position", "getWorkQueueItem", async () => {

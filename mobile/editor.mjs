@@ -397,6 +397,43 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button("More").click();
 	await button("Work item").click();
 	assert.equal(await field("Title").inputValue(), "");
+	// A local refusal after the recovery checkpoint must compare the exact
+	// payload, including the panel key added by the workflow preview.
+	await field("Title").fill("Prepare design");
+	await brief.fill("Keep the draft on this phone.");
+	await button("Settings").click();
+	await section(/^Implementation/);
+	await field("Workflow").selectOption("field.design@2");
+	await back();
+	const baseline = await page.evaluate(() => {
+		window.holdNext("commitCheckpoint");
+		return { writes: window.editorLab.writes.length, previews: window.launchLab.checks.length };
+	});
+	await button("Save draft").click();
+	await page.waitForFunction(() => window.held.has("commitCheckpoint"));
+	await page.evaluate(() => {
+		window.launchLab.panelKey = "replacement-panel";
+		window.ordered("lab-0");
+		window.held.get("commitCheckpoint")();
+	});
+	await page.waitForFunction(n => window.launchLab.checks.length === n + 2, baseline.previews);
+	await page.getByText(/workflow review panel changed/).waitFor();
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), baseline.writes);
+	assert.equal(await brief.inputValue(), "Keep the draft on this phone.");
+	await page.evaluate(() => { window.editorLab.fail = "upload"; });
+	await button("Save draft").click();
+	await page.getByText(/No receipt found/).waitFor();
+	await page.evaluate(() => { window.editorLab.fail = ""; });
+	await button("Save draft").click();
+	await button(/^Choose view · Work item .*Revision 1/).waitFor();
+	const [lost, resent] = await page.evaluate(() => window.editorLab.writes.slice(-2));
+	assert.equal(lost.body.settings.workflowPanelKey, "replacement-panel");
+	assert.equal(resent.body.clientRequestId, lost.body.clientRequestId);
+	assert.deepEqual(resent.body, lost.body);
+	console.log("Changed draft panel, 0 stale creates, unchanged retry reused the checkpointed request ID");
+	await back();
+	await button("More").click();
+	await button("Work item").click();
 	// A definitive reader conflict permits fresh review of the same brief and files.
 	await field("Title").fill("Review evidence");
 	await brief.fill("Compare the reports.");
