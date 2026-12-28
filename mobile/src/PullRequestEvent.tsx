@@ -5,7 +5,7 @@ import {
 	type FailedCheck, type PullRequestAutomation,
 } from "../../packages/shared/chat/pull-request-automation";
 import type { Activity, Message } from "./conversation";
-import { Markdown } from "./Markdown";
+import { createMarkdownRenderer } from "./Markdown";
 
 type Open = (href: string) => void;
 type PREvent = Exclude<PullRequestAutomation, { kind: "reviewFeedback" }>;
@@ -60,7 +60,7 @@ const titles = {
 	ciFailing: "CI failed",
 };
 
-function EventBody({ event, open }: { event: PREvent; open: Open }) {
+function eventBody(event: PREvent, open: Open, markdown: (text: string) => ReactNode) {
 	const { kind } = event;
 	return <>
 		{kind === "reviewComments" && event.comments.map(({ author, path, line, url, body }, index) =>
@@ -68,14 +68,14 @@ function EventBody({ event, open }: { event: PREvent; open: Open }) {
 				<small><Reference url={url} open={open} label={"Comment " + (index + 1) + " by " + author}>
 					@{author}
 				</Reference>{path && <> · <bdi>{path}{line ? ":" + line : ""}</bdi></>}</small>
-				<Markdown text={body} open={open} />
+				{markdown(body)}
 			</div>)}
 		{kind === "changesRequested" && <small>
 			<Reference url={event.reviewURL} open={open} label={"Review by " + event.author}>
 				{event.author ? "@" + event.author : "Built-in reviewer"}
 			</Reference>
 		</small>}
-		{"body" in event && event.body && <Markdown text={event.body} open={open} />}
+		{"body" in event && event.body && markdown(event.body)}
 		{kind === "ciFailing" && event.checks.map((check, index) => <Check key={index} check={check} open={open} />)}
 	</>;
 }
@@ -87,6 +87,7 @@ export function pullRequestEvent(item: Message | Activity, open: Open) {
 	if (!automation) return hasPullRequestEnvelope(text) ? <Original text={text} /> : null;
 	const events = automation.kind === "reviewFeedback" ? automation.events : [automation];
 	const { pr, kind } = events[0];
+	const markdown = createMarkdownRenderer(open);
 	return <div className={kind === "ciFailing" || kind === "mergeConflict" ? "pr-event failure" : "pr-event"}>
 		<div className="pr-line">
 			<GitPullRequestIcon aria-hidden="true" />
@@ -96,7 +97,7 @@ export function pullRequestEvent(item: Message | Activity, open: Open) {
 		{pr.title && <small>{pr.title}</small>}
 		{events.map((event, index) => <div key={index}>
 			{index > 0 && event.kind !== events[index - 1].kind && <strong>{titles[event.kind]}</strong>}
-			<EventBody event={event} open={open} />
+			{eventBody(event, open, markdown)}
 		</div>)}
 	</div>;
 }

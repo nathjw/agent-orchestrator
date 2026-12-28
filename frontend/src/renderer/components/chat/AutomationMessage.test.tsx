@@ -179,6 +179,18 @@ describe("reading AO's automation messages", () => {
 		expect(readAutomation(otherPRConflict({ number: 8, mergeability: { state: "conflicting" } }).replace("update PR #8", "update PR #9"))).toBeNull();
 	});
 
+	it("only translates unambiguous historical AO reviewer messages", () => {
+		const heading = "[AO reviewer] AO's internal code reviewer submitted ";
+		const section = `PR: ${URL}\nVerdict: changes_requested\nHead commit: abc123`;
+		const one = heading + "1 review(s) requesting changes.\n\nReview 1\n" + section;
+		const body = "\n\nReview body:\nKeep the crossing.";
+		expect(readAutomation(heading + "a review.\n\n" + section + body)).toMatchObject({ kind: "changesRequested", body: "Keep the crossing." });
+		expect(readAutomation(one + body)).toMatchObject({ kind: "changesRequested", body: "Keep the crossing." });
+		const second = "\n\nReview 2\n" + section.replace("6974", "7012") + body;
+		expect(readAutomation(one + body + second)).toBeNull();
+		expect(readAutomation(one.replace("1 review(s)", "2 review(s)") + body + second)).toBeNull();
+	});
+
 	it("reads what GitHub reported on the PR", () => {
 		const pr = { number: 6974, title: "feat: link this computer", url: URL };
 		expect(readAutomation(ciFailing)).toEqual({

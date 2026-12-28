@@ -26,7 +26,7 @@ type Source = {
 };
 type TimelineItem = (
 	| (Source & { kind: "message"; role: string; messageMetadata?: unknown })
-	| { kind: "activity"; activityKind: string; detail?: Source & { event?: unknown } }
+	| { kind: "activity"; activityKind: string; detail?: Source & { event?: unknown; sourceTurnId?: unknown } }
 ) & { presentation?: { metadata?: unknown } };
 
 // Check provenance before inspecting the template. In particular, a promoted
@@ -36,7 +36,12 @@ export function pullRequestText(item: TimelineItem): string | undefined {
 	if (!source || source.authoredByUser || source.senderSessionId || source.senderProjectId || source.senderDisplayName) return;
 	if (item.kind === "message") {
 		if (item.role !== "user" || (item.origin !== "automation" && item.origin !== "daemon")) return;
-	} else if (item.activityKind !== "system" || item.detail?.event !== "steer" || source.origin !== "automation") return;
+	} else {
+		// A promoted user-authored automation retains its source turn ID,
+		// but neither the steer nor its Android summary retains authoredByUser.
+		if (item.activityKind !== "system" || item.detail?.event !== "steer" ||
+			item.detail.sourceTurnId || source.origin !== "automation") return;
+	}
 	// Typed coordination posts have a distinct producer even without a sender label.
 	if (item.presentation?.metadata || (item.kind === "message" && item.messageMetadata)) return;
 	if (typeof source.text !== "string" || /^\s*\[from /.test(source.text.slice(0, 128))) return;
@@ -236,12 +241,17 @@ function readPullRequestNudge(text: string): PullRequestAutomation | null {
 		const pr = review ? pullRequest(text, review.url ?? prURL) : undefined;
 		return pr && review ? { kind: "changesRequested", pr, author: reviewer[1], body: review.body } : null;
 	}
-	// AO's own reviewer, before its findings became GitHub reviews; only old history carries these.
+	// Historical review bodies are unescaped and may quote section headings.
+	// Only translate a single review. Leave multi-PR and ambiguous batches
+	// intact so a later body cannot be attributed to an earlier PR.
 	if (text.startsWith("[AO reviewer] ")) {
-		const url = /^PR: (\S+)$/m.exec(text)?.[1];
-		const pr = url && feedbackPullRequest(url);
+		const header = /^\[AO reviewer\] AO's internal code reviewer submitted (?:a review\.|1 review\(s\) requesting changes\.\n\nReview 1)\n+PR: (\S+)\nVerdict: changes_requested/.exec(text);
+		if (!header) return null;
+		const pr = feedbackPullRequest(header[1]!);
 		if (!pr) return null;
-		const body = /\n\nReview body:\n([\s\S]*?)(?=\n\nReview \d+\n|$)/.exec(text)?.[1] ?? "";
+		const [metadata, body = "", extra] = text.slice(header[0].length).split("\n\nReview body:\n", 3);
+		if (extra !== undefined || /^(?:Review \d+|PR: \S+)$/m.test(body)) return null;
+		if (!/^(?:\nHead commit: [^\n]+)?(?:\nGitHub review: [^\n]+\n\n?Once you have addressed it, [^\n]+)?$/.test(metadata!)) return null;
 		return { kind: "changesRequested", pr, body: body.trim() };
 	}
 	return null;

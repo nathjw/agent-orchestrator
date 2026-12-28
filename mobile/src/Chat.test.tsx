@@ -1211,3 +1211,44 @@ it("keeps cancelled and failed jobs visible between closed tools with independen
 	expect(document.querySelector("pre")?.textContent?.split("\n")).toHaveLength(200);
 	expect(document.querySelectorAll("details[open]")).toHaveLength(1);
 });
+
+it("shares one Markdown budget across sparse tables in comments and reviews", async () => {
+	const { state, view, connect } = fixture();
+	const table = ["|cell".repeat(100) + "|", "|---".repeat(100) + "|", ...Array(40).fill("|x|")].join("\n");
+	const finding = (author: string) => ({ author, body: author + "\n\n" + table });
+	state.chat.messages = [automation(1, envelope({ pr: prURL,
+		comments: [finding("first"), finding("second"), finding("third")], reviews: [finding("fourth")],
+	}))];
+	render(view(connect()));
+	const article = await screen.findByRole("article");
+	expect(article.querySelectorAll("td")).toHaveLength(8000);
+	expect([...article.querySelectorAll(".literal")].map(node => node.textContent)).toEqual([finding("third").body, finding("fourth").body]);
+});
+
+it("keeps the Android summary of promoted user automation as guidance without an authorship flag", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = [{
+		kind: "activity", activityKind: "system", id: "promotion", sequence: 2, revision: 1, createdAt: "",
+		status: "completed", summary: "Guidance", detail: {
+			event: "steer", text: feedback, origin: "automation", clientMessageId: "queued", sourceTurnId: "source",
+		},
+	}];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	expect(document.querySelector(".pr-event")).toBeNull();
+	expect(screen.getByText("Guidance")).toBeVisible();
+});
+
+it("preserves both historical PRs when only the second review has a body", async () => {
+	const { state, view, connect } = fixture();
+	const legacy = [
+		"[AO reviewer] AO's internal code reviewer submitted 2 review(s) requesting changes.", "",
+		"Review 1", "PR: " + prURL, "Verdict: changes_requested",
+		"Review 2", "PR: " + prURL + "2", "Verdict: changes_requested", "", "Review body:", "Keep the other crossing.",
+	].join("\n");
+	state.chat.messages = [automation(1, legacy)];
+	render(view(connect()));
+	const article = await screen.findByRole("article");
+	expect(article).toHaveTextContent(/Review 1.*pull\/84.*Review 2.*pull\/842.*Keep the other crossing/);
+	expect(article.querySelector(".pr-event")).toBeNull();
+});
