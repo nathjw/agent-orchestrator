@@ -52,9 +52,10 @@ export function runHost(inspections, id = "river-200") {
 			case "listTaskAgents": body = { agents }; break;
 			case "getTaskWorkflow": body = { task: { lifecycle: lead.taskLifecycle, taskId: id, revision: 2,
 				workflowRun: run.run, workflowRef: run.workflowRef, epoch: run.epoch } }; break;
-			case "getTaskCostLimit": body = { taskId: id, revision: 0, maxCostUsd: null, reached: false, stopPending: false }; break;
+			case "getTaskCostLimit": body = { taskId: id, revision: 0, reached: false, stopPending: false }; break;
 			case "getWorkflowRun":
 				lab.reads++;
+				if (lab.inspectionOffline) { reply({ status: 503, body: {} }); return true; }
 				body = args.draftFor === run.run ? { ...run, draftQuestion: lab.question } : run;
 				break;
 			case "getSessionConversation": {
@@ -78,6 +79,11 @@ export function runHost(inspections, id = "river-200") {
 				if (lab.drop) { lab.drop = false; reply({ status: 504, body: {} }); return true; }
 				if (args.operation === "recheck") Object.assign(step, { status: "checking", control: undefined });
 				else lab.answer(args.choice, args.notes);
+				if (lab.conflictAfterWrite) {
+					lab.inspectionOffline = true;
+					reply({ status: 409, body: { code: "WORKFLOW_CONFLICT" } });
+					return true;
+				}
 				if (lab.lost) { reply({ status: 504, body: {} }); return true; }
 				body = run;
 				break;
@@ -555,6 +561,25 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	assert.deepEqual(sent[0], sent[1]);
 	assert.equal(await page.evaluate(() => window.runLab.recorded), 1);
 	assert.equal(await page.getByLabel(/Phone notes/).first().inputValue(), draft);
+	// Decide commits before the daemon builds its response inspection.
+	await start("draft-three", "-inspection-failed");
+	await choose("revise").click();
+	await notes.fill("Keep the new crossing");
+	await review.click();
+	await page.evaluate(() => { window.runLab.conflictAfterWrite = true; });
+	await confirm.click();
+	await page.getByText(/Couldn’t load the workflow run/).waitFor();
+	const [posted] = await writes();
+	assert.ok(posted.requestId);
+	assert.ok(await page.evaluate(id => JSON.parse(sessionStorage.getItem("view")).entries.some(([key, value]) =>
+		key.endsWith('"attempt"]') && value.id === id), posted.requestId));
+	await page.getByText(/Reply unconfirmed/).waitFor();
+	assert.ok(await review.isDisabled());
+	assert.equal(await notes.inputValue(), "Keep the new crossing");
+	await page.evaluate(() => { window.runLab.inspectionOffline = false; });
+	await button("Refresh run").click();
+	await page.getByText("Recorded answer · revise").waitFor();
+	assert.deepEqual(await writes(), [posted]);
 	await stress();
 	for (const choice of ["approve", "reject"]) {
 		await start("draft-three");

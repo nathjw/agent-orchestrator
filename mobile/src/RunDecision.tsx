@@ -123,17 +123,22 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 			report(lookup ? "Receipt lookup requested. Check Activity for the outcome." : "Decision recorded · " + choice);
 		} catch (error) {
 			if (signal.aborted) return;
-			if (saved && sent && refused(error)) save(receipt);
+			// The daemon can return 409 when inspection fails after a decision
+			// or recheck committed. Keep the durable ID until we know the outcome.
+			if (sent && (!refused(error) || error.status === 409)) {
+				report("Reply unconfirmed. Check Activity. Nothing will be sent again automatically.", step);
+				return;
+			}
+			if (saved && sent) save(receipt);
 			if (error instanceof DecisionChanged) report(error.message);
 			else if (error instanceof HostError && error.unsupported && !error.failure) {
 				disable(client);
 				report("This host does not support the operation. Review on Desktop.");
 			} else if (error instanceof HostError && (error.status === 409 || error.failure === "STALE")) {
-				report((sent ? "" : "Nothing sent. ") + "The task or decision changed. Check the recorded answer and refreshed evidence.");
+				report("Nothing sent. The task or decision changed. Check the recorded answer and refreshed evidence.");
 			} else if (error instanceof HostError && error.status === 403) report("Access denied. Check this pairing on the host.");
 			else if (!sent) report("Couldn’t verify this request or save its identity. Nothing sent.");
-			else if (refused(error)) report("The host refused this decision. Check Activity.");
-			else report("Reply unconfirmed. Check Activity. Nothing will be sent again automatically.", step);
+			else report("The host refused this decision. Check Activity.");
 		} finally {
 			if (saved && !sent) save(receipt);
 			busy.current = null;
