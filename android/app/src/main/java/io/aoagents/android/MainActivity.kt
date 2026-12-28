@@ -112,6 +112,12 @@ class MainActivity : Activity() {
         geometry.start()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // A clock preference change need not resize the window.
+        geometry.publish()
+    }
+
     override fun onStop() {
         foreground = false
         notifyFrame("ao-background")

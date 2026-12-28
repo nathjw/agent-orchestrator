@@ -1,6 +1,7 @@
 package io.aoagents.android
 
 import android.app.Activity
+import android.text.format.DateFormat
 import android.view.View
 import android.webkit.WebView
 import androidx.core.util.Consumer
@@ -13,7 +14,7 @@ import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
 
 // The WebView viewport is already inset. A fold is in window pixels, not
-// viewport CSS pixels. Send only geometry, never a platform object or URL.
+// viewport CSS pixels. Send only display settings, never a platform object or URL.
 internal class WindowGeometry(private val activity: Activity, private val root: View) {
     private val tracker = WindowInfoTrackerCallbackAdapter(WindowInfoTracker.getOrCreate(activity))
     private var fold: FoldingFeature? = null
@@ -52,6 +53,7 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
         val origin = IntArray(2)
         view.getLocationInWindow(origin)
         val scale = activity.resources.configuration.fontScale
+        val hour24 = DateFormat.is24HourFormat(activity)
         val hinge = fold?.let {
             val bounds = it.bounds
             val vertical = it.orientation == FoldingFeature.Orientation.VERTICAL
@@ -60,7 +62,7 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
             "{vertical:$vertical,start:$start,end:$end}"
         }
         view.evaluateJavascript(
-            "window.aoWindow={scale:$scale,ime:$ime,hinge:$hinge};window.dispatchEvent(new Event('ao-window'))",
+            "window.aoWindow={scale:$scale,ime:$ime,hour24:$hour24,hinge:$hinge};window.dispatchEvent(new Event('ao-window'))",
             null,
         )
     }

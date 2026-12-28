@@ -25,8 +25,10 @@ export const feedbackRows = [
 	{ kind: "activity", activityKind: "system", status: "completed", summary: "Guidance", detail: { event: "steer", origin: "automation", text: review } },
 	{ kind: "message", role: "user", origin: "automation", text: ci },
 	{ kind: "message", role: "user", origin: "automation", text: "Orchestrator review feedback (v1):\n{broken" },
+	{ kind: "message", role: "user", origin: "automation",
+		text: "There are merge conflicts on PR #12345. Rebase onto the base branch and resolve them.\nPR: https://github.com/example/atlas/pull/12345" },
 	{ kind: "message", role: "assistant", origin: "provider", text: "The report is ready.\n\n" + "The route is marked. ".repeat(90) },
-].map((row, i) => ({ ...row, id: "pr-" + i, sequence: i + 1, revision: 1 }));
+].map((row, i) => ({ ...row, createdAt: new Date(Date.UTC(2026, 3, 1, 9, i)).toISOString(), id: "pr-" + i, sequence: i + 1, revision: 1 }));
 
 export async function checkFeedback({ page, button, before, capture, back }) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -47,7 +49,7 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 		await page.evaluate(metrics => {
 			window.aoWindow = metrics;
 			window.dispatchEvent(new Event("ao-window"));
-		}, { scale, ime: height < 500, hinge: null });
+		}, { scale, ime: height < 500, hinge: null, hour24: false });
 		await settle(page);
 	};
 	for (const [w, h] of [[351, 758], [692, 716]]) {
@@ -64,7 +66,7 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 		assert.equal(await pane.locator("a, img, details[open]").count(), 0);
 		assert.equal(await button("Unsafe").count(), 0);
 		assert.equal(await batch.getByRole("button", { name: "PR #84" }).count(), 1);
-		await reach(log);
+		await reach(log, checks.locator(".pr-line .time-button"));
 		await log.tap();
 		await checks.locator("pre").waitFor();
 		await capture("after-log-" + w);
@@ -106,6 +108,16 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 	await back();
 	for (const [w, h] of [[351, 425], [692, 457]]) {
 		await size(w, h, 1.4);
+		const conflict = pane.locator('[data-anchor="pr-5"]');
+		await conflict.getByText("Merge conflicts").waitFor();
+		for (const event of [checks, conflict]) {
+			await scroll(event);
+			const line = event.locator(".pr-line").first();
+			await reach(line.getByRole("button", { name: /^PR #/ }), line.locator(".time-button"));
+			assert.ok(await line.evaluate(el => el.scrollWidth <= el.clientWidth));
+			assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
+		}
+		await capture("after-conflict-" + w);
 		await scroll(log);
 		await reach(log);
 		await log.tap();

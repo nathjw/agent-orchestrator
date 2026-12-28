@@ -1,10 +1,11 @@
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
+import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
@@ -43,15 +44,16 @@ function ContentSummary({ content }: { content: Message["content"] }) {
 		<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>);
 }
 
-function Bubble({ message, turn, name, receipt, quote, open, handle, preview, capture }: {
-	message: Message; turn?: Turn; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
 	const picked = useRef("");
 	const human = message.origin === "human" || message.authoredByUser;
 	const assistant = message.role === "assistant";
-	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
+	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
+	const feedback = useMemo(() => pullRequestEvent(message, open, time), [message, open, time]);
 	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
 	const { body, attachments } = stagedAttachmentParts(message.text);
 	function selected() {
@@ -60,27 +62,31 @@ function Bubble({ message, turn, name, receipt, quote, open, handle, preview, ca
 			return selection.toString().trim();
 		return "";
 	}
-	return <article className={human ? "human" : ""} data-anchor={message.id} data-sequence={message.sequence}>
-		<div className="byline">
-			{assistant && <BotIcon />}<strong>{human ? "You" : message.senderDisplayName || (assistant ? name : message.origin)}</strong>
-			{message.streaming && <small>Writing…</small>}
+	return <article className={human ? "human" : ""} aria-label={human ? "You" : undefined} data-anchor={message.id} data-sequence={message.sequence}>
+		<div className="message-content">
+			{!human && <div className="byline">
+				{assistant && <BotIcon />}<strong>{message.senderDisplayName || (assistant ? name : message.origin)}</strong>
+				{time}
+				{message.streaming && <small>Writing…</small>}
+				{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
+					onClick={e => {
+						// The host matches visible words. innerText preserves boundaries between rendered blocks.
+						const node = content.current;
+						const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
+						picked.current = "";
+						if (text) quote(text);
+					}}>Quote</button>}
+				{capture && assistant && !message.streaming && !!body.trim() &&
+					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
+			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
-			{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
-				onClick={e => {
-					// The host matches visible words. innerText preserves boundaries between rendered blocks.
-					const node = content.current;
-					const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
-					picked.current = "";
-					if (text) quote(text);
-				}}>Quote</button>}
-			{capture && assistant && !message.streaming && !!body.trim() &&
-				<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
+			<ContentSummary content={message.content} />
+			<div ref={content}><Markdown text={body} open={open} /></div>
+			{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
+			{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
+				handle={handle} open={preview} />}
 		</div>
-		<ContentSummary content={message.content} />
-		<div ref={content}><Markdown text={body} open={open} /></div>
-		{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
-		{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
-			handle={handle} open={preview} />}
+		{human && time}
 	</article>;
 }
 
@@ -205,7 +211,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	const answers = useAnswers(lead, row, chat);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
-	const rows = useTimeline(chat, queue.hidden, client);
+	const clock = useLocalClock();
+	const { rows, times, runs, save, outcome } = useTimeline(chat, queue.hidden, view, clock, client);
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
@@ -216,6 +223,59 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const reason = closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
 		(row.needsResume ? "Resume from task details" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
+
+	function entry(item: typeof rows[number]) {
+		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
+			times={times} runs={runs} save={save} />;
+		const stamp = times.get(item.id);
+		if (item.kind === "message") return <Bubble message={item} name={name} stamp={stamp} clock={clock}
+			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
+			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
+				// Back can close the loading sheet before the editor mounts.
+				if (!creations.some(c => c.draft === origin)) {
+					list([...creations, { draft: origin, lane: "" }]);
+					if (!work.text) seed({ ...work, text });
+				}
+				nav.open({ kind: "brief", lane: "", origin });
+			} : undefined} preview={open} handle={handle}
+			quote={closed ? undefined : text => {
+				if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
+				report("");
+				setQuote({ text, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
+				editor.current?.focus({ preventScroll: true });
+			}} />;
+		const time = stamp && <TimeButton stamp={stamp} clock={clock} />;
+		const steer = item.detail?.event === "steer";
+		const feedback = steer && pullRequestEvent(item, visit, time);
+		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
+		if (item.activityKind === "system") {
+			const saved = readArtifactRef(item.detail);
+			const rendered = readRenderRef(item.detail)?.artifact;
+			const file = saved ?? rendered;
+			const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
+			if (file && sessionId) return <article className="activity-line" data-anchor={item.id} data-sequence={item.sequence}>
+				<button className="secondary" onClick={() => open({ handle, project: scope.project, sessionId,
+					path: file.path, artifactId: file.artifactId,
+					version: saved?.savedVersion ?? (rendered && Number.isSafeInteger(rendered.version) && rendered.version > 0 ? rendered.version : undefined),
+					fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
+					<FileTextIcon />{saved?.name || file.path}
+				</button>{time}
+			</article>;
+		}
+		const decision = ["user_input", "approval"].includes(item.activityKind);
+		const request = decision && item.status === "pending";
+		const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
+		return <article data-anchor={item.id} data-sequence={item.sequence}>
+			<div className="activity-line">{request ? <small className="attention">{item.activityKind === "approval" ? "Permission needed" : "Answer needed"}</small> :
+				<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
+					activityLabel(item)}</small>}{time}</div>
+			{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
+				client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
+				{steer && <ContentSummary content={item.content} />}
+				<Markdown text={text} open={visit} />
+			</>}
+		</article>;
+	}
 	return <>
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
@@ -223,56 +283,14 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
-					if (Array.isArray(item)) return <Steps key={item[0].row.id} rows={item} scope={view} visit={visit} />;
-					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
-						turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
-						capture={nav && row.kind === "orchestrator" && scope.project ? text => {
-							// Back can close the loading sheet before the editor mounts.
-							if (!creations.some(c => c.draft === origin)) {
-								list([...creations, { draft: origin, lane: "" }]);
-								if (!work.text) seed({ ...work, text });
-							}
-							nav.open({ kind: "brief", lane: "", origin });
-						} : undefined} preview={open} handle={handle}
-						quote={closed ? undefined : text => {
-							if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
-							report("");
-							setQuote({ text, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
-							editor.current?.focus({ preventScroll: true });
-						}} />;
-					const steer = item.detail?.event === "steer";
-					const feedback = steer && pullRequestEvent(item, visit);
-					if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>{feedback}</article>;
-					if (item.activityKind === "system") {
-						const saved = readArtifactRef(item.detail);
-						const rendered = readRenderRef(item.detail)?.artifact;
-						const file = saved ?? rendered;
-						const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
-						if (file && sessionId) return <article key={item.id} data-anchor={item.id} data-sequence={item.sequence}>
-							<button className="secondary" onClick={() => open({ handle, project: scope.project, sessionId,
-								path: file.path, artifactId: file.artifactId,
-								version: saved?.savedVersion ?? (rendered && Number.isSafeInteger(rendered.version) && rendered.version > 0 ? rendered.version : undefined),
-								fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
-								<FileTextIcon />{saved?.name || file.path}
-							</button>
-						</article>;
-					}
-					const decision = ["user_input", "approval"].includes(item.activityKind);
-					const request = decision && item.status === "pending";
-					const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
-					return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>
-						{request ? <small className="attention">{item.activityKind === "approval" ? "Permission needed" : "Answer needed"}</small> :
-							<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
-								activityLabel(item)}</small>}
-						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
-							client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
-							{steer && <ContentSummary content={item.content} />}
-							<Markdown text={text} open={visit} />
-						</>}
-					</article>;
+					const id = Array.isArray(item) ? item[0].row.id : item.id;
+					return <Fragment key={id}><Day stamp={times.get(id)} />{entry(item)}</Fragment>;
 				})}
 				{answers.previous}
-				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p>}
+				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <>
+					<Day stamp={outcome} />
+					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p><TimeButton stamp={outcome} clock={clock} /></div>
+				</>}
 				{unconfirmed.map(echo => !echo.queued && <article key={echo.id} className="human" data-anchor={echo.id}>
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
 				</article>)}
@@ -280,7 +298,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		</div>
 		{closed && problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
-		<QueuedReplies client={client} scope={scope} view={view} row={row} lead={lead} target={target}
+		<QueuedReplies clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}

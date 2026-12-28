@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type CSSProperties } from "react";
 
 interface Hinge { vertical: boolean; start: number; end: number }
-interface Metrics { scale: number; ime: boolean; hinge?: Hinge | null }
+interface Metrics { scale: number; ime: boolean; hour24?: boolean; hinge?: Hinge | null }
 declare global {
 	interface Window { aoWindow?: Metrics }
 }

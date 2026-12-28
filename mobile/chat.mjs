@@ -4,6 +4,7 @@ import { checkJump, reach, settle } from "./screen-space.mjs";
 // Installed in an isolated browser frame, with no real native or network calls.
 export function chatHost(screens) {
 	const messages = Array.from({ length: 180 }, (_, i) => ({
+		createdAt: new Date(Date.UTC(2026, 0, 1, 7, i)).toISOString(),
 		kind: "message", id: "m" + i, sequence: i + 1, role: i % 2 ? "assistant" : "user",
 		origin: i % 2 ? "provider" : "human", text: i % 2 ?
 			"Waypoint **" + i + "** follows the ridgeline. Keep the original track and verify the next footbridge." :
@@ -39,6 +40,7 @@ export function chatHost(screens) {
 	window.inspection = () => {
 		const steps = Array.from({ length: 64 }, (_, i) => ({
 			kind: "activity", activityKind: "command", id: "step" + i, sequence: messages.length + i + 1,
+			createdAt: new Date(Date.UTC(2026, 0, 1, 10, 2, i)).toISOString(),
 			status: "completed", summary: "Check waypoint " + i, detail: { output: "Crossing " + i + " is open." },
 		}));
 		steps[32].detail = { outputBytes: 65703, output: "N\n".repeat(500) + "…\nEnd of retained output" };
@@ -59,6 +61,7 @@ export function chatHost(screens) {
 	};
 	window.chatReply = (op, args) => {
 		if (op === "getSessionConversation") {
+			if (window.timePage) return window.timePage(args);
 			if (window.stepPage) return window.stepPage(args);
 			if (window.feedbackRows) return {
 				sessionId: args.sessionId, conversationId: "feedback", mode: "chat", turns: [settled], controller: "ready",

@@ -88,6 +88,7 @@ jobs:
           timeout 60 node mobile/discovery.mjs --budget
           node mobile/discovery.mjs --screens
           node mobile/discovery.mjs --chat
+          node mobile/discovery.mjs --times
           node mobile/discovery.mjs --steps
           node mobile/discovery.mjs --feedback
           node mobile/discovery.mjs --queued

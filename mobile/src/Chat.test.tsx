@@ -776,6 +776,55 @@ function addQueue(chat: Conversation) {
 	}
 }
 
+it("keeps the original message time distinct from queue, turn start and failure times", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	const createdAt = "2026-01-05T10:00:10Z";
+	const requestedAt = "2026-01-05T10:00:11Z";
+	const startedAt = "2026-01-05T10:10:12Z";
+	const completedAt = "2026-01-05T10:15:13Z";
+	state.chat.messages[2].createdAt = createdAt;
+	state.chat.turns[2].requestedAt = requestedAt;
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	expect(screen.getByText(/^Queued .*:10 /)).toBeVisible();
+	expect(document.querySelector(".thread time")).toBeNull();
+	fireEvent.click(button("Close Queued messages"));
+	state.chat.turns = [{ id: "phone", state: "failed", requestedAt, startedAt, completedAt }];
+	state.chat.messages = [state.chat.messages[2], state.chat.messages[2]];
+	act(() => client.invalidate());
+	const recorded = await screen.findByRole("button", { name: /^Show time · Recorded/ }, { timeout: 2000 });
+	expect(recorded.querySelector("time")).toHaveAttribute("datetime", createdAt);
+	expect(button(/^Show time · Turn ended/).querySelector("time")).toHaveAttribute("datetime", completedAt);
+	fireEvent.click(recorded);
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Recorded .*:10 .*Turn started .*:12 .*Turn ended .*:13 /);
+});
+
+it("keeps enqueue times with verified messages when Desktop swaps the turn order", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	const [active, desk, phone] = state.chat.turns;
+	const early = "2026-01-05T10:00:11Z", late = "2026-01-05T10:03:22Z";
+	Object.assign(state.chat.messages[1], { text: "From Desktop", createdAt: early });
+	Object.assign(state.chat.messages[2], { text: "From phone", createdAt: late });
+	desk.requestedAt = early;
+	phone.requestedAt = late;
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	const list = screen.getByRole("dialog");
+	expect(list).toHaveTextContent(/Queued .*:11 .*From Desktop.*Queued .*:22 .*From phone/);
+	state.chat.turns = [active, { ...phone, requestedAt: early }, { ...desk, requestedAt: late }];
+	act(() => client.invalidate());
+	await waitFor(() => expect(list).toHaveTextContent(/Queued .*:22 .*From phone.*Queued .*:11 .*From Desktop/), { timeout: 2500 });
+	state.chat.turns[1].queuedPrompt!.revision++;
+	delete state.chat.turns[2].queuedPrompt;
+	act(() => client.invalidate());
+	await within(list).findByText(/Queue details unverified/, {}, { timeout: 2500 });
+	expect(list.querySelector(".chat-time")).toBeNull();
+});
+
 it("keeps the current delivery order through page merges, even with tied or misleading timestamps", () => {
 	const head = snapshot();
 	addQueue(head);
