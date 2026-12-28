@@ -6,6 +6,8 @@ import java.util.Base64
 private val segment = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}")
 internal val creationId = Regex("[A-Za-z0-9_-]{1,64}")
 
+private fun String.isHtmlArtifact() = endsWith(".html", ignoreCase = true) || endsWith(".htm", ignoreCase = true)
+
 private fun Map<*, *>.text(key: String) = (get(key) as? String) ?: fail(Status.CANCELLED)
 private fun Map<*, *>.identifier(key: String) = text(key).also { require(segment.matches(it)) }
 private fun Map<*, *>.positive(key: String): Long {
@@ -707,11 +709,11 @@ internal class Operation private constructor(
                         val keys = setOf("projectId", "sessionId", "createdAt", "artifactId", "path", "version", "size", "fingerprint", "light")
                         require(args.keys == keys || args.keys == keys + "saved" && args["saved"] == true ||
                             args.keys == keys + "saved" + "verifyOnly" && args["saved"] == true && args["verifyOnly"] == true)
-                        require(path.substringAfterLast('.').lowercase() in setOf("html", "htm") &&
+                        require(path.isHtmlArtifact() &&
                             ':' !in path && path.none { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
                     } else {
                         fields("sessionId", "path", "version", "page", "size", "fingerprint")
-                        require(path.substringAfterLast('.').lowercase() !in setOf("html", "htm"))
+                        require(!path.isHtmlArtifact())
                     }
                     val size = args["size"] as Double
                     if (size !in 0.0..PREVIEW_LIMIT.toDouble() || size % 1 != 0.0) fail(Status.LIMIT)
@@ -733,6 +735,7 @@ internal class Operation private constructor(
                 "getSessionArtifactVersion" -> {
                     fields("sessionId", "version", "path")
                     val path = args.text("path")
+                    require(!path.isHtmlArtifact())
                     require(path.length in 1..1024 && path.split('/').all { segment.matches(it) })
                     val url = route("sessions/${args.identifier("sessionId")}/artifact-versions/${args.positive("version")}")
                     Operation(url.newBuilder().addQueryParameter("path", path).build())

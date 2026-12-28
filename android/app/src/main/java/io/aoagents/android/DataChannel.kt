@@ -79,7 +79,8 @@ internal class DataChannel(
         val activeRequests = jobs.size - if (stream == null) 0 else 1
         if (events && stream != null || !events && activeRequests >= 4) return reject()
         val work = Work(id)
-        if (name == "openHtmlArtifact") {
+        // Verification uses a normal bounded job and never owns the displayed page.
+        if (name == "openHtmlArtifact" && args["verifyOnly"] != true) {
             if (html != null || viewer == null) return reject()
             html = work
         }
@@ -130,7 +131,7 @@ internal class DataChannel(
                         val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation,
                             requireNotNull(previews)) { page ->
                             enqueue {
-                                if (html !== work || work.cancelled) page.close()
+                                if (jobs[id] !== work || work.cancelled) page.close()
                                 else if (page.artifact.verifyOnly) {
                                     page.close()
                                     deliver(mapOf("status" to 200, "body" to mapOf("verified" to true)), true)

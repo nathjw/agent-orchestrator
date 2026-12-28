@@ -39,6 +39,17 @@ class HtmlArtifactTest {
         }
     }
 
+    @Test fun textOperationsRejectHtmlRegardlessOfCase() {
+        for (path in listOf("report.HtM", "reports/report.hTmL")) {
+            val ref = mapOf("sessionId" to "r-1", "path" to path, "version" to 2.0)
+            assertThrows(Exception::class.java) {
+                Operation.from(url, "previewVersion", ref + mapOf("page" to 1.0, "size" to 12.0,
+                    "fingerprint" to "a".repeat(64)))
+            }
+            assertThrows(Exception::class.java) { Operation.from(url, "getSessionArtifactVersion", ref) }
+        }
+    }
+
     @Test fun savedRequiresOneExactVersionAndRegisteredOwner() {
         val artifact = requireNotNull(operation(args + ("saved" to true)).preview?.html)
         val row = mapOf("version" to 2.0, "size" to 12.0, "fileFingerprint" to artifact.fingerprint)

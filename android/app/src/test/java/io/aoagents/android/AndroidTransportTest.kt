@@ -257,6 +257,13 @@ class AndroidTransportTest {
                 }
                 val page = openReport("803")
                 assertEquals(7L, page.artifact.version)
+                // Acceptance verifies the delivered report independently while
+                // Results and the displayed page share the window.
+                send("812", "openHtmlArtifact", html + mapOf("saved" to true, "verifyOnly" to true))
+                assertEquals(mapOf("verified" to true), next("812")["body"])
+                assertSame(page, viewer.page)
+                send("813", "openHtmlArtifact", html)
+                assertEquals("CANCELLED", next("813")["failure"])
                 assertTrue(page.stream.readBytes().decodeToString().endsWith("First</button>"))
                 viewer.close()
                 viewer.done(null)
