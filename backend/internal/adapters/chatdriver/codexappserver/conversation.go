@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -381,15 +382,21 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
+	// A queued message can be the first operation after live reconnect.
+	// Restore the picker defaults once without waiting for a UI read.
+	if c.proc.reconnected && c.defaultEfforts == nil && (msg.Settings.Model == "" || msg.Settings.Effort == "") {
+		models, err := listModels(ctx, c.conn)
+		if err != nil {
+			return ports.ChatTurnRef{}, err
+		}
+		c.cacheModelsLocked(models)
+	}
 	// Omission preserves an earlier override. Once we have sent one, make
 	// resets explicit, including when the collaboration mode stays the same.
 	if c.turnOverrides || c.planUnknown || msg.Settings.Model != "" || msg.Settings.Effort != "" {
 		msg.Settings.Model = cmp.Or(msg.Settings.Model, c.threadModel, c.defaultModel)
 		if msg.Settings.Effort == "" {
 			msg.Settings.Effort = c.defaultEfforts[msg.Settings.Model]
-			if msg.Settings.Model == c.threadModel {
-				msg.Settings.Effort = cmp.Or(c.threadEffort, msg.Settings.Effort)
-			}
 		}
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
@@ -419,13 +426,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 			mode = "plan"
 		}
 		settings := map[string]any{"model": model, "developer_instructions": nil}
-		// The thread's effort belongs to its original model. A different
-		// model may not offer that level, or may have no reasoning control.
-		effort := msg.Settings.Effort
-		if effort == "" && model == c.threadModel {
-			effort = c.threadEffort
-		}
-		if effort != "" {
+		if effort := cmp.Or(msg.Settings.Effort, c.defaultEfforts[model]); effort != "" {
 			settings["reasoning_effort"] = effort
 		}
 		params["collaborationMode"] = map[string]any{"mode": mode, "settings": settings}
@@ -511,12 +512,14 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 	if err != nil {
 		return nil, err
 	}
+	c.sendMu.Lock()
+	c.cacheModelsLocked(models)
+	c.sendMu.Unlock()
+	return models, nil
+}
+
+func (c *conversation) cacheModelsLocked(models []ports.ChatModel) {
 	fastTiers := make(map[string]string, len(models))
-	for _, model := range models {
-		if model.FastTier != "" {
-			fastTiers[model.ID] = model.FastTier
-		}
-	}
 	var defaultModel string
 	defaultEfforts := make(map[string]string, len(models))
 	// Thread settings include the user's config; model/list only has generic defaults.
@@ -527,18 +530,22 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 		if c.threadModel != "" {
 			models[i].Default = models[i].ID == c.threadModel
 		}
-		if models[i].ID == c.threadModel && c.threadEffort != "" {
+		if models[i].FastTier != "" {
+			fastTiers[models[i].ID] = models[i].FastTier
+		}
+		// Some catalog entries carry a generic effort even though the
+		// model accepts none. Validate both sources against its own list.
+		if models[i].ID == c.threadModel && slices.Contains(models[i].Efforts, c.threadEffort) {
 			models[i].DefaultEffort = c.threadEffort
+		} else if !slices.Contains(models[i].Efforts, models[i].DefaultEffort) {
+			models[i].DefaultEffort = ""
 		}
 		if models[i].Default {
 			defaultModel = models[i].ID
 		}
 		defaultEfforts[models[i].ID] = models[i].DefaultEffort
 	}
-	c.sendMu.Lock()
 	c.fastTiers, c.defaultModel, c.defaultEfforts = fastTiers, defaultModel, defaultEfforts
-	c.sendMu.Unlock()
-	return models, nil
 }
 
 func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error) {

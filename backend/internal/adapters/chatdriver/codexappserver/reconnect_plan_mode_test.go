@@ -1,9 +1,13 @@
 package codexappserver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -120,11 +124,21 @@ func TestCodexColdResumeStatesPlanModeOnTheNextTurn(t *testing.T) {
 func TestAndroidPlanModelEffort(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.reply("thread/start", `{"thread":{"id":"thread-1"},"model":"atlas","reasoningEffort":"high","cwd":"/tmp/ws"}`)
+	srv.reply("model/list", `{"data":[{"id":"plain","defaultReasoningEffort":"low","supportedReasoningEfforts":[]},{"id":"atlas","defaultReasoningEffort":"low","supportedReasoningEfforts":[]}]}`)
 	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = conv.Close() }()
+	models, err := conv.(ports.ChatModelLister).ListModels(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if m.DefaultEffort != "" {
+			t.Errorf("unexpected effort for %s: %s", m.ID, m.DefaultEffort)
+		}
+	}
 	_, err = conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "plan", Settings: ports.ChatTurnSettings{Model: "plain", Plan: true}})
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +163,7 @@ func TestAndroidPlanModelEffort(t *testing.T) {
 func TestAndroidDefaultModelEffort(t *testing.T) {
 	d, srv := newTestDriver(t)
 	srv.reply("thread/start", `{"thread":{"id":"thread-1"},"model":"atlas","reasoningEffort":"medium","cwd":"/tmp/ws"}`)
-	srv.reply("model/list", `{"data":[{"id":"atlas","defaultReasoningEffort":"low"},{"id":"river","defaultReasoningEffort":"deep"}]}`)
+	srv.reply("model/list", `{"data":[{"id":"atlas","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"}]},{"id":"river","defaultReasoningEffort":"deep","supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"deep"}]}]}`)
 	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -175,5 +189,127 @@ func TestAndroidDefaultModelEffort(t *testing.T) {
 		if params.Model != step.wantModel || params.Effort != step.wantEffort {
 			t.Errorf("%s: want %s/%s, got %s", step.id, step.wantModel, step.wantEffort, sent.Params)
 		}
+	}
+}
+
+func TestAndroidReconnectModelEffort(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.replyError("initialize", -32600, "Already initialized")
+	srv.reply("model/list", `{"data":[{"id":"atlas","isDefault":true,"defaultReasoningEffort":"medium","supportedReasoningEfforts":[{"reasoningEffort":"medium"}]}]}`)
+	proc, err := d.spawn(t.Context(), "codex", "/tmp/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.persistent = true
+	d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+		return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41}, nil
+	}
+	// The surviving server still has River/high. Both stored overrides
+	// were cleared before the queued message could be dispatched.
+	conv, err := d.Resume(t.Context(), ports.ChatResumeConfig{SessionID: "live-default", ProviderConversationID: "thread-1", DataDir: t.TempDir(), WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	if _, err := conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "queued"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Model, Effort     string
+		CollaborationMode struct{ Settings map[string]any }
+	}
+	if err := json.Unmarshal(sent.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params.Model != "atlas" || params.Effort != "medium" || params.CollaborationMode.Settings["model"] != "atlas" || params.CollaborationMode.Settings["reasoning_effort"] != "medium" {
+		t.Fatalf("default reset lost on reconnect: %s", sent.Params)
+	}
+	if srv.sentMethod("thread/start") || srv.sentMethod("thread/resume") {
+		t.Fatal("reopened a live thread")
+	}
+}
+
+// Exercise the actual host attachment boundary with a synthetic app-server.
+// Its generic default is River/low, but the opened thread uses Atlas/medium.
+func TestAndroidLiveDefaultModelEffort(t *testing.T) {
+	if os.Getenv("AO_TEST_CODEX_DEFAULTS") == "1" {
+		serveDefaultModelFixture()
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cfg := ports.ChatStartConfig{
+		SessionID: "model-reset", WorkspacePath: t.TempDir(), DataDir: t.TempDir(),
+		Env: map[string]string{"AO_TEST_CODEX_DEFAULTS": "1"},
+	}
+	defer func() { _ = persistenthost.Shutdown(context.Background(), cfg.DataDir, string(cfg.SessionID)) }()
+	d := New(fakePlugin{bin: os.Args[0]}, nil)
+	d.connectHost = func(ctx context.Context, config persistenthost.Config) (*persistenthost.Transport, error) {
+		config.Argv = []string{os.Args[0], "-test.run=^TestAndroidLiveDefaultModelEffort$"}
+		return persistenthost.ConnectOrStart(ctx, config)
+	}
+	first, err := d.Start(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Close() }()
+	ref, err := first.SendTurn(ctx, ports.ChatUserMessage{Text: "running", Settings: ports.ChatTurnSettings{Model: "river", Effort: "high"}})
+	if err != nil || ref.ProviderTurnID != "river/high" {
+		t.Fatalf("first turn: %+v, %v", ref, err)
+	}
+	models, err := first.(ports.ChatModelLister).ListModels(ctx)
+	if err != nil || len(models) != 2 || !models[0].Default || models[0].DefaultEffort != "medium" {
+		t.Fatalf("picker defaults: %+v, %v", models, err)
+	}
+	// The picker clears both stored overrides. Detach before the queue drains.
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := d.Reconnect(ctx, ports.ChatResumeConfig{SessionID: cfg.SessionID, WorkspacePath: cfg.WorkspacePath, DataDir: cfg.DataDir, ProviderConversationID: first.ProviderConversationID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resumed.Close() }()
+	if !resumed.(ports.ChatLiveReconnector).ReconnectedLive() {
+		t.Fatal("provider was replaced")
+	}
+	ref, err = resumed.SendTurn(ctx, ports.ChatUserMessage{Text: "queued"})
+	if err != nil || ref.ProviderTurnID != "atlas/medium" {
+		t.Fatalf("queued turn: %+v, %v", ref, err)
+	}
+}
+
+func serveDefaultModelFixture() {
+	scanner := bufio.NewScanner(os.Stdin)
+	initialized := false
+	for scanner.Scan() {
+		var req struct {
+			ID     json.RawMessage
+			Method string
+			Params struct{ Model, Effort string }
+		}
+		if json.Unmarshal(scanner.Bytes(), &req) != nil || req.ID == nil {
+			continue
+		}
+		result := `{}`
+		switch req.Method {
+		case "initialize":
+			if initialized {
+				fmt.Printf(`{"id":%s,"error":{"code":-32600,"message":"Already initialized"}}`+"\n", req.ID)
+				continue
+			}
+			initialized = true
+			result = `{"userAgent":"fixture"}`
+		case "thread/start":
+			result = `{"thread":{"id":"live"},"model":"atlas","reasoningEffort":"medium"}`
+		case "thread/read":
+			result = `{"thread":{"id":"live"}}`
+		case "model/list":
+			result = `{"data":[{"id":"atlas","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"}]},{"id":"river","isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"high"}]}]}`
+		case "turn/start":
+			result = fmt.Sprintf(`{"turn":{"id":%q}}`, req.Params.Model+"/"+req.Params.Effort)
+		}
+		fmt.Printf(`{"id":%s,"result":%s}`+"\n", req.ID, result)
 	}
 }
