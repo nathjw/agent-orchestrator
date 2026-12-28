@@ -316,7 +316,7 @@ type TriggerOptions struct {
 // one session cannot change what any other session in the project runs. The
 // harness-change path below already handles the swap by respawning the pane.
 func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (out TriggerResult, triggerErr error) {
-	if opts.Source == domain.ReviewTriggerAuto && opts.Expected == nil && !opts.Rerun && !opts.RejectReviewedHead {
+	if opts.Source == domain.ReviewTriggerAuto && (opts.Expected == nil || opts.Expected.EffectKey == "") && !opts.Rerun && !opts.RejectReviewedHead {
 		return TriggerResult{SkipReason: "workflow_owned"}, nil
 	}
 	return e.triggerBatch(ctx, workerID, opts)
@@ -377,9 +377,6 @@ func (e *Engine) triggerBatch(ctx stdctx.Context, workerID domain.SessionID, opt
 	}
 	if !ok {
 		return TriggerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
-	}
-	if worker.WorkflowRef != "" && source == domain.ReviewTriggerAuto && opts.Expected == nil {
-		return TriggerResult{SkipReason: "workflow_owned"}, nil
 	}
 	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview || opts.RequestedReview != nil && worker.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return TriggerResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -470,7 +467,7 @@ func (e *Engine) triggerBatch(ctx stdctx.Context, workerID domain.SessionID, opt
 			if root.Status != domain.ReviewRunRunning || root.ParentRunID != "" || root.PanelSnapshot == "" || root.Harness != harness {
 				continue
 			}
-			if opts.Expected.EffectKey != "" && root.BatchID != opts.Expected.PanelBatchID {
+			if root.BatchID != opts.Expected.PanelBatchID {
 				continue
 			}
 			store, ok := e.store.(panelStore)
@@ -723,7 +720,7 @@ func (e *Engine) triggerBatch(ctx stdctx.Context, workerID domain.SessionID, opt
 	var pendingSupersedes []staleSupersede
 	var restarted []domain.ReviewRun
 	batchID := ""
-	if opts.Expected != nil && opts.Expected.EffectKey != "" {
+	if opts.Expected != nil {
 		batchID = WorkflowBatchID(opts.Expected.EffectKey)
 	}
 	for _, reviewState := range reviews {

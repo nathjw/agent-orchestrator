@@ -10,8 +10,10 @@ as needed. Reuse request IDs only for exact retries.
 Use `--workflow REF` on `raise` or `edit` to propose a compatible built-in
 such as `ao.implementation@1` or a revision published in this project.
 Omission uses project defaults on raise and keeps the saved choice on edit.
-Use `--clear-workflow` on edit to restore **Default**. Check
-`item.settings.workflowRef` with `read`.
+Use `--clear-workflow` on edit to restore **Default**. For Implementation this
+resolves to `ao.implementation@1`. Check `item.settings.workflowRef` with
+`read` after approval. If an upgraded item asks for review, leave the
+approval and saved selection to the person.
 
 Use `ao work-queue list` to find lane and item IDs. Repeat `--depends-on ITEM_ID`
 on `raise` or `edit` for prerequisites in any lane of this project. On edit,

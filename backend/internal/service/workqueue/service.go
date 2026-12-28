@@ -96,9 +96,7 @@ type Service struct {
 	wakeAll         bool
 	wakeProjects    map[domain.ProjectID]struct{}
 	noticeLocks     sync.Map
-	mergeMu         sync.Mutex
 	attachmentLocks [64]sync.Mutex
-	mergeAfter      map[string]time.Time
 }
 
 // New constructs the queue service without starting any agent.
@@ -109,7 +107,7 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = uuid.NewString
 	}
-	return &Service{d: d, wake: make(chan struct{}, 1), mergeAfter: make(map[string]time.Time)}
+	return &Service{d: d, wake: make(chan struct{}, 1)}
 }
 
 // Wake requests a global sweep for changes without a known project.

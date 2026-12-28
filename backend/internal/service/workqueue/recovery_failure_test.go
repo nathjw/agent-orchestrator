@@ -30,13 +30,6 @@ func (r *recoveryFailureRuntime) operationError() error {
 	return nil
 }
 
-func (r *recoveryFailureRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if r.operation == "merge" {
-		return r.operationError()
-	}
-	return r.fakeRuntime.Merge(ctx, i, generation)
-}
-
 func (r *recoveryFailureRuntime) Ready(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
 	if r.operation == "readiness" {
 		return false, r.operationError()

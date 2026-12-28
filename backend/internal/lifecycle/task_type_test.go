@@ -19,7 +19,7 @@ func TestTaskTypeSuppressesPRFixingWithStaleSwitches(t *testing.T) {
 		msg := &feedbackRecorder{}
 		for _, head := range []string{"old", "new"} {
 			st.prs[rec.ID][0].HeadSHA = head
-			err := New(st, msg).ApplyPRObservation(t.Context(), rec.ID, ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Mergeability: domain.MergeConflicting})
+			err := New(st, msg).ApplySCMObservation(t.Context(), rec.ID, ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "pr1", HeadSHA: head}, CI: ports.SCMCIObservation{Summary: string(domain.CIFailing)}, Mergeability: ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting)}})
 			if err != nil {
 				t.Fatal(err)
 			}

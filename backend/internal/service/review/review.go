@@ -46,7 +46,6 @@ type Manager interface {
 	TriggerRequested(ctx context.Context, workerID domain.SessionID, req TriggerRequest) (TriggerOutcome, error)
 	RequestRereview(ctx context.Context, workerID domain.SessionID, prURL, reviewer string) error
 	ResolveReviewComment(ctx context.Context, workerID domain.SessionID, prURL, commentURL string) error
-	TriggerAuto(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error)
 	Cancel(ctx context.Context, workerID domain.SessionID) (reviewcore.CancelResult, error)
 	TerminateReviewer(ctx context.Context, workerID domain.SessionID, body string) error
 	ArchiveReviewer(ctx context.Context, workerID domain.SessionID) error
@@ -421,7 +420,7 @@ type TriggerRequest struct {
 	Harness   domain.ReviewerHarness
 	Config    domain.AgentConfig
 	// Source is manual (a person) or agent (an AO session through the CLI).
-	// Automatic passes come only from the daemon through TriggerAuto.
+	// Automatic passes come only from the daemon through TriggerBatch.
 	Source        domain.ReviewTriggerSource
 	InterfaceMode domain.ReviewerInterfaceMode
 	// PRURL restricts the pass to one PR, attaching it to the worker first when
@@ -639,11 +638,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// TriggerAuto cannot start unclaimed passes, even during upgrade.
-func (s *Service) TriggerAuto(context.Context, domain.SessionID, domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
-	return reviewcore.TriggerResult{SkipReason: "workflow_owned"}, nil
 }
 
 // triggerWithOptions validates reviewer configuration and acquires the account gate.
@@ -1056,6 +1050,27 @@ func (s *Service) List(ctx context.Context, workerID domain.SessionID) (reviewco
 // ArchiveReviewer retires the reviewer surface while preserving its history.
 func (s *Service) ArchiveReviewer(ctx context.Context, workerID domain.SessionID) error {
 	return s.engine.ArchiveReviewer(ctx, workerID)
+}
+
+// StartPanelReconciliation recovers existing panels and requested PR reviews.
+func (s *Service) StartPanelReconciliation(ctx context.Context, log *slog.Logger) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := s.ReconcileReviewPanels(ctx); err != nil {
+					log.Error("reconcile review panels", "err", err)
+				}
+			}
+		}
+	}()
+	return done
 }
 
 // ReconcileReviewPanels advances persisted panels independently of auto-review policy.

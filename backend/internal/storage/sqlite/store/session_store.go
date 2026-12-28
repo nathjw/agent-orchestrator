@@ -370,9 +370,8 @@ func (s *Store) SetTaskPreparationBase(ctx context.Context, id domain.SessionID,
 	})
 }
 
-// SetSessionProvisionState publishes an asynchronous Chat spawn's progress. It
-// writes only these two fields: the background start races the controller
-// commit, which owns the rest of the row.
+// SetSessionProvisionState publishes async Chat progress and commits the
+// automation launch marker with readiness, without rewriting controller facts.
 func (s *Store) SetSessionProvisionState(
 	ctx context.Context,
 	id domain.SessionID,
@@ -389,6 +388,11 @@ func (s *Store) SetSessionProvisionState(
 		})
 		if err != nil {
 			return false, fmt.Errorf("set provision state for %s: %w", id, err)
+		}
+		if rows > 0 && state.WithDefault() == domain.SessionProvisionReady {
+			if err := q.CommitReadyAutomation(ctx, id); err != nil {
+				return false, fmt.Errorf("complete automation launch for %s: %w", id, err)
+			}
 		}
 		return rows > 0, nil
 	})
@@ -1281,6 +1285,11 @@ UPDATE conversation_turns SET retry_of_turn_id = NULL
 WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id = ?1)
   AND retry_of_turn_id IS NOT NULL`, id); err != nil {
 		return false, fmt.Errorf("delete session %s: unlink retries: %w", id, err)
+	}
+	if err := s.qw.WithTx(tx).SettleDeletedAutomationLaunch(ctx, gen.SettleDeletedAutomationLaunchParams{
+		SessionID: id, Now: sql.NullTime{Time: time.Now().UTC(), Valid: true},
+	}); err != nil {
+		return false, fmt.Errorf("delete session %s: settle automation launch: %w", id, err)
 	}
 	// Raw ExecContext for the same sqlc DELETE-parsing reason as DeleteSession.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {

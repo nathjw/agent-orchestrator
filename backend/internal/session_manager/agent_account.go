@@ -225,7 +225,7 @@ func (m *Manager) ExitAgentsOnAccount(ctx context.Context, accountID string) err
 		// account's folder before the removal began; the session still reads as
 		// exited until its agent reports. Refuse rather than delete the folder
 		// under it: a retry after it settles stops it like any running agent.
-		if m.launchInFlight(rec.ID) {
+		if m.LaunchInFlight(rec.ID) {
 			fail(fmt.Errorf("session %s is starting its agent on the account", rec.ID))
 			continue
 		}
@@ -242,9 +242,9 @@ func (m *Manager) ExitAgentsOnAccount(ctx context.Context, accountID string) err
 	return errors.Join(errs...)
 }
 
-// launchInFlight reports an agent operation, a transition or an asynchronous
+// LaunchInFlight reports an agent operation, a transition or an asynchronous
 // chat spawn that may still be starting an agent for the session.
-func (m *Manager) launchInFlight(id domain.SessionID) bool {
+func (m *Manager) LaunchInFlight(id domain.SessionID) bool {
 	if m.SessionMutationInProgress(id) {
 		return true
 	}

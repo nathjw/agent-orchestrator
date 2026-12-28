@@ -12,7 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
-func TestTaskAutoMergePolicyPersistsAndFencesStaleObservations(t *testing.T) {
+func TestTaskAutoMergePolicyPersistsAndFencesStaleEdits(t *testing.T) {
 	s := newTestStore(t)
 	seedProject(t, s, "merge")
 	rec := sampleRecord("merge")
@@ -39,16 +39,9 @@ func TestTaskAutoMergePolicyPersistsAndFencesStaleObservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.ObserveTaskAutoMerge(t.Context(), p, "merged", "stale success"); err != nil {
-		t.Fatal(err)
-	}
 	saved, err = s.TaskAutoMerge(t.Context(), lead.ID)
 	if err != nil || saved != off {
-		t.Fatalf("stale observation overwrote off: %+v %v", saved, err)
-	}
-	rows, err := s.ListTaskAutoMerge(t.Context())
-	if err != nil || len(rows) != 0 {
-		t.Fatal(rows, err)
+		t.Fatalf("revocation did not persist: %+v %v", saved, err)
 	}
 }
 
@@ -138,10 +131,6 @@ func TestTaskAutoMergeSurvivesDatabaseReopen(t *testing.T) {
 	p, err := s.TaskAutoMerge(t.Context(), lead.ID)
 	if err != nil || !p.Enabled || p.Owner != "task" {
 		t.Fatal(p, err)
-	}
-	rows, err := s.ListTaskAutoMerge(t.Context())
-	if err != nil || len(rows) != 1 || rows[0].TaskID != lead.ID {
-		t.Fatal(rows, err)
 	}
 }
 

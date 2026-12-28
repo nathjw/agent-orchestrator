@@ -42,7 +42,7 @@ type Implementation struct {
 	Run               Run
 	Plan              flow.Plan
 	Sessions          Sessions
-	Auto              *autoreview.Coordinator
+	Auto              *autoreview.Collector
 	Review            *reviews.Service
 	Lifecycle         *lifecycle.Manager
 	Merge             *workqueue.TaskMergeService

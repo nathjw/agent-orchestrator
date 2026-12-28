@@ -217,7 +217,7 @@ func TestWriteSCMObservationDoesNotEraseKnownProviderIdentity(t *testing.T) {
 	}
 }
 
-func TestLegacyPRWriteResolvesStoredURLAlias(t *testing.T) {
+func TestWeakPRWriteResolvesStoredURLAlias(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "repo")
@@ -233,14 +233,14 @@ func TestLegacyPRWriteResolvesStoredURLAlias(t *testing.T) {
 	}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WritePR(ctx, domain.PullRequest{
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{
 		URL: oldURL, SessionID: session.ID, Number: 30, CI: domain.CIFailing, UpdatedAt: now.Add(time.Minute),
-	}, nil, nil); err != nil {
+	}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	prs, err := s.ListPRsBySession(ctx, session.ID)
 	if err != nil || len(prs) != 1 || prs[0].URL != currentURL || prs[0].CI != domain.CIFailing {
-		t.Fatalf("PRs after legacy alias write = %+v, err=%v; want one updated canonical row", prs, err)
+		t.Fatalf("PRs after weak alias write = %+v, err=%v; want one updated canonical row", prs, err)
 	}
 }
 

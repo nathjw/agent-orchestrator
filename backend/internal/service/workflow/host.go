@@ -35,7 +35,7 @@ type Host struct {
 	*Coordinator
 	Sessions       Sessions
 	DrainChatQueue func(context.Context, domain.SessionID) error
-	Auto           *autoreview.Coordinator
+	Auto           *autoreview.Collector
 	Review         *reviews.Service
 	Lifecycle      *lifecycle.Manager
 	Merge          *workqueue.TaskMergeService

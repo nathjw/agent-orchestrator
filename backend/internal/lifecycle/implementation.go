@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 func reactionFact(head, episode flow.Subject, n Reaction) flow.Fact {
@@ -24,19 +22,6 @@ func reactionFact(head, episode flow.Subject, n Reaction) flow.Fact {
 		subjects = append(subjects, episode)
 	}
 	return flow.Evidence(event, flow.Check{State: flow.Ready, Reason: "actionable", PRURL: strings.TrimPrefix(head.Scope, "pr/"), HeadSHA: head.Identity}, flow.Identity(n.Key, n.Signature), subjects...)
-}
-
-func mirrorReaction(facts ReactionFacts, n Reaction) {
-	op := "ao.sendCI"
-	if strings.HasPrefix(n.Key, "feedback:") {
-		op = "ao.sendFeedback"
-	}
-	if strings.HasPrefix(n.Key, "merge-conflict:") {
-		op = "ao.sendConflict"
-	}
-	head := flow.HeadSubject(nil, facts.Observation.URL, facts.HeadSHA)
-	f := reactionFact(head, flow.Revision(nil, "episode", "conflict"), n)
-	shadow.Compare(f, op, flow.Check{State: flow.Ready, Reason: "actionable"})
 }
 
 // Bind the command to the actual saved payload when a complete snapshot
@@ -56,6 +41,17 @@ func boundReactions(gate ReactionGate, facts ReactionFacts, state reactionPayloa
 		}
 	}
 	return nudges
+}
+
+func conflictEpisode(prev map[string]flow.Subject, pr ports.PRObservation, gate ReactionGate) flow.Subject {
+	scope := "conflict/" + pr.URL
+	if gate.Rearm {
+		return flow.Revision(prev, scope, "clear")
+	}
+	if pr.Mergeability == domain.MergeConflicting {
+		return flow.Revision(prev, scope, "conflict")
+	}
+	return prev[scope]
 }
 
 // SCMFacts is taken after persistence and before acknowledgement. A terminal
@@ -85,13 +81,7 @@ func (m *Manager) SCMFacts(ctx context.Context, id domain.SessionID, o ports.SCM
 		return []flow.Subject{flow.HeadSubject(prev, pr.URL, "closed/"+o.PR.HeadSHA)}, nil, nil
 	}
 	subjects := []flow.Subject{head}
-	scope := "conflict/" + pr.URL
-	episode := prev[scope]
-	if gate.Rearm {
-		episode = flow.Revision(prev, scope, "clear")
-	} else if pr.Mergeability == domain.MergeConflicting {
-		episode = flow.Revision(prev, scope, "conflict")
-	}
+	episode := conflictEpisode(prev, pr, gate)
 	if episode.Version > 0 {
 		subjects = append(subjects, episode)
 	}
@@ -239,19 +229,6 @@ func (m *Manager) SendReaction(ctx context.Context, id domain.SessionID, o ports
 	// Revalidation can remove a selected nudge before the guard is
 	// reached, for example when a dialog disables CI input.
 	return ErrReactionDeferred
-}
-
-func mirrorCompletion(id domain.SessionID, prs []domain.PullRequest, done bool) {
-	var inputs []flow.CompletionPR
-	for _, pr := range prs {
-		inputs = append(inputs, flow.CompletionPR{Merged: pr.Merged, Closed: pr.Closed})
-	}
-	check := flow.PRsSettled(inputs, time.Time{}, false)
-	legacy := flow.Check{State: flow.Blocked, Reason: check.Reason}
-	if done {
-		legacy = flow.Check{State: flow.Ready, Reason: "prs_settled"}
-	}
-	shadow.Compare(flow.Evidence("ao.completionCandidate", check, string(id), flow.Revision(nil, "session", string(id))), "ao.requestCompletion", legacy)
 }
 
 func conflictReceipt(sig string, episode flow.Subject) string {

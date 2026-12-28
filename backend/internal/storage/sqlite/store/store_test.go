@@ -1339,7 +1339,7 @@ func TestPRCRUD(t *testing.T) {
 		Review: domain.ReviewRequired, CI: domain.CIFailing, Mergeability: domain.MergeBlocked, UpdatedAt: now, StateChangedAt: now,
 		AutoInjectCI: true,
 	}
-	if err := s.WritePR(ctx, pr, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetPR(ctx, pr.URL)
@@ -1442,10 +1442,10 @@ func TestGetPRByNumberPrefersActiveRow(t *testing.T) {
 		URL: "https://github.com/acme/active/pull/7", SessionID: r.ID, Number: 7,
 		UpdatedAt: now, StateChangedAt: now,
 	}
-	if err := s.WritePR(ctx, closed, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, closed, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WritePR(ctx, active, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, active, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetPRByNumber(ctx, 7)
@@ -1491,7 +1491,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	first := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: owner.ID, Number: 1, CI: domain.CIFailing, UpdatedAt: now}
 
-	if err := s.WritePR(ctx, first, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, first, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, found, err := s.GetPR(ctx, first.URL)
@@ -1538,7 +1538,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	// Re-observing the first PR after changing the session policy must preserve
 	// the currently selected policy.
 	first.UpdatedAt = changedAt.Add(time.Minute)
-	if err := s.WritePR(ctx, first, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, first, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = s.GetPR(ctx, first.URL)
@@ -1547,7 +1547,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	}
 
 	second := domain.PullRequest{URL: "https://github.com/o/r/pull/2", SessionID: owner.ID, Number: 2, UpdatedAt: changedAt}
-	if err := s.WritePR(ctx, second, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, second, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = s.GetPR(ctx, second.URL)
@@ -1559,7 +1559,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 		t.Fatalf("enable session CI policy: ok=%v err=%v", ok, err)
 	}
 	second.UpdatedAt = changedAt.Add(2 * time.Minute)
-	if err := s.WritePR(ctx, second, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, second, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, _, _ = s.GetPR(ctx, second.URL)
@@ -1568,7 +1568,7 @@ func TestPRAutoInjectCITracksSessionPolicyChanges(t *testing.T) {
 	}
 }
 
-func TestWritePRRejectsSessionReassignment(t *testing.T) {
+func TestWriteSCMObservationRejectsSessionReassignment(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
@@ -1577,19 +1577,20 @@ func TestWritePRRejectsSessionReassignment(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 
 	pr := domain.PullRequest{URL: "https://gh/pr/1", SessionID: first.ID, Number: 1, UpdatedAt: now}
-	if err := s.WritePR(ctx, pr, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	pr.SessionID = second.ID
-	if err := s.WritePR(ctx, pr, nil, nil); err == nil {
+	pr.HeadSHA = "stale-observation"
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err == nil {
 		t.Fatal("expected reassignment to fail")
 	}
 	got, ok, err := s.GetPR(ctx, pr.URL)
 	if err != nil || !ok {
 		t.Fatalf("get pr: ok=%v err=%v", ok, err)
 	}
-	if got.SessionID != first.ID {
-		t.Fatalf("pr moved to %s, want %s", got.SessionID, first.ID)
+	if got.SessionID != first.ID || got.HeadSHA != "" {
+		t.Fatalf("stale observation changed owner or head: %+v", got)
 	}
 }
 
@@ -1600,10 +1601,10 @@ func TestDisplayPRFactsPrefersActivePR(t *testing.T) {
 	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
 	now := time.Now().UTC().Truncate(time.Second)
 
-	if err := s.WritePR(ctx, domain.PullRequest{URL: "closed", SessionID: r.ID, Number: 1, Closed: true, UpdatedAt: now.Add(time.Minute)}, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{URL: "closed", SessionID: r.ID, Number: 1, Closed: true, UpdatedAt: now.Add(time.Minute)}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WritePR(ctx, domain.PullRequest{URL: "open", SessionID: r.ID, Number: 2, CI: domain.CIFailing, UpdatedAt: now}, nil, nil); err != nil {
+	if err := s.WriteSCMObservation(ctx, domain.PullRequest{URL: "open", SessionID: r.ID, Number: 2, CI: domain.CIFailing, UpdatedAt: now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetDisplayPRFactsForSession(ctx, r.ID)
@@ -1621,15 +1622,15 @@ func TestPRCommentsReplace(t *testing.T) {
 	seedProject(t, s, "mer")
 	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
 	now := time.Now().UTC().Truncate(time.Second)
-	_ = s.WritePR(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: now}, nil, []domain.PullRequestComment{
+	_ = s.WriteSCMObservation(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: now}, nil, nil, nil, []domain.PullRequestComment{
 		{ID: "c1", Author: "a", File: "a.go", Line: 1, Body: "nit", CreatedAt: now},
 		{ID: "c2", Author: "b", File: "b.go", Line: 2, Body: "bug", Resolved: true, CreatedAt: now.Add(time.Second)},
-	})
+	}, ports.ReviewWriteReplace)
 	if list, _ := s.ListPRComments(ctx, "pr1"); len(list) != 2 {
 		t.Fatalf("comments = %d, want 2", len(list))
 	}
 	// replace with a smaller set drops the rest.
-	_ = s.WritePR(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: now}, nil, []domain.PullRequestComment{{ID: "c1", Body: "x", CreatedAt: now}})
+	_ = s.WriteSCMObservation(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: now}, nil, nil, nil, []domain.PullRequestComment{{ID: "c1", Body: "x", CreatedAt: now}}, ports.ReviewWriteReplace)
 	if list, _ := s.ListPRComments(ctx, "pr1"); len(list) != 1 {
 		t.Fatalf("after replace, comments = %d, want 1", len(list))
 	}
@@ -1866,7 +1867,7 @@ func TestWriteSCMObservationMergeUpdatesFetchedReviewWindow(t *testing.T) {
 	}
 }
 
-func TestWritePRPreservesSCMReviewThreads(t *testing.T) {
+func TestWriteSCMObservationPreservesSCMReviewThreads(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
@@ -1885,11 +1886,9 @@ func TestWritePRPreservesSCMReviewThreads(t *testing.T) {
 	if err := s.WriteSCMObservation(ctx, pr, nil, nil, threads, comments, ports.ReviewWriteReplace); err != nil {
 		t.Fatal(err)
 	}
-	legacyComments := []domain.PullRequestComment{
-		{ID: "c1", Author: "legacy", Body: "duplicate legacy row must not clear thread metadata", CreatedAt: now.Add(time.Second)},
-		{ID: "legacy-only", Author: "legacy", Body: "legacy", CreatedAt: now.Add(time.Second)},
-	}
-	if err := s.WritePR(ctx, domain.PullRequest{URL: pr.URL, SessionID: r.ID, Number: 1, CI: domain.CIPassing, UpdatedAt: now.Add(time.Second)}, nil, legacyComments); err != nil {
+	pr.CI = domain.CIPassing
+	pr.UpdatedAt = now.Add(time.Second)
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1899,20 +1898,20 @@ func TestWritePRPreservesSCMReviewThreads(t *testing.T) {
 	}
 	if gotPR.Provider != "github" || gotPR.Host != "github.com" || gotPR.Repo != "o/r" || gotPR.HeadSHA != "head-1" ||
 		gotPR.MetadataHash != "metadata-v1" || gotPR.CIHash != "ci-v1" || gotPR.ReviewHash != "review-v1" {
-		t.Fatalf("legacy WritePR must preserve SCM-owned metadata and hashes, got %+v", gotPR)
+		t.Fatalf("metadata refresh must preserve SCM-owned metadata and hashes, got %+v", gotPR)
 	}
 	if !gotPR.ObservedAt.Equal(observedAt) || !gotPR.CIObservedAt.Equal(observedAt) || !gotPR.ReviewObservedAt.Equal(observedAt) {
-		t.Fatalf("legacy WritePR must preserve SCM observation timestamps, got observed=%s ci=%s review=%s", gotPR.ObservedAt, gotPR.CIObservedAt, gotPR.ReviewObservedAt)
+		t.Fatalf("metadata refresh must preserve SCM observation timestamps, got observed=%s ci=%s review=%s", gotPR.ObservedAt, gotPR.CIObservedAt, gotPR.ReviewObservedAt)
 	}
 	if gotPR.CI != domain.CIPassing {
-		t.Fatalf("legacy WritePR should still update legacy scalar CI state, got %s", gotPR.CI)
+		t.Fatalf("metadata refresh should still update scalar CI state, got %s", gotPR.CI)
 	}
 	gotThreads, err := s.ListPRReviewThreads(ctx, pr.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(gotThreads) != 1 || gotThreads[0].ThreadID != "t1" || gotThreads[0].SemanticHash != "thread-v1" {
-		t.Fatalf("legacy WritePR must preserve SCM-owned review threads, got %+v", gotThreads)
+		t.Fatalf("metadata refresh must preserve SCM-owned review threads, got %+v", gotThreads)
 	}
 	gotComments, err := s.ListPRComments(ctx, pr.URL)
 	if err != nil {
@@ -1924,11 +1923,7 @@ func TestWritePRPreservesSCMReviewThreads(t *testing.T) {
 	}
 	scmComment, ok := byID["c1"]
 	if !ok || scmComment.ThreadID != "t1" || scmComment.URL != "https://example/comment/c1" || scmComment.Body != "scm" {
-		t.Fatalf("legacy WritePR must not clear SCM comment metadata, got %+v", scmComment)
-	}
-	legacyOnly, ok := byID["legacy-only"]
-	if !ok || legacyOnly.ThreadID != "" {
-		t.Fatalf("legacy-only comment should remain unthreaded, got %+v", legacyOnly)
+		t.Fatalf("metadata refresh must not clear SCM comment metadata, got %+v", scmComment)
 	}
 
 	mergedThreads := []domain.PullRequestReviewThread{{ThreadID: "t1", Path: "main.go", Line: 8, Resolved: true, SemanticHash: "thread-v2", UpdatedAt: now.Add(2 * time.Second)}}
@@ -1953,7 +1948,7 @@ func TestWritePRPreservesSCMReviewThreads(t *testing.T) {
 	}
 }
 
-func TestWritePRReplacesLegacyCommentBodies(t *testing.T) {
+func TestSCMReplacesCommentBodies(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
@@ -1961,10 +1956,10 @@ func TestWritePRReplacesLegacyCommentBodies(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/2", SessionID: r.ID, Number: 2, UpdatedAt: now}
 
-	if err := s.WritePR(ctx, pr, nil, []domain.PullRequestComment{{ID: "legacy", Author: "reviewer", Body: "before", CreatedAt: now}}); err != nil {
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, []domain.PullRequestComment{{ID: "comment", Author: "reviewer", Body: "before", CreatedAt: now}}, ports.ReviewWriteReplace); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WritePR(ctx, pr, nil, []domain.PullRequestComment{{ID: "legacy", Author: "reviewer", Body: "after edit", CreatedAt: now.Add(time.Second)}}); err != nil {
+	if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, []domain.PullRequestComment{{ID: "comment", Author: "reviewer", Body: "after edit", CreatedAt: now.Add(time.Second)}}, ports.ReviewWriteReplace); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ListPRComments(ctx, pr.URL)
@@ -1972,7 +1967,7 @@ func TestWritePRReplacesLegacyCommentBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0].Body != "after edit" || !got[0].CreatedAt.Equal(now.Add(time.Second)) {
-		t.Fatalf("legacy comment replacement did not persist edited row: %+v", got)
+		t.Fatalf("comment replacement did not persist edited row: %+v", got)
 	}
 }
 
@@ -1988,7 +1983,7 @@ func TestCDCTriggersPopulateChangeLog(t *testing.T) {
 	r.Metadata.Prompt = "only metadata changed"
 	_ = s.UpdateSession(ctx, r)
 	// a PR insert logs too.
-	_ = s.WritePR(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: r.UpdatedAt}, nil, nil)
+	_ = s.WriteSCMObservation(ctx, domain.PullRequest{URL: "pr1", SessionID: r.ID, UpdatedAt: r.UpdatedAt}, nil, nil, nil, nil, ports.ReviewWritePreserve)
 
 	evs, err := s.EventsAfter(ctx, 0, 100)
 	if err != nil {

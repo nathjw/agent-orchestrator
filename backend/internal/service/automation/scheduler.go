@@ -22,6 +22,7 @@ const (
 
 // SessionSpawner is the existing user-facing session launch boundary.
 type SessionSpawner interface {
+	LaunchInFlight(domain.SessionID) bool
 	Spawn(context.Context, ports.SpawnConfig) (domain.Session, int, int, error)
 	Kill(context.Context, domain.SessionID) (bool, error)
 }
@@ -159,7 +160,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		if session, ok, lookupErr := store.GetSessionByAutomationRunID(context.WithoutCancel(ctx), run.ID); lookupErr != nil {
 			return errors.Join(spawnErr, lookupErr)
 		} else if ok {
-			if session.AutomationLaunchCompleted {
+			if session.AutomationLaunchCompleted && session.ProvisionState.WithDefault() == domain.SessionProvisionReady {
 				_, markErr := store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 				return errors.Join(spawnErr, markErr)
 			}
@@ -181,6 +182,11 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
 		return errors.Join(spawnErr, releaseErr)
+	}
+	// Async Chat may have returned only a durable queue reservation. Let
+	// reconciliation adopt the launch once the controller drains that queue.
+	if session.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+		return nil
 	}
 	_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 	return err
@@ -220,10 +226,21 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	var problems []error
 	for _, run := range runs {
 		if run.Status == domain.AutomationRunSpawning {
+			expired := run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now)
 			session, ok, lookupErr := store.GetSessionByAutomationRunID(ctx, run.ID)
+			if lookupErr == nil && ok && expired && !session.IsTerminated && session.ProvisionState.IsProvisioning() {
+				// A slow start can outlast the lease. A provisioning row alone
+				// can also survive a failed startup scan with no live owner.
+				if s.spawner != nil && s.spawner.LaunchInFlight(session.ID) {
+					continue
+				}
+				// The controller may have drained the queue and exited the
+				// launch registry between the durable read and the live check.
+				session, ok, lookupErr = store.GetSessionByAutomationRunID(ctx, run.ID)
+			}
 			if lookupErr != nil {
 				problems = append(problems, lookupErr)
-			} else if ok && session.AutomationLaunchCompleted {
+			} else if ok && session.AutomationLaunchCompleted && session.ProvisionState.WithDefault() == domain.SessionProvisionReady {
 				_, lookupErr = store.MarkAutomationRunRunning(ctx, run.ID, session.ID, now)
 				if lookupErr != nil {
 					problems = append(problems, lookupErr)
@@ -232,11 +249,11 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 						problems = append(problems, lookupErr)
 					}
 				}
-			} else if ok && run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now) {
+			} else if ok && expired {
 				if lookupErr = s.rollbackIncompleteLaunch(ctx, store, run, session, now); lookupErr != nil {
 					problems = append(problems, lookupErr)
 				}
-			} else if !ok && run.LeaseExpiresAt != nil && !run.LeaseExpiresAt.After(now) {
+			} else if !ok && expired {
 				// The daemon died between claiming and session creation, and
 				// startup reconciliation ran before the lease expired. Release
 				// the claim so later occurrences are not blocked forever.

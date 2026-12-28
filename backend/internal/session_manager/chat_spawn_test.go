@@ -2137,9 +2137,10 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 
 func TestImplementationProvisionUsesSavedComposerWithoutAssignment(t *testing.T) {
 	launch := &recordingLauncher{}
-	m, _, _ := newChatManager(launch)
+	m, st, _ := newChatManager(launch)
 	cfg := ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: "Implement the change"}
-	rec, brief, err := m.ProvisionImplementation(t.Context(), cfg)
+	rec, _, _, err := m.Spawn(t.Context(), cfg)
+	brief := st.sessions[rec.ID].WorkflowLaunch.Brief
 	if err != nil || rec.ID == "" || brief != buildPrompt(cfg) || len(launch.started) != 1 || len(launch.turns)+len(launch.queued) != 0 {
 		t.Fatal(rec.ID, brief, err, launch.turns, launch.queued)
 	}
@@ -2149,7 +2150,7 @@ func (s *fakeStore) ProvisionWorkflow(ctx context.Context, id domain.SessionID, 
 	s.provisionMu.Lock()
 	defer s.provisionMu.Unlock()
 	rec := s.sessions[id]
-	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil
+	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil && rec.ProvisionState.WithDefault() == domain.SessionProvisionReady
 	rec.WorkflowLaunch.Brief = brief
 	s.sessions[id] = rec
 	if rec.ClientRequestID != "" {

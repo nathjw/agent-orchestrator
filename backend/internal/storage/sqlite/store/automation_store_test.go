@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // Dropping or mis-mapping any definition field in the SQLite boundary must
@@ -206,6 +207,63 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	}
 	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted {
 		t.Fatalf("adopted session = %+v, want completed %q", adopted, created.ID)
+	}
+}
+
+func TestAutomationLaunchRequiresReadyAndReservedWorkflow(t *testing.T) {
+	for _, tc := range []string{"orchestrator", "ready first", "workflow first"} {
+		t.Run(tc, func(t *testing.T) {
+			store := newTestStore(t)
+			seedProject(t, store, "scheduled")
+			ctx, now := t.Context(), time.Now().UTC()
+			rec := sampleRecord("scheduled")
+			rec.Mode, rec.ProvisionState = domain.SessionModeChat, domain.SessionProvisionProvisioning
+			if tc == "orchestrator" {
+				rec.Kind = domain.KindOrchestrator
+			} else {
+				var err error
+				rec.WorkflowRef, rec.WorkflowLaunch, err = store.ResolveRootWorkflow(ctx, rec.ProjectID, rec.Kind, "", workflow.Selection{Harness: string(rec.Harness)})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			runID := domain.AutomationRunID("run-1")
+			rec.AutomationRunID = &runID
+			if _, err := store.CreateAutomation(ctx, domain.Automation{ID: "automation-1", ProjectID: rec.ProjectID, DisplayName: "Triage", Prompt: "Review", Kind: rec.Kind, RRuleText: "FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.CreateAutomationRun(ctx, domain.AutomationRun{ID: runID, AutomationID: "automation-1", ScheduledFor: now, Status: domain.AutomationRunSpawning, CreatedAt: now, UpdatedAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			created, _, err := store.CreateAutomationSession(ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(want bool) {
+				t.Helper()
+				got, ok, err := store.GetSessionByAutomationRunID(ctx, runID)
+				if err != nil || !ok || got.AutomationLaunchCompleted != want {
+					t.Fatalf("completed=%v want=%v found=%v err=%v", got.AutomationLaunchCompleted, want, ok, err)
+				}
+			}
+			reserve := func() {
+				if err := store.ProvisionWorkflow(ctx, created.ID, "Review", true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc == "workflow first" {
+				reserve()
+			}
+			check(false)
+			if _, err = store.SetSessionProvisionState(ctx, created.ID, domain.SessionProvisionReady, "", now); err != nil {
+				t.Fatal(err)
+			}
+			if tc == "ready first" {
+				check(false)
+				reserve()
+			}
+			check(true)
+		})
 	}
 }
 

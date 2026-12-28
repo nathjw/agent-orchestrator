@@ -81,10 +81,10 @@ func TestInterruptedQueueLeadHumanContinuation(t *testing.T) {
 			}
 			s.d.Runtime = rt
 			sweep(t, s, 1)
-			require.Zero(t, rt.merges)
+			require.Zero(t, rt.readyCalls)
 			rt.ready[i.ID] = true
 			sweep(t, s, 1)
-			require.Zero(t, rt.merges)
+			require.Zero(t, rt.readyCalls)
 			require.Zero(t, rt.resumes)
 		})
 	}

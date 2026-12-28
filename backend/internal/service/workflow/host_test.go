@@ -35,7 +35,7 @@ func liveHost(h *harness, session *observedSessions, sink ports.AgentMessenger, 
 	engine := core.New(core.Deps{Store: h.Store, Sessions: h.Store, Projects: h.Store, PRs: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
 	review := reviews.New(engine, h.Store, opts...)
 	l := lifecycle.New(h.Store, sink, lifecycle.WithNotificationSink(notify.New(notify.Deps{Store: h.Store})))
-	host := &Host{Coordinator: h.Coordinator, Lifecycle: l, Auto: autoreview.New(h.Store, review, autoreview.Config{Clock: clock}), Review: review, Merge: &workqueue.TaskMergeService{Store: h.Store, Runtime: workqueue.SessionRuntime{Store: h.Store, Sessions: session, FeedbackReady: l.ReviewFeedbackReady, Reviews: review}}}
+	host := &Host{Coordinator: h.Coordinator, Lifecycle: l, Auto: autoreview.New(h.Store, clock), Review: review, Merge: &workqueue.TaskMergeService{Store: h.Store, Runtime: workqueue.SessionRuntime{Store: h.Store, Sessions: session, FeedbackReady: l.ReviewFeedbackReady, Reviews: review}}}
 	l.SetWorkflowObserver(host.capture)
 	return host
 }
@@ -150,10 +150,6 @@ func TestLiveImplementationDirect(t *testing.T) {
 	pr.HeadSHA, pr.CI, pr.UpdatedAt = "B", domain.CIPassing, h.now
 	sessions.current.PRs[0].HeadSHA = "B"
 	must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-	_, err = host.Auto.EvaluateSession(h.ctx, rec.ID)
-	must(t, err)
-	_, err = host.Review.TriggerAuto(h.ctx, rec.ID, domain.ReviewerClaudeCode)
-	must(t, err)
 	if launcher.launches != 0 {
 		t.Fatal("legacy review")
 	}

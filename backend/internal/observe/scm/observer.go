@@ -23,8 +23,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 const (
@@ -775,10 +773,6 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			lifecycleCtx, cancel := ctx, context.CancelFunc(func() {})
 			if !prepared.PR.Merged && !prepared.PR.Closed {
 				lifecycleCtx, cancel = context.WithTimeout(ctx, o.lifecycleTimeout)
-			}
-			if !pr.Closed && !pr.Merged && local.URL == "" {
-				f := workflow.Opened(workflow.Revision(nil, "cycle", string(subj.session.ID)), pr.URL, pr.HeadSHA, pr.BaseSHA)
-				shadow.Compare(f, "opened", f.Check)
 			}
 			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)
 			cancel()

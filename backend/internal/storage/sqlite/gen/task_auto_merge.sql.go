@@ -7,9 +7,37 @@ package gen
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+const directTaskAutoMerge = `-- name: DirectTaskAutoMerge :one
+SELECT task_auto_merge.task_id, task_auto_merge.enabled, task_auto_merge.revision, task_auto_merge.state, task_auto_merge.reason,
+       EXISTS(SELECT 1 FROM pr WHERE session_id=task_auto_merge.task_id AND is_merged=1)
+       AND NOT EXISTS(SELECT 1 FROM pr WHERE session_id=task_auto_merge.task_id AND is_merged=0) AS all_merged
+FROM task_auto_merge WHERE task_id=?
+`
+
+type DirectTaskAutoMergeRow struct {
+	TaskAutoMerge TaskAutoMerge
+	AllMerged     sql.NullBool
+}
+
+// Keep status separate from consent. A later attached PR reopens the wait.
+func (q *Queries) DirectTaskAutoMerge(ctx context.Context, taskID string) (DirectTaskAutoMergeRow, error) {
+	row := q.db.QueryRowContext(ctx, directTaskAutoMerge, taskID)
+	var i DirectTaskAutoMergeRow
+	err := row.Scan(
+		&i.TaskAutoMerge.TaskID,
+		&i.TaskAutoMerge.Enabled,
+		&i.TaskAutoMerge.Revision,
+		&i.TaskAutoMerge.State,
+		&i.TaskAutoMerge.Reason,
+		&i.AllMerged,
+	)
+	return i, err
+}
 
 const getTaskAutoMerge = `-- name: GetTaskAutoMerge :one
 SELECT task_id, enabled, revision, state, reason FROM task_auto_merge WHERE task_id=?
@@ -26,39 +54,6 @@ func (q *Queries) GetTaskAutoMerge(ctx context.Context, taskID string) (TaskAuto
 		&i.Reason,
 	)
 	return i, err
-}
-
-const listTaskAutoMerge = `-- name: ListTaskAutoMerge :many
-SELECT task_id, enabled, revision, state, reason FROM task_auto_merge WHERE enabled=TRUE
-`
-
-func (q *Queries) ListTaskAutoMerge(ctx context.Context) ([]TaskAutoMerge, error) {
-	rows, err := q.db.QueryContext(ctx, listTaskAutoMerge)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []TaskAutoMerge{}
-	for rows.Next() {
-		var i TaskAutoMerge
-		if err := rows.Scan(
-			&i.TaskID,
-			&i.Enabled,
-			&i.Revision,
-			&i.State,
-			&i.Reason,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listTaskAutoMergeWork = `-- name: ListTaskAutoMergeWork :many
@@ -132,27 +127,6 @@ func (q *Queries) ListTaskAutoMergeWork(ctx context.Context, taskID domain.Sessi
 		return nil, err
 	}
 	return items, nil
-}
-
-const observeTaskAutoMerge = `-- name: ObserveTaskAutoMerge :exec
-UPDATE task_auto_merge SET state=?,reason=? WHERE task_id=? AND revision=? AND enabled=TRUE
-`
-
-type ObserveTaskAutoMergeParams struct {
-	State    string
-	Reason   string
-	TaskID   string
-	Revision int64
-}
-
-func (q *Queries) ObserveTaskAutoMerge(ctx context.Context, arg ObserveTaskAutoMergeParams) error {
-	_, err := q.db.ExecContext(ctx, observeTaskAutoMerge,
-		arg.State,
-		arg.Reason,
-		arg.TaskID,
-		arg.Revision,
-	)
-	return err
 }
 
 const setTaskAutoMerge = `-- name: SetTaskAutoMerge :exec

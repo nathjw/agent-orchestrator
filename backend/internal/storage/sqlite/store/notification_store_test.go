@@ -668,8 +668,8 @@ func TestNotificationStore_ReconcileAppliesFullReadyToMergePredicate(t *testing.
 			pr.URL = prURL
 			pr.SessionID = sess.ID
 			pr.UpdatedAt = now
-			if err := s.WritePR(ctx, pr, nil, tt.comments); err != nil {
-				t.Fatalf("WritePR: %v", err)
+			if err := s.WriteSCMObservation(ctx, pr, nil, nil, nil, tt.comments, ports.ReviewWriteReplace); err != nil {
+				t.Fatalf("WriteSCMObservation: %v", err)
 			}
 			rec := domain.NotificationRecord{
 				ID: "ntf_ready", SessionID: sess.ID, ProjectID: sess.ProjectID, PRURL: prURL,

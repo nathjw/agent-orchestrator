@@ -483,9 +483,9 @@ func TestItemChecksReuseLeadOnlyWithinReadPass(t *testing.T) {
 	}
 	store := &countingLeadStore{}
 	store.reviews = []domain.CurrentHeadReviewRun{{PRURL: "pr", Status: domain.ReviewRunRunning}}
-	svc := New(Deps{Runtime: SessionRuntime{Sessions: sessions, Store: store}})
+	runtime := SessionRuntime{Sessions: sessions, Store: store}
 	item := domain.WorkQueueItem{ID: "item", LeadSessionID: "lead", Settings: domain.WorkQueueSettings{AutoMerge: true}}
-	checks := svc.itemChecks()
+	checks := &leadChecks{SessionRuntime: runtime}
 	if ready, err := checks.MergeReady(t.Context(), item); err != nil || ready {
 		t.Fatal(ready, err)
 	}
@@ -501,7 +501,8 @@ func TestItemChecksReuseLeadOnlyWithinReadPass(t *testing.T) {
 	// A new pass and the real provider guard must both see changed facts.
 	store.reviews = nil
 	sessions.task.AutoReviewEnabled = false
-	for _, fresh := range []itemChecks{svc.itemChecks(), svc.d.Runtime} {
+	for range 2 {
+		fresh := &leadChecks{SessionRuntime: runtime}
 		if ready, err := fresh.MergeReady(t.Context(), item); err != nil || !ready {
 			t.Fatal(ready, err)
 		}

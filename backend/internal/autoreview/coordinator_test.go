@@ -2,15 +2,10 @@ package autoreview
 
 import (
 	"context"
-	"fmt"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 type fakeStore struct {
@@ -23,9 +18,6 @@ type fakeStore struct {
 func (f *fakeStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
 	return f.session, true, nil
 }
-func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
-	return []domain.SessionRecord{f.session}, nil
-}
 func (f *fakeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
 	return f.project, true, nil
 }
@@ -36,24 +28,7 @@ func (f *fakeStore) ListReviewRunsBySession(context.Context, domain.SessionID) (
 	return f.runs, nil
 }
 
-type fakeTrigger struct {
-	session domain.SessionID
-	calls   int
-	harness domain.ReviewerHarness
-	result  reviewcore.TriggerResult
-}
-
-func (f *fakeTrigger) TriggerAuto(_ context.Context, id domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
-	f.calls++
-	f.session = id
-	f.harness = harness
-	if f.result.Reviews != nil || f.result.Runs != nil || f.result.SkipReason != "" {
-		return f.result, nil
-	}
-	return reviewcore.TriggerResult{Created: true}, nil
-}
-
-func TestEvaluateSessionEligibility(t *testing.T) {
+func TestCollectEligibility(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name   string
@@ -121,16 +96,15 @@ func TestEvaluateSessionEligibility(t *testing.T) {
 			if tt.mutate != nil {
 				tt.mutate(store)
 			}
-			trigger := &fakeTrigger{}
-			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
+			result, err := New(store, func() time.Time { return now }).Collect(context.Background(), "s1")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.Triggered != tt.want || (trigger.calls == 1) != tt.want {
-				t.Fatalf("triggered=%v calls=%d, want %v (reason=%s)", result.Triggered, trigger.calls, tt.want, result.Reason)
+			if result.Decision.ShouldTrigger() != tt.want {
+				t.Fatalf("decision=%+v want %v", result.Decision, tt.want)
 			}
-			if tt.want && trigger.harness != domain.ReviewerCodex {
-				t.Fatalf("harness=%q, want codex", trigger.harness)
+			if tt.want && result.Harness != domain.ReviewerCodex {
+				t.Fatalf("harness=%q, want codex", result.Harness)
 			}
 		})
 	}
@@ -188,7 +162,7 @@ func TestExistingHeadReasonCapsFailedAutoRetriesPerHead(t *testing.T) {
 	}
 }
 
-func TestEvaluateSessionRoutesSoleRunningReviewThroughEngine(t *testing.T) {
+func TestCollectRoutesSoleRunningReviewThroughEngine(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	running := domain.ReviewRun{PRURL: "pr1", TargetSHA: "sha1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunRunning, CreatedAt: now}
 	store := &fakeStore{
@@ -197,44 +171,19 @@ func TestEvaluateSessionRoutesSoleRunningReviewThroughEngine(t *testing.T) {
 		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
 		runs:    []domain.ReviewRun{running},
 	}
-	trigger := &fakeTrigger{result: reviewcore.TriggerResult{
-		Reviews: []reviewcore.PRReviewState{{PRURL: "pr1", TargetSHA: "sha1", Status: reviewcore.ReviewStateRunning}},
-		Runs:    []domain.ReviewRun{running},
-	}}
-
-	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
-	if err != nil {
-		t.Fatal(err)
+	c := New(store, func() time.Time { return now })
+	s, err := c.Collect(t.Context(), "s1")
+	if err != nil || !s.Decision.Running || len(s.Decision.Targets) != 0 {
+		t.Fatal(s, err)
 	}
-	if trigger.calls != 1 || result.Triggered || result.Reason != "review_running" {
-		t.Fatalf("result=%+v calls=%d, want reconciled running skip", result, trigger.calls)
+	store.runs[0].Status = domain.ReviewRunCancelled
+	s, err = c.Collect(t.Context(), "s1")
+	if err != nil || s.Decision.ShouldTrigger() || s.Decision.Reason != "cancelled_same_sha" {
+		t.Fatal(s, err)
 	}
 }
 
-func TestEvaluateSessionReportsCancelledAfterStaleRunningReconciliation(t *testing.T) {
-	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	store := &fakeStore{
-		session: domain.SessionRecord{ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}},
-		project: domain.ProjectRecord{ID: "p1"},
-		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
-		runs:    []domain.ReviewRun{{PRURL: "pr1", TargetSHA: "sha1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunRunning}},
-	}
-	cancelled := domain.ReviewRun{PRURL: "pr1", TargetSHA: "sha1", Harness: domain.ReviewerCodex, Status: domain.ReviewRunCancelled}
-	trigger := &fakeTrigger{result: reviewcore.TriggerResult{
-		Reviews: []reviewcore.PRReviewState{{PRURL: "pr1", TargetSHA: "sha1", Status: reviewcore.ReviewStateNeedsReview}},
-		Runs:    []domain.ReviewRun{cancelled},
-	}}
-
-	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if trigger.calls != 1 || result.Triggered || result.Reason != "cancelled_same_sha" {
-		t.Fatalf("result=%+v calls=%d, want cancelled_same_sha", result, trigger.calls)
-	}
-}
-
-func TestEvaluateSessionReviewerHarnessPrecedence(t *testing.T) {
+func TestCollectReviewerHarnessPrecedence(t *testing.T) {
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name     string
@@ -258,75 +207,13 @@ func TestEvaluateSessionReviewerHarnessPrecedence(t *testing.T) {
 			if tt.project != "" {
 				store.project.Config.Reviewers = []domain.ReviewerConfig{{Harness: tt.project}}
 			}
-			trigger := &fakeTrigger{}
-			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
-			if err != nil || !result.Triggered {
+			result, err := New(store, func() time.Time { return now }).Collect(context.Background(), "s1")
+			if err != nil || !result.Decision.ShouldTrigger() {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
-			if trigger.harness != tt.expected {
-				t.Fatalf("harness=%q, want %q", trigger.harness, tt.expected)
+			if result.Harness != tt.expected {
+				t.Fatalf("harness=%q, want %q", result.Harness, tt.expected)
 			}
 		})
 	}
-}
-
-func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
-	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	store := &fakeStore{
-		session: domain.SessionRecord{ID: "s1", ProjectID: "p1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: true, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Minute)}},
-		project: domain.ProjectRecord{ID: "p1"},
-		prs:     []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha1"}},
-	}
-	synctest.Test(t, func(t *testing.T) {
-		trigger := &fakeTrigger{}
-		ctx, cancel := context.WithCancel(t.Context())
-		const interval = time.Second
-		done := New(store, trigger, Config{Clock: func() time.Time { return now }, SweepInterval: interval}).Start(ctx)
-
-		// Let several sweeps complete without a test goroutine consuming
-		// notifications. Inspect the recorded calls only after shutdown.
-		time.Sleep(3 * interval)
-		synctest.Wait()
-		cancel()
-		<-done
-		if trigger.calls != 0 {
-			t.Fatalf("got %d calls, last session %q, want no independent starts", trigger.calls, trigger.session)
-		}
-	})
-}
-
-// Exercise the historical policy only in parity tests.
-func (c *Coordinator) exerciseReviewPolicy(ctx context.Context, id domain.SessionID) (Result, error) {
-	s, err := c.Collect(ctx, id)
-	if err != nil {
-		return Result{}, err
-	}
-	if s.WorkflowRef != "" {
-		return Result{Reason: "workflow_owned"}, nil
-	}
-	decision, prs, harness := s.Decision, s.PRs, s.Harness
-	f := s.ReviewEvidence(nil, false)[0]
-	legacy := workflow.Check{State: workflow.Blocked, Reason: decision.Reason}
-	if decision.ShouldTrigger() {
-		legacy.State = workflow.Ready
-	}
-	heads := map[string]string{}
-	for _, target := range decision.Targets {
-		heads[target.URL] = target.SHA
-	}
-	shadow.Review(f, legacy, heads, s.Now, s.Due)
-	if !decision.ShouldTrigger() {
-		return Result{Reason: decision.Reason}, nil
-	}
-	result, err := c.reviews.TriggerAuto(ctx, id, harness)
-	if err != nil {
-		return Result{}, fmt.Errorf("trigger auto review for %s: %w", id, err)
-	}
-	if result.SkipReason != "" {
-		return Result{Reason: result.SkipReason}, nil
-	}
-	if !result.Created {
-		return Result{Reason: triggerResultReason(prs, result, harness)}, nil
-	}
-	return Result{Triggered: true, Reason: "triggered"}, nil
 }

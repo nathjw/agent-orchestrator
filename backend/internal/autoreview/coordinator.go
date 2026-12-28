@@ -1,11 +1,10 @@
-// Package autoreview decides when the daemon may automatically review a
+// Package autoreview collects workflow evidence for a
 // worker's current pull-request heads.
 package autoreview
 
 import (
 	"cmp"
 	"context"
-	"log/slog"
 	"slices"
 	"time"
 
@@ -18,8 +17,6 @@ const (
 	// DefaultIdleThreshold is how long a worker must remain idle before an
 	// automatic review may start.
 	DefaultIdleThreshold = time.Minute
-	// DefaultSweepInterval is the cadence for reevaluating live sessions.
-	DefaultSweepInterval = time.Minute
 	// autoReviewFailedRetryLimit bounds retries for the same current PR head.
 	autoReviewFailedRetryLimit = domain.AutoReviewFailedRetryLimit
 )
@@ -28,73 +25,35 @@ const (
 // the coordinator.
 type Store interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
-	ListAllSessions(context.Context) ([]domain.SessionRecord, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error)
 	ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error)
 }
 
-// Trigger starts a source-tagged automatic review through the normal review
-// engine.
-type Trigger interface {
-	TriggerAuto(context.Context, domain.SessionID, domain.ReviewerHarness) (reviewcore.TriggerResult, error)
+// Collector reads review policy and current targets without starting reviews.
+type Collector struct {
+	store Store
+	clock func() time.Time
 }
 
-// Result describes whether an evaluation started a review and why it skipped
-// or triggered.
-type Result struct {
-	Triggered bool
-	Reason    string
-}
-
-// Coordinator evaluates auto-review policy and owns the periodic sweep.
-type Coordinator struct {
-	store         Store
-	reviews       Trigger
-	clock         func() time.Time
-	idleThreshold time.Duration
-	sweepInterval time.Duration
-	logger        *slog.Logger
-}
-
-// Config customizes coordinator timing and logging.
-type Config struct {
-	Clock         func() time.Time
-	IdleThreshold time.Duration
-	SweepInterval time.Duration
-	Logger        *slog.Logger
-}
-
-// New constructs an auto-review coordinator.
-func New(store Store, reviews Trigger, cfg Config) *Coordinator {
-	c := &Coordinator{store: store, reviews: reviews, clock: cfg.Clock, idleThreshold: cfg.IdleThreshold, sweepInterval: cfg.SweepInterval, logger: cfg.Logger}
-	if c.clock == nil {
-		c.clock = time.Now
+func New(store Store, clock func() time.Time) *Collector {
+	if clock == nil {
+		clock = time.Now
 	}
-	if c.idleThreshold <= 0 {
-		c.idleThreshold = DefaultIdleThreshold
-	}
-	if c.sweepInterval <= 0 {
-		c.sweepInterval = DefaultSweepInterval
-	}
-	if c.logger == nil {
-		c.logger = slog.Default()
-	}
-	return c
+	return &Collector{store: store, clock: clock}
 }
 
-// Snapshot contains the actual clock sample and the exact reads used by legacy.
+// Snapshot contains the actual clock sample and the corresponding review facts.
 type Snapshot struct {
-	WorkflowRef string
-	Worker      domain.SessionID
-	Harness     domain.ReviewerHarness
-	PRs         []domain.PullRequest
-	Runs        []domain.ReviewRun
-	Decision    ReviewDecision
-	Now, Due    time.Time
+	Worker   domain.SessionID
+	Harness  domain.ReviewerHarness
+	PRs      []domain.PullRequest
+	Runs     []domain.ReviewRun
+	Decision ReviewDecision
+	Now, Due time.Time
 }
 
-func (c *Coordinator) Collect(ctx context.Context, id domain.SessionID) (s Snapshot, err error) {
+func (c *Collector) Collect(ctx context.Context, id domain.SessionID) (s Snapshot, err error) {
 	s.Worker = id
 	skip := func(reason string) (Snapshot, error) { s.Decision.Reason = reason; return s, nil }
 	session, ok, err := c.store.GetSession(ctx, id)
@@ -104,12 +63,11 @@ func (c *Coordinator) Collect(ctx context.Context, id domain.SessionID) (s Snaps
 		}
 		return s, err
 	}
-	s.WorkflowRef = session.WorkflowRef
 	s.Now = c.clock()
 	if !session.Activity.LastActivityAt.IsZero() {
-		s.Due = session.Activity.LastActivityAt.Add(c.idleThreshold)
+		s.Due = session.Activity.LastActivityAt.Add(DefaultIdleThreshold)
 	}
-	if reason := SessionGate(session, s.Now, c.idleThreshold); reason != "" {
+	if reason := SessionGate(session, s.Now, DefaultIdleThreshold); reason != "" {
 		return skip(reason)
 	}
 	project, ok, err := c.store.GetProject(ctx, string(session.ProjectID))
@@ -213,11 +171,6 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 	return []workflow.Fact{workflow.Evidence("ao.reviewBatch", check, worker.Identity, append(heads, worker)...)}
 }
 
-// EvaluateSession leaves automatic dispatch to the workflow that owns the root.
-func (c *Coordinator) EvaluateSession(context.Context, domain.SessionID) (Result, error) {
-	return Result{Reason: "workflow_owned"}, nil
-}
-
 type ReviewHead struct{ URL, SHA string }
 type ReviewDecision struct {
 	Targets []ReviewHead
@@ -225,7 +178,7 @@ type ReviewDecision struct {
 	Reason  string
 }
 
-// Running panels still enter TriggerAuto for reconciliation. The specialist
+// Running panels need reconciliation even without a new head. The specialist
 // rechecks drafts, feedback and the precise target set before launch.
 func (d ReviewDecision) ShouldTrigger() bool { return d.Running || len(d.Targets) > 0 }
 
@@ -269,26 +222,6 @@ func PlanReview(prs []domain.PullRequest, runs []domain.ReviewRun, harness domai
 	}
 	decision.Reason = reason
 	return decision
-}
-
-func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResult, harness domain.ReviewerHarness) string {
-	for _, state := range result.Reviews {
-		if state.Status == reviewcore.ReviewStateRunning {
-			return "review_running"
-		}
-	}
-	runs := make([]domain.ReviewRun, 0, len(result.Runs))
-	for _, run := range result.Runs {
-		if run.ParentRunID == "" && (run.Harness == harness || run.Harness == "") {
-			runs = append(runs, run)
-		}
-	}
-	for _, pr := range prs {
-		if blocked := existingHeadReason(runs, pr.URL, pr.HeadSHA); blocked != "" {
-			return blocked
-		}
-	}
-	return "planner_up_to_date"
 }
 
 func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string {
@@ -367,35 +300,4 @@ func SessionGate(session domain.SessionRecord, now time.Time, threshold time.Dur
 		return "idle_threshold_not_met"
 	}
 	return ""
-}
-
-// Sweep only reconciles existing native panels and independent PR Review.
-// The live workflow consumes Collect and owns every new automatic request.
-func (c *Coordinator) Sweep(ctx context.Context) error {
-	if panels, ok := c.reviews.(interface{ ReconcileReviewPanels(context.Context) error }); ok {
-		return panels.ReconcileReviewPanels(ctx)
-	}
-	return nil
-}
-
-// Start reconciles previously admitted panels on the configured cadence
-// until ctx is cancelled.
-func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(c.sweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := c.Sweep(ctx); err != nil {
-					c.logger.Error("auto-review: sweep failed", "err", err)
-				}
-			}
-		}
-	}()
-	return done
 }

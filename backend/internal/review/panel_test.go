@@ -1090,7 +1090,7 @@ func TestImplementationNativePanelWithoutNewTargets(t *testing.T) {
 	}
 	before := len(launcher.specs)
 	for range 2 {
-		out, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: root.Run.Harness, Expected: &AutoBatch{ReconcileOnly: true}})
+		out, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: root.Run.Harness, Expected: &AutoBatch{EffectKey: "reconcile", PanelBatchID: root.Run.BatchID, ReconcileOnly: true}})
 		if err != nil || out.Created || out.SkipReason != "panel_reconciled" {
 			t.Fatal(err, out.SkipReason)
 		}

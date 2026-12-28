@@ -84,7 +84,7 @@ type ReviewRun struct {
 	PanelDispatched bool            `json:"panelDispatched,omitempty"`
 	Harness         ReviewerHarness `json:"harness"`
 	// TriggerSource records whether this pass was requested by a user, by an
-	// AO agent session through the CLI, or by the daemon auto-review coordinator.
+	// AO agent session through the CLI, or by the Implementation workflow.
 	TriggerSource   ReviewTriggerSource `json:"triggerSource" enum:"manual,agent,auto"`
 	PRURL           string              `json:"prUrl"`
 	WorkflowBaseSHA string              `json:"-"`

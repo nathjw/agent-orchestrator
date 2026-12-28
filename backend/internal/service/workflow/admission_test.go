@@ -276,7 +276,7 @@ func testReviewAdmission(t *testing.T, scenario string) {
 	bind := func(prs core.PRs, store core.Store) {
 		engine := core.New(core.Deps{Store: store, Sessions: h.Store, PRs: prs, Projects: h.Store, Clock: clock, Launcher: launcher, FeedbackCheck: func(context.Context, domain.PullRequest) error { return nil }})
 		a.Review = reviews.New(engine, h.Store)
-		a.Auto = autoreview.New(h.Store, a.Review, autoreview.Config{Clock: clock})
+		a.Auto = autoreview.New(h.Store, clock)
 	}
 	bind(h.Store, h.Store)
 	h.candidates(a, "A")
@@ -293,7 +293,7 @@ func testReviewAdmission(t *testing.T, scenario string) {
 			t.Fatal("gate unavailable")
 		}
 	case "read error":
-		a.Auto = autoreview.New(failedReviewRead{h.Store}, a.Review, autoreview.Config{Clock: clock})
+		a.Auto = autoreview.New(failedReviewRead{h.Store}, clock)
 	case "uncertain insert":
 		bind(h.Store, uncertainReviewInsert{h.Store, dispatch.ErrPaused})
 	}

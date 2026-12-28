@@ -302,6 +302,9 @@ func (f *fakeStore) SetSessionProvisionState(_ context.Context, id domain.Sessio
 		return false, nil
 	}
 	rec.ProvisionState = state
+	if state == domain.SessionProvisionReady && rec.AutomationRunID != nil {
+		rec.AutomationLaunchCompleted = true
+	}
 	rec.ProvisionError = message
 	rec.UpdatedAt = now
 	f.sessions[id] = rec

@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -13,76 +11,20 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
-// TaskMergeStore persists direct-task merge policy and reconciliation observations.
+// TaskMergeStore reads direct-task merge policy and session guards.
 type TaskMergeStore interface {
 	TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
-	SetTaskAutoMerge(context.Context, domain.SessionID, bool, int64) (domain.TaskAutoMerge, error)
-	ListTaskAutoMerge(context.Context) ([]domain.TaskAutoMerge, error)
-	ObserveTaskAutoMerge(context.Context, domain.TaskAutoMerge, string, string) error
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
-// taskMergePendingError carries a final guard failure back to reconciliation.
-// It is a pending status reason, not a failed attempt to persist an observation.
-type taskMergePendingError struct{ error }
-
-func (e taskMergePendingError) Unwrap() error { return e.error }
-
 var errTaskMergeHeld = errors.New("auto merge blocked")
 
-// TaskMergeService owns only direct-task policies. Queue ownership is resolved
+// TaskMergeService guards direct and queued workflow merges. Ownership is resolved
 // again at the mutation boundary, including completed queue follow-up cycles.
 type TaskMergeService struct {
 	DispatchGate *dispatch.Gate
 	Store        TaskMergeStore
 	Runtime      SessionRuntime
-}
-
-// Start reconciles direct-task merge policies until cancellation and signals when stopped.
-func (s *TaskMergeService) Start(ctx context.Context) <-chan struct{} {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			if err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
-				slog.WarnContext(ctx, "task auto merge", "error", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return done
-}
-
-// Reconcile evaluates each enabled policy and persists its current merge status.
-func (s *TaskMergeService) Reconcile(ctx context.Context) error {
-	if !s.DispatchGate.Enter() {
-		return nil
-	}
-	defer s.DispatchGate.Leave()
-	policies, err := s.Store.ListTaskAutoMerge(ctx)
-	if err != nil {
-		return err
-	}
-	for _, p := range policies {
-		state, reason, err := s.reconcileTask(ctx, p)
-		if err != nil {
-			state, reason = "blocked", err.Error()
-			var pending taskMergePendingError
-			if errors.As(err, &pending) {
-				state = "pending"
-			}
-		}
-		if e := s.Store.ObserveTaskAutoMerge(ctx, p, state, reason); e != nil {
-			return e
-		}
-	}
-	return nil
 }
 
 func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAutoMerge) (domain.SessionRecord, error) {
@@ -225,33 +167,6 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 	}
 	return task, nil
 }
-func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoMerge) (string, string, error) {
-	rec, _, err := s.Store.GetSession(ctx, p.TaskID)
-	if err != nil {
-		return "", "", err
-	}
-	current, err := s.Store.TaskAutoMerge(ctx, p.TaskID)
-	if err != nil {
-		return "", "", err
-	}
-	if !workflow.Consent(p.Revision, current).OK() {
-		return "blocked", "Managed by the work queue or setting changed", nil
-	}
-	// Completion is an observation of tracked PR facts, not admission to new
-	// execution. Closing or stopping the task after merge cannot undo it.
-	task, err := s.Runtime.Sessions.Get(ctx, p.TaskID)
-	if err != nil {
-		return "", "", err
-	}
-	if workflow.AllMerged(task.PRs) {
-		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
-	}
-	if rec.WorkflowRef == "" {
-		return "blocked", "Check Implementation workflow ownership before merging", nil
-	}
-	return "pending", "Waiting for workflow merge guards", nil
-}
-
 func (s *TaskMergeService) directGuard(ctx context.Context, p domain.TaskAutoMerge, pr domain.PRFacts) error {
 	if _, err := s.permitted(ctx, p); err != nil {
 		return err

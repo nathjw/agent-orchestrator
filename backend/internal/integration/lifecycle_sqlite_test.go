@@ -24,7 +24,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
-	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
@@ -182,7 +181,6 @@ type stack struct {
 	sm    *sessionsvc.Service
 	mgr   *sessionmanager.Manager
 	lcm   *lifecycle.Manager
-	prm   *prsvc.Manager
 	rt    *stubRuntime
 	ws    *stubWorkspace
 	msg   *captureMessenger
@@ -209,13 +207,12 @@ func newStack(t *testing.T) *stack {
 	}
 	msg := &captureMessenger{}
 	lcm := lifecycle.New(store, msg)
-	prm := prsvc.New(prsvc.Deps{Writer: store, Lifecycle: lcm})
 	rt := &stubRuntime{}
 	ws := &stubWorkspace{}
 	mgr := sessionmanager.New(sessionmanager.Deps{Runtime: rt, Agents: stubAgents{}, Workspace: ws, Store: store, Messenger: msg, Lifecycle: lcm, LookPath: func(string) (string, error) { return "/usr/bin/true", nil }})
 	lcm.SetCompletionTerminator(mgr)
 	sm := sessionsvc.New(mgr, store)
-	return &stack{store: store, sm: sm, mgr: mgr, lcm: lcm, prm: prm, rt: rt, ws: ws, msg: msg}
+	return &stack{store: store, sm: sm, mgr: mgr, lcm: lcm, rt: rt, ws: ws, msg: msg}
 }
 
 func TestDelegateEndpointDoesNotDependOnCodexDeviceReconciliation(t *testing.T) {
@@ -342,7 +339,7 @@ func TestMergedPRWorkflowArchivesOnlyWhenOptedIn(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "https://github.com/org/mer/pull/1", Number: 1, Closed: true, Merged: true}); err != nil {
+			if err := st.store.WriteSCMObservation(ctx, domain.PullRequest{SessionID: sess.ID, UpdatedAt: time.Now(), URL: "https://github.com/org/mer/pull/1", Number: 1, Closed: true, Merged: true}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				t.Fatal(err)
 			}
 			task, ok, err := st.store.GetTaskWorkflow(ctx, sess.ID)
@@ -391,7 +388,7 @@ func TestSpawnPRKillRoundTrip(t *testing.T) {
 	if !ok || rec.Metadata.RuntimeHandleID != "h1" || rec.IsTerminated {
 		t.Fatalf("post-spawn row wrong: %+v", rec)
 	}
-	if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, CI: domain.CIFailing, Checks: []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}}); err != nil {
+	if err := st.store.WriteSCMObservation(ctx, domain.PullRequest{SessionID: sess.ID, UpdatedAt: time.Now(), URL: "pr1", Number: 1, CI: domain.CIFailing}, []domain.PullRequestCheck{{CreatedAt: time.Now(), Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}}, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.sm.Get(ctx, sess.ID)
@@ -543,7 +540,7 @@ func TestCDCPollerReceivesSessionAndPREvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, Review: domain.ReviewApproved}); err != nil {
+	if err := st.store.WriteSCMObservation(ctx, domain.PullRequest{SessionID: sess.ID, UpdatedAt: time.Now(), URL: "pr1", Number: 1, Review: domain.ReviewApproved}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	if err := poller.Poll(ctx); err != nil {

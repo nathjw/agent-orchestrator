@@ -12,12 +12,40 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+func TestSCMObservation_TerminalNotificationSurvivesOutputScanFailure(t *testing.T) {
+	st := newFakeStore()
+	sink := &fakeNotificationSink{}
+	m := New(st, nil, WithNotificationSink(sink))
+	rec := working("mer-1")
+	// A regular file in the path fails even when the tests run as root.
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rec.Metadata.ArtifactDir = filepath.Join(file, "artifacts")
+	st.sessions[rec.ID] = rec
+	if err := m.ReconcileSessionOutputType(t.Context(), rec.ID); err == nil {
+		t.Fatal("expected artifact scan failure")
+	}
+	const url = "https://github.com/o/r/pull/2"
+	obs := ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: url, Number: 2, Merged: true}}
+	if err := m.ApplySCMObservation(t.Context(), rec.ID, obs); err != nil {
+		t.Fatal(err)
+	}
+	if len(sink.intents) != 1 || sink.intents[0].Type != domain.NotificationPRMerged || sink.intents[0].PRURL != url {
+		t.Fatalf("merge notification = %+v", sink.intents)
+	}
+	if len(sink.resolutions) != 1 || sink.resolutions[0].Type != domain.NotificationReadyToMerge || sink.resolutions[0].PRURL != url {
+		t.Fatalf("ready notification resolutions = %+v", sink.resolutions)
+	}
+}
+
 func TestApplyPRObservation_PersistsPROutputType(t *testing.T) {
 	m, st, _ := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1"}}
 
-	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1"}); err != nil {
+	if err := m.ReconcileSessionOutputType(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.sessions["mer-1"].OutputType; got != domain.SessionOutputPR {

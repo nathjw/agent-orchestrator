@@ -73,8 +73,8 @@ func (a *Implementation) CaptureSCM(ctx context.Context, source string, sample p
 	return pending
 }
 
-// Candidates projects review, delivery, supervision and closure from the
-// same specialist readers used by the legacy selectors. A failed reader
+// Candidates projects review, delivery, supervision and closure from
+// the specialist services. A failed reader
 // returns its error alongside the independent observations that succeeded.
 func (a *Implementation) Candidates(ctx context.Context, v View, source string) (Observation, error) {
 	o := Observation{Source: source, Hold: v.State.Hold}

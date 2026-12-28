@@ -1,8 +1,9 @@
 # Durable workflow execution
 
-The journal runs the typed reducer for simulations and [opted-in Implementation tasks](live.md).
-The legacy executor remains the default. See the [Implementation adapters](implementation.md)
-for parity comparisons, controlled service tests and the dispatch inventory.
+The journal runs the typed reducer for simulations and [live workflows](live.md).
+Every new Implementation task uses a pinned workflow. An omitted selection
+defaults to `ao.implementation@1`. See the [adapter inventory](implementation.md)
+and [release and recovery checks](cutover.md).
 
 ## Replay and recovery
 
@@ -36,17 +37,15 @@ change-log notifications. The pure golden trace remains in
   subject revisions. Supply the complete current hold on each observation.
   Change the subject revision when authority or evidence for a target changes.
   A successful `Observe` commits the evidence before the source can acknowledge
-  it. On `ErrStale`, refresh the facts and version. Never acknowledge the real
-  source from a shadow run.
+  it. On `ErrStale`, refresh the facts and version.
 * After a hold or queue restart, revalidate the same owner, item and cycle.
   Pass the current generation and item revision in `Observation.RefreshQueue`.
   The coordinator checks the task, queue and pinned contract in the same
   transaction that invalidates prior offers. Supply fresh settlement facts
   with the refresh or in a later observation. The same rule applies to
   `NextPolicy`. See `TestRecoveryQueueRefresh` and `TestRecoveryPolicyWithFreshProof`.
-* Use `Coordinator.Replay` for comparison without a receiver. Compare the
-  ordered decisions, waits, effects and signals with legacy decisions for the
-  same inputs. Use `Sweep(ctx, nil)` to advance due timers and yielded slices
+* Use `Coordinator.Replay` to check ordered decisions, waits, effects and
+  signals without a receiver. Use `Sweep(ctx, nil)` to advance due timers and yielded slices
   without dispatch. `Serve` subscribes to the daemon CDC broadcaster and runs
   startup recovery and a minute sweep. Use controlled receivers in tests.
 * `Adapter.Admit` runs under the task mutation lock. It must be a pure veto.
@@ -74,8 +73,6 @@ change-log notifications. The pure golden trace remains in
   effect key as `taskworkflow.Request.RequestID`. An already admitted
   operation can resume during inspection of that key. Inspection alone
   cannot start completion. See `TestRecoveryInspectBeforeLifecycleResume`.
-  Keep these calls on the
-  scratch store during shadow comparison.
 
 The checkpoint and input journal are private, trusted Go data. The snapshot
 pins reachable canonical documents and role and action contracts. Recovery

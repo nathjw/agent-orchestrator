@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -536,8 +535,8 @@ func taskDeliveryPRsSettled(ctx context.Context, q *gen.Queries, id domain.Sessi
 // The reducer must be able to refresh its own pending final command. Its
 // obligations are checked at claim and again by lifecycle admission/commit.
 func (s *Store) WorkflowCompletionEligible(ctx context.Context, id domain.SessionID) (bool, error) {
-	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
-	if err != nil || !slices.Contains(ids, string(id)) {
+	candidate, err := s.qr.WorkflowCompletionCandidate(ctx, string(id))
+	if err != nil || !candidate {
 		return false, err
 	}
 	settled, err := taskDeliveryPRsSettled(ctx, s.qr, id)
@@ -549,34 +548,6 @@ func (s *Store) WorkflowCompletionEligible(ctx context.Context, id domain.Sessio
 		return false, nil
 	}
 	return !busy && err == nil, err
-}
-
-// ListTaskCompletionCandidates filters the SQL preselection with the same
-// delivery policy used by the command. Admission revalidates after this read.
-func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.SessionID, error) {
-	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]domain.SessionID, 0, len(ids))
-	for _, id := range ids {
-		accepted, err := taskDeliveryPRsSettled(ctx, s.qr, domain.SessionID(id))
-		if errors.Is(err, sql.ErrNoRows) {
-			continue // history may have been deleted since preselection
-		}
-		if err != nil {
-			return nil, err
-		}
-		if accepted {
-			if err := checkWorkflowClosure(ctx, s.qr, id, ""); errors.Is(err, domain.ErrTaskUnsettled) {
-				continue
-			} else if err != nil {
-				return nil, err
-			}
-			result = append(result, domain.SessionID(id))
-		}
-	}
-	return result, nil
 }
 
 // SetReviewAutoArchive is independent of Auto Merge and can be revoked while

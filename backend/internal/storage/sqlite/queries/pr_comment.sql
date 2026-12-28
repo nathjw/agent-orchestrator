@@ -13,13 +13,6 @@ ON CONFLICT (pr_url, comment_id) DO UPDATE SET
     url = excluded.url,
     is_bot = excluded.is_bot;
 
--- name: InsertLegacyPRComment :exec
-INSERT OR IGNORE INTO pr_comment (pr_url, comment_id, author, file, line, body, resolved, created_at, thread_id, review_id, url, is_bot)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-
--- name: DeleteLegacyPRComments :exec
-DELETE FROM pr_comment WHERE pr_url = ? AND thread_id = '';
-
 -- name: DeletePRComment :exec
 DELETE FROM pr_comment WHERE pr_url = ? AND comment_id = ?;
 

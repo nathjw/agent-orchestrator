@@ -135,7 +135,7 @@ func TestQueuePrimaryReviewer(t *testing.T) {
 			if err != nil || len(roster.Reviewers) == 0 || roster.Reviewers[0].Harness != want {
 				t.Fatalf("roster %+v err=%v, want primary %s", roster, err, want)
 			}
-			planner := autoreview.New(st, nil, autoreview.Config{Clock: func() time.Time { return now.Add(time.Hour) }})
+			planner := autoreview.New(st, func() time.Time { return now.Add(time.Hour) })
 			plan, err := planner.Collect(ctx, lead.ID)
 			wantDecision := "eligible"
 			if tc.wantReady {
@@ -213,7 +213,7 @@ func TestQueuePrimaryReviewerFinalGuard(t *testing.T) {
 	r, st, sessions, scm := autoMergeFixture(t)
 	sessions.task.WorkQueueOwned = true
 	scm.beforeRead = func() { sessions.task.ReviewerHarness = domain.ReviewerCodex }
-	if err := r.Merge(t.Context(), st.item, 7); err != nil || scm.reads == 0 || scm.merges != 0 {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || scm.reads == 0 || scm.merges != 0 {
 		t.Fatal(scm.reads, scm.merges, err)
 	}
 }
@@ -232,8 +232,10 @@ func TestQueuePrimaryReviewerReconciliation(t *testing.T) {
 	}
 	st.reviews[0].Status = domain.ReviewRunComplete
 	st.reviews[0].Verdict = domain.VerdictApproved
-	s := New(Deps{Runtime: r})
-	attempted, err := s.merge(t.Context(), st.item, st.queue.Generation, s.itemChecks())
+	attempted, err := r.MergeReady(t.Context(), st.item)
+	if err == nil && attempted {
+		err = r.exerciseQueueGuard(t.Context(), st.item, st.queue.Generation)
+	}
 	if err != nil || !attempted || scm.merges != 1 {
 		t.Fatalf("existing approval did not merge on next pass: attempted=%v merges=%d err=%v", attempted, scm.merges, err)
 	}
@@ -265,7 +267,7 @@ func TestQueuePrimaryReviewerSwitchInsideBeforeMerge(t *testing.T) {
 	scm.beforeRead = func() {
 		store.switchPrimary = func() { sessions.task.ReviewerHarness = domain.ReviewerCodex }
 	}
-	if err := r.Merge(t.Context(), st.item, 7); err != nil || sessions.task.ReviewerHarness != domain.ReviewerCodex || scm.merges != 0 {
+	if err := r.exerciseQueueGuard(t.Context(), st.item, 7); err != nil || sessions.task.ReviewerHarness != domain.ReviewerCodex || scm.merges != 0 {
 		t.Fatalf("reviewer=%s merge calls=%d err=%v", sessions.task.ReviewerHarness, scm.merges, err)
 	}
 }

@@ -532,9 +532,6 @@ func TestImplementationPilotDirectOwnership(t *testing.T) {
 					}
 					host := liveHost(h, sessions, &feedbackSink{}, launcher)
 					h.Reviewers = host.Review.TaskReviewerSettings
-					decision, err := host.Auto.EvaluateSession(h.ctx, rec.ID)
-					must(t, err)
-					require.Equal(t, "workflow_owned", decision.Reason)
 					advanceLive(h, host)
 					run, err := h.InspectRun(h.ctx, rec.ID, nil)
 					must(t, err)
@@ -602,8 +599,9 @@ func TestImplementationDirectDefaultPolicy(t *testing.T) {
 				launcher, provider := &nativeLauncher{}, &mergeProvider{}
 				host := liveHost(h, sessions, &reactionSink{}, launcher, reviews.WithPublicationVerifier(func(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error { return nil }))
 				host.Merge.Runtime.Merger = provider
-				must(t, host.Auto.Sweep(h.ctx))
-				must(t, host.Merge.Reconcile(h.ctx))
+				must(t, host.Review.ReconcileReviewPanels(h.ctx))
+				_, err = h.Store.TaskAutoMerge(h.ctx, id)
+				must(t, err)
 				require.Zero(t, launcher.launches)
 				require.Empty(t, provider.calls)
 				advanceLive(h, host)

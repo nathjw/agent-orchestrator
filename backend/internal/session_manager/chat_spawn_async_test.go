@@ -268,6 +268,54 @@ func TestSpawnAsyncChat_FailedStartKeepsSessionAndReason(t *testing.T) {
 	}
 }
 
+func TestSpawnAsyncChat_AutomationCompletionRequiresReady(t *testing.T) {
+	for _, outcome := range []string{"restart", "drain failure", "success"} {
+		t.Run(outcome, func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			deferred := deferredBackground(m)
+			runID := domain.AutomationRunID("scheduled")
+			cfg := asyncChatSpawnConfig("triage")
+			cfg.Kind, cfg.AutomationRunID = domain.KindOrchestrator, &runID
+			rec, _, _, err := m.Spawn(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(*deferred) != 1 || len(launcher.queued) != 1 {
+				t.Fatal("expected queued opening and deferred launch")
+			}
+			if !m.LaunchInFlight(rec.ID) {
+				t.Fatal("deferred launch missing from registry")
+			}
+			if st.sessions[rec.ID].AutomationLaunchCompleted {
+				t.Error("queued prompt marked launch complete")
+			}
+			if outcome == "restart" {
+				if err := m.FailInterruptedProvisioning(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if outcome == "drain failure" {
+					launcher.drainErr = errors.New("delivery failed")
+				}
+				(*deferred)[0]()
+				if m.LaunchInFlight(rec.ID) {
+					t.Fatal("finished launch still registered")
+				}
+			}
+			got := st.sessions[rec.ID]
+			want := domain.SessionProvisionFailed
+			if outcome == "success" {
+				want = domain.SessionProvisionReady
+			}
+			if got.ProvisionState != want || got.AutomationLaunchCompleted != (outcome == "success") {
+				t.Fatalf("state=%s completed=%v error=%s", got.ProvisionState, got.AutomationLaunchCompleted, got.ProvisionError)
+			}
+		})
+	}
+}
+
 func TestSpawnAsyncChat_DrainFailureLeavesRetryableSession(t *testing.T) {
 	launcher := &recordingLauncher{drainErr: errors.New("controller stopped before dispatch")}
 	m, st, _ := newChatManager(launcher)

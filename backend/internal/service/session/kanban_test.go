@@ -609,7 +609,7 @@ func TestSessionKanbanIdleWorkerAfterAOReviewDeliveryRequestsChanges(t *testing.
 	if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr/1", Review: domain.ReviewNone}); err != nil {
+	if err := manager.ReconcileSessionOutputType(ctx, rec.ID); err != nil {
 		t.Fatal(err)
 	}
 	if len(messenger.messages) != 0 {

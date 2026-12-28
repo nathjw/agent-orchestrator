@@ -7,10 +7,7 @@ receipt. Native review, SCM, merge and task lifecycle services enforce each
 request's current preconditions. Their background reconciliation cannot start
 a replacement automatic action.
 
-Historical comparison fixtures exercise the old selector decisions in isolation.
-The comparison counters grant no authority and cannot select an executor.
-
-## Repeatable comparisons
+## Repeatable checks
 
 Run from `backend`. Tests own their temporary SQLite stores. The launcher,
 specialist readers, provider, messenger and shutdown effects are controlled.
@@ -19,7 +16,7 @@ These commands do not start a daemon, review a real PR or submit a merge.
 ```sh
 export AO_DATA_DIR="$(mktemp -d)"
 go test -count=1 ./internal/workflow/... ./internal/service/workflow ./internal/taskworkflow ./internal/autoreview
-go test -count=1 ./internal/{lifecycle,review,observe/scm,service/{review,pr,workqueue,coordination,session},session_manager} -run 'Implementation|WorkflowAutoBatch|Parity|HeadChangedBetweenReads|AutoTrigger|AutoMerge|ReviewBatch|Panel|Publication|Feedback|PRObservation|TerminalReconciliation|LifecycleAcknowledg|QueueStopDuringSpawn|ChatSpawnPersistsResolvedEffort|CompleteSettledTasks|ClaimPR|ActionServiceMerge|GuardStack|MergeStack|Supervision|Ownership|Attention|Nudge'
+go test -count=1 ./internal/{lifecycle,review,observe/scm,service/{review,pr,workqueue,coordination,session},session_manager} -run 'Implementation|WorkflowAutoBatch|Parity|HeadChangedBetweenReads|AutoTrigger|AutoMerge|ReviewBatch|Panel|Publication|Feedback|PRObservation|TerminalReconciliation|LifecycleAcknowledg|QueueStopDuringSpawn|ChatSpawnPersistsResolvedEffort|TaskCompletion|ClaimPR|ActionServiceMerge|GuardStack|MergeStack|Supervision|Ownership|Attention|Nudge'
 go build ./... && go vet ./...
 ```
 
@@ -28,7 +25,6 @@ go build ./... && go vet ./...
 | [review.json](../../workflow/testdata/review.json), [reactions.json](../../workflow/testdata/reactions.json), [delivery.json](../../workflow/testdata/delivery.json) | Increment 01 decisions, including blocked and unknown states, 59/60 seconds, retries, current review TargetSHA and tracked feedback HeadSHA |
 | [implementation.trace](../../workflow/testdata/implementation.trace) | Ordered replay for the built-in and renamed copy |
 | [replacement.yaml](../../workflow/testdata/replacement.yaml), [panel.yaml](../../workflow/testdata/panel.yaml) | `TestImplementationPanel` runs the four readers out of order, checks clean and dissenting results, head replacement, roster and attempt changes, lost response and restart. `TestImplementationRejectsForgedApproval` checks the aggregate independently. |
-| `TestImplementationShadowNoEffects`, `TestParityDetectsDifferences` | Unchanged task and journal, no receiver, mismatches detected and generated IDs ignored |
 | `TestImplementationNativeBatch`, `TestImplementationNativePanelWithoutNewTargets`, `TestImplementationDurableSCM` | Same PR number in two repositories, supporting reports before primary synthesis, simultaneous CI and conflict, rerun and terminal invalidation |
 | `TestImplementationMergeConsent`, `TestImplementationSupervisorResumed` | Same-head consent changes for both owners and withdrawal of an obsolete attention notice |
 | `TestImplementationOverlappingFeedback`, `TestImplementationNativePanelRecovery` | A deferred receipt followed by a larger batch, and recovery after synthesis with no new targets |
@@ -55,7 +51,7 @@ go build ./... && go vet ./...
    `Publish` must return a `PublicationReceipt` with a matching summary and
    one actionable thread per required change. Use file-level comments for
    unavailable line positions. Require manual recovery if unsupported.
-2. Provision through the deferred-input branch of `Manager.spawn` (direct) or
+2. Provision through the deferred-input branch of `Manager.Spawn` (direct) or
    `SessionRuntime.Launch` with a deferred coordination envelope (queue). Retain the composed brief and pinned
    attachments or the stable `WorkQueueLeadRequestID` envelope. Confirm
    provisioning before assignment. For an empty interactive start, attachment
@@ -63,7 +59,7 @@ go build ./... && go vet ./...
    `Implementation.Claims` for the baseline in `Coordinator.Start`, then
    refresh on ownership changes including while the lead is running.
 3. Bind `Implementation` per run to the pinned plan, coordinator, session
-   manager, autoreview coordinator, review and lifecycle services, task merge
+   manager, review fact collector, review and lifecycle services, task merge
    service and a host `Authorize` callback that rechecks current capability
    and policy. Route by run when using the shared `Serve` loop. Pass
    `Candidates` to `Observe` using the matching view version, current hold
@@ -115,21 +111,21 @@ go build ./... && go vet ./...
    task result from `Candidates`. See the [journal contract](README.md) for
    queue refresh, recovery, closure exemptions and retained receipts.
 
-## Dispatch points to fence by root and epoch
+## Automatic dispatch inventory
 
-Install all ownership checks together before enabling an opt-in root. Include
-task agents under their root. Leave manual controls, provider observation,
-cancellation, account gates, recovery and unrelated task types available.
-
-| Entry and re-entry | Fence and retained responsibility |
+| Entry | Owner and retained responsibilities |
 | --- | --- |
-| Direct project, standalone, CLI, fork and prepared launches through `session_manager.Manager.Spawn` | Split before Chat `initialChatPrompt`, `beginAsyncChatSpawn`, `completeAsyncChatSpawn`, `launchChatController` and queued input drain. Cover Terminal argv/runtime creation, `deliverAfterStartPrompt`, `deliverStartedInput`, restore and relaunch. Retain workspace, attachments, controller startup and resume. |
-| `service/workqueue.Service.Launch`, `Reconcile`, `reconcileItem`, `SessionRuntime.Launch`, `NotifyStarted` | Preserve claim, group and start notice. Separate bound target from the accepted turn. Check recovery via `Recover`, `Resume`, `Retry`, `captureFollowups` and `reconcileFollowup` before restoring or reacquiring a lane. |
-| `service/coordination.Submit`, synchronous `Process`, `RunOnce`, `dispatch`, `ContinueQueueWork` | Fence pending and dispatching spawn redelivery. Only `AssignProvisioned` can send the deferred assignment. Keep observation, completion callbacks, authorised follow-up input and `deliverWake` correlated to their original request. |
-| `service/session.ClaimPR`, SCM discovery and ownership transfer | Refresh both owners and invalidate removed heads. Never wait for a completed lead turn to record claims. |
-| `autoreview.Coordinator.Start/Sweep/EvaluateSession`, `service/review.TriggerAuto`, `review.Engine.TriggerWithOptions` | Fence automatic starts. Use `Collect`, `ReviewEvidence` and `TriggerBatch`. Preserve manual evidence and native `ReconcileReviewPanels` from sweeps and `SubmitMany`. Keep supporting launches, synthesis and recovery inside the review service. Exclude callable reservations from native launches and ordinary submissions. |
-| `observe/scm.Observer.Poll` including `reconcileTerminalGitHubPRs`, `service/pr.Manager.ApplyObservation`, `ActionService.recordMerge`, `recordStackLayer`, `notifyStateChange` | Route durable evidence before the final observation hash write. Preserve the open-event timeout, terminal delivery without that timeout, refresh failures, provider cursors and notifications. |
-| `lifecycle.Manager.ApplySCMObservation` and direct `ApplyPRObservation` | Fence `sendOnce`, conflict rearming and `terminateCompletedSession`. Keep output reconciliation, notifications, Chat steering restrictions, Terminal and permission-dialog guards and durable delivery deduplication. |
-| `workqueue.Service.reconcileItem`, `reconcileBlocked`, `reconcileAttention`, `observeFailedInputs`, `SessionRuntime.NotifyAttention`, `coordination.TrackQueueInput` | Preserve one supervisor notice per settled boundary, human-only failures and hold/stop semantics. Replace the running item's `Ready` to `save` release with verified offer consumption. |
-| Direct `TaskMergeService.Start/Reconcile/reconcileTask` and queued `Service.merge` / `SessionRuntime.Merge` | Replace automatic loops with one `MergeOne` per selected target. Preserve PR service readiness, strict stack checks, final `BeforeMerge`, SHA pinning and observed partial success. |
-| Daemon `CompleteSettledTasks` sweep, `ArchiveCompletedDelivery` and `archiveTask` from terminal lifecycle | Fence fresh automatic completion requests. Preserve explicit acceptance, confirmation of stopped generations, archival settings and `taskworkflow.Engine.Resume` for existing operations. Only the claimed final request may use the closure exemption. |
+| Boot and restart | Before queue recovery the daemon calls `ReconcileImplementationOwners`. The workflow host revisits pending roots and recovers journal claims. See [cutover](cutover.md) for blockers. |
+| Direct, delegated, automated and queued launch | `ResolveRootWorkflow` pins the graph. `Manager.Spawn`, coordination and queue admission prepare the workspace, request and input. The workflow delivers a keyed brief once. Child agents belong to the existing root. |
+| Poll, claim, transfer and follow-up | SCM persists provider facts. Lifecycle reconciles output, captures workflow evidence and maintains notifications. A new owner, head or PR cycle invalidates stale evidence. Claiming a PR grants no merge consent. |
+| Review | `autoreview.Collector` reads facts. A workflow batch carries the effect key, reviewer and heads. The review service executes primary and supporting passes, reconciles existing panels and checks publication. Manual and requested reviews keep their own admission. |
+| Feedback, CI and conflict | The workflow observes complete feedback and conflict episodes. Lifecycle checks the current recipient, delivery guard and durable receipt. Tracker messages remain separate. |
+| Queue callbacks and resume | The queue owns admission, dependencies, cancellation and interrupted input. The workflow schedules one supervisor notice per boundary and consumes a verified lane offer. Ordinary queue readiness and attention remain for other task types. |
+| Merge | Direct task status reflects persisted PR facts. Each direct or queued automatic write reaches `MergeOne` with current consent, stack, owner and head guards. Inspection reconciles the original receipt. Human merge retains its explicit action. |
+| Completion, shutdown and archive | The workflow checks settlement for its root and requests a keyed `taskworkflow.Engine` operation. The task manager owns admission, member shutdown, Chat hibernation, recovery and optional archive of completed tasks. Explicit task commands still use the same lifecycle engine. |
+
+The database label `legacy` denotes an unbound owner. Creation triggers also
+cover Planning, simulation and historical tasks. Only a validated, provisioned
+engine owner can start a live run. Empty references in drafts, historical
+rows and non-workflow tasks do not select a second Implementation executor.
+The public Planning transition remains limited to eligible Planning roots.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
@@ -24,7 +25,7 @@ func TestIndependentReviewOwnershipRestartAndExplicitNextHead(t *testing.T) {
 	reviewer.AutoInjectReview = false
 	seedReviewWorker(t, st, reviewer)
 	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: owner.ID, Provider: "github", Host: "github.com", Repo: "o/r", Number: 1, HeadSHA: "sha1", UpdatedAt: time.Now()}
-	if err := st.WritePR(t.Context(), pr, nil, nil); err != nil {
+	if err := st.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	before, _, _ := st.GetSession(t.Context(), owner.ID)
@@ -78,7 +79,7 @@ func TestIndependentReviewOwnershipRestartAndExplicitNextHead(t *testing.T) {
 		t.Fatalf("independent result became owner coverage: %+v %v", coverage, err)
 	}
 	pr.HeadSHA = "sha2"
-	if err := st.WritePR(t.Context(), pr, nil, nil); err != nil {
+	if err := st.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := st.ListPendingReviewRequests(t.Context())

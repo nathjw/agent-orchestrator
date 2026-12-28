@@ -192,9 +192,7 @@ func (s *Store) ProvisionWorkflow(ctx context.Context, id domain.SessionID, brie
 		if n != 1 {
 			return domain.ErrTaskChanged
 		}
-		// This update matches only roots with a client request. An interactive
-		// launch without one still records its provisioning receipt above.
-		if err := q.CommitWorkflowAutomation(ctx, id); err != nil {
+		if err := q.CommitReadyAutomation(ctx, id); err != nil {
 			return err
 		}
 		_, err = q.CommitClientRequestSession(ctx, id)

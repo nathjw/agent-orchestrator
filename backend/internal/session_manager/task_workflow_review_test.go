@@ -53,7 +53,7 @@ func TestMergeObservationRequiresCurrentAggregateAcceptance(t *testing.T) {
 		if err := s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 			t.Fatal(err)
 		}
-		if err := life.ApplyPRObservation(t.Context(), r.ID, ports.PRObservation{Fetched: true, Merged: true, URL: pr.URL}); err != nil {
+		if err := life.ReconcileSessionOutputType(t.Context(), r.ID); err != nil {
 			return err
 		}
 		task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
@@ -280,7 +280,7 @@ func TestTaskArchiveDrainsAsyncProvisioningBeforeOwnership(t *testing.T) {
 	}
 }
 
-func TestPRCompletionSweepOnlyIncludesImplementation(t *testing.T) {
+func TestWorkflowCompletionOnlyIncludesImplementation(t *testing.T) {
 	for _, typ := range []domain.TaskType{domain.TaskPlanning, domain.TaskImplementation, domain.TaskPRReview} {
 		t.Run(string(typ), func(t *testing.T) {
 			m, s, _, _, _ := workflowReviewFixture(t)
@@ -294,31 +294,16 @@ func TestPRCompletionSweepOnlyIncludesImplementation(t *testing.T) {
 			if err = s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 				t.Fatal(err)
 			}
-			candidates, err := s.ListTaskCompletionCandidates(t.Context())
-			if err != nil {
+			eligible, err := s.WorkflowCompletionEligible(t.Context(), rec.ID)
+			if err != nil || eligible != (typ == domain.TaskImplementation) {
+				t.Fatal(typ, eligible, err)
+			}
+			if _, err = m.ArchiveCompletedDelivery(t.Context(), rec.ID); err != nil {
 				t.Fatal(err)
 			}
-			wantCandidate := typ == domain.TaskImplementation
-			if (len(candidates) == 1 && candidates[0] == rec.ID) != wantCandidate || len(candidates) > 1 {
-				t.Fatalf("candidates=%v for %s", candidates, typ)
-			}
-			before, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = m.CompleteSettledTasks(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			after, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if typ != domain.TaskImplementation {
-				if after.Lifecycle != domain.TaskOpen || after.Revision != before.Revision || after.Operation != nil {
-					t.Fatalf("specialized task completion attempted: before=%+v after=%+v", before, after)
-				}
-			} else if after.Lifecycle != domain.TaskCompleted {
-				t.Fatalf("PR completion regressed: %+v", after)
+			task, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
+			if err != nil || task.Lifecycle != domain.TaskOpen || task.Operation != nil {
+				t.Fatalf("unexpected terminal dispatch: %+v %v", task, err)
 			}
 		})
 	}

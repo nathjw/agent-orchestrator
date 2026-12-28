@@ -45,6 +45,11 @@ func (h *harness) restart() {
 		must(h.T, h.Store.Close())
 		open = sqlite.Open
 	}
+	h.openStore(open)
+}
+
+func (h *harness) openStore(open func(string) (*sqlite.Store, error)) {
+	h.Helper()
 	db, err := open(h.dir)
 	must(h.T, err)
 	db.SetWorkflowAgentResolver(testAgentSettings)

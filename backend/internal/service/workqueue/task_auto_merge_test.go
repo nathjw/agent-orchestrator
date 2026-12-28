@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
@@ -18,8 +17,7 @@ type directMergeStore struct {
 	rec           domain.SessionRecord
 	pr            domain.PullRequest
 	interrupted   bool
-	state, reason string
-	observed      chan struct{}
+	reason        string
 	comments      []domain.PullRequestComment
 	projectConfig domain.ProjectConfig
 	projectErr    error
@@ -27,27 +25,6 @@ type directMergeStore struct {
 
 func (s *directMergeStore) TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error) {
 	return s.policy, nil
-}
-func (s *directMergeStore) SetTaskAutoMerge(context.Context, domain.SessionID, bool, int64) (domain.TaskAutoMerge, error) {
-	panic("unexpected edit")
-}
-func (s *directMergeStore) ListTaskAutoMerge(context.Context) ([]domain.TaskAutoMerge, error) {
-	if !s.policy.Enabled {
-		return nil, nil
-	}
-	return []domain.TaskAutoMerge{s.policy}, nil
-}
-func (s *directMergeStore) ObserveTaskAutoMerge(_ context.Context, p domain.TaskAutoMerge, state, reason string) error {
-	if p.Revision == s.policy.Revision && s.policy.Enabled {
-		s.state, s.reason = state, reason
-		if s.observed != nil {
-			select {
-			case s.observed <- struct{}{}:
-			default:
-			}
-		}
-	}
-	return nil
 }
 func (s *directMergeStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
 	return s.rec, true, nil
@@ -139,11 +116,9 @@ func TestDirectAutoMergeInheritedReviewer(t *testing.T) {
 			sessions.task.SessionRecord = st.rec
 			st.projectConfig = tc.config
 			st.reviews[0].Harness = tc.approved
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if (merger.calls == 1) != tc.merge || (st.state == "merged") != tc.merge {
-				t.Fatalf("merges=%d state=%s reason=%s; want merge=%v", merger.calls, st.state, st.reason, tc.merge)
+			svc.exerciseMergeGuards(t.Context(), st)
+			if (merger.calls == 1) != tc.merge {
+				t.Fatalf("merges=%d reason=%s; want merge=%v", merger.calls, st.reason, tc.merge)
 			}
 		})
 	}
@@ -174,10 +149,8 @@ func TestDirectAutoMergeRequiresResolvedReviewer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, _, merger := directFixture()
 			svc.Runtime.Reviews = mergeReviewerSettings{settings: domain.TaskReviewerSettings{Reviewers: tc.reviewers}, err: tc.err}
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if merger.calls != 0 || st.state == "merged" {
+			svc.exerciseMergeGuards(t.Context(), st)
+			if merger.calls != 0 {
 				t.Fatal("merged without approval from the resolved primary reviewer")
 			}
 		})
@@ -297,40 +270,33 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, sessions, m := directFixture()
 			tc.change(svc, st, sessions, m)
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			svc.exerciseMergeGuards(t.Context(), st)
 			if m.calls != 0 {
 				t.Fatal("unsafe merge")
 			}
 			// A new daemon service has no remembered approval or retry identity.
 			fresh, restored, _, next := directFixture()
 			fresh.Store = restored
-			if err := fresh.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if next.calls != 1 || restored.state != "merged" {
+			fresh.exerciseMergeGuards(t.Context(), restored)
+			if next.calls != 1 {
 				t.Fatalf("eligible task did not merge: %d %s", next.calls, restored.reason)
 			}
 		})
 	}
 }
-func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
+func TestDirectAutoMergeRepeatedClaimAndFuturePR(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	for n := 0; n < 3; n++ {
 		restarted := &TaskMergeService{Store: st, Runtime: svc.Runtime}
-		if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		restarted.exerciseMergeGuards(t.Context(), st)
 	}
-	if m.calls != 1 || st.state != "merged" {
-		t.Fatalf("merges=%d state=%s", m.calls, st.state)
+	if m.calls != 1 {
+		t.Fatalf("merges=%d", m.calls)
 	}
-	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "later-pr", Number: 2, HeadSHA: "head"})
+	st.pr = domain.PullRequest{URL: "later-pr", Number: 2, SessionID: st.rec.ID, HeadSHA: "head"}
+	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: st.pr.URL, Number: 2, HeadSHA: "head"})
 	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "later-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	svc.exerciseMergeGuards(t.Context(), st)
 	if m.calls != 2 {
 		t.Fatal("saved opt-in did not cover later PR")
 	}
@@ -338,31 +304,13 @@ func TestDirectAutoMergeRepeatedReconciliationAndFuturePR(t *testing.T) {
 
 func TestDirectAutoMergeMultiplePRs(t *testing.T) {
 	svc, st, sessions, m := directFixture()
-	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "second-pr", Number: 2, HeadSHA: "head"})
+	svc.exerciseMergeGuards(t.Context(), st)
+	st.pr = domain.PullRequest{URL: "second-pr", Number: 2, SessionID: st.rec.ID, HeadSHA: "head"}
+	sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: st.pr.URL, Number: 2, HeadSHA: "head"})
 	st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "second-pr", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if m.calls != 2 || st.state != "merged" {
-		t.Fatalf("merges=%d state=%s reason=%s", m.calls, st.state, st.reason)
-	}
-}
-
-func TestDirectAutoMergeStartupOnlyProjectsStatus(t *testing.T) {
-	svc, st, _, m := directFixture()
-	st.observed = make(chan struct{}, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := svc.Start(ctx)
-	select {
-	case <-st.observed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("startup did not reconcile persisted opt-in")
-	}
-	cancel()
-	<-done
-	if m.calls != 0 || st.state != "blocked" {
-		t.Fatal(m.calls, st.state)
+	svc.exerciseMergeGuards(t.Context(), st)
+	if m.calls != 2 {
+		t.Fatalf("merges=%d reason=%s", m.calls, st.reason)
 	}
 }
 
@@ -370,15 +318,13 @@ func TestDirectAutoMergeStandaloneTask(t *testing.T) {
 	svc, st, sessions, m := directFixture()
 	st.rec.ProjectID = ""
 	sessions.task.ProjectID = ""
-	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if m.calls != 1 || st.state != "merged" {
+	svc.exerciseMergeGuards(t.Context(), st)
+	if m.calls != 1 {
 		t.Fatal(m.calls, st.reason)
 	}
 }
 
-func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) {
+func TestDirectAutoMergeSuppressesReplayAfterExecutionCloses(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		close func(*directMergeStore)
@@ -392,125 +338,44 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, st, sessions, merger := directFixture()
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if st.state != "merged" || merger.calls != 1 {
+			svc.exerciseMergeGuards(t.Context(), st)
+			if merger.calls != 1 {
 				t.Fatalf("initial merge: %s calls=%d", st.reason, merger.calls)
 			}
 			original := st.rec
 			tc.close(st)
 			sessions.task.SessionRecord = st.rec
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
+			svc.exerciseMergeGuards(t.Context(), st)
+			if merger.calls != 1 {
+				t.Fatalf("closed task repeated merge: reason=%s calls=%d", st.reason, merger.calls)
 			}
-			if st.state != "merged" || merger.calls != 1 {
-				t.Fatalf("closed task lost merged outcome: state=%s reason=%s calls=%d", st.state, st.reason, merger.calls)
-			}
-			// Retired runtime/review readiness is no longer needed to report the
-			// provider-confirmed outcome. Reconciliation must not launch more work.
+			// A late claim after shutdown cannot submit a second write.
 			sessions.task.StatusReadiness = "unavailable"
 			feedback := svc.Runtime.FeedbackReady
 			svc.Runtime.FeedbackReady = nil
 			for n := 0; n < 2; n++ {
 				restarted := &TaskMergeService{Store: st, Runtime: svc.Runtime}
-				if err := restarted.exerciseMergeGuards(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				if st.state != "merged" || merger.calls != 1 {
-					t.Fatalf("lost merged status after %s: %s state=%s calls=%d", tc.name, st.reason, st.state, merger.calls)
+				restarted.exerciseMergeGuards(t.Context(), st)
+				if merger.calls != 1 {
+					t.Fatalf("repeated merge after %s: %s calls=%d", tc.name, st.reason, merger.calls)
 				}
 			}
 			svc.Runtime.FeedbackReady = feedback
 			sessions.task.StatusReadiness = "ready"
-			sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "followup", Number: 2, HeadSHA: "head"})
+			st.pr = domain.PullRequest{URL: "followup", Number: 2, SessionID: st.rec.ID, HeadSHA: "head"}
+			sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: st.pr.URL, Number: 2, HeadSHA: "head"})
 			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "followup", TargetSHA: "head", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if st.state != "blocked" || merger.calls != 1 {
+			svc.exerciseMergeGuards(t.Context(), st)
+			if merger.calls != 1 {
 				t.Fatalf("new PR bypassed closed execution: %s calls=%d", st.reason, merger.calls)
 			}
 			st.rec, st.interrupted = original, false
 			sessions.task.SessionRecord = original
-			if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if st.state != "merged" || merger.calls != 2 {
+			svc.exerciseMergeGuards(t.Context(), st)
+			if merger.calls != 2 {
 				t.Fatalf("resumed follow-up did not merge: %s calls=%d", st.reason, merger.calls)
 			}
 		})
-	}
-}
-
-func TestDirectAutoMergeMergedObservationRespectsPolicyAndTrackedPRs(t *testing.T) {
-	for _, state := range []string{"disabled", "queue", "revision", "no tracked PRs"} {
-		t.Run(state, func(t *testing.T) {
-			svc, st, sessions, merger := directFixture()
-			sessions.task.PRs[0].Merged = true
-			policy := st.policy
-			switch state {
-			case "disabled":
-				st.policy.Enabled = false
-			case "queue":
-				st.policy.Owner = "queue"
-			case "revision":
-				st.policy.Revision++
-			case "no tracked PRs":
-				sessions.task.PRs = nil
-			}
-			observed, reason, err := svc.exerciseTaskGuards(t.Context(), policy)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if observed == "merged" || merger.calls != 0 {
-				t.Fatalf("invalid merged observation: %s %s calls=%d", observed, reason, merger.calls)
-			}
-		})
-	}
-}
-
-// Each readiness pass reads feedback first. Advance the PR only on the
-// separate GetPR at the final guard, after both passes have succeeded.
-type finalGuardStore struct {
-	*directMergeStore
-	readingFeedback bool
-}
-
-func (s *finalGuardStore) GetPR(ctx context.Context, url string) (domain.PullRequest, bool, error) {
-	pr, found, err := s.directMergeStore.GetPR(ctx, url)
-	if !s.readingFeedback {
-		pr.HeadSHA = "new-head"
-	}
-	s.readingFeedback = false
-	return pr, found, err
-}
-
-// A final guard failure remains pending and retryable without reaching the provider.
-func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
-	svc, st, _, merger := directFixture()
-	late := &finalGuardStore{directMergeStore: st}
-	svc.Runtime.Store = late
-	svc.Runtime.FeedbackReady = func(context.Context, domain.SessionID, string) (bool, error) {
-		late.readingFeedback = true
-		return true, nil
-	}
-	_, _, err := svc.exerciseTaskGuards(t.Context(), st.policy)
-	if !errors.Is(err, prsvc.ErrPRHeadChanged) {
-		t.Fatalf("final guard error lost: %v", err)
-	}
-	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if st.state != "pending" || st.reason != prsvc.ErrPRHeadChanged.Error() || merger.calls != 0 {
-		t.Fatalf("state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
-	}
-	svc.Runtime.Store = st
-	if err := svc.exerciseMergeGuards(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if st.state != "merged" || merger.calls != 1 {
-		t.Fatalf("retry: state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
 	}
 }
 

@@ -125,9 +125,6 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	if i.LeadSessionID == "" {
 		return apierr.Conflict("WORK_QUEUE_REPLACEMENT_REQUIRED", "Cancel this item and add a new work item to retry its saved launch.", nil)
 	}
-	s.mergeMu.Lock()
-	delete(s.mergeAfter, i.ID)
-	s.mergeMu.Unlock()
 	i.Attempt = s.d.NewID()
 	i.ResumeGeneration = 0
 	i.RuntimeFailures = 0
@@ -636,11 +633,6 @@ func (s *Service) save(ctx context.Context, i domain.WorkQueueItem) (bool, error
 	}
 	if err == nil {
 		s.notifyManualIntervention(ctx, i)
-	}
-	if err == nil && i.State == "completed" {
-		s.mergeMu.Lock()
-		delete(s.mergeAfter, i.ID)
-		s.mergeMu.Unlock()
 	}
 	return err == nil, err
 }

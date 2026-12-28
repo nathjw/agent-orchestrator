@@ -377,40 +377,6 @@ func (q *Queries) ListStoppedTaskUnboundSpawns(ctx context.Context, taskID domai
 	return items, nil
 }
 
-const listTaskCompletionCandidates = `-- name: ListTaskCompletionCandidates :many
-SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
-WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
-AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
-AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
- AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
-AND EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=1)
-AND NOT EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=0 AND p.is_closed=0)
-ORDER BY t.updated_at,t.task_id
-`
-
-func (q *Queries) ListTaskCompletionCandidates(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listTaskCompletionCandidates)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var task_id string
-		if err := rows.Scan(&task_id); err != nil {
-			return nil, err
-		}
-		items = append(items, task_id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTaskDeliveryPRs = `-- name: ListTaskDeliveryPRs :many
 SELECT pr.is_merged,pr.is_closed,pr.merged_at_provider,pr.state_changed_at FROM pr
 WHERE pr.session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1)
@@ -771,4 +737,22 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		&i.PreviousLifecycle,
 	)
 	return i, err
+}
+
+const workflowCompletionCandidate = `-- name: WorkflowCompletionCandidate :one
+SELECT EXISTS(SELECT 1 FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.task_id=?1 AND t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
+AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
+AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
+ AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
+AND EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=1)
+AND NOT EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=0 AND p.is_closed=0)
+)
+`
+
+func (q *Queries) WorkflowCompletionCandidate(ctx context.Context, taskID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workflowCompletionCandidate, taskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }

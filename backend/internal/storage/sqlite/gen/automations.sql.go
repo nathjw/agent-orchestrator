@@ -743,6 +743,31 @@ func (q *Queries) ReleaseAutomationRun(ctx context.Context, arg ReleaseAutomatio
 	return result.RowsAffected()
 }
 
+const settleDeletedAutomationLaunch = `-- name: SettleDeletedAutomationLaunch :exec
+UPDATE automation_runs
+SET status = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE sessions.id = ?1)
+                  THEN 'completed' ELSE 'failed' END,
+    error_message = CASE WHEN (SELECT automation_launch_completed FROM sessions WHERE sessions.id = ?1)
+                         THEN NULL ELSE 'Session deleted before automation launch completed' END,
+    finished_at = ?2, updated_at = ?2,
+    claimed_at = NULL, lease_expires_at = NULL
+WHERE status = 'spawning' AND id = (
+    SELECT automation_run_id FROM sessions WHERE sessions.id = ?1 AND is_terminated = 1
+)
+`
+
+type SettleDeletedAutomationLaunchParams struct {
+	SessionID domain.SessionID
+	Now       sql.NullTime
+}
+
+// Permanent deletion would otherwise make an accepted launch look like a
+// claim that never created a session. Retain its outcome before losing the row.
+func (q *Queries) SettleDeletedAutomationLaunch(ctx context.Context, arg SettleDeletedAutomationLaunchParams) error {
+	_, err := q.db.ExecContext(ctx, settleDeletedAutomationLaunch, arg.SessionID, arg.Now)
+	return err
+}
+
 const updateAutomation = `-- name: UpdateAutomation :execrows
 UPDATE automations
 SET display_name = ?, prompt = ?, kind = ?, harness = ?, model = ?, mode = ?, effort = ?, rrule_text = ?,

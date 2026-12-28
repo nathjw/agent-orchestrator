@@ -94,7 +94,8 @@ func TestImplementationMergeEvidence(t *testing.T) {
 					_, err := svc.Reconcile(h.ctx, item.ProjectID)
 					must(t, err)
 				} else {
-					must(t, host.Merge.Reconcile(h.ctx))
+					_, err := h.Store.TaskAutoMerge(h.ctx, h.id.Root)
+					must(t, err)
 				}
 				require.Empty(t, provider.calls)
 				owner, err := h.Store.WorkflowOwner(h.ctx, h.id.Root)
