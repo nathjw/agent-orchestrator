@@ -235,14 +235,19 @@ it.each(["bare", "markdown"])("resolves a %s AO link to the nested mixed-case HT
 	expect(document.querySelectorAll("iframe")).toHaveLength(1);
 });
 
+function retainedPage() {
+	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
+	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
+		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	return { artifact, event };
+}
+
 it("opens a retained render at its pinned version and fingerprint", async () => {
 	get.mockImplementation(async route => route.endsWith("/artifact-versions")
 		? { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } }
 		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
 	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
-	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
-	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
-		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	const { artifact, event } = retainedPage();
 	render(view([event]));
 	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
 	expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", expect.objectContaining({ artifactPath: artifact.path, savedVersion: 1, savedFingerprint: "sha" }));
@@ -251,15 +256,44 @@ it("opens a retained render at its pinned version and fingerprint", async () => 
 		artifact: { artifactId: artifact.artifactId, projectId: "project", path: artifact.path, savedVersion: 1, savedFingerprint: "sha" } });
 });
 
+it("keeps expanded v1 mounted across live edits until pruning is confirmed", async () => {
+	const saved = { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } };
+	const pending = Promise.withResolvers<typeof saved>();
+	const versions = vi.fn().mockResolvedValueOnce(saved).mockReturnValueOnce(pending.promise).mockResolvedValue({ data: { versions: [] } });
+	get.mockImplementation(async route => route.endsWith("/artifact-versions") ? versions()
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
+	files = [{ ...file("page.html"), sha256: "live-v2" }];
+	render(view([retainedPage().event]));
+	const frame = await screen.findByTitle("Kept page");
+	const dialog = frame.closest("dialog")!;
+	dialog.close = () => { dialog.open = false; };
+	dialog.showModal = () => { dialog.open = true; };
+	fireEvent.click(screen.getByRole("button", { name: "Expand preview" }));
+	const refresh = async (sha256: string) => {
+		files = [{ ...files[0], sha256 }];
+		await act(async () => { await client.invalidateQueries({ queryKey: ["artifact-reference-owner"] }); });
+	};
+	await refresh("live-v3");
+	await waitFor(() => expect(versions).toHaveBeenCalledTimes(2));
+	expect(screen.getByRole("dialog", { name: "Kept page" })).toContainElement(frame);
+	await act(async () => pending.resolve(saved));
+	await waitFor(() => expect(client.isFetching()).toBe(0));
+	expect(screen.getByRole("dialog", { name: "Kept page" })).toContainElement(frame);
+	expect(bridge.renderUrl).toHaveBeenCalledTimes(1);
+
+	await refresh("live-v4");
+	await waitFor(() => expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", { renderId: "r1" }));
+	expect(frame).not.toBeInTheDocument();
+});
+
 it.each(["deleted", "pruned", "expired during load"])("uses the stored render when its retained page is %s", async reason => {
 	files = reason === "deleted" ? [] : [file("page.html")];
 	get.mockImplementation(async route => route.endsWith("/artifact-versions")
 		? { data: { versions: reason === "pruned" ? [] : [{ version: 1, fileFingerprint: "sha" }] } }
 		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
 	vi.mocked(fetch).mockImplementation(async () => new Response("", { status: 410 }));
-	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
-	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
-		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 900, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	const { event } = retainedPage();
 	render(view([event]));
 	expect(await screen.findByTitle("Kept page")).toHaveStyle({ height: "900px" });
 	expect(bridge.renderUrl).toHaveBeenCalledExactlyOnceWith("host", "owner", { renderId: "r1" });

@@ -78,6 +78,18 @@ it("verifies saved media versions and never silently serves live bytes", async (
 	await waitFor(() => expect(view.result.current.resolution).toEqual({ status: "unavailable", reason: "unsupported-version" }));
 	expect(view.result.current.contentUrl).toBeUndefined();
 });
+it("never reuses a saved URL for a different fingerprint of the same version", async () => {
+	get.mockImplementation(async path => path.endsWith("artifact-versions")
+		? { data: { versions: [{ version: 2, fileFingerprint: "original" }] } } : { data: { session } });
+	const view = renderHook(({ fingerprint }) => useArtifactReference({
+		...ref(), kind: "artifact", savedVersion: 2, savedFingerprint: fingerprint,
+	}), { initialProps: { fingerprint: "original" }, wrapper: wrapper() });
+	await waitFor(() => expect(view.result.current.contentUrl).toContain("artifactVersion=2"));
+	view.rerender({ fingerprint: "different" });
+	expect(view.result.current.contentUrl).toBeUndefined();
+	await waitFor(() => expect(view.result.current.resolution).toEqual({ status: "unavailable", reason: "unsupported-version" }));
+	expect(bridge.previewUrl).toHaveBeenCalledOnce();
+});
 it.each([null, { ...session, artifactFiles: [] }])("reports missing owners/files", async missing => {
 	get.mockResolvedValue({ data: { session: missing } });
 	const view = renderHook(() => useArtifactReference(ref()), { wrapper: wrapper() });
