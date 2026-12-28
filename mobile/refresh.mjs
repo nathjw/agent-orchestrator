@@ -161,3 +161,29 @@ export async function checkRefresh({ page, button, before, capture, metrics }) {
 	assert.equal(await count("events"), 2);
 	console.log("Host replacement during preflight: 0 writes, one stream per connection");
 }
+
+// Wait for initial eligibility only. From the first event through touchEnd
+// the original control must remain live, even with bridge replies withheld.
+export async function tapDuringRefresh(page, control, passive, preflight, session = "river-200") {
+	await control.click({ trial: true });
+	await observeControl(control);
+	await page.evaluate(ops => {
+		for (const op of ops) window.holdNext(op);
+		window.ordered("lab-0");
+	}, passive);
+	await page.waitForFunction(ops => ops.every(op => window.held.has(op)), passive);
+	if (preflight) await page.evaluate(op => window.holdNext(op), preflight);
+	await coordinateTap(page, () => page.evaluate(() => {
+		window.ordered("lab-0", "river-199");
+		window.unrelated();
+	}));
+	if (preflight) {
+		await page.waitForFunction(op => window.held.has(op), preflight);
+		await page.evaluate(([op, session]) => {
+			window.ordered("lab-0", session);
+			window.held.get(op)();
+		}, [preflight, session]);
+	}
+	await page.evaluate(ops => { for (const op of ops) window.held.get(op)(); }, passive);
+	console.log("Held", passive.join(", "), preflight ?? "", await page.evaluate(() => window.tapTrace));
+}

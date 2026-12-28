@@ -1,3 +1,4 @@
+import { tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -49,7 +50,7 @@ export function resultsHost() {
 				body = { session: args.sessionId === id ? lead : reader }; break;
 			case "listTaskAgents": body = { agents: [reader] }; break;
 			case "getTaskWorkflow": body = { task }; break;
-			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
+			case "getTaskCostLimit": body = { taskId: id, revision: 1, maxCostUsd: lab.limit, reached: false, stopPending: false }; break;
 			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
 				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
 			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
@@ -94,8 +95,8 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await button(/Review Planning result/).click();
 		// Accept directly from the Inbox pin. Only the acceptance revision advances.
 		const changed = page.getByText(/The linked delivery changed/);
-		await accept.click();
-		await confirm.click();
+		await tapDuringRefresh(page, accept, ["getProjectWorkQueue"]);
+		await tapDuringRefresh(page, confirm, ["listSessionArtifactVersions", "getTaskWorkflow"], "getTaskCostLimit");
 		await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await changed.count(), 0);
 		await evidence.waitFor();
@@ -292,10 +293,15 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		lab.task.planningResults[2].id = "replacement";
 	});
 	await confirm.click();
-	await page.getByText(/evidence or queue changed/).waitFor();
+	await page.getByText(/Task revision or workflow changed/).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
 	await accept.click();
 	await page.getByRole("dialog").getByText("Delivery replacement").waitFor();
+	await page.evaluate(() => { window.resultLab.limit = 8; });
+	await confirm.click();
+	await page.getByText(/Budget changed/).waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
+	await accept.click();
 	await confirm.evaluate(button => { button.click(); button.click(); });
 	await page.getByText("Accepted", { exact: true }).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);

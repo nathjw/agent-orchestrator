@@ -31,13 +31,13 @@ export function WorkflowLinks({ refs = [], text }: { refs?: Reference[]; text?: 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, open }: Props & {
-	teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
+export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open }: Props & {
+	agents: Session[]; teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
 	open: (file: Artifact) => void;
 }) {
 	const planning = row.taskType === "planning" && !row.taskParentId;
 	return <>
-		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked }} />}
+		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents }} />}
 		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
 		<TaskFiles {...{ row, host, open }} />
 	</>;

@@ -34,8 +34,10 @@ export function problem(error: unknown) {
 
 export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
 	const { account, model, workflow, group, effort } = selection(s, options);
-	return JSON.stringify([options.defaults, s.useMemories, account?.id, account?.email, account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
-		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family]);
+	const { memories, ...defaults } = options.defaults;
+	return JSON.stringify([defaults, s.useMemories === true && memories, s.useMemories, account?.id, account?.email,
+		account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
+		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family?.archived]);
 }
 
 export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings">): Promise<LaunchReview> {
@@ -85,7 +87,7 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	]);
 	if (costs && costs.body.projectId !== projectId) throw new HostError("listTaskGroupCosts");
 	const groupCost = costs?.body.groups.find(g => g.groupId === s.group);
-	if (groupCost?.reached || groupCost?.resumeRequired)
+	if (groupCost?.reached || groupCost?.resumeRequired || !queue && s.group && (!groupCost || groupCost.pendingStops))
 		issues.push("Check the group cost limit and release any stop on Desktop.");
 	options.agents = body.agents;
 	const readiness = ids.map(id => {

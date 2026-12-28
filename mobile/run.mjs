@@ -1,4 +1,4 @@
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -52,9 +52,10 @@ export function runHost(inspections, id = "river-200") {
 			case "listTaskAgents": body = { agents }; break;
 			case "getTaskWorkflow": body = { task: { lifecycle: lead.taskLifecycle, taskId: id, revision: 2,
 				workflowRun: run.run, workflowRef: run.workflowRef, epoch: run.epoch } }; break;
-			case "getTaskCostLimit": body = { taskId: id, reached: false, stopPending: false }; break;
+			case "getTaskCostLimit": body = { taskId: id, revision: 0, reached: false, stopPending: false }; break;
 			case "getWorkflowRun":
 				lab.reads++;
+				if (lab.inspectionOffline) { reply({ status: 503, body: {} }); return true; }
 				body = args.draftFor === run.run ? { ...run, draftQuestion: lab.question } : run;
 				break;
 			case "getSessionConversation": {
@@ -78,6 +79,11 @@ export function runHost(inspections, id = "river-200") {
 				if (lab.drop) { lab.drop = false; reply({ status: 504, body: {} }); return true; }
 				if (args.operation === "recheck") Object.assign(step, { status: "checking", control: undefined });
 				else lab.answer(args.choice, args.notes);
+				if (lab.conflictAfterWrite) {
+					lab.inspectionOffline = true;
+					reply({ status: 409, body: { code: "WORKFLOW_CONFLICT" } });
+					return true;
+				}
 				if (lab.lost) { reply({ status: 504, body: {} }); return true; }
 				body = run;
 				break;
@@ -403,7 +409,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		window.ordered("lab-0", "river-199");
 	});
 	await page.waitForFunction(() => window.held.has("getSession"));
-	assert.ok(await review.isDisabled());
+	assert.ok(await review.isEnabled());
 	await coordinateTap(page);
 	await page.waitForFunction(() => window.runLab.messages?.length);
 	assert.deepEqual(await page.evaluate(() => window.runLab.messages.map(m => [m.sessionId, m.text])),
@@ -519,12 +525,24 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await confirm.click();
 	await page.getByText(/task or decision changed/).waitFor();
 	assert.deepEqual(await writes(), []);
+	await start("retargeted-draft", "-changed-target");
+	await choose("approve").click();
+	await notes.fill("Only for the original target");
+	await review.click();
+	await page.evaluate(() => { window.runLab.run.steps.find(s => s.control).target = "another PR"; });
+	await confirm.click();
+	await page.getByText(/decision target changed/).waitFor();
+	assert.deepEqual(await writes(), []);
+	await page.getByLabel(/Phone notes/).last().waitFor();
+	assert.equal(await page.getByLabel(/Phone notes/).last().inputValue(), "Only for the original target");
+	assert.equal(await notes.inputValue(), "");
+	assert.equal(await choose("approve").getAttribute("aria-pressed"), "false");
 	await start("retargeted-draft");
 	await choose("approve").click();
 	await review.click();
 	await page.evaluate(() => window.runLab.run.steps.at(-1).candidate.version = "replacement");
 	await confirm.click();
-	await page.getByText(/task or decision changed/).waitFor();
+	await page.getByText(/decision evidence changed/).waitFor();
 	assert.deepEqual(await writes(), []);
 	await start("draft-three");
 	await choose("revise").click();
@@ -543,14 +561,34 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	assert.deepEqual(sent[0], sent[1]);
 	assert.equal(await page.evaluate(() => window.runLab.recorded), 1);
 	assert.equal(await page.getByLabel(/Phone notes/).first().inputValue(), draft);
+	// Decide commits before the daemon builds its response inspection.
+	await start("draft-three", "-inspection-failed");
+	await choose("revise").click();
+	await notes.fill("Keep the new crossing");
+	await review.click();
+	await page.evaluate(() => { window.runLab.conflictAfterWrite = true; });
+	await confirm.click();
+	await page.getByText(/Couldn’t load the workflow run/).waitFor();
+	const [posted] = await writes();
+	assert.ok(posted.requestId);
+	assert.ok(await page.evaluate(id => JSON.parse(sessionStorage.getItem("view")).entries.some(([key, value]) =>
+		key.endsWith('"attempt"]') && value.id === id), posted.requestId));
+	await page.getByText(/Reply unconfirmed/).waitFor();
+	assert.ok(await review.isDisabled());
+	assert.equal(await notes.inputValue(), "Keep the new crossing");
+	await page.evaluate(() => { window.runLab.inspectionOffline = false; });
+	await button("Refresh run").click();
+	await page.getByText("Recorded answer · revise").waitFor();
+	assert.deepEqual(await writes(), [posted]);
 	await stress();
 	for (const choice of ["approve", "reject"]) {
 		await start("draft-three");
 		await choose(choice).click();
 		await notes.fill("");
-		await review.click();
-		await confirm.click();
+		await tapDuringRefresh(page, review, ["getSession"]);
+		await tapDuringRefresh(page, confirm, ["getWorkflowRun"], "getTaskCostLimit");
 		await page.getByText("Decision recorded · " + choice).waitFor();
+		assert.equal((await writes()).length, 1);
 		const [answer] = await writes();
 		assert.equal(answer.choice, choice);
 		assert.equal(answer.notes, "");

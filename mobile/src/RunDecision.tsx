@@ -5,7 +5,8 @@ import { digest } from "./Attachments";
 import { HostError, type PairedClient, type Session } from "./client";
 import type { Host } from "./hosts";
 import { title, useWriteState } from "./discovery";
-import { gateId, reviewId, sameRun, validation, verify, type Inspection } from "./run";
+import { refused, useTaskReview } from "./taskReview";
+import { DecisionChanged, gateId, reviewId, sameRun, validation, verify, type Inspection } from "./run";
 import { Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useView, type Scope } from "./Workspace";
 
@@ -42,10 +43,10 @@ export function OldNotes({ scope, inspection, active }: { scope: Scope; inspecti
 
 interface Props {
 	scope: Scope; lead: Session; host: Host; expandDecision?: () => void; client?: PairedClient; inspection: Inspection; step: Step;
-	stale: boolean; refresh: () => void; report: (message: string, uncertain?: Step) => void;
+	stale: boolean; lock: (gate?: string) => void; refresh: () => void; report: (message: string, uncertain?: Step) => void;
 }
 
-export function RunDecision({ scope, lead, host, expandDecision, client, inspection, step, stale, refresh, report }: Props) {
+export function RunDecision({ scope, lead, host, expandDecision, client, inspection, step, stale, lock, refresh, report }: Props) {
 	const { run, task } = inspection;
 	const version = gateId(run, step);
 	const editor = { ...scope, version };
@@ -79,29 +80,38 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 	const round = !lookup && decisionRound(step);
 	const key = JSON.stringify([reviewId(lead, inspection, step), choice, draft.text]);
 	const [comparison] = useView(editor, "comparison", "Current");
-	const changed = confirmation && (key !== confirmation.key || client !== confirmation.client);
+	const changed = confirmation && (stale || key !== confirmation.key || client !== confirmation.client);
 	const invalid = validation(step, choice, draft.text);
 	const enabled = useWriteState(client) === "ready" && client !== unsupported && !pending && !stale && !invalid;
 	const label = lookup ? recovery(step).action : choice ? "Review decision" : "Choose an answer";
-	useEffect(() => { if (changed) ask(undefined); }, [changed]);
+	const check = useTaskReview(client, lead.projectId ?? "", !stale && !invalid ? key : undefined);
+	useEffect(() => {
+		if (changed && !pending) {
+			ask(undefined);
+			report("The decision or its consequences changed. Review the latest run.");
+		}
+	}, [changed, pending]);
 
 	async function submit() {
 		if (!enabled || !client || busy.current || !confirmation || changed) return;
 		const controller = new AbortController();
 		const { signal } = controller;
 		busy.current = controller;
+		lock(version);
 		wait(true);
 		report("");
-		const guard = client.guard(lead.projectId ?? "", [lead.id]);
+		let saved = false;
 		let sent = false;
 		try {
 			const hash = await digest(JSON.stringify([version, choice, draft.text]));
 			const attempt = receipt?.hash === hash ? receipt : { id: crypto.randomUUID(), hash };
-			const body = await verify(client, lead, reviewId(lead, inspection, step), step, choice, draft.text, attempt.id, signal);
-			await commit(attempt, signal);
-			if (latest().text !== draft.text || signal.aborted) throw new HostError("getWorkflowRun", 409);
-			sent = true;
-			const { body: result } = await client.write("decideWorkflowGate", { sessionId: lead.id, ...body }, guard, signal);
+			const { body: result } = await check(signal, [lead.id], async guard => {
+				const body = await verify(client, lead, reviewId(lead, inspection, step), step, choice, draft.text, attempt.id, signal);
+				if (!saved) await commit(attempt, signal);
+				saved = true;
+				if (latest().text !== draft.text || signal.aborted) throw new HostError("getWorkflowRun", 409);
+				return client.write("decideWorkflowGate", { sessionId: lead.id, ...body }, guard, signal, () => { sent = true; });
+			});
 			if (!sameRun(run, result) || !(result.revision >= run.revision) || !Array.isArray(result.steps) ||
 				!lookup && !result.steps.some(s => s.effectKey === step.key && s.revision === step.revision && s.decision?.choice === choice &&
 					(s.decision.notes ?? "") === draft.text)) throw new Error();
@@ -113,16 +123,26 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 			report(lookup ? "Receipt lookup requested. Check Activity for the outcome." : "Decision recorded · " + choice);
 		} catch (error) {
 			if (signal.aborted) return;
-			if (error instanceof HostError && error.unsupported) {
+			// The daemon can return 409 when inspection fails after a decision
+			// or recheck committed. Keep the durable ID until we know the outcome.
+			if (sent && (!refused(error) || error.status === 409)) {
+				report("Reply unconfirmed. Check Activity. Nothing will be sent again automatically.", step);
+				return;
+			}
+			if (saved && sent) save(receipt);
+			if (error instanceof DecisionChanged) report(error.message);
+			else if (error instanceof HostError && error.unsupported && !error.failure) {
 				disable(client);
 				report("This host does not support the operation. Review on Desktop.");
 			} else if (error instanceof HostError && (error.status === 409 || error.failure === "STALE")) {
-				report("The task or decision changed. Check the recorded answer and refreshed evidence.");
-			} else if (!sent) report("Couldn’t verify this request or save its identity. Nothing sent.");
-			else report("Reply unconfirmed. Check Activity. Nothing will be sent again automatically.", step);
+				report("Nothing sent. The task or decision changed. Check the recorded answer and refreshed evidence.");
+			} else if (error instanceof HostError && error.status === 403) report("Access denied. Check this pairing on the host.");
+			else if (!sent) report("Couldn’t verify this request or save its identity. Nothing sent.");
+			else report("The host refused this decision. Check Activity.");
 		} finally {
-			guard.dispose();
+			if (saved && !sent) save(receipt);
 			busy.current = null;
+			lock(undefined);
 			wait(false);
 			ask(undefined);
 			if (!client.signal.aborted) { client.invalidate(); refresh(); }

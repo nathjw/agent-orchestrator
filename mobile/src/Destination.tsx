@@ -128,6 +128,7 @@ async function readTask(api: PairedClient, signal: AbortSignal, project: string,
 		try {
 			const { body } = await api.read("listTaskAgents", { sessionId }, signal);
 			agents = body.agents.filter(row => valid(row) && row.taskParentId === sessionId && (row.projectId ?? "") === project);
+			unavailable = agents.length !== body.agents.length;
 		} catch (error) {
 			if (target.agent !== sessionId) throw error;
 			unavailable = true;
@@ -221,7 +222,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	}
 	const tools = <>
 		<button className="ghost" onClick={() => showCopy(true)}>Copy task reference</button>
-		<button className="ghost" disabled={!client || query.loading} onClick={query.refresh}>Refresh details</button>
+		<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refresh}>Refresh details</button>
 	</>;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
@@ -242,7 +243,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</> : fullView && target.tab === "Run" ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
-				target={target} refreshTask={query.refresh} taskVerified={query.verified} taskRefreshing={query.refreshing} />
+				target={target} refreshTask={query.refresh} taskVerified={query.verified} />
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
@@ -261,7 +262,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					{row.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
 				</>}
 				{fullView && target.tab === "Details" && <>
-					<TaskControls key={target.instance} lead={lead} client={client} stale={!!query.error} />
+					<TaskControls key={target.instance} lead={lead} client={client} stale={!query.verified} />
 					{lead.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
 					{lead.taskGroupId && <button className="secondary" onClick={() => nav.open({
 						kind: "settings", page: "usage", group: lead.taskGroupId,
@@ -288,7 +289,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 						{unavailable && <p>Task agents unavailable.</p>}
 					</> :
 					target.tab === "Results" ? <Results open={openFile} recovery={recovery} row={row} host={host} client={client} nav={nav}
-						refreshTask={query.refresh} stale={!!query.error || !!query.loading}
+						refreshTask={query.refresh} stale={!query.verified} agents={agents}
 						teamBlocked={unavailable || agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
 				{fullView && (target.tab === "Summary" || target.tab === "Details") && <div className="task-utilities">{tools}</div>}
 			</section>

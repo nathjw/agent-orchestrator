@@ -1,3 +1,4 @@
+import { tapDuringRefresh } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
 // In-page, disposable secondary and document replies only. No host requests.
@@ -412,7 +413,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await back();
 	await button("Use field.design@2").click();
 	await brief.fill("Design and implement a crossing alert.");
-	await submit.click();
+	await tapDuringRefresh(page, submit, ["getTaskLaunch"]);
 	const consent = page.getByRole("checkbox");
 	await consent.waitFor();
 	assert.ok(await start.isDisabled());
@@ -433,7 +434,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await capture("publisher-cover");
 	await page.evaluate(() => { window.launchLab.fail = "receipt"; });
 	await page.locator("dialog button:enabled", { hasText: "Start task" }).waitFor();
-	await start.evaluate(el => { el.click(); el.click(); });
+	await tapDuringRefresh(page, start, ["previewWorkflow"], "ensureAgentReadiness", "");
 	await button("Check original receipt").waitFor();
 	const sent = await writes();
 	assert.equal(sent.length, 3);

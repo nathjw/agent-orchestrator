@@ -1,4 +1,4 @@
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
@@ -32,7 +32,7 @@ export function teamHost() {
 			detail: { method: "item/commandExecution/requestApproval", commandScopeComplete: true,
 				rawCommand: "node verify.mjs markers.json", cwd: "/work/river  atlas",
 				decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }] } };
-		const task = { taskId: lead.id, lifecycle, revision, operation: stopping ? { command: "hold", phase: "recovery_required" } : undefined };
+		const task = { taskId: lead.id, epoch: 1, lifecycle, revision, operation: stopping ? { command: "hold", phase: "recovery_required" } : undefined };
 		switch (op) {
 			case "getSession": return { session: [lead, agent, worker].find(s => s.id === args.sessionId) };
 			case "listTaskAgents": return { agents: [agent, worker] };
@@ -72,7 +72,7 @@ export function teamHost() {
 					args.expected.conversationId !== "field-chat") throw new Error("Wrong approval");
 				writes.push("allow"); permitted = true; row.status = "idle"; return {};
 			case "getTaskWorkflow": return { task };
-			case "getTaskCostLimit": return { taskId: lead.id, reportedCostUsd: 4.52, maxCostUsd: 12, stopPending: !!window.overBudget, groupReached: !!window.overBudget, reached: false };
+			case "getTaskCostLimit": return { taskId: lead.id, revision: 1, reportedCostUsd: 4.52, maxCostUsd: 12, stopPending: !!window.overBudget, groupReached: !!window.overBudget, reached: false };
 			case "listTaskGroupCosts": return { projectId: lead.projectId, groups: [{ groupId: "park",
 				reportedCostUsd: 16.71, maxCostUsd: 40, taskCount: 4, reportingTaskCount: 3 }] };
 			case "getTaskUsage": return { tasks: [{ sessionId: lead.id, tokens: 35600, cost: 4.52 }] };
@@ -318,7 +318,8 @@ export async function checkTeam(context) {
 	await back();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow"]);
 	await button("Put on hold").click();
-	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Put on hold" }).click();
+	await tapDuringRefresh(page, page.getByRole("dialog").getByRole("button", { exact: true, name: "Put on hold" }),
+		["getTaskCostLimit"], "getTaskWorkflow");
 	await page.getByText(/recovery required/).waitFor();
 	assert.equal(await button("Move to active").count(), 0);
 	await capture("stopping-expanded");

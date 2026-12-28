@@ -20,7 +20,8 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false,
+	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
+		hold: "", release: undefined as (() => void) | undefined,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
 		publisher: { id: 12, login: "field" }, requests: [] as Array<{ op: string; args: Record<string, unknown> }> };
@@ -29,9 +30,13 @@ function fixture(initial?: string) {
 		const { op } = req;
 		if (op === "cancel") return;
 		state.requests.push(req);
-		const reply = (body: object, status = 200) => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
-			data: JSON.stringify({ ...req, status, body }),
-		})));
+		const reply = (body: object, status = 200) => {
+			const data = JSON.stringify({ ...req, status, body });
+			const deliver = () => queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
+			if (op !== state.hold) return deliver();
+			state.hold = "";
+			state.release = deliver;
+		};
 		if (op === "listProjects") return reply({ projects: [{ id: "lab", folderMissing: state.missing }] });
 		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
 			reply({ defaults, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
@@ -46,6 +51,7 @@ function fixture(initial?: string) {
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
 		if (op === "previewWorkflow") return reply({ ...(req.args.workflowRef === definition.ref && {panel, workflowPublisher:state.publisher}), definition:{...definition,ref:req.args.workflowRef}, readerKey: state.readerKey, digest: "pin" });
 		if (op === "spawnSession") {
+			if (state.timeout) return reply({}, 504);
 			if (state.incompatible) return queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
 				data: JSON.stringify({ ...req, failure: "INCOMPATIBLE" }),
 			})));
@@ -145,6 +151,114 @@ it("keeps consent clicked as soon as the reviewed publisher appears", async () =
 	await waitFor(() => expect(button("Start task").disabled).toBe(false));
 	expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
 	expect(writes()).toHaveLength(0);
+});
+
+it("keeps publisher consent and focus through a held preview and checks again after an event during storage", async () => {
+	const { view, state, client, replace, writes } = fixture();
+	render(view);
+	await prepare(true);
+	const start = button("Start task");
+	const consent = screen.getByRole<HTMLInputElement>("checkbox");
+	start.focus();
+	state.hold = "previewWorkflow";
+	const event = { projectId: "lab", sessionId: "", type: "project_updated", seq: "1" };
+	act(() => client.invalidate(event));
+	await waitFor(() => expect(state.release).toBeDefined(), { timeout: 2000 });
+	expect(document.activeElement).toBe(start);
+	expect(consent.checked).toBe(true);
+	expect(consent.disabled).toBe(false);
+	expect(screen.queryByText(/Checking agents/)).toBeNull();
+	state.holdSave = true;
+	fireEvent.click(start);
+	await waitFor(() => expect(state.acknowledge).toBeDefined());
+	expect(writes()).toEqual([]);
+	act(() => {
+		client.invalidate({ ...event, seq: "2" });
+		state.release!();
+		state.acknowledge!();
+	});
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toMatchObject({ prompt: "Compare routes", workflowPublisher: state.publisher,
+		workflowReaderKey: state.readerKey, clientRequestId: expect.any(String) });
+});
+
+it("stops a changed publisher during the durable save without reporting a lost launch", async () => {
+	const { view, state, client, writes } = fixture();
+	render(view);
+	await prepare(true);
+	state.holdSave = true;
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.acknowledge).toBeDefined());
+	act(() => {
+		state.publisher.login = "replacement";
+		client.invalidate({ projectId: "lab", sessionId: "", type: "project_updated", seq: "1" });
+		state.acknowledge!();
+	});
+	await screen.findByText(/Launch details changed/);
+	expect(screen.queryByText(/unconfirmed/)).toBeNull();
+	expect(state.requests.some(r => r.op === "getTaskReceipt")).toBe(false);
+	expect(writes()).toEqual([]);
+	expect(brief().value).toBe("Compare routes");
+});
+
+it("preserves an explicit Off and the reviewed login when an unused memory preview changes", async () => {
+	const { view, state, writes, replace } = fixture();
+	render(view);
+	await prepare(true);
+	Object.assign(state.defaults, { memories: available });
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toMatchObject({ useMemories: false, workflowPublisher: state.publisher });
+});
+
+it("requires a new receipt after dispatching a retry with the same launch ID", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.timeout = state.noReceipt = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	// The retry preflight still finds no receipt. The retry creates the task
+	// and loses its reply, so only the next receipt can resolve the launch.
+	state.holdSave = true;
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(state.acknowledge).toBeDefined());
+	state.noReceipt = false;
+	state.hold = "getTaskReceipt";
+	state.acknowledge!();
+	await waitFor(() => expect(state.release).toBeDefined());
+	expect(writes()).toHaveLength(2);
+	expect(writes()[1].args).toEqual(writes()[0].args);
+	expect(screen.queryByRole("button", { name: "Prepare separate draft" })).toBeNull();
+	expect(button("Review retry").disabled).toBe(true);
+	expect(brief().value).toBe("Compare routes");
+	state.release!();
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(replace.mock.calls[0][0]).toMatchObject({ sessionId: "lab-9" });
+	expect(writes()).toHaveLength(2);
+});
+
+it("keeps a newer brief through a late receipt without another start", async () => {
+	const { view, state, writes, replace, client } = fixture();
+	state.incompatible = true;
+	state.hold = "getTaskReceipt";
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.release).toBeDefined());
+	fireEvent.change(brief(), { target: { value: "My next task" } });
+	expect(button("Review retry").disabled).toBe(true);
+	act(() => {
+		client.invalidate({ projectId: "lab", sessionId: "other", type: "session_updated", seq: "1" });
+		state.release!();
+	});
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(brief().value).toBe("My next task");
+	expect(writes()).toHaveLength(1);
 });
 
 it("requires fresh publisher consent after losing write access", async () => {

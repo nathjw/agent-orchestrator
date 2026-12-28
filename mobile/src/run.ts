@@ -49,11 +49,12 @@ export function permitted(lead: Session, task: Workflow, run: Run, step: Step) {
 // Persist identifiers only. The evidence digest binds custom inputs as well as files.
 export function gateId(run: Run, step: Step) {
 	return JSON.stringify([run.run, run.epoch, run.snapshot, step.key, step.revision, step.path, step.attempt,
-		step.control, step.evidence, step.candidate?.version, step.previous?.version]);
+		step.control, step.evidence, step.candidate?.version, step.previous?.version, ...(step.target ? [step.target] : [])]);
 }
 
 export function reviewId(lead: Session, { task, run }: Inspection, step: Step) {
-	return JSON.stringify([lead.projectId, instance(lead), task.revision, run.revision, run.workflowRef, gateId(run, step),
+	return JSON.stringify([lead.projectId, instance(lead), lead.interactionState, task.revision, task.executor,
+		run.workflowRef, run.item, run.autoReview, run.autoMerge, gateId(run, step), step.effectKey, step.status, step.plan, step.presented,
 		run.topology, step.name, step.location, step.choices, step.requireNotes, step.guidance, step.target, step.subjects, step.candidate,
 		step.previous, step.detail, step.inputVersions, step.sourceEvidence, step.request, step.receipt, step.receiptId]);
 }
@@ -66,11 +67,17 @@ export function validation(step: Step, choice: string, notes: string) {
 	return undefined;
 }
 
+export class DecisionChanged extends Error {}
+
 export async function verify(api: PairedClient, lead: Session, reviewed: string, step: Step,
 	choice: string, notes: string, requestId: string, signal: AbortSignal): Promise<GateInput> {
 	const state = await readState(api, signal, lead);
 	const run = await readRun(api, state.task, signal);
-	const fresh = run.steps.find(s => s.key === step.key);
+	const fresh = run.steps.find(s => s.effectKey === step.effectKey && s.revision === step.revision);
+	if (fresh?.decision) throw new DecisionChanged("Already answered · " + fresh.decision.choice + ". Check Activity.");
+	if (fresh && (fresh.evidence !== step.evidence || fresh.candidate?.version !== step.candidate?.version))
+		throw new DecisionChanged("The decision evidence changed. Review the current version.");
+	if (fresh && fresh.target !== step.target) throw new DecisionChanged("The decision target changed. Review the latest run.");
 	if (stopped(state.budget) || !fresh || projectRun(run).partial || !permitted(state.lead, state.task, run, fresh) ||
 		reviewId(state.lead, { run, task: state.task }, fresh) !== reviewed || validation(fresh, choice, notes))
 		throw new HostError("getWorkflowRun", 409);

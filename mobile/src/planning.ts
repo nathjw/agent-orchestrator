@@ -2,7 +2,7 @@ import type { components } from "../../frontend/src/api/schema";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
 import { canQuote, readPage } from "./conversation";
-import { archived, instance, title, valid } from "./discovery";
+import { archived, instance, valid } from "./discovery";
 import { versions, type Artifact } from "./Evidence";
 import { commandOrder, type Step } from "../../frontend/src/renderer/lib/workflow-run";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
@@ -81,13 +81,15 @@ export function impact(task: Workflow, queue?: Queue) {
 	const lane = queue.lanes.find(l => l.id === item.laneId);
 	const waiting = queue.items.filter(i => i.state === "pending" && !i.draft &&
 		(i.laneId === item.laneId || i.dependencies?.some(d => d.id === item.id)));
-	return { id: item.id, title: itemTitle(item), revision: item.revision, lane: lane?.name, paused: lane?.paused,
+	return { id: item.id, createdAt: item.createdAt, title: itemTitle(item), revision: item.revision,
+		laneId: item.laneId, laneCreated: lane?.createdAt, concurrency: lane?.maxConcurrency, lane: lane?.name, paused: lane?.paused,
 		partial: queue.hasMore, waiting: waiting.map(i => {
 			const target = queue.lanes.find(l => l.id === i.laneId);
 			const outstanding = i.dependencies?.some(d => d.id !== item.id && (d.state !== "completed" || d.outcome !== "completed"));
 			const reason = attention(i) ? "Needs attention" : !target ? "Lane unavailable" : target.paused ? "Lane paused" :
 				outstanding ? "Other prerequisites remain" : undefined;
-			return { id: i.id, title: itemTitle(i), revision: i.revision, lane: target?.name, reason };
+			return { id: i.id, createdAt: i.createdAt, title: itemTitle(i), revision: i.revision, lane: target?.name, reason,
+				laneId: i.laneId, laneCreated: target?.createdAt, concurrency: target?.maxConcurrency, position: i.position };
 		}) };
 }
 
@@ -96,7 +98,8 @@ export interface EvidenceCheck {
 	file?: Artifact & { version: number; fingerprint: string; size: number };
 	owner?: Session;
 	response?: string;
-	proposal?: { id: string; revision: number; title: string; draft?: boolean };
+	proposal?: ReturnType<typeof proposalFacts>;
+	responseRevision?: number;
 }
 
 export function fileTarget(ref: Reference, handle: string): Artifact | undefined {
@@ -115,14 +118,27 @@ export function linkedProposal(ref: Reference, queue?: Queue) {
 	return queue?.items.find(item => item.id === ref.reference && item.raisedByAgent?.sessionId === ref.sessionId);
 }
 
+export function proposalFacts(ref: Reference, queue?: Queue) {
+	const item = linkedProposal(ref, queue);
+	if (!item) return;
+	const { id, createdAt, revision, state, draft } = item;
+	return { id, createdAt, revision, state, title: itemTitle(item), draft };
+}
+
+export function teamKey(lead: Session, agents: Session[]) {
+	if (!Array.isArray(agents) || agents.some(a => !valid(a) || a.taskParentId !== lead.id || a.projectId !== lead.projectId ||
+		a.taskAgentLocked || a.taskAgentStopPending)) return;
+	return JSON.stringify(agents.map(a => [instance(a), !!a.taskAgentArchived]).sort());
+}
+
 async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: Queue | undefined,
 	signal: AbortSignal): Promise<EvidenceCheck> {
 	const sessionId = ref.sessionId;
 	if (!sessionId || !ref.reference || (ref.projectId ?? "") !== (lead.projectId ?? ""))
 		return { error: "Missing or mismatched source." };
 	if (ref.kind === "proposal") {
-		const proposal = linkedProposal(ref, queue);
-		return proposal ? { proposal: { id: proposal.id, revision: proposal.revision, title: itemTitle(proposal), draft: proposal.draft } } :
+		const proposal = proposalFacts(ref, queue);
+		return proposal ? { proposal } :
 			{ error: "Proposal unavailable in this queue snapshot." };
 	}
 	if (ref.kind === "artifact") {
@@ -144,7 +160,7 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 			if (page.conversationId !== ref.conversationId) break;
 			const reply = page.messages.find(m => m.id === ref.reference && m.turnId === ref.turnId);
 			if (reply?.text.trim() && canQuote(reply, page.turns.find(t => t.id === ref.turnId)))
-				return { owner: session, response: reply.text };
+				return { owner: session, response: reply.text, responseRevision: reply.revision };
 			if (!page.hasMoreBefore) break;
 			before = page.oldestSequence;
 		}
@@ -201,6 +217,6 @@ export async function inspectResults(api: PairedClient, lead: Session, results: 
 }
 
 export function reviewKey(lead: Session, task: Workflow, queue: Queue | undefined, checks: EvidenceCheck[]) {
-	return JSON.stringify([instance(lead), title(lead), task.revision, task.epoch, task.workflowRun, current(task),
-		impact(task, queue), checks.map(c => [c.error, c.file, c.owner && instance(c.owner), c.response, c.proposal])]);
+	return JSON.stringify([lead.projectId, instance(lead), !!lead.queueOwned, task.executor, task.revision, task.epoch, task.workflowRun, current(task),
+		impact(task, queue), checks.map(c => [c.error, c.file, c.owner && instance(c.owner), c.response, c.responseRevision, c.proposal])]);
 }

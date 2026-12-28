@@ -38,7 +38,7 @@ it("only offers the pinned custom choices, with no inferred continuation", () =>
 
 it("distinguishes iteration and both pinned files from task and journal refresh", () => {
 	const id = gateId(run, gate);
-	for (const patch of [{ revision: 3 }, { path: "other" }, { attempt: 2 }, { key: "c".repeat(64) },
+	for (const patch of [{ revision: 3 }, { target: "new head" }, { path: "other" }, { attempt: 2 }, { key: "c".repeat(64) },
 		{ evidence: "f".repeat(64) }, { previous: { content: "x", version: "1" } }, { candidate: { content: "y", version: "2" } }])
 		expect(gateId(run, { ...gate, ...patch })).not.toEqual(id);
 	expect(gateId({ ...run, revision: 10 }, gate)).toEqual(id);
@@ -47,7 +47,7 @@ it("distinguishes iteration and both pinned files from task and journal refresh"
 
 it("requires a fresh identical task, gate and evidence before returning the exact host payload", async () => {
 	const state = { getSession: { session: lead }, getTaskWorkflow: { task },
-		getTaskCostLimit: { taskId: lead.id, reached: false, stopPending: false }, getWorkflowRun: run };
+		getTaskCostLimit: { taskId: lead.id, revision: 0, maxCostUsd: null, reached: false, stopPending: false }, getWorkflowRun: run };
 	const reviewed = reviewId(lead, { task, run }, gate);
 	const check = (patch: Partial<typeof state>, choice = "north") => {
 		const read = vi.fn(async (op: keyof typeof state) => ({ body: { ...state, ...patch }[op] }));
@@ -55,6 +55,13 @@ it("requires a fresh identical task, gate and evidence before returning the exac
 	};
 	expect(await check({})).toEqual({ run: "run", revision: 2, key: gate.key, evidence: gate.evidence,
 		choice: "north", notes: "", requestId: "id" });
+	// A journal update outside this gate does not change the decision.
+	expect(await check({ getWorkflowRun: { ...run, revision: 5, sequence: 6 } })).toMatchObject({ key: gate.key, revision: 2 });
+	for (const change of [{ target: "another recipient" }, { effectKey: "d".repeat(64) },
+		{ evidence: "e".repeat(64) }, { candidate: { version: "new", content: "replacement" } }])
+		await expect(check({ getWorkflowRun: { ...run, steps: [{ ...gate, ...change }] } })).rejects.toThrow();
+	await expect(check({ getWorkflowRun: { ...run, steps: [{ ...gate, control: undefined, status: "settled",
+		decision: { choice: "south", actor: "operator" } }] } })).rejects.toThrow(/Already answered/);
 	await expect(check({}, "south")).rejects.toThrow();
 	await expect(check({ getTaskWorkflow: { task: { ...task, revision: 8 } } })).rejects.toThrow();
 	await expect(check({ getSession: { session: { ...lead, createdAt: "replaced" } } })).rejects.toThrow();
@@ -86,7 +93,7 @@ it("reviews the exact guidance without granting permission or discarding notes o
 	const reviewed = reviewId(lead, { task, run: live }, step);
 	expect(reviewed).not.toEqual(reviewId(lead, { task, run: live }, revised));
 	const state = { getSession: { session: lead }, getTaskWorkflow: { task },
-		getTaskCostLimit: { taskId: lead.id, reached: false, stopPending: false }, getWorkflowRun: { ...live, steps: [revised] } };
+		getTaskCostLimit: { taskId: lead.id, revision: 0, maxCostUsd: null, reached: false, stopPending: false }, getWorkflowRun: { ...live, steps: [revised] } };
 	const read = vi.fn(async (op: keyof typeof state) => ({ body: state[op] }));
 	await expect(verify({ read } as unknown as PairedClient, lead, reviewed, step, "north", "", "id", new AbortController().signal)).rejects.toThrow();
 	for (const patch of [{ control: undefined }, { superseded: true }, { inputVersions: [{ input: "candidate", id: "v1", version: 1 }] },

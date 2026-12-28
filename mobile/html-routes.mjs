@@ -36,6 +36,7 @@ export function htmlHost() {
 			case "listCoordinationWork": return ok({ requests: [] });
 			case "listReports": return ok({ reports: [lead, child].map(row => ({ id: row.id, sessionId: row.id, projectId: "lab-0",
 				state: "done", createdAt: row.createdAt, outputs: [{ kind: "artifact", reference: path }] })) });
+			case "getTaskCostLimit": return ok({ taskId: lead.id, revision: 0, maxCostUsd: null, reached: false, stopPending: false });
 			case "getTaskWorkflow": return ok({ task: { taskId: lead.id, lifecycle: "open", epoch: 2, revision: 3,
 				planningResults: [1, 2].map(epoch => ({ id: "survey-" + epoch, epoch, taskId: lead.id, current: epoch === 2,
 					deliveredAt: child.createdAt, summary: "Survey " + epoch, references: [{ ...saved, caption: "Delivery " + epoch }] })) } });
