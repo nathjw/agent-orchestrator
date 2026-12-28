@@ -26,7 +26,7 @@ const h = vi.hoisted(() => ({
 	error: undefined as string | undefined,
 	status: undefined as string | undefined,
 	errorAction: undefined as { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } } | undefined,
-	replay: { workflowRef: undefined as string | undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined as string | undefined, mode: undefined as string | undefined },
+	replay: { workflowReaderKey: undefined as string | undefined, workflowRef: undefined as string | undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined as string | undefined, mode: undefined as string | undefined },
 	workspace: undefined as ChatWorkspaceProps | undefined,
 	harness: "codex",
 	chatModels: [{ id: "gpt-6", displayName: "GPT-6", default: true }] as ChatModel[],
@@ -133,7 +133,7 @@ beforeEach(() => {
 	h.error = undefined;
 	h.status = undefined;
 	h.errorAction = undefined;
-	h.replay = { workflowRef: undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined };
+	h.replay = { workflowReaderKey: undefined, workflowRef: undefined, agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined };
 	h.workspace = undefined;
 	h.harness = "codex";
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
@@ -449,13 +449,56 @@ describe("NewChatPage", () => {
 		expect(h.launch).toHaveBeenCalledWith("Keep my brief", expect.objectContaining({ retryPending: false }));
 	});
 
+	it.each(["committed", "empty", "wrong project", "wrong request", "offline"])("checks a pre-upgrade workflow receipt before retry (%s)", async outcome => {
+		const id = "before-upgrade";
+		const text = "Compare sources";
+		const ref = "team.study@2";
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: id, requestText: text, composerText: text, attachments: [] });
+		const journal = "ao.newTask.pendingLaunch.v1";
+		localStorage.setItem(journal, JSON.stringify({ local: {
+			clientMessageId: id, projectId: "proj-1", replay: { ...h.replay, taskType: "planning", workflowRef: ref },
+			settings: {}, documents: outcome === "committed" ? [{ name: "lost.txt", digest: "missing" }] : [],
+		} }));
+		h.remoteGet.mockResolvedValue(outcome === "offline" ? { error: { message: "Offline" } } : {
+			data: { clientRequestId: outcome === "wrong request" ? "other" : id, projectId: outcome === "wrong project" ? "other" : "proj-1", sessionId: outcome === "committed" ? "existing" : "" },
+		});
+		const page = renderPage();
+		const retry = () => Promise.resolve(h.workspace!.onSend!(text, undefined, id));
+		expect(h.workspace!.sendBlockedReason).toBeUndefined();
+		await act(async () => { await retry().catch(() => undefined); });
+		expect(h.remoteGet).toHaveBeenCalledWith("/api/v1/projects/{projectId}/task-receipts/{clientRequestId}",
+			expect.objectContaining({ params: { path: { projectId: "proj-1", clientRequestId: id } } }));
+		expect(h.launch).not.toHaveBeenCalled();
+		if (outcome === "committed") {
+			await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "existing" } })));
+			expect(JSON.parse(localStorage.getItem(journal)!).local).toBeUndefined();
+			return;
+		}
+		expect(h.navigate).not.toHaveBeenCalled();
+		expect(JSON.parse(localStorage.getItem(journal)!).local.clientMessageId).toBe(id);
+		if (outcome !== "empty") {
+			expect(screen.getByRole("alert")).toHaveTextContent(/receipt/i);
+			return;
+		}
+		expect(screen.getByRole("status")).toHaveTextContent(/Review.*team.study@2/);
+		expect(h.workspace!.sendBlockedReason).toBeDefined();
+		h.replay = { ...h.replay, workflowRef: ref, workflowReaderKey: "reviewed" };
+		h.launch.mockResolvedValueOnce("new");
+		page.refresh();
+		expect(h.workspace!.sendBlockedReason).toBeUndefined();
+		await act(async () => { await retry(); });
+		expect(h.launch).toHaveBeenCalledExactlyOnceWith(text, expect.objectContaining({
+			clientRequestId: id, replay: expect.objectContaining({ workflowRef: ref, workflowReaderKey: "reviewed" }),
+		}));
+	});
+
 	it("retries a lost launch with the original panel and ID when the frozen preview fails", async () => {
 		const id = "panel-retry";
 		const text = "Review this change";
 		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: id, requestText: text, composerText: text, attachments: [] });
 		const selection = {
 			...h.replay, mode: "chat", approvalMode: "auto",
-			workflowRef: "team.design-first@2", workflowPanelKey: "original",
+			workflowRef: "team.design-first@2", workflowReaderKey: "readers", workflowPanelKey: "original",
 			workflowPublisher: { id: 7, login: "owner" },
 		};
 		const initial = h.replay;
@@ -508,13 +551,14 @@ describe("NewChatPage", () => {
 		})));
 	});
 
-	it.each(["reordered", "separate", "ordinary workflow"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
+	it.each(["reordered", "separate", "ordinary workflow", "pre-upgrade"])("requires the original documents after a lost launch response and a renderer reload (%s files)", async selection => {
 		h.preparedSessionId = "prepared";
 		h.launch.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce("next");
-		const ordinary = selection === "ordinary workflow";
+		const ordinary = selection === "ordinary workflow" || selection === "pre-upgrade";
 		if (ordinary) {
 			h.recoveryControls = true;
 			h.replay.workflowRef = "team.optional-files@1";
+			h.replay.workflowReaderKey = "readers";
 		}
 		const key = ordinary ? "box" : JSON.stringify(["box", "proj-1", "recovery", "lost"]);
 		const scope = "new-chat:" + key;
@@ -548,7 +592,18 @@ describe("NewChatPage", () => {
 			h.recoveryControls = false;
 		}
 		purgeFileAttachments(chatDraftScopeKey({ sessionId: scope, incarnation: scope }));
-		open();
+		if (selection === "pre-upgrade") {
+			const journal = "ao.newTask.pendingLaunch.v1";
+			const saved = JSON.parse(localStorage.getItem(journal)!);
+			delete saved[key].replay.workflowReaderKey;
+			localStorage.setItem(journal, JSON.stringify(saved));
+			h.remoteGet.mockImplementation(async (path: string) => path.endsWith("/task-receipts/{clientRequestId}") ?
+				{ data: { projectId: "proj-1", clientRequestId: original.clientRequestId, sessionId: "" } } : { data: {} });
+			open();
+			await user.click(retry());
+			await screen.findByLabelText("Reattach documents");
+			h.replay.workflowRef = original.replay.workflowRef;
+		} else open();
 		expect(retry()).toBeDisabled();
 		const reattach = () => screen.getByLabelText("Reattach documents");
 		await user.upload(reattach(), [pdf(data + "!"), notes]);

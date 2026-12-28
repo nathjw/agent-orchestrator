@@ -21,6 +21,8 @@ One-off model and effort choices apply only to the current draft.
 
 In **New task** or a queue item’s settings, select **Implementation** and choose `ao.implementation@1` under **Workflow**. Choose review and Auto Merge separately. **Default** keeps the usual executor. Standalone tasks offer **Use workflow engine (preview)**. If the host cannot check workflow inputs, update AO on the host and reconnect. A selection applies to the new task or saved item. Running tasks and other approved items retain their revisions.
 
+For project workflows, Desktop checks that the host enforces the reviewed reader settings. If you upgraded after losing a launch response, **Retry message safely** checks the original task receipt first. A recorded task reopens without another upload. If the host has no record, reattach any original documents, review the workflow and current task settings, then retry with the same request ID.
+
 For controlled acceptance tests, the isolated native review trial and the adoption decision, see the [Implementation pilot](../backend/internal/service/workflow/pilot.md). **Run** shows the PR heads each pass targeted. Once the queue consumes a signal, **Run** marks it delivered at the revision that emitted it. Consumption can happen later.
 
 #### Create and use a project workflow

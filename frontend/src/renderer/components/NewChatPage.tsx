@@ -14,7 +14,7 @@ import { fetchWorkspacePaths } from "../hooks/useSessionWorkspaceFiles";
 import { apiErrorMessage } from "../lib/api-client";
 import { dropReportPrompt, sessionNameFromBrief } from "../lib/report-problem";
 import { chatDraftScopeKey, newChatDraftScope, readChatSessionDraft, writeChatAttachments, writeChatComposerText } from "../lib/chat-drafts";
-import { labelForHost } from "../lib/host-clients";
+import { clientForSessionHost, connectionRevisionForHost, labelForHost } from "../lib/host-clients";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { openComposerModelPicker } from "../lib/composer-shortcuts";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
@@ -243,9 +243,20 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	const verifyRetry = !!(recovery || (pendingLaunch ? pendingLaunch.replay.workflowRef : workflow));
 	const pendingDelivery = verifyRetry && readChatSessionDraft(draftScope).composer.delivery;
 	const missingJournal = pendingDelivery && pendingDelivery.state === "dispatching" && !Array.isArray(pendingLaunch?.documents);
+	// A pre-upgrade send has no reader pin. Only a receipt can settle it
+	// without a fresh review. Keep the original delivery ID throughout.
+	const [reviewId, setReviewId] = useState<string>();
+	const unpinned = pendingLaunch?.projectId !== STANDALONE_WORKSPACE_ID &&
+		!!pendingLaunch?.replay.workflowRef && !pendingLaunch.replay.workflowReaderKey;
+	const reviewing = unpinned && reviewId === pendingLaunch?.clientMessageId;
+	const checkReceipt = unpinned && !reviewing;
 	const needsFiles = Boolean(pendingLaunch?.documents?.length && !retryFiles);
-	const retryBlocked = missingJournal ? "The original launch details are unavailable. Check your tasks before starting another run."
-		: needsFiles ? "Reattach the original documents to retry." : undefined;
+	const reviewed = reviewing ? task.launchSnapshot() : undefined;
+	const reviewBlocked = reviewing && (accountBlocked || !task.workflowPreviewReady || !reviewed?.workflowReaderKey ||
+		reviewed.workflowRef !== pendingLaunch?.replay.workflowRef);
+	const retryBlocked = checkReceipt ? undefined : missingJournal ? "The original launch details are unavailable. Check your tasks before starting another run."
+		: needsFiles ? "Reattach the original documents to retry."
+		: reviewBlocked ? "Review the original workflow and its readers before retrying." : undefined;
 	useEffect(() => {
 		if (!pendingLaunch || pendingLaunch.projectId === projectId) return;
 		void navigate({
@@ -333,6 +344,29 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		if (retryBlocked || (verifyRetry && pendingLaunch && !saved)) {
 			throw new Error(retryBlocked ?? "The pending launch changed. Reopen this draft.");
 		}
+		if (saved && checkReceipt) {
+			if (saved.projectId !== target.projectId) throw new Error("Reopen the original project to check this receipt.");
+			const sessionId = await taskReceipt(target.hostId, saved).catch(() => undefined);
+			if (!mounted.current || targetRef.current.hostId !== target.hostId || targetRef.current.projectId !== target.projectId ||
+				!readPendingLaunch(hostKey, draftScope, clientMessageId)) throw new Error("The pending launch changed.");
+			if (sessionId === undefined) {
+				const message = "Couldn’t verify the original task receipt. Reconnect to the host and retry.";
+				setRefusedRetry(message);
+				throw new Error(message);
+			}
+			if (sessionId) {
+				await openSession(sessionId, { clientMessageId, text, createdAt: new Date().toISOString() },
+					saved.settings, saved.replay.mode ?? task.effectiveInterface, target);
+				resolveLaunch(clientMessageId);
+				return;
+			}
+			const { taskType, workflowRef, requestedOutput } = saved.replay;
+			task.workflowControl?.onChange({ taskType, workflowRef, requestedOutput });
+			setRefusedRetry(undefined);
+			setReviewId(clientMessageId);
+			// Keep the composer delivery unresolved until the user retries explicitly.
+			throw new Error("Review workflow settings before retrying.");
+		}
 		if (saved && (verifyRetry || saved.replay.workflowRef)) {
 			if (!saved.documents || saved.documents.length !== (retryFiles?.length ?? 0) ||
 				JSON.stringify(saved.documents) !== JSON.stringify(pendingLaunch?.documents)) {
@@ -358,7 +392,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 			if (saved && saved.projectId !== target.projectId) throw new Error("Unable to start task");
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
-			const ready = () => saved ? taskRef.current.canRetryPending : taskRef.current.canSubmit;
+			const ready = () => saved && !reviewing ? taskRef.current.canRetryPending : taskRef.current.canSubmit;
 			if (!(await until(() => !mounted.current || ready() || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !ready()) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
@@ -371,8 +405,16 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 				throw Object.assign(new Error("Unable to start task"), { code: "TASK_RETARGETED" });
 			}
 			const launch = taskRef.current;
-			const settings = saved?.settings ?? barRef.current;
-			const replay = saved?.replay ?? launch.launchSnapshot();
+			const settings = saved && !reviewing ? saved.settings : barRef.current;
+			const replay = reviewed ?? saved?.replay ?? launch.launchSnapshot();
+			if (reviewing && saved) {
+				// Persist the reviewed request before dispatch so a lost response replays it exactly.
+				if (!replay.workflowReaderKey || replay.workflowRef !== saved.replay.workflowRef ||
+					!readPendingLaunch(hostKey, draftScope, clientMessageId) ||
+					!writePendingLaunch(hostKey, { ...saved, replay, settings })) {
+					throw new Error("Couldn’t save the reviewed workflow. Check the selection and retry.");
+				}
+			}
 			setLaunched(settings);
 			let documents: DocumentCheck[] | undefined;
 			if (!saved && (recovery || replay.workflowRef)) {
@@ -448,7 +490,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 	};
 
 	const pending = Boolean(echo);
-	const frozen = pending || Boolean(pendingLaunch);
+	const frozen = pending || Boolean(pendingLaunch && !reviewing);
 	const frozenSettings = launched ?? pendingLaunch?.settings;
 	// A saved send took a report page to its project; once settled, the report goes back.
 	useEffect(() => {
@@ -466,11 +508,16 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 		useUiStore.getState().setNewChatSending(pending);
 		return () => useUiStore.getState().setNewChatSending(false);
 	}, [pending, taskAgent?.parentId]);
-	const notice = pending ? null : missingJournal ? (
+	const notice = pending ? null : checkReceipt ? (
+		refusedRetry ? <p role="alert">{refusedRetry}</p> :
+			<p role="status">Retry safely to check the original task receipt. This check won’t start another task.</p>
+	) : missingJournal ? (
 		<p role="alert">{retryBlocked}</p>
 	) : needsFiles && pendingLaunch?.documents ? (
 		<LaunchDocuments key={pendingLaunch.clientMessageId} expected={pendingLaunch.documents}
 			onVerified={files => setVerified({ id: pendingLaunch.clientMessageId, files })} />
+	) : reviewing ? (
+		<p role="status">No task was recorded. Review {pendingLaunch?.replay.workflowRef}, its readers and the current task settings, then retry safely.</p>
 	) : task.error && (task.errorAction || fallbackFailed) ? (
 		<div role="alert" className="flex items-center gap-2 px-1 text-xs text-destructive">
 			<span>{task.error}</span>
@@ -509,7 +556,7 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 
 	return (
 		<div ref={page} className="flex h-full min-h-0 flex-col">
-			{accountBlocked && !pendingLaunch && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
+			{accountBlocked && (!pendingLaunch || reviewing) && <p role="alert" className="px-4 py-2 text-sm">{accountBlocked}</p>}
 			{recovery && !pendingLaunch && <p role="status" className="px-4 py-2 text-sm">New Planning draft · Files stay with the original task. {recovery.missing && "The original question is unavailable. Enter it here. "}{minimumFiles && heldIds.length < minimumFiles ? "Attach your documents before sending." : selectedWorkflow ? "Review the question and workflow before sending." : "Choose a workflow before sending."}</p>}
 			{/* No session yet: the shared session frame with no tabs holds the header's
 			    place and surface, so nothing moves or changes colour at handoff. The
@@ -582,10 +629,11 @@ function ChatDraftPage({ projectId, hostId, report, taskAgent, related, workflow
 					</div>
 				) : (
 					<NewChatTray key={hostKey} task={task} files={{
-						promptProvided, ids: heldIds, pending: attachmentsPreparing,
-						attach: () => page.current?.querySelector<HTMLInputElement>('[aria-label="Message tools"] input[type="file"]')?.click(),
-					}} frozen={frozen} replay={pendingLaunch?.replay}>
-						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
+						promptProvided: reviewing && pendingDelivery ? !!pendingDelivery.requestText.trim() : promptProvided,
+						ids: reviewing ? (retryFiles ?? []).map((_, i) => String(i)) : heldIds, pending: attachmentsPreparing,
+						attach: () => page.current?.querySelector<HTMLInputElement>(reviewing ? '[aria-label="Reattach documents"]' : '[aria-label="Message tools"] input[type="file"]')?.click(),
+					}} frozen={frozen} replay={reviewing ? undefined : pendingLaunch?.replay}>
+						<NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || reviewing || report || !!related || !!workflow || !!recovery} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />
 					</NewChatTray>
 				)}
 				sendBlockedReason={retryBlocked ?? (!pendingLaunch ? accountBlocked ?? (!task.workflowPreviewReady ? "Check the workflow setup before sending." : undefined) : undefined)}
@@ -698,6 +746,16 @@ function sendIsUncertain(error: unknown): boolean {
 
 type PendingLaunch = { documents?: DocumentCheck[]; clientMessageId: string; projectId: string; replay: LaunchReplay; settings: LaunchSettings; taskAgentName?: string };
 const PENDING_LAUNCH_KEY = "ao.newTask.pendingLaunch.v1";
+
+async function taskReceipt(hostId: string | undefined, { projectId, clientMessageId }: PendingLaunch) {
+	const connection = hostId && connectionRevisionForHost(hostId);
+	const { data } = await clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/task-receipts/{clientRequestId}", {
+		params: { path: { projectId, clientRequestId: clientMessageId } },
+	});
+	if (hostId && connection !== connectionRevisionForHost(hostId)) return;
+	if (data?.projectId !== projectId || data.clientRequestId !== clientMessageId || typeof data.sessionId !== "string") return;
+	return data.sessionId;
+}
 
 function readPendingLaunches(): Record<string, PendingLaunch> {
 	try {
