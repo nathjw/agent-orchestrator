@@ -7379,6 +7379,8 @@ export interface components {
             };
             contracts: components["schemas"]["WorkflowNodeContract"][];
             definitions: components["schemas"]["WorkflowDefinition"][];
+            /** @description Project task delegation checks workflowReaderKey against the current reader settings. */
+            delegateReaderKeys?: boolean;
             examples: components["schemas"]["WorkflowDefinition"][];
             /** @description Accepts launch metadata on a workflow preview and checks the selected published task. */
             launchChecks?: boolean;

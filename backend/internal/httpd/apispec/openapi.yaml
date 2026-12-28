@@ -22250,6 +22250,10 @@ components:
           items:
             $ref: '#/components/schemas/WorkflowDefinition'
           type: array
+        delegateReaderKeys:
+          description: Project task delegation checks workflowReaderKey against the
+            current reader settings.
+          type: boolean
         examples:
           items:
             $ref: '#/components/schemas/WorkflowDefinition'

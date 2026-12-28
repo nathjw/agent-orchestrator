@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
 	connectedHostIds: ["box-a"],
+	connectionRevision: 1,
 	ensureReadiness: vi.fn(),
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
@@ -84,6 +85,7 @@ vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: (host: string) => host === "settings-fixture" ? { GET: h.get } : { GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete },
 	connectedHosts: () => h.connectedHostIds,
+	connectionRevisionForHost: () => h.connectionRevision,
 	subscribeConnectedHosts: () => () => undefined,
 }));
 
@@ -128,6 +130,7 @@ async function waitForTaskReady() {
 
 beforeEach(() => {
 	h.realPermissionDiscovery = false;
+	h.connectionRevision = 1;
 	useUiStore.setState({ developerMode: true, remoteHosts: true });
 	h.agentCatalog = { agents: AGENT_OPTIONS.map((id) => agentReadiness(id, agentLabel(id))) };
 	// An older control plane, unless a test says otherwise.
@@ -2841,11 +2844,16 @@ describe("saved workflow creation", () => {
   const previous=h.get.getMockImplementation();
   h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types:catalogue}}:previous?.(path,...args));
   h.post.mockResolvedValue({data:{workerId:"created"}});
+  h.remoteGet.mockImplementation(async (path: string) => path.endsWith("/workflows") ? {data:{
+   launchChecks:true, launchInputs:true, delegateReaderKeys:true,
+   definitions:catalogue.flatMap(entry=>entry.workflowRefs.map(ref=>({ref,published:true,taskType:entry.type}))),
+  }} : h.get(path));
+  h.remotePost.mockImplementation(h.post);
  }
  it("initialises the exact workflow from the library without dispatch or automatic reselection", async () => {
   setupTypes([{ ...types[0],workflowRefs:["team.design@9","team.design@12"] }]);
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher(){task=useTaskLaunch({projectId:"proj-1",initialWorkflow:{taskType:"implementation",workflowRef:"team.design@9"}});return null;}
+  function Launcher(){task=useTaskLaunch({hostId:"box-a",projectId:"proj-1",initialWorkflow:{taskType:"implementation",workflowRef:"team.design@9"}});return null;}
   render(<Wrap><Launcher/></Wrap>);
   expect(task.canSubmit).toBe(false);
   await expect(task.launch("too early")).rejects.toThrow(/workflow preview/);
@@ -2859,7 +2867,7 @@ describe("saved workflow creation", () => {
  it("pins the opted-in revision on project launch and replay without changing merge consent",async()=>{
   setupTypes();
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  function Launcher(){task=useTaskLaunch({hostId:"box-a",projectId:"proj-1"});return null;}
   render(<Wrap><Launcher/></Wrap>);
   act(()=>task.autoMerge!.onChange(true));
   act(()=>task.workflowControl!.onChange({workflowRef:"ao.implementation@1"}));
@@ -2876,11 +2884,26 @@ describe("saved workflow creation", () => {
   await act(async()=>{await task.launch("Retry",{replay:saved});});
   expect(delegated().at(-1)).toMatchObject({workflowRef:"ao.implementation@1",workflowReaderKey:"original",autoMerge:true});
  });
+ it.each([false, true])("never replays a project launch on an unsupported or replaced connection (replaced %s)",async replaced=>{
+  setupTypes();
+  const previous = h.remoteGet.getMockImplementation();
+  h.remoteGet.mockImplementation(async (path: string) => path.endsWith("/workflows") ? {data:{
+   launchChecks:true, launchInputs:true, delegateReaderKeys:replaced || undefined, definitions:[{ref:"ao.implementation@1",taskType:"implementation",published:true}],
+  }} : previous?.(path));
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({hostId:"box-a",projectId:"proj-1"});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  await waitFor(()=>expect(task.canRetryPending).toBe(true));
+  if (replaced) h.connectionRevision++;
+  await act(async()=>{await expect(task.launch("Retry",{retryPending:true,clientRequestId:"pending",
+   replay:{workflowRef:"ao.implementation@1",workflowReaderKey:"reviewed"}})).rejects.toThrow(/Update AO.*reconnect/);});
+  expect(delegated()).toHaveLength(0);
+ });
  it("includes the panel choice in the direct launch and replay only",async()=>{
   const workflowRef="team.design-first@2";
   setupTypes([{...types[0],workflowRefs:[workflowRef]}]);
   let task!:ReturnType<typeof useTaskLaunch>;
-  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  function Launcher(){task=useTaskLaunch({hostId:"box-a",projectId:"proj-1"});return null;}
   render(<Wrap><Launcher/></Wrap>);
   const picked={workflowRef,workflowPanelKey:"verified",workflowPublisher:{id:7,login:"owner"}};
   act(()=>{task.autoMerge!.onChange(true); task.workflowControl!.onChange(picked); task.workflowControl!.onValidityChange(true, undefined, true, "reviewed");});
@@ -3213,7 +3236,7 @@ it("rechecks changed Planning readers without resending the project brief or doc
 	const previous = h.get.getMockImplementation();
 	h.remoteGet.mockImplementation(async (path: string) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }, { type: "implementation" }] } };
-		if (path.endsWith("/workflows")) return { data: { definitions: [definition], launchChecks: true, launchInputs: true } };
+		if (path.endsWith("/workflows")) return { data: { definitions: [definition], launchChecks: true, launchInputs: true, delegateReaderKeys: true } };
 		return previous?.(path);
 	});
 	let account = "original";
@@ -3254,7 +3277,7 @@ it.skipIf(!process.env.AO_WORKFLOW_TEST_INSPECTIONS).each([false, true])("launch
 	const question = "How could Agent Orchestrator support its desktop experience on foldable Android phones? Compare options, risks and next steps.";
 	h.remoteGet.mockImplementation(async (path: string) => {
 		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning" }, { type: "implementation" }] } };
-		if (path.endsWith("/workflows")) return { data: { ...data, templates: fixtureTemplates, launchChecks: true, launchInputs: true } };
+		if (path.endsWith("/workflows")) return { data: { ...data, templates: fixtureTemplates, launchChecks: true, launchInputs: true, delegateReaderKeys: true } };
 		if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
 		if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"] } };
 		return { data: { status: "ok", project: { id: "project", config: { worker: { agent: "codex" } } } } };

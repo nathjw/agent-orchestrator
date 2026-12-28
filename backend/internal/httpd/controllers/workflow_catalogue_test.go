@@ -164,7 +164,7 @@ func TestWorkflowCataloguePanelUpgrade(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &catalogue); err != nil {
 		t.Fatal(err)
 	}
-	if !catalogue.LaunchChecks || !catalogue.LaunchInputs {
+	if !catalogue.LaunchChecks || !catalogue.LaunchInputs || !catalogue.DelegateReaderKeys {
 		t.Fatal("missing task preview capability")
 	}
 	if len(catalogue.Calls["team.review-panel@1"].Reviewers) != 4 || !catalogue.Calls["team.design-first@1"].Reactive {
@@ -990,6 +990,7 @@ func TestWorkflowInputPreviewPinnedAssignment(t *testing.T) {
 	}
 	require.True(t, found)
 	require.True(t, choices.LaunchChecks && choices.LaunchInputs)
+	require.False(t, choices.DelegateReaderKeys)
 	const settings = `{"taskType":"planning","queued":false,"autoMerge":false,"draft":false,`
 	for _, launch := range []string{
 		`null`, `{}`, `[]`, settings + `"hasFiles":true}`, settings + `"hasFiles":false}`,

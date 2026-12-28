@@ -174,7 +174,8 @@ export function TaskWorkflowFields({
 	const fileCount = new Set(files?.ids).size;
 	const promptProvided = files?.promptProvided === true;
 	const editable = !defaultsOnly && !readOnly;
-	const launchChecks = supportsLaunch(catalogue.data) && !catalogue.isError;
+	const projectDelegate = !!projectId && queueAutoMerge === undefined;
+	const launchChecks = projectDelegate ? types.canDelegateWorkflow : supportsLaunch(catalogue.data) && !catalogue.isError;
 	const unavailable = editable && previewProject && value.workflowRef && !catalogue.isPending && !launchChecks;
 	const questionExample = questionFirstExample(catalogue.data, promptProvided);
 	const launch = {

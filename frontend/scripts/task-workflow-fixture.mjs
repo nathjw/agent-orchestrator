@@ -28,7 +28,7 @@ const implementation = definition("implementation", true);
 const replacement = load(source("testdata/replacement"));
 const roster = JSON.parse(examples.find(d => d.ref === "team.review-panel@1").document).steps[0].parallel.map(branch => branch.agent);
 const catalogue = {
-	launchChecks: true, launchInputs: true,
+	launchChecks: true, launchInputs: true, delegateReaderKeys: true,
 	contracts: [],
 	calls: {},
 	definitions: [

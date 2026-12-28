@@ -74,22 +74,23 @@ type WorkflowCatalogueQuery struct {
 }
 
 type WorkflowCatalogue struct {
-	LaunchInputs  bool                         `json:"launchInputs,omitempty" description:"Checks fileCount and promptProvided together on launch previews."`
-	LaunchChecks  bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
-	Reserved      []string                     `json:"reserved,omitempty"`
-	Retired       []string                     `json:"retired,omitempty"`
-	MaxExpanded   int                          `json:"maxExpanded,omitempty"`
-	MaxDepth      int                          `json:"maxDepth,omitempty"`
-	Management    bool                         `json:"management,omitempty"`
-	Archived      []flow.Definition            `json:"archived,omitempty"`
-	ArchivedCalls map[string]flow.CallContract `json:"archivedCalls,omitempty"`
-	Calls         map[string]flow.CallContract `json:"calls,omitempty"`
-	Records       map[string]map[string]string `json:"records,omitempty"`
-	Contracts     []flow.NodeContract          `json:"contracts"`
-	Definitions   []flow.Definition            `json:"definitions"`
-	Examples      []flow.Definition            `json:"examples"`
-	Replacement   string                       `json:"replacement"`
-	Templates     []flow.Template              `json:"templates,omitempty"`
+	DelegateReaderKeys bool                         `json:"delegateReaderKeys,omitempty" description:"Project task delegation checks workflowReaderKey against the current reader settings."`
+	LaunchInputs       bool                         `json:"launchInputs,omitempty" description:"Checks fileCount and promptProvided together on launch previews."`
+	LaunchChecks       bool                         `json:"launchChecks,omitempty" description:"Accepts launch metadata on a workflow preview and checks the selected published task."`
+	Reserved           []string                     `json:"reserved,omitempty"`
+	Retired            []string                     `json:"retired,omitempty"`
+	MaxExpanded        int                          `json:"maxExpanded,omitempty"`
+	MaxDepth           int                          `json:"maxDepth,omitempty"`
+	Management         bool                         `json:"management,omitempty"`
+	Archived           []flow.Definition            `json:"archived,omitempty"`
+	ArchivedCalls      map[string]flow.CallContract `json:"archivedCalls,omitempty"`
+	Calls              map[string]flow.CallContract `json:"calls,omitempty"`
+	Records            map[string]map[string]string `json:"records,omitempty"`
+	Contracts          []flow.NodeContract          `json:"contracts"`
+	Definitions        []flow.Definition            `json:"definitions"`
+	Examples           []flow.Definition            `json:"examples"`
+	Replacement        string                       `json:"replacement"`
+	Templates          []flow.Template              `json:"templates,omitempty"`
 }
 
 func workflowControl(w http.ResponseWriter, r *http.Request, result any, err error) {
@@ -229,7 +230,7 @@ func (c *SessionsController) workflowAPI(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	result := WorkflowCatalogue{
-		LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
+		DelegateReaderKeys: true, LaunchChecks: true, LaunchInputs: true, Management: true, Calls: calls, Records: flow.RecordContracts(), Contracts: flow.Contracts(),
 		Definitions: active, Examples: flow.ExampleDefinitions(), Replacement: flow.ReviewReplacement(),
 	}
 	templates := flow.PublishedTemplates(docs)

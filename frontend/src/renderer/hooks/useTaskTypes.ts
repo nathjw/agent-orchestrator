@@ -1,3 +1,4 @@
+import { supportsLaunch } from "../../../../packages/product-ui/src/workflow-inputs";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { useMemo } from "react";
 import { useShellMaybe } from "../lib/shell-context";
@@ -72,7 +73,9 @@ export function useTaskTypes(hostId?: string, enabled = true, projectId?: string
 		archivedRefs: definitions.filter(d => d.published && d.family?.archived && d.taskType === t.type).map(d => d.ref),
 		workflowRefs: definitions.filter(d => d.published && !d.family?.archived && d.taskType === t.type).map(d => d.ref),
 	})), [definitions, types.data]);
-	return options ? { ...types, data: options } : types;
+	// Older hosts could preview readers but silently ignored their key on delegation.
+	const canDelegateWorkflow = !catalogue.isError && supportsLaunch(catalogue.data) && catalogue.data?.delegateReaderKeys === true;
+	return options ? { ...types, data: options, canDelegateWorkflow } : { ...types, canDelegateWorkflow };
 }
 export function workflowSupported(value: WorkflowDraft, types?: (components["schemas"]["DomainTaskTypeOption"] & { archivedRefs?: string[] })[]) {
 	return (

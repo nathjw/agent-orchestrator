@@ -22,7 +22,7 @@ import type { ApprovalMode, ChatModel, TurnSettings } from "../types/conversatio
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { clientForHost } from "../lib/host-clients";
+import { clientForHost, connectionRevisionForHost } from "../lib/host-clients";
 import { agentAccountProviderFor, type AgentAccountProvider } from "../hooks/useAgentAccounts";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useResetStaleProjectTuning } from "../hooks/useResetStaleProjectTuning";
@@ -265,7 +265,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		toSettledPayload,
 	} = useFileAttachments();
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
-	const panelValid = previewValid && (!workflow.workflowRef || isStandalone || !!readerKey);
+	const panelValid = previewValid && (!workflow.workflowRef || isStandalone || (types.canDelegateWorkflow && !!readerKey));
 	const sessionDefaults = useSessionDefaults(isStandalone ? hostId : undefined);
 	// Choices belong to this draft only; new tasks always start from configured defaults.
 	const agentDrafts = useMemo<Record<string, AgentDraft>>(() => ({}), [hostId, projectId, taskParentId]);
@@ -279,9 +279,14 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		setEffortTouched(false);
 		setApprovalMode(undefined);
 	}, [hostId, projectId, taskParentId]);
+	const delegateConnection = hostId && types.canDelegateWorkflow ? connectionRevisionForHost(hostId) : undefined;
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
+				// File preparation and a model refresh can both outlive the checked connection.
+				if (input.workflowRef && (!types.canDelegateWorkflow || (hostId && delegateConnection !== connectionRevisionForHost(hostId)))) {
+					throw new TaskCreateError("Update AO on the host and reconnect to verify workflow readers.", "WORKFLOW_CHECK_UNAVAILABLE");
+				}
 				const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
@@ -330,7 +335,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 				throw err instanceof Error ? err : new Error("Unable to start task");
 			}
 		},
-		[hostId, queryClient],
+		[hostId, queryClient, types.canDelegateWorkflow, delegateConnection],
 	);
 
 	const createStandaloneTask = useCallback(
