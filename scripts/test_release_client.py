@@ -63,6 +63,14 @@ class WindowsLauncherTests(unittest.TestCase):
             image = launcher.read_bytes()
             pe = int.from_bytes(image[60:64], "little")
             self.assertEqual(int.from_bytes(image[pe+92:pe+94], "little"), 2)
+            # The compiler embeds each ICO image as a separate RT_ICON.
+            ico = (ROOT / "frontend/assets/icon.ico").read_bytes()
+            frames = int.from_bytes(ico[4:6], "little")
+            self.assertGreater(frames, 0)
+            for i in range(frames):
+                entry = ico[6 + i * 16:22 + i * 16]
+                size, offset = int.from_bytes(entry[8:12], "little"), int.from_bytes(entry[12:16], "little")
+                self.assertTrue(ico[offset:offset + size] in image, f"Missing embedded icon frame {i}")
             # The lookup must work before a versions file exists, without launching the app.
             programs = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
                                                 "[Console]::Write([Environment]::GetFolderPath('Programs'))"])
@@ -237,6 +245,53 @@ class MacLauncherTests(unittest.TestCase):
         self.assertIn("Repaired macOS launcher", self.install())
         self.assert_launcher("v1.2.3")
 
+    def test_icon_bearing_upgrade_and_interrupted_pair_repair(self):
+        self.install()
+        self.assert_launcher("v1.2.3")
+        icon = self.contents / "Resources/electron.icns"
+        prior = icon.read_bytes()
+        self.install("v1.2.4")
+        self.assert_launcher("v1.2.4")
+        icon.write_bytes(prior)
+        self.install("v1.2.4")
+        self.assert_launcher("v1.2.4")
+        self.assertNotIn("Repaired", self.install("v1.2.4"))
+
+    def test_failed_pointer_switch_keeps_previous_launcher(self):
+        self.install()
+        replace = Path.replace
+
+        def interrupt(path, destination):
+            if destination == self.root / "versions":
+                raise OSError("activation interrupted")
+            return replace(path, destination)
+
+        with patch.object(Path, "replace", interrupt), self.assertRaisesRegex(OSError, "activation interrupted"):
+            self.install("v1.2.4")
+        self.assertEqual((self.root / "versions").read_text(), "v1.2.3\n")
+        self.assert_launcher("v1.2.3")
+        self.install("v1.2.4")
+        self.assert_launcher("v1.2.4")
+
+    def test_upgrade_preserves_custom_catalog_and_linked_icon(self):
+        self.install()
+        icon = self.contents / "Resources/electron.icns"
+        catalog = self.contents / "Resources/Assets.car"
+        original = catalog.read_bytes()
+        catalog.write_bytes(b"custom")
+        self.install("v1.2.4")
+        self.assertEqual(icon.read_bytes(), b"v1.2.3Resources/electron.icns")
+        self.assertEqual(catalog.read_bytes(), b"custom")
+        catalog.write_bytes(original)
+        other = self.home / "user artwork"
+        icon.rename(other)
+        icon.symlink_to(other)
+        self.install("v1.2.5")
+        self.assertTrue(icon.is_symlink())
+        self.assertEqual(other.read_bytes(), b"v1.2.3Resources/electron.icns")
+        self.assertEqual(catalog.read_bytes(), original)
+        self.assertEqual((self.root / "versions").read_text(), "v1.2.5\nv1.2.4\n")
+
     def test_upgrade_repairs_legacy_launcher(self):
         self.install()
         self.legacy_launcher()
@@ -303,7 +358,7 @@ class ClientTests(unittest.TestCase):
         else:
             (app / "resources").mkdir(parents=True, exist_ok=True)
             (app / "resources/app.asar").write_bytes(b"asar")
-            (app / "resources/icon.png").write_bytes(b"icon")
+            (app / "resources/icon.png").write_bytes(b"icon-" + tag.encode())
             exe = app / ("ao-remote.exe" if target == WINDOWS else "ao-remote")
             exe.write_text('#!/bin/sh\nprintf "%s\\n" "$AO_DATA_DIR" "${ELECTRON_RUN_AS_NODE-unset}" '
                            '"${CHROME_DEVEL_SANDBOX-unset}" "$AO_MANAGED_CLIENT_ROOT" "$@"\n')
@@ -440,6 +495,98 @@ fi
                 self.install(error="Invalid managed versions")
                 self.assertEqual(versions.read_bytes(), data)
 
+    def assert_shortcut(self, tag):
+        self.assertEqual((self.root / "versions").read_text().splitlines()[0], tag)
+        entry = dict(line.split("=", 1) for line in self.desktop.read_text().splitlines() if "=" in line)
+        self.assertEqual(entry["Exec"], f'"{self.root}/launch"')
+        self.assertEqual(entry["StartupWMClass"], "ao-managed-client")
+        icon = Path(entry["Icon"])
+        package = self.root / "releases" / tag / "frontend/out/ao-remote-linux-x64/resources/icon.png"
+        self.assertEqual(icon, package)
+        self.assertEqual(icon.read_bytes(), b"icon-" + tag.encode())
+        self.assertEqual((self.root / "icon.png").read_bytes(), icon.read_bytes())
+        return self.root / "icon.png"
+
+    def test_pinned_launcher_tracks_upgrades_and_retries_stale_installs(self):
+        data = self.work / "custom XDG path"
+        self.env["XDG_DATA_HOME"] = str(data)
+        self.desktop = data / "applications" / self.desktop.name
+        self.package()
+        self.install()
+        icon = self.assert_shortcut("v1.2.3")
+        first = icon.read_bytes()
+        legacy = re.sub(r"^Icon=.*$", f"Icon={icon}", self.desktop.read_text(), flags=re.M)
+        self.desktop.write_text(legacy.replace("=ao-managed-client", "=orchestrator"))
+        other = self.desktop.with_name("ao-remote.desktop")
+        other.write_text("unmanaged")
+        self.package("v1.2.4")
+        self.install()
+        self.assert_shortcut("v1.2.4")
+        self.package("v1.2.5")
+        self.install()
+        # An installation affected since initial install can be several
+        # releases behind, including older than the rollback tag.
+        icon.write_bytes(first)
+        self.desktop.write_text(legacy.replace("=ao-managed-client", "=orchestrator"))
+        self.install()
+        self.assert_shortcut("v1.2.5")
+        identity = (self.desktop.stat().st_ino, icon.stat().st_ino)
+        self.install()
+        self.assertEqual(identity, (self.desktop.stat().st_ino, icon.stat().st_ino))
+        self.assertEqual(other.read_text(), "unmanaged")
+        icon.unlink()
+        self.install()
+        self.assert_shortcut("v1.2.5")
+
+    @unittest.skipIf(getattr(os, "geteuid", lambda: 0)() == 0, "requires unprivileged user")
+    def test_unwritable_launcher_does_not_block_upgrade_or_later_repair(self):
+        self.package()
+        self.install()
+        self.package("v1.2.4")
+        self.desktop.parent.chmod(0o500)
+        try:
+            self.assertIn("Could not refresh", self.install())
+            self.assertEqual((self.root / "versions").read_text(), "v1.2.4\nv1.2.3\n")
+            self.assertIn(f'Exec="{self.root}/launch"', self.desktop.read_text())
+            self.assertIn("Usage:", subprocess.check_output([self.root / "launch", "--help"], text=True))
+            self.assertFalse((self.root / ".activate").exists())
+        finally:
+            self.desktop.parent.chmod(0o700)
+        self.install()
+        self.assert_shortcut("v1.2.4")
+
+    def test_upgrade_leaves_custom_artwork_entries_and_links_alone(self):
+        self.package()
+        self.install()
+        icon = self.assert_shortcut("v1.2.3")
+        old = icon.read_bytes()
+        icon.write_bytes(b"custom")
+        self.package("v1.2.4")
+        self.install()
+        self.assertEqual(icon.read_bytes(), b"custom")
+        icon.write_bytes(old)
+        target = self.home / "artwork"
+        icon.rename(target)
+        icon.symlink_to(target)
+        self.install()
+        self.assertTrue(icon.is_symlink())
+        self.assertEqual(target.read_bytes(), old)
+        icon.unlink()
+        target.rename(icon)
+        entry = self.desktop.read_text()
+        self.desktop.write_text(entry + "Actions=Custom;\n")
+        self.install()
+        self.assertEqual(icon.read_bytes(), old)
+        self.assertEqual(self.desktop.read_text(), entry + "Actions=Custom;\n")
+        self.desktop.write_text(entry)
+        self.desktop.rename(target)
+        self.desktop.symlink_to(target)
+        self.install()
+        self.assertTrue(self.desktop.is_symlink())
+        self.assertEqual(icon.read_bytes(), old)
+        self.assertEqual(target.read_text(), entry)
+        self.assertEqual((self.root / "versions").read_text(), "v1.2.4\nv1.2.3\n")
+
     def test_install_launch_reinstall_and_update(self):
         self.package()
         self.package("v2.0.0-rc.1")
@@ -454,7 +601,7 @@ fi
         self.assertEqual((self.root / "versions").read_bytes(), b"v1.2.3\n")
         self.assertIn(f'Exec="{self.root}/launch"', self.desktop.read_text())
         self.assertIn('Name=Agent Orchestrator\n', self.desktop.read_text())
-        self.assertIn('StartupWMClass=orchestrator', self.desktop.read_text())
+        self.assertIn('StartupWMClass=ao-managed-client', self.desktop.read_text())
         self.assertFalse(self.desktop.with_name("ao-remote.desktop").exists())
         # The packaged shell launcher detects its CPU independently of the installer.
         uname = self.work / "uname"
@@ -575,6 +722,7 @@ fi
         self.install(error="feed digest mismatch")
         self.assertEqual((self.root / "versions").read_bytes(), b"v1.2.3\n")
         self.assertFalse((self.root / "releases/v1.2.4").exists())
+        self.assert_shortcut("v1.2.3")
 
     def test_unsupported_cpu_prerequisites_and_unrelated_paths(self):
         self.install(cpu="aarch64", error="Unsupported platform")
@@ -612,6 +760,7 @@ fi
         os.link(journal, lock)
         self.install(error="activation is in progress")
         self.assertTrue(lock.samefile(journal))
+        self.assert_shortcut("v1.2.3")
         lock.unlink()
         other = self.root / "releases/v1.2.4"
         other.mkdir()

@@ -6,6 +6,7 @@ import {
 	exists, installation, parseVersions, readTransaction, removeTree, workDirectory, type Installation, type Transaction,
 } from "./install";
 import { launch, startMonitor } from "./native";
+import { refreshLauncher } from "./launcher";
 import { check, compareStable } from "./releases";
 
 function alive(pid: number) {
@@ -168,6 +169,12 @@ export async function monitor(install: Installation, id: string) {
 // Called after mounting the trusted UI. An interrupted monitor can leave its
 // journal either side of the atomic pointer change. Never break installer locks.
 export async function acknowledge(install: Installation) {
+	const failed = await recover(install);
+	if (!failed) void refreshLauncher(install);
+	return failed;
+}
+
+async function recover(install: Installation) {
 	const { root, versions } = install;
 	const tx = await readTransaction(root);
 	if (!tx) return process.env.AO_CLIENT_ATTEMPT === "retry";

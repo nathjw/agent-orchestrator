@@ -126,17 +126,22 @@ export async function installation(version: string, execPath = process.execPath,
 		check(await exists(join(root, "releases", current, ".update-" + id)));
 		versions = current + "\n" + active + "\n";
 	}
+	const exe = await installedExecutable(root, target, current);
+	check(await realpath(exe) === await realpath(execPath));
+	return { root, target, access: marker.access, versions, current };
+}
+
+export async function installedExecutable(root: string, target: string, current: string) {
 	const folder = join(root, "releases", current);
 	const { exe, build } = await verifyPackage(folder, target, current);
-	check(await realpath(exe) === await realpath(execPath));
 	const receipt = join(folder, "ao-client.json");
 	await plain(receipt);
 	const feed = JSON.parse(await readFile(receipt, "utf8"));
 	check(feed.publisher === publisher && feed.component === "client" && feed.formatVersion === 1 &&
-		feed.tag === current && feed.version === version && feed.sourceCommit === build.sourceCommit &&
+		feed.tag === current && feed.version === current.slice(1) && feed.sourceCommit === build.sourceCommit &&
 		feed.channel === (current.includes("-") ? "prerelease" : "stable") &&
 		Array.isArray(feed.targets) && feed.targets.some((entry: { target: string }) => entry.target === target));
-	return { root, target, access: marker.access, versions, current };
+	return exe;
 }
 
 export async function stage(install: Installation, release: Release, scratch: string, progress: (percent?: number) => void) {

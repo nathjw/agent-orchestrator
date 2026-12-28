@@ -34,6 +34,11 @@ const profile = path.join(stateDir, monitorId ? "update-monitor" : "electron");
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
 app.setName("Agent Orchestrator");
+if (process.platform === "linux" && app.isPackaged) {
+	// Electron uses the desktop filename for Wayland app_id and X11 WM_CLASS.
+	// Keep the managed pin distinct from a checkout or unpacked release.
+	app.setDesktopName(managed ? "ao-managed-client.desktop" : "ao-remote.desktop");
+}
 if (managed && !monitorId && process.platform === "win32") app.setAppUserModelId(windowsAppId);
 app.commandLine.appendSwitch("disable-background-networking");
 protocol.registerSchemesAsPrivileged([
