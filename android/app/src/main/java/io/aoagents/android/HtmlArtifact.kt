@@ -16,7 +16,9 @@ internal data class HtmlArtifact(
         val files = row["artifactFiles"] as? List<*> ?: fail(Status.STALE)
         val file = files.filterIsInstance<Map<*, *>>().singleOrNull { it["id"] == id || it["path"] == path }
             ?: fail(Status.STALE)
-        if (row["id"] != session || row["projectId"] != project || row["createdAt"] != createdAt ||
+        // Standalone owners omit projectId on the wire. An explicit invalid value must still fail.
+        val ownerProject = if ("projectId" in row) row["projectId"] else ""
+        if (row["id"] != session || ownerProject != project || row["createdAt"] != createdAt ||
             file["registered"] != true || file["id"] != id || file["path"] != path ||
             file["sha256"] != fingerprint || file["size"] != size.toDouble()) fail(Status.STALE)
     }

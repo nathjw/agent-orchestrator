@@ -55,7 +55,7 @@ const androidPage = "<!doctype html><button onclick='this.textContent=2'>First</
 const androidText = "# Survey\nNorth track"
 
 func (*androidVersions) List(_ context.Context, id domain.SessionID, path string) ([]domain.SessionArtifactVersion, error) {
-	if id == "lab-1" && path == androidReport {
+	if (id == "lab-1" || id == "general-1") && path == androidReport {
 		return []domain.SessionArtifactVersion{{SessionID: id, Path: path, Version: 7, Source: "agent",
 			Size: int64(len(androidPage)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidPage)))}}, nil
 	}

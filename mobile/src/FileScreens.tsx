@@ -66,6 +66,7 @@ function TaskFiles({ row, host, client, open }: Props & { open: (file: Artifact)
 		select(undefined);
 	}
 	async function preview(file: TaskFile) {
+		if (file.registered !== true) return;
 		const { path, id: artifactId, sha256: fingerprint, size } = file;
 		const sessionId = row.id;
 		const projectId = row.projectId ?? "";
@@ -76,7 +77,7 @@ function TaskFiles({ row, host, client, open }: Props & { open: (file: Artifact)
 		try {
 			if (!client || client.scope.handle !== host.handle || client.signal.aborted) throw new Error();
 			if (size > 16 * 1048576) throw new HostError("openHtmlArtifact", 413);
-			if (!file.registered || !artifactId || !fingerprint) throw new HostError("openHtmlArtifact", 409, undefined, undefined, "STALE");
+			if (!artifactId || !fingerprint) throw new HostError("openHtmlArtifact", 409, undefined, undefined, "STALE");
 			const { body } = await client.read("listSessionArtifactVersions", { sessionId, path }, signal);
 			const latest = body.versions?.[0];
 			if (body.path !== path || !latest || latest.fileFingerprint !== fingerprint || latest.size !== size ||
@@ -93,7 +94,9 @@ function TaskFiles({ row, host, client, open }: Props & { open: (file: Artifact)
 	return <>
 		{row.artifactFiles?.map(file => {
 			const html = /\.html?$/i.test(file.path);
-			return <button key={file.path} data-anchor={file.path} className="secondary result-file"
+			const unregistered = html && file.registered !== true;
+			const hint = unregistered ? "Register this report on the host to preview it." : html ? "Preview HTML" : "Saved versions";
+			return <button key={file.path} data-anchor={file.path} className="secondary result-file" disabled={unregistered}
 				onClick={event => {
 					if (html) {
 						event.currentTarget.focus({ preventScroll: true });
@@ -101,7 +104,7 @@ function TaskFiles({ row, host, client, open }: Props & { open: (file: Artifact)
 					} else open({ handle: host.handle, project: row.projectId ?? "", sessionId: row.id, artifactId: file.id,
 						instance: instance(row), path: file.path, fingerprint: file.sha256 });
 				}}>
-				<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · {html ? "Preview HTML" : "Saved versions"}</small></span>
+				<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · {hint}</small></span>
 			</button>;
 		})}
 		{selection && <Sheet small title={selection.file.path} close={close}>

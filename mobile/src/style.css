@@ -322,6 +322,7 @@ select {
 }
 .attachments { gap: .5rem; }
 .result-file, .file-chip > :first-child { text-align: left; justify-content: start; }
+.result-file:disabled { opacity: 1; color: var(--muted-foreground); }
 .file-chip > :first-child { display: flex; align-items: center; gap: .5rem; flex: 1; min-width: 0; padding: .625rem; }
 .file-chip > :first-child span { flex: 1; }
 .file-chip > :nth-child(2) { flex: none; }

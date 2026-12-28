@@ -145,7 +145,8 @@ try {
 		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
 		if (html) tasks[0].artifactFiles.push({ path: "reports/Crossings.HTM", size: 1842,
-			registered: true, id: "crossings", sha256: "3".repeat(64), kind: "file" });
+			registered: true, id: "crossings", sha256: "3".repeat(64), kind: "file" },
+			{ path: "Draft.html", size: 1842, id: "draft", sha256: "3".repeat(64), kind: "html" });
 		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },

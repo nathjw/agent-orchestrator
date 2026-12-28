@@ -21,7 +21,7 @@ class HtmlArtifactTest {
         assertEquals("/api/v1/sessions/r-1/preview/files/guide%20%231.html", op.url.encodedPath)
         assertEquals("source=artifact&raw=true&artifactVersion=2", op.url.encodedQuery)
         for (key in args.keys) assertThrows(Exception::class.java) { operation(args - key) }
-        for (bad in listOf("url" to "https://example.invalid", "html" to "<script>", "path" to "../demo.html",
+        for (bad in listOf("projectId" to "../park", "url" to "https://example.invalid", "html" to "<script>", "path" to "../demo.html",
             "path" to "content://a/b.html", "path" to "file:///a.html", "path" to "demo.svg", "path" to "demo.pdf",
             "path" to "notes.md", "path" to "index.html?x", "path" to "a/./b.html", "version" to 0.0,
             "fingerprint" to "", "size" to -1.0, "size" to 1.5, "size" to PREVIEW_LIMIT + 1.0)) {

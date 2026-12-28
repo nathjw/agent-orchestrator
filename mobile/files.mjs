@@ -215,7 +215,15 @@ export async function checkHtml({ page, button, back, capture, before }) {
 	await button("Results").tap();
 	const report = button(before ? /Crossings.HTM.*Saved versions/ : /Crossings.HTM.*Preview HTML/);
 	await report.waitFor();
-	assert.ok(await page.evaluate(() => !window.calls.includes("listSessionArtifactVersions")));
+	if (!before) {
+		const draft = button(/Draft.html/);
+		assert.ok(await draft.isDisabled());
+		assert.match(await draft.innerText(), /Register this report on the host to preview it/);
+		const box = await draft.boundingBox();
+		await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+	}
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op =>
+		["listSessionArtifactVersions", "openHtmlArtifact", "previewVersion"].includes(op))), []);
 	const verifying = page.getByRole("dialog", { name: /Crossings.HTM/ });
 	for (const [width, height, scale, theme, state] of [
 		[351, 758, 1, "dark", ""], [692, 716, 1, "light", "UNSUPPORTED"],

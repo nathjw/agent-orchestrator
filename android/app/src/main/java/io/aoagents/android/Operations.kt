@@ -715,7 +715,8 @@ internal class Operation private constructor(
                     val page = if (html) 1L else args.positive("page")
                     require(page <= 2000)
                     val version = args.positive("version")
-                    val identity = if (html) HtmlArtifact(args.identifier("projectId"), args.identifier("sessionId"),
+                    val identity = if (html) HtmlArtifact(
+                        args.text("projectId").also { require(it.isEmpty() || segment.matches(it)) }, args.identifier("sessionId"),
                         args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
                         path, version, size.toInt(), hash, args["light"] as Boolean) else null
                     val url = route("$session/preview/files").newBuilder()
