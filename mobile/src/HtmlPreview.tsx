@@ -34,10 +34,9 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	useLayoutEffect(() => present?.(), [present]);
 	const [picker, show] = useState(false);
 	const [problem, report] = useState<string>();
-	// Only the selection we resolved from a live link needs the latest
-	// check on retry. An explicit open from the other pane is a new selection.
-	const [liveSelection, setLiveSelection] = useState<Artifact>();
-	const requireLatest = file.version === undefined || file === liveSelection;
+	// Resolving a live link checkpoints its identity before native verification.
+	// Keep that constraint through retries and restores until a version is chosen.
+	const requireLatest = file.version === undefined || file.requireLatest === true;
 	const rows = record?.versions ?? [];
 	const latest = rows[0];
 	const row = file.version === undefined ? latest : rows.find(v => v.version === file.version);
@@ -49,17 +48,16 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	const delivered = file.deliveredVersion ?? (file.pinned ? file.version : undefined);
 	function choose(v: Version, fromLive = false) {
 		if (!record) return;
-		const next = { ...file, path: name, artifactId: record.artifactId, instance: record.owner,
-			version: v.version, fingerprint: v.fileFingerprint, html: true, deliveredVersion: delivered };
-		setLiveSelection(fromLive ? next : undefined);
-		select(next);
+		select({ ...file, path: name, artifactId: record.artifactId, instance: record.owner,
+			version: v.version, fingerprint: v.fileFingerprint, html: true, deliveredVersion: delivered,
+			requireLatest: fromLive });
 	}
 	const close = useRef(() => select());
 	close.current = () => select();
 	const resolved = !!(record && selected && valid && file.instance && file.artifactId && file.version && file.fingerprint);
 	useLayoutEffect(() => {
-		if (!error && valid && selected && !resolved) choose(selected, file.version === undefined);
-	}, [record, selected, resolved, error, file.version]);
+		if (!error && valid && selected && !resolved) choose(selected, requireLatest);
+	}, [record, selected, resolved, error, requireLatest]);
 	const key = JSON.stringify([file.handle, file.project, file.sessionId, file.instance, file.artifactId,
 		name, file.version, file.fingerprint, selected?.size]);
 	useLayoutEffect(() => {
@@ -75,7 +73,7 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 			...(!requireLatest && { saved: true }) }, signal).then(({ body }) => {
 			if (signal.aborted || api.signal.aborted) return;
 			if ("closed" in body && body.closed) close.current();
-			else if ("versions" in body && body.versions) { setLiveSelection(undefined); show(true); refresh(); }
+			else if ("versions" in body && body.versions) { show(true); refresh(); }
 			else throw new Error();
 		}).catch(cause => {
 			if (!signal.aborted && !api.signal.aborted) report(failure(cause));

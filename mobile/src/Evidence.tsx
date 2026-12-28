@@ -16,7 +16,8 @@ import { ReadingPane, useView, type Scope } from "./Workspace";
 type Version = components["schemas"]["ArtifactVersionSummary"];
 export interface Artifact {
 	handle: string; project: string; sessionId: string; path: string;
-	html?: boolean; deliveredVersion?: number; pinned?: boolean; instance?: string; artifactId?: string; version?: number; fingerprint?: string;
+	html?: boolean; requireLatest?: boolean; deliveredVersion?: number; pinned?: boolean;
+	instance?: string; artifactId?: string; version?: number; fingerprint?: string;
 }
 export interface LocalFile { handle: string; scope: FileScope; file: string; name: string }
 interface QueueFile { handle: string; generation?: string; download: QueueDownload; invalid?: boolean }

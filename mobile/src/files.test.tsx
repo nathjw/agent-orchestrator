@@ -539,7 +539,9 @@ it.each(["unregistered", "oversized", "ambiguous", "empty", "renamed"])("fails c
 	expect(document.body).not.toHaveTextContent("never display this");
 });
 
-it.each([2, 3])("refreshes live v2 before retry with v%d current and requires a choice for saved access", async newest => {
+it.each([
+	[2, "retry"], [3, "retry"], [2, "restore"], [3, "restore"],
+] as const)("checks live v2 with v%d current after %s and requires a choice for saved access", async (newest, action) => {
 	const path = "report.html";
 	const target = artifactReference(handle, artifactLink("lab", "agent", path))!;
 	let current = 2;
@@ -566,16 +568,24 @@ it.each([2, 3])("refreshes live v2 before retry with v%d current and requires a 
 		}
 	} };
 	const client = new PairedClient(port, { handle, generation: "1" }, vi.fn());
-	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	const view = (initial?: string) => <Workspace handle={handle} port={checkpoint} initial={initial}>
+		<View client={client} target={target} /></Workspace>;
+	const first = render(view());
 	fireEvent.click(screen.getByText("Read"));
-	fireEvent.click(await screen.findByText("Retry preview"));
+	const retry = await screen.findByText("Retry preview");
+	if (action === "restore") {
+		const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
+		expect(saved).toContain('"version":2');
+		first.unmount();
+		render(view(saved));
+	} else fireEvent.click(retry);
 	await waitFor(() => expect(release).toBeDefined());
 	expect(opens.map(o => [o.version, o.saved])).toEqual([[2, undefined]]);
 	await act(async () => release!());
-	await screen.findByText("Current · v" + newest);
 	const liveAttempts = newest === 2 ? 2 : 1;
 	expect(opens).toHaveLength(liveAttempts);
 	expect(opens.every(o => o.version === 2 && !o.saved)).toBe(true);
+	await screen.findByText("Current · v" + newest);
 	fireEvent.click(screen.getByText((newest === 2 ? "Current" : "Saved") + " · v2"));
 	await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 	expect(opens).toHaveLength(liveAttempts + 1);
