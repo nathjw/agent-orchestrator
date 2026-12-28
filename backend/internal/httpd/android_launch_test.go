@@ -355,3 +355,48 @@ func TestAndroidLaunchMemories(t *testing.T) {
 	require.Contains(t, h.check(t, "projects/lab/task-launch", "", 409), "PROJECT_ARCHIVED")
 	h.check(t, "sessions", strings.Replace(body(override), "first", "second", 1), 409)
 }
+
+func TestAndroidStandaloneReceiptAfterSwitch(t *testing.T) {
+	for _, source := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		t.Run(string(source), func(t *testing.T) {
+			ctx := t.Context()
+			host := newLaunchHost(t, "alpha")
+			now := time.Now()
+			row, fresh, err := host.store.CreateClientRequestSession(ctx, domain.SessionRecord{
+				ClientRequestID: "first", ClientRequestHash: "launch", Kind: domain.KindWorker,
+				Mode: source, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now,
+			})
+			require.NoError(t, err)
+			require.True(t, fresh)
+			require.NoError(t, host.store.CommitClientRequestSession(ctx, row.ID))
+			want := domain.SessionID("")
+			if source == domain.SessionModeChat {
+				want = row.ID
+			}
+			current := source
+			for _, id := range []string{"switch", "return"} {
+				target := domain.SessionModeChat
+				if current == target {
+					target = domain.SessionModeTUI
+				}
+				_, created, err := host.store.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+					ID: id, SessionID: row.ID, SourceMode: current, TargetMode: target,
+					Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+					Phase: domain.SessionInterfaceTransitionRequested, CreatedAt: now, UpdatedAt: now,
+				})
+				require.NoError(t, err)
+				require.True(t, created)
+				changed, err := host.store.CommitSessionControllerEpoch(ctx, row.ID, current, target, "native", now)
+				require.NoError(t, err)
+				require.True(t, changed)
+				moved, err := host.store.AdvanceSessionInterfaceTransition(ctx, id, domain.SessionInterfaceTransitionRequested, domain.SessionInterfaceTransitionCompleted, "native", "", "", now)
+				require.NoError(t, err)
+				require.True(t, moved)
+				var receipt controllers.TaskReceiptResponse
+				require.NoError(t, json.Unmarshal([]byte(host.check(t, standaloneReceipt, "", 200)), &receipt))
+				require.Equal(t, want, receipt.SessionID)
+				current = target
+			}
+		})
+	}
+}

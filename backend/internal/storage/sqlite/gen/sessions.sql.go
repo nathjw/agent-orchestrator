@@ -155,19 +155,33 @@ func (q *Queries) CommitSessionControllerEpoch(ctx context.Context, arg CommitSe
 }
 
 const getClientRequestSession = `-- name: GetClientRequestSession :one
-SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?
+SELECT id, client_request_hash, client_request_committed,
+    CAST(COALESCE((
+        SELECT t.source_mode FROM session_interface_transitions AS t
+        WHERE t.session_id = sessions.id ORDER BY t.rowid LIMIT 1
+    ), session_mode) AS TEXT) AS launch_mode
+FROM sessions WHERE client_request_id = ?
 `
 
 type GetClientRequestSessionRow struct {
 	ID                     domain.SessionID
 	ClientRequestHash      string
 	ClientRequestCommitted bool
+	LaunchMode             string
 }
 
+// Interface transitions are append-only for a surviving session. The source
+// of the first transition is the original controller, even across rollbacks
+// and clock changes. Without a transition the initial controller is current.
 func (q *Queries) GetClientRequestSession(ctx context.Context, clientRequestID string) (GetClientRequestSessionRow, error) {
 	row := q.db.QueryRowContext(ctx, getClientRequestSession, clientRequestID)
 	var i GetClientRequestSessionRow
-	err := row.Scan(&i.ID, &i.ClientRequestHash, &i.ClientRequestCommitted)
+	err := row.Scan(
+		&i.ID,
+		&i.ClientRequestHash,
+		&i.ClientRequestCommitted,
+		&i.LaunchMode,
+	)
 	return i, err
 }
 

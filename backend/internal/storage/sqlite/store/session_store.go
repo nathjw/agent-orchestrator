@@ -51,6 +51,7 @@ func (s *Store) getSessionByClientRequestID(ctx context.Context, q *gen.Queries,
 	}
 	rec := rowToRecord(session)
 	rec.ClientRequestID = key
+	rec.ClientRequestMode = domain.SessionMode(row.LaunchMode)
 	rec.ClientRequestHash = row.ClientRequestHash
 	rec.ClientRequestCommitted = row.ClientRequestCommitted
 	return rec, true, nil

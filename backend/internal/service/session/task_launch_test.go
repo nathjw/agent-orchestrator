@@ -12,7 +12,7 @@ func TestAndroidStandaloneReceipt(t *testing.T) {
 	ctx := t.Context()
 	store := newFakeStore()
 	svc := &Service{store: store}
-	row := domain.SessionRecord{ID: "chat-1", Kind: domain.KindWorker, Mode: domain.SessionModeChat, ClientRequestID: "exact", ClientRequestHash: "original"}
+	row := domain.SessionRecord{ID: "chat-1", Kind: domain.KindWorker, ClientRequestMode: domain.SessionModeChat, ClientRequestID: "exact", ClientRequestHash: "original"}
 	for _, project := range []domain.ProjectID{"", " ", "__standalone__"} {
 		_, err := svc.TaskLaunchDefaults(ctx, project, "")
 		require.Error(t, err)
@@ -24,7 +24,7 @@ func TestAndroidStandaloneReceipt(t *testing.T) {
 		func(r *domain.SessionRecord) { r.ProjectID = "project" },
 		func(r *domain.SessionRecord) { r.Kind = domain.KindOrchestrator },
 		func(r *domain.SessionRecord) { r.TaskParentID = "other" },
-		func(r *domain.SessionRecord) { r.Mode = domain.SessionModeTUI },
+		func(r *domain.SessionRecord) { r.ClientRequestMode = domain.SessionModeTUI },
 		func(r *domain.SessionRecord) { r.IsTaskPreparation = true },
 	} {
 		other := row

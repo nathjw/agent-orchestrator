@@ -54,7 +54,10 @@ func (s *Service) launchReceipt(ctx context.Context, project domain.ProjectID, r
 	if err != nil {
 		return "", err
 	}
-	if !found || rec.ProjectID != project || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTaskPreparation || (project == "" && rec.Mode != domain.SessionModeChat) {
+	if !found || rec.ProjectID != project || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTaskPreparation {
+		return "", nil
+	}
+	if project == "" && rec.ClientRequestMode != domain.SessionModeChat {
 		return "", nil
 	}
 	if !rec.ClientRequestCommitted {
