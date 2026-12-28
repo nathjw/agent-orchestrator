@@ -129,6 +129,7 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --times
 node mobile/discovery.mjs --steps
 node mobile/discovery.mjs --feedback
 node mobile/discovery.mjs --queued

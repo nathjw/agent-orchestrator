@@ -3,6 +3,7 @@ import { attachmentName, stagedAttachmentParts } from "../../frontend/src/render
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
 import { acceptsMessages, activeTurn, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
+import type { Clock } from "./ChatTime";
 import { Sheet } from "./Surface";
 import { useCommitView, useView, type Scope } from "./Workspace";
 
@@ -64,6 +65,12 @@ function refusal(error: unknown) {
 	return undefined;
 }
 
+function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
+	const queued = clock.exact(turn.requestedAt);
+	const recorded = !queued && matchesPrompt(turn, message) && clock.exact(message?.createdAt);
+	return queued || recorded ? <small className="chat-time">{queued ? "Queued " + queued : "Recorded " + recorded}</small> : null;
+}
+
 function Content({ message }: { message: Message }) {
 	const { body, attachments } = stagedAttachmentParts(message.text);
 	return <>
@@ -75,12 +82,13 @@ function Content({ message }: { message: Message }) {
 }
 
 interface Props {
+	clock: Clock;
 	client?: PairedClient; scope: FileScope; view: Scope; row: Session; lead: Session; target: string;
 	chat: ThreadSnapshot; entries: Entry[]; pending: Echo[]; enabled: boolean; eligible: boolean;
 	report: (value: string) => void;
 }
 
-export function QueuedReplies({ client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
+export function QueuedReplies({ clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
 	const [open, show] = useState(false);
 	const [review, select] = useState<Review>();
 	const [attempt, save, current] = useView<Attempt | undefined>(view, "promotion", undefined);
@@ -194,6 +202,7 @@ export function QueuedReplies({ client, scope, view, row, lead, target, chat, en
 			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
 				<section key={turn.id} className="queued-entry">
 					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
+					<QueuedTime clock={clock} turn={turn} message={message} />
 					{message && matchesPrompt(turn, message) ? <Content message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}
 					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>

@@ -26,7 +26,7 @@ export const feedbackRows = [
 	{ kind: "message", role: "user", origin: "automation", text: ci },
 	{ kind: "message", role: "user", origin: "automation", text: "Orchestrator review feedback (v1):\n{broken" },
 	{ kind: "message", role: "assistant", origin: "provider", text: "The report is ready.\n\n" + "The route is marked. ".repeat(90) },
-].map((row, i) => ({ ...row, id: "pr-" + i, sequence: i + 1, revision: 1 }));
+].map((row, i) => ({ ...row, createdAt: new Date(Date.UTC(2026, 3, 1, 9, i)).toISOString(), id: "pr-" + i, sequence: i + 1, revision: 1 }));
 
 export async function checkFeedback({ page, button, before, capture, back }) {
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -64,7 +64,7 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 		assert.equal(await pane.locator("a, img, details[open]").count(), 0);
 		assert.equal(await button("Unsafe").count(), 0);
 		assert.equal(await batch.getByRole("button", { name: "PR #84" }).count(), 1);
-		await reach(log);
+		await reach(log, checks.locator(".pr-line .time-button"));
 		await log.tap();
 		await checks.locator("pre").waitFor();
 		await capture("after-log-" + w);
@@ -106,6 +106,8 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 	await back();
 	for (const [w, h] of [[351, 425], [692, 457]]) {
 		await size(w, h, 1.4);
+		await scroll(checks);
+		await reach(checks.locator(".pr-line .time-button"));
 		await scroll(log);
 		await reach(log);
 		await log.tap();

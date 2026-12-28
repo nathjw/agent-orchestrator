@@ -4,6 +4,7 @@ import { reach, settle } from "./screen-space.mjs";
 export function stepHost() {
 	const rows = Array.from({ length: 24 }, (_, i) => ({
 		kind: "activity", id: "s" + (i + 1), sequence: i + 1, activityKind: "command", status: "completed",
+		createdAt: new Date(Date.UTC(2026, 0, 1, 12, 0, i)).toISOString(),
 		turnId: "survey", summary: "Checked waypoint " + (i + 1), revision: 1, detail: { output: "Accessible" },
 	}));
 	const edit = (n, props) => Object.assign(rows[n - 1], props);
@@ -35,6 +36,7 @@ export function stepHost() {
 	window.largeSteps = () => {
 		for (let i = 0; i < 900; i++) rows.push({
 			kind: "activity", id: crypto.randomUUID(), sequence: 25 + i, activityKind: "command",
+			createdAt: new Date(Date.UTC(2026, 0, 1, 12, 1, i)).toISOString(),
 			turnId: "large", status: "completed", revision: 1, summary: "Waypoint " + i, detail: { output: "Crossing " + i },
 		});
 		window.burstEvents();

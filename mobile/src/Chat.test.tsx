@@ -776,6 +776,31 @@ function addQueue(chat: Conversation) {
 	}
 }
 
+it("keeps the original message time distinct from queue, turn start and failure times", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	const createdAt = "2026-01-05T10:00:10Z";
+	const requestedAt = "2026-01-05T10:00:11Z";
+	const startedAt = "2026-01-05T10:10:12Z";
+	const completedAt = "2026-01-05T10:15:13Z";
+	state.chat.messages[2].createdAt = createdAt;
+	state.chat.turns[2].requestedAt = requestedAt;
+	const client = connect();
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	expect(screen.getByText(/^Queued .*:11 /)).toBeVisible();
+	expect(document.querySelector(".thread time")).toBeNull();
+	fireEvent.click(button("Close Queued messages"));
+	state.chat.turns = [{ id: "phone", state: "failed", requestedAt, startedAt, completedAt }];
+	state.chat.messages = [state.chat.messages[2], state.chat.messages[2]];
+	act(() => client.invalidate());
+	const recorded = await screen.findByRole("button", { name: /^Show time · Recorded/ }, { timeout: 2000 });
+	expect(recorded.querySelector("time")).toHaveAttribute("datetime", createdAt);
+	expect(button(/^Show time · Turn ended/).querySelector("time")).toHaveAttribute("datetime", completedAt);
+	fireEvent.click(recorded);
+	expect(screen.getByRole("dialog")).toHaveTextContent(/Recorded .*:10 .*Turn started .*:12 .*Turn ended .*:13 /);
+});
+
 it("keeps the current delivery order through page merges, even with tied or misleading timestamps", () => {
 	const head = snapshot();
 	addQueue(head);

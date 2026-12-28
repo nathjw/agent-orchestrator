@@ -80,11 +80,11 @@ function eventBody(event: PREvent, open: Open, markdown: (text: string) => React
 	</>;
 }
 
-export function pullRequestEvent(item: Message | Activity, open: Open) {
+export function pullRequestEvent(item: Message | Activity, open: Open, time?: ReactNode) {
 	const text = pullRequestText(item);
 	if (!text) return null;
 	const automation = readPullRequestAutomation(text);
-	if (!automation) return hasPullRequestEnvelope(text) ? <Original text={text} /> : null;
+	if (!automation) return hasPullRequestEnvelope(text) ? <div className="activity-line"><Original text={text} />{time}</div> : null;
 	const events = automation.kind === "reviewFeedback" ? automation.events : [automation];
 	const { pr, kind } = events[0];
 	const markdown = createMarkdownRenderer(open);
@@ -92,7 +92,7 @@ export function pullRequestEvent(item: Message | Activity, open: Open) {
 		<div className="pr-line">
 			<GitPullRequestIcon aria-hidden="true" />
 			<Reference url={pr.url} open={open}>PR #{pr.number}</Reference>
-			<strong>{titles[kind]}</strong>
+			<strong>{titles[kind]}</strong>{time}
 		</div>
 		{pr.title && <small>{pr.title}</small>}
 		{events.map((event, index) => <div key={index}>

@@ -1,3 +1,4 @@
+import { checkTimes, timeHost } from "./times.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
@@ -24,8 +25,10 @@ import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
 import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
 
+const times = process.argv.includes("--times");
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true });
+const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
+	...(times && { locale: "en-AU" }) });
 try {
 	page.setDefaultTimeout(4500);
 	const errors = [];
@@ -45,7 +48,12 @@ try {
 	if (feedback) await page.addInitScript(rows => { window.feedbackRows = rows; }, feedbackRows);
 	const steps = process.argv.includes("--steps");
 	if (steps) await page.addInitScript(stepHost);
-	const chat = steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const device = times && await page.context().newCDPSession(page);
+	if (device) {
+		await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Brisbane" });
+		await page.addInitScript(timeHost);
+	}
+	const chat = times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -257,8 +265,8 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (steps) {
-		await checkSteps({ page, button, before, capture, back });
+	if (steps || times) {
+		await (times ? checkTimes : checkSteps)({ page, button, before, capture, back, device });
 		assert.deepEqual(errors, []);
 	} else if (feedback) {
 		await checkFeedback({ page, button, before, capture, back });

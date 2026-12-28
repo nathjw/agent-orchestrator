@@ -13,6 +13,7 @@ import { aoToolView, mcpToolArguments, mcpToolLabel, mcpToolName } from "../../f
 import type { ConversationActivity } from "../../frontend/src/renderer/types/conversation";
 import type { Conversation, PairedClient } from "./client";
 import type { Activity, Message } from "./conversation";
+import { cadence, Day, ExactTime, ShortTime, type Clock, type Stamp } from "./ChatTime";
 import { Markdown } from "./Markdown";
 import { useView, type Scope } from "./Workspace";
 import "../../frontend/src/renderer/components/chat/lattice.css";
@@ -92,11 +93,11 @@ function describe(item: Activity, context?: Memory): Step {
 		activityOrchestratorCommands(activity).length > 0 || mcpToolName(activity).server === "ao" };
 }
 
-export function useTimeline(chat: Conversation, hidden: Set<string>, client?: PairedClient) {
+export function useTimeline(chat: Conversation, hidden: Set<string>, scope: Scope, clock: Clock, client?: PairedClient) {
 	const context = useMemory(client, chat.sessionId, chat.activities.some(a => !!a.detail &&
 		toolKinds.includes(a.activityKind)));
 	const cache = useMemo(() => new WeakMap<Activity, Step>(), [context]);
-	return useMemo(() => {
+	const rows = useMemo(() => {
 		const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
 		const rows: (Message | Activity | Step[])[] = [];
 		const seen = new Set<string>();
@@ -118,6 +119,33 @@ export function useTimeline(chat: Conversation, hidden: Set<string>, client?: Pa
 		}
 		return rows;
 	}, [chat, hidden, context, cache]);
+	const [runs, save] = useView<Run[]>(scope, "expandedRuns", emptyRuns);
+	const ended = chat.turns.at(-1);
+	const { times, outcome } = useMemo(() => {
+		const next = cadence(clock);
+		const times = new Map<string, Stamp | undefined>();
+		for (const item of rows) {
+			if (!Array.isArray(item)) {
+				const sent = item.kind === "message" && item.role === "assistant";
+				times.set(item.id, next(item.createdAt, sent ? "Sent" : "Recorded", true));
+				continue;
+			}
+			const first = item[0].row;
+			if (item.length > 1) {
+				// A group's header owns the first step's time, even while open.
+				times.set(first.id, next(first.createdAt, "Group started"));
+				if (!isExpanded(runs, item)) continue;
+			}
+			for (const { row } of item) {
+				if (item.length > 1 && row === first) continue;
+				const routine = toolKinds.includes(row.activityKind) || ["plan", "reasoning"].includes(row.activityKind);
+				times.set(row.id, next(row.createdAt, "Recorded", !routine || row.status === "failed" ||
+					!!row.detail?.error || row.detail?.success === false));
+			}
+		}
+		return { times, outcome: next(ended?.completedAt, "Turn ended", true) };
+	}, [rows, runs, clock, ended]);
+	return { rows, times, outcome, runs, save };
 }
 
 function Working() {
@@ -203,8 +231,8 @@ function Disclosure({ scope, item, name, children }: {
 }
 
 type Props = { scope: Scope; visit: (href: string) => void };
-function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
-	step: Step; single?: boolean; restore: boolean; onToggle: (open: boolean) => void;
+function StepRow({ step, scope, visit, single, restore, onToggle, stamp, groupStart }: Props & {
+	step: Step; stamp?: Stamp; groupStart?: Stamp; single?: boolean; restore: boolean; onToggle: (open: boolean) => void;
 }) {
 	const { row } = step;
 	const { Icon, label, action, ao } = useMemo(() => title(step), [step]);
@@ -220,19 +248,25 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 	// A failure or memory lookup turning this into a singleton is not a tap.
 	const expanded = restore && (choice ?? (thinking && live));
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
-	const toggle = !!summary || !!fields.length;
+	const toggle = !!summary || !!fields.length || !!stamp;
 	const status = ao?.state === "failed" || d?.success === false || d?.error ? "Failed" : states[row.status];
 	const heading = <>
 		<Icon /><strong>{short}</strong>
 		{live && <Working />}
-		{(!thinking || !live && row.status !== "completed") && <small>{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}</small>}
+		<span className="step-meta">
+			{(!thinking || !live && row.status !== "completed") && <small>{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}</small>}
+			<ShortTime stamp={stamp} />
+		</span>
 		{toggle && <ChevronDown />}
 	</>;
 	return <div className="step" data-anchor={row.id} data-sequence={row.sequence}>
-		{toggle ? <button className="step-title" data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
+		{!single && <Day stamp={stamp} />}
+		<ExactTime stamp={groupStart} />
+		{toggle ? <button className="step-title" aria-description={stamp?.exact} data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
 			onClick={() => { save(expanded && !(thinking && live) ? undefined : !expanded); onToggle(!expanded); }}>
 			{heading}
 		</button> : <div className="step-title">{heading}</div>}
+		{expanded && <ExactTime stamp={stamp} />}
 		{action && <div>{actionDetailLines(row).filter(line => line !== status).map((line, i) => <p key={i}>{line}</p>)}
 			{action.href && <button className="ghost" onClick={() => visit(action.href!)}>{action.linkLabel}</button>}</div>}
 		{!action && (ao?.error || string(d?.error)) && <p role="alert">{ao?.error || string(d?.error)}</p>}
@@ -254,6 +288,11 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 // activities. Step and part choices still belong to the exact activity ID.
 type Run = [start: number, end: number];
 
+const emptyRuns: Run[] = [];
+function isExpanded(runs: Run[], rows: Step[]) {
+	return runs.some(([lo, hi]) => lo <= rows[rows.length - 1].row.sequence && hi >= rows[0].row.sequence);
+}
+
 function setRun(runs: Run[], start: number, end: number, expand: boolean) {
 	const next: Run[] = [];
 	for (const [lo, hi] of runs) {
@@ -273,27 +312,29 @@ function setRun(runs: Run[], start: number, end: number, expand: boolean) {
 	return next.length ? next.slice(-512) : undefined;
 }
 
-export function Steps({ rows, ...props }: Props & { rows: Step[] }) {
-	const [runs, save] = useView<Run[]>(props.scope, "expandedRuns", []);
+export function Steps({ rows, times, runs, save, ...props }: Props & { rows: Step[] } &
+	Pick<ReturnType<typeof useTimeline>, "times" | "runs" | "save">) {
 	const first = rows[0].row;
 	const start = first.sequence, end = rows[rows.length - 1].row.sequence;
-	const expanded = runs.some(([lo, hi]) => lo <= end && hi >= start);
+	const expanded = isExpanded(runs, rows);
+	const stamp = times.get(first.id);
 	if (rows.length === 1) {
 		const tool = toolKinds.includes(first.activityKind);
-		return <div className="single-step"><StepRow single step={rows[0]} {...props} restore={!tool || expanded}
+		return <div className="single-step"><StepRow single stamp={stamp} step={rows[0]} {...props} restore={!tool || expanded}
 			onToggle={next => { if (tool && next !== expanded) save(setRun(runs, start, end, next)); }} /></div>;
 	}
 	const live = rows.find(({ row }) => stepInProgress(row));
 	const state = live?.row.status ?? first.status;
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
-			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
-			<ActivityIcon /><span>{rows.length} steps · {states[state]}</span>{live && !expanded && <Working />}<ChevronDown />
+			className="step-title" aria-description={stamp?.exact} data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
+			<ActivityIcon /><span>{rows.length} steps · {states[state]}</span>{live && !expanded && <Working />}<ShortTime stamp={stamp} /><ChevronDown />
 		</button>
 		{expanded && rows.map(step => {
 			const seq = step.row.sequence;
 			const restore = runs.some(([lo, hi]) => lo <= seq && seq <= hi);
-			return <StepRow key={step.row.id} step={step} {...props} restore={restore} onToggle={next => {
+			return <StepRow key={step.row.id} step={step} groupStart={step.row === first ? stamp : undefined}
+				stamp={step.row !== first ? times.get(step.row.id) : undefined} {...props} restore={restore} onToggle={next => {
 				// Newly appended or prepended steps can lie outside the saved run.
 				if (next && !restore) save(setRun(runs, seq, seq, true));
 			}} />;
