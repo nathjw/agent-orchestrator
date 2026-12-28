@@ -13,7 +13,7 @@ import (
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items and inspect or manage queue work", Long: "The daemon schedules lanes and starts saved assignments directly. The project orchestrator receives informational startup notices requiring no action. Authorized planning drafts may be read, edited and deleted with explicit revisions. Never rewrite an admitted or executable brief, poll a queue or manually spawn a replacement lead."}
+	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items and inspect or manage queue work", Long: "The daemon schedules lanes and starts saved assignments directly. The project orchestrator receives informational startup notices requiring no action. With authorization, mark a draft pending or return pending work to draft before editing. Use the revision from read. Never rewrite an admitted brief, poll a queue or manually spawn a replacement lead."}
 	var project string
 	cmd.PersistentFlags().StringVar(&project, "project", "", "Project ID (default AO_PROJECT_ID)")
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "Read the project queue without waking any agents", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {

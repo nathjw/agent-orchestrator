@@ -2170,9 +2170,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read an authorized planning draft through scoped agent transport */
+        /** Read an unstarted draft or pending item through scoped agent transport */
         get: operations["readWorkQueueDraft"];
-        /** Edit a draft brief or proposed workflow at the supplied revision */
+        /** Edit a draft or switch between draft and pending at the supplied revision */
         put: operations["editWorkQueueDraft"];
         post?: never;
         /** Delete a planning draft at the supplied revision; retries return not found */
@@ -11082,6 +11082,11 @@ export interface components {
             /** Format: int64 */
             revision: number;
             title?: null | string;
+            /**
+             * @description Change eligibility before pickup. Supply only revision and transition.
+             * @enum {string}
+             */
+            transition?: "mark-pending" | "return-to-draft";
             /** @description Compatible built-in or published project revision (ID@VERSION). Omit to preserve or send an empty string for Default. */
             workflowRef?: string;
         };

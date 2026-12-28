@@ -403,7 +403,7 @@ func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.Pro
 
 // EditWorkQueueItem fences mutable briefs against concurrent claims and edits.
 func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
-	return s.editWorkQueueItem(ctx, &item, "")
+	return s.editWorkQueueItem(ctx, &item, "", false)
 }
 
 // EditWorkQueueDraft checks eligibility and actor in the same transaction as the write.
@@ -411,10 +411,18 @@ func (s *Store) EditWorkQueueDraft(ctx context.Context, item *domain.WorkQueueIt
 	if actor == "" {
 		return domain.ErrWorkQueueConflict
 	}
-	return s.editWorkQueueItem(ctx, item, actor)
+	return s.editWorkQueueItem(ctx, item, actor, false)
 }
 
-func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+// TransitionWorkQueueDraft requires the opposite draft flag at the reviewed revision.
+func (s *Store) TransitionWorkQueueDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+	if actor == "" {
+		return domain.ErrWorkQueueConflict
+	}
+	return s.editWorkQueueItem(ctx, item, actor, true)
+}
+
+func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID, transition bool) error {
 	if item.Category == "" {
 		item.Category = "other"
 	}
@@ -448,7 +456,14 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			return err
 		}
 		if actor != "" {
-			if !old.Draft || old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision || !item.Draft {
+			if old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision {
+				return domain.ErrWorkQueueConflict
+			}
+			if transition {
+				if old.Draft == item.Draft {
+					return domain.ErrWorkQueueConflict
+				}
+			} else if !old.Draft || !item.Draft {
 				return domain.ErrWorkQueueConflict
 			}
 			if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
@@ -477,10 +492,13 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		if err := queueChanged(n, err); err != nil {
 			return err
 		}
-		if err := replaceWorkQueueDependencies(ctx, q, *item); err != nil {
-			return err
+		if !transition {
+			if err := replaceWorkQueueDependencies(ctx, q, *item); err != nil {
+				return err
+			}
 		}
 		if actor != "" {
+			item.Error, item.RuntimeFailures = "", 0
 			// Return both directions of the graph at the saved revision.
 			if err := loadWorkQueueItemRelations(ctx, q, item); err != nil {
 				return err

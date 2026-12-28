@@ -17,13 +17,13 @@ func draftPath(project, item string) (string, error) {
 		project = strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))
 	}
 	if callerSession() == "" || project == "" || strings.TrimSpace(item) == "" || len(item) > 128 {
-		return "", usageError{fmt.Errorf("a draft item ID, AO_SESSION_ID and --project or AO_PROJECT_ID are required")}
+		return "", usageError{fmt.Errorf("a work item ID, AO_SESSION_ID and --project or AO_PROJECT_ID are required")}
 	}
 	return "projects/" + url.PathEscape(project) + "/work-queue/drafts/" + url.PathEscape(item), nil
 }
 
 func addWorkQueueDraftCommands(parent *cobra.Command, c *commandContext, project *string) {
-	parent.AddCommand(&cobra.Command{Use: "read <item-id>", Short: "Read a full authorized planning draft, revision and attachment paths", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	parent.AddCommand(&cobra.Command{Use: "read <item-id>", Short: "Read a draft or pending item, revision and attachment paths", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		path, err := draftPath(*project, args[0])
 		if err != nil {
 			return err
@@ -35,6 +35,32 @@ func addWorkQueueDraftCommands(parent *cobra.Command, c *commandContext, project
 		return writeJSON(cmd.OutOrStdout(), out)
 	}})
 	parent.AddCommand(newWorkQueueEditCommand(c, project))
+	for _, action := range []struct{ name, help string }{
+		{"mark-pending", "Make a draft eligible to run with its saved settings when authorized"},
+		{"return-to-draft", "Remove pending work from scheduling before pickup so it can be edited"},
+	} {
+		var revision int64
+		cmd := &cobra.Command{
+			Use: action.name + " <item-id>", Short: action.help, Args: taskAgentArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				path, err := draftPath(*project, args[0])
+				if err != nil {
+					return err
+				}
+				if revision < 1 {
+					return usageError{fmt.Errorf("--revision must be positive")}
+				}
+				body := map[string]any{"revision": revision, "transition": action.name}
+				var out any
+				if err := c.putJSON(cmd.Context(), path, body, &out); err != nil {
+					return err
+				}
+				return writeJSON(cmd.OutOrStdout(), out)
+			},
+		}
+		cmd.Flags().Int64Var(&revision, "revision", 0, "Revision from work-queue read (required)")
+		parent.AddCommand(cmd)
+	}
 	var revision int64
 	var yes bool
 	del := &cobra.Command{Use: "delete <item-id>", Short: "Delete an unadmitted draft at an explicit revision", Long: "Delete only a planning draft. Requires confirmation or --yes. A retry after deletion returns WORK_ITEM_NOT_FOUND; it never recreates an item. Revision conflicts require inspection, not automatic retry.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,7 +112,7 @@ func newWorkQueueEditCommand(c *commandContext, project *string) *cobra.Command 
 	var dependencies, workflows []string
 	var clearWorkflow bool
 	var clearFiles, clearDependencies bool
-	cmd := &cobra.Command{Use: "edit <item-id>", Short: "Partially edit an authorized planning draft", Long: "Edit only supplied fields at --revision. Omit workflow flags to preserve the saved choice. A person must approve execution. Omit dependency flags to keep all links. Repeat --depends-on to replace the entire set or use --clear-dependencies to remove all links. Omitted attachment options preserve all files. --attach adds files; --remove-attachment removes exact saved paths. --keep-attachment replaces the retained set with the listed paths; --clear-attachments retains none. Either replacement option can be combined with --attach. Bounds: 8 resulting files and 10 MiB of new uploads. Conflicts are never retried with a fresh revision.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "edit <item-id>", Short: "Partially edit an authorized planning draft", Long: "Edit only supplied fields at --revision. Omit workflow flags to preserve the saved choice. Use mark-pending separately when authorized. Omit dependency flags to keep all links. Repeat --depends-on to replace the entire set or use --clear-dependencies to remove all links. Omitted attachment options preserve all files. --attach adds files; --remove-attachment removes exact saved paths. --keep-attachment replaces the retained set with the listed paths; --clear-attachments retains none. Either replacement option can be combined with --attach. Bounds: 8 resulting files and 10 MiB of new uploads. Conflicts are never retried with a fresh revision.", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		path, err := draftPath(*project, args[0])
 		if err != nil {
 			return err
