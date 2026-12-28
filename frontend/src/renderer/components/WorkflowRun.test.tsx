@@ -258,23 +258,23 @@ it("compares pinned documents and isolates feedback across hosts and evidence", 
 	await waitFor(() => expect(screen.getByLabelText("Decision notes")).toHaveValue(""));
 });
 
-it("keeps recovery instructions visible while the graph waits for task completion", async () => {
-	host.GET.mockResolvedValue({ data: { run: "run", steps: [], waits: ["awaiting ao.taskCompleted"] } });
-	render(
-		<QueryClientProvider client={new QueryClient()}>
-			<WorkflowRun
-				hostId="h"
-				id="lead"
-				reason="Lead assignment failed before dispatch"
-				nextAction="Relaunch the Terminal and send the brief manually"
-			/>
-		</QueryClientProvider>,
-	);
-	await screen.findByText("Waiting for task completion");
-	expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent(
-		"Relaunch the Terminal",
-	);
-});
+it.each(["Relaunch the Terminal and send the brief manually", "Check the tracked request and send the brief manually"])(
+	"keeps recovery instructions visible while the graph waits for task completion: %s", async nextAction => {
+		host.GET.mockResolvedValue({ data: { run: "run", steps: [], waits: ["awaiting ao.taskCompleted"] } });
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<WorkflowRun
+					hostId="h"
+					id="lead"
+					reason="Lead assignment failed before dispatch"
+					nextAction={nextAction}
+				/>
+			</QueryClientProvider>,
+		);
+		await screen.findByText("Waiting for task completion");
+		expect(screen.getByText(/Lead assignment failed before dispatch/)).toHaveTextContent(nextAction);
+	},
+);
 
 it("shows a pinned previous document alongside a proposed artifact with a custom input name", async () => {
 	const step = {
@@ -2395,4 +2395,22 @@ it.skipIf(!inspections)("shows live merge claims without an intervention prompt 
 	expect(view.headline.title).toMatch(/^Merge request/);
 	expect(view.actions).toHaveLength(0);
 	expect(view.steps.find(c => c.step?.name === "ao.merge")?.text).toBe("Merge request in progress.");
+});
+
+it("keeps a quiet task open without guessing PR or delivery state", async () => {
+	const quiet = { ...implementationRun, lifecycle: "open", steps: [], pullRequests: undefined,
+		waits: ["disabled", "awaiting ao.taskCompleted", "already_approved"] };
+	const { update } = reader(quiet);
+	await screen.findByRole("heading", { name: "Task open" });
+	const headline = () => document.querySelector(".wr-headline")!;
+	expect(headline().querySelector("p")).toBeNull();
+	expect(headline()).not.toHaveTextContent(/disabled|approved|received|pull request|Open Chat/i);
+	await update({ ...quiet, lifecycle: "on_hold" });
+	await screen.findByRole("heading", { name: "Task on hold" });
+	expect(headline()).toHaveTextContent("The workflow is paused.");
+	expect(screen.getByRole("button", { name: "Open Run" })).toBeVisible();
+	await update({ ...quiet, steps: [decision] });
+	await screen.findByRole("button", { name: "approve" });
+	expect(headline()).not.toHaveTextContent(/on hold|paused/);
+	expect(situation({ ...quiet, lifecycle: "on_hold", steps: [lostMerge] }).headline.reason).toContain("unconfirmed");
 });

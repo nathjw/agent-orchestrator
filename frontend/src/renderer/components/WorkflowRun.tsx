@@ -469,7 +469,7 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 		selectAgent(agent);
 		onOpenSession?.(id);
 	};
-	const assignmentFailed = !stale && run.currentEpoch !== false && run.active !== false && !run.hold && !run.outcome &&
+	const assignmentFailed = !stale && run.currentEpoch !== false && run.active !== false && !run.hold && (!run.lifecycle || run.lifecycle === "open") && !run.outcome &&
 		!current.actions.length && reason === "Lead assignment failed before dispatch" && (nextAction === "Relaunch the Terminal and send the brief manually" ||
 			nextAction === "Check the tracked request and send the brief manually");
 	const policy = run.autoReview != null || run.autoMerge != null ?
@@ -566,7 +566,7 @@ function RunReader({ run: live, hostId, id, projectId, summaryOnly, onOpenSessio
 					<div className="wr-headline" aria-live="polite" aria-atomic="true">
 						<Badge tone={headline.tone} text={stale ? "Last known" : live.currentEpoch && ["insufficient", "rejected", "exhausted"].includes(live.outcome ?? "") ? "Run ended" : ["failed", "done", "merged"].includes(headline.tone) ? "" : tones[headline.tone]} />
 						<h2>{headline.title}</h2>
-						{live.exit && !stale && live.currentEpoch ? <WorkflowEnding reason={headline.reason} guidance={headline.guidance} /> : <p>{headline.reason}</p>}
+						{live.exit && !stale && live.currentEpoch ? <WorkflowEnding reason={headline.reason} guidance={headline.guidance} /> : headline.reason && <p>{headline.reason}</p>}
 						{headline.next && <p className="wr-next">{headline.next}</p>}
 					</div>
 					{live.active && live.currentEpoch && !stale && live.problems?.map(problem => problem.exit &&

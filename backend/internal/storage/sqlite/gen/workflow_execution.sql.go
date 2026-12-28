@@ -3058,6 +3058,46 @@ func (q *Queries) WorkflowStatus(ctx context.Context, runID string) (string, err
 	return waits, err
 }
 
+const workflowSummaryLead = `-- name: WorkflowSummaryLead :one
+SELECT s.task_type, s.provision_state, s.latest_user_prompt_at, s.activity_state,
+       s.is_terminated, s.hibernated_at, s.task_agent_locked, s.task_agent_stop_pending,
+       CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=s.id) AS INTEGER) AS cost_hold,
+       CAST(EXISTS(SELECT 1 FROM task_group_memberships m JOIN task_groups g ON g.id=m.group_id
+            WHERE m.task_id=s.id AND g.resume_required AND NOT g.cost_held) AS INTEGER) AS group_resume_required
+FROM sessions s WHERE s.id=?
+`
+
+type WorkflowSummaryLeadRow struct {
+	TaskType             string
+	ProvisionState       domain.SessionProvisionState
+	LatestUserPromptAt   sql.NullTime
+	ActivityState        domain.ActivityState
+	IsTerminated         bool
+	HibernatedAt         sql.NullTime
+	TaskAgentLocked      bool
+	TaskAgentStopPending bool
+	CostHold             int64
+	GroupResumeRequired  int64
+}
+
+func (q *Queries) WorkflowSummaryLead(ctx context.Context, id domain.SessionID) (WorkflowSummaryLeadRow, error) {
+	row := q.db.QueryRowContext(ctx, workflowSummaryLead, id)
+	var i WorkflowSummaryLeadRow
+	err := row.Scan(
+		&i.TaskType,
+		&i.ProvisionState,
+		&i.LatestUserPromptAt,
+		&i.ActivityState,
+		&i.IsTerminated,
+		&i.HibernatedAt,
+		&i.TaskAgentLocked,
+		&i.TaskAgentStopPending,
+		&i.CostHold,
+		&i.GroupResumeRequired,
+	)
+	return i, err
+}
+
 const workflowTimeline = `-- name: WorkflowTimeline :many
 SELECT effect_key, run_id, revision, superseded, path, request, request_hash, resource, final, status, generation, expires, decision_id, receipt, agent_request, review_pass, result_turn, result_json, agent_generation, agent_previous FROM workflow_commands WHERE run_id=? ORDER BY revision,rowid
 `

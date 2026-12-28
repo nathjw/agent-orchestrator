@@ -7,6 +7,18 @@ type Subject = NonNullable<Step["subjects"]>[number];
 export function plain(value?: string) {
 	return value && !/(?:\$\/|[\\/]|[\da-f]{16,}|[{}]|\bao\.\w|\b\w+_\w+\b)/i.test(value) ? value : undefined;
 }
+// Older hosts may pass through a lifecycle token or a single rule's result.
+// Never pair a fallback headline with advice for the discarded reason.
+export function taskSummary(task: { lifecycle: string; waitReason?: string; nextAction?: string }) {
+	const title = plain(task.waitReason?.trim());
+	const detail = plain(task.nextAction?.trim());
+	const state = task.lifecycle === "on_hold" ? "Task on hold" : task.lifecycle === "completed" ? "Task complete" :
+		task.lifecycle === "archived" ? "Task archived" : task.lifecycle === "open" ? "Task open" : "Workflow status unavailable";
+	if (!title || ["disabled", "not idle", "already approved"].includes(title) ||
+		(task.lifecycle === "on_hold" && title === "Preparing lead")) return { title: state };
+	return { title, detail: detail && detail !== title ? detail : undefined };
+}
+
 export const status = (tone: Tone, text: string): Status => ({ tone, text });
 export const unknown = status("unknown", "Unknown");
 export const earlier = status("skipped", "Superseded");
@@ -214,7 +226,14 @@ export function terminal(run: Run): Message | undefined {
 	if (run.outcome) return message("skipped", "Run ended", "The workflow ended. Its reason is unavailable.");
 	if (run.lifecycle === "archived") return message("skipped", "Task archived", "Review the recorded work in Activity.");
 	if (run.lifecycle === "completed") return message("done", "Task complete", "The task closed.");
-	if (run.hold || run.lifecycle === "on_hold") return message("blocked", "Run on hold", "Check the task before resuming.");
+	if (run.lifecycle === "on_hold") {
+		const unknown = run.steps.some(step => step.status === "inspection" || step.status === "checking");
+		const decision = run.steps.some(step => step.kind === "human" && !superseded(step) &&
+			(step.status === "gate" || step.status === "blocked"));
+		return message("blocked", "Task on hold", unknown ? "A workflow action is still unconfirmed." :
+			blocker(run) ?? (decision ? "A decision is pending." : "The workflow is paused."));
+	}
+	if (run.hold) return message("blocked", "Run on hold", "The workflow is paused.");
 	if (run.active === false) return message("skipped", "Run history", "This run is no longer active.");
 	return undefined;
 }
@@ -434,9 +453,12 @@ function fallback(run: Run, waiting?: Card) {
 	if (run.waits?.includes("resource_busy")) return message("waiting", "Waiting for another operation", "Work can continue once the resource is free.", waiting);
 	if (run.waits?.includes("awaiting ao.planAccepted")) return message("waiting", "Waiting for Planning acceptance", "Review the plan in task results.", waiting);
 	if (run.waits?.includes("awaiting ao.taskCompleted")) {
-		if (run.taskType === "implementation" && !run.pullRequests?.length &&
-			run.steps.some(s => s.name === "task.lead" && confirmed(s)))
-			return message("waiting", "The lead received the task", "The task is open. No pull request has been recorded.", waiting, "Open Chat to see the lead’s progress.");
+		if (run.taskType === "implementation" && !run.pullRequests?.length && !run.truncated) {
+			const received = run.steps.some(s => s.name === "task.lead" && confirmed(s) && !superseded(s));
+			const detail = run.pullRequests?.length === 0 ? "No pull request has been recorded." : "";
+			if (received) return message("waiting", "The lead received the task", detail || "The task is open.", waiting);
+			if (run.lifecycle === "open") return message("waiting", "Task open", detail, waiting);
+		}
 		const guidance = presentedFile(run)
 			? "Review the presented file in Planning results."
 			: run.taskType === "planning" ? "Check Planning results for a plan to review and accept." : "The task is still open.";

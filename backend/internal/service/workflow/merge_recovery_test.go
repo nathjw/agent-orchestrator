@@ -167,6 +167,7 @@ func TestImplementationMergeIntervention(t *testing.T) {
 		{"head", ports.ErrSCMHeadChanged, 3},
 		{"policy", prsvc.ErrPRNotMergeable, 3},
 		{"access", ports.ErrSCMForbidden, 1},
+		{"archive", ports.ErrSCMForbidden, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, s := previewRoot(t, false)
@@ -198,6 +199,16 @@ func TestImplementationMergeIntervention(t *testing.T) {
 			}
 			if len(h.view().Commands) != 0 {
 				t.Fatal("provider still reserved")
+			}
+			if tc.name == "archive" {
+				// The last wait still records refusal until the next host tick.
+				runLiveTaskCommand(t, h, domain.TaskStopAndArchive, "")
+				archived := taskSummary(h)
+				require.Equal(t, task.Epoch, archived.Epoch)
+				require.Equal(t, domain.TaskArchived, archived.Lifecycle)
+				require.Equal(t, "Task archived", archived.WaitReason)
+				require.Empty(t, archived.NextAction)
+				return
 			}
 			want := flow.MergeRefused
 			if tc.name == "access" {

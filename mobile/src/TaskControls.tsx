@@ -1,3 +1,4 @@
+import { WorkflowSummary } from "./WorkflowSummary";
 import { destination, entryKey, type Entry } from "./inboxModel";
 import { ScreenHeader } from "./Header";
 import { useEffect, useRef, useState } from "react";
@@ -236,7 +237,7 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 		<QueryState query={state} name="task controls and budget" />
 		{data && <>
 			{data.lead.queueOwned && <small>Queue-owned task · Queue stops must be released from Queue.</small>}
-			{data.task.waitReason && <p>{data.task.waitReason} {data.task.nextAction}</p>}
+			{data.task.waitReason && <WorkflowSummary task={data.task} showLifecycle={false} />}
 			<strong data-anchor="usage">Usage and limits</strong>
 			<Spend name="Task spend · USD" value={data.budget} />
 			{group && <Spend {...group} />}

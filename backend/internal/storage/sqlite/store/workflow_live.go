@@ -260,131 +260,258 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 		}
 		return nil
 	}
-	if owner.Problem != "" {
-		t.WaitReason, t.NextAction = owner.Problem, "Check the pinned snapshot and daemon version"
-		if owner.ObsoleteAgents {
-			t.NextAction = "Inspect outstanding deliveries and the shared checkout"
-		} else if strings.Contains(owner.Problem, "GitHub publisher") {
-			t.NextAction = "Check GitHub sign-in and the approved workflow selection"
+	held := t.Lifecycle == domain.TaskOnHold
+	// Keep warning identities intact for queue supervision. A hold replaces
+	// any instructions to act, never the warning itself.
+	warning := func(reason, action string) {
+		t.WaitReason, t.NextAction = reason, action
+		if held {
+			t.NextAction = "The task is on hold."
 		}
-		return nil
 	}
-	t.WaitReason, t.NextAction = "Preparing lead", "Wait for setup"
-	if owner.RunID == "" {
-		if t.Epoch > 1 {
-			if _, err := q.PriorWorkflowReceipt(ctx, owner.Root); err == nil {
-				t.WaitReason, t.NextAction = "Unconfirmed workflow receipt from a previous run", "Check delivery before retrying"
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return err
+	if owner.RunID == "" && t.Epoch > 1 {
+		if _, err := q.PriorWorkflowReceipt(ctx, owner.Root); err == nil {
+			warning("Unconfirmed workflow receipt from a previous run", "Check delivery before retrying.")
+			return nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
+	var cmds []gen.WorkflowCommand
+	reasons := make(map[string]bool)
+	var inspection, checking, claimed, pending bool
+	var ended *gen.EndedWorkflowCheckpointRow
+	if owner.RunID != "" {
+		cmds, err = q.OpenWorkflowCommands(ctx, owner.RunID)
+		if err != nil {
+			return err
+		}
+		for _, cmd := range cmds {
+			switch cmd.Status {
+			case "inspection", "checking":
+				var effect struct{ Name string }
+				if gob.NewDecoder(bytes.NewReader(cmd.Request)).Decode(&effect) == nil && effect.Name == "ao.merge" {
+					warning(workflow.MergeUnconfirmed, workflow.MergeLookupAction)
+					return nil
+				}
+				inspection = inspection || cmd.Status == "inspection"
+				checking = checking || cmd.Status == "checking"
+			case "claimed":
+				// Retirement cannot cancel an already dispatched request.
+				claimed = true
+			case "pending":
+				pending = pending || !cmd.Superseded
 			}
 		}
+		// An inactive execution may leave the task open. Consult only its own
+		// checkpoint, before applying the generic idle/assignment fallbacks.
+		data, err := q.EndedWorkflowCheckpoint(ctx, gen.EndedWorkflowCheckpointParams{ID: owner.RunID, Root: owner.Root, Snapshot: owner.Snapshot})
+		switch {
+		case err == nil:
+			ended = &data
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		default:
+			raw, err := q.WorkflowStatus(ctx, owner.RunID)
+			if err != nil {
+				return err
+			}
+			var waits []workflow.Transition
+			if err = json.Unmarshal([]byte(raw), &waits); err != nil {
+				return err
+			}
+			for _, w := range waits {
+				reasons[w.Reason] = true
+			}
+		}
+	}
+	// An archived task can still have a live run until the host observes the stop.
+	stopped := ended != nil || t.Lifecycle == domain.TaskArchived
+	switch {
+	case reasons[workflow.MergeIntervention] && (t.Lifecycle == domain.TaskOpen || held):
+		warning(workflow.MergeIntervention, workflow.MergeInterventionAction)
+		return nil
+	case inspection || stopped && (claimed || checking):
+		warning("Unconfirmed workflow receipt", "Check delivery before retrying.")
+		return nil
+	case reasons["delivery_unknown"]:
+		warning("Delivery unconfirmed", "Check delivery before retrying.")
+		return nil
+	case owner.Problem != "":
+		// The stored diagnostic can contain a provider or validation error.
+		switch {
+		case owner.ObsoleteAgents:
+			warning("Workflow agents need attention", "Check outstanding deliveries and the shared checkout.")
+		case strings.Contains(owner.Problem, "GitHub publisher"):
+			warning("Workflow publisher unavailable", "Check GitHub sign-in and the approved workflow selection.")
+		default:
+			warning("Workflow setup needs attention", "Check the pinned workflow and host settings.")
+		}
+		return nil
+	case ended != nil:
+		t.WaitReason = endedWorkflowReason(t, owner, *ended)
+		switch t.Lifecycle {
+		case domain.TaskOpen:
+			t.NextAction = "The task is still open."
+		case domain.TaskOnHold:
+			t.NextAction = "The task is on hold."
+		case domain.TaskCompleted:
+			t.NextAction = "The task is complete."
+		case domain.TaskArchived:
+			t.NextAction = "The task is archived."
+		}
+		return nil
+	case t.Lifecycle == domain.TaskArchived:
+		t.WaitReason = "Task archived"
+		return nil
+	case t.Lifecycle == domain.TaskCompleted:
+		t.WaitReason = "Task complete"
 		return nil
 	}
-	cmds, err := q.OpenWorkflowCommands(ctx, owner.RunID)
+	session, err := q.WorkflowSummaryLead(ctx, t.TaskID)
 	if err != nil {
 		return err
 	}
-	for _, cmd := range cmds {
-		if cmd.Status == "inspection" || cmd.Status == "checking" {
-			var effect struct{ Name string }
-			if gob.NewDecoder(bytes.NewReader(cmd.Request)).Decode(&effect) == nil && effect.Name == "ao.merge" {
-				t.WaitReason, t.NextAction = workflow.MergeUnconfirmed, workflow.MergeLookupAction
-				return nil
-			}
-		}
-		if cmd.Status == "inspection" {
-			t.WaitReason, t.NextAction = "Unconfirmed workflow receipt", "Check delivery before retrying"
-			return nil
-		}
-		t.WaitReason, t.NextAction = "Workflow in progress", "Open Run for the latest step"
-		if cmd.Status == "gate" {
-			t.WaitReason, t.NextAction = "A decision is pending", "Open Run to review the question"
-		}
-	}
-	if len(cmds) > 0 {
+	if session.ProvisionState == domain.SessionProvisionFailed {
+		warning("Lead setup failed", "Check the task setup on the host.")
 		return nil
-	}
-	// An inactive execution may leave the task open. Consult only its own
-	// checkpoint, before applying the generic idle/assignment fallbacks.
-	data, err := q.EndedWorkflowCheckpoint(ctx, gen.EndedWorkflowCheckpointParams{ID: owner.RunID, Root: owner.Root, Snapshot: owner.Snapshot})
-	if err == nil {
-		if data.Epoch != t.Epoch {
-			t.WaitReason, t.NextAction = "Earlier run", "Open the current task"
-			return nil
-		}
-		t.WaitReason, t.NextAction = "Run ended", "Open Run for details"
-		var state workflow.RunState
-		if gob.NewDecoder(bytes.NewReader(data.Checkpoint)).Decode(&state) == nil && state.Run == owner.RunID && state.Plan == owner.Snapshot {
-			switch state.Outcome {
-			case "success":
-				t.WaitReason = "Run complete"
-			case "stopped":
-				t.WaitReason = "Run stopped"
-			case "insufficient", "rejected", "exhausted":
-				t.WaitReason = "Run ended · " + state.Outcome
-				if exit := state.Exit; exit != nil && exit.Reason != "" {
-					t.WaitReason += " · " + exit.Reason
-				}
-			}
-		}
-		if owner.Item != "" {
-			t.NextAction = "Open the work item"
-		}
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
 	}
 	// A failed tracked launch is a resolved receipt. Keep the failure
 	// actionable until the lead receives new input or its lifecycle changes.
-	if owner.RequestID != "" && owner.Item == "" && t.Lifecycle == domain.TaskOpen && t.Epoch == 1 {
+	if owner.RunID != "" && owner.RequestID != "" && owner.Item == "" && t.Epoch == 1 {
 		w, err := q.GetCoordinationWork(ctx, owner.RequestID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if w.TargetSessionID == owner.Root && w.Operation == "spawn" && w.Phase == "finished" && w.Outcome == "failed" && !w.DispatchStartedAt.Valid && !w.AcceptedAt.Valid {
-			session, err := q.GetSession(ctx, t.TaskID)
-			if err != nil {
-				return err
-			}
 			if !session.LatestUserPromptAt.Valid || !session.LatestUserPromptAt.Time.After(w.CompletedAt.Time) {
-				t.WaitReason = "Lead assignment failed before dispatch"
-				t.NextAction = "Check the tracked request and send the brief manually"
+				action := "Check the tracked request and send the brief manually"
 				if w.TargetMode == string(domain.SessionModeTUI) {
-					t.NextAction = "Relaunch the Terminal and send the brief manually"
+					action = "Relaunch the Terminal and send the brief manually"
 				}
+				warning("Lead assignment failed before dispatch", action)
 				return nil
 			}
 		}
 	}
-	raw, err := q.WorkflowStatus(ctx, owner.RunID)
+	gate, stale, err := workflowDecisions(ctx, q, t.TaskID, cmds)
 	if err != nil {
 		return err
 	}
-	var waits []workflow.Transition
-	if err = json.Unmarshal([]byte(raw), &waits); err != nil {
-		return err
-	}
-	t.WaitReason, t.NextAction = "Task open", "Open Run for the latest step"
-	if owner.Item != "" {
-		t.NextAction = "Check the queue item and tracked PRs"
-	}
-	for _, w := range waits {
-		if w.Reason == workflow.MergeIntervention && t.Lifecycle == domain.TaskOpen {
-			t.WaitReason, t.NextAction = workflow.MergeIntervention, workflow.MergeInterventionAction
-			return nil
+	switch {
+	case gate:
+		warning("A decision is pending", "Open Run to review the question.")
+	case stale:
+		warning("Decision evidence changed", "Wait for updated evidence before deciding.")
+	case checking:
+		warning("Checking a workflow receipt", "Wait for confirmation before retrying.")
+	case held:
+		t.WaitReason = "Task on hold"
+		if owner.RunID != "" {
+			t.NextAction = "The workflow is paused."
+		} else if t.Epoch == 1 {
+			_, err := q.PriorWorkflowRun(ctx, gen.PriorWorkflowRunParams{Root: owner.Root, Snapshot: owner.Snapshot})
+			if errors.Is(err, sql.ErrNoRows) {
+				t.NextAction = "The workflow hasn’t started."
+			}
 		}
-	}
-	for _, w := range waits {
-		if w.Reason != "" && w.Reason != "unsettled" && !strings.HasPrefix(w.Reason, "awaiting ao.") {
-			t.WaitReason = strings.ReplaceAll(w.Reason, "_", " ")
-			break
+	case session.CostHold != 0:
+		t.WaitReason = "Budget hold"
+		if session.GroupResumeRequired != 0 {
+			t.NextAction = "The task group is waiting to resume."
 		}
-	}
-	if t.Lifecycle != domain.TaskOpen {
-		t.WaitReason, t.NextAction = string(t.Lifecycle), "Inspect task lifecycle"
+	case session.TaskAgentLocked:
+		t.WaitReason = "Lead locked"
+	case owner.RunID == "":
+		t.WaitReason = "Preparing lead"
+	case reasons["stale_input"] || reasons["requires_fresh_settlement"]:
+		t.WaitReason = "Waiting for updated evidence"
+	case pending || claimed:
+		t.WaitReason = "Workflow in progress"
+	case reasons["awaiting ao.planAccepted"]:
+		t.WaitReason, t.NextAction = "Waiting for Planning acceptance", "Review the plan in task results."
+	case reasons["member_active"] &&
+		session.ActivityState == domain.ActivityActive && !session.TaskAgentStopPending && !session.IsTerminated && !session.HibernatedAt.Valid:
+		t.WaitReason = "Waiting for the agent to finish"
+	default:
+		// Auto Review can report not_idle before it checks for pending reviews.
+		// Only describe missing PRs from a complete task-wide read.
+		t.WaitReason = "Task open"
+		if session.TaskType == string(domain.TaskImplementation) && reasons["awaiting ao.taskCompleted"] {
+			if prs, err := q.ListTaskDeliveryPRs(ctx, t.TaskID); err == nil && len(prs) == 0 {
+				t.NextAction = "No pull request has been recorded."
+			}
+		}
 	}
 	return nil
+}
+
+func endedWorkflowReason(t *domain.TaskWorkflow, owner gen.WorkflowOwner, data gen.EndedWorkflowCheckpointRow) string {
+	if data.Epoch != t.Epoch {
+		return "Earlier run"
+	}
+	reason := "Run ended"
+	var state workflow.RunState
+	if gob.NewDecoder(bytes.NewReader(data.Checkpoint)).Decode(&state) == nil && state.Run == owner.RunID && state.Plan == owner.Snapshot {
+		switch state.Outcome {
+		case "success":
+			reason = "Run complete"
+		case "stopped":
+			reason = "Run stopped"
+		case "insufficient", "rejected", "exhausted":
+			reason = "Run ended · " + state.Outcome
+			if exit := state.Exit; exit != nil && exit.Reason != "" {
+				reason += " · " + exit.Reason
+			}
+		}
+	}
+	return reason
+}
+
+// A new PR observation may already have invalidated a gate before the
+// workflow retires it. A current decision wins over another, stale gate.
+func workflowDecisions(ctx context.Context, q *gen.Queries, root domain.SessionID, cmds []gen.WorkflowCommand) (bool, bool, error) {
+	var stale bool
+	var heads map[string]string
+	for _, cmd := range cmds {
+		if cmd.Status != "gate" || cmd.Superseded {
+			continue
+		}
+		var e struct{ Subjects []workflow.Subject }
+		if gob.NewDecoder(bytes.NewReader(cmd.Request)).Decode(&e) != nil {
+			stale = true
+			continue
+		}
+		current := true
+		for _, sub := range e.Subjects {
+			if !strings.HasPrefix(sub.Scope, "pr/") && !strings.HasPrefix(sub.Scope, "pr-base/") {
+				continue
+			}
+			if heads == nil {
+				prs, err := q.ListPRsBySession(ctx, root)
+				if err != nil {
+					return false, false, err
+				}
+				heads = make(map[string]string)
+				for _, pr := range prs {
+					if pr.HeadSha != "" {
+						target := workflow.Target{URL: pr.URL, HeadSHA: pr.HeadSha, Terminal: pr.IsMerged != 0 || pr.IsClosed != 0}
+						heads["pr/"+pr.URL] = target.Subject(nil).Identity
+						heads["pr-base/"+pr.URL] = pr.BaseSha
+					}
+				}
+			}
+			if heads[sub.Scope] != sub.Identity {
+				current = false
+				break
+			}
+		}
+		if current {
+			return true, false, nil
+		}
+		stale = true
+	}
+	return false, stale, nil
 }
 
 func (s *Store) WorkflowInputs(ctx context.Context, id domain.SessionID) ([]any, []string, error) {

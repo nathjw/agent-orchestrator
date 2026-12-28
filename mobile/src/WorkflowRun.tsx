@@ -1,3 +1,4 @@
+import { WorkflowSummary } from "./WorkflowSummary";
 import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
 import { HeaderOptions, Views } from "./Header";
@@ -176,10 +177,12 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "Workflow host");
 	const historyOnly = !current.definitions.size || current.partial;
 	const deciding = actions.length > 0 && actions.every(c => c.step?.control === "decide");
+	const description = [actions[0]?.step?.status !== "gate" && headline.reason,
+		(!current.actions.length || actions.length > 0) && headline.next, headline.guidance].filter(Boolean).join(" ");
 	const heading = <div className="run-heading" data-anchor="heading">
 		<h2 className={headline.tone}>{headline.title}</h2>
 		{owner && <strong>{owner}</strong>}
-		<p>{actions[0]?.step?.status !== "gate" && headline.reason} {(!current.actions.length || actions.length > 0) && headline.next} {headline.guidance}</p>
+		{description && <p>{description}</p>}
 		{current.queue.map(q => <p key={q}>{q}</p>)}
 	</div>;
 	// Never restore an old editor's scroll offset over a replacement question.
@@ -298,8 +301,9 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 				refresh={refresh} afterAttempt={() => { refreshTask(); query.afterAttempt(); }} decisionStale={!props.taskVerified || !query.verified} />
 			{viewer}
 		</RunArtifacts.Provider> :
-			<section><strong>{lead.workflowRef}</strong>
-				{!query.loading && <p>{task?.waitReason || (query.error ? "Inspect this run on Desktop." : "No run available yet.")} {task?.nextAction}</p>}
+			<section><strong>{lead.workflowRef === implementationRef ? implementationLabel : lead.workflowRef}</strong>
+				{!query.loading && (task ? <WorkflowSummary task={task} /> :
+					<p>{query.error ? "Inspect this run on Desktop." : "No run available yet."}</p>)}
 				{!query.loading && (props.target.runId || props.target.stepId || props.target.version) &&
 					<Reference host={props.host} project={lead.projectId ?? ""} target={props.target} />}
 				<button disabled={!client || query.loading} onClick={refresh}>Refresh run</button>

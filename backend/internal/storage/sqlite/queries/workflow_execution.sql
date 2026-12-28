@@ -200,6 +200,14 @@ WHERE id=? AND cycle<sqlc.arg(next_cycle) AND executor='engine'
 AND NOT EXISTS(SELECT 1 FROM workflow_commands WHERE run_id=workflow_runs.id AND status IN ('claimed','checking','inspection'))
 AND EXISTS(SELECT 1 FROM workflow_signals WHERE run_id=workflow_runs.id AND receipt<>'');
 
+-- name: WorkflowSummaryLead :one
+SELECT s.task_type, s.provision_state, s.latest_user_prompt_at, s.activity_state,
+       s.is_terminated, s.hibernated_at, s.task_agent_locked, s.task_agent_stop_pending,
+       CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=s.id) AS INTEGER) AS cost_hold,
+       CAST(EXISTS(SELECT 1 FROM task_group_memberships m JOIN task_groups g ON g.id=m.group_id
+            WHERE m.task_id=s.id AND g.resume_required AND NOT g.cost_held) AS INTEGER) AS group_resume_required
+FROM sessions s WHERE s.id=?;
+
 -- name: WorkflowStatus :one
 SELECT waits FROM workflow_history WHERE run_id=? ORDER BY revision DESC LIMIT 1;
 
