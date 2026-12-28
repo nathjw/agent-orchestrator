@@ -4983,7 +4983,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Inspect a pinned workflow, read earlier activity or recover an ended run’s question */
+        /** Inspect a pinned workflow, merge evidence, earlier activity or an ended run’s question */
         get: operations["getWorkflowRun"];
         put?: never;
         /** Decide a pinned workflow gate or request a receipt recheck */
@@ -11609,6 +11609,15 @@ export interface components {
             occurrence?: string;
             round?: number;
         };
+        WorkflowMergeEvidence: {
+            /** @enum {string} */
+            attribution?: "workflow" | "external" | "unknown";
+            confirmed: boolean;
+            recovered: boolean;
+            /** @enum {string} */
+            response: "accepted" | "denied" | "refused" | "unknown" | "unsent" | "pending";
+            summary: string;
+        };
         WorkflowNodeContract: {
             barrier?: boolean;
             event?: string;
@@ -11950,6 +11959,7 @@ export interface components {
             key?: string;
             kind?: string;
             location?: components["schemas"]["WorkflowLocation"];
+            merge?: components["schemas"]["WorkflowMergeEvidence"];
             mergeOutcome?: string;
             name: string;
             occurrence?: string;

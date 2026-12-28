@@ -1,7 +1,70 @@
-# Implementation acceptance · 06 (Revision 6)
+# Implementation cutover · 06A (Revision 7)
 
-**Blocked.** Keep 06A in draft for a person to review. No installed trial
-with authorised agents and provider operations has established parity.
+One release follows 08. In 06A the production default and ownership of
+ordinary tasks are unchanged. The new launch and handover calls are exercised
+only on disposable stores. There is no upgrade switch.
+
+## Handover contract for 07
+
+* Resolve project, saved and per-launch settings first. Use
+  `ResolveRootWorkflow` before reserving input for a new worker root.
+  A blank Implementation choice resolves to `ao.implementation@1`.
+  Explicit revisions go through the same compiler and validation. Keep
+  approved snapshots on continuation, including archived families.
+* Quiesce legacy admissions before inventory and keep them stopped.
+  `ImplementationInventory` reads task owners, epochs and queue cycles in
+  one snapshot. Preserve pinned runs, drafts and valid approvals. Leave
+  closed history dormant. Inventory again on authorised reopen or follow-up.
+* Call `AdoptImplementation` once per ready root. It resolves outside the
+  writer and rechecks lifecycle, assignment, review, PR, policy and lane
+  evidence under the task guard. A single commit binds the graph, item
+  and owner. Repeat inventory after interruption or revision conflict.
+  Attachment preserves the existing conversation with `assign=false`.
+  Holds remain in force. The first observation uses the stored review
+  heads and feedback receipts. A released lane retains its original cycle.
+* Apply review candidates to retain unbound approvals in place with a
+  dispatch error. A person must review and save a pinned selection.
+  Keep blocked roots out of dispatch. Inspect the reported obligation,
+  finish shutdown, settle accepted work and callbacks, or recover the
+  original request if proven unsent. An open legacy PR with Auto Merge
+  lacks per-write proof. Check the original operation and refresh settlement
+  or explicitly revoke consent before retrying. Re-inventory affected work
+  independently. Never submit another write to resolve uncertainty.
+
+## Evidence and release checks
+
+**Observed across earlier installed builds.** The owner reported 84 successful
+queued runs and three successful direct runs. One additional accepted item
+had no readable current run. All 84 scoped merge commands showed
+`superseded`. Their individual receipts were unavailable for this change.
+Their attribution remains unverified.
+
+**Controlled on the 06A tree based on `259e22df80`.** Direct and queue
+fixtures using the built-in and a recording provider each made one
+authorised write through `MergeOne` and settled once in both event orders.
+An observation before receipt commit superseded the command while retaining
+acceptance. Receipt first yielded a settled command. Both readers now
+show the response and exact-head confirmation independently. Recovery
+after lost acknowledgement can prove delivery while leaving attribution
+unknown. SQLite rollback, restart and repeated adoption preserved the
+original assignment. Run `scripts/workflow-acceptance.sh journeys` and
+the focused `TestImplementationAdoption` tests to reproduce.
+
+**Pending for the combined candidate.** Verify a matched build and state
+backup and isolated restore, a direct upgrade from the pre-series release
+with two restarts, and a fresh install. Check Desktop with a remote daemon,
+paired Android and CLI, old-client omission, holds, approvals and follow-up.
+Under separate authority verify direct and queued default launches with
+real provider acceptance, exact-head settlement and one write. Hold release
+for missing critical evidence, competing dispatchers, broken defaults or
+any risk of lost or replayed work. Before rollback stop admissions and
+reconcile external effects since backup.
+
+---
+
+The following Revision 6 notes and trial criteria are historical. The
+Revision 7 sequence above supersedes their rollout decisions.
+
 [Evidence and remaining work](#recorded-evidence) · [Dispatch inventory](implementation.md) ·
 [Task matrix](../../../../docs/task-type-regression-matrix.md)
 
@@ -247,7 +310,7 @@ evidence only. The live trial remains outstanding.
 All cases here are **unverified**. There is no authorised disposable
 project, trial account and spend allocation, or permission for provider
 writes and trial merges in this run. No billable trial, provider operation
-or test merge was attempted. Keep 06A in draft. To clear the block, record
+or test merge was attempted. The earlier trial required recording
 the following on the same installed candidate and repeat after any fix.
 
 1. Run the direct, manual queue and separately authorised Auto Merge trials

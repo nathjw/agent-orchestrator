@@ -198,6 +198,13 @@ func TestImplementationMergeIntervention(t *testing.T) {
 			if len(h.view().Commands) != 0 {
 				t.Fatal("provider still reserved")
 			}
+			want := flow.MergeRefused
+			if tc.name == "access" {
+				want = flow.MergeDenied
+			}
+			if step := mergeStep(t, h); step.Merge.Response != want || step.Merge.Confirmed || step.Merge.Attribution != "" {
+				t.Fatal("incorrect refusal evidence", step.Merge)
+			}
 			// Independent confirmation still settles a manually resolved refusal.
 			confirmMerge(h, host, s, pr)
 			var completed int
@@ -207,6 +214,9 @@ func TestImplementationMergeIntervention(t *testing.T) {
 			}
 			if completed != 1 || h.view().State.Outcome != "success" || len(p.calls) != tc.want {
 				t.Fatal("manual resolution failed", completed, p.calls)
+			}
+			if step := mergeStep(t, h); step.Merge.Response != want || !step.Merge.Confirmed || step.Merge.Attribution != "external" {
+				t.Fatal("incorrect manual merge attribution", step.Merge)
 			}
 		})
 	}
@@ -354,6 +364,9 @@ func TestImplementationUncertainMerge(t *testing.T) {
 				if step.Name == "ao.merge" && step.Revision == input.Revision {
 					detail = step.Detail
 				}
+			}
+			if step := mergeStep(t, h); !step.Merge.Recovered || !step.Merge.Confirmed || step.Merge.Attribution != "unknown" || step.Merge.Response != flow.MergeUnknown {
+				t.Fatal("incorrect recovery attribution", step.Merge)
 			}
 			if !strings.Contains(detail, reason) || !strings.Contains(detail, "Merge confirmed on the original head") {
 				t.Fatal("missing merge recovery detail", detail)

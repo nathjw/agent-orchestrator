@@ -25,7 +25,19 @@ export function presentedFile(run: Run) {
 // recorded outcome here even after a later revision replaces this attempt.
 export function mergeResult(step: Step) {
 	if (step.name !== "ao.merge") return;
-	switch (step.mergeOutcome) {
+	const merge = step.merge;
+	if (merge?.confirmed) {
+		if (merge.attribution === "workflow" && merge.response === "accepted")
+			return { tone: "merged", text: "Merged automatically by this workflow." } as const;
+		if (merge.attribution === "external") return { tone: "merged", text: "Merged outside this workflow." } as const;
+		return { tone: "merged", text: "PR merged. Who requested the merge is unknown." } as const;
+	}
+	if (merge?.response === "pending") return { tone: "waiting", text: "Merge request queued." } as const;
+	if (merge?.response === "accepted") return { tone: "waiting", text: "Merge requested. Waiting for confirmation." } as const;
+	if (merge?.response === "unsent" && step.superseded)
+		return { tone: "skipped", text: "Merge request no longer needed." } as const;
+	if (merge?.response === "unknown") return { tone: "unknown", text: "Checking whether the PR merged." } as const;
+	switch (merge?.response ?? step.mergeOutcome) {
 		case "unsent": return { tone: "blocked", text: "Merge not sent" } as const;
 		case "refused": case "denied": return { tone: "blocked", text: "Merge refused" } as const;
 		case "accepted": return { tone: "done", text: "Request accepted" } as const;
@@ -196,7 +208,8 @@ export function journal(run: Run, steps: Card[], effects: Map<string, Card>, def
 			if (effect && !(change.kind === "requested" && (effect.step?.failed || effect.step?.receipt === "failed")))
 				represented.add(effect);
 			const id = revision + ":" + i;
-			const outcome = effect && change.kind === "accepted" ? result(effect) :
+			const retiredMerge = effect?.step?.merge && ["superseded", "invalidated", "retired_unsent"].includes(change.kind);
+			const outcome = effect && (change.kind === "accepted" || retiredMerge) ? result(effect) :
 				effect?.step?.kind === "human" && change.kind === "requested" ? "Decision requested" : text;
 			entries.set(id, { id, revision, card, title: card?.title ?? "Workflow",
 				text: [outcome, effect && context(effect, change.kind !== "requested")].filter(Boolean).join(" · "), at });
