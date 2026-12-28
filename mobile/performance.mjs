@@ -90,6 +90,10 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		await button("Earlier messages").click();
 		await page.locator('[data-anchor="m' + i + '"]').waitFor();
 	}
+	// Wait for the active-turn poll to observe completion before measuring
+	// scroll work. Otherwise its next read can land inside the sample.
+	await page.evaluate(() => window.finishTurn());
+	await button("Send message").waitFor();
 	await measure("chat", "Conversation");
 	if (!before) await checkJump(page, page.getByRole("region", { name: "Conversation" }), button);
 	if (!before) {
