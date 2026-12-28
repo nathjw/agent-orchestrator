@@ -1,4 +1,6 @@
 <resources>
+    <string name="report_back">Back</string>
+    <string name="report_revision">v%1$d</string>
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#151618</item>
         <item name="android:colorAccent">#99C1FF</item>

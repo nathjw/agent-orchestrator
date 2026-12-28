@@ -195,7 +195,7 @@ describe("required Android PR checks", () => {
 		expect(browser.join("\n")).not.toMatch(/sdkmanager|gradlew|emulator-smoke/);
 		expect(browser).toContain("node mobile/discovery.mjs");
 		expect(browser).toContainEqual(expect.stringMatching(/^timeout \d+ node mobile\/discovery\.mjs --budget$/));
-		for (const flag of ["navigation", "menus", "files", "saved", "chat", "changes", "team", "launch", "queue", "editor", "drafts", "management", "results"]) {
+		for (const flag of ["navigation", "menus", "files", "html", "saved", "chat", "changes", "team", "launch", "queue", "editor", "drafts", "management", "results"]) {
 			expect(browser).toContain("node mobile/discovery.mjs --" + flag);
 		}
 		expect(browser.filter(line => line === "node mobile/discovery.mjs --screens")).toHaveLength(1);

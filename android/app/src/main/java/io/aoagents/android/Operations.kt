@@ -692,7 +692,7 @@ internal class Operation private constructor(
                         .addQueryParameter("attachmentId", id).build()
                     Operation(url, preview = Preview(filename, page.toInt() - 1, null, size.toInt(), QueueFile(id, mime)))
                 }
-                "listSessionArtifactVersions", "previewVersion" -> {
+                "listSessionArtifactVersions", "previewVersion", "openHtmlArtifact" -> {
                     val path = args.text("path")
                     require(path.length in 1..1024 && path.split('/').all {
                         it.isNotBlank() && it != "." && it != ".." && it.none { c -> c.isISOControl() || c == '\\' }
@@ -702,18 +702,27 @@ internal class Operation private constructor(
                         fields("sessionId", "path")
                         return Operation(route("$session/artifact-versions").newBuilder().addQueryParameter("path", path).build())
                     }
-                    fields("sessionId", "path", "version", "page", "size", "fingerprint")
+                    val html = name == "openHtmlArtifact"
+                    if (html) {
+                        fields("projectId", "sessionId", "createdAt", "artifactId", "path", "version", "size", "fingerprint", "light")
+                        require(path.substringAfterLast('.').lowercase() in setOf("html", "htm") &&
+                            ':' !in path && path.none { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' })
+                    } else fields("sessionId", "path", "version", "page", "size", "fingerprint")
                     val size = args["size"] as Double
                     if (size !in 0.0..PREVIEW_LIMIT.toDouble() || size % 1 != 0.0) fail(Status.LIMIT)
                     val hash = args.text("fingerprint")
                     require(Regex("[0-9a-f]{64}").matches(hash))
-                    val page = args.positive("page")
+                    val page = if (html) 1L else args.positive("page")
                     require(page <= 2000)
+                    val version = args.positive("version")
+                    val identity = if (html) HtmlArtifact(args.identifier("projectId"), args.identifier("sessionId"),
+                        args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
+                        path, version, size.toInt(), hash, args["light"] as Boolean) else null
                     val url = route("$session/preview/files").newBuilder()
                     path.split('/').forEach { url.addPathSegment(it) }
                     url.addQueryParameter("source", "artifact").addQueryParameter("raw", "true")
-                        .addQueryParameter("artifactVersion", args.positive("version").toString())
-                    Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt()))
+                        .addQueryParameter("artifactVersion", version.toString())
+                    Operation(url.build(), preview = Preview(path, page.toInt() - 1, hash, size.toInt(), html = identity))
                 }
                 "getSessionArtifactVersion" -> {
                     fields("sessionId", "version", "path")

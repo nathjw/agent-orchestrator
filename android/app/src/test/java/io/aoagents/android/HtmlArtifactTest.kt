@@ -1,0 +1,61 @@
+package io.aoagents.android
+
+import okhttp3.Headers
+import okio.Buffer
+import okio.ByteString.Companion.encodeUtf8
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class HtmlArtifactTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val url = destination("https://example.invalid", false)
+    private val args = mapOf("projectId" to "park", "sessionId" to "r-1", "artifactId" to "report",
+        "createdAt" to "2026-11-01T08:00:00Z", "path" to "guide #1.html", "size" to 12.0,
+        "version" to 2.0, "fingerprint" to "a".repeat(64), "light" to false)
+    private fun operation(fields: Map<String, Any>) = Operation.from(url, "openHtmlArtifact", fields)
+
+    @Test fun acceptsOnlyBoundedPinnedReports() {
+        val op = operation(args)
+        assertEquals("/api/v1/sessions/r-1/preview/files/guide%20%231.html", op.url.encodedPath)
+        assertEquals("source=artifact&raw=true&artifactVersion=2", op.url.encodedQuery)
+        for (key in args.keys) assertThrows(Exception::class.java) { operation(args - key) }
+        for (bad in listOf("url" to "https://example.invalid", "html" to "<script>", "path" to "../demo.html",
+            "path" to "content://a/b.html", "path" to "file:///a.html", "path" to "demo.svg", "path" to "demo.pdf",
+            "path" to "notes.md", "path" to "index.html?x", "path" to "a/./b.html", "version" to 0.0,
+            "fingerprint" to "", "size" to -1.0, "size" to 1.5, "size" to PREVIEW_LIMIT + 1.0)) {
+            assertThrows(Exception::class.java) { operation(args + bad) }
+        }
+        val report = requireNotNull(op.preview?.html)
+        val saved = mapOf("fileFingerprint" to report.fingerprint, "size" to 12.0, "version" to 2.0)
+        assertThrows(Failure::class.java) {
+            report.checkVersion(mapOf("path" to report.path, "versions" to listOf(saved + ("version" to 3.0), saved)))
+        }
+    }
+
+    @Test fun completeDigestAndStrictDecodeBeforeHandOff() {
+        val bytes = "<p>Field report</p>"
+        val previews = Previews(Documents(temp.root)) { _, _, _, _ -> error("Unexpected raster") }
+        val preview = requireNotNull(operation(args + mapOf("size" to bytes.length.toDouble(),
+            "fingerprint" to bytes.encodeUtf8().sha256().hex())).preview)
+        for (bad in listOf(bytes.dropLast(1), bytes + "!", bytes.replace("p", "b"))) {
+            scratch(temp.root).use {
+                assertThrows(Failure::class.java) { previews.verify(it, preview, Buffer().writeUtf8(bad), Work(), Headers.headersOf()) }
+            }
+        }
+        assertThrows(Exception::class.java) { previews.download(preview, Buffer().writeUtf8(bytes), Work(), Headers.headersOf()) }
+        val token = "aod_" + "a".repeat(64)
+        val prefix = "a".repeat(16383)
+        validateHtml((prefix + "🗺").byteInputStream(), Work(), token)
+        for (bad in listOf(byteArrayOf(-16, -97), byteArrayOf(0), " ".toByteArray(), (prefix + token).toByteArray())) {
+            assertEquals(Status.DENIED, assertThrows(Failure::class.java) {
+                validateHtml(bad.inputStream(), Work(), token)
+            }.status)
+        }
+        assertEquals(Status.CANCELLED, assertThrows(Failure::class.java) {
+            validateHtml(bytes.byteInputStream(), Work().apply { cancel() }, token)
+        }.status)
+        assertTrue(temp.root.list()!!.isEmpty())
+    }
+}

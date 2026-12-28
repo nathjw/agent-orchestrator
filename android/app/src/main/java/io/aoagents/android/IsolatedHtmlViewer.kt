@@ -1,0 +1,220 @@
+package io.aoagents.android
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+
+internal interface HtmlViewer : AutoCloseable {
+    fun show(document: HtmlDocument, done: (String?) -> Unit)
+}
+
+private const val POLICY = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; " +
+    "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; " +
+    "worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+// Never attach a message listener, WebChromeClient or asset loader to this view.
+// Even its main document is opaque. Only the first native GET can consume it.
+private class DocumentClient(
+    private val page: HtmlDocument,
+    private val url: String,
+    private val loaded: () -> Unit,
+    private val failed: () -> Unit,
+) : WebViewClient() {
+    private val served = AtomicBoolean()
+
+    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+        if (!request.isForMainFrame || request.method != "GET" || request.url.toString() != url ||
+            !served.compareAndSet(false, true)) {
+            return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+        }
+        return WebResourceResponse("text/html", "UTF-8", 200, "OK", mapOf(
+            "Content-Security-Policy" to POLICY, "X-Content-Type-Options" to "nosniff",
+            "Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer", "X-DNS-Prefetch-Control" to "off",
+        ), page.stream)
+    }
+
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+    override fun onPageCommitVisible(view: WebView, url: String) {
+        if (served.get() && url == this.url) loaded() else failed()
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (request.isForMainFrame) failed()
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+        if (request.isForMainFrame) failed()
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        failed()
+        return true
+    }
+}
+
+internal class IsolatedHtmlViewer(
+    private val root: FrameLayout, private val shell: WebView, private val geometry: WindowGeometry,
+) : HtmlViewer {
+    private var active: Page? = null
+
+    override fun show(document: HtmlDocument, done: (String?) -> Unit) {
+        close()
+        val page = Page(document, done)
+        active = page
+        try {
+            page.open()
+        } catch (_: RuntimeException) {
+            page.finish("VIEWER")
+        }
+    }
+
+    fun back(): Boolean {
+        val page = active ?: return false
+        page.finish(null)
+        return true
+    }
+
+    override fun close() { active?.dispose() }
+
+    private inner class Page(val document: HtmlDocument, val done: (String?) -> Unit) {
+        val profile = "report-" + UUID.randomUUID()
+        val url = "https://$profile.invalid/index.html"
+        val layer = LinearLayout(root.context)
+        var browser: WebView? = null
+        val accessibility = shell.importantForAccessibility
+        val focusable = shell.focusable
+        val timeout = Runnable { finish("VIEWER") }
+        val expiry = Runnable { finish("EXPIRED") }
+
+        @SuppressLint("SetJavaScriptEnabled") // Isolated profile, opaque sandbox and inline code only.
+        fun open() {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return finish("UNSUPPORTED")
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return finish("UNSUPPORTED")
+            val view = WebView(root.context)
+            browser = view
+            WebViewCompat.setProfile(view, profile)
+            // WebRTC can use non-HTTP transports outside connect-src.
+            WebViewCompat.addDocumentStartJavaScript(view, """
+                for (const key of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport']) {
+                    Object.defineProperty(window, key, {value:undefined, writable:false, configurable:false});
+                }
+            """.trimIndent(), setOf("*"))
+            view.isSaveEnabled = false
+            view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            view.settings.apply {
+                allowFileAccess = false
+                allowContentAccess = false
+                blockNetworkLoads = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                cacheMode = WebSettings.LOAD_NO_CACHE
+                domStorageEnabled = false
+                setGeolocationEnabled(false)
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                javaScriptEnabled = true
+            }
+            view.setDownloadListener { _, _, _, _, _ -> }
+            view.setOnLongClickListener { true }
+            view.setOnKeyListener { _, key, event ->
+                if (key == KeyEvent.KEYCODE_ESCAPE && event.action == KeyEvent.ACTION_UP) back() else false
+            }
+            view.webViewClient = DocumentClient(document, url, { root.removeCallbacks(timeout) }, { finish("VIEWER") })
+            val artifact = document.artifact
+            val ink = if (artifact.light) Color.rgb(21, 22, 24) else Color.WHITE
+            val header = LinearLayout(root.context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Button(context).apply {
+                    text = context.getString(R.string.report_back)
+                    isAllCaps = false
+                    setTextColor(ink)
+                    background = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(0x4499c1ff), null, android.graphics.drawable.ColorDrawable(ink))
+                    minWidth = dp(48)
+                    minimumWidth = dp(48)
+                    setPadding(dp(10), 0, dp(10), 0)
+                    setOnClickListener { back() }
+                }, -2, -1)
+                addView(TextView(context).apply {
+                    text = artifact.path.substringAfterLast('/')
+                    textSize = 16f
+                    setTextColor(ink)
+                    setSingleLine()
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                    isAccessibilityHeading = true
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(TextView(context).apply {
+                    text = context.getString(R.string.report_revision, artifact.version)
+                    setTextColor(ink)
+                    setPadding(dp(8), 0, dp(12), 0)
+                })
+            }
+            layer.orientation = LinearLayout.VERTICAL
+            layer.setBackgroundColor(if (artifact.light) Color.WHITE else Color.rgb(21, 22, 24))
+            layer.addView(header, -1, dp(52))
+            layer.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
+            // Keep the trusted frame foregrounded to observe disconnect and
+            // revocation. The opaque overlay owns all touch, focus and TalkBack.
+            layer.isClickable = true
+            layer.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            shell.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            shell.isFocusable = false
+            root.addView(layer)
+            geometry.report(layer)
+            header.getChildAt(0).requestFocus()
+            root.postDelayed(timeout, 20000)
+            root.postDelayed(expiry, 15 * 60_000L)
+            view.loadUrl(url)
+        }
+
+        fun dp(value: Int) = (value * root.resources.displayMetrics.density).roundToInt()
+
+        fun finish(reason: String?) {
+            if (active !== this) return
+            dispose()
+            done(reason)
+        }
+
+        fun dispose() {
+            active = null
+            root.removeCallbacks(timeout)
+            root.removeCallbacks(expiry)
+            geometry.report(null)
+            root.removeView(layer)
+            shell.importantForAccessibility = accessibility
+            shell.focusable = focusable
+            shell.requestFocus()
+            document.close()
+            browser?.let {
+                layer.removeView(it)
+                it.destroy()
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    runCatching { ProfileStore.getInstance().deleteProfile(profile) }
+                }
+            }
+            browser = null
+        }
+    }
+}

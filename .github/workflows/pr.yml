@@ -113,6 +113,7 @@ jobs:
           node mobile/discovery.mjs --menus
           node mobile/discovery.mjs
           node mobile/discovery.mjs --files
+          node mobile/discovery.mjs --html
           node mobile/discovery.mjs --saved
           node mobile/discovery.mjs --changes
           node mobile/discovery.mjs --team
@@ -196,7 +197,7 @@ jobs:
       - *android-sdk
       - *chromium
       - *kvm
-      - name: Build workday fixtures during emulator startup, then check adaptive WebView
+      - name: Build workday fixtures during emulator startup, then check adaptive WebView and isolated HTML
         run: |
           bash android/emulator-smoke.sh adaptive timeout 720 bash -eo pipefail /dev/fd/3 3<<'BUILD'
           android/gradlew -p android assembleFixture
@@ -206,7 +207,7 @@ jobs:
           android/gradlew -p android assembleFixtureAndroidTest
           node mobile/discovery.mjs --run
           node mobile/discovery.mjs --inbox
-          if grep -REq "Compare tile providers|window.launchLab|workday.js" mobile/dist; then exit 1; fi
+          if grep -REq "Compare tile providers|window.launchLab|workday.js|fixture-report" mobile/dist; then exit 1; fi
           BUILD
       - *android-report
 

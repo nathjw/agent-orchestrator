@@ -13,7 +13,12 @@ window.addEventListener("load", async () => {
 	const { snapshot } = await request(port, { op: "hosts" }, signal);
 	const host = snapshot?.hosts.find(item => item.handle === snapshot.active);
 	if (!snapshot) throw new Error("Missing fixture registry");
-	createRoot(document.getElementById("root")!).render(host
+	const root = createRoot(document.getElementById("root")!);
+	// Switch from offline layout samples to the real paired workspace.
+	if (host) window.addEventListener("fixture-report", () => {
+		root.render(<HostScreen initial={snapshot} port={port} coldLaunch />);
+	}, { once: true });
+	root.render(host
 		? <Fixture host={host} port={port} initial={snapshot.workspace} />
 		: <HostScreen initial={snapshot} port={port} />);
 });

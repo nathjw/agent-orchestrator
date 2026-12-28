@@ -21,7 +21,7 @@ import { checkQueue, queueHost } from "./queue.mjs";
 import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
-import { checkFiles } from "./files.mjs";
+import { checkFiles, checkHtml } from "./files.mjs";
 import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
 import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
@@ -72,7 +72,8 @@ try {
 	const editor = screens || menus || saved || drafts || management || process.argv.includes("--editor");
 	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
-	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const html = process.argv.includes("--html");
+	const files = html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -90,7 +91,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, map, screens, menus }) => {
+	await page.addInitScript(({ files, map, screens, menus, html }) => {
 		const handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.aoBootstrap = { postMessage(raw) {
@@ -143,6 +144,8 @@ try {
 			Object.assign(tasks[3], { taskLifecycle: "completed", status: "idle" });
 		}
 		if (files) tasks[0].artifactFiles = [{ path: "Field report.md", size: 1842, sha256: "3".repeat(64) }];
+		if (html) tasks[0].artifactFiles.push({ path: "reports/Crossings.HTM", size: 1842,
+			registered: true, id: "crossings", sha256: "3".repeat(64), kind: "file" });
 		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
@@ -163,7 +166,13 @@ try {
 			const { op, args } = request;
 			if (op !== "cancel") (window.calls ??= []).push(op);
 			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
+			if (op === "openHtmlArtifact") {
+				window.report = request;
+				window.finishReport = failure => reply(failure ? { failure } : { status: 200, body: { closed: true } });
+				return;
+			}
 			if (op === "cancel") {
+				if (request.id === window.report?.id) window.cancelledReport = true;
 				if (request.id === stream) stream = undefined;
 				return;
 			}
@@ -252,7 +261,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, screens, menus, map: process.argv.includes("--files") });
+	}, { files, screens, menus, html, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -292,7 +301,7 @@ try {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await button(/River Atlas/).click();

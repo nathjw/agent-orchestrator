@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.client import HTTPConnection, RemoteDisconnected
 from tempfile import TemporaryDirectory
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -92,6 +93,47 @@ ready = threading.Event()
 conversation_read = threading.Event()
 
 
+# Only the paired adaptive test serves this report. Script after the complete
+# dataset exercises the pinned binary route well past either JSON/text limit.
+report = b""
+leak = threading.Event()
+
+
+def interactive_report(port):
+    values = ",".join(str(i) for i in range(400000))
+    return ("""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px/1.5 system-ui;margin:24px;background:#13212c;color:white}
+button{min-height:48px;padding:0 20px;border-radius:24px;background:#94e8cd;color:#13212c;font:inherit;border:none}
+a{color:#97cffa}footer{margin-top:110vh}section{height:130px;display:flex;align-items:end;gap:6px;margin:24px 0}
+i{flex:1;background:#94e8cd;border-radius:5px 5px 0 0}</style>
+<small>River Atlas / field survey</small><h2>North bridge open</h2>
+<p>Follow the marked western approach. The ford is still underwater.</p>
+<section></section><button id="chart">Change chart</button><p id="result">Waiting</p>
+<a href="http://127.0.0.1:PORT/forbidden">Leave report</a>
+<img id="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=">
+<footer>Last crossing</footer>
+<script>const samples = [""" + values + """];
+window.onload = async () => {
+  const blocked = async url => {try {await fetch(url);return false} catch {return true}};
+  const result = document.querySelector('#result');
+  if (self.origin !== 'null' || window.aoData || window.aoDocuments || window.aoBootstrap || window.aoDrafts ||
+      window.RTCPeerConnection || window.webkitRTCPeerConnection || window.open('about:blank') ||
+      !document.querySelector('#dot').naturalWidth) return;
+  try {localStorage.setItem('x','1'); return} catch {}
+  for (const url of ['http://127.0.0.1:PORT/forbidden','sibling.json','https://appassets.androidplatform.net/index.html',
+                     'file:///android_asset/index.html', 'content://example.invalid/test']) if (!await blocked(url)) return;
+  result.textContent = 'Isolated chart ready';
+  const draw = offset => document.querySelector('section').replaceChildren(...samples.slice(offset, offset + 9).map(n => {
+    const bar = document.createElement('i');
+    bar.style.height = 30 + n * 47 % 100 + 'px';
+    return bar;
+  }));
+  draw(0);
+  document.querySelector('#chart').onclick = () => {draw(12); result.textContent = 'Crossings ' + samples.length};
+};
+</script>""").replace("PORT", port).encode()
+
+
 class Listener(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -108,6 +150,9 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_GET(self):
         global health_checks
+        if self.path == "/forbidden":
+            leak.set()
+            return self.reply(403)
         bearer = self.headers.get("Authorization")
         if self.path == "/api/v1/identity" and not bearer:
             return self.reply(200, hostId="isolated", apiVersion=1)
@@ -121,6 +166,11 @@ class Listener(BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             self.wfile.write(b"id: 0\nevent: cursor\ndata: {}\n\n")
+            if adaptive and report:
+                for _ in range(12):
+                    threading.Event().wait(10)
+                    self.wfile.write(b"event: heartbeat\ndata: {}\n\n")
+                return
             if ready.wait(30):
                 changed.set()
                 self.wfile.write(b'id: 1\nevent: session_updated\ndata: {"seq":1,"type":"session_updated","projectId":"lab"}\n\n')
@@ -132,6 +182,20 @@ class Listener(BaseHTTPRequestHandler):
                     createdAt="2026-01-01T00:00:00Z", updatedAt="2026-01-02T00:00:00Z",
                     statusReadiness="ready", status="idle", interactionState="available", prs=[], harness="codex",
                     displayName="Survey creek crossings", taskGroupId="park")
+        if adaptive and report:
+            path = "Crossings.html"
+            fingerprint = hashlib.sha256(report).hexdigest()
+            task["artifactFiles"] = [dict(path=path, name=path, kind="html", registered=True, id="crossings",
+                                          sha256=fingerprint, size=len(report))]
+            if self.path == "/api/v1/sessions/lab-1/artifact-versions?path=Crossings.html":
+                return self.reply(200, path=path, versions=[dict(version=2, size=len(report), fileFingerprint=fingerprint)])
+            if self.path == "/api/v1/sessions/lab-1/preview/files/Crossings.html?source=artifact&raw=true&artifactVersion=2":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("ETag", f'"{fingerprint}"')
+                self.send_header("Content-Length", str(len(report)))
+                self.end_headers()
+                return self.wfile.write(report)
         # A delivered plan opens Results. Keep the authenticated Chat check
         # on an ordinary task while the Inbox has a separate pending delivery.
         plan = dict(task, id="lab-2", displayName="Compare trail maps")
@@ -320,11 +384,17 @@ if sys.argv[1:] == ["--contracts"]:
 if not re.fullmatch(r"emulator-\d+", os.getenv("ANDROID_SERIAL", "")) or adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
     raise RuntimeError("Expected an isolated emulator")
 
-def check_adaptive():
+def check_adaptive(port):
+    global report
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
     for phase in ("AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
-                  "WorkdayTest#cover", "WorkdayTest#expanded"):
+                  "WorkdayTest#cover", "WorkdayTest#expanded", "HtmlViewerTest#interactiveReport"):
+        if phase.startswith("HtmlViewerTest"):
+            if registrations != 1 or health_checks != 1:
+                raise RuntimeError("Unexpected network action on layout change")
+            report = interactive_report(port)
+            online.set()
         adb("shell", "am", "force-stop", package)
         result = subprocess.check_output([
             "adb", "shell", "am", "instrument", "-w", "-e", "class",
@@ -333,7 +403,7 @@ def check_adaptive():
         ], text=True, timeout=110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
-            for location in re.findall(r"(?:Adaptive|Workday)Test[.]kt:[0-9]+", result):
+            for location in re.findall(r"(?:Adaptive|Workday|HtmlViewer)Test[.]kt:[0-9]+", result):
                 print(phase, location)
             if phase.startswith("WorkdayTest#") and os.getenv("AO_CAPTURE"):
                 image = subprocess.run(["adb", "exec-out", "run-as", package, "cat", "cache/workday.png"],
@@ -341,9 +411,14 @@ def check_adaptive():
                 if image.startswith(b"\x89PNG\r\n\x1a\n"):
                     (Path(os.environ["AO_CAPTURE"]) / "webview-failure.png").write_bytes(image)
             raise RuntimeError("Adaptive test failed: " + phase)
+        if phase.startswith("HtmlViewerTest") and os.getenv("AO_CAPTURE"):
+            image = subprocess.check_output(["adb", "exec-out", "run-as", package, "cat", "cache/report.png"], timeout=10)
+            if not image.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise RuntimeError("Missing synthetic report capture")
+            (Path(os.environ["AO_CAPTURE"]) / "report.png").write_bytes(image)
         print(phase, "passed")
-    if registrations != 1 or health_checks != 1:
-        raise RuntimeError("Unexpected network action on layout change")
+    if registrations != 1 or health_checks != 2 or leak.is_set():
+        raise RuntimeError("Unexpected report network access")
     print("Adaptive comparison, typing, font scale, process restart and Android Back passed")
 
 
@@ -465,7 +540,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         pair(port, code)
         text("Pairing saved")
         if adaptive:
-            check_adaptive()
+            check_adaptive(port)
             sys.exit(0)
         adb("shell", "am", "force-stop", package)
         online.set()

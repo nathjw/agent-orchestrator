@@ -3,6 +3,7 @@ package io.aoagents.android
 import android.app.Activity
 import android.text.format.DateFormat
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.core.util.Consumer
 import androidx.core.view.ViewCompat
@@ -48,18 +49,41 @@ internal class WindowGeometry(private val activity: Activity, private val root: 
 
     fun detach() { browser = null }
 
+    private var report: ViewGroup? = null
+
+    fun report(layer: ViewGroup?) {
+        report = layer
+        if (layer != null) publish()
+    }
+
     fun publish() {
         val view = browser ?: return
         val origin = IntArray(2)
         view.getLocationInWindow(origin)
         val scale = activity.resources.configuration.fontScale
         val hour24 = DateFormat.is24HourFormat(activity)
+        val margins = android.graphics.Rect()
         val hinge = fold?.let {
             val bounds = it.bounds
             val vertical = it.orientation == FoldingFeature.Orientation.VERTICAL
             val start = if (vertical) bounds.left - origin[0] else bounds.top - origin[1]
             val end = if (vertical) bounds.right - origin[0] else bounds.bottom - origin[1]
+            val length = if (vertical) view.width else view.height
+            if (start < length && end > 0) {
+                val leading = start >= length - end
+                if (vertical) {
+                    if (leading) margins.right = length - start else margins.left = end
+                } else {
+                    if (leading) margins.bottom = length - start else margins.top = end
+                }
+            }
             "{vertical:$vertical,start:$start,end:$end}"
+        }
+        report?.let { layer ->
+            layer.setPadding(margins.left, margins.top, margins.right, margins.bottom)
+            val header = layer.getChildAt(0)
+            val height = (52 * maxOf(scale, 1f) * activity.resources.displayMetrics.density + .5f).toInt()
+            if (header.layoutParams.height != height) header.layoutParams = header.layoutParams.apply { this.height = height }
         }
         view.evaluateJavascript(
             "window.aoWindow={scale:$scale,ime:$ime,hour24:$hour24,hinge:$hinge};window.dispatchEvent(new Event('ao-window'))",

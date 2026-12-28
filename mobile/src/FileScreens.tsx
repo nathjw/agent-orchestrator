@@ -3,7 +3,7 @@ import { CompanionChat } from "./Chat";
 import { HeaderOptions } from "./Header";
 import { FileTextIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
-import type { PairedClient, Session } from "./client";
+import { HostError, type PairedClient, type Session } from "./client";
 import { instance } from "./discovery";
 import { Evidence, PreviewContents, sizeLabel, useEvidence, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
@@ -28,16 +28,85 @@ export function Results({ row, host, client, nav, refreshTask, stale, recovery, 
 	teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
 	open: (file: Artifact) => void;
 }) {
-	const project = row.projectId ?? "";
 	const planning = row.taskType === "planning" && !row.taskParentId;
 	return <>
 		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked }} />}
 		{row.artifactFiles?.length ? <strong>Task files · Saved versions</strong> : !planning && <p>No files listed.</p>}
-		{row.artifactFiles?.map(file => <button key={file.path} data-anchor={file.path} className="secondary result-file"
-			onClick={() => open({ handle: host.handle, project, sessionId: row.id, artifactId: file.id,
-				instance: instance(row), path: file.path, fingerprint: file.sha256 })}>
-			<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · Saved versions</small></span>
-		</button>)}
+		<TaskFiles {...{ row, host, client, open }} />
+	</>;
+}
+
+type TaskFile = components["schemas"]["SessionArtifact"];
+
+function htmlFailure(error: unknown) {
+	if (error instanceof HostError) {
+		if (error.failure === "LIMIT" || error.status === 413) return "Preview limit is 16 MiB. Open the report on Desktop.";
+		if (error.failure === "DENIED") return "Invalid HTML. Save as UTF-8 and register the report again.";
+		if (error.failure === "UNSUPPORTED" || error.unsupported) return "Isolated preview unavailable. Update AO and Android System WebView.";
+		if (error.failure === "STALE" || error.status === 404) return "This saved revision changed or is unavailable. Refresh task files.";
+		if (error.failure === "EXPIRED") return "Preview expired. Open the report again.";
+		if (error.failure === "VIEWER") return "The viewer stopped. Reopen the report or try Desktop.";
+	}
+	return "Couldn’t open the report. Check your pairing and try again.";
+}
+
+// The dialog owns cancellation while native verifies the file. The single
+// outstanding request ends when Back closes the native surface. Never save
+// this selection or automatically open it on a new connection.
+function TaskFiles({ row, host, client, open }: Props & { open: (file: Artifact) => void }) {
+	const [selection, select] = useState<{ file: TaskFile; error?: string }>();
+	const pending = useRef<AbortController | undefined>(undefined);
+	useLayoutEffect(() => {
+		select(undefined);
+		return () => pending.current?.abort();
+	}, [client, host.handle, row.projectId, instance(row)]);
+	function close() {
+		pending.current?.abort();
+		pending.current = undefined;
+		select(undefined);
+	}
+	async function preview(file: TaskFile) {
+		const { path, id: artifactId, sha256: fingerprint, size } = file;
+		const sessionId = row.id;
+		const projectId = row.projectId ?? "";
+		const controller = new AbortController();
+		pending.current = controller;
+		const { signal } = controller;
+		select({ file });
+		try {
+			if (!client || client.scope.handle !== host.handle || client.signal.aborted) throw new Error();
+			if (size > 16 * 1048576) throw new HostError("openHtmlArtifact", 413);
+			if (!file.registered || !artifactId || !fingerprint) throw new HostError("openHtmlArtifact", 409, undefined, undefined, "STALE");
+			const { body } = await client.read("listSessionArtifactVersions", { sessionId, path }, signal);
+			const latest = body.versions?.[0];
+			if (body.path !== path || !latest || latest.fileFingerprint !== fingerprint || latest.size !== size ||
+				!Number.isSafeInteger(latest.version) || latest.version < 1)
+				throw new HostError("openHtmlArtifact", 409, undefined, undefined, "STALE");
+			const result = await client.read("openHtmlArtifact", { projectId, sessionId, createdAt: row.createdAt,
+				artifactId, path, version: latest.version, fingerprint, size, light: document.documentElement.dataset.theme === "light" }, signal);
+			if (!result.body.closed) throw new Error();
+			if (!signal.aborted) close();
+		} catch (error) {
+			if (!signal.aborted) select({ file, error: htmlFailure(error) });
+		}
+	}
+	return <>
+		{row.artifactFiles?.map(file => {
+			const html = /\.html?$/i.test(file.path);
+			return <button key={file.path} data-anchor={file.path} className="secondary result-file"
+				onClick={event => {
+					if (html) {
+						event.currentTarget.focus({ preventScroll: true });
+						void preview(file);
+					} else open({ handle: host.handle, project: row.projectId ?? "", sessionId: row.id, artifactId: file.id,
+						instance: instance(row), path: file.path, fingerprint: file.sha256 });
+				}}>
+				<FileTextIcon /><span>{file.path}<small>{sizeLabel(file.size)} · {html ? "Preview HTML" : "Saved versions"}</small></span>
+			</button>;
+		})}
+		{selection && <Sheet small title={selection.file.path} close={close}>
+			{selection.error ? <p role="alert">{selection.error}</p> : <p role="status">Verifying report…</p>}
+		</Sheet>}
 	</>;
 }
 

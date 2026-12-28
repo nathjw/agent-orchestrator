@@ -204,3 +204,60 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 	console.log("Version pinning, recreation, file picker, text scale, focus, Back and fold checks passed");
 }
+
+// Exercise only the trusted task-list side here. The paired API 35 test
+// drives the actual opaque document and checks the effect of its script.
+export async function checkHtml({ page, button, back, capture, before }) {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await button(/River Atlas/).press("Enter");
+	await button(/Survey creek/).tap();
+	await button(/^Choose view/).tap();
+	await button("Results").tap();
+	const report = button(before ? /Crossings.HTM.*Saved versions/ : /Crossings.HTM.*Preview HTML/);
+	await report.waitFor();
+	assert.ok(await page.evaluate(() => !window.calls.includes("listSessionArtifactVersions")));
+	const verifying = page.getByRole("dialog", { name: /Crossings.HTM/ });
+	for (const [width, height, scale, theme, state] of [
+		[351, 758, 1, "dark", ""], [692, 716, 1, "light", "UNSUPPORTED"],
+		[351, 395, 1.5, "light", "cancel"], [692, 457, 1.5, "dark", "EXPIRED"],
+	]) {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(({ scale, theme }) => {
+			window.aoWindow = { scale, ime: scale > 1 };
+			document.documentElement.dataset.theme = theme;
+			window.dispatchEvent(new Event("ao-window"));
+			delete window.report;
+		}, { scale, theme });
+		await report.scrollIntoViewIfNeeded();
+		await report.focus();
+		const box = await report.boundingBox();
+		assert.ok(box.width >= 48 && box.height >= 48 && box.x >= 0 && box.x + box.width <= width);
+		await capture((before ? "before" : "after") + "-html-task-" + width + "-" + height);
+		if (before) continue;
+		if (theme === "dark") await report.press("Enter");
+		else await report.tap();
+		await verifying.waitFor();
+		await page.waitForFunction(() => !!window.report);
+		const request = await page.evaluate(() => window.report);
+		assert.equal(request.handle, "a".repeat(36));
+		assert.equal(request.generation, "b".repeat(36));
+		assert.deepEqual(request.args, { projectId: "lab-0", sessionId: "river-200", createdAt: "2026-11-01T08:00:00Z",
+			artifactId: "crossings", path: "reports/Crossings.HTM", size: 1842, version: 3, fingerprint: "3".repeat(64), light: theme === "light" });
+		if (state === "cancel") {
+			await back();
+			await page.waitForFunction(() => window.cancelledReport);
+			await page.evaluate(() => window.finishReport());
+		} else {
+			await page.evaluate(state => window.finishReport(state), state);
+			if (state) {
+				await verifying.getByText(state === "EXPIRED" ? /Preview expired/ : /Isolated preview unavailable/).waitFor();
+				await page.keyboard.press("Escape");
+			}
+		}
+		await verifying.waitFor({ state: "detached" });
+		assert.ok(await report.evaluate(row => row === document.activeElement));
+		assert.equal(await page.locator("iframe").count(), 0);
+		assert.ok(await page.evaluate(() => !window.calls.includes("previewVersion")));
+		console.log("HTML task return", width, height, theme, scale, "target", box.width, box.height);
+	}
+}
