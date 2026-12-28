@@ -257,6 +257,23 @@ class MacLauncherTests(unittest.TestCase):
         self.assert_launcher("v1.2.4")
         self.assertNotIn("Repaired", self.install("v1.2.4"))
 
+    def test_upgrade_recovers_mixed_icons_after_previous_catalog_publish_failed(self):
+        self.install()
+        resources = self.contents / "Resources"
+        replace = Path.replace
+
+        def interrupt(path, destination):
+            if destination == resources / "Assets.car":
+                raise OSError("catalog busy")
+            return replace(path, destination)
+
+        with patch.object(Path, "replace", interrupt), patch("sys.stderr"):
+            self.install("v1.2.4")
+        self.assertEqual((resources / "electron.icns").read_text(), "v1.2.4Resources/electron.icns")
+        self.assertEqual((resources / "Assets.car").read_text(), "v1.2.3Resources/Assets.car")
+        self.install("v1.2.5")
+        self.assert_launcher("v1.2.5")
+
     def test_failed_pointer_switch_keeps_previous_launcher(self):
         self.install()
         replace = Path.replace
@@ -345,7 +362,7 @@ class ClientTests(unittest.TestCase):
             self.routes[f"/assets/{asset}"] = str(path)
         self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
 
-    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None):
+    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None, legacy=False):
         directory = self.work / tag
         directory.mkdir()
         info = {**INFO, "tag": tag, "version": tag[1:]}
@@ -370,7 +387,15 @@ class ClientTests(unittest.TestCase):
         def launcher(_, path):
             path.write_text(tag)
 
-        with patch.object(release, "native_target", return_value=target), patch.object(release, "run"), \
+        write_json = release.write_json
+
+        def package_json(path, data):
+            if legacy and path.name == "BUILD_INFO.json":
+                data.pop("managedDesktopName", None)
+            write_json(path, data)
+
+        with patch.object(release, "write_json", side_effect=package_json), \
+                patch.object(release, "native_target", return_value=target), patch.object(release, "run"), \
                 patch.object(release, "build_windows_launcher", side_effect=launcher):
             release.client(source, directory, info, target)
         manifest = directory / (release.basename(info, target) + ".manifest.json")
@@ -506,6 +531,18 @@ fi
         self.assertEqual(icon.read_bytes(), b"icon-" + tag.encode())
         self.assertEqual((self.root / "icon.png").read_bytes(), icon.read_bytes())
         return self.root / "icon.png"
+
+    def test_explicit_legacy_release_keeps_its_window_class_until_upgrade(self):
+        self.package("v0.6.2", legacy=True)
+        self.package("v1.2.3")
+        self.install(version="v0.6.2")
+        self.assertIn("StartupWMClass=orchestrator\n", self.desktop.read_text())
+        (self.root / "icon.png").unlink()
+        self.install(version="v0.6.2")
+        self.assertIn("StartupWMClass=orchestrator\n", self.desktop.read_text())
+        self.assertEqual((self.root / "icon.png").read_bytes(), b"icon-v0.6.2")
+        self.install()
+        self.assert_shortcut("v1.2.3")
 
     def test_pinned_launcher_tracks_upgrades_and_retries_stale_installs(self):
         data = self.work / "custom XDG path"

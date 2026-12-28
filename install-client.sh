@@ -260,8 +260,8 @@ def resources(package, target):
 
 def standard_artwork(installed, source, names, target):
     # The first install's artwork may predate BOTH tags in versions. Compare
-    # only with retained packages. A partial pair can result from interruption
-    # between atomic replacements, so ignore files already at the new version.
+    # each file with retained packages independently. An interrupted Mac
+    # refresh can leave the icon and catalog on different releases.
     pending = {}
     for name in names:
         path = installed / name
@@ -277,15 +277,19 @@ def standard_artwork(installed, source, names, target):
         try:
             check_package(package, target, package.name)
             old = resources(package, target)
-            if plain_path(old) and all(regular(old / name) and (old / name).read_bytes() == path.read_bytes()
-                                       for name, path in pending.items()):
+            if not plain_path(old):
+                continue
+            for name, path in list(pending.items()):
+                if regular(old / name) and (old / name).read_bytes() == path.read_bytes():
+                    del pending[name]
+            if not pending:
                 return True
         except (ValueError, OSError, KeyError, TypeError):
             continue
     return False
 
 
-def linux_entry(icon, wm_class="ao-managed-client"):
+def linux_entry(icon, wm_class):
     value = str(ROOT / "launch").replace("%", "%%")
     for char in '\\"$`':
         value = value.replace(char, "\\" + char)
@@ -303,10 +307,13 @@ Categories=Development;
 def linux_launcher(stage, shortcut, package, repair):
     # GNOME can retain a cached texture even after the PNG and desktop
     # file are replaced. Change the icon URI, never the pin or Exec path.
-    def entry_for(tag):
-        return linux_entry(resources(ROOT / "releases" / tag, "client-linux-x64") / "icon.png")
+    def entry_for(tag, wm_class):
+        icon = resources(ROOT / "releases" / tag, "client-linux-x64") / "icon.png"
+        return linux_entry(icon, wm_class)
 
-    entry = entry_for(package.name)
+    info = json.loads((package / "BUILD_INFO.json").read_bytes())
+    managed = info.get("managedDesktopName") == "ao-managed-client.desktop"
+    entry = entry_for(package.name, "ao-managed-client" if managed else "orchestrator")
     source = resources(package, "client-linux-x64")
     if not repair:
         stage.write_bytes(entry)
@@ -317,8 +324,9 @@ def linux_launcher(stage, shortcut, package, repair):
     original = shortcut.read_bytes()
     icon = ROOT / "icon.png"
     if original not in (entry, linux_entry(icon, "orchestrator")) and not any(
-            original == entry_for(p.name)
-            for p in (ROOT / "releases").iterdir() if TAG.fullmatch(p.name)):
+            original == entry_for(p.name, wm_class)
+            for p in (ROOT / "releases").iterdir() if TAG.fullmatch(p.name)
+            for wm_class in ("orchestrator", "ao-managed-client")):
         return
     if os.path.lexists(icon) and not standard_artwork(ROOT, source, ["icon.png"], "client-linux-x64"):
         return

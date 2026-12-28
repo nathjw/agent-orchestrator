@@ -159,7 +159,12 @@ def client(source, destination, info, target):
         for notice in (source / "frontend/src/renderer/assets/agents").glob("LICENSE-*.txt"):
             shutil.copy2(notice, notices)
         shutil.copy2(source / "docs/release-install.md", stage / "README.md")
-        write_json(stage / "BUILD_INFO.json", {**info, "target": target, "profile": "remote-only"})
+        build = {**info, "target": target, "profile": "remote-only"}
+        if system == "linux":
+            # Older clients use the default window class, even when installed
+            # by a newer bootstrapper with --version.
+            build["managedDesktopName"] = "ao-managed-client.desktop"
+        write_json(stage / "BUILD_INFO.json", build)
         archive = destination / archive_name(info, target)
         if system == "darwin":
             run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", stage, archive])

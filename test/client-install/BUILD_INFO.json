@@ -6,5 +6,6 @@
   "sourceDate": "2026-01-01T00:00:00Z",
   "schemaCompatibility": "ao-sqlite-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "target": "client-linux-x64",
-  "profile": "remote-only"
+  "profile": "remote-only",
+  "managedDesktopName": "ao-managed-client.desktop"
 }

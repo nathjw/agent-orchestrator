@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync } from "node:fs";
 import { lstat, readFile, readdir, realpath, unlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { exists, installedExecutable, type Installation } from "./install";
+import { acquireActivation, exists, installedExecutable, releaseActivation, type Installation } from "./install";
 import { check, validTag } from "./releases";
 
 // Compare exact installer templates. Do not adopt a shortcut just because
@@ -76,11 +76,12 @@ async function changes({ root, current, target }: Installation) {
 		await plainDirectory(dirname(shortcut), home);
 		const original = await regular(shortcut);
 		// GNOME caches the texture by URI. Only the icon path is versioned.
-		const template = (tag: string) => desktop(root, join(resources(tag), "icon.png"));
+		const template = (tag: string, wmClass?: string) => desktop(root, join(resources(tag), "icon.png"), wmClass);
 		const bytes = Buffer.from(template(current));
 		const text = original.toString();
 		check(bytes.equals(original) || text === desktop(root, join(root, "icon.png"), "orchestrator") ||
-			(await readdir(releases)).some(tag => validTag(tag) && text === template(tag)));
+			(await readdir(releases)).some(tag => validTag(tag) &&
+				(text === template(tag) || text === template(tag, "orchestrator"))));
 		entry = { file: shortcut, bytes, original };
 	} else {
 		await plainDirectory(destination, home);
@@ -99,25 +100,25 @@ async function changes({ root, current, target }: Installation) {
 		const original = linux && !await exists(file) ? undefined : await regular(file);
 		if (!original?.equals(bytes)) pending.push({ file, bytes, original });
 	}
-	// Stale artwork can date back to the first install. Both changed Mac
-	// resources must match one retained release, even after a partial repair.
-	if (pending.some(change => change.original)) {
-		let owned = false;
+	// An interrupted replacement may leave the ICNS and catalog on two
+	// different releases. Establish ownership of each before writing either.
+	const unmatched = new Set(pending.filter(change => change.original));
+	if (unmatched.size) {
 		for (const tag of await readdir(releases)) {
 			if (tag === current || !validTag(tag)) continue;
 			try {
 				await plainDirectory(resources(tag), home);
 				await installedExecutable(root, target, tag);
-				owned = true;
-				for (const { file, original } of pending) {
-					if (!original?.equals(await regular(join(resources(tag), relative(destination, file))))) owned = false;
+				for (const change of unmatched) {
+					const old = join(resources(tag), relative(destination, change.file));
+					if (change.original?.equals(await regular(old))) unmatched.delete(change);
 				}
-				if (owned) break;
+				if (!unmatched.size) break;
 			} catch {
-				owned = false;
+				// Unusable releases cannot establish ownership.
 			}
 		}
-		check(owned);
+		check(!unmatched.size);
 	}
 	if (entry && (pending.length || !entry.original?.equals(entry.bytes))) pending.push(entry);
 	return { shortcut, pending };
@@ -146,7 +147,8 @@ export async function refreshLauncher(install: Installation) {
 			staged.set(tmp, change);
 		}
 		// Hold the installer's mutex only for final checks and publication.
-		mkdirSync(lock);
+		const id = randomUUID();
+		await acquireActivation(root, { id, parent: process.pid, kind: "launcher" });
 		try {
 			check(readFileSync(join(root, "versions"), "utf8") === versions);
 			for (const { file, original } of staged.values()) {
@@ -155,7 +157,7 @@ export async function refreshLauncher(install: Installation) {
 			}
 			for (const [tmp, change] of staged) renameSync(tmp, change.file);
 		} finally {
-			rmdirSync(lock);
+			await releaseActivation(root, id);
 		}
 		if (target.startsWith("client-macos-")) await utimes(shortcut, new Date(), new Date());
 	} catch {

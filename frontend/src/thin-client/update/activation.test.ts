@@ -231,11 +231,11 @@ it("releases a journal interrupted during revalidation without reverting a newer
 
 // Use the real installer templates so the app and the offline installer
 // cannot silently disagree on ownership, quoting or bundle metadata.
-async function shortcutFixture(mac = false) {
+async function shortcutFixture(mac = false, earlier: string[] = []) {
 	const target = mac ? "client-macos-arm64" : "client-linux-x64";
 	const app = mac ? "frontend/out/ao-remote-darwin-arm64/ao-remote.app/Contents" : "frontend/out/ao-remote-linux-x64";
 	const names = mac ? ["electron.icns", "Assets.car"] : ["icon.png"];
-	for (const version of [install.current, tag]) {
+	for (const version of [...earlier, install.current, tag]) {
 		const folder = join(root, "releases", version);
 		const assets = join(folder, app, mac ? "Resources" : "resources");
 		await mkdir(assets, { recursive: true });
@@ -315,5 +315,44 @@ it.skipIf(process.platform === "win32").each([false, true])("repairs only confir
 	const refresh = vi.spyOn(launcher, "refreshLauncher");
 	expect(await acknowledge(active)).toBe(false);
 	await refresh.mock.results[0].value;
+	for (const name of names) expect(await readFile(join(assets, name), "utf8")).toBe(tag + name);
+});
+
+it.skipIf(process.platform === "win32")("recovers a dead launcher refresh before the next update and preserves manual locks", async () => {
+	const { active } = await shortcutFixture();
+	await writeFile(join(root, "versions"), next);
+	// Simulate process exit after publication but before releasing the mutex.
+	vi.spyOn(managed, "releaseActivation").mockRejectedValueOnce(new Error("interrupted"));
+	await launcher.refreshLauncher(active);
+	const owner = await managed.readJournal(root);
+	expect(owner).toMatchObject({ parent: process.pid, kind: "launcher" });
+	const work = managed.workDirectory(root, owner!.id);
+	vi.spyOn(launcher, "refreshLauncher").mockResolvedValue();
+	vi.mocked(process.kill).mockReturnValueOnce(true);
+	expect(await acknowledge(active)).toBe(false);
+	expect(await managed.exists(lock)).toBe(true);
+	expect(await acknowledge(active)).toBe(false);
+	expect(await managed.exists(lock)).toBe(false);
+	expect(await managed.exists(work)).toBe(false);
+	expect(await readFile(join(root, "versions"), "utf8")).toBe(next);
+	const folder = join(root, "stage");
+	await mkdir(folder);
+	vi.mocked(managed.installation).mockResolvedValue(active);
+	vi.mocked(native.startMonitor).mockImplementationOnce((base, attempt) => {
+		writeFileSync(join(managed.workDirectory(base, attempt), "monitor"), "123");
+		return child();
+	});
+	await activate(active, "v1.11.0", folder);
+	expect(await acknowledge(active)).toBe(true);
+	await mkdir(lock);
+	expect(await acknowledge(active)).toBe(false);
+	expect(await managed.exists(lock)).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("repairs Mac resources left on different retained versions by an interrupted update", async () => {
+	const { active, assets, names } = await shortcutFixture(true, ["v1.8.0"]);
+	await writeFile(join(assets, "Assets.car"), "v1.8.0Assets.car");
+	await writeFile(join(root, "versions"), next);
+	await launcher.refreshLauncher(active);
 	for (const name of names) expect(await readFile(join(assets, name), "utf8")).toBe(tag + name);
 });
