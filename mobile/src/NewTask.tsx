@@ -313,11 +313,11 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
+			<button className="ghost" disabled={!client || config.loading} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
 			<strong>{projectLabel} · {project}</strong>
 			<small>{host.label} · {host.address} · {connection(host)}</small>
 			<small>{types[settings.taskType]} · {workflow} · Chat</small>
 			<small>Close keeps this draft on your phone.</small>
-			<button className="ghost" disabled={!client || config.loading} onClick={() => { hide(); config.refresh(); }}>Refresh settings</button>
 			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 		</>}
 		actions={<button disabled={blocked || sending || waiting} onClick={event => {

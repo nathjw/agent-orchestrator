@@ -1,6 +1,7 @@
 import { checkProjects } from "./projects.mjs";
 import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
+import { checkMenus } from "./menus.mjs";
 import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
@@ -34,9 +35,10 @@ try {
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
 	const screens = process.argv.includes("--screens");
+	const menus = process.argv.includes("--menus");
 	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
-	const chat = screens || navigation || budget || process.argv.includes("--chat");
+	const chat = screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -48,7 +50,7 @@ try {
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
-	const editor = screens || saved || drafts || management || process.argv.includes("--editor");
+	const editor = screens || menus || saved || drafts || management || process.argv.includes("--editor");
 	const queue = navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const files = inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
@@ -69,7 +71,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, map, screens }) => {
+	await page.addInitScript(({ files, map, screens, menus }) => {
 		const handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.aoBootstrap = { postMessage(raw) {
@@ -113,6 +115,7 @@ try {
 			tasks[3].prs = [{ number: 38, state: "merged", review: "approved" }];
 			tasks[6].taskLifecycle = "on_hold";
 		}
+		if (menus) tasks[0].displayName = "Survey creek crossings and check the northern footbridge after heavy rain";
 		if (screens) {
 			tasks[0].status = "working";
 			tasks[1].displayName = "Add elevation profiles to the printable route summary";
@@ -227,7 +230,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, screens, map: process.argv.includes("--files") });
+	}, { files, screens, menus, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -247,6 +250,9 @@ try {
 	}
 	if (screens) {
 		await checkScreens({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (menus) {
+		await checkMenus({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (navigation || budget) {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });

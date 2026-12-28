@@ -188,20 +188,31 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 	width: min(100%, 25rem); margin-left: auto; height: auto; max-height: 100%;
 	border-radius: 0 0 var(--radius) var(--radius);
 }
-.sheet:is(.drawer, .options) .sheet-body { padding: .375rem .625rem; flex: 0 1 auto; min-height: 0; }
+.sheet:is(.drawer, .options) > .sheet-content > .sheet-body {
+	display: block; padding: 6px 10px; flex: 0 1 auto; min-height: 0; overscroll-behavior: contain;
+}
+/* Only the first row shares space with Close, even when contributed by a portal. */
+.sheet:is(.drawer, .options) .sheet-body > .ghost {
+	float: inline-end; width: 48px; height: 48px; min-height: 48px; padding: 0; margin-inline-start: 6px;
+}
 .sheet .bar { min-height: max(52px, 3.25rem); padding-right: .25rem; }
 .sheet .bar h2 { font-size: 1rem; }
 .sheet .bar .ghost { flex: none; }
+.panel-list button { width: -webkit-fill-available; width: stretch; }
 .panel-list .ghost {
-	justify-content: start; width: 100%; padding: .5rem .625rem;
+	justify-content: start; padding: .5rem .625rem;
 	text-align: left; color: var(--foreground); font-size: .9375rem;
 }
-.panel-list .switch { border-bottom: 1px solid var(--border); margin-bottom: .375rem; }
+.panel-list .switch { gap: .5rem; padding-inline: 4px; }
+.panel-list nav { border-top: 1px solid var(--border); padding-top: .375rem; }
 .panel-list .switch span { flex: 1; }
 .panel-list small { display: block; font-weight: 400; }
 .panel-list nav small { margin-left: auto; }
 .panel-list .attention { color: var(--amber); }
 .panel-list > small, .panel-options strong, .panel-options small { display: block; padding: .25rem .625rem; }
+.panel-list > strong:first-child, .panel-options > div > strong:first-child {
+	display: flex; align-items: center; min-height: 48px;
+}
 .panel-options [role=group] { padding-block: .375rem; border-bottom: 1px solid var(--border); }
 .described-views button { flex-wrap: wrap; gap: .25rem .75rem; }
 .described-views button small { margin-left: auto; padding: 0; text-align: end; }

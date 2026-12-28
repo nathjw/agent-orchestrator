@@ -132,7 +132,9 @@ it("retires the previous pairing before opening an identically named project thr
 	fireEvent.change(screen.getByLabelText("Search tasks"), { target: { value: "Unsent" } });
 	header("Close search");
 	header("Menu");
-	fireEvent.click(screen.getByRole("button", { name: /Switch project or host/ }));
+	const switcher = screen.getByRole("button", { name: /Switch project or host · Atlas · Lab · Verified/ });
+	expect(switcher).toHaveFocus();
+	fireEvent.click(switcher);
 	more("Manage hosts");
 	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));

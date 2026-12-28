@@ -115,6 +115,7 @@ timeout 60 node mobile/discovery.mjs --budget
 node mobile/discovery.mjs --screens
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
+node mobile/discovery.mjs --menus
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
@@ -650,12 +651,17 @@ for available routes and `HeaderOptions` for filters or secondary actions
 (`more`). Keep their predicates, live data and confirmations in the owning
 screen. The controls render into `Frame` through portals. The background list
 retains its reader and subscriptions while `HeaderScope` suppresses its controls.
-Use `Sheet` for a blocking editor with its own heading and Close.
+The `drawer` and `options` panels of `Sheet` use the title as a dialog name
+and share the first row with Close. Put the switcher, selection or first
+command at the start of `.panel-list`. Use a regular `Sheet` for a blocking
+editor with its own heading and Close.
 
 Keep the standard header at 52 px. A detail uses the whole safe region until
 the user chooses **More → Show list** where both panes fit. Exercise the
 cover, inner, keyboard and separating hinge cases with
-`node mobile/discovery.mjs --navigation` after a production build.
+`node mobile/discovery.mjs --navigation` after a production build. Run
+`node mobile/discovery.mjs --menus` for first-row sizing, tab order,
+dismissal and focus return across root, task and nested menus.
 Use `AO_CAPTURE` for screenshots and `--baseline` with the base bundle for
 the comparison.
 

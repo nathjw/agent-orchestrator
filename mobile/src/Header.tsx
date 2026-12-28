@@ -38,7 +38,7 @@ export function HeaderOptions({ children, more = false }: { children: ReactNode;
 	const slots = useContext(SlotsContext);
 	const target = more ? slots?.more : slots?.views;
 	return target && createPortal(<div onClick={event => {
-		if ((event.target as Element).closest("button")) slots?.choose();
+		if ((event.target as Element).closest("button:enabled")) slots?.choose();
 	}}>{children}</div>, target);
 }
 
@@ -156,9 +156,10 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 			{!editor && <button className="ghost" aria-label="More" onClick={() => choose("More")}><MoreHorizontalIcon /></button>}
 		</header>
 		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
-		{panel && <Sheet title={panel} panel={panel === "Menu" ? "drawer" : "options"} close={() => choose(undefined)}>
+		{panel && <Sheet title={panel} panel={panel === "Menu" ? "drawer" : "options"}
+			pending={panel !== "Menu" && !options} close={() => choose(undefined)}>
 			<div className="panel-list" onClick={event => {
-				if ((event.target as Element).closest("button")) choose(undefined);
+				if ((event.target as Element).closest("button:enabled")) choose(undefined);
 			}}>
 				{panel === "Menu" ? drawer : <>
 					<div ref={setOptions} className="panel-options" />
