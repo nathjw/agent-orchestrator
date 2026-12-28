@@ -1,3 +1,5 @@
+import { groupBy } from "./workflow-activity";
+
 const UPPERCASE_WORDS = new Set(["gpt", "glm", "ai", "api"]);
 const GROUP_NAMES: Record<string, string> = { litellm: "LiteLLM", openai: "OpenAI", xai: "xAI", deepseek: "DeepSeek", "z.ai": "Z.ai", opencode: "OpenCode", zai: "Z.ai" };
 
@@ -52,7 +54,7 @@ export function modelIdLabel(id: string): string {
 /** Only encoded routes are included. Qualify authored names when the picker would show identical rows. */
 export function distinctRouteLabels(models: { id: string; label: string }[]): Map<string, string> {
 	const labels = new Map<string, string>();
-	for (const [label, matches] of Map.groupBy(models, model => modelIdLabel(model.label || model.id))) {
+	for (const [label, matches] of groupBy(models, model => modelIdLabel(model.label || model.id))) {
 		const routes = matches.flatMap(({ id }) => {
 			const route = modelRoute(id);
 			return route ? [{ id, route }] : [];
@@ -62,7 +64,7 @@ export function distinctRouteLabels(models: { id: string; label: string }[]): Ma
 			labels.set(matches[0].id, label);
 			continue;
 		}
-		for (const [source, group] of Map.groupBy(routes, model => routeSource(model.route))) {
+		for (const [source, group] of groupBy(routes, model => routeSource(model.route))) {
 			for (const { id, route } of group) {
 				// If even the namespace matches, show the complete model path.
 				const detail = group.length === 1 ? source : `${route.provider} · ${route.model}`;

@@ -124,6 +124,7 @@ type conversation struct {
 	turnDiffTurnID    string
 	providerFailure   *ports.ChatEvent
 	configOptions     []ports.ChatConfigOption
+	effortPending     bool
 	skills            []ports.ChatSkill
 	skillsKnown       bool
 	closed            bool

@@ -1552,7 +1552,7 @@ it("opens a group of 900 UUIDs and remembers only the selected result on reopen"
 
 const liveChoices = {
 	conversationId: "main", model: "river", reasoningEffort: "high", revision: "a".repeat(64), fixedModel: false,
-	models: [{ id: "river", displayName: "River", default: true, efforts: ["low", "high"] }], options: [],
+	models: [{ id: "river", displayName: "River", default: true, defaultEffort: "low", efforts: ["low", "high"] }], options: [],
 };
 
 it.each(["recipient", "capability", "generation", "conversation"])("refuses a reviewed effort after a %s change", async change => {
@@ -1626,4 +1626,35 @@ it.each([400, 409, 200])("rechecks the standalone conversation after a rejected 
 	await act(async () => calls[2].respond(200, { ...liveChoices, reasoningEffort: "low" }));
 	expect(screen.getByText(/Current settings · River · Low/)).toBeVisible();
 	expect(button("Apply")).toBeDisabled();
+});
+
+it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submits the original %s ID", async team => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.capabilities = ["config_options"];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("More"));
+	const route = (namespace: string) => JSON.stringify(["litellm", namespace + "/flash"]);
+	const choices = [
+		{ value: route("team-a"), name: "Flash" }, { value: route("team-b"), name: "Flash" },
+		{ value: "one", name: "Other" }, { value: "two", name: "Other" },
+		...Array.from({ length: 6 }, (_, i) => ({ value: "m" + i, name: "Model " + i })),
+	];
+	const catalog = { ...liveChoices, model: "m0", reasoningEffort: "", models: [], options: [{ id: "model", type: "select", choices }] };
+	await act(async () => calls[0].respond(200, catalog));
+	fireEvent.click(button(/^Model & effort/));
+	const model = screen.getByRole("combobox", { name: "Model" });
+	for (const id of ["one", "two"]) expect(within(model).getByRole("option", { name: "Other (" + id + ")" })).toHaveValue(id);
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value: team } });
+	const label = "Flash (LiteLLM · " + team + ")";
+	expect(within(model).getByRole("option", { name: label })).toHaveValue(route(team));
+	expect(within(model).getAllByRole("option")).toHaveLength(2);
+	fireEvent.change(model, { target: { value: route(team) } });
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls[1]?.op).toBe("changeSessionConversationModelEffort"));
+	expect(calls[1].args).toEqual({ sessionId: "one", body: { revision: catalog.revision, model: route(team) } });
+	await act(async () => calls[1].respond(200, { ...catalog, model: route(team) }));
+	fireEvent.click(button("More"));
+	await act(async () => calls[2].respond(200, { ...catalog, model: route(team) }));
+	expect(button(/^Model & effort/)).toHaveTextContent(label);
 });

@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -28,7 +28,7 @@ func (c *modelConversation) ListModels(context.Context) ([]ports.ChatModel, erro
 func TestAndroidModelEffort(t *testing.T) {
 	ctx := t.Context()
 	driver := &modelConversation{newFakeConversation(), []ports.ChatModel{
-		{ID: "atlas", Default: true, Efforts: []string{"low", "high"}},
+		{ID: "atlas", Default: true, DefaultEffort: "low", Efforts: []string{"low", "high"}},
 		{ID: "river", Efforts: []string{"high", "deep"}},
 		{ID: "plain"},
 	}}
@@ -84,6 +84,10 @@ func TestAndroidModelEffort(t *testing.T) {
 	if _, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: changed.Revision, ReasoningEffort: &low}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
 		t.Fatalf("invalid effort: %v", err)
 	}
+	empty := ""
+	if _, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: changed.Revision, ReasoningEffort: &empty}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("accepted reset without default effort: %v", err)
+	}
 	if _, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: changed.Revision, Model: &plain}); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +102,11 @@ func TestAndroidModelEffort(t *testing.T) {
 	}
 	if _, err := h.svc.ModelEffort(ctx, testSession, &patch); !errors.Is(err, chat.ErrModelEffortChanged) {
 		t.Fatalf("stale selection: %v", err)
+	}
+	reset, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: read().Revision, Model: &empty, ReasoningEffort: &empty})
+	desktop.Model = ""
+	if err != nil || reset.Model != "" || reset.ReasoningEffort != "" || h.ctrl.Settings() != desktop {
+		t.Fatalf("reset to advertised defaults: %+v / %v", h.ctrl.Settings(), err)
 	}
 }
 
@@ -218,5 +227,119 @@ func TestAndroidTeamModelEffort(t *testing.T) {
 	}
 	if _, err := svc.ModelEffort(ctx, child.ID, &chat.ModelEffortChange{Revision: recovered.Revision, Model: &atlas}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
 		t.Fatalf("locked child: %v", err)
+	}
+}
+
+type omittedCatalog struct{ providerSelectors }
+
+func (c omittedCatalog) SetConfigOption(_ context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	c.calls = append(c.calls, id)
+	if id == "model" {
+		c.model = value.Select
+	} else {
+		c.effort = value.Select
+	}
+	return nil, nil
+}
+
+func TestAndroidProviderSelection(t *testing.T) {
+	for _, scenario := range []string{"missing catalog", "desktop model", "desktop effort", "same displayed effort", "ordinary completion"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			driver := providerSelectors{&claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "high"}}
+			driver.setCapabilities(ports.ChatCapabilities{ports.ChatCapabilityConfigOptions: true})
+			var conv ports.ChatConversation = driver
+			if scenario == "missing catalog" {
+				conv = omittedCatalog{driver}
+			}
+			h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chat.Store { return st }, domain.HarnessClaudeCode)
+			read := func() chat.ModelEffort {
+				view, err := h.svc.ModelEffort(ctx, testSession, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return view
+			}
+			model, effort := "opus-4.7", "low"
+			patch := func(view chat.ModelEffort) error {
+				_, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: view.Revision, ReasoningEffort: &effort})
+				return err
+			}
+			switch scenario {
+			case "missing catalog":
+				_, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: read().Revision, Model: &model})
+				if !errors.Is(err, chat.ErrModelEffortChanged) {
+					t.Fatalf("want conflict: %v", err)
+				}
+				view := read()
+				if err := patch(view); !errors.Is(err, ports.ErrChatConfigOptionInvalid) || len(driver.calls) != 1 || len(view.Options) != 1 || view.Model != model || view.ReasoningEffort != "" {
+					t.Fatalf("unconfirmed effort after refresh: calls=%v view=%+v err=%v", driver.calls, view, err)
+				}
+				driver.effort = "medium"
+				if err := patch(read()); err != nil {
+					t.Fatalf("replacement catalog: %v", err)
+				}
+			case "desktop model", "desktop effort":
+				view := read()
+				settings := h.ctrl.Settings()
+				if scenario == "desktop model" {
+					settings.Model = model
+				} else {
+					settings.ReasoningEffort = "medium"
+				}
+				if _, err := h.svc.SetTurnSettings(ctx, testSession, settings); err != nil {
+					t.Fatal(err)
+				}
+				if err := patch(view); !errors.Is(err, chat.ErrModelEffortChanged) || len(driver.calls) != 0 {
+					t.Fatalf("stale selection: calls=%v err=%v", driver.calls, err)
+				}
+				current := read()
+				if scenario == "desktop model" {
+					if current.Model != model || len(current.Options) != 1 || patch(current) == nil || len(driver.calls) != 0 {
+						t.Fatalf("old catalog exposed: %+v", current)
+					}
+					driver.model = model
+					if err := patch(read()); err != nil {
+						t.Fatal(err)
+					}
+				} else if current.ReasoningEffort != "medium" {
+					t.Fatalf("incorrect next effort: %+v", current)
+				}
+			case "same displayed effort":
+				// An explicit override and the provider's implicit selection
+				// can have the same label but different dispatch semantics.
+				view := read()
+				settings := h.ctrl.Settings()
+				settings.ReasoningEffort = view.ReasoningEffort
+				if _, err := h.svc.SetTurnSettings(ctx, testSession, settings); err != nil {
+					t.Fatal(err)
+				}
+				if err := patch(view); !errors.Is(err, chat.ErrModelEffortChanged) || len(driver.calls) != 0 {
+					t.Fatalf("implicit selection accepted after explicit override: calls=%v err=%v", driver.calls, err)
+				}
+			case "ordinary completion":
+				turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "first", Origin: domain.MessageOriginHuman})
+				if err != nil {
+					t.Fatal(err)
+				}
+				view := read()
+				driver.emit(ports.ChatEvent{Kind: ports.ChatEventAccountChanged, Account: &ports.ChatAccount{ReauthRecovered: true}},
+					ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+					return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
+				})
+				if err := patch(view); err != nil {
+					t.Fatalf("ordinary completion invalidated choices: %v", err)
+				}
+				current := read()
+				driver.emit(ports.ChatEvent{Kind: ports.ChatEventAccountChanged, Account: &ports.ChatAccount{PlanLabel: "changed"}})
+				h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+					return s.Conversation.Account != nil && s.Conversation.Account.PlanLabel == "changed"
+				})
+				if err := patch(current); !errors.Is(err, chat.ErrModelEffortChanged) || len(driver.calls) != 1 {
+					t.Fatalf("account change: calls=%v err=%v", driver.calls, err)
+				}
+			}
+		})
 	}
 }

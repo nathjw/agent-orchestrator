@@ -145,3 +145,35 @@ func TestAndroidPlanModelEffort(t *testing.T) {
 		t.Fatalf("unexpected next turn: %+v", params)
 	}
 }
+
+func TestAndroidDefaultModelEffort(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.reply("thread/start", `{"thread":{"id":"thread-1"},"model":"atlas","reasoningEffort":"medium","cwd":"/tmp/ws"}`)
+	srv.reply("model/list", `{"data":[{"id":"atlas","defaultReasoningEffort":"low"},{"id":"river","defaultReasoningEffort":"deep"}]}`)
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	if _, err := conv.(ports.ChatModelLister).ListModels(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ id, model, effort, wantModel, wantEffort string }{
+		{"switch", "river", "high", "river", "high"},
+		{"reset", "", "", "atlas", "medium"},
+		{"override", "river", "high", "river", "high"},
+		{"effort only", "river", "", "river", "deep"},
+	} {
+		msg := ports.ChatUserMessage{Text: step.id, ClientMessageID: step.id, Settings: ports.ChatTurnSettings{Model: step.model, Effort: step.effort}}
+		if _, err := conv.SendTurn(t.Context(), msg); err != nil {
+			t.Fatal(err)
+		}
+		var params struct{ ClientUserMessageID, Model, Effort string }
+		sent := srv.awaitFrame(func(f frame) bool {
+			return f.Method == "turn/start" && json.Unmarshal(f.Params, &params) == nil && params.ClientUserMessageID == step.id
+		})
+		if params.Model != step.wantModel || params.Effort != step.wantEffort {
+			t.Errorf("%s: want %s/%s, got %s", step.id, step.wantModel, step.wantEffort, sent.Params)
+		}
+	}
+}

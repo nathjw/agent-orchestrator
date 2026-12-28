@@ -253,6 +253,9 @@ type Controller struct {
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
 	configMu sync.Mutex
+	// Under configMu, a model change acknowledged without a replacement
+	// catalog must not authorize an effort from the cached selector.
+	unconfirmedEfforts []ports.ChatConfigOption
 
 	mu sync.Mutex
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
@@ -3796,9 +3799,6 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now)
 
 	case ports.ChatEventAccountChanged:
-		c.mu.Lock()
-		c.accountRevision++
-		c.mu.Unlock()
 		if event.Account == nil {
 			return nil
 		}
@@ -4184,6 +4184,9 @@ func (c *Controller) applyAccount(
 	if update.ReauthRecovered && !update.ReauthRequired && update.AuthMode == "" && update.PlanLabel == "" {
 		return nil
 	}
+	c.mu.Lock()
+	c.accountRevision++
+	c.mu.Unlock()
 	if err := c.recordAccount(ctx, update, now); err != nil {
 		return err
 	}

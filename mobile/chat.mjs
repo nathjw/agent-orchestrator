@@ -175,6 +175,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await model.press("ArrowUp");
 	assert.equal(await effort.inputValue(), "");
 	assert.equal(await effort.getByText("High").count(), 0);
+	assert.equal(await effort.getByText(/Default/).count(), 0);
+	assert.ok(await button("Apply").isDisabled());
 	await effort.press("End");
 	await resize(692, 716);
 	await capture("model-inner");

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { distinctRouteLabels } from "../../frontend/src/renderer/lib/model-labels";
+import { groupBy } from "../../frontend/src/renderer/lib/workflow-activity";
 import { HostError, type Conversation, type FileScope, type ModelEffort, type PairedClient, type Session } from "./client";
 import { acceptsMessages, checkDestination } from "./conversation";
 import { agent, useWriteState } from "./discovery";
@@ -17,18 +19,32 @@ function effortLabel(value: string) {
 	return value === "xhigh" ? "Extra high" : value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+function modelLabels(values: (Choice & { groupName?: string; group?: string })[]) {
+	const routes = distinctRouteLabels(values.map(v => ({ id: v.value, label: v.name })));
+	const labels = values.map(v => ({ ...v, name: routes.get(v.value) || v.name || v.value }));
+	for (const group of groupBy(labels, v => v.name).values()) {
+		if (group.length < 2) continue;
+		const source = (v: typeof group[number]) => v.groupName || v.group || v.value.slice(0, Math.max(0, v.value.lastIndexOf("/")));
+		for (const [detail, matches] of groupBy(group, source)) {
+			for (const v of matches) v.name += " (" + (detail && matches.length === 1 ? detail : v.value) + ")";
+		}
+	}
+	return labels;
+}
+
 function choices(view: ModelEffort, model: string) {
 	const provider = view.options.find(o => o.id === "model");
 	const effort = view.options.find(o => ["effort", "reasoning_effort", "thought_level"].includes(o.id));
 	const native = view.models.find(m => model ? m.id === model : m.default);
 	const fallback = view.models.find(m => m.default);
-	const models: Choice[] = provider ? provider.choices ?? [] : [
-		...(fallback ? [{ value: "", name: "Default · " + (fallback.displayName || fallback.id) }] : []),
-		...view.models.map(m => ({ value: m.id, name: m.displayName || m.id })),
-	];
+	const models = modelLabels(provider ? provider.choices ?? [] : view.models.map(m => ({ value: m.id, name: m.displayName || m.id })));
+	if (!provider && fallback) {
+		const label = models.find(m => m.value === fallback.id)?.name;
+		models.unshift({ value: "", name: "Default · " + label });
+	}
 	const dependent = model !== view.model && !!(provider || effort);
 	const efforts: Choice[] = dependent ? [] : effort ? effort.choices ?? [] : native?.efforts?.length ? [
-		{ value: "", name: native.defaultEffort ? "Default · " + effortLabel(native.defaultEffort) : "Default" },
+		...(native.defaultEffort ? [{ value: "", name: "Default · " + effortLabel(native.defaultEffort) }] : []),
 		...native.efforts.filter(value => value && value !== "default").map(value => ({ value, name: effortLabel(value) })),
 	] : [];
 	return { models, efforts, dependent };
@@ -119,7 +135,9 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const disabled = saving || !!reason || readiness !== "ready" || connection.current !== client;
 	const modelChanged = selection?.model !== view?.model;
 	const effortChanged = selection?.reasoningEffort !== view?.reasoningEffort;
-	const canApply = !!(available && view && !disabled && (modelChanged || effortChanged));
+	const needsEffort = modelChanged && available && available.efforts.length > 0 &&
+		!available.efforts.some(e => e.value === selection?.reasoningEffort);
+	const canApply = !!(available && view && !disabled && !needsEffort && (modelChanged || effortChanged));
 	async function apply() {
 		if (!canApply || pending.current || !client || !view || !selection || !available) return;
 		const version = client.version;

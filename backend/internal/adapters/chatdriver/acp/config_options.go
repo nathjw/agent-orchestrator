@@ -24,7 +24,15 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	if c.closed {
 		return nil, errConversationClosed
 	}
-	return cloneConfigOptions(c.configOptions), nil
+	options := cloneConfigOptions(c.configOptions)
+	if c.effortPending {
+		options = slices.DeleteFunc(options, func(o ports.ChatConfigOption) bool { return effortOption(o.ID) })
+	}
+	return options, nil
+}
+
+func effortOption(id string) bool {
+	return id == "effort" || id == "reasoning_effort" || id == "thought_level"
 }
 
 // SetConfigOption applies exactly the type the provider advertised and replaces
@@ -48,7 +56,7 @@ func (c *conversation) SetConfigOption(
 	legacyMode := c.legacyMode
 	var option *ports.ChatConfigOption
 	for i := range c.configOptions {
-		if c.configOptions[i].ID == id {
+		if c.configOptions[i].ID == id && !(c.effortPending && effortOption(id)) {
 			snapshot := c.configOptions[i]
 			option = &snapshot
 			break
@@ -151,6 +159,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.configOptions = normalized
+	c.effortPending = false
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
@@ -169,6 +178,11 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 		}
 		switch c.configOptions[i].Type {
 		case ports.ChatConfigOptionSelect:
+			if id == "model" && c.configOptions[i].Current.Select != value.Select {
+				// A later authoritative replacement can offer even the same
+				// effort levels again. Until then these belong to the old model.
+				c.effortPending = true
+			}
 			c.configOptions[i].Current = ports.ChatConfigOptionValue{Select: value.Select}
 		case ports.ChatConfigOptionBoolean:
 			if value.Boolean != nil {

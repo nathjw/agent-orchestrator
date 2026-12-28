@@ -3013,6 +3013,12 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 			options = listed
 		}
 	}
+	if configID == "model" {
+		controller.unconfirmedEfforts = nil
+		if !rebuilt {
+			controller.unconfirmedEfforts = effortSelectors(options)
+		}
+	}
 	settings := previous
 	if modelEffortOnly {
 		settings, err = confirmedSelection(previous, options, configID, value.Select, rebuilt)

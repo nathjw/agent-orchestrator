@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"errors"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -153,5 +154,29 @@ func TestNormalizeSessionOptionsSkipsModesThatRepeatAnOption(t *testing.T) {
 	modes.AvailableModes = []acpsdk.SessionMode{{Id: "ask", Name: "Ask"}, {Id: "code", Name: "Code"}}
 	if got := normalizeSessionOptions([]acpsdk.SessionConfigOption{thinking}, nil, modes); len(got) != 2 {
 		t.Fatalf("options = %+v, want the thinking option and the mode", got)
+	}
+}
+
+func TestAndroidPendingEffort(t *testing.T) {
+	c := &conversation{sessionID: "test", capabilities: make(ports.ChatCapabilities)}
+	catalog := []acpsdk.SessionConfigOption{
+		selectOption("model", "Model", "atlas", "atlas", "river"),
+		selectOption("reasoning_effort", "Effort", "high", "high", "low"),
+		boolOption("fast", "Fast", true),
+	}
+	c.replaceConfigOptions(catalog)
+	c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: "river"})
+	options, err := c.ListConfigOptions(t.Context())
+	if err != nil || len(options) != 2 || options[0].Current.Select != "river" || options[1].ID != "fast" {
+		t.Fatalf("unconfirmed selectors: %+v, %v", options, err)
+	}
+	if _, err := c.SetConfigOption(t.Context(), "reasoning_effort", ports.ChatConfigOptionValue{Select: "low"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("unconfirmed effort sent: %v", err)
+	}
+	catalog[0].Select.CurrentValue = "river"
+	c.replaceConfigOptions(catalog)
+	options, err = c.ListConfigOptions(t.Context())
+	if err != nil || len(options) != 3 || options[1].Current.Select != "high" {
+		t.Fatalf("authoritative selectors: %+v, %v", options, err)
 	}
 }

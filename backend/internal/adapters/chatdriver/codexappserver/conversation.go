@@ -68,6 +68,11 @@ type conversation struct {
 	// A reconnected thread may be on any tier and in either collaboration mode.
 	tierUnknown, planUnknown bool
 	fastTiers                map[string]string
+	// turn/start overrides persist on the thread. Keep the effective defaults
+	// from the same catalog the picker showed, under sendMu.
+	turnOverrides  bool
+	defaultModel   string
+	defaultEfforts map[string]string
 
 	mu            sync.Mutex
 	pending       map[string]*parkedRequest
@@ -376,6 +381,17 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
 	}
+	// Omission preserves an earlier override. Once we have sent one, make
+	// resets explicit, including when the collaboration mode stays the same.
+	if c.turnOverrides || c.planUnknown || msg.Settings.Model != "" || msg.Settings.Effort != "" {
+		msg.Settings.Model = cmp.Or(msg.Settings.Model, c.threadModel, c.defaultModel)
+		if msg.Settings.Effort == "" {
+			msg.Settings.Effort = c.defaultEfforts[msg.Settings.Model]
+			if msg.Settings.Model == c.threadModel {
+				msg.Settings.Effort = cmp.Or(c.threadEffort, msg.Settings.Effort)
+			}
+		}
+	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
 	if c.cliMailbox != "" {
 		if policy, ok := params["sandboxPolicy"].(map[string]any); ok && policy["type"] == "workspaceWrite" {
@@ -428,6 +444,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.conn.request(ctx, "turn/start", params, &resp); err != nil {
 		return ports.ChatTurnRef{}, fmt.Errorf("turn/start: %w", err)
 	}
+	c.turnOverrides = msg.Settings.Model != "" || msg.Settings.Effort != "" || planKnown
 	c.fastTier = msg.Settings.Fast
 	c.planMode = planMode
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
@@ -441,9 +458,8 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 // applyTurnSettings folds the caller's per-turn choices into a turn/start payload.
 //
-// Only fields the caller actually chose are sent. An omitted field lets the
-// provider fall back to what the thread was started with, which is why a caller
-// that chooses nothing behaves exactly as it did before per-turn settings existed.
+// Unset fields leave the current provider state alone. SendTurn resolves
+// sticky overrides before building this payload.
 func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, readOnly, disableNetwork bool) {
 	if settings.Model != "" {
 		params["model"] = settings.Model
@@ -501,9 +517,8 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 			fastTiers[model.ID] = model.FastTier
 		}
 	}
-	c.sendMu.Lock()
-	c.fastTiers = fastTiers
-	c.sendMu.Unlock()
+	var defaultModel string
+	defaultEfforts := make(map[string]string, len(models))
 	// Thread settings include the user's config; model/list only has generic defaults.
 	for i := range models {
 		// An omitted turn model inherits thread/start (including config.toml),
@@ -515,7 +530,14 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 		if models[i].ID == c.threadModel && c.threadEffort != "" {
 			models[i].DefaultEffort = c.threadEffort
 		}
+		if models[i].Default {
+			defaultModel = models[i].ID
+		}
+		defaultEfforts[models[i].ID] = models[i].DefaultEffort
 	}
+	c.sendMu.Lock()
+	c.fastTiers, c.defaultModel, c.defaultEfforts = fastTiers, defaultModel, defaultEfforts
+	c.sendMu.Unlock()
 	return models, nil
 }
 

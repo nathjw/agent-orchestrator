@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -82,6 +83,10 @@ func modelEffortOptions(options []ports.ChatConfigOption) []ports.ChatConfigOpti
 	return selectors
 }
 
+func effortSelectors(options []ports.ChatConfigOption) []ports.ChatConfigOption {
+	return slices.DeleteFunc(modelEffortOptions(options), func(o ports.ChatConfigOption) bool { return o.ID == "model" })
+}
+
 func (c *Controller) modelEffort(ctx context.Context, rec domain.SessionRecord) (ModelEffort, error) {
 	c.mu.Lock()
 	account := c.accountRevision
@@ -103,13 +108,30 @@ func (c *Controller) modelEffort(ctx context.Context, rec domain.SessionRecord) 
 			return ModelEffort{}, err
 		}
 		view.Options = modelEffortOptions(options)
+		// Explicit stored settings win at dispatch. A provider may still
+		// describe the previous model until the next prompt reaches it.
+		unconfirmed := false
+		if c.unconfirmedEfforts != nil {
+			unconfirmed = reflect.DeepEqual(c.unconfirmedEfforts, effortSelectors(view.Options))
+			if !unconfirmed {
+				c.unconfirmedEfforts = nil
+			}
+		}
 		for _, o := range view.Options {
 			if o.ID == "model" {
 				providerModel = true
-				view.Model = o.Current.Select
-			} else {
+				if settings.Model == "" {
+					view.Model = o.Current.Select
+				} else if settings.Model != o.Current.Select {
+					unconfirmed = true
+				}
+			} else if settings.ReasoningEffort == "" {
 				view.ReasoningEffort = o.Current.Select
 			}
+		}
+		if unconfirmed {
+			view.Options = slices.DeleteFunc(view.Options, func(o ports.ChatConfigOption) bool { return o.ID != "model" })
+			view.ReasoningEffort = settings.ReasoningEffort
 		}
 	}
 	if !providerModel && caps[ports.ChatCapabilityModels] {
@@ -130,7 +152,7 @@ func (c *Controller) modelEffort(ctx context.Context, rec domain.SessionRecord) 
 	}
 	// Bind the reviewed choices, without including unrelated Desktop
 	// preferences. A concurrent permission or plan edit must survive.
-	raw, err := json.Marshal([]any{rec.ID, rec.CreatedAt, rec.Harness, c.Generation(), account, view})
+	raw, err := json.Marshal([]any{rec.ID, rec.CreatedAt, rec.Harness, c.Generation(), account, settings.Model, settings.ReasoningEffort, view})
 	if err != nil {
 		return ModelEffort{}, err
 	}
@@ -209,6 +231,11 @@ func (s *Service) applyModelEffort(ctx context.Context, c *Controller, rec domai
 		next.ReasoningEffort = *effort
 	} else if next.Model != previous.Model && !slices.Contains(selected.Efforts, previous.ReasoningEffort) {
 		next.ReasoningEffort = ""
+	}
+	// Without an advertised default the provider would retain the sticky
+	// effort from the preceding turn. Require an explicit supported level.
+	if len(selected.Efforts) != 0 && next.ReasoningEffort == "" && selected.DefaultEffort == "" {
+		return ports.ErrChatConfigOptionInvalid
 	}
 	if err := c.SetSettings(ctx, next); err != nil {
 		return err
