@@ -2,7 +2,7 @@ import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-defaul
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
-import { known, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
+import { known, launchAutomation, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
 export interface LaunchReview {
 	options: WorkOptions;
@@ -32,10 +32,11 @@ export function problem(error: unknown) {
 	return "Couldn’t confirm the host response. Reconnect and check again.";
 }
 
-export function reviewSettings(s: Brief["settings"], options: WorkOptions) {
+export function reviewSettings(s: Brief["settings"], options: WorkOptions, queued = false) {
 	const { account, model, workflow, group, effort } = selection(s, options);
 	const { memories, ...defaults } = options.defaults;
-	return JSON.stringify([defaults, s.useMemories === true && memories, s.useMemories, account?.id, account?.email,
+	const automation = !queued && s.taskType === "implementation" && launchAutomation(s, options);
+	return JSON.stringify([defaults, automation, s.useMemories === true && memories, s.useMemories, account?.id, account?.email,
 		account?.orgId, account?.signedIn, account?.device, account?.loggedIn,
 		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family?.archived]);
 }
@@ -63,9 +64,11 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	const { workflow, account } = selection(s, options);
 	const invalid = workIssue(brief, options, queue ? queue.draft ? "draft" : "queue" : "direct");
 	if (invalid) return { options, issues: [invalid.message], fieldIssue: invalid, identity: "" };
-	const active = s.taskType === "implementation" && defaults.autoReview;
+	const direct = !queue && s.taskType === "implementation" ? launchAutomation(s, options) : undefined;
+	const active = direct ? direct.autoReview : s.taskType === "implementation" && defaults.autoReview;
 	const preview = workflow ? (await api.read("previewWorkflow", {
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
+		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge } : undefined,
 		queue: queue && { draft: queue.draft, autoReview: defaults.autoReview, autoMerge: !!queue.settings.autoMerge,
 			reviewers: defaults.reviewers },
 	}, signal)).body : undefined;
@@ -101,15 +104,20 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	});
 	// Only stable facts belong in this comparison. A new publication elsewhere,
 	// usage timestamps and other agents' activity do not change a pinned launch.
-	const identity = JSON.stringify([api.scope, address.scope, brief, queue, reviewSettings(s, options), readiness,
+	const identity = JSON.stringify([api.scope, address.scope, brief, queue, reviewSettings(s, options, !!queue), readiness,
 		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readerKey, preview?.readers, preview?.panel, preview?.workflowPublisher, issues]);
 	return { options, preview, groupCost, issues, identity };
 }
 
-export function launchBody(brief: Brief, review: LaunchReview, consent: string): Omit<LaunchBody, "clientRequestId"> {
+export function launchBody(brief: Brief, review: LaunchReview, consent: string, legacyRetry = false): Omit<LaunchBody, "clientRequestId"> {
 	const { settings: s, prompt, title } = brief;
 	const { options, preview, identity } = review;
 	const { worker, key } = options.defaults;
+	const automation = launchAutomation(s, options);
+	// A pre-automation attempt must reproduce the original body byte for byte.
+	const choiceKey = legacyRetry ? undefined : automation.choiceKey;
+	if (!choiceKey && s.taskType === "implementation" && (s.autoReview !== undefined || automation.autoMerge))
+		throw new HostError("spawnSession", 409);
 	const { group, account } = selection(s, options);
 	const useMemories = s.useMemories === true;
 	const expectedMemoryKey = useMemories ? taskMemories(options).key : undefined;
@@ -117,7 +125,8 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string):
 	if (!known(worker) || review.issues.length || !identity || (preview?.panel?.active && consent !== identity))
 		throw new HostError("spawnSession", 409);
 	return {
-		prompt, taskType: s.taskType, expectedLaunchKey: key, harness: worker, useMemories, expectedMemoryKey,
+		prompt, taskType: s.taskType, expectedLaunchKey: choiceKey ?? key, harness: worker, useMemories, expectedMemoryKey,
+		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge }),
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,
 		model: s.model || undefined, effort: s.effort || undefined,
 		// Explicit account picks require a subscription. A CLI device login

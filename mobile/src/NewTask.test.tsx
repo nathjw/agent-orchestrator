@@ -1,8 +1,9 @@
+import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { digest } from "./Attachments";
-import { phone } from "./test/setup";
+import { full, phone } from "./test/setup";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
 import { AgentFields, TaskFields, WorkTitle } from "./WorkFields";
@@ -12,6 +13,10 @@ import type { NativePort } from "./bridge";
 import type { Navigation } from "./Shell";
 import { initialSettings, previewIssues, validateWork, workOptions, type Preview } from "./workSettings";
 
+const policies = [undefined, false, true].flatMap((autoReview, i) => [false, true].map(autoMerge => ({
+	autoReview, autoMerge, key: String(2 + i * 2 + Number(autoMerge)).repeat(64),
+})));
+
 function fixture(initial?: string) {
 	const agent = { id: "codex", installation: { state: "installed" }, authentication: { state: "authorized" }, effectiveReadiness: "ready" };
 	const defaults = { projectId: "lab", defaultWorker: "codex", worker: "codex", config: { model: "survey" },
@@ -20,7 +25,8 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
+	const state = { automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
+		capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
 		readerKey: "b".repeat(64), holdSave: false, acknowledge: undefined as (() => void) | undefined,
@@ -39,18 +45,26 @@ function fixture(initial?: string) {
 		};
 		if (op === "listProjects") return reply({ projects: [{ id: "lab", folderMissing: state.missing }] });
 		if (op === "getTaskLaunch") return state.legacy ? reply({}, 501) :
-			reply({ defaults, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
-		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation" }, { type: "planning" }, { type: "pr_review" }] });
+			reply({ defaults, automation: state.automation, chatHarnesses: ["codex"], outputs: ["plan", "exploration"] });
+		if (op === "getTaskTypes") return reply({ types: [{ type: "implementation", eligibility: state.eligibility }, { type: "planning" }, { type: "pr_review" }] });
 		if (op === "getWorkflowCatalogue") return reply({ ...state.capabilities, definitions: [
 			{ ...definition, ref:"ao.implementation@1" }, ...state.retired ? [] : [definition], { ...definition, ref: "lab.design@3" },
 			{ ...definition, published: false }, { ...definition, taskType: undefined }, { ...definition, family: { archived: true } },
 		], examples: [definition], templates: [definition] });
-		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent] });
+		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent, { ...agent, id: "claude-code" }] });
 		if (op === "listTaskGroups") return reply({ groups: [] });
 		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply(catalog);
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
-		if (op === "previewWorkflow") return reply({ ...(req.args.workflowRef === definition.ref && {panel, workflowPublisher:state.publisher}), definition:{...definition,ref:req.args.workflowRef}, readerKey: state.readerKey, digest: "pin" });
+		if (op === "previewWorkflow") {
+			const active = req.args.direct?.autoReview ?? req.args.queue?.autoReview ?? defaults.autoReview;
+			const review = active ? { panel, workflowPublisher: state.publisher } : { panel: { active: false } };
+			return reply({ ...(req.args.workflowRef === definition.ref && review), definition: { ...definition, ref: req.args.workflowRef },
+				readerKey: state.readerKey, digest: "pin" });
+		}
+		if (op === "getTaskAutoMerge") return reply({ taskId: session.id, enabled: state.merge, owner: "task" });
 		if (op === "spawnSession") {
+			Object.assign(session, { autoReviewEnabled: req.args.body.autoReview ?? defaults.autoReview });
+			state.merge = req.args.body.autoMerge ?? false;
 			if (state.timeout) return reply({}, 504);
 			if (state.incompatible) return queueMicrotask(() => port.onmessage?.(new MessageEvent("message", {
 				data: JSON.stringify({ ...req, failure: "INCOMPATIBLE" }),
@@ -245,8 +259,12 @@ it("requires a new receipt after dispatching a retry with the same launch ID", a
 it("keeps a newer brief through a late receipt without another start", async () => {
 	const { view, state, writes, replace, client } = fixture();
 	state.incompatible = true;
+	state.automation = policies;
 	state.hold = "getTaskReceipt";
 	render(view);
+	await automationSettings();
+	fireEvent.click(mergeSwitch());
+	fireEvent.click(button("Close Settings"));
 	await prepare();
 	fireEvent.click(button("Start task"));
 	await waitFor(() => expect(state.release).toBeDefined());
@@ -259,6 +277,10 @@ it("keeps a newer brief through a late receipt without another start", async () 
 	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
 	expect(brief().value).toBe("My next task");
 	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toHaveProperty("autoMerge", true);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
 });
 
 it("requires fresh publisher consent after losing write access", async () => {
@@ -728,6 +750,8 @@ it("retries a restored brief after switching On and back Off with an empty recei
 	expect(first.writes()[0].args.body).toMatchObject({ useMemories: false });
 	unmount();
 	const second = fixture(first.state.saved);
+	// The host upgraded while this original inherited request was pending.
+	second.state.automation = policies;
 	Object.assign(second.state.defaults, { memories: available });
 	second.state.noReceipt = true;
 	render(second.view);
@@ -769,4 +793,282 @@ it.each(["discard", "launch"])("clears the old type on %s so the next eligible d
 	render(second.view);
 	await waitFor(() => expect(button("Settings").getAttribute("aria-description")).toContain("Implementation v1 (Default) · Memories On"));
 	expect(brief().value).toBe("");
+});
+
+const reviewSwitch = () => sheet().getByRole<HTMLButtonElement>("switch", { name: "Auto Review" });
+const mergeSwitch = () => sheet().getByRole<HTMLButtonElement>("switch", { name: "Auto Merge PRs" });
+async function automationSettings() {
+	fireEvent.change(brief(), { target: { value: "Compare routes" } });
+	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+}
+
+it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...policy }))))(
+	"binds project $project, review $autoReview and merge $autoMerge to a single launch", async ({ project, autoReview, autoMerge, key }) => {
+		const { view, state, writes, replace } = fixture();
+		state.automation = policies;
+		state.defaults.autoReview = project;
+		state.defaults.reviewers = [{ harness: "claude-code" }];
+		const { unmount } = render(view);
+		await automationSettings();
+		const effective = autoReview ?? project;
+		expect(reviewSwitch()).toHaveAccessibleDescription("Project default · " + (project ? "On" : "Off"));
+		expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+		if (autoReview !== undefined) {
+			fireEvent.click(reviewSwitch());
+			if (autoReview === project) fireEvent.click(reviewSwitch());
+		}
+		if (autoMerge) fireEvent.click(mergeSwitch());
+		const summary = "Auto Review " + (effective ? "On" : "Off") + " · Auto Merge PRs " + (autoMerge ? "On" : "Off");
+		expect(sheet().getByText(summary)).toBeTruthy();
+		expect(!!sheet().queryByText(/Primary reviewer/)).toBe(effective);
+		fireEvent.click(button("Close Settings"));
+		fireEvent.click(button("Review & start"));
+		await screen.findByText(summary);
+		const start = button("Start task");
+		act(() => { start.click(); start.click(); });
+		await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+		expect(writes()).toHaveLength(1);
+		expect(writes()[0].args.body).toMatchObject({ expectedLaunchKey: key, autoMerge });
+		if (autoReview === undefined) expect(writes()[0].args.body).not.toHaveProperty("autoReview");
+		else expect(writes()[0].args.body).toHaveProperty("autoReview", autoReview);
+		for (const req of state.requests.filter(r => r.op === "previewWorkflow")) {
+			expect(req.args.direct).toEqual({ autoReview: effective, autoMerge });
+			expect(req.args).not.toHaveProperty("queue");
+		}
+		expect(state.requests.find(r => r.op === "ensureAgentReadiness")?.args.agentIds)
+			.toEqual(effective ? ["codex", "claude-code"] : ["codex"]);
+		expect(state.requests.filter(r => r.op === "getTaskAutoMerge")).toHaveLength(1);
+		expect(state.requests.filter(r => r.op.startsWith("set"))).toEqual([]);
+		expect(state.defaults.autoReview).toBe(project);
+		unmount();
+		const next = fixture();
+		next.state.defaults.autoReview = project;
+		next.state.automation = policies;
+		render(next.view);
+		await automationSettings();
+		expect(reviewSwitch()).toHaveAttribute("aria-checked", String(project));
+		expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+		expect(screen.queryByText("Use project default")).toBeNull();
+	});
+
+it("keeps unsupported choices through recreation, allows explicit reset and keeps legacy launch fields", async () => {
+	const first = fixture();
+	first.state.automation = policies;
+	const { unmount } = render(first.view);
+	await automationSettings();
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(mergeSwitch());
+	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).toContain('"autoMerge":true'));
+	unmount();
+	const { view, state, writes, replace } = fixture(first.state.saved);
+	render(view);
+	fireEvent.click(await screen.findByRole("button", { name: /^Fix .*unsupported PR/ }));
+	expect(reviewSwitch()).toHaveAttribute("aria-checked", "false");
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
+	expect(reviewSwitch()).toBeDisabled();
+	fireEvent.click(button("Use project default"));
+	fireEvent.click(mergeSwitch());
+	expect(mergeSwitch()).toBeDisabled();
+	expect(reviewSwitch()).toHaveAttribute("aria-checked", "true");
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toHaveProperty("expectedLaunchKey", state.defaults.key);
+	expect(writes()[0].args.body).not.toHaveProperty("autoReview");
+	expect(writes()[0].args.body).not.toHaveProperty("autoMerge");
+});
+
+it("drops publisher consent on explicit Off and never re-arms merge on a type change", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.automation = policies;
+	render(view);
+	await prepare(true);
+	fireEvent.click(button("Edit"));
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(mergeSwitch());
+	fireEvent.click(sheet().getByRole("button", { name: /^Implementation/ }));
+	fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "planning" } });
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(sheet().queryByRole("switch")).toBeNull();
+	expect(sheet().getByText(/PR automation stays off/)).toBeTruthy();
+	fireEvent.click(sheet().getByRole("button", { name: /^Planning/ }));
+	fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "implementation" } });
+	fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	expect(screen.queryByRole("checkbox")).toBeNull();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ autoReview: false, autoMerge: false });
+	expect(writes()[0].args.body).not.toHaveProperty("workflowPublisher");
+	expect(writes()[0].args.body).not.toHaveProperty("workflowPanelKey");
+});
+
+it.each(["key", "eligibility", "default"])("rechecks %s on start without replacing a saved choice", async change => {
+	const { view, state, writes } = fixture();
+	state.automation = policies;
+	render(view);
+	await automationSettings();
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(mergeSwitch());
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	if (change === "key") state.automation = policies.filter(p => p.autoReview !== false || !p.autoMerge);
+	if (change === "eligibility") state.eligibility.autoMerge = false;
+	if (change === "default") state.defaults.autoReview = false;
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/Launch details changed/);
+	expect(writes()).toEqual([]);
+	fireEvent.click(button("Edit"));
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
+	expect(reviewSwitch()).toHaveAttribute("aria-checked", "false");
+});
+
+it("warns on a mismatched policy after recovery without replaying or patching", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.automation = policies;
+	state.timeout = true;
+	state.hold = "getTaskReceipt";
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.release).toBeDefined());
+	state.merge = true;
+	act(() => state.release!());
+	fireEvent.click(await screen.findByRole("button", { name: "Open task" }));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(state.requests.filter(r => r.op.startsWith("set"))).toEqual([]);
+});
+
+async function missingAutomationReceipt() {
+	const first = fixture();
+	first.state.automation = policies;
+	first.state.timeout = first.state.noReceipt = true;
+	const { unmount } = render(first.view);
+	await automationSettings();
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(mergeSwitch());
+	fireEvent.click(button("Close Settings"));
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	return { ...first, unmount };
+}
+
+it("keeps the launch ID across recreation when the separate draft reset cannot be saved", async () => {
+	const first = await missingAutomationReceipt();
+	fireEvent.click(button("Prepare separate draft"));
+	full.add("home");
+	fireEvent.click(button("Set aside"));
+	await screen.findByText(/The phone couldn’t store this edit/);
+	first.unmount();
+	full.delete("home");
+	const second = fixture(first.state.saved);
+	second.state.automation = policies;
+	second.state.noReceipt = true;
+	render(second.view);
+	await screen.findByText(/No receipt yet/);
+	expect(second.state.requests.find(r => r.op === "getTaskReceipt")?.args.clientRequestId)
+		.toBe((first.writes()[0].args.body as { clientRequestId: string }).clientRequestId);
+	fireEvent.click(button("Prepare separate draft"));
+	fireEvent.click(button("Set aside"));
+	await screen.findByRole("button", { name: "Review & start" });
+	expect(second.state.saved).not.toContain("intentId");
+	expect(JSON.parse(phone.get("home")![legacyKey("settings")])).not.toHaveProperty("autoMerge");
+	expect(second.writes()).toEqual([]);
+});
+
+it("retries the identical policy after restoring the switches in reverse order across recreation", async () => {
+	const first = await missingAutomationReceipt();
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	fireEvent.click(button("Use project default"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).not.toContain("autoReview"));
+	fireEvent.click(button("Close Settings"));
+	first.unmount();
+	const second = fixture(first.state.saved);
+	second.state.automation = policies;
+	second.state.noReceipt = true;
+	render(second.view);
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(second.replace).toHaveBeenCalledOnce());
+	expect(second.writes().map(r => r.args)).toEqual([first.writes()[0].args]);
+});
+
+it("does not reuse a pending launch ID for a different automation choice", async () => {
+	const { writes } = await missingAutomationReceipt();
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	fireEvent.click(button("Use project default"));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review retry"));
+	await screen.findByText(/This request changed/);
+	expect(button("Retry identical request")).toBeDisabled();
+	fireEvent.click(button("Edit"));
+	fireEvent.click(button("Prepare separate draft"));
+	fireEvent.click(button("Set aside"));
+	await screen.findByRole("button", { name: "Review & start" });
+	expect(brief().value).toBe("Compare routes");
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+	expect(writes()).toHaveLength(1);
+});
+
+it.each(["Open task", "Close Task started"])("preserves a file imported during a policy warning on %s", async dismiss => {
+	const { view, state, replace, writes } = fixture();
+	state.automation = policies;
+	state.timeout = true;
+	state.hold = "getTaskReceipt";
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.release).toBeDefined());
+
+	const file = { id: "new", name: "notes.md", mimeType: "text/markdown", bytes: 12 };
+	let finishPick: (() => void) | undefined;
+	const removed: string[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		if (msg.op === "remove") return void removed.push(msg.file);
+		const result = msg.op === "pick" ? [file] : file;
+		const reply = () => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) }));
+		if (msg.op === "pick") finishPick = reply;
+		else reply();
+	} };
+	window.aoDocuments = port;
+	onTestFinished(() => { delete window.aoDocuments; });
+	fireEvent.click(button("Attach files"));
+	expect(finishPick).toBeDefined();
+	state.merge = true;
+	act(() => state.release!());
+	await screen.findByRole("button", { name: "Open task" });
+	await act(async () => finishPick!());
+	await screen.findByRole("button", { name: /Preview notes.md.*Ready/ });
+	fireEvent.click(button(dismiss));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(removed).toEqual([]);
+	expect(brief()).toHaveValue("Compare routes");
+	expect(JSON.parse(phone.get("home")![legacyKey("files")])).toEqual([file]);
+	expect(writes()).toHaveLength(1);
 });

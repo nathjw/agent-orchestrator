@@ -28,6 +28,12 @@ func TestAndroidTaskAutomation(t *testing.T) {
 		{"merge only", true, new(false), true},
 		{"inherit on", true, nil, false},
 		{"inherit off", false, nil, true},
+		{"inherit on with merge", true, nil, true},
+		{"inherit off without merge", false, nil, false},
+		{"explicit on matches project", true, new(true), false},
+		{"explicit off matches project", false, new(false), false},
+		{"explicit on matches project with merge", true, new(true), true},
+		{"explicit off matches project with merge", false, new(false), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -131,6 +137,7 @@ func TestAndroidTaskAutomation(t *testing.T) {
 			path := "sessions/" + string(receipt.SessionID)
 			var task controllers.SessionResponse
 			require.NoError(t, json.Unmarshal([]byte(h.check(t, path, "", 200)), &task))
+			require.Empty(t, task.Session.PRs)
 			require.Equal(t, effective, task.Session.AutoReviewEnabled)
 			var policy domain.TaskAutoMerge
 			require.NoError(t, json.Unmarshal([]byte(h.check(t, path+"/auto-merge", "", 200)), &policy))

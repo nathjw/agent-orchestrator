@@ -119,6 +119,28 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	dir := t.TempDir()
 	t.Setenv("AO_DATA_DIR", dir)
 	st := sqlitetest.MustOpen(t)
+	services := launchServices(t, st, dir)
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: services.sessions, Settings: services.defaults, Conversations: services.chat, TaskAutoMerge: st, Workflows: &workflow.Coordinator{Store: st}}, ControlDeps{})
+	lan := NewMobileLAN(router, id, 0, discardLogger())
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
+	require.NoError(t, err)
+	lan.UseDeviceCredentials(devices, nil)
+	_, token, err := devices.Issue("android", "phone", time.Now())
+	require.NoError(t, err)
+	return &launchHost{id, token, lan.handler, st, services.provider, services.prefs, services.live}
+}
+
+type androidLaunchServices struct {
+	sessions *session.Service
+	defaults *settings.Service
+	chat     *chat.Service
+	provider *launchProvider
+	prefs    *launchSettings
+	live     *workflow.Host
+}
+
+func launchServices(t *testing.T, st *sqlite.Store, dir string) androidLaunchServices {
+	t.Helper()
 	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(dir, "worktrees")})
 	require.NoError(t, err)
 	provider := &launchProvider{events: make(chan ports.ChatEvent), starts: make(chan ports.ChatStartConfig, 8), sends: make(chan string, 8)}
@@ -129,16 +151,14 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	lc := lifecycle.New(st, nil)
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lc, DataDir: dir, Logger: discardLogger()})
 	sessions := session.New(manager, st)
-	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: sessions, Settings: defaults, Conversations: chatSvc, TaskAutoMerge: st, Workflows: &workflow.Coordinator{Store: st}}, ControlDeps{})
-	lan := NewMobileLAN(router, id, 0, discardLogger())
-	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
-	require.NoError(t, err)
-	lan.UseDeviceCredentials(devices, nil)
-	_, token, err := devices.Issue("android", "phone", time.Now())
-	require.NoError(t, err)
 	live := &workflow.Host{Coordinator: &workflow.Coordinator{Store: st}, Sessions: manager, Lifecycle: lc, DrainChatQueue: chatSvc.DrainQueued,
 		Merge: &workqueue.TaskMergeService{Store: st, Runtime: workqueue.SessionRuntime{Store: st, Sessions: sessions}}}
-	return &launchHost{id, token, lan.handler, st, provider, prefs, live}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		require.NoError(t, manager.WaitBackgroundWorkers(ctx))
+	})
+	return androidLaunchServices{sessions, defaults, chatSvc, provider, prefs, live}
 }
 
 // Start after request replay to prove the HTTP handler did not send a second

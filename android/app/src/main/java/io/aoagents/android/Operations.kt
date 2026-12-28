@@ -51,8 +51,13 @@ private fun checkChatFields(body: Map<*, *>) {
 private fun launchFields(body: Map<*, *>): Map<*, *> {
     require(body.keys.all { it in chatStrings.keys || it in setOf("prompt", "taskType", "clientRequestId",
         "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
-        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey") })
+        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey", "autoReview", "autoMerge") })
     require(body.text("taskType") in taskKinds)
+    if ("autoReview" in body || "autoMerge" in body) {
+        require(body["taskType"] == "implementation" && "workflowRef" in body)
+        require(body["autoMerge"] is Boolean && ("autoReview" !in body || body["autoReview"] is Boolean))
+        require(body["autoReview"] != false || "workflowPublisher" !in body && "workflowPanelKey" !in body)
+    }
     require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
     checkChatFields(body)
     val fields = body.toMutableMap()
@@ -247,19 +252,28 @@ internal class Operation private constructor(
                 "previewWorkflow" -> {
                     val queue = args["queue"] as? Map<*, *>
                     val keys = setOf("projectId", "workflowRef", "worker", "taskType", "fileCount", "promptProvided")
-                    require(args.keys == if (queue == null) keys else keys + "queue")
+                    val direct = args["direct"] as? Map<*, *>
+                    require(args.keys == when {
+                        queue != null -> keys + "queue"
+                        direct != null -> keys + "direct"
+                        else -> keys
+                    })
                     val review = mutableMapOf<String, Any>("worker" to args.text("worker"))
                     if (queue != null) {
                         require(queue.keys == setOf("autoReview", "autoMerge", "draft", "reviewers"))
                         checkReviewers(queue["reviewers"] as List<*>)
                         review["autoReview"] = queue["autoReview"] as Boolean
                         review["reviewers"] = queue["reviewers"] as List<*>
+                    } else if (direct != null) {
+                        require(args["taskType"] == "implementation" && direct.keys == setOf("autoReview", "autoMerge"))
+                        require(direct["autoMerge"] is Boolean)
+                        review["autoReview"] = direct["autoReview"] as Boolean
                     }
                     val count = if (args["fileCount"] == 0.0) 0L else args.positive("fileCount")
                     require(count <= 8 && args.text("taskType") in taskKinds && args.text("worker") in chatAgents)
                     val launch = mapOf("fileCount" to count, "promptProvided" to (args["promptProvided"] as Boolean),
                         "taskType" to args.text("taskType"), "queued" to (queue != null),
-                        "autoMerge" to (queue?.get("autoMerge") ?: false) as Boolean,
+                        "autoMerge" to ((queue ?: direct)?.get("autoMerge") ?: false) as Boolean,
                         "draft" to (queue?.get("draft") ?: false) as Boolean)
                     val body = mapOf("operation" to "preview", "definition" to mapOf("ref" to args.workflowRef()),
                         "review" to review, "launch" to launch)

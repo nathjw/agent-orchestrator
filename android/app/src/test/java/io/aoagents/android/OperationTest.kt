@@ -315,7 +315,7 @@ class OperationTest {
         assertFalse("projectId" in body)
         assertEquals("chat", body["mode"])
         assertEquals("worker", body["kind"])
-        for (key in listOf("projectId", "kind", "mode", "taskType", "taskParentId", "workflowRef", "expectedLaunchKey", "attachments")) {
+        for (key in listOf("projectId", "kind", "mode", "taskType", "taskParentId", "workflowRef", "expectedLaunchKey", "attachments", "autoReview", "autoMerge")) {
             assertThrows(Exception::class.java) { operation("spawnStandalone", launch.replace("false", """false,"$key":"other" """)) }
         }
         for (bad in listOf(launch.replace("Compare", " "), launch.replace("false", "true"),
@@ -368,6 +368,47 @@ class OperationTest {
             launch.replace("b".repeat(64), "invalid"), launch.replace(""""device"""", """"device","accountId":"a""""),
             launch.replace(":17,", ":1.5,"), launch.replace("implementation", "planning"),
             launch.replace("workflowPanelKey", "approvalMode"), launch.replace("launch", "queue"))) {
+            assertThrows(Exception::class.java) { operation("spawnSession", bad) }
+        }
+    }
+
+    @Test fun directAutomationStaysTypedAndDistinctFromQueueReviewers() {
+        val preview = """{"projectId":"lab","workflowRef":"team.build@1","worker":"codex","taskType":"implementation",
+            "fileCount":1,"promptProvided":true,"direct":POLICY}"""
+        val upload = """{"scope":{"project":"lab","owner":"lab","instance":"lab","draft":"new","kind":"launch","version":"1"},
+            "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Check","clientRequestId":"phone","taskType":"implementation",
+            "useMemories":false,"expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.build@1","workflowReaderKey":"${"b".repeat(64)}",FIELDS}}"""
+        fun request(policy: String) = upload.replace("FIELDS", policy.drop(1).dropLast(1))
+        for (review in listOf(true, false)) for (merge in listOf(true, false)) {
+            val policy = """{"autoReview":$review,"autoMerge":$merge}"""
+            val post = json.fromJson(operation("previewWorkflow", preview.replace("POLICY", policy)).post!!) as Map<*, *>
+            assertEquals(mapOf("worker" to "codex", "autoReview" to review), post["review"])
+            val launch = post["launch"] as Map<*, *>
+            assertEquals(false, launch["queued"])
+            assertEquals(false, launch["draft"])
+            assertEquals(merge, launch["autoMerge"])
+            val sink = Buffer()
+            operation("spawnSession", request(policy)).upload!!.writeTo(sink)
+            val sent = json.fromJson(sink.readUtf8()) as Map<*, *>
+            assertEquals(review, sent["autoReview"])
+            assertEquals(merge, sent["autoMerge"])
+            assertFalse("review" in sent)
+        }
+        val off = """{"autoReview":false,"autoMerge":false}"""
+        val direct = preview.replace("POLICY", off)
+        for (bad in listOf("null", "1", "[]", """"false"""")) {
+            for (field in listOf("autoReview", "autoMerge")) {
+                val malformed = off.replace("$field\":false", "$field\":$bad")
+                assertThrows(Exception::class.java) { operation("previewWorkflow", preview.replace("POLICY", malformed)) }
+                assertThrows(Exception::class.java) { operation("spawnSession", request(malformed)) }
+            }
+        }
+        for (bad in listOf(direct.replace("implementation", "planning"), direct.replace(off, """$off,"queue":{}"""),
+            direct.replace(off, """{"autoReview":true}"""), direct.replace(off, """{"autoReview":true,"autoMerge":false,"reviewers":[]}"""))) {
+            assertThrows(Exception::class.java) { operation("previewWorkflow", bad) }
+        }
+        for (bad in listOf(request(off).replace("implementation", "planning"),
+            request(off).replace(""""autoReview":false""", """"autoReview":false,"workflowPanelKey":"p","workflowPublisher":{"id":1,"login":"user"}"""))) {
             assertThrows(Exception::class.java) { operation("spawnSession", bad) }
         }
     }

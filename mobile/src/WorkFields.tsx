@@ -6,7 +6,8 @@ import type { GroupCost } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
 import { MemorySwitch, type MemoryChoice } from "./LaunchMemories";
-import { outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
+import { mergeHelp, SettingSwitch } from "./SettingSwitch";
+import { automationKey, launchAutomation, outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
 	type Preview, type WorkOptions, type WorkSettings } from "./workSettings";
 
 export function WorkflowInfo({ definition }: { definition: Definition }) {
@@ -85,7 +86,8 @@ export function TaskFields({ mode, settings: s, change, options }: Controls) {
 	return <>
 		<div className="work-grid">
 			<Choice label="Task type" value={s.taskType} rows={(options?.types ?? []).map(t => [t, types[t]])}
-				change={taskType => patch({ taskType: taskType as WorkSettings["taskType"], workflowRef: "", output: "" })} />
+				change={taskType => patch({ taskType: taskType as WorkSettings["taskType"], workflowRef: "", output: "",
+					...(mode === "direct" && { autoMerge: undefined }) })} />
 			<Choice label="Workflow" wide value={effectiveWorkflow(s)} rows={[...(s.taskType === "implementation" ? [] : [["", "Default"] as [string, string]]),
 				...(options?.workflows ?? []).filter(w => w.taskType === s.taskType)
 					.map(w => [w.ref, w.ref === implementationRef ? implementationLabel : workflowName(w) + " · " + w.ref] as [string, string])]}
@@ -150,6 +152,42 @@ export function AgentFields(props: Controls) {
 	</div>;
 }
 
+const planningReview = <p>Planning results require acceptance. PR automation stays off.</p>;
+const onOff = (enabled: boolean) => enabled ? "On" : "Off";
+function automationSummary({ autoReview, autoMerge }: { autoReview: boolean; autoMerge: boolean }) {
+	return <span className="automation-summary">Auto Review {onOff(autoReview)} · Auto Merge PRs {onOff(autoMerge)}</span>;
+}
+
+function LaunchReviewFields({ settings: s, options, change }: Controls) {
+	if (s.taskType === "planning") return planningReview;
+	if (!options) return <small>Connect to check project settings.</small>;
+	const { defaults, eligibility } = options;
+	const { autoReview, autoMerge } = launchAutomation(s, options);
+	const published = !!selection(s, options).workflow;
+	const reviewKey = automationKey(options, !autoReview, autoMerge);
+	const mergeKey = automationKey(options, s.autoReview, !autoMerge);
+	const inherited = s.autoReview === undefined;
+	return <>
+		<section data-anchor="Review">
+			<SettingSwitch label="Auto Review" enabled={autoReview}
+				help={inherited ? "Project default · " + onOff(defaults.autoReview) :
+					"This task · " + onOff(autoReview) + " · Project default · " + onOff(defaults.autoReview)}
+				disabled={!published || !reviewKey || !autoReview && eligibility?.implementationReview === false}
+				change={autoReview => change({ ...s, autoReview })} />
+			{!inherited && <button className="secondary" onClick={() => change({ ...s, autoReview: undefined })}>Use project default</button>}
+			<ReviewerInfo options={options} autoReview={autoReview} />
+		</section>
+		<section>
+			<SettingSwitch label="Auto Merge PRs" enabled={autoMerge} help={mergeHelp}
+				disabled={!autoMerge && (!published || !mergeKey || eligibility?.autoMerge === false)}
+				change={autoMerge => change({ ...s, autoMerge: autoMerge || undefined })} />
+		</section>
+		{(!reviewKey || !mergeKey) && <small>Update AO on the host to choose both PR settings for this task.</small>}
+		{(!published || eligibility?.implementationReview === false || eligibility?.autoMerge === false) &&
+			<small>Some PR settings are unavailable for this task or workflow.</small>}
+	</>;
+}
+
 export function launchSections(props: Controls): SettingSection[] {
 	const { settings: s, options } = props;
 	const selected = options && selection(s, options);
@@ -168,23 +206,19 @@ export function launchSections(props: Controls): SettingSection[] {
 			inline: memorySwitch(props),
 			fields: <AgentFields {...props} /> },
 		{ name: "Reviewers", summary: "Review",
-			detail: !implementation ? "Planning acceptance" : !defaults ? "Project settings" :
-				"Auto Review " + (defaults.autoReview ? "on" : "off") + " · Manual merge",
-			fields: <section tabIndex={-1}>
-				{options && <ReviewPolicy options={options} implementation={implementation} autoMerge={false}
-					autoReview={options.defaults.autoReview} reviewers={options.defaults.reviewers} />}
-				{implementation && <small>Change the project review settings on Desktop.</small>}
-			</section> },
+			detail: !implementation ? "Planning acceptance" : !options ? "Project settings" : automationSummary(launchAutomation(s, options)),
+			fields: <LaunchReviewFields {...props} /> },
 	];
 }
 
-export function WorkSummary({ memory, attachments, brief, options, host, preview, groupCost, autoMerge, autoReview, reviewers }: {
-	memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost; autoMerge: boolean; autoReview: boolean;
-	reviewers: WorkOptions["defaults"]["reviewers"];
+export function WorkSummary({ memory, attachments, brief, options, host, preview, groupCost, queuePolicy }: {
+	memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost;
+	queuePolicy?: { autoMerge: boolean; autoReview: boolean };
 }) {
 	const { settings: s, files } = brief;
 	const { account, agent, model, modelId, effort, group, workflow } = selection(s, options);
 	const { defaults } = options;
+	const { autoReview, autoMerge } = queuePolicy ?? launchAutomation(s, options);
 	return <section className="summary launch-summary">
 		<h2>{brief.title.trim() || types[s.taskType] + " task"}</h2>
 		<small>{host} · {options.project} · Chat</small>
@@ -209,25 +243,26 @@ export function WorkSummary({ memory, attachments, brief, options, host, preview
 			{preview.readers?.map((r, i) => <p key={i}>{[r.role, label(r.harness), r.model, r.effort, r.account].filter(Boolean).join(" · ")}</p>)}
 			{!!preview.actions?.length && <p>Possible actions · {[...new Set(preview.actions)].join(", ")}</p>}
 		</>}
-		<ReviewPolicy options={options} implementation={s.taskType === "implementation"} preview={preview}
-			autoReview={autoReview} autoMerge={autoMerge} reviewers={reviewers} />
+		{s.taskType === "implementation" ? <>
+			<strong>{queuePolicy ? "Auto Review " + (autoReview ? "on" : "off") + " · " + (autoMerge ? "Auto Merge on" : "Manual merge") :
+				automationSummary({ autoReview, autoMerge })}</strong>
+			<ReviewerInfo options={options} preview={preview} autoReview={autoReview} />
+		</> : planningReview}
 	</section>;
 }
 
-function ReviewPolicy({ options, implementation, preview, autoReview, autoMerge, reviewers }: {
-	options: WorkOptions; implementation: boolean; preview?: Preview; autoReview: boolean; autoMerge: boolean;
-	reviewers: WorkOptions["defaults"]["reviewers"];
+function ReviewerInfo({ options, preview, autoReview }: {
+	options: WorkOptions; preview?: Preview; autoReview: boolean;
 }) {
 	const { defaults } = options;
-	return implementation ? <>
-		<strong>Auto Review {autoReview ? "on" : "off"} · {autoMerge ? "Auto Merge on" : "Manual merge"}</strong>
+	return <>
 		{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-		{(autoReview || defaults.workersRequestReview) && reviewers.map((r, i) => {
+		{(autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) => {
 			const row = preview?.panel?.rows?.[i]?.current;
 			return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
 				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>;
 		})}
-	</> : <p>Planning results require acceptance. PR automation stays off.</p>;
+	</>;
 }
 
 export function WorkReadiness({ issues, preview, checked, consent, disabled }: {

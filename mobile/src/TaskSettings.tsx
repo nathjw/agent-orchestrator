@@ -4,7 +4,7 @@ import { HostError, type AutoMerge, type PairedClient, type Session, type WriteG
 import { restriction } from "./conversation";
 import { agent, instance, title, useWriteState, valid } from "./discovery";
 import { itemRoute } from "./QueueRow";
-import { SettingSwitch } from "./SettingSwitch";
+import { mergeHelp, SettingSwitch } from "./SettingSwitch";
 import type { Navigation } from "./Shell";
 import { Sheet } from "./Surface";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
@@ -182,7 +182,7 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		<div className="task-settings">
 			{current ? <>
 				<SettingSwitch label="Auto Merge PRs" enabled={current.enabled} revision={current.revision} disabled={autoMerge.disabled} change={autoMerge.change}
-					help="Until turned off, AO can merge current and future tracked PRs on this task when checks pass, even if the agent is idle." />
+					help={mergeHelp} />
 				<small role="status"><b className={current.state === "merged" ? "merged" : current.state === "blocked" ? "attention" : ""}>
 					{mergeLabels[current.state]}</b>
 					{current.reason && (current.state !== "off" || current.reason !== "Daemon Auto Merge is off") && " · " + current.reason}</small>

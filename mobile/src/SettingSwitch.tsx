@@ -1,5 +1,7 @@
 import { useMemo, useRef } from "react";
 
+export const mergeHelp = "Until turned off, AO can merge current and future tracked PRs on this task when checks pass, even if the agent is idle.";
+
 export function SettingSwitch({ label, enabled, revision, help, disabled, change }: {
 	label: string; enabled: boolean; revision?: number; help: string; disabled: boolean; change: (enabled: boolean) => void;
 }) {

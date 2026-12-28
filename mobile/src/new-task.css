@@ -25,4 +25,5 @@
 .published-entry bdi, .published-entry svg { color: var(--blue); font-size: .875rem; }
 .published-entry small { line-height: 1.125rem; }
 
+.automation-summary { display: block; text-wrap: balance; }
 .memory-choice { grid-column: 1 / -1; }
