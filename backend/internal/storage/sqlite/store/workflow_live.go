@@ -279,7 +279,8 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 	}
 	var cmds []gen.WorkflowCommand
 	reasons := make(map[string]bool)
-	var inspection, checking, pending bool
+	var inspection, checking, claimed, pending bool
+	var ended *gen.EndedWorkflowCheckpointRow
 	if owner.RunID != "" {
 		cmds, err = q.OpenWorkflowCommands(ctx, owner.RunID)
 		if err != nil {
@@ -295,52 +296,42 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 				}
 				inspection = inspection || cmd.Status == "inspection"
 				checking = checking || cmd.Status == "checking"
-			case "pending", "claimed":
+			case "claimed":
+				// Retirement cannot cancel an already dispatched request.
+				claimed = true
+			case "pending":
 				pending = pending || !cmd.Superseded
 			}
 		}
 		// An inactive execution may leave the task open. Consult only its own
 		// checkpoint, before applying the generic idle/assignment fallbacks.
 		data, err := q.EndedWorkflowCheckpoint(ctx, gen.EndedWorkflowCheckpointParams{ID: owner.RunID, Root: owner.Root, Snapshot: owner.Snapshot})
-		if err == nil {
-			if inspection {
-				warning("Unconfirmed workflow receipt", "Check delivery before retrying.")
-				return nil
+		switch {
+		case err == nil:
+			ended = &data
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		default:
+			raw, err := q.WorkflowStatus(ctx, owner.RunID)
+			if err != nil {
+				return err
 			}
-			t.WaitReason = endedWorkflowReason(t, owner, data)
-			switch t.Lifecycle {
-			case domain.TaskOpen:
-				t.NextAction = "The task is still open."
-			case domain.TaskOnHold:
-				t.NextAction = "The task is on hold."
-			case domain.TaskCompleted:
-				t.NextAction = "The task is complete."
-			case domain.TaskArchived:
-				t.NextAction = "The task is archived."
+			var waits []workflow.Transition
+			if err = json.Unmarshal([]byte(raw), &waits); err != nil {
+				return err
 			}
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-
-		raw, err := q.WorkflowStatus(ctx, owner.RunID)
-		if err != nil {
-			return err
-		}
-		var waits []workflow.Transition
-		if err = json.Unmarshal([]byte(raw), &waits); err != nil {
-			return err
-		}
-		for _, w := range waits {
-			reasons[w.Reason] = true
+			for _, w := range waits {
+				reasons[w.Reason] = true
+			}
 		}
 	}
+	// An archived task can still have a live run until the host observes the stop.
+	stopped := ended != nil || t.Lifecycle == domain.TaskArchived
 	switch {
-	case reasons[workflow.MergeIntervention]:
+	case reasons[workflow.MergeIntervention] && (t.Lifecycle == domain.TaskOpen || held):
 		warning(workflow.MergeIntervention, workflow.MergeInterventionAction)
 		return nil
-	case inspection:
+	case inspection || stopped && (claimed || checking):
 		warning("Unconfirmed workflow receipt", "Check delivery before retrying.")
 		return nil
 	case reasons["delivery_unknown"]:
@@ -355,6 +346,19 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 			warning("Workflow publisher unavailable", "Check GitHub sign-in and the approved workflow selection.")
 		default:
 			warning("Workflow setup needs attention", "Check the pinned workflow and host settings.")
+		}
+		return nil
+	case ended != nil:
+		t.WaitReason = endedWorkflowReason(t, owner, *ended)
+		switch t.Lifecycle {
+		case domain.TaskOpen:
+			t.NextAction = "The task is still open."
+		case domain.TaskOnHold:
+			t.NextAction = "The task is on hold."
+		case domain.TaskCompleted:
+			t.NextAction = "The task is complete."
+		case domain.TaskArchived:
+			t.NextAction = "The task is archived."
 		}
 		return nil
 	case t.Lifecycle == domain.TaskArchived:
@@ -372,23 +376,9 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 		warning("Lead setup failed", "Check the task setup on the host.")
 		return nil
 	}
-	if owner.RunID == "" {
-		if held {
-			t.WaitReason = "Task on hold"
-			if t.Epoch == 1 {
-				_, err := q.PriorWorkflowRun(ctx, gen.PriorWorkflowRunParams{Root: owner.Root, Snapshot: owner.Snapshot})
-				if errors.Is(err, sql.ErrNoRows) {
-					t.NextAction = "The workflow hasn’t started."
-				}
-			}
-		} else {
-			t.WaitReason = "Preparing lead"
-		}
-		return nil
-	}
 	// A failed tracked launch is a resolved receipt. Keep the failure
 	// actionable until the lead receives new input or its lifecycle changes.
-	if owner.RequestID != "" && owner.Item == "" && t.Epoch == 1 {
+	if owner.RunID != "" && owner.RequestID != "" && owner.Item == "" && t.Epoch == 1 {
 		w, err := q.GetCoordinationWork(ctx, owner.RequestID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -416,23 +406,36 @@ func (s *Store) workflowStatus(ctx context.Context, q *gen.Queries, t *domain.Ta
 	case checking:
 		warning("Checking a workflow receipt", "Wait for confirmation before retrying.")
 	case held:
-		t.WaitReason, t.NextAction = "Task on hold", "The workflow is paused."
+		t.WaitReason = "Task on hold"
+		if owner.RunID != "" {
+			t.NextAction = "The workflow is paused."
+		} else if t.Epoch == 1 {
+			_, err := q.PriorWorkflowRun(ctx, gen.PriorWorkflowRunParams{Root: owner.Root, Snapshot: owner.Snapshot})
+			if errors.Is(err, sql.ErrNoRows) {
+				t.NextAction = "The workflow hasn’t started."
+			}
+		}
 	case session.CostHold != 0:
-		t.WaitReason = "Task cost limit reached"
+		t.WaitReason = "Budget hold"
+		if session.GroupResumeRequired != 0 {
+			t.NextAction = "The task group is waiting to resume."
+		}
 	case session.TaskAgentLocked:
 		t.WaitReason = "Lead locked"
+	case owner.RunID == "":
+		t.WaitReason = "Preparing lead"
 	case reasons["stale_input"] || reasons["requires_fresh_settlement"]:
 		t.WaitReason = "Waiting for updated evidence"
-	case pending:
+	case pending || claimed:
 		t.WaitReason = "Workflow in progress"
 	case reasons["awaiting ao.planAccepted"]:
 		t.WaitReason, t.NextAction = "Waiting for Planning acceptance", "Review the plan in task results."
-	case (reasons["member_active"] || reasons["not_idle"] && session.ReviewCandidate != 0) &&
+	case reasons["member_active"] &&
 		session.ActivityState == domain.ActivityActive && !session.TaskAgentStopPending && !session.IsTerminated && !session.HibernatedAt.Valid:
 		t.WaitReason = "Waiting for the agent to finish"
 	default:
-		// Event subscriptions and individual automation rules are not task
-		// blockers. Only describe missing PRs from a complete task-wide read.
+		// Auto Review can report not_idle before it checks for pending reviews.
+		// Only describe missing PRs from a complete task-wide read.
 		t.WaitReason = "Task open"
 		if session.TaskType == string(domain.TaskImplementation) && reasons["awaiting ao.taskCompleted"] {
 			if prs, err := q.ListTaskDeliveryPRs(ctx, t.TaskID); err == nil && len(prs) == 0 {

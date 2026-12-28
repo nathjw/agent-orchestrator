@@ -3062,8 +3062,8 @@ const workflowSummaryLead = `-- name: WorkflowSummaryLead :one
 SELECT s.task_type, s.provision_state, s.latest_user_prompt_at, s.activity_state,
        s.is_terminated, s.hibernated_at, s.task_agent_locked, s.task_agent_stop_pending,
        CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=s.id) AS INTEGER) AS cost_hold,
-       CAST(s.auto_review_enabled AND EXISTS(SELECT 1 FROM pr
-            WHERE session_id=s.id AND NOT is_merged AND NOT is_closed AND head_sha<>'') AS INTEGER) AS review_candidate
+       CAST(EXISTS(SELECT 1 FROM task_group_memberships m JOIN task_groups g ON g.id=m.group_id
+            WHERE m.task_id=s.id AND g.resume_required AND NOT g.cost_held) AS INTEGER) AS group_resume_required
 FROM sessions s WHERE s.id=?
 `
 
@@ -3077,7 +3077,7 @@ type WorkflowSummaryLeadRow struct {
 	TaskAgentLocked      bool
 	TaskAgentStopPending bool
 	CostHold             int64
-	ReviewCandidate      int64
+	GroupResumeRequired  int64
 }
 
 func (q *Queries) WorkflowSummaryLead(ctx context.Context, id domain.SessionID) (WorkflowSummaryLeadRow, error) {
@@ -3093,7 +3093,7 @@ func (q *Queries) WorkflowSummaryLead(ctx context.Context, id domain.SessionID) 
 		&i.TaskAgentLocked,
 		&i.TaskAgentStopPending,
 		&i.CostHold,
-		&i.ReviewCandidate,
+		&i.GroupResumeRequired,
 	)
 	return i, err
 }

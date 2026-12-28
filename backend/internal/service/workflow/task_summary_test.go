@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/autoreview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -61,7 +63,7 @@ func TestQueuedTaskSummary(t *testing.T) {
 	must(t, err)
 	require.Equal(t, "Task open", taskSummary(h).WaitReason, "a busy lead alone does not prove a review is waiting")
 	readyPR(h, f.sessions, 1, "revision")
-	require.Equal(t, "Waiting for the agent to finish", taskSummary(h).WaitReason)
+	require.Equal(t, "Task open", taskSummary(h).WaitReason, "an open PR alone does not prove a review is waiting")
 	require.Empty(t, taskSummary(h).NextAction)
 	rev++
 	recordSummaryWaits(h, rev, "member_active", "already_approved", "disabled")
@@ -143,4 +145,99 @@ func TestTaskSummarySetupProblem(t *testing.T) {
 	require.Empty(t, task.WorkflowRun)
 	require.Equal(t, "Workflow setup needs attention", task.WaitReason)
 	require.NotContains(t, task.NextAction, "private")
+}
+
+func TestTaskSummaryLateReceipt(t *testing.T) {
+	for _, status := range []string{"claimed", "checking"} {
+		t.Run(status, func(t *testing.T) {
+			h, s := previewRoot(t, false)
+			advanceLive(h, liveHost(h, s, &reactionSink{}, &nativeLauncher{}))
+			h.observe(fact("ciFailure", "CIFailure", 1))
+			claim := h.claim("ao.sendCI")
+			if status == "checking" {
+				h.now = h.now.Add(lease + time.Second)
+				claim = h.claim("ao.sendCI")
+				require.True(t, claim.Reconcile)
+			}
+			h.observe(Observation{Source: "cancel", Stop: "cancelled"})
+			cmd := h.view().Commands[0]
+			require.True(t, cmd.Superseded)
+			require.Equal(t, status, cmd.Status)
+			require.ErrorIs(t, h.Store.CheckWorkflowClosure(h.ctx, h.id.Root, ""), domain.ErrTaskUnsettled)
+			require.Equal(t, "Unconfirmed workflow receipt", taskSummary(h).WaitReason)
+			must(t, h.finish(h.ctx, claim, Result{Value: ref("Receipt", "late")}))
+			require.Empty(t, h.view().Commands)
+			require.Equal(t, "Run stopped", taskSummary(h).WaitReason)
+		})
+	}
+}
+
+func TestTaskSummaryGroupBudget(t *testing.T) {
+	for _, started := range []bool{false, true} {
+		t.Run(fmt.Sprint("started=", started), func(t *testing.T) {
+			h, s := previewRoot(t, false)
+			if started {
+				advanceLive(h, liveHost(h, s, &reactionSink{}, &nativeLauncher{}))
+			} else {
+				h.id.ID = ""
+			}
+			group, err := h.Store.CreateTaskGroup(h.ctx, "project", "group", "Group")
+			must(t, err)
+			current := func() domain.TaskGroupRef {
+				costs, err := h.Store.TaskGroupCosts(h.ctx, "project", group.ID)
+				must(t, err)
+				return domain.TaskGroupRef{ID: group.ID, Revision: costs[0].Revision}
+			}
+			must(t, h.Store.SetTaskGroup(h.ctx, "project", h.id.Root, 0, current()))
+			zero := int64(0)
+			must(t, h.Store.SetTaskGroupLimit(h.ctx, "project", current(), &zero))
+			budget, err := h.Store.ShutdownBudget(h.ctx, h.id.Root)
+			must(t, err)
+			require.True(t, budget.GroupReached)
+			require.Nil(t, budget.MaxCostUSD)
+			require.Equal(t, "Budget hold", taskSummary(h).WaitReason)
+			require.Empty(t, taskSummary(h).NextAction)
+			must(t, h.Store.ConfirmTaskCostStop(h.ctx, budget))
+			must(t, h.Store.SetTaskGroupLimit(h.ctx, "project", current(), nil))
+			budget, err = h.Store.ShutdownBudget(h.ctx, h.id.Root)
+			must(t, err)
+			require.True(t, budget.GroupResumeRequired)
+			require.False(t, budget.GroupReached)
+			require.False(t, budget.Reached)
+			task := taskSummary(h)
+			require.Equal(t, "Budget hold", task.WaitReason)
+			require.Contains(t, task.NextAction, "task group")
+			must(t, h.Store.ResumeTaskGroup(h.ctx, "project", current()))
+			require.NotEqual(t, task.WaitReason, taskSummary(h).WaitReason)
+		})
+	}
+}
+
+func TestTaskSummaryApprovedHead(t *testing.T) {
+	h, s := previewRoot(t, false)
+	pr := readyPR(h, s, 1, "A")
+	_, err := h.Store.SetSessionAutoReview(h.ctx, h.id.Root, true, h.now)
+	must(t, err)
+	must(t, h.Store.UpsertReview(h.ctx, domain.Review{
+		ID: "review", SessionID: pr.SessionID, ProjectID: "project", Harness: domain.ReviewerCodex,
+		CreatedAt: h.now, UpdatedAt: h.now,
+	}))
+	must(t, h.Store.InsertReviewRun(h.ctx, domain.ReviewRun{
+		ID: "pass", ReviewID: "review", SessionID: pr.SessionID, Harness: domain.ReviewerCodex,
+		PRURL: pr.URL, TargetSHA: pr.HeadSHA, WorkflowBaseSHA: pr.BaseSHA,
+		Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved, GithubReviewID: "42", CreatedAt: h.now,
+	}))
+	runs, err := h.Store.ListReviewRunsBySession(h.ctx, h.id.Root)
+	must(t, err)
+	require.Equal(t, "already_approved", autoreview.PlanReview([]domain.PullRequest{pr}, runs, domain.ReviewerCodex).Reason)
+	_, err = h.Store.MutateSessionRecord(h.ctx, h.id.Root, func(r *domain.SessionRecord) (bool, error) {
+		r.Activity.State = domain.ActivityActive
+		return true, nil
+	})
+	must(t, err)
+	advanceLive(h, liveHost(h, s, &reactionSink{}, &nativeLauncher{}))
+	require.Contains(t, inspectStable(h).Waits, "not_idle")
+	task := taskSummary(h)
+	require.Equal(t, "Task open", task.WaitReason)
+	require.Empty(t, task.NextAction)
 }
