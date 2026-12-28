@@ -138,10 +138,20 @@ func (h *launchHost) deliverOpening(t *testing.T, id domain.SessionID) {
 	require.Equal(t, domain.ImplementationWorkflow, owner.WorkflowRef)
 	require.True(t, owner.Assign)
 	require.Empty(t, h.provider.sends)
+	conv, err := h.store.ConversationForSession(t.Context(), id)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := h.workflow.Start(ctx, discardLogger())
 	defer func() { cancel(); <-done }()
-	require.Eventually(t, func() bool { return len(h.provider.sends) > 0 }, 5*time.Second, 10*time.Millisecond)
+	// SendTurn records the text before returning its provider ID. Keep the
+	// workflow alive until that acknowledgement is saved for the follow-up.
+	require.Eventually(t, func() bool {
+		if len(h.provider.sends) == 0 {
+			return false
+		}
+		snapshot, err := h.store.LoadConversationSnapshot(ctx, conv.ID)
+		return err == nil && len(snapshot.Turns) == 1 && snapshot.Turns[0].ProviderTurnID == "first"
+	}, 5*time.Second, 10*time.Millisecond, "opening turn acknowledgement was not saved")
 }
 
 func (h *launchHost) request(path, body string, change func(*http.Request)) *httptest.ResponseRecorder {
