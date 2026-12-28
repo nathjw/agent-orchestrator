@@ -34,7 +34,10 @@ beforeEach(() => {
  mocks.catalog.mockResolvedValue(catalog);
  mocks.get.mockImplementation(async (path:string) => {
   if (path.endsWith("work-queue")) return {data:{defaults:inherited}};
-  if (path.endsWith("task-types")) return {data:{types:[]}};
+  if (path.endsWith("task-types")) return {data:{types:[{type:"implementation",workflowRefs:["ao.implementation@1"]}]}};
+  if (path.endsWith("workflows")) return {data:{
+   definitions:[{ref:"ao.implementation@1",published:true,taskType:"implementation",source:"{}"}],
+  }};
   if (path.endsWith("settings")) return {data:{}};
   return {data:{status:"ok",project:{config:{}}}};
  });
@@ -60,6 +63,18 @@ it("groups project defaults by role without changing their values", async () => 
   expect(row.getByRole("button", { name: label + " approval" })).toBeVisible();
   expect(row.getByRole("checkbox", { name: "Use memories" })).toBeVisible();
  }
+ expect(mocks.put).not.toHaveBeenCalled();
+});
+
+it("keeps edits unsaved when the host cannot resolve the omitted Implementation default", async () => {
+ const get = mocks.get.getMockImplementation()!;
+ mocks.get.mockImplementation(async (path:string) => path.endsWith("workflows") ? {data:{definitions:[]}} : get(path));
+ await openDefaults();
+ expect(await screen.findByText(/Update AO on the host/)).toBeVisible();
+ const mode = screen.getByRole("combobox",{name:"Lead interface"});
+ await userEvent.setup().selectOptions(mode, "tui");
+ await act(async () => { await new Promise(resolve => setTimeout(resolve, 850)); });
+ expect(mode).toHaveValue("tui");
  expect(mocks.put).not.toHaveBeenCalled();
 });
 

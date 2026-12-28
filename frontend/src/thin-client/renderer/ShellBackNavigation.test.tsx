@@ -67,7 +67,9 @@ beforeEach(() => {
 		defaults: settings,
 		queue: { projectId: "project", running: false, revision: 1 },
 		lanes: [{ id: "lane", projectId: "project", name: "Main", maxConcurrency: 2, position: 1024 }], items: [],
-	} : path.endsWith("/workflows") ? { definitions: [], examples: [] } : path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
+	} : path.endsWith("/task-types") ? { types: [{ type: "implementation", workflowRefs: ["ao.implementation@1"] }] }
+		: path.endsWith("/workflows") ? { definitions: [{ ref: "ao.implementation@1", published: true, taskType: "implementation", source: "{}" }], examples: [] }
+		: path === "/api/v1/settings" ? { defaultSessionMode: "chat", promptGuidanceDefaults: {} } : { projects: [] } }));
 });
 afterEach(() => {
 	cleanup(); mocks.history.destroy(); vi.restoreAllMocks(); localStorage.clear();
