@@ -950,6 +950,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		})
 	} else {
 		conv, err = driver.Start(ctx, ports.ChatStartConfig{
+			CheckLaunchApproval:   cfg.CheckLaunchApproval,
 			ProviderIDsScoped:     providerBoundaryID != "" || activeBranch.ProviderIDsScoped,
 			SessionID:             hostID,
 			DataDir:               cfg.DataDir,
@@ -1348,6 +1349,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	}
 	// A committed reservation is consumed. Internal controller restarts must
 	// resume the now-current branch, not retry its old ownership snapshot.
+	cfg.CheckLaunchApproval = false
 	cfg.ProviderHandoff = nil
 	cfg.ProviderSwitch = nil
 	cfg.ProviderScopeID = ""

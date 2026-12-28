@@ -650,13 +650,17 @@ An override sends `approvalMode` on the original upload. Inheritance omits it.
 A native-only harness needs explicit `default`. Codex Full access and a
 bypass-only offer require an explicit choice. When the catalog advertises
 `launchApprovalCheck`, include `expectedApprovalMode` to check the effective
-policy after upload. Claude Code and OpenCode can report a model-dependent
-mode during startup, so these guarded launches wait for provider confirmation
-before committing the receipt. No choice changes a project or an existing Chat.
+policy after upload. The phone can receive the task receipt while project
+Setup and provider startup run in the background. The queued opening stays
+blocked if the provider cannot apply the reviewed policy at startup or first
+dispatch. No choice changes a project or an existing Chat.
 
 Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
 `TestAndroidLaunchPolicy` checks the first driver send and receipt replay.
 `TestAndroidLaunchModelPolicy` checks a provider dropping Auto at startup.
+`TestAndroidLaunchACP` covers an acknowledged mode change and withdrawal before
+dispatch. `TestAndroidLaunchProviderSwitch` and `TestAndroidLaunchSlowSetup`
+cover later Desktop switches and Setup outliving the phone connection.
 
 ##### Direct Implementation review and merge
 

@@ -433,6 +433,9 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		return nil, err
 	}
 
+	if cfg.CheckLaunchApproval && (d.cfg.Harness == domain.HarnessClaudeCode || d.cfg.Harness == domain.HarnessOpenCodeV2) {
+		conv.launchApproval = cfg.Permissions
+	}
 	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
 	if err := d.openNewSession(ctx, conv, init, launchCfg, settings, additional, mcpServers); err != nil {
 		conv.discard()

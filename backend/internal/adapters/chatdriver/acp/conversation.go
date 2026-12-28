@@ -124,10 +124,13 @@ type conversation struct {
 	turnDiffTurnID    string
 	providerFailure   *ports.ChatEvent
 	configOptions     []ports.ChatConfigOption
+	catalogRevision   uint64
 	effortPending     bool
 	skills            []ports.ChatSkill
 	skillsKnown       bool
 	closed            bool
+	// Kept through preparation because a queued opening can be delayed or discarded.
+	launchApproval ports.PermissionMode
 	// sessionLost records that the agent stopped holding this conversation's
 	// session and the provider was stopped for it. See providerSessionLost.
 	sessionLost bool
@@ -572,6 +575,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.prepared != nil || c.activeTurn != "" {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
 	}
+	if !c.launchApprovalMatchesLocked() {
+		return ports.ChatTurnRef{}, ports.ErrChatPermissionModeUnsupported
+	}
 	if c.prepareTurnPolicy != nil {
 		if err := c.prepareTurnPolicy(ctx, msg.Settings); err != nil {
 			return ports.ChatTurnRef{}, err
@@ -610,6 +616,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	modeFor := c.modeFor
 	optionsFor := c.optionsFor
 	initialPermission := c.initialPermission
+	launchApproval := c.launchApproval
 	validateSettings := c.validateSettings
 	// Prefer the modern selector when an agent also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
@@ -619,6 +626,9 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	c.mu.Unlock()
 	if sessionID == "" {
 		return errors.New("ACP session is not open")
+	}
+	if launchApproval != "" && settings.Approval != launchApproval {
+		return ports.ErrChatPermissionModeUnsupported
 	}
 	if validateSettings != nil {
 		if err := validateSettings(initialPermission, settings); err != nil {
@@ -704,12 +714,17 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	effectiveApproval := settings.Approval
 	if modeFor != nil {
 		if mode := modeFor(settings.Approval); mode != "" {
-			// Some ACP agents rebuild their permission modes after a model switch.
-			// Claude, for example, removes Auto for Haiku and clamps itself back to
-			// Default. Respect that authoritative catalog instead of immediately
-			// reapplying AO's default Auto choice and aborting session creation.
-			if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
-				if offered, known := c.configOptionOffers("mode", mode); known && !offered {
+			// A model change can remove Auto. Only ordinary launches and later
+			// turns may follow the provider back to its native default.
+			c.mu.Lock()
+			revision := c.catalogRevision
+			offered, known := c.configOptionOffersLocked("mode", mode)
+			c.mu.Unlock()
+			if known && !offered {
+				if launchApproval != "" {
+					return ports.ErrChatPermissionModeUnsupported
+				}
+				if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {
 						mode = "default"
 						effectiveApproval = ports.PermissionModeDefault
@@ -723,6 +738,15 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					return fmt.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
 				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+			}
+			// A successful set_mode acknowledges the effective mode even if
+			// there is no notification. Never overwrite a newer provider catalog.
+			if launchApproval != "" {
+				c.mu.Lock()
+				if revision == c.catalogRevision {
+					c.applyAcceptedConfigOptionLocked("mode", ports.ChatConfigOptionValue{Select: mode})
+				}
+				c.mu.Unlock()
 			}
 		}
 	}
@@ -739,6 +763,29 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		c.mu.Unlock()
 	}
 	return nil
+}
+
+// A config update can also arrive after the setter, including while AO
+// commits the prepared turn. Recheck before releasing the first prompt.
+func (c *conversation) launchApprovalMatchesLocked() bool {
+	if c.launchApproval == "" {
+		return true
+	}
+	if c.permissionMode != c.launchApproval {
+		return false
+	}
+	if c.modeFor != nil {
+		mode := c.modeFor(c.launchApproval)
+		current := c.configOptionCurrentLocked("mode")
+		if mode == "" && c.harness == domain.HarnessClaudeCode && c.launchApproval == ports.PermissionModeDefault {
+			// Claude's native default has no setter.
+			return current == "" || current == "default" || current == "manual"
+		}
+		if offered, known := c.configOptionOffersLocked("mode", mode); known {
+			return offered && current == mode
+		}
+	}
+	return true
 }
 
 // applySessionOptions sets config options that are fixed for the whole session
@@ -817,6 +864,11 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	}
 	turn := *c.prepared
 	c.prepared = nil
+	if !c.launchApprovalMatchesLocked() {
+		c.mu.Unlock()
+		return ports.ErrChatPermissionModeUnsupported
+	}
+	c.launchApproval = ""
 	// Standing context leads the first prompt so the provider reads it as
 	// context rather than as part of what the user asked. It is consumed here,
 	// not in SendTurn, because this is the first point at which a prompt is

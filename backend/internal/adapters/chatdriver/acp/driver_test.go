@@ -5602,3 +5602,82 @@ func TestAndroidACPParkedInteraction(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidLaunchACP(t *testing.T) {
+	for _, policy := range []ports.PermissionMode{"accept-edits", "auto"} {
+		t.Run(string(policy), func(t *testing.T) {
+			ctx := t.Context()
+			agent := &fakeAgent{promptNoPermission: true, newConfig: []acpsdk.SessionConfigOption{
+				selectConfigOption("mode", "Mode", "mode", "default", "default", "auto", "acceptEdits"),
+			}}
+			driver := New(Config{
+				Harness: domain.HarnessClaudeCode,
+				Probe:   func(context.Context) error { return nil },
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeAcceptEdits {
+						return "acceptEdits"
+					}
+					return string(p)
+				},
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeSpawn(agent))
+			opened, err := driver.Start(ctx, ports.ChatStartConfig{
+				WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			conv := opened.(*conversation)
+			msg := ports.ChatUserMessage{Text: "queued opening", Settings: ports.ChatTurnSettings{Approval: policy}}
+			if policy == "accept-edits" {
+				// SetSessionMode acknowledged the choice without a catalog notification.
+				options, err := conv.ListConfigOptions(ctx)
+				if err != nil || len(options) != 1 || options[0].Current.Select != "acceptEdits" {
+					t.Fatalf("stale mode after successful setter: %+v, %v", options, err)
+				}
+				ref, err := conv.SendTurn(ctx, msg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+					t.Fatal(err)
+				}
+				for nextEvent(t, opened.Events()).Kind != ports.ChatEventTurnCompleted {
+				}
+				agent.mu.Lock()
+				defer agent.mu.Unlock()
+				if agent.mode != "acceptEdits" || len(agent.promptParams.Prompt) == 0 {
+					t.Fatal("provider did not receive the approved opening")
+				}
+				return
+			}
+			// A catalog replacement can race the durable binding too.
+			prepared, err := conv.SendTurn(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The workflow may not release its opening until after a model update.
+			err = conv.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+				Update: acpsdk.SessionUpdate{ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{
+					ConfigOptions: []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default", "acceptEdits")},
+				}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.StartDeferredTurn(prepared.ProviderTurnID); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+				t.Fatalf("withdrew Auto during binding: %v", err)
+			}
+			ref, err := conv.SendTurn(ctx, msg)
+			if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || ref.ProviderTurnID != "" {
+				t.Fatalf("withdrew Auto before delivery, got ref %+v, err %v", ref, err)
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "auto" || len(agent.promptParams.Prompt) != 0 {
+				t.Fatal("provider received a fallback or a prompt")
+			}
+		})
+	}
+}

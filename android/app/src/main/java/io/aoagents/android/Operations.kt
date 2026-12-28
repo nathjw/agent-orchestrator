@@ -244,7 +244,7 @@ internal class Operation private constructor(
     val largeRead: Boolean = false,
     val stream: Boolean = false,
     val taskLifecycle: Boolean = false,
-    val waitForProvider: Boolean = false,
+    val standaloneLaunch: Boolean = false,
     val noContent: Boolean = false,
     val upload: Upload? = null,
     val edit: Boolean = false,
@@ -729,7 +729,7 @@ internal class Operation private constructor(
                             "harness", "useMemories", "expectedMemoryKey", "approvalMode", "expectedApprovalMode") })
                         require(body.text("prompt").isNotBlank() && body.text("prompt").toByteArray().size <= 102400)
                         checkChatFields(body)
-                        return Operation(route("sessions"), waitForProvider = true, upload = Upload(body + mapOf("kind" to "worker",
+                        return Operation(route("sessions"), standaloneLaunch = true, upload = Upload(body + mapOf("kind" to "worker",
                             "mode" to "chat"), selected, retained, false))
                     }
                     require(segment.matches(scope.project))
@@ -737,8 +737,7 @@ internal class Operation private constructor(
                     if (name != "editWorkQueueItem") require(creationId.matches(body.text("clientRequestId")))
                     if (name == "spawnSession") {
                         require(scope.kind == "launch" && scope.owner == scope.project)
-                        return Operation(route("sessions"), waitForProvider = "expectedApprovalMode" in body,
-                            upload = Upload(launchFields(body) + mapOf("projectId" to scope.project,
+                        return Operation(route("sessions"), upload = Upload(launchFields(body) + mapOf("projectId" to scope.project,
                             "mode" to "chat", "kind" to "worker", "async" to true), selected, retained, false))
                     }
                     val edit = name == "editWorkQueueItem"

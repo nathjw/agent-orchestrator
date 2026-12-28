@@ -414,8 +414,7 @@ class OperationTest {
             "useMemories":false,"expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.design@1","workflowReaderKey":"${"b".repeat(64)}","expectedDefaultAccountId":"device","workflowPanelKey":"key",
             "workflowPublisher":{"id":17,"login":"reviewer"}}}"""
         val guarded = launch.replace("codex", "claude-code").replace(":false,", """:false,"expectedApprovalMode":"auto",""")
-        assertTrue(operation("spawnSession", guarded).waitForProvider)
-        assertFalse(operation("spawnSession", launch).waitForProvider)
+        assertFalse(operation("spawnSession", guarded).standaloneLaunch)
         val sink = Buffer()
         operation("spawnSession", launch).upload!!.writeTo(sink)
         val payload = sink.readUtf8()

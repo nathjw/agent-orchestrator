@@ -527,7 +527,7 @@ func TestAndroidApprovalHistory(t *testing.T) {
 	ctx := t.Context()
 	h, _, driver := newEditHarnessWithOptions(t, false,
 		func(st *store.Store) chat.Store { return st },
-		func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "bypass-permissions")
+		func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "bypass-permissions", false)
 	first := completeTurn(t, h, "original", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 && s.Turns[0].State.Terminal() })
 	if got := h.conv.sentMessages()[0].Settings.Approval; got != "bypass-permissions" {
@@ -649,5 +649,30 @@ func TestAndroidLaunchModelPolicy(t *testing.T) {
 		WorkspacePath: t.TempDir(), Model: "haiku", Permissions: "auto", CheckLaunchApproval: true})
 	if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || len(driver.sentMessages()) != 0 {
 		t.Fatalf("unexpected model fallback: %v, %v", err, driver.sentMessages())
+	}
+}
+
+func TestAndroidLaunchProviderSwitch(t *testing.T) {
+	for _, guarded := range []bool{false, true} {
+		h, _, driver := newEditHarnessWithOptions(t, false,
+			func(st *store.Store) chat.Store { return st },
+			func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "auto", guarded)
+		if lastStart(driver).CheckLaunchApproval != guarded {
+			t.Fatal("initial guard missing")
+		}
+		driver.target = func(conv *fakeConversation) ports.ChatConversation {
+			caps := productionCaps()
+			caps[ports.ChatCapabilityConfigOptions] = true
+			conv.setCapabilities(caps)
+			return &policyDriver{fakeConversation: conv, options: []ports.ChatConfigOption{
+				{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+					Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+			}}
+		}
+		if err := h.svc.SwitchProvider(t.Context(), testSession, domain.ProviderSwitchRequest{
+			TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-model", Model: "haiku",
+		}); err != nil || lastStart(driver).CheckLaunchApproval {
+			t.Fatalf("switch after guarded=%t reused launch check or failed: %v", guarded, err)
+		}
 	}
 }

@@ -167,6 +167,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.configOptions = normalized
+	c.catalogRevision++
 	c.effortPending = false
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
@@ -180,6 +181,10 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.applyAcceptedConfigOptionLocked(id, value)
+}
+
+func (c *conversation) applyAcceptedConfigOptionLocked(id string, value ports.ChatConfigOptionValue) {
 	for i := range c.configOptions {
 		if c.configOptions[i].ID != id {
 			continue
@@ -208,6 +213,10 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 func (c *conversation) configOptionOffers(id, value string) (offered, known bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.configOptionOffersLocked(id, value)
+}
+
+func (c *conversation) configOptionOffersLocked(id, value string) (offered, known bool) {
 	for i := range c.configOptions {
 		option := &c.configOptions[i]
 		if option.ID != id || option.Type != ports.ChatConfigOptionSelect {

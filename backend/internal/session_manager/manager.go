@@ -1236,11 +1236,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				return domain.SessionRecord{}, 0, 0, ports.ErrChatPermissionModeUnsupported
 			}
 		}
-		// These providers can change permission modes after applying a model.
-		// Wait for confirmation before committing the creation receipt.
-		if cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2 {
-			cfg.Async = false
-		}
 	} else if mode == domain.SessionModeChat && m.chat != nil && cfg.AgentConfig.Permissions == "" &&
 		effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config).Permissions == "" {
 		// Auto is AO's generic default, not a provider capability. An agent
