@@ -55,6 +55,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 	const [, copy] = useDraft(composerView(scopeFor(next)));
 	const [editing, edit] = useState(false);
 	const [separating, separate] = useState(false);
+	const [occupied, markOccupied] = useState(false);
 	const [error, report] = useState("");
 	const [sending, lock] = useState(false);
 	const active = useRef<AbortController | null>(null);
@@ -121,6 +122,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		const prompt = draft.text;
 		const stale = () => signal.aborted || client.signal.aborted || currentDraft().text !== prompt;
 		report("");
+		markOccupied(false);
 		lock(true);
 		let submitted = false;
 		try {
@@ -167,15 +169,22 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 			}
 		} catch (cause) {
 			if (signal.aborted || client.signal.aborted) return;
-			const code = cause instanceof HostError ? cause.body?.code : undefined;
-			// A failed first turn can leave a terminated worker holding this request ID.
-			const reserved = code === "SPAWN_DELIVER_PROMPT_FAILED" || needsReceipt(cause);
-			if (submitted && code === "CLIENT_REQUEST_CONFLICT") {
+			if (submitted && cause instanceof HostError && cause.body?.code === "CLIENT_REQUEST_CONFLICT") {
 				const saved = currentAttempt();
 				if (saved) remember({ ...saved, conflict: true });
-			} else if (submitted && !attempt && !reserved) {
-				remember(undefined);
-				config.refresh();
+			} else if (submitted && !attempt && !needsReceipt(cause)) {
+				// Even a provider-specific rejection may leave a worker holding the ID.
+				// Only an exact, empty receipt releases this draft for editing.
+				const saved = currentAttempt();
+				const unused = await standaloneReceipt(client, id, undefined, signal).then(row => row === null, () => false);
+				if (signal.aborted || client.signal.aborted || saved !== currentAttempt()) return;
+				if (unused) {
+					remember(undefined);
+					config.refresh();
+				}
+			} else if (!attempt && cause instanceof HostError && cause.operation === "getStandaloneReceipt" && cause.status === 409) {
+				// An older draft can have an occupied ID without a saved request.
+				markOccupied(true);
 			}
 			if (!submitted && cause instanceof HostError && cause.status === 409 && cause.operation === "getStandaloneLaunch")
 				config.refresh();
@@ -200,10 +209,13 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 			action={{ label: "Chat settings", icon: <WorkspaceIcon name="settings" />, disabled: sending || !!attempt, run: () => edit(true) }} />
 		<div className="chat-start">
 			{status && <p role="status">{status}</p>}
-			{client && !sending && (attempt ? <>
-				<button className="secondary" disabled={lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
-				{(missing || lookup.error?.status === 409) && <button className="ghost" onClick={() => separate(true)}>Prepare separate draft</button>}
-			</> : (error || issue && !catalogue.loading && !config.loading) && <button className="secondary" onClick={refresh}>Refresh settings</button>)}
+			{client && !sending && <>
+				{attempt && <button className="secondary" disabled={lookup.loading} onClick={lookup.refresh}>Check original receipt</button>}
+				{(occupied || attempt && (missing || lookup.error?.status === 409)) &&
+					<button className="ghost" onClick={() => separate(true)}>Prepare separate draft</button>}
+				{!attempt && !occupied && (error || issue && !catalogue.loading && !config.loading) &&
+					<button className="secondary" onClick={refresh}>Refresh settings</button>}
+			</>}
 		</div>
 		<FileComposer client={client} handle={host.handle} scope={scope} disabled={blocked}
 			opening={{ editor, send, sending, locked: !!attempt, retry: !!attempt && !sending }} />

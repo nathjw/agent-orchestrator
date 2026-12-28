@@ -19,7 +19,7 @@ function paired(handle = "north") {
 	const host = { handle, label: handle, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle, generation: "1" };
 	const state = { writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
-		committed: "", reserved: "", failDelivery: false, defaultModel: "",
+		committed: "", reserved: "", failDelivery: "", defaultModel: "",
 		hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
 		release: () => {}, receiptSupport: true, login: false, saved: false };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -50,8 +50,8 @@ function paired(handle = "north") {
 			case "spawnStandalone":
 				state.writes.push(args.body);
 				if (state.failDelivery) {
-					state.reserved = args.body.clientRequestId;
-					return reply({ code: "SPAWN_DELIVER_PROMPT_FAILED" }, 409);
+					if (state.failDelivery !== "ACCOUNT_CHANGED") state.reserved = args.body.clientRequestId;
+					return reply({ code: state.failDelivery }, 409);
 				}
 				state.saved = Object.values(phone.get(handle) ?? {}).some(value => JSON.parse(value)?.body?.clientRequestId === args.body.clientRequestId);
 				state.release = () => { state.committed = args.body.clientRequestId; reply({ session: row }, 201); };
@@ -114,16 +114,16 @@ it("checks exact receipts, retries only an identical upload and never creates a 
 	expect(state.operations.filter(op => /^(send|create|spawnSession|stage|getTask|listTaskGroups)/.test(op))).toEqual([]);
 });
 
-it("recovers a reserved ID after a rejected first turn without resending on restoration or separation", async () => {
+it.each(["SPAWN_DELIVER_PROMPT_FAILED", "CHAT_CONTROLLER_NOT_READY"])("recovers a reserved ID after %s", async code => {
 	const { state, view } = paired();
-	state.failDelivery = true;
+	state.failDelivery = code;
 	const first = render(view);
 	await compose("Keep this message");
 	await send();
 	await screen.findByText(/hasn’t finished/);
 	expect(button("Retry first message")).toBeDisabled();
 	first.unmount();
-	state.failDelivery = false;
+	state.failDelivery = "";
 	render(view);
 	fireEvent.click(button("General Chat"));
 	header("New chat");
@@ -136,6 +136,32 @@ it("recovers a reserved ID after a rejected first turn without resending on rest
 	await waitFor(() => expect(state.writes).toHaveLength(2));
 	expect(state.writes[1].clientRequestId).not.toBe(state.reserved);
 	expect(state.writes[1].prompt).toBe("Keep this message");
+});
+
+it("allows separation when preflight finds an incomplete ID without a saved request", async () => {
+	const { state, view } = paired();
+	state.incomplete = true;
+	render(view);
+	await compose("Orphaned draft");
+	await send();
+	fireEvent.click(await screen.findByRole("button", { name: "Prepare separate draft" }));
+	fireEvent.click(button("Prepare draft"));
+	expect(field()).toHaveValue("Orphaned draft");
+	expect(state.writes).toHaveLength(0);
+	expect(state.opened).toBe(false);
+});
+
+it("unlocks settings after the host rejects a launch without reserving the ID", async () => {
+	const { state, view } = paired();
+	state.failDelivery = "ACCOUNT_CHANGED";
+	render(view);
+	await compose();
+	await send();
+	await screen.findByText(/Check the account/);
+	expect(state.operations.filter(op => op === "getStandaloneReceipt")).toHaveLength(2);
+	expect(button("Chat settings")).toBeEnabled();
+	expect(field()).toHaveValue("Same title");
+	expect(state.writes).toHaveLength(1);
 });
 
 it("sends the concrete default model without touching the picker", async () => {
