@@ -1113,6 +1113,11 @@ func (s *Service) observeHeldQueueWork(ctx context.Context, w domain.Coordinatio
 			return err
 		}
 	}
+	// A saved continuation owns the result even while the original
+	// interrupted turn remains held.
+	if linked, err := s.forwardContinuation(ctx, w); err != nil || linked {
+		return err
+	}
 	if w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" &&
 		(w.Phase == "dispatching" || w.Phase == "running") && !workflowAgent(w) {
 		_, err := s.observeChat(ctx, w)

@@ -244,7 +244,7 @@ func resumeAdoption(t *testing.T, h *harness) domain.SessionRecord {
 }
 
 func TestImplementationAdoptionQueue(t *testing.T) {
-	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "stop start", "active pause", "lead turn", "pending wake", "deferred merge", "paused lane"} {
+	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "stop start", "active pause", "lead turn", "linked turn", "pending wake", "deferred merge", "paused lane"} {
 		t.Run(mode, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
@@ -259,8 +259,13 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			i, ok, err := h.Store.ClaimWorkQueueItem(ctx, "project", "attempt", "dispatch", h.now)
 			must(t, err)
 			require.True(t, ok)
-			unbindQueueFixture(h, i.ID)
-			require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
+			linked := mode == "linked turn"
+			pendingLead := linked || mode == "lead turn"
+			pendingWake := pendingLead || mode == "pending wake"
+			if !linked {
+				unbindQueueFixture(h, i.ID)
+				require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
+			}
 			key := domain.WorkQueueLeadRequestID(i.ID)
 			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, CreatedAt: h.now})
 			must(t, err)
@@ -283,11 +288,18 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, err)
 			must(t, h.Store.BindTurnToProvider(ctx, "turn", "turn", h.now))
 			must(t, h.Store.AcceptCoordinationChatTurn(ctx, key, "turn", h.now))
-			must(t, h.Store.SettleTurn(ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
-			if mode != "lead turn" {
+			if linked {
+				// Build the saved link before simulating an upgrade. An unbound
+				// item can no longer reserve a new continuation.
+				completeLeadReplacement(t, h, i, queue.Generation)
+				unbindQueueFixture(h, i.ID)
+			} else {
+				must(t, h.Store.SettleTurn(ctx, conv.ID, "turn", domain.TurnStateCompleted, "", h.now))
+			}
+			if !pendingLead {
 				must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "", "", h.now))
 			}
-			if mode != "lead turn" && mode != "pending wake" {
+			if !pendingWake {
 				must(t, coordination.New(coordination.Deps{Store: h.Store}).Process(ctx, key))
 			}
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
@@ -306,7 +318,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				must(t, h.Store.SetWorkQueueLanePaused(ctx, i.ProjectID, i.LaneID, true))
 			}
 			switch mode {
-			case "shutdown", "stop", "stop start", "active pause", "lead turn", "pending wake", "deferred merge", "paused lane":
+			case "shutdown", "stop", "stop start", "active pause", "lead turn", "linked turn", "pending wake", "deferred merge", "paused lane":
 				// The previous daemon advanced the intent generation and paused even idle leads.
 				queue, err = h.Store.AdvanceWorkQueueEpoch(ctx, i.ProjectID, h.now)
 				must(t, err)
@@ -331,8 +343,8 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 					must(t, err)
 					must(t, workqueue.New(workqueue.Deps{Store: h.Store}).PrepareShutdown(ctx))
 				}
-				if mode == "lead turn" || mode == "pending wake" {
-					reconcilePausedLead(t, h, key, mode)
+				if pendingWake {
+					reconcilePausedLead(t, h, key, pendingLead)
 				}
 				if mode == "deferred merge" {
 					pr := readyPR(h, &observedSessions{}, 1, "A")
@@ -407,9 +419,17 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				require.False(t, paused)
 				works, err := h.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
 				must(t, err)
-				require.Len(t, works, 1)
+				if linked {
+					require.Len(t, works, 2)
+					require.True(t, strings.HasPrefix(works[1].ID, "queue-resume-"))
+					require.Equal(t, "replacement", works[1].TargetTurnID)
+					require.Equal(t, works[1].TargetTurnID, works[0].TargetTurnID)
+					require.Equal(t, "continued result", works[0].ResultExcerpt)
+				} else {
+					require.Len(t, works, 1)
+					require.Equal(t, "turn", works[0].TargetTurnID)
+				}
 				require.Equal(t, key, works[0].ID)
-				require.Equal(t, "turn", works[0].TargetTurnID)
 				require.Equal(t, "completed", works[0].Outcome)
 			} else {
 				must(t, h.Store.AdoptImplementation(ctx, c))
@@ -479,7 +499,34 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 	}
 }
 
-func reconcilePausedLead(t *testing.T, h *harness, key, mode string) {
+func completeLeadReplacement(t *testing.T, h *harness, i domain.WorkQueueItem, generation int64) {
+	t.Helper()
+	ctx := h.ctx
+	must(t, h.Store.SettleTurn(ctx, "chat", "turn", domain.TurnStateInterrupted, "", h.now))
+	h.now = h.now.Add(time.Second)
+	co := coordination.New(coordination.Deps{Store: h.Store, Now: func() time.Time { return h.now }})
+	lead, err := co.Get(ctx, domain.WorkQueueLeadRequestID(i.ID))
+	must(t, err)
+	created, err := co.ContinueQueueWork(ctx, i.ID, generation, lead)
+	must(t, err)
+	require.True(t, created)
+	key, found, err := h.Store.WorkQueueContinuation(ctx, lead.ID)
+	must(t, err)
+	require.True(t, found)
+	_, err = h.Store.BeginCoordinationDispatch(ctx, key, domain.SessionModeChat, "", h.now)
+	must(t, err)
+	_, err = h.Store.AppendUserMessage(ctx, "chat", i.LeadSessionID, "gen", domain.ConversationMessage{
+		ID: "resume", Origin: domain.MessageOriginAutomation, ClientMessageID: domain.CoordinationWorkDeliveryID(key),
+		Text: "Continue", SenderSessionID: string(i.OrchestratorID),
+	}, "replacement", h.now)
+	must(t, err)
+	must(t, h.Store.BindTurnToProvider(ctx, "replacement", "replacement", h.now))
+	must(t, h.Store.AcceptCoordinationChatTurn(ctx, key, "replacement", h.now))
+	must(t, h.Store.SettleTurn(ctx, "chat", "replacement", domain.TurnStateCompleted, "", h.now))
+	must(t, h.Store.FinishCoordinationWork(ctx, key, "completed", "continued result", "", h.now))
+}
+
+func reconcilePausedLead(t *testing.T, h *harness, key string, pendingLead bool) {
 	t.Helper()
 	h.restart()
 	ctx := h.ctx
@@ -493,7 +540,7 @@ func reconcilePausedLead(t *testing.T, h *harness, key, mode string) {
 	must(t, err)
 	require.True(t, held)
 	require.Equal(t, "pending", lead.WakeState)
-	if mode == "lead turn" {
+	if pendingLead {
 		require.Equal(t, "running", lead.Phase)
 	} else {
 		require.Equal(t, "finished", lead.Phase)
