@@ -6,6 +6,8 @@ import { taskRoute, useLive, useWriteState } from "./discovery";
 import { local, validateSelection, type FileEntry } from "./files";
 import { ScreenHeader } from "./Header";
 import type { Host } from "./hosts";
+import { LaunchApproval } from "./LaunchApproval";
+import { launchPolicy, readLaunchModes, useLaunchModes } from "./launchPolicy";
 import { MemorySwitch } from "./LaunchMemories";
 import type { Navigation } from "./Shell";
 import { chatAgents, chatOptions, chatSelection, checkReadiness, checkStandalone, openingBody,
@@ -23,7 +25,7 @@ const scopeFor = (instance: string): StandaloneScope =>
 	({ project: "", owner: "standalone", kind: "standalone", draft: "first", version: "1", instance });
 const label = (id: string) => id ? getAgentIdentity(id).label : "Choose agent";
 
-function explain(error: unknown) {
+function explain(error: unknown, policy?: string) {
 	if (error instanceof HostError) {
 		if (error.unsupported || error.status === 404 && error.operation === "getStandaloneLaunch")
 			return "Update AO on the host to start a new chat. Existing chats are still available.";
@@ -32,7 +34,7 @@ function explain(error: unknown) {
 				"Couldn’t verify this chat and its recipient. Check General Chat on the host.";
 		if (/ACCOUNT|AUTH/.test(error.body?.code ?? "")) return "Check the account and sign-in on the host.";
 	}
-	return problem(error);
+	return problem(error, policy);
 }
 
 export function NewChat(props: Props) {
@@ -71,6 +73,9 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		(api, signal) => chatOptions(api, worker, signal), { watch: false });
 	const options = installed && config.verified ? config.value : undefined;
 	const selection = options && chatSelection(settings, options);
+	const modes = useLaunchModes(options ? client : undefined, "", worker, settings.account || selection?.login?.id,
+		settings.model || selection?.selected?.id);
+	const policy = launchPolicy(worker, settings.approval, modes.offer);
 	useLayoutEffect(() => {
 		if (attempt || sending) return;
 		if (!worker && agents.length) {
@@ -83,6 +88,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		report("");
 		catalogue.refresh();
 		config.refresh();
+		modes.refresh();
 	}
 	function finish(row?: Session) {
 		const latest = currentDraft();
@@ -110,7 +116,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 	const missing = verified && lookup.value === null;
 	const issue = catalogue.error ? explain(catalogue.error) : catalogue.loading || !catalogue.value ? "Checking Chat agents…" :
 		!installed ? "Choose an installed Chat agent in Settings or configure one on the host." :
-		config.error ? explain(config.error) : !options || config.loading ? "Checking agent settings…" : selection?.issue;
+		config.error ? explain(config.error) : !options || config.loading ? "Checking agent settings…" : selection?.issue || policy.issue;
 	const changed = attempt && (draft.text !== attempt.body.prompt || JSON.stringify(files.filter(local).map(f => f.id)) !== JSON.stringify(attempt.ids));
 	const blocked = !!issue || !!attempt && (!missing || !!changed) || typeof settings.useMemories !== "boolean";
 	async function send() {
@@ -133,17 +139,28 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				return;
 			}
 			await validateSelection(address, files);
-			const body = openingBody(id, prompt, settings, options);
+			const body = openingBody(id, prompt, settings, options, policy);
 			const fresh = await chatOptions(client, worker, signal);
-			const request = { body, ids: files.map(f => f.id) };
-			if (JSON.stringify(body) !== JSON.stringify(openingBody(id, prompt, settings, fresh)) ||
+			if (!await checkReadiness(client, fresh, settings, signal)) {
+				report("Check installation and sign-in for " + label(worker) + " on the host, or choose another agent.");
+				return;
+			}
+			const checked = launchPolicy(worker, settings.approval, await readLaunchModes(client, worker, signal));
+			if (checked.issue || policy.identity !== checked.identity || attempt?.policy && attempt.policy !== checked.identity) {
+				modes.refresh();
+				report(checked.issue || "Approval policy changed. Check " + policy.summary + " in Settings before sending.");
+				return;
+			}
+			const refreshed = openingBody(id, prompt, settings, fresh, checked);
+			if (attempt && !attempt.policy) {
+				delete body.expectedApprovalMode;
+				delete refreshed.expectedApprovalMode;
+			}
+			const request = { body, ids: files.map(f => f.id), policy: attempt && !attempt.policy ? undefined : checked.identity };
+			if (JSON.stringify(body) !== JSON.stringify(refreshed) ||
 				attempt && JSON.stringify(request) !== JSON.stringify(attempt)) {
 				config.refresh();
 				report("Launch settings changed. Check Settings before sending.");
-				return;
-			}
-			if (!await checkReadiness(client, fresh, settings, signal)) {
-				report("Check installation and sign-in for " + label(worker) + " on the host, or choose another agent.");
 				return;
 			}
 			if (stale()) return;
@@ -160,7 +177,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				return;
 			}
 			submitted = true;
-			const response = await client.write("spawnStandalone", { scope, ...request, retained: [] }, guard, signal);
+			const response = await client.write("spawnStandalone", { scope, body, ids: request.ids, retained: [] }, guard, signal);
 			if (signal.aborted || client.signal.aborted) return;
 			try {
 				remember({ ...request, acknowledged: checkStandalone(response.body.session, body) });
@@ -180,7 +197,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				if (signal.aborted || client.signal.aborted || saved !== currentAttempt()) return;
 				if (unused) {
 					remember(undefined);
-					config.refresh();
+					refresh();
 				}
 			} else if (!attempt && cause instanceof HostError && cause.operation === "getStandaloneReceipt" && cause.status === 409) {
 				// An older draft can have an occupied ID without a saved request.
@@ -188,7 +205,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 			}
 			if (!submitted && cause instanceof HostError && cause.status === 409 && cause.operation === "getStandaloneLaunch")
 				config.refresh();
-			report(explain(cause));
+			report(explain(cause, policy.summary));
 		} finally {
 			guard.dispose();
 			active.current = null;
@@ -223,9 +240,11 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		{editing && <Sheet title="Chat settings" subtitle={host.label} close={() => edit(false)}>
 			<div className="work-grid">
 				<Choice label="Agent" wide value={worker} rows={agents.map(a => [a.id, label(a.id)])}
-					change={worker => { report(""); if (known(worker)) change({ ...initial, worker, useMemories: false }); }} />
+					change={worker => { report(""); if (known(worker)) change({ ...initial, worker, approval: settings.approval, useMemories: false }); }} />
 				<ProviderFields settings={settings} options={options} showAccount={worker === "codex" || worker === "claude-code"}
 					model={selection?.selected} patch={patch => { report(""); change({ ...settings, ...patch }); }} />
+				<LaunchApproval policy={policy} recipient="General Chat" refresh={refresh}
+					change={approval => { report(""); change({ ...settings, approval }); }} />
 				<MemorySwitch choice={options?.memory ?? { note: "Check host availability." }} enabled={settings.useMemories === true}
 					change={useMemories => { report(""); change({ ...settings, useMemories }); }} />
 			</div>

@@ -25,7 +25,8 @@ function fixture(initial?: string) {
 	const panel = { active: true, key: "panel", matches: true, reviewers: defaults.reviewers };
 	const session = { id: "lab-9", projectId: "lab", kind: "worker", mode: "chat", prs: [], createdAt: "1", updatedAt: "2" };
 	const catalog = { agentId: agent.id, customModelEntry: "none", models: [{ id: "survey", label: "Survey", efforts: ["low"] }] };
-	const state = { automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
+	const state = { modes: ["default", "auto", "accept-edits", "bypass-permissions"], modeStatus: 200,
+		automation: undefined as typeof policies | undefined, merge: false, eligibility: { implementationReview: true, autoMerge: true },
 		capabilities: { launchInputs: true, launchChecks: true }, agent, defaults, panel, catalog, session, noReceipt: false, receiptOffline: false, apiKey: false, storageFailure: false, incompatible: false, incomplete: false, timeout: false,
 		hold: "", release: undefined as (() => void) | undefined,
 		saved: initial, modelError: false, missing: false, retired: false, legacy: false, signedIn: true, rejected: false,
@@ -53,6 +54,8 @@ function fixture(initial?: string) {
 		], examples: [definition], templates: [definition] });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return reply({ agents: [agent, { ...agent, id: "claude-code" }] });
 		if (op === "listTaskGroups") return reply({ groups: [] });
+		if (op === "listChatPermissionModes") return reply({ launchApprovalCheck: true,
+			agents: state.modes.length ? [{ agent: req.args.agents, modes: state.modes }] : [] }, state.modeStatus);
 		if (op === "getAgentModels") return state.modelError ? reply({}, 502) : reply(catalog);
 		if (op === "listAgentAccounts") return reply({ accounts: [{ id: "a", default: true, provider: "codex", device: state.apiKey, loggedIn: state.apiKey, signedIn: state.signedIn }] });
 		if (op === "previewWorkflow") {
@@ -402,7 +405,7 @@ it("waits for acknowledgement before sending the recorded request", async () => 
 	expect(writes()).toHaveLength(0);
 	state.acknowledge!();
 	const saved = JSON.parse(state.saved!).entries.find(([key]: [string]) => key.includes("intentId"))[1];
-	expect(saved).toEqual({ id: expect.any(String), hash: expect.any(String), draft: expect.any(String), version: 2 });
+	expect(saved).toEqual({ id: expect.any(String), hash: expect.any(String), draft: expect.any(String), version: 2, policy: expect.stringContaining("project") });
 	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
 	expect(writes()[0].args.body).toMatchObject({ clientRequestId: saved.id });
 });
@@ -1071,4 +1074,111 @@ it.each(["Open task", "Close Task started"])("preserves a file imported during a
 	expect(brief()).toHaveValue("Compare routes");
 	expect(JSON.parse(phone.get("home")![legacyKey("files")])).toEqual([file]);
 	expect(writes()).toHaveLength(1);
+});
+
+async function editApproval() {
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	fireEvent.click(await sheet().findByRole("button", { name: /^Approval policy/ }));
+}
+
+it("preserves a reviewed choice if the host withdraws it and requires another review", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.automation = policies;
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await prepare(true);
+	fireEvent.click(button("Edit"));
+	await editApproval();
+	fireEvent.click(screen.getByRole("radio", { name: /^Ask for approval/ }));
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	expect(await screen.findByRole("checkbox")).not.toBeChecked();
+	fireEvent.click(screen.getByRole("checkbox"));
+	state.modes = ["default", "auto"];
+	fireEvent.click(button("Start task"));
+	fireEvent.click(await screen.findByRole("button", { name: /^Fix Approval policy.*Ask for approval/ }));
+	expect(brief().value).toBe("Compare routes");
+	expect(writes()).toHaveLength(0);
+	fireEvent.click(await sheet().findByRole("button", { name: /^Approval policy.*Unconfirmed/ }));
+	expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+	fireEvent.click(screen.getByRole("radio", { name: /^Project default/ }));
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	fireEvent.click(await screen.findByRole("checkbox"));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()).toHaveLength(1);
+	expect(writes()[0].args.body).toMatchObject({ accountId: "a", workflowRef: "lab.design@2", workflowPublisher: state.publisher,
+		expectedApprovalMode: "auto", useMemories: true, expectedMemoryKey: available.key, autoMerge: false });
+	expect(writes()[0].args.body).not.toHaveProperty("approvalMode");
+});
+
+it("keeps an explicit grant scoped to a single restored draft and reconciles a lost response", async () => {
+	const first = fixture();
+	const editor = render(first.view);
+	await prepare();
+	fireEvent.click(button("Edit"));
+	await editApproval();
+	fireEvent.click(screen.getByRole("radio", { name: /^Full access/ }));
+	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).toContain('"mode":"default"'));
+	editor.unmount();
+	const next = fixture();
+	next.state.timeout = true;
+	render(next.view);
+	await waitFor(() => expect(button("Review & start")).toBeEnabled());
+	fireEvent.click(button("Review & start"));
+	await screen.findByText("Full access");
+	const start = button("Start task");
+	act(() => { start.click(); start.click(); });
+	await waitFor(() => expect(next.replace).toHaveBeenCalledOnce());
+	expect(next.writes()).toHaveLength(1);
+	expect(next.writes()[0].args.body).toMatchObject({ approvalMode: "default", expectedApprovalMode: "default", useMemories: false });
+	expect(phone.get("home")?.[legacyKey("settings")]).toBeUndefined();
+});
+
+it("keeps an older host's ordinary inherited launch unmodified", async () => {
+	const { view, state, writes, replace } = fixture();
+	state.modeStatus = 501;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).not.toHaveProperty("approvalMode");
+	expect(writes()[0].args.body).not.toHaveProperty("expectedApprovalMode");
+});
+
+it("replays a pre-policy version 2 attempt byte-for-byte through two empty-receipt retries", async () => {
+	const first = fixture();
+	first.state.modeStatus = 501;
+	first.state.timeout = first.state.noReceipt = true;
+	const original = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	const request = first.writes()[0].args;
+	expect(request.body).not.toHaveProperty("expectedApprovalMode");
+	original.unmount();
+	const workspace = JSON.parse(first.state.saved!);
+	const intent = workspace.entries.find(([key]: [string]) => key.includes("intentId"))[1];
+	expect(intent.version).toBe(2);
+	delete intent.policy;
+	let saved = JSON.stringify(workspace);
+	for (let retry = 0; retry < 2; retry++) {
+		const next = fixture(saved);
+		next.state.timeout = next.state.noReceipt = true;
+		const editor = render(next.view);
+		await screen.findByText(/No receipt yet/);
+		await waitFor(() => expect(button("Review retry")).toBeEnabled());
+		fireEvent.click(button("Review retry"));
+		await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
+		fireEvent.click(button("Retry identical request"));
+		await waitFor(() => expect(next.writes().map(r => r.args)).toEqual([request]));
+		await screen.findByText(/No receipt yet/);
+		await waitFor(() => expect(button("Review retry")).toBeEnabled());
+		editor.unmount();
+		saved = next.state.saved!;
+	}
+	expect(JSON.parse(saved).entries.find(([key]: [string]) => key.includes("intentId"))[1]).toEqual(intent);
 });

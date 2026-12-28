@@ -634,6 +634,41 @@ returns 404 and an archived project returns 409 on preview. Neither falls back
 to standalone. A missing memory field or an unimplemented route (404 or 501)
 means the capability is unknown. Keep the draft and never infer consent.
 
+##### Approval policy for one launch
+
+Choose **Approval policy** under **Settings → Agent** in New task or under
+**Chat settings** before the first General Chat message. **Project default**
+uses the reviewed worker permissions. **Agent default** uses the standalone
+Chat default. Desktop's local preferences stay on Desktop.
+
+Read `listChatPermissionModes` at `GET /agents/chat/permission-modes?agents=codex`
+for the selected harness. An omitted entry can mean readiness is pending.
+The editor checks up to ten times, three seconds apart. A missing route on an
+older host still allows the unchanged inherited request.
+
+An override sends `approvalMode` on the original upload. Inheritance omits it.
+A native-only harness needs explicit `default`. Codex Full access and a
+bypass-only offer require an explicit choice. When the catalog advertises
+`launchApprovalCheck`, include `expectedApprovalMode` to check the effective
+policy after upload. The phone can receive the task receipt while project
+Setup and provider startup run in the background. The queued opening stays
+blocked if the provider cannot apply the reviewed policy at startup or first
+dispatch. The session keeps this check across Retry start and reconnect until
+the first successful dispatch. A confirmed replacement policy can unblock a
+refused opening without sending it. No choice changes project defaults.
+
+Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
+`TestAndroidLaunchPolicy` checks the first driver send and receipt replay.
+`TestAndroidLaunchModelPolicy` checks a provider dropping Auto at startup.
+`TestAndroidLaunchACP` covers an acknowledged mode change and withdrawal before
+dispatch. `TestAndroidLaunchProviderSwitch` and `TestAndroidLaunchSlowSetup`
+cover later Desktop switches and Setup outliving the phone connection.
+`TestAndroidLaunchRetry` and `TestAndroidLaunchReconnect` exercise recovery
+with a pending opening in SQLite, including a failed provider switch.
+`TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed` verifies
+that a missing transcript can be replaced without allowing an unconfirmed
+fallback on the new provider session.
+
 ##### Direct Implementation review and merge
 
 On the paired device connection, `getTaskLaunch` advertises support with

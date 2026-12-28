@@ -134,10 +134,10 @@ jobs:
         run: cd backend && go test ./internal/httpd/controllers ./internal/storage/sqlite/store -run '^TestSwitchToImplementation'
       - name: Check chat and queue contracts
         run: |
-          (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/adapters/chatdriver/claudeacp ./internal/adapters/chatdriver/persistenthost ./internal/session_manager -run '^Test(ClaudeSessionModeUsesAdapterModeIDs|ReviewerModelSettingsStayWithReviewOwner|Android(ApprovalPolicy|ApprovalHistory|ApprovalStaleCatalog|ApprovalRecipients|ApprovalDesktopEdit|ApprovalProviderFailure|ApprovalReconnect|ClaudeNativeReset|ProviderApproval|ModelEffort|TeamModelEffort|ProviderModelEffort|ProviderSelection|PendingEffort|EarlyEffort|ReconnectModelEffort|LiveDefaultModelEffort|DefaultModelEffort|PlanModelEffort|FreshPlanModelEffort|PinnedModelEffort|ClaudeModelOption|ModelOptionDispatch|SteerSnapshot|ReviewedPromotion|ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|CodexColdResumeStatesPlanModeOnTheNextTurn|HostReconnectsSameProviderAndReplaysDetachedOutput|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+          (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/adapters/chatdriver/claudeacp ./internal/adapters/chatdriver/persistenthost ./internal/session_manager -run '^Test(ACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed|ClaudeSessionModeUsesAdapterModeIDs|ReviewerModelSettingsStayWithReviewOwner|Android(LaunchModelPolicy|LaunchACP|LaunchProviderSwitch|LaunchSlowSetup|LaunchRetry|LaunchReconnect|ApprovalPolicy|ApprovalHistory|ApprovalStaleCatalog|ApprovalRecipients|ApprovalDesktopEdit|ApprovalProviderFailure|ApprovalReconnect|ClaudeNativeReset|ProviderApproval|ModelEffort|TeamModelEffort|ProviderModelEffort|ProviderSelection|PendingEffort|EarlyEffort|ReconnectModelEffort|LiveDefaultModelEffort|DefaultModelEffort|PlanModelEffort|FreshPlanModelEffort|PinnedModelEffort|ClaudeModelOption|ModelOptionDispatch|SteerSnapshot|ReviewedPromotion|ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|CodexColdResumeStatesPlanModeOnTheNextTurn|HostReconnectsSameProviderAndReplaysDetachedOutput|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
           (cd backend && go test ./internal/storage/sqlite -run '^TestConversationApprovalUpgrade$')
           (cd backend && go test ./internal/service/chat -run '^TestQueuedEditAttachmentChanges$/^image_only$')
-          (cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|StandaloneReceiptAfterSwitch|TaskAutomation|TaskAutomationScope|LaunchControl|LaunchMemories|TaskMemoryChoice|ApprovalContract|ModelEffortContract|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
+          (cd backend && go test ./internal/httpd -run '^TestAndroid(LaunchPolicy|StandaloneLaunch|StandaloneReceiptAfterSwitch|TaskAutomation|TaskAutomationScope|LaunchControl|LaunchMemories|TaskMemoryChoice|ApprovalContract|ModelEffortContract|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
           (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
       - &android-report
         name: Retain only synthetic screens and numeric test reports
@@ -183,7 +183,15 @@ jobs:
       - &android-sdk
         name: Install Android SDK packages
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
+          set -o pipefail
+          sdk=("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+               platform-tools emulator "system-images;android-35;google_apis;x86_64")
+          log="$RUNNER_TEMP/android-sdk.log"
+          if ! "${sdk[@]}" 2>&1 | tee "$log"; then
+            grep -Fq 'System Image: Error on ZipFile unknown archive' "$log" || exit 1
+            echo "Retrying Android SDK installation once after an unreadable system image archive"
+            "${sdk[@]}"
+          fi
       - &kvm
         run: sudo chown "$USER" /dev/kvm
       - name: Build and test debug APK during emulator startup, then check pairing

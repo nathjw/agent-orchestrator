@@ -93,6 +93,12 @@ class OperationTest {
             mapOf("value" to "auto", "permissionMode" to "auto"), mapOf("value" to "acceptEdits", "permissionMode" to "accept-edits")))
         val response = mapOf("approvalPolicy" to policy, "options" to listOf(option))
         pick.approval!!.check(response)
+        val pending = mapOf("approvalPolicy" to policy + mapOf("approvalMode" to "default", "approvalModes" to listOf("default"),
+            "approvalModeLimits" to mapOf("confirmationRequired" to true, "requested" to "auto", "unavailable" to listOf("auto"))),
+            "options" to listOf(option + mapOf("currentValue" to "default",
+                "choices" to listOf(mapOf("value" to "default", "permissionMode" to "default")))))
+        operation(name, args.replace("acceptEdits", "default")).approval!!.check(pending)
+        assertThrows(Failure::class.java) { pick.approval.check(pending) }
         for (bad in listOf(response + ("options" to emptyList<Any>()), response + ("approvalPolicy" to policy + ("sessionId" to "other")),
             response + ("options" to listOf(option + ("currentValue" to "plan"))),
             response + ("options" to listOf(option + ("currentValue" to "acceptEdits"))),
@@ -323,6 +329,34 @@ class OperationTest {
     private val standalone = """{"scope":{"project":"","owner":"standalone","instance":"first","draft":"first","kind":"standalone","version":"1"},
             "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Compare","clientRequestId":"first","useMemories":false}}"""
 
+    @Test fun approvalCatalogAndUploadUseOnlyMappedChatModes() {
+        val op = "listChatPermissionModes"
+        val read = operation(op, """{"agents":"codex"}""")
+        assertNull(read.post)
+        assertEquals("/api/v1/agents/chat/permission-modes", read.url.encodedPath)
+        assertEquals("agents=codex", read.url.query)
+        for (bad in listOf("codex,claude-code", "", "codex&other", "../codex", "unknown"))
+            assertThrows(Exception::class.java) { operation(op, """{"agents":"$bad"}""") }
+        assertThrows(Exception::class.java) { operation(op, """{"agents":"codex","url":"other"}""") }
+        val agent = requireNotNull(read.launchAgent)
+        checkLaunchModes(agent, mapOf("agents" to emptyList<String>()))
+        val row = mapOf("agent" to "codex", "modes" to listOf("default"))
+        checkLaunchModes(agent, mapOf("agents" to listOf(row)))
+        for (bad in listOf(listOf(row, row), listOf(row + ("agent" to "claude-code")),
+            listOf(row + ("modes" to listOf("plan"))), listOf(row + ("modes" to listOf("auto", "auto")))))
+            assertThrows(Failure::class.java) { checkLaunchModes(agent, mapOf("agents" to bad)) }
+        for (mode in listOf("default", "accept-edits", "auto", "bypass-permissions")) {
+            val sink = Buffer()
+            val launch = standalone.replace("false", """false,"approvalMode":"$mode","expectedApprovalMode":"$mode" """)
+            operation("spawnStandalone", launch).upload!!.writeTo(sink)
+            assertEquals(mode, (json.fromJson(sink.readUtf8()) as Map<*, *>)["approvalMode"])
+        }
+        for (bad in listOf("1", "true", "null", "{}", "\"manual\"", "\"auto\",\"expectedApprovalMode\":\"default\""))
+            assertThrows(Exception::class.java) {
+                operation("spawnStandalone", standalone.replace("false", """false,"approvalMode":$bad """))
+            }
+    }
+
     @Test fun standaloneWaitsForColdStartBeforeResponseHeaders() {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
@@ -385,6 +419,8 @@ class OperationTest {
             "ids":[],"retained":[],"body":{"harness":"codex","prompt":"Check","clientRequestId":"phone","taskType":"implementation",
             "useMemories":false,"expectedLaunchKey":"${"a".repeat(64)}","workflowRef":"team.design@1","workflowReaderKey":"${"b".repeat(64)}","expectedDefaultAccountId":"device","workflowPanelKey":"key",
             "workflowPublisher":{"id":17,"login":"reviewer"}}}"""
+        val guarded = launch.replace("codex", "claude-code").replace(":false,", """:false,"expectedApprovalMode":"auto",""")
+        assertFalse(operation("spawnSession", guarded).standaloneLaunch)
         val sink = Buffer()
         operation("spawnSession", launch).upload!!.writeTo(sink)
         val payload = sink.readUtf8()

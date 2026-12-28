@@ -6758,6 +6758,7 @@ export interface components {
         };
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
+            launchApprovalCheck?: boolean;
         };
         ChatReviewedPrompt: {
             messageId: string;
@@ -7519,6 +7520,7 @@ export interface components {
             turnId?: string;
         };
         ConversationApprovalLimits: {
+            confirmationRequired?: boolean;
             model: string;
             requested?: string;
             unavailable: string[];
@@ -10501,6 +10503,8 @@ export interface components {
             displayNameExplicit?: boolean;
             effort?: string;
             effortOverride?: boolean;
+            /** @enum {string} */
+            expectedApprovalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             /** @description Require this new-session default account, including a CLI login. Exclusive with accountId. */
             expectedDefaultAccountId?: string;
             /** @description Require the reviewed project worker and review defaults at launch. */

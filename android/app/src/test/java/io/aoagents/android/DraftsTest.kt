@@ -150,7 +150,16 @@ class DraftsTest {
         assertThrows(IllegalArgumentException::class.java) {
             registry.draft(patch(session, 3, mapOf(key to value.replace("first", "second"))))
         }
-        assertEquals(copy, open(HostRegistry(store))["entries"])
+        assertThrows(IllegalArgumentException::class.java) {
+            registry.draft(patch(session, 4, mapOf(key to value.replace("Hello", """Hello","approvalMode":"plan"""))))
+        }
+        val setting = key.replace("form", "settings")
+        assertThrows(IllegalArgumentException::class.java) {
+            registry.draft(patch(session, 5, mapOf(setting to """{"approval":{"harness":"codex","mode":true}}""")))
+        }
+        val choice = """{"approval":{"harness":"codex","mode":"accept-edits"}}"""
+        registry.draft(patch(session, 6, mapOf(setting to choice)))
+        assertEquals(copy + (setting to choice), open(HostRegistry(store))["entries"])
     }
 
     @Test fun limitsAndNonReferenceFileDataFailWithoutEvictingThePreviousDraft() {

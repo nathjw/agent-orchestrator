@@ -56,9 +56,9 @@ export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
 	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]>;
 		autoReview?: NonNullable<Schema["SpawnSessionRequest"]["autoReview"]> } &
-	Pick<Schema["SpawnSessionRequest"], "autoMerge" | "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
+	Pick<Schema["SpawnSessionRequest"], "approvalMode" | "expectedApprovalMode" | "autoMerge" | "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
-export type StandaloneBody = Pick<LaunchBody, "prompt" | "clientRequestId" | "harness" | "useMemories" |
+export type StandaloneBody = Pick<LaunchBody, "approvalMode" | "expectedApprovalMode" | "prompt" | "clientRequestId" | "harness" | "useMemories" |
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
 interface FileWrites {
@@ -122,6 +122,7 @@ interface Reads {
 	getAgentReadiness: Record<string, never>;
 	ensureAgentReadiness: Required<Pick<Schema["EnsureAgentReadinessRequest"], "agentIds">>;
 	listAgentAccounts: Record<string, never>;
+	listChatPermissionModes: { agents: LaunchBody["harness"] };
 	getAgentModels: Path<"getAgentModels">;
 	getWorkflowCatalogue: Path<"getWorkflowCatalogue">;
 	previewWorkflow: Path<"editWorkflow"> & Pick<Schema["WorkflowLaunchCheck"], "fileCount" | "promptProvided"> &
@@ -189,7 +190,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
+			!["listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
 	}
 }
 

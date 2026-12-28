@@ -950,6 +950,7 @@ type fakeAgent struct {
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	restoreConfig       []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
 	modelConfigs        map[string][]acpsdk.SessionConfigOption
 	setCalls            int
@@ -1212,7 +1213,7 @@ func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSession
 	a.resumeParams = params
 	a.resumeCalls++
 	a.mu.Unlock()
-	return acpsdk.ResumeSessionResponse{}, nil
+	return acpsdk.ResumeSessionResponse{ConfigOptions: a.restoreConfig}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
 	a.mu.Lock()
@@ -1266,7 +1267,7 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{}, nil
+	return acpsdk.LoadSessionResponse{ConfigOptions: a.restoreConfig}, nil
 }
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
@@ -5080,8 +5081,10 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 		loadErr        error
 		freshIfMissing bool
 		wantFresh      bool
+		guardAuto      bool
 	}{
 		{name: "missing and allowed", loadErr: notFound, freshIfMissing: true, wantFresh: true},
+		{name: "missing with guarded Auto", loadErr: notFound, freshIfMissing: true, wantFresh: true, guardAuto: true},
 		{name: "missing without proof", loadErr: notFound},
 		{name: "provider failure with proof", loadErr: errors.New("transcript replay failed"), freshIfMissing: true},
 	}
@@ -5092,7 +5095,20 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				failLoadFrom: 1,
 				failLoadErr:  tt.loadErr,
 			}
+			var permission ports.PermissionMode
+			if tt.guardAuto {
+				permission = ports.PermissionModeAuto
+				agent.promptNoPermission = true
+				agent.newConfig = []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default")}
+				agent.setConfig = agent.newConfig
+			}
 			driver := New(Config{
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeAuto {
+						return "auto"
+					}
+					return ""
+				},
 				Harness:      domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
@@ -5104,6 +5120,8 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				ProviderConversationID: "provider-session-1",
 				WorkspacePath:          t.TempDir(),
 				FreshIfMissing:         tt.freshIfMissing,
+				Permissions:            permission,
+				CheckLaunchApproval:    tt.guardAuto,
 			})
 			if !tt.wantFresh {
 				if !errors.Is(err, ports.ErrChatResumeFailed) {
@@ -5123,6 +5141,9 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 			defer func() { _ = conv.Close() }()
 			if got := conv.ProviderConversationID(); got != "claude-session-1" {
 				t.Fatalf("provider conversation = %q, want the fresh session", got)
+			}
+			if tt.guardAuto {
+				checkRestoredDefault(t, conv, agent)
 			}
 		})
 	}
@@ -5600,5 +5621,190 @@ func TestAndroidACPParkedInteraction(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
+	}
+}
+
+func checkRestoredDefault(t *testing.T, conv ports.ChatConversation, agent *fakeAgent) {
+	t.Helper()
+	ctx := t.Context()
+	msg := ports.ChatUserMessage{Text: "opening", Settings: ports.ChatTurnSettings{Approval: "auto"}}
+	if _, err := conv.SendTurn(ctx, msg); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("unconfirmed opening: %v", err)
+	}
+	agent.mu.Lock()
+	unexpected := agent.mode != "" || agent.setCalls != 0 || len(agent.promptParams.Prompt) != 0
+	agent.mu.Unlock()
+	if unexpected {
+		t.Fatal("restore applied a fallback or sent a prompt")
+	}
+	config := conv.(ports.ChatConfigOptionController)
+	options, err := config.ListConfigOptions(ctx)
+	if err != nil || !conv.Capabilities()[ports.ChatCapabilityConfigOptions] || len(options) != 1 ||
+		options[0].ID != "mode" || len(options[0].Choices) != 1 || options[0].Choices[0].Value != "default" {
+		t.Fatalf("missing Default selector on restored session: %+v %v", options, err)
+	}
+	if _, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	msg.Settings.Approval = ports.PermissionModeDefault
+	ref, err := conv.SendTurn(ctx, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	for nextEvent(t, conv.Events()).Kind != ports.ChatEventTurnCompleted {
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.options["mode"] != "default" || agent.setCalls != 1 || len(agent.promptParams.Prompt) != 1 {
+		t.Fatalf("expected one explicit Default confirmation and one prompt: %+v %+v", agent.options, agent.promptParams)
+	}
+}
+
+func TestAndroidLaunchACP(t *testing.T) {
+	for _, method := range []string{"load", "resume"} {
+		t.Run(method+"-without-auto", func(t *testing.T) {
+			ctx := t.Context()
+			catalog := []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default")}
+			agent := &fakeAgent{promptNoPermission: true, restoreConfig: catalog, setConfig: catalog}
+			if method == "load" {
+				agent.capabilities = &acpsdk.AgentCapabilities{LoadSession: true}
+			}
+			driver := New(Config{
+				Harness: domain.HarnessClaudeCode,
+				Probe:   func(context.Context) error { return nil },
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeDefault {
+						return ""
+					}
+					return string(p)
+				},
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeSpawn(agent))
+			conv, err := driver.Resume(ctx, ports.ChatResumeConfig{ProviderConversationID: "claude-session-1",
+				WorkspacePath: t.TempDir(), Permissions: "auto", CheckLaunchApproval: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conv.Close()
+			checkRestoredDefault(t, conv, agent)
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		policy ports.PermissionMode
+		resume bool
+	}{{"accept-edits", "accept-edits", false}, {"auto", "auto", false}, {"resume", "auto", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.policy
+			ctx := t.Context()
+			agent := &fakeAgent{promptNoPermission: true, newConfig: []acpsdk.SessionConfigOption{
+				selectConfigOption("mode", "Mode", "mode", "default", "default", "auto", "acceptEdits"),
+			}}
+			driver := New(Config{
+				Harness: domain.HarnessClaudeCode,
+				Probe:   func(context.Context) error { return nil },
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeAcceptEdits {
+						return "acceptEdits"
+					}
+					return string(p)
+				},
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeSpawn(agent))
+			var opened ports.ChatConversation
+			var err error
+			if tc.resume {
+				opened, err = driver.Resume(ctx, ports.ChatResumeConfig{ProviderConversationID: "claude-session-1",
+					WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true})
+			} else {
+				opened, err = driver.Start(ctx, ports.ChatStartConfig{
+					WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true,
+				})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer opened.Close()
+			conv := opened.(*conversation)
+			msg := ports.ChatUserMessage{Text: "queued opening", Settings: ports.ChatTurnSettings{Approval: policy}}
+			if policy == "accept-edits" {
+				// SetSessionMode acknowledged the choice without a catalog notification.
+				options, err := conv.ListConfigOptions(ctx)
+				if err != nil || len(options) != 1 || options[0].Current.Select != "acceptEdits" {
+					t.Fatalf("stale mode after successful setter: %+v, %v", options, err)
+				}
+				ref, err := conv.SendTurn(ctx, msg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+					t.Fatal(err)
+				}
+				for nextEvent(t, opened.Events()).Kind != ports.ChatEventTurnCompleted {
+				}
+				agent.mu.Lock()
+				defer agent.mu.Unlock()
+				if agent.mode != "acceptEdits" || len(agent.promptParams.Prompt) == 0 {
+					t.Fatal("provider did not receive the approved opening")
+				}
+				return
+			}
+			// A catalog replacement can race the durable binding too.
+			prepared, err := conv.SendTurn(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The workflow may not release its opening until after a model update.
+			err = conv.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: acpsdk.SessionId(conv.ProviderConversationID()),
+				Update: acpsdk.SessionUpdate{ConfigOptionUpdate: &acpsdk.SessionConfigOptionUpdate{
+					ConfigOptions: []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default", "acceptEdits")},
+				}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.StartDeferredTurn(prepared.ProviderTurnID); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+				t.Fatalf("withdrew Auto during binding: %v", err)
+			}
+			ref, err := conv.SendTurn(ctx, msg)
+			if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || ref.ProviderTurnID != "" {
+				t.Fatalf("withdrew Auto before delivery, got ref %+v, err %v", ref, err)
+			}
+			agent.mu.Lock()
+			unexpected := agent.mode != "auto" || len(agent.promptParams.Prompt) != 0
+			agent.mu.Unlock()
+			if unexpected {
+				t.Fatal("provider received a fallback or a prompt")
+			}
+			// A confirmed policy change alters the controller's saved next-turn
+			// settings. The refused opening must not pin Auto forever.
+			agent.mu.Lock()
+			agent.setConfig = []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "acceptEdits", "default", "acceptEdits")}
+			agent.mu.Unlock()
+			options, err := conv.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "acceptEdits"})
+			if err != nil || len(options) != 1 || options[0].Current.Select != "acceptEdits" {
+				t.Fatalf("confirm replacement: %+v %v", options, err)
+			}
+			msg.Text = "new turn"
+			msg.Settings.Approval = ports.PermissionModeAcceptEdits
+			ref, err = conv.SendTurn(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatal(err)
+			}
+			for nextEvent(t, opened.Events()).Kind != ports.ChatEventTurnCompleted {
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "acceptEdits" || len(agent.promptParams.Prompt) != 1 || agent.promptParams.Prompt[0].Text == nil || agent.promptParams.Prompt[0].Text.Text != msg.Text {
+				t.Fatalf("wrong replacement turn: %s %+v", agent.mode, agent.promptParams)
+			}
+		})
 	}
 }

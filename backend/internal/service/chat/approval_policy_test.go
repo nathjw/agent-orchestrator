@@ -152,7 +152,7 @@ func TestAndroidProviderApproval(t *testing.T) {
 	caps[ports.ChatCapabilityApprovals] = true
 	driver.setCapabilities(caps)
 	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
-	if err != nil || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
+	if err != nil || view.ConfirmationRequired || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
 		t.Fatalf("model restriction %+v %v", view, err)
 	}
 	if options, err := h.svc.ConfigOptions(ctx, testSession); err != nil || len(options) != 2 || options[1].Current.Select != "default" {
@@ -527,7 +527,7 @@ func TestAndroidApprovalHistory(t *testing.T) {
 	ctx := t.Context()
 	h, _, driver := newEditHarnessWithOptions(t, false,
 		func(st *store.Store) chat.Store { return st },
-		func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "bypass-permissions")
+		func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "bypass-permissions", false)
 	first := completeTurn(t, h, "original", "provider-turn-1")
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Turns) == 1 && s.Turns[0].State.Terminal() })
 	if got := h.conv.sentMessages()[0].Settings.Approval; got != "bypass-permissions" {
@@ -629,5 +629,188 @@ func TestAndroidApprovalStaleCatalog(t *testing.T) {
 	}
 	if sent := rejoined.sentMessages()[0].Settings; sent.Approval != "bypass-permissions" || sent.Model != "haiku" || rejoined.actualMode != "bypassPermissions" {
 		t.Fatalf("dispatch %+v, provider %s", sent, rejoined.actualMode)
+	}
+}
+
+func TestAndroidLaunchModelPolicy(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	driver := &policyDriver{fakeConversation: newFakeConversation(), options: []ports.ChatConfigOption{
+		{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+	}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityConfigOptions] = true
+	driver.setCapabilities(caps)
+	svc := chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		Drivers: fakeRegistry{driver: fakeDriver{conv: driver}}, NewID: uuid.NewString})
+	defer svc.StopAll(ctx)
+	_, err := svc.Start(ctx, chat.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode,
+		WorkspacePath: t.TempDir(), Model: "haiku", Permissions: "auto", CheckLaunchApproval: true})
+	if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || len(driver.sentMessages()) != 0 {
+		t.Fatalf("unexpected model fallback: %v, %v", err, driver.sentMessages())
+	}
+}
+
+func TestAndroidLaunchProviderSwitch(t *testing.T) {
+	for _, guarded := range []bool{false, true} {
+		h, _, driver := newEditHarnessWithOptions(t, false,
+			func(st *store.Store) chat.Store { return st },
+			func(reader chat.SnapshotReader) chat.SnapshotReader { return reader }, nil, "auto", guarded)
+		if lastStart(driver).CheckLaunchApproval != guarded {
+			t.Fatal("initial guard missing")
+		}
+		driver.target = func(conv *fakeConversation) ports.ChatConversation {
+			caps := productionCaps()
+			caps[ports.ChatCapabilityConfigOptions] = true
+			conv.setCapabilities(caps)
+			return &policyDriver{fakeConversation: conv, options: []ports.ChatConfigOption{
+				{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+					Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+			}}
+		}
+		if err := h.svc.SwitchProvider(t.Context(), testSession, domain.ProviderSwitchRequest{
+			TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-model", Model: "haiku",
+		}); err != nil || lastStart(driver).CheckLaunchApproval {
+			t.Fatalf("switch after guarded=%t reused launch check or failed: %v", guarded, err)
+		}
+	}
+}
+
+type openingPolicyDriver struct {
+	*policyDriver
+	guarded bool
+}
+
+func (d *openingPolicyDriver) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if msg.Settings.Approval == ports.PermissionModeAuto {
+		if d.guarded {
+			return ports.ChatTurnRef{}, ports.ErrChatPermissionModeUnsupported
+		}
+		msg.Settings.Approval = ports.PermissionModeDefault
+	}
+	return d.fakeConversation.SendTurn(ctx, msg)
+}
+
+func TestAndroidLaunchReconnect(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		mode  domain.PermissionMode
+	}{{"acceptEdits", "accept-edits"}, {"default", "default"}} {
+		t.Run(tc.value, func(t *testing.T) { testLaunchReconnect(t, tc.value, tc.mode, false) })
+	}
+	t.Run("failed-provider-switch", func(t *testing.T) { testLaunchReconnect(t, "default", "default", true) })
+}
+
+func testLaunchReconnect(t *testing.T, value string, mode domain.PermissionMode, failSwitch bool) {
+	ctx := t.Context()
+	st := openStore(t)
+	path := t.TempDir()
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		CheckLaunchApproval: true, Metadata: domain.SessionMetadata{Permissions: "auto", WorkspacePath: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := chat.StartConfig{SessionID: rec.ID, ProjectID: testProject, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: path, Permissions: "auto"}
+	first := newFakeConversation()
+	svc := chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		NewID: uuid.NewString, Drivers: fakeRegistry{driver: fakeDriver{conv: first}}})
+	if _, err := svc.Start(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc.StopAll(ctx)
+
+	var resumed ports.ChatResumeConfig
+	var driver *openingPolicyDriver
+	backend := fakeDriver{
+		start: func(ports.ChatStartConfig) (ports.ChatConversation, error) { return nil, errProviderSwitchTarget },
+		resume: func(config ports.ChatResumeConfig) (ports.ChatConversation, error) {
+			resumed = config
+			provider := &policyDriver{fakeConversation: newFakeConversation(), options: []ports.ChatConfigOption{
+				{ID: "model", Type: "select"},
+				{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+					Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+			}}
+			driver = &openingPolicyDriver{guarded: config.CheckLaunchApproval, policyDriver: provider}
+			if mode == "default" {
+				driver.options[1].Choices = driver.options[1].Choices[:1]
+			}
+			caps := productionCaps()
+			caps[ports.ChatCapabilityConfigOptions] = true
+			driver.setCapabilities(caps)
+			return driver, nil
+		},
+	}
+	svc = chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		NewID: uuid.NewString, Drivers: fakeRegistry{driver: backend}})
+	defer svc.StopAll(ctx)
+	cfg.ProviderConversationID = first.ProviderConversationID()
+	ctrl, err := svc.Start(ctx, cfg)
+	if err != nil || !resumed.CheckLaunchApproval || resumed.Permissions != "auto" {
+		t.Fatalf("reconnect lost the reviewed opening: guard=%v mode=%s err=%v", resumed.CheckLaunchApproval, resumed.Permissions, err)
+	}
+	if err := st.ClearLaunchApproval(ctx, rec.ID, "old-generation"); !errors.Is(err, domain.ErrSessionChanged) {
+		t.Fatalf("stale dispatch cleared the opening check: %v", err)
+	}
+	send := func(text string) error {
+		_, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
+		return err
+	}
+	for i := 0; i < 2; i++ {
+		if err := send("opening"); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+			t.Fatalf("refusal: %v", err)
+		}
+	}
+	if failSwitch {
+		// Publish the source identity as the session manager would before a switch.
+		rec, found, err := st.GetSession(ctx, rec.ID)
+		if err != nil || !found {
+			t.Fatalf("load source: %v", err)
+		}
+		rec.Metadata.ControllerGeneration = ctrl.Generation()
+		rec.Metadata.ProviderConversationID = ctrl.ProviderConversationID()
+		if err := st.UpdateSession(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+		source := driver
+		err = svc.SwitchProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessCodex, IdempotencyKey: "fail-target"})
+		if !errors.Is(err, errProviderSwitchTarget) || source == driver {
+			t.Fatalf("expected target start failure and source rollback, got %v", err)
+		}
+		if restored, getErr := svc.Controller(rec.ID); getErr != nil || restored == ctrl || resumed.Permissions != "auto" {
+			t.Fatalf("rollback failed: %v, %v, policy=%q", err, getErr, resumed.Permissions)
+		}
+		if err := send("retry after rollback"); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) || len(driver.sentMessages()) != 0 {
+			t.Fatalf("restored source allowed a fallback: guard=%v sent=%+v err=%v", resumed.CheckLaunchApproval, driver.sentMessages(), err)
+		}
+	}
+	view, err := svc.ApprovalPolicy(ctx, rec.ID, nil)
+	if err != nil || !view.ConfirmationRequired || view.Mode != "default" || view.Settings.ApprovalMode != "auto" {
+		t.Fatalf("missing guarded mismatch: %+v %v", view, err)
+	}
+	before := view.Revision
+	view, err = svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: value})
+	if err != nil || view.ConfirmationRequired || view.Revision == before || view.Settings.ApprovalMode != mode || !slices.Equal(driver.changes, []string{"mode=" + value}) || len(driver.sentMessages()) != 0 {
+		t.Fatalf("replacement policy: %s, err=%v", view.Settings.ApprovalMode, err)
+	}
+	saved, err := st.ConversationForSession(ctx, rec.ID)
+	if err != nil || saved.Settings.ApprovalMode != mode {
+		t.Fatalf("replacement not durable before retry: %+v %v", saved.Settings, err)
+	}
+	if _, err := svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: value}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("reconfirmed an already applied policy: %v", err)
+	}
+	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || !pending {
+		t.Fatalf("guard consumed before dispatch: %v", err)
+	}
+	if err := send("replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := driver.sentMessages(); len(sent) != 1 || sent[0].Text != "replacement" || sent[0].Settings.Approval != mode {
+		t.Fatalf("unexpected sends: %+v", sent)
+	}
+	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || pending {
+		t.Fatalf("guard survived successful dispatch: %v", err)
 	}
 }

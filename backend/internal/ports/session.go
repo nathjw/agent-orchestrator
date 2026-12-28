@@ -27,6 +27,9 @@ type SpawnConfig struct {
 	WorkflowPanelKey  string
 	WorkflowPublisher *domain.WorkflowPublisher
 
+	// ExpectedApprovalMode guards a reviewed Chat launch through provider startup.
+	ExpectedApprovalMode PermissionMode
+
 	WorkflowLaunch domain.WorkflowLaunch
 	WorkflowRef    string
 	TaskGroup      *domain.TaskGroupLaunch

@@ -37,6 +37,9 @@ export function launchHost() {
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
 				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
+		if (op === "listChatPermissionModes") return finish({ launchApprovalCheck: true, agents: [
+			{ agent: args.agents, modes: lab.modes ?? ["default", "accept-edits", "auto", "bypass-permissions"] },
+		] });
 		if (op === "getAgentModels") return finish({ agentId: args.agent, customModelEntry: "direct", models: lab.alias ? [] : [
 			{ id: "atlas", label: "Atlas", isDefault: true, efforts: ["low", "high"] },
 			{ id: "stream", label: "Stream", efforts: ["low", "medium"] },
@@ -119,7 +122,8 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	}
 	if (!before) {
 		// Desktop changes the committed worker's interface while the phone is offline.
-		await page.evaluate(() => Object.assign(window.launchLab, { alias: "gateway/field", fail: "receipt" }));
+		const alias = "gateway/field-survey-remote-model-for-northern-river-crossings";
+		await page.evaluate(alias => Object.assign(window.launchLab, { alias, fail: "receipt" }), alias);
 		await button("New task").click();
 		await page.getByRole("dialog", { name: "New task", exact: true }).waitFor();
 		assert.equal(await page.getByRole("combobox").count(), 0);
@@ -132,7 +136,9 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		const x = rect.x + rect.width * .75, y = rect.y + rect.height / 2;
 		await page.touchscreen.tap(x, y);
 		await page.touchscreen.tap(x, y);
-		await page.getByText("gateway/field · Default effort").waitFor();
+		const model = page.getByText(alias + " · Default effort");
+		await model.evaluate(el => el.scrollIntoView({ block: "center" }));
+		assert.ok(await model.evaluate(el => el.scrollWidth <= el.clientWidth));
 		await capture("gateway-review");
 		assert.equal((await writes()).length, 0);
 		await start.click();
@@ -329,6 +335,9 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await field("Model").selectOption("stream");
 	await field("Effort").selectOption("medium");
 	await field("Max cost · USD").fill("24");
+	await button(/^Approval policy.*Project default/).tap();
+	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+	await button(/^Approval policy.*Ask for approval/).waitFor();
 	await field("Max cost · USD").evaluate(el => el.scrollIntoView({ block: "center" }));
 	await capture(before ? "task-before-settings" : "settings-cover");
 	await page.evaluate(() => {
@@ -392,7 +401,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	assert.deepEqual(first, retry);
 	assert.deepEqual(first.ids, ["one", "two"]);
 	assert.equal(first.scope.project, "lab-0");
-	assert.deepEqual(first.body, { prompt: question, taskType: "planning", expectedLaunchKey: "claude-code".repeat(8),
+	assert.deepEqual(first.body, { approvalMode: "accept-edits", expectedApprovalMode: "accept-edits", prompt: question, taskType: "planning", expectedLaunchKey: "claude-code".repeat(8),
 		harness: "codex", useMemories: true, expectedMemoryKey: "c".repeat(64), displayName: "Compare creek crossings", requestedOutput: "artifact", model: "stream",
 		effort: "medium", accountId: "survey", maxCostUsd: 24, taskGroup: { group: { id: "map", revision: 1 } },
 		workflowRef: "field.documents@2", workflowReaderKey: "b".repeat(64), clientRequestId: first.body.clientRequestId });
@@ -524,7 +533,7 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	}
 	await shot("inner");
 	await submit.tap();
-	await page.getByText("Permissions", { exact: true }).scrollIntoViewIfNeeded();
+	await page.getByText(before ? "Permissions" : "Approval policy", { exact: true }).scrollIntoViewIfNeeded();
 	if (!before) await page.getByText("On · Host memories").waitFor();
 	await shot("review");
 	await back();
@@ -657,6 +666,36 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 		assert.equal(await brief.inputValue(), "");
 		await brief.fill(prompt);
 		await button("Settings").tap();
+		if (!r && m) {
+			const agent = sheet.getByRole("button", { name: /Unlimited/ });
+			await agent.tap();
+			const trigger = button(/^Approval policy/);
+			await page.getByLabel("Effort", { exact: true }).evaluate(el => el.scrollIntoView({ block: "center" }));
+			await capture("ux44-agent-" + (before ? "before" : "after"));
+			if (!before) {
+				await trigger.tap();
+				const inherit = page.getByRole("radio", { name: /^Project default · Approve for me/ });
+				assert.ok(await inherit.isChecked());
+				const choices = page.getByRole("radio");
+				assert.equal(await choices.count(), 5);
+				for (const [w,h] of [[351,758],[692,716],[351,338]]) {
+					await resize(w,h);
+					assert.ok(await inherit.isChecked());
+					assert.ok(await choices.evaluateAll(els => els.every(el => el.offsetHeight >= 48)));
+					if (h === 338) await choices.last().scrollIntoViewIfNeeded();
+					await capture("ux44-picker-" + w + "-" + h);
+				}
+				await back();
+				assert.ok(await trigger.evaluate(el => document.activeElement === el));
+				await resize(351,758);
+				await trigger.tap();
+				await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+				await button(/^Approval policy.*Ask for approval/).waitFor();
+				await trigger.tap();
+				await inherit.tap();
+				await button(/^Approval policy.*Project default/).waitFor();
+			}
+		}
 		await review.tap();
 		if (!before) {
 			await both(!r, false);
@@ -688,7 +727,10 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 		const summary = page.locator(".launch-summary strong").filter({ hasText: "Auto Review" });
 		await summary.waitFor();
 		await button("Start task").tap({ trial: true });
-		if (!r && m) await captureBoth("confirm", summary);
+		if (!r && m) {
+			await captureBoth("confirm", summary);
+			await captureBoth("policy", page.locator(".launch-summary dt").filter({ hasText: before ? "Permissions" : "Approval policy" }));
+		}
 		if (before) return;
 		assert.equal(await summary.innerText(), "Auto Review " + (r ? "On" : "Off") + " · Auto Merge PRs " + (m ? "On" : "Off"));
 		await button("Start task").tap();
@@ -698,6 +740,8 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			const sent = writes.at(-1);
 			return { sent, preview: checks.at(-1), choice: automation.find(c => c.key === sent.body.expectedLaunchKey) };
 		});
+		assert.ok(!("approvalMode" in sent.body));
+		assert.equal(sent.body.expectedApprovalMode, "auto");
 		assert.equal(sent.body.autoReview, r);
 		assert.equal(sent.body.autoMerge, m);
 		assert.equal(choice.autoReview, r);

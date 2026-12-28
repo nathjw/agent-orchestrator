@@ -52,6 +52,7 @@ function paired(label = "Home", editor = false, saved = "") {
 				getTaskLaunch: { defaults: { key: "launch", autoReview: false, projectId: "same", worker: request.args.worker || "codex", config: {}, reviewers: [] },
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
+				listChatPermissionModes: { agents: [{ agent: request.args.agents, modes: ["accept-edits", "auto"] }] },
 				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				previewWorkflow:{definition,readerKey:"checked",digest:"pin"},

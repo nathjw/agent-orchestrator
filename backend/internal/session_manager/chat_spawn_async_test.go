@@ -1578,3 +1578,37 @@ func TestRetryFailedChatSpawnKeepsExplicitBranchWhenWorkspaceMissing(t *testing.
 		t.Fatalf("recovered state=%s branch=%s", ready.ProvisionState, ready.Metadata.Branch)
 	}
 }
+
+func TestAndroidLaunchSlowSetup(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessOpenCodeV2} {
+		t.Run(string(harness), func(t *testing.T) {
+			launcher := &recordingLauncher{}
+			m, st, _ := newChatManager(launcher)
+			m.browserCapabilities = browsersvc.NewAuthority()
+			m.workspace.(*fakeWorkspace).path = t.TempDir()
+			project := st.projects[string(chatTestProject)]
+			project.Config.PostCreate = []string{"printf ready > setup-complete"}
+			st.projects[string(chatTestProject)] = project
+			// Hold the worker for an arbitrarily slow Setup, then drop the
+			// phone request before allowing any provisioning work to run.
+			work := deferredBackground(m)
+			cfg := planningChatSpawnConfig("compare")
+			cfg.Harness, cfg.ExpectedApprovalMode = harness, ports.PermissionModeAuto
+			ctx, cancel := context.WithCancel(t.Context())
+			rec, _, _, err := m.Spawn(ctx, cfg)
+			cancel()
+			if err != nil || rec.ProvisionState != domain.SessionProvisionProvisioning || len(*work) != 1 ||
+				len(launcher.started) != 0 || !slices.Equal(launcher.queued, []string{"compare"}) {
+				t.Fatalf("expected async Setup, state=%s work=%d err=%v", rec.ProvisionState, len(*work), err)
+			}
+			(*work)[0]()
+			if _, err := os.Stat(filepath.Join(m.workspace.(*fakeWorkspace).path, "setup-complete")); err != nil {
+				t.Fatal(err)
+			}
+			if len(launcher.started) != 1 || !launcher.started[0].CheckLaunchApproval ||
+				launcher.started[0].Permissions != ports.PermissionModeAuto || !slices.Equal(launcher.drained, []domain.SessionID{rec.ID}) {
+				t.Fatalf("guarded controller and queued opening missing: %s", st.sessions[rec.ID].ProvisionError)
+			}
+		})
+	}
+}

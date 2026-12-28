@@ -34,6 +34,7 @@ type ApprovalPolicy struct {
 	Model                                    string
 	Unavailable                              []domain.PermissionMode
 	ProviderBusy                             bool
+	ConfirmationRequired                     bool
 }
 
 func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, change *ApprovalChange) (ApprovalPolicy, error) {
@@ -74,7 +75,7 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	} else if change.ConfigID != "" {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
-	if !slices.Contains(view.Modes, mode) || mode == view.Mode {
+	if !slices.Contains(view.Modes, mode) || (mode == view.Mode && !view.ConfirmationRequired) {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
 	if change.ConfigID != "" {
@@ -219,6 +220,33 @@ func (c *Controller) reconnectedApprovalUnconfirmed(ctx context.Context) bool {
 	return false
 }
 
+// Some providers expose model-dependent permissions only after session/new.
+// Check their selected mode before publishing the controller or sending a turn.
+func launchApprovalMatches(ctx context.Context, harness domain.AgentHarness, conv ports.ChatConversation, expected ports.PermissionMode) bool {
+	if harness != domain.HarnessClaudeCode && harness != domain.HarnessOpenCodeV2 {
+		return true
+	}
+	if !conv.Capabilities()[ports.ChatCapabilityConfigOptions] {
+		return true
+	}
+	config, ok := conv.(ports.ChatConfigOptionController)
+	if !ok {
+		return false
+	}
+	options, err := config.ListConfigOptions(ctx)
+	if err != nil {
+		return false
+	}
+	for _, option := range permissionConfigOptions(harness, options) {
+		if option.ID == "mode" && option.Category != "model" && option.Type == ports.ChatConfigOptionSelect &&
+			slices.ContainsFunc(option.Choices, func(c ports.ChatConfigOptionChoice) bool { return c.PermissionMode != "" }) &&
+			selectedPermission(option, option.Current.Select) != expected {
+			return false
+		}
+	}
+	return true
+}
+
 func selectedPermission(option ports.ChatConfigOption, value string) domain.PermissionMode {
 	for _, choice := range option.Choices {
 		if choice.Value == value {
@@ -231,6 +259,7 @@ func selectedPermission(option ports.ChatConfigOption, value string) domain.Perm
 func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.SessionRecord) (ApprovalPolicy, error) {
 	c.mu.Lock()
 	account := c.accountRevision
+	pendingLaunch := c.launchApprovalPending
 	c.mu.Unlock()
 	settings := c.Settings()
 	view := ApprovalPolicy{ConversationID: c.ConversationID(), ActiveBranchID: c.conversation.ActiveBranchID,
@@ -295,6 +324,9 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 			if rec.Harness == domain.HarnessClaudeCode && !slices.Contains(view.Modes, domain.PermissionModeAuto) &&
 				settings.ApprovalMode == domain.PermissionModeAuto && view.Mode == domain.PermissionModeDefault {
 				view.Unavailable = []domain.PermissionMode{domain.PermissionModeAuto}
+				// The provider clamped to Default, but a guarded opening cannot
+				// use that choice until the operator confirms and saves it.
+				view.ConfirmationRequired = pendingLaunch
 			} else if settings.ApprovalMode != "" && settings.ApprovalMode != view.Mode {
 				// A provider may have accepted a setter whose acknowledgement
 				// or durable write failed. Do not promise it for dispatch.

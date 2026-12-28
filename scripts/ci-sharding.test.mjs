@@ -127,6 +127,35 @@ while (( $# )) && [[ $1 != --custom-trusted-root ]]; do shift; done
   }
 });
 
+test('Android SDK setup retries a broken system image archive only once', t => {
+  const step = workflow.split('name: Install Android SDK packages')[1].split('run: |')[1].split('\n      - ')[0];
+  const dir = mkdtempSync(join(tmpdir(), 'ao-sdk-install-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, 'cmdline-tools/latest/bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'sdkmanager'), `#!/usr/bin/env bash
+set -eu
+echo "$*" >> "$RUNNER_TEMP/calls"
+case "$FAIL" in
+  none) exit 0 ;;
+  once) [[ $(wc -l < "$RUNNER_TEMP/calls") -eq 1 ]] || exit 0 ;;
+  other) echo 'SDK license not accepted' >&2; exit 1 ;;
+esac
+echo 'Warning: An error occurred while preparing SDK package Google APIs Intel x86_64 Atom System Image: Error on ZipFile unknown archive.' >&2
+exit 1
+`, { mode: 0o755 });
+  const packages = 'platforms;android-36 build-tools;35.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64';
+  for (const [fail, attempts, success] of [['none', 1, true], ['once', 2, true], ['always', 2, false], ['other', 1, false]]) {
+    writeFileSync(join(dir, 'calls'), '');
+    const result = spawnSync('bash', ['-e', '-c', step], {
+      env: { PATH: process.env.PATH, ANDROID_HOME: dir, RUNNER_TEMP: dir, FAIL: fail },
+      encoding: 'utf8', timeout: 5000,
+    });
+    assert.equal(result.status === 0, success, fail + ': ' + result.stdout + result.stderr);
+    assert.deepEqual(readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n'), Array(attempts).fill(packages));
+  }
+});
+
 test('Android builds overlap the emulator and a failed build stops before device tests', t => {
   const sdk = mkdtempSync(join(tmpdir(), 'ao-sdk-'));
   t.after(() => rmSync(sdk, { recursive: true, force: true }));

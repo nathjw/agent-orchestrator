@@ -296,6 +296,10 @@ class AndroidTransportTest {
                 val staged = next("12")
                 assertEquals(201.0, staged["status"])
                 assertEquals(listOf(".ao/attachments/attachment-0123456789.txt"), (staged["body"] as Map<*, *>)["paths"])
+                send("938", "listChatPermissionModes", mapOf("agents" to "codex"))
+                val catalog = next("938")["body"] as Map<*, *>
+                assertEquals(true, catalog["launchApprovalCheck"])
+                assertEquals("codex", ((catalog["agents"] as List<*>).single() as Map<*, *>)["agent"])
                 send("40", "getTaskLaunch", mapOf("projectId" to "lab", "worker" to "codex"))
                 val config = (next("40")["body"] as Map<*, *>)["defaults"] as Map<*, *>
                 val memories = config["memories"] as Map<*, *>
@@ -310,7 +314,7 @@ class AndroidTransportTest {
                     "workflowRef" to "team.research@1", "workflowReaderKey" to "b".repeat(64),
                     "taskGroup" to mapOf("group" to mapOf("id" to "park", "revision" to 1)))
                 val launch = upload + mapOf("scope" to launchScope, "ids" to listOf(source.id))
-                send("41", "spawnSession", launch + ("body" to body + mapOf("useMemories" to true, "expectedMemoryKey" to memories["key"]!!)))
+                send("41", "spawnSession", launch + ("body" to body + mapOf("approvalMode" to "auto", "useMemories" to true, "expectedMemoryKey" to memories["key"]!!)))
                 assertEquals(201.0, next("41")["status"])
                 send("42", "getTaskReceipt", mapOf("projectId" to "lab", "clientRequestId" to "first-launch"))
                 assertEquals("lab-1", (next("42")["body"] as Map<*, *>)["sessionId"])
@@ -363,7 +367,8 @@ class AndroidTransportTest {
                 val request = mapOf("clientRequestId" to "first-chat")
                 val opening = upload + mapOf("scope" to chatScope, "ids" to listOf(chatFile.id), "body" to request +
                     mapOf("prompt" to "Compare", "harness" to "codex", "accountId" to "chosen", "model" to "atlas",
-                        "effort" to "high", "useMemories" to true, "expectedMemoryKey" to standalone["key"]!!))
+                        "effort" to "high", "approvalMode" to "accept-edits", "expectedApprovalMode" to "accept-edits",
+                        "useMemories" to true, "expectedMemoryKey" to standalone["key"]!!))
                 send("45", "spawnStandalone", opening + ("ids" to listOf(source.id)))
                 assertEquals("STALE", next("45")["failure"])
                 send("46", "spawnStandalone", opening)

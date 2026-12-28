@@ -74,7 +74,26 @@ private fun Map<*, *>.workflowRef() = text("workflowRef").also {
 private val chatStrings = mapOf("displayName" to 100, "accountId" to 128, "expectedDefaultAccountId" to 128,
     "model" to 256, "effort" to 32)
 
+internal fun validLaunchApproval(body: Map<*, *>): Boolean =
+    ("approvalMode" !in body || body["approvalMode"] in approvalModes) &&
+    ("expectedApprovalMode" !in body || body["expectedApprovalMode"] in approvalModes &&
+        ("approvalMode" !in body || body["approvalMode"] == body["expectedApprovalMode"]))
+
+internal fun validApprovalPick(value: Any?) = value is Map<*, *> && value.keys == setOf("harness", "mode") &&
+    value["harness"] in chatAgents && value["mode"] in approvalModes
+
+internal fun checkLaunchModes(agent: String, body: Map<*, *>) {
+    val rows = body["agents"] as? List<*> ?: fail(Status.INCOMPATIBLE)
+    if ("launchApprovalCheck" in body && body["launchApprovalCheck"] !is Boolean) fail(Status.INCOMPATIBLE)
+    if (rows.isEmpty()) return // Readiness is still pending.
+    val row = rows.singleOrNull() as? Map<*, *> ?: fail(Status.INCOMPATIBLE)
+    val modes = row["modes"] as? List<*> ?: fail(Status.INCOMPATIBLE)
+    if (row["agent"] != agent || modes.isEmpty() || modes.any { it !in approvalModes } ||
+        modes.distinct().size != modes.size) fail(Status.INCOMPATIBLE)
+}
+
 private fun checkChatFields(body: Map<*, *>) {
+    require(validLaunchApproval(body))
     require(body.text("harness") in chatAgents)
     require("accountId" !in body || "expectedDefaultAccountId" !in body)
     require(body["useMemories"] is Boolean)
@@ -89,7 +108,8 @@ private fun checkChatFields(body: Map<*, *>) {
 private fun launchFields(body: Map<*, *>): Map<*, *> {
     require(body.keys.all { it in chatStrings.keys || it in setOf("prompt", "taskType", "clientRequestId",
         "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
-        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey", "autoReview", "autoMerge") })
+        "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey", "autoReview", "autoMerge",
+        "approvalMode", "expectedApprovalMode") })
     require(body.text("taskType") in taskKinds)
     if ("autoReview" in body || "autoMerge" in body) {
         require(body["taskType"] == "implementation" && "workflowRef" in body)
@@ -218,6 +238,7 @@ internal class Operation private constructor(
     val post: String? = null,
     val patchSettings: Boolean = false,
     val approval: ApprovalScope? = null,
+    val launchAgent: String? = null,
     val put: Boolean = false,
     val delete: Boolean = false,
     val largeRead: Boolean = false,
@@ -250,6 +271,13 @@ internal class Operation private constructor(
                     val ids = args["agentIds"] as List<*>
                     require(ids.size in 1..chatAgents.size && ids.distinct() == ids && ids.all { it in chatAgents })
                     Operation(route("agents/readiness/ensure"), json.toJson(args + ("purpose" to "launch")))
+                }
+                "listChatPermissionModes" -> {
+                    fields("agents")
+                    val agent = args.text("agents")
+                    require(agent in chatAgents)
+                    Operation(route("agents/chat/permission-modes").newBuilder().addQueryParameter("agents", agent).build(),
+                        launchAgent = agent)
                 }
                 "getAgentModels" -> {
                     fields("agent")
@@ -698,7 +726,7 @@ internal class Operation private constructor(
                     if (name == "spawnStandalone") {
                         require(scope.kind == "standalone" && scope.instance == body.text("clientRequestId"))
                         require(body.keys.all { it in chatStrings || it in setOf("prompt", "clientRequestId",
-                            "harness", "useMemories", "expectedMemoryKey") })
+                            "harness", "useMemories", "expectedMemoryKey", "approvalMode", "expectedApprovalMode") })
                         require(body.text("prompt").isNotBlank() && body.text("prompt").toByteArray().size <= 102400)
                         checkChatFields(body)
                         return Operation(route("sessions"), standaloneLaunch = true, upload = Upload(body + mapOf("kind" to "worker",

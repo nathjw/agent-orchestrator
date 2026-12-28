@@ -37,6 +37,8 @@ type ChatControllerStart struct {
 	Model         string
 	Effort        string
 	Permissions   PermissionMode
+	// CheckLaunchApproval guards a reviewed Chat launch through provider startup.
+	CheckLaunchApproval bool
 	// ReadOnly forces the provider's native sandbox to reject workspace writes.
 	// Reviewer-owned conversations set this independently of approval behavior.
 	ReadOnly bool

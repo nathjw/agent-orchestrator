@@ -124,6 +124,13 @@ func (s *androidSessions) StandaloneReceipt(_ context.Context, id string) (domai
 	return "", nil
 }
 
+func (*androidChat) PermissionModes(_ context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
+	if harness != domain.HarnessCodex {
+		return nil, ports.ErrChatUnsupported
+	}
+	return ports.PermissionModesStrictestFirst, nil
+}
+
 func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
 	if cfg.ProjectID == "phone" {
 		if !cfg.Async || len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" {
@@ -134,6 +141,9 @@ func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return s.launch.Spawn(ctx, cfg)
 	}
 	if cfg.ClientRequestID == "first-chat" {
+		if cfg.AgentConfig.Permissions != "accept-edits" || cfg.ExpectedApprovalMode != "accept-edits" {
+			return domain.Session{}, 0, 0, apierr.Invalid("UNEXPECTED_POLICY", "Incorrect chat policy", nil)
+		}
 		if cfg.ProjectID != "" || cfg.TaskParentID != "" || cfg.Kind != domain.KindWorker || cfg.RequestedMode != domain.SessionModeChat ||
 			cfg.Harness != "codex" || cfg.Async || cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey != "" || cfg.WorkflowRef != "" ||
 			cfg.TaskGroup != nil || cfg.ClientRequestHash == "" || cfg.UseMemoriesOverride == nil || !*cfg.UseMemoriesOverride ||
@@ -146,7 +156,8 @@ func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (dom
 		return row, len(cfg.Prompt), 0, err
 	}
 	enabled := cfg.ClientRequestID == "first-launch"
-	if cfg.ProjectID != "lab" || (!enabled && cfg.ClientRequestID != "opt-out") ||
+	if (enabled && cfg.AgentConfig.Permissions != "auto") || (!enabled && cfg.AgentConfig.Permissions != "") ||
+		cfg.ProjectID != "lab" || (!enabled && cfg.ClientRequestID != "opt-out") ||
 		cfg.UseMemoriesOverride == nil || *cfg.UseMemoriesOverride != enabled ||
 		(enabled && cfg.ExpectedMemoryKey != strings.Repeat("c", 64)) || (!enabled && cfg.ExpectedMemoryKey != "") || cfg.ClientRequestHash == "" || cfg.Kind != domain.KindWorker ||
 		cfg.RequestedMode != domain.SessionModeChat || cfg.Harness != "codex" || !cfg.Async || cfg.DisplayName != "Report" || !cfg.DisplayNameExplicit ||

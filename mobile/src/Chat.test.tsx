@@ -2037,6 +2037,38 @@ it.each([409, 504])("directs a blocked provider change to Desktop through %i rea
 		"listSessionConversationConfigOptions", "listSessionConversationConfigOptions"]);
 });
 
+it.each([true, false])("requires explicit confirmation of the only remaining policy and checks readback (saved=%s)", async saved => {
+	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
+	const catalog = (pending: boolean) => ({ approvalPolicy: { ...livePolicy, harness: "claude-code",
+		approvalMode: "default", approvalModes: ["default"],
+		approvalModeLimits: pending ? { requested: "auto", model: "Haiku", unavailable: ["auto"], confirmationRequired: true } : undefined },
+		options: [{ id: "mode", type: "select", currentValue: "default", choices: [
+			{ name: "Default", permissionMode: "default", value: "default" },
+		] }] });
+	await act(async () => calls[0].respond(200, catalog(true)));
+	const choice = screen.getByRole("radio", { name: /^Use agent permissions/ });
+	expect(choice).toBeEnabled();
+	expect(choice).not.toBeChecked();
+	expect(screen.queryByText(/Applied ·/)).toBeNull();
+	expect(screen.getByText(/Auto-approve is unavailable for Haiku.*Confirm/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	fireEvent.click(choice);
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1]).toMatchObject({ op: "setSessionConversationConfigOption",
+		args: { sessionId: "one", configId: "mode", body: { approvalRevision: livePolicy.revision, value: "default" } } });
+	await act(async () => calls[1].respond(200, catalog(false)));
+	await act(async () => calls[2].respond(200, catalog(!saved)));
+	if (saved) expect(screen.queryByRole("dialog")).toBeNull();
+	else {
+		expect(screen.getByText(/Change unconfirmed/)).toBeVisible();
+		expect(button("Apply")).toBeDisabled();
+		fireEvent.click(button("Cancel"));
+	}
+	expect(calls).toHaveLength(3);
+	expect(screen.getByLabelText(/^Message /)).toHaveValue("Preserve this draft");
+});
+
 it("only changes the mapped permission option and explains the provider model restriction", async () => {
 	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
 	const catalog = (applied: boolean) => ({ approvalPolicy: { ...livePolicy, harness: "claude-code",

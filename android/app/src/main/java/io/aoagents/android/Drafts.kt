@@ -73,13 +73,19 @@ internal fun draftError(raw: String): String {
 private val referenceKeys = setOf("id", "name", "mimeType", "bytes", "path", "staged")
 private fun field(name: String, value: String): Boolean {
     val parts = json.fromJson(name) as? List<*> ?: return false
-    if (parts.getOrNull(3) == "standalone/first") {
+    val form = parts.getOrNull(3) as? String
+    if (parts.lastOrNull() == "settings" && value.isNotEmpty() &&
+        (form == "standalone/first" || form?.startsWith("launch/") == true)) {
+        val settings = json.fromJson(value) as? Map<*, *> ?: return false
+        if ("approval" in settings && !validApprovalPick(settings["approval"])) return false
+    }
+    if (form == "standalone/first") {
         val id = parts[1] as? String ?: return false
         if (!creationId.matches(id) || parts[0] != "" || parts[2] != "standalone" || parts.getOrNull(4) != "1") return false
         if (parts.last() == "form" && value.isNotEmpty()) {
             val request = json.fromJson(value) as? Map<*, *> ?: return false
             val body = request["body"] as? Map<*, *> ?: return false
-            if (body["clientRequestId"] != id) return false
+            if (body["clientRequestId"] != id || !validLaunchApproval(body)) return false
         }
     }
     if (parts.lastOrNull() == "files" && value.isNotEmpty()) {

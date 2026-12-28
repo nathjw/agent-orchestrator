@@ -201,6 +201,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 null
             }
             if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            if (response.isSuccessful && operation.launchAgent != null)
+                checkLaunchModes(operation.launchAgent, requireNotNull(body))
             if (response.isSuccessful && approval != null && approval.change?.containsKey("approvalMode") != true)
                 ApprovalScope(approval.session).check(requireNotNull(body))
             return mapOf("status" to status, "body" to (body ?: emptyMap<String, Any>()),

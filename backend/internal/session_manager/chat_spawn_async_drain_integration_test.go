@@ -629,3 +629,75 @@ func TestImplementationEmptyChatOpening(t *testing.T) {
 		t.Fatal("unexpected reserved input", err)
 	}
 }
+
+// Model the ACP driver's Auto-to-Default fallback when Auto disappears.
+type launchPolicyDriver struct {
+	integrationChatDriver
+	checks      []bool
+	unavailable bool
+	provider    *integrationChatConversation
+}
+
+func (d *launchPolicyDriver) Start(_ context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	d.checks = append(d.checks, cfg.CheckLaunchApproval)
+	if d.unavailable && cfg.CheckLaunchApproval && cfg.Permissions == ports.PermissionModeAuto {
+		return nil, ports.ErrChatPermissionModeUnsupported
+	}
+	return d.provider, nil
+}
+
+func TestAndroidLaunchRetry(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	st := sqlitetest.MustOpenAt(t, dir)
+	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{
+		ID: string(chatTestProject), Path: dir, Config: testRoleAgents(), RegisteredAt: time.Now(),
+	}))
+	driver := &launchPolicyDriver{integrationChatDriver: integrationChatDriver{harness: domain.HarnessClaudeCode},
+		unavailable: true, provider: newIntegrationChatConversation("claude-thread")}
+	var ids atomic.Int64
+	restart := func() (*Manager, *[]func()) {
+		service := chatsvc.New(chatsvc.Options{Store: st, Sessions: st,
+			Drivers: integrationChatRegistry{domain.HarnessClaudeCode: driver}, Log: slog.New(slog.DiscardHandler),
+			NewID: func() string { return fmt.Sprintf("retry-%d", ids.Add(1)) },
+		})
+		t.Cleanup(func() { service.StopAll(context.Background()) })
+		m := New(Deps{
+			Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{path: t.TempDir()},
+			Store: st, Messenger: &fakeMessenger{}, Chat: realQueueDrainLauncher{integrationChatLauncher{service: service}},
+			Lifecycle: lifecycle.New(st, nil), DataDir: dir, LookPath: func(string) (string, error) { return "/bin/true", nil },
+			Logger: slog.New(slog.DiscardHandler),
+		})
+		m.browserCapabilities = browsersvc.NewAuthority()
+		return m, deferredBackground(m)
+	}
+	cfg := planningChatSpawnConfig("keep this brief")
+	cfg.Harness, cfg.ExpectedApprovalMode = domain.HarnessClaudeCode, ports.PermissionModeAuto
+	m, work := restart()
+	rec, _, _, err := m.Spawn(ctx, cfg)
+	require.NoError(t, err)
+	(*work)[0]()
+	for _, unavailable := range []bool{true, false} {
+		stored, found, err := st.GetSession(ctx, rec.ID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, domain.SessionProvisionFailed, stored.ProvisionState)
+		driver.unavailable = unavailable
+		m, work = restart()
+		_, err = m.ResumeAgentWithMode(ctx, rec.ID)
+		require.NoError(t, err)
+		require.Len(t, *work, 1)
+		(*work)[0]()
+		pending, err := st.LaunchApprovalPending(ctx, rec.ID, cfg.Harness)
+		require.NoError(t, err)
+		require.Equal(t, unavailable, pending)
+		if unavailable {
+			require.Empty(t, driver.provider.sent)
+			require.Equal(t, []bool{true, true}, driver.checks)
+		}
+	}
+	require.Equal(t, []bool{true, true, true}, driver.checks)
+	require.Len(t, driver.provider.sent, 1)
+	require.Equal(t, "keep this brief", driver.provider.sent[0].Text)
+	require.Equal(t, ports.PermissionModeAuto, driver.provider.sent[0].Settings.Approval)
+}

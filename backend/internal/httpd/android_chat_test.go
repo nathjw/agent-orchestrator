@@ -38,6 +38,13 @@ func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, cha
 		return chat.ApprovalPolicy{}, errors.Join(chat.ErrApprovalChanged, chat.ErrApprovalUnconfirmed)
 	}
 	view := chat.ApprovalPolicy{ConversationID: "thread", Harness: domain.HarnessCodex, Revision: strings.Repeat("c", 64), Modes: []domain.PermissionMode{"default", "accept-edits", "auto", "bypass-permissions"}}
+	if id == "pending" {
+		view.Harness = domain.HarnessClaudeCode
+		view.Mode, view.Settings.ApprovalMode = "default", "auto"
+		view.Modes, view.Unavailable = []domain.PermissionMode{"default"}, []domain.PermissionMode{"auto"}
+		view.ConfirmationRequired = true
+		return view, nil
+	}
 	if a.policy == "" {
 		a.policy = "auto"
 	}
@@ -108,6 +115,11 @@ func TestAndroidApprovalContract(t *testing.T) {
 		if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"code":"CHAT_APPROVAL_UNCONFIRMED"`) {
 			t.Errorf("%s recovery: %d %s", req.Method, rec.Code, rec.Body.String())
 		}
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/pending/conversation/config-options?approvalPolicy=true", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"confirmationRequired":true`) || !strings.Contains(rec.Body.String(), `"requested":"auto"`) {
+		t.Fatalf("missing pending launch policy: %d %s", rec.Code, rec.Body.String())
 	}
 	if service.policy != "accept-edits" || len(service.messages) != 0 {
 		t.Fatal("unexpected write")

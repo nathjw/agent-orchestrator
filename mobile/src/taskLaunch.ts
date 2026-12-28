@@ -1,11 +1,13 @@
 import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
 import { HostError, type GroupCost, type LaunchBody, type PairedClient, type QueueBody, type Session } from "./client";
+import { launchPolicy, readLaunchModes, type LaunchPolicy } from "./launchPolicy";
 import { valid } from "./discovery";
 import { local, validateSelection, type Address } from "./files";
 import { known, launchAutomation, taskMemories, previewIssues, selection, workIssue, workOptions, type Brief, type FieldIssue, type Preview, type WorkOptions } from "./workSettings";
 
 export interface LaunchReview {
 	options: WorkOptions;
+	policy?: LaunchPolicy;
 	preview?: Preview;
 	groupCost?: GroupCost;
 	issues: string[];
@@ -13,8 +15,10 @@ export interface LaunchReview {
 	identity: string;
 }
 
-export function problem(error: unknown) {
+export function problem(error: unknown, policy?: string) {
 	if (error instanceof HostError) {
+		if (["CHAT_PERMISSION_MODE_UNSUPPORTED", "INVALID_APPROVAL_MODE"].includes(error.body?.code ?? ""))
+			return (policy || "Approval policy") + " is unavailable. Check the agent and model in Settings before trying again.";
 		if (error.unsupported || error.status === 404) return "Update AO on the host to support task launches, then reconnect.";
 		if (error.failure === "LIMIT" || error.status === 413) return "The selection is too large. Reduce the files or brief, or use Desktop.";
 		if (error.body?.code === "CLIENT_REQUEST_INCOMPLETE") return "The original launch is incomplete. Check the receipt again or inspect Tasks on the host before setting it aside.";
@@ -102,11 +106,14 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 			issues.push("Verify sign-in for " + id + " in Desktop → Host settings → Harnesses.");
 		return [id, a?.effectiveReadiness, a?.authentication.state, a?.authentication.account?.email, a?.authentication.account?.organization];
 	});
+	const policy = queue ? undefined : launchPolicy(worker, s.approval, await readLaunchModes(api, worker, signal), defaults.config.permissions ?? "");
+	if (policy?.issue) return { options, preview, groupCost, policy, issues: [...issues, policy.issue], identity: "",
+		fieldIssue: { section: "Agent", field: "Approval policy", message: policy.issue } };
 	// Only stable facts belong in this comparison. A new publication elsewhere,
 	// usage timestamps and other agents' activity do not change a pinned launch.
 	const identity = JSON.stringify([api.scope, address.scope, brief, queue, reviewSettings(s, options, !!queue), readiness,
-		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readerKey, preview?.readers, preview?.panel, preview?.workflowPublisher, issues]);
-	return { options, preview, groupCost, issues, identity };
+		groupCost?.maxCostUsd, groupCost?.revision, preview?.digest, preview?.readerKey, preview?.readers, preview?.panel, preview?.workflowPublisher, issues, ...(policy ? [policy.identity] : [])]);
+	return { options, preview, groupCost, policy, issues, identity };
 }
 
 export function launchBody(brief: Brief, review: LaunchReview, consent: string, legacyRetry = false): Omit<LaunchBody, "clientRequestId"> {
@@ -122,9 +129,10 @@ export function launchBody(brief: Brief, review: LaunchReview, consent: string, 
 	const useMemories = s.useMemories === true;
 	const expectedMemoryKey = useMemories ? taskMemories(options).key : undefined;
 	if (useMemories && !expectedMemoryKey) throw new HostError("spawnSession", 409);
-	if (!known(worker) || review.issues.length || !identity || (preview?.panel?.active && consent !== identity))
+	if (!review.policy?.effective || review.policy.harness !== worker || !known(worker) || review.issues.length || !identity || (preview?.panel?.active && consent !== identity))
 		throw new HostError("spawnSession", 409);
 	return {
+		...review.policy.fields,
 		prompt, taskType: s.taskType, expectedLaunchKey: choiceKey ?? key, harness: worker, useMemories, expectedMemoryKey,
 		...(choiceKey && { autoReview: s.autoReview, autoMerge: automation.autoMerge }),
 		displayName: title.trim() || undefined, requestedOutput: s.output || undefined,

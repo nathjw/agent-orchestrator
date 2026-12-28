@@ -334,6 +334,8 @@ type ChatStartConfig struct {
 	// Permissions is AO's existing per-session approval policy. Drivers map it
 	// onto their provider's native approval and sandbox settings.
 	Permissions PermissionMode
+	// CheckLaunchApproval forbids fallback through the first provider dispatch.
+	CheckLaunchApproval bool
 	// ReadOnly requires a provider-enforced sandbox that cannot modify the
 	// workspace. It is used for review-owned conversations.
 	ReadOnly bool
@@ -364,6 +366,8 @@ type ChatStartConfig struct {
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
 type ChatResumeConfig struct {
+	// As on ChatStartConfig, a pending opening must not fall back on reconnect.
+	CheckLaunchApproval bool
 	// FullTransfer requires the verified manifest and forbids empty-session fallback.
 	FullTransfer   bool
 	TransferDigest string
