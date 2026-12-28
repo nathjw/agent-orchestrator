@@ -664,7 +664,10 @@ Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
 dispatch. `TestAndroidLaunchProviderSwitch` and `TestAndroidLaunchSlowSetup`
 cover later Desktop switches and Setup outliving the phone connection.
 `TestAndroidLaunchRetry` and `TestAndroidLaunchReconnect` exercise recovery
-with a pending opening in SQLite.
+with a pending opening in SQLite, including a failed provider switch.
+`TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed` verifies
+that a missing transcript can be replaced without allowing an unconfirmed
+fallback on the new provider session.
 
 ##### Direct Implementation review and merge
 

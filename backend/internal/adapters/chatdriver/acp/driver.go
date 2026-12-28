@@ -446,7 +446,8 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 }
 
 // openNewSession creates a provider session on an initialized connection and
-// applies the requested turn settings. The caller discards conv on error.
+// applies the requested turn settings. Only recovery may retain a session
+// whose reviewed mode is no longer offered.
 func (d *Driver) openNewSession(
 	ctx context.Context,
 	conv *conversation,
@@ -776,7 +777,10 @@ func (d *Driver) resumeFresh(
 	mcpServers []acpsdk.McpServer,
 ) (ports.ChatConversation, error) {
 	settings := ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}
-	if err := d.openNewSession(ctx, conv, init, launchCfg, settings, additional, mcpServers); err != nil {
+	// This is still a restore. Keep the new selector reachable just as for
+	// session/load, with the opening guarded until a supported choice is saved.
+	err := d.openNewSession(ctx, conv, init, launchCfg, settings, additional, mcpServers)
+	if err != nil && !errors.Is(err, errLaunchModeUnavailable) {
 		conv.discard()
 		return nil, fmt.Errorf("%w: start fresh in place of missing ACP session: %w", ports.ErrChatResumeFailed, err)
 	}

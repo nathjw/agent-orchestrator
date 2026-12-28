@@ -1089,8 +1089,13 @@ func (s *Service) restoreClosedSourceController(
 	}
 	// The source comes back with the settings it had when it stopped, not the
 	// ones it was launched with: the user may have changed them since.
+	// A failed handoff leaves the same opening pending. Its guard belongs to
+	// the source, never to the reusable launch config or the switch target.
+	source.mu.Lock()
 	conversation := source.conversation
-	conversation.Settings = source.Settings()
+	conversation.Settings = source.settings
+	pendingLaunch := source.launchApprovalPending
+	source.mu.Unlock()
 	model := cmp.Or(conversation.Settings.Model, cfg.Model)
 	policy, err := transferPolicyForBranch(branch, providerConversationID, model)
 	if err != nil {
@@ -1106,6 +1111,7 @@ func (s *Service) restoreClosedSourceController(
 		DataDir:       cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: model, Effort: conversation.Settings.ReasoningEffort,
 		Permissions:           cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions),
+		CheckLaunchApproval:   pendingLaunch,
 		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
@@ -1133,6 +1139,7 @@ func (s *Service) restoreClosedSourceController(
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	replacement.launchApprovalPending = pendingLaunch
 	policy.initializeController(replacement)
 	replacement.DispatchGate = s.DispatchGate
 	replacement.artifactDir = source.artifactDir

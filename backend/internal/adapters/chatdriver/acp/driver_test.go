@@ -5081,8 +5081,10 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 		loadErr        error
 		freshIfMissing bool
 		wantFresh      bool
+		guardAuto      bool
 	}{
 		{name: "missing and allowed", loadErr: notFound, freshIfMissing: true, wantFresh: true},
+		{name: "missing with guarded Auto", loadErr: notFound, freshIfMissing: true, wantFresh: true, guardAuto: true},
 		{name: "missing without proof", loadErr: notFound},
 		{name: "provider failure with proof", loadErr: errors.New("transcript replay failed"), freshIfMissing: true},
 	}
@@ -5093,7 +5095,20 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				failLoadFrom: 1,
 				failLoadErr:  tt.loadErr,
 			}
+			var permission ports.PermissionMode
+			if tt.guardAuto {
+				permission = ports.PermissionModeAuto
+				agent.promptNoPermission = true
+				agent.newConfig = []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default")}
+				agent.setConfig = agent.newConfig
+			}
 			driver := New(Config{
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeAuto {
+						return "auto"
+					}
+					return ""
+				},
 				Harness:      domain.HarnessClaudeCode,
 				Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 				Probe:        func(context.Context) error { return nil },
@@ -5105,6 +5120,8 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 				ProviderConversationID: "provider-session-1",
 				WorkspacePath:          t.TempDir(),
 				FreshIfMissing:         tt.freshIfMissing,
+				Permissions:            permission,
+				CheckLaunchApproval:    tt.guardAuto,
 			})
 			if !tt.wantFresh {
 				if !errors.Is(err, ports.ErrChatResumeFailed) {
@@ -5124,6 +5141,9 @@ func TestACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed(t *testing.T
 			defer func() { _ = conv.Close() }()
 			if got := conv.ProviderConversationID(); got != "claude-session-1" {
 				t.Fatalf("provider conversation = %q, want the fresh session", got)
+			}
+			if tt.guardAuto {
+				checkRestoredDefault(t, conv, agent)
 			}
 		})
 	}
@@ -5604,6 +5624,45 @@ func TestAndroidACPParkedInteraction(t *testing.T) {
 	}
 }
 
+func checkRestoredDefault(t *testing.T, conv ports.ChatConversation, agent *fakeAgent) {
+	t.Helper()
+	ctx := t.Context()
+	msg := ports.ChatUserMessage{Text: "opening", Settings: ports.ChatTurnSettings{Approval: "auto"}}
+	if _, err := conv.SendTurn(ctx, msg); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+		t.Fatalf("unconfirmed opening: %v", err)
+	}
+	agent.mu.Lock()
+	unexpected := agent.mode != "" || agent.setCalls != 0 || len(agent.promptParams.Prompt) != 0
+	agent.mu.Unlock()
+	if unexpected {
+		t.Fatal("restore applied a fallback or sent a prompt")
+	}
+	config := conv.(ports.ChatConfigOptionController)
+	options, err := config.ListConfigOptions(ctx)
+	if err != nil || !conv.Capabilities()[ports.ChatCapabilityConfigOptions] || len(options) != 1 ||
+		options[0].ID != "mode" || len(options[0].Choices) != 1 || options[0].Choices[0].Value != "default" {
+		t.Fatalf("missing Default selector on restored session: %+v %v", options, err)
+	}
+	if _, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	msg.Settings.Approval = ports.PermissionModeDefault
+	ref, err := conv.SendTurn(ctx, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatal(err)
+	}
+	for nextEvent(t, conv.Events()).Kind != ports.ChatEventTurnCompleted {
+	}
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if agent.options["mode"] != "default" || agent.setCalls != 1 || len(agent.promptParams.Prompt) != 1 {
+		t.Fatalf("expected one explicit Default confirmation and one prompt: %+v %+v", agent.options, agent.promptParams)
+	}
+}
+
 func TestAndroidLaunchACP(t *testing.T) {
 	for _, method := range []string{"load", "resume"} {
 		t.Run(method+"-without-auto", func(t *testing.T) {
@@ -5631,35 +5690,7 @@ func TestAndroidLaunchACP(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conv.Close()
-			msg := ports.ChatUserMessage{Text: "opening", Settings: ports.ChatTurnSettings{Approval: "auto"}}
-			if _, err := conv.SendTurn(ctx, msg); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
-				t.Fatalf("unconfirmed opening: %v", err)
-			}
-			agent.mu.Lock()
-			unexpected := agent.mode != "" || agent.setCalls != 0 || len(agent.promptParams.Prompt) != 0
-			agent.mu.Unlock()
-			if unexpected {
-				t.Fatal("restore applied a fallback or sent a prompt")
-			}
-			config := conv.(ports.ChatConfigOptionController)
-			if _, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "default"}); err != nil {
-				t.Fatal(err)
-			}
-			msg.Settings.Approval = ports.PermissionModeDefault
-			ref, err := conv.SendTurn(ctx, msg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
-				t.Fatal(err)
-			}
-			for nextEvent(t, conv.Events()).Kind != ports.ChatEventTurnCompleted {
-			}
-			agent.mu.Lock()
-			defer agent.mu.Unlock()
-			if agent.options["mode"] != "default" || agent.setCalls != 1 || len(agent.promptParams.Prompt) != 1 {
-				t.Fatalf("expected one explicit Default confirmation and one prompt: %+v %+v", agent.options, agent.promptParams)
-			}
+			checkRestoredDefault(t, conv, agent)
 		})
 	}
 	for _, tc := range []struct {
