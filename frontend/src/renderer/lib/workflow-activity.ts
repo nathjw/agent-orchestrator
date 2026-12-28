@@ -32,6 +32,7 @@ export function mergeResult(step: Step) {
 		if (merge.attribution === "external") return { tone: "merged", text: "Merged outside this workflow." } as const;
 		return { tone: "merged", text: "PR merged. Who requested the merge is unknown." } as const;
 	}
+	if (merge?.response === "in_progress") return { tone: "active", text: "Merge request in progress." } as const;
 	if (merge?.response === "pending") return { tone: "waiting", text: "Merge request queued." } as const;
 	if (merge?.response === "accepted") return { tone: "waiting", text: "Merge requested. Waiting for confirmation." } as const;
 	if (merge?.response === "unsent" && step.superseded)

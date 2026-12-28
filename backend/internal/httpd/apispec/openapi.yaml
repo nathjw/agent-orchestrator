@@ -33293,6 +33293,7 @@ components:
           - unknown
           - unsent
           - pending
+          - in_progress
           type: string
         summary:
           type: string

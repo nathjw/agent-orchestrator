@@ -130,7 +130,7 @@ func (c *Coordinator) InspectAgentRun(ctx context.Context, root domain.SessionID
 			}
 			if e.Name == "ao.merge" {
 				var view StepView
-				step.Merge = inspectMerge(cmd, e, view.recordedReceipt(cmd), prs, possible)
+				step.Merge = inspectMerge(cmd, e, view.recordedReceipt(cmd), prs, possible, c.now())
 			}
 			step.Session = e.Session
 			if e.TaskAgent() {

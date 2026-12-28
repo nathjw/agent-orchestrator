@@ -11615,7 +11615,7 @@ export interface components {
             confirmed: boolean;
             recovered: boolean;
             /** @enum {string} */
-            response: "accepted" | "denied" | "refused" | "unknown" | "unsent" | "pending";
+            response: "accepted" | "denied" | "refused" | "unknown" | "unsent" | "pending" | "in_progress";
             summary: string;
         };
         WorkflowNodeContract: {

@@ -575,8 +575,8 @@ func (c *Coordinator) inspect(ctx context.Context, root domain.SessionID, in *Ga
 			}
 			receipt := step.recordedReceipt(cmd)
 			if e.Name == "ao.merge" {
-				step.Merge = inspectMerge(cmd, e, receipt, prs, possible)
-				if step.Merge.Response != "pending" {
+				step.Merge = inspectMerge(cmd, e, receipt, prs, possible, c.now())
+				if step.Merge.Response != "pending" && step.Merge.Response != "in_progress" {
 					step.MergeOutcome = string(step.Merge.Response)
 				}
 				step.Detail = mergeDetail(step.Merge, receipt)

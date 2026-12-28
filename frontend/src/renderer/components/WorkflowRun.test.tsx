@@ -2388,3 +2388,11 @@ it.skipIf(!inspections)("keeps a late acceptance in Activity for engine inspecti
 	await user.click(await screen.findByRole("button", { name: "Activity" }));
 	expect(await screen.findAllByText(/Merged automatically by this workflow/)).not.toHaveLength(0);
 });
+
+it.skipIf(!inspections)("shows live merge claims without an intervention prompt in engine inspections", () => {
+	const view = projectRun(inspection("merge-claimed"));
+	expect(view.headline.tone).toBe("active");
+	expect(view.headline.title).toMatch(/^Merge request/);
+	expect(view.actions).toHaveLength(0);
+	expect(view.steps.find(c => c.step?.name === "ao.merge")?.text).toBe("Merge request in progress.");
+});

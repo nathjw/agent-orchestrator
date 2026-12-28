@@ -282,11 +282,16 @@ func TestImplementationUncertainMerge(t *testing.T) {
 			host := liveHost(h, q.sessions, &reactionSink{}, &nativeLauncher{})
 			host.Merge.Runtime.Merger = p
 			h.now = h.now.Add(lease + time.Second)
+			if scenario == "crash" {
+				if expired := mergeStep(t, h); expired.Merge.Response != flow.MergeUnknown {
+					t.Fatal("expired lease still shown in progress", expired.Merge)
+				}
+			}
 			advanceLive(h, host)
 			view, err := h.InspectRun(h.ctx, h.id.Root, nil)
 			must(t, err)
 			step := view.Steps[len(view.Steps)-1]
-			if step.Status != "inspection" || step.Key != claim.Effect.Key || step.Target != pr.URL+" A" || !strings.Contains(step.Detail, reason) || strings.Contains(step.Detail, "sensitive") || len(view.Blockers) == 0 {
+			if step.Status != "inspection" || step.Control != "recheck" || step.MergeOutcome != "unknown" || step.Key != claim.Effect.Key || step.Target != pr.URL+" A" || !strings.Contains(step.Detail, reason) || strings.Contains(step.Detail, "sensitive") || len(view.Blockers) == 0 {
 				t.Fatal(step, view.Blockers)
 			}
 			host.Merge.Runtime.Coordination = coordination.New(coordination.Deps{Store: h.Store})

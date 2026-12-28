@@ -36,7 +36,11 @@ ON CONFLICT (url) DO UPDATE SET
     provider_id = CASE WHEN excluded.provider_id != '' THEN excluded.provider_id ELSE pr.provider_id END,
     source_branch = excluded.source_branch,
     target_branch = excluded.target_branch,
-    head_sha = excluded.head_sha,
+    -- Keep the head paired with its merge proof on a delayed open poll.
+    head_sha = CASE
+        WHEN pr.pr_state = 'merged' AND (excluded.pr_state != 'merged' OR excluded.head_sha = '') THEN pr.head_sha
+        ELSE excluded.head_sha
+    END,
     title = excluded.title,
     additions = excluded.additions,
     deletions = excluded.deletions,

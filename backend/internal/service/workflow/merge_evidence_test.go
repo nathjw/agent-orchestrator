@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
@@ -108,6 +109,22 @@ func TestImplementationMergeEvidence(t *testing.T) {
 					h.candidates(a, "eligible")
 				}
 				claim := h.claim("ao.merge")
+				if queued && !early {
+					recordInspection(t, "merge-claimed", inspectStable(h))
+				}
+				live := mergeStep(t, h)
+				require.Equal(t, "claimed", live.Status)
+				require.Equal(t, "in_progress", string(live.Merge.Response))
+				require.Empty(t, live.MergeOutcome)
+				require.Empty(t, live.Control)
+				require.Equal(t, "Merge request in progress.", live.Detail)
+				must(t, h.Store.WorkflowRead(h.ctx, func(q *gen.Queries) error {
+					possible, err := possibleMergeWrites(h.ctx, q, string(h.id.Root), "")
+					if err == nil {
+						require.True(t, possible[mergeTarget{pr.URL, pr.HeadSHA}])
+					}
+					return err
+				}))
 				result := a.Execute(h.ctx, claim)
 				require.Equal(t, []string{"A"}, provider.calls)
 				if early {
@@ -129,6 +146,10 @@ func TestImplementationMergeEvidence(t *testing.T) {
 					}
 					confirmMerge(h, host, sessions, pr)
 				}
+				// A late open poll for another head cannot erase this proof.
+				stale := pr
+				stale.HeadSHA = "prior"
+				saveMergePR(h, stale)
 				h.restart()
 				host = liveHost(h, sessions, &reactionSink{}, &nativeLauncher{})
 				host.Merge.Runtime.Merger = provider
@@ -188,9 +209,16 @@ func TestImplementationMergeRetirement(t *testing.T) {
 			case "external":
 				confirmMerge(h, host, s, pr)
 			case "replaced":
+				stale := pr
 				pr.HeadSHA, pr.Merged = "B", true
 				s.current.PRs[0].HeadSHA = "B"
 				confirmMerge(h, host, s, pr)
+				saveMergePR(h, stale)
+				require.False(t, mergeStep(t, h).Merge.Confirmed)
+				saved, _, err := h.Store.GetPR(h.ctx, pr.URL)
+				must(t, err)
+				require.True(t, saved.Merged)
+				require.Equal(t, "B", saved.HeadSHA)
 			case "revoked":
 				_, err = h.Store.SetTaskAutoMerge(h.ctx, h.id.Root, false, policy.Revision)
 				must(t, err)

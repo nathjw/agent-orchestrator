@@ -13,7 +13,7 @@ import (
 // MergeEvidence is safe for both readers. The command disposition and
 // attempt number stay on the step. Neither implies submission or delivery.
 type MergeEvidence struct {
-	Response    flow.MergeOutcome `json:"response" enum:"accepted,denied,refused,unknown,unsent,pending"`
+	Response    flow.MergeOutcome `json:"response" enum:"accepted,denied,refused,unknown,unsent,pending,in_progress"`
 	Confirmed   bool              `json:"confirmed"`
 	Recovered   bool              `json:"recovered"`
 	Attribution string            `json:"attribution,omitempty" enum:"workflow,external,unknown"`
@@ -88,9 +88,14 @@ func possibleMergeWrites(ctx context.Context, q *gen.Queries, root string, excep
 
 // A reconciled receipt proves only that the exact original target merged.
 // Do not infer acceptance from the reducer result or from today's PR state.
-func inspectMerge(cmd gen.WorkflowCommand, e flow.Effect, receipt flow.Response, prs []gen.PR, possible map[mergeTarget]bool) *MergeEvidence {
+func inspectMerge(cmd gen.WorkflowCommand, e flow.Effect, receipt flow.Response, prs []gen.PR, possible map[mergeTarget]bool, now int64) *MergeEvidence {
 	target := originalTarget(e)
 	m := &MergeEvidence{Response: mergeResponse(cmd, e, receipt)}
+	// Only the reader distinguishes a live lease from an uncertain write.
+	// Both must fence a second submission in possibleMergeWrites.
+	if cmd.Status == "claimed" && cmd.Expires > now && len(cmd.Receipt) == 0 {
+		m.Response = "in_progress"
+	}
 	if target.url != "" {
 		for _, pr := range prs {
 			if pr.URL == target.url && pr.HeadSha == target.head && (pr.IsMerged != 0 || pr.PRState == domain.PRStateMerged) {
@@ -118,6 +123,8 @@ func inspectMerge(cmd gen.WorkflowCommand, e flow.Effect, receipt flow.Response,
 		m.Summary = "Merge refused. Check repository access, limits and merge policy."
 	case m.Response == flow.MergeRefused:
 		m.Summary = "Merge refused. Check the PR head and branch rules before retrying."
+	case m.Response == "in_progress":
+		m.Summary = "Merge request in progress."
 	case m.Response == "pending":
 		m.Summary = "Merge request queued."
 	default:
