@@ -7520,6 +7520,7 @@ export interface components {
             turnId?: string;
         };
         ConversationApprovalLimits: {
+            confirmationRequired?: boolean;
             model: string;
             requested?: string;
             unavailable: string[];

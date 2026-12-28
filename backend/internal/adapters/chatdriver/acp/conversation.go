@@ -33,8 +33,11 @@ const (
 )
 
 var (
-	errConversationClosed = errors.New("ACP conversation closed")
-	errClientCapability   = errors.New("ACP client capability not advertised")
+	// A restored session can still expose its selector when the reviewed
+	// opening mode is missing. Other settings errors must still fail resume.
+	errLaunchModeUnavailable = fmt.Errorf("%w: reviewed mode no longer offered", ports.ErrChatPermissionModeUnsupported)
+	errConversationClosed    = errors.New("ACP conversation closed")
+	errClientCapability      = errors.New("ACP client capability not advertised")
 
 	// ErrACPSetterUnsupported is returned by applyTurnSettings when the agent
 	// does not implement session/set_mode or session/set_config_option
@@ -724,7 +727,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 			c.mu.Unlock()
 			if known && !offered {
 				if guarded {
-					return ports.ErrChatPermissionModeUnsupported
+					return errLaunchModeUnavailable
 				}
 				if ports.NormalizePermissionMode(settings.Approval) == ports.PermissionModeAuto {
 					if fallbackOffered, _ := c.configOptionOffers("mode", "default"); fallbackOffered {

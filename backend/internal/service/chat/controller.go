@@ -259,7 +259,7 @@ type Controller struct {
 	configMu sync.Mutex
 	// Written with sendMu and configMu held. Either lock suffices to read.
 	approvalBlocked bool
-	// Under sendMu. Failed or discarded openings keep the durable guard.
+	// Written under sendMu and mu. Either suffices to read.
 	launchApprovalPending bool
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
@@ -2259,7 +2259,9 @@ func (c *Controller) dispatch(
 		if err := c.store.ClearLaunchApproval(context.WithoutCancel(ctx), c.sessionID, c.generation); err != nil {
 			c.log.Error("clear dispatched launch approval", "error", err)
 		} else {
+			c.mu.Lock()
 			c.launchApprovalPending = false
+			c.mu.Unlock()
 		}
 	}
 	if len(followers) > 0 {

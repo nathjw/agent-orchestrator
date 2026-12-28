@@ -79,15 +79,17 @@ export function livePolicy(body: PolicyCatalog, chat: Conversation, row: Session
 		if (limits?.unavailable.includes(choice.mode)) choice.disabled = "Unavailable for " + (limits.model || "this model");
 	}
 	const current = choices.find(c => !c.disabled && c.value === (option ? option.currentValue : approvalMode) && c.mode === approvalMode);
+	const confirmationRequired = limits?.confirmationRequired === true;
 	const reason = !choices.length ? "This agent doesn’t offer approval policy changes." :
 		!current ? "The agent hasn’t confirmed an approval policy." :
 		policy.providerBusy ? "Wait for the current turn to finish before changing this agent’s policy." :
-		choices.filter(c => !c.disabled).length < 2 ? "This agent offers only one policy." : "";
+		!confirmationRequired && choices.filter(c => !c.disabled).length < 2 ? "This agent offers only one policy." : "";
 	const note = known(limits?.requested) && current ?
-		copy[limits.requested].label + " is unavailable for " + (limits.model || "this model") + ". Using " + current.label + "." :
+		copy[limits.requested].label + " is unavailable for " + (limits.model || "this model") +
+			(confirmationRequired ? ". Confirm a policy before sending." : ". Using " + current.label + ".") :
 		harness === "claude-code" && !option && !approvalModes.includes("default") && current ?
 			"This agent can’t reset to its own permissions without a provider permission selector." : "";
-	return { current, choices, reason, note, revision, provider: !!option, harness };
+	return { current: confirmationRequired ? undefined : current, confirmationRequired, choices, reason, note, revision, provider: !!option, harness };
 }
 
 type View = ReturnType<typeof livePolicy>;
@@ -160,7 +162,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 	const changed = draft && (draft.revision !== view?.revision || draft.client !== client ||
 		!view?.choices.some(c => !c.disabled && c.value === draft.choice.value && c.mode === draft.choice.mode));
 	const disabled = saving || !!reason || !!view?.reason || readiness !== "ready" || observed.current !== client;
-	const canApply = !disabled && !changed && view?.current && draft && draft.choice.value !== view.current.value;
+	const canApply = !disabled && !changed && view && draft && draft.choice.value !== view.current?.value;
 	const close = () => { if (!pending.current) show(false); };
 	async function apply() {
 		if (!canApply || !client || !view || !draft || pending.current) return;
@@ -204,8 +206,8 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			if (signal.aborted) return;
 			confirm(current);
 			uncertain.current = false;
-			if (problem || current.current?.value !== draft.choice.value || current.provider !== view.provider)
-				report(problem || "The agent confirmed a different policy.");
+			if (problem || current.confirmationRequired || current.current?.value !== draft.choice.value || current.provider !== view.provider)
+				report(problem || (current.confirmationRequired ? "Change unconfirmed." : "The agent confirmed a different policy."));
 			else show(false);
 		} catch (error) {
 			if (!signal.aborted) {
@@ -230,7 +232,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			focus.current = menu.reply;
 			menu.close?.();
 			show(true);
-		}}><span>Approval policy<small>{reason || view?.current?.label || view?.reason || notice || "Checking…"}</small></span></button>, menu.target)}
+		}}><span>Approval policy<small>{reason || view?.current?.label || view?.reason || notice || (view?.confirmationRequired ? "Confirmation required" : "Checking…")}</small></span></button>, menu.target)}
 		{open && <Sheet small title="Approval policy" close={close} returnFocus={focus.current} dismissDisabled={saving}
 			actions={<div className="model-actions">
 				<button className="secondary" onClick={close} disabled={saving}>Cancel</button>

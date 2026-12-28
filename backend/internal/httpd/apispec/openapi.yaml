@@ -22741,6 +22741,8 @@ components:
       type: object
     ConversationApprovalLimits:
       properties:
+        confirmationRequired:
+          type: boolean
         model:
           type: string
         requested:

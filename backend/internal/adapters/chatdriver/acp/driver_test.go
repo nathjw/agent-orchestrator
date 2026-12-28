@@ -950,6 +950,7 @@ type fakeAgent struct {
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
+	restoreConfig       []acpsdk.SessionConfigOption
 	setConfig           []acpsdk.SessionConfigOption
 	modelConfigs        map[string][]acpsdk.SessionConfigOption
 	setCalls            int
@@ -1212,7 +1213,7 @@ func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSession
 	a.resumeParams = params
 	a.resumeCalls++
 	a.mu.Unlock()
-	return acpsdk.ResumeSessionResponse{}, nil
+	return acpsdk.ResumeSessionResponse{ConfigOptions: a.restoreConfig}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
 	a.mu.Lock()
@@ -1266,7 +1267,7 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{}, nil
+	return acpsdk.LoadSessionResponse{ConfigOptions: a.restoreConfig}, nil
 }
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
@@ -5604,6 +5605,63 @@ func TestAndroidACPParkedInteraction(t *testing.T) {
 }
 
 func TestAndroidLaunchACP(t *testing.T) {
+	for _, method := range []string{"load", "resume"} {
+		t.Run(method+"-without-auto", func(t *testing.T) {
+			ctx := t.Context()
+			catalog := []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "default", "default")}
+			agent := &fakeAgent{promptNoPermission: true, restoreConfig: catalog, setConfig: catalog}
+			if method == "load" {
+				agent.capabilities = &acpsdk.AgentCapabilities{LoadSession: true}
+			}
+			driver := New(Config{
+				Harness: domain.HarnessClaudeCode,
+				Probe:   func(context.Context) error { return nil },
+				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+				SessionMode: func(p ports.PermissionMode) string {
+					if p == ports.PermissionModeDefault {
+						return ""
+					}
+					return string(p)
+				},
+			}, slog.New(slog.DiscardHandler))
+			driver.useTestProcess(fakeSpawn(agent))
+			conv, err := driver.Resume(ctx, ports.ChatResumeConfig{ProviderConversationID: "claude-session-1",
+				WorkspacePath: t.TempDir(), Permissions: "auto", CheckLaunchApproval: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conv.Close()
+			msg := ports.ChatUserMessage{Text: "opening", Settings: ports.ChatTurnSettings{Approval: "auto"}}
+			if _, err := conv.SendTurn(ctx, msg); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+				t.Fatalf("unconfirmed opening: %v", err)
+			}
+			agent.mu.Lock()
+			unexpected := agent.mode != "" || agent.setCalls != 0 || len(agent.promptParams.Prompt) != 0
+			agent.mu.Unlock()
+			if unexpected {
+				t.Fatal("restore applied a fallback or sent a prompt")
+			}
+			config := conv.(ports.ChatConfigOptionController)
+			if _, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "default"}); err != nil {
+				t.Fatal(err)
+			}
+			msg.Settings.Approval = ports.PermissionModeDefault
+			ref, err := conv.SendTurn(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatal(err)
+			}
+			for nextEvent(t, conv.Events()).Kind != ports.ChatEventTurnCompleted {
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.options["mode"] != "default" || agent.setCalls != 1 || len(agent.promptParams.Prompt) != 1 {
+				t.Fatalf("expected one explicit Default confirmation and one prompt: %+v %+v", agent.options, agent.promptParams)
+			}
+		})
+	}
 	for _, tc := range []struct {
 		name   string
 		policy ports.PermissionMode

@@ -624,7 +624,10 @@ func (c *ConversationsController) approvalPolicy(w http.ResponseWriter, r *http.
 		ApprovalModes: append([]domain.PermissionMode{}, view.Modes...), ProviderBusy: view.ProviderBusy,
 	}
 	if len(view.Unavailable) != 0 {
-		payload.ApprovalPolicy.ApprovalModeLimits = &ConversationApprovalLimits{Model: view.Model, Requested: view.Settings.ApprovalMode, Unavailable: view.Unavailable}
+		payload.ApprovalPolicy.ApprovalModeLimits = &ConversationApprovalLimits{
+			Model: view.Model, Requested: view.Settings.ApprovalMode, Unavailable: view.Unavailable,
+			ConfirmationRequired: view.ConfirmationRequired,
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, payload)
 }

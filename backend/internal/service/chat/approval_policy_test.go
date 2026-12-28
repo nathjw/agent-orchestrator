@@ -152,7 +152,7 @@ func TestAndroidProviderApproval(t *testing.T) {
 	caps[ports.ChatCapabilityApprovals] = true
 	driver.setCapabilities(caps)
 	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
-	if err != nil || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
+	if err != nil || view.ConfirmationRequired || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
 		t.Fatalf("model restriction %+v %v", view, err)
 	}
 	if options, err := h.svc.ConfigOptions(ctx, testSession); err != nil || len(options) != 2 || options[1].Current.Select != "default" {
@@ -687,6 +687,15 @@ func (d *openingPolicyDriver) SendTurn(ctx context.Context, msg ports.ChatUserMe
 }
 
 func TestAndroidLaunchReconnect(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		mode  domain.PermissionMode
+	}{{"acceptEdits", "accept-edits"}, {"default", "default"}} {
+		t.Run(tc.value, func(t *testing.T) { testLaunchReconnect(t, tc.value, tc.mode) })
+	}
+}
+
+func testLaunchReconnect(t *testing.T, value string, mode domain.PermissionMode) {
 	ctx := t.Context()
 	st := openStore(t)
 	path := t.TempDir()
@@ -711,6 +720,9 @@ func TestAndroidLaunchReconnect(t *testing.T) {
 		{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
 			Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
 	}}}
+	if mode == "default" {
+		driver.options[1].Choices = driver.options[1].Choices[:1]
+	}
 	caps := productionCaps()
 	caps[ports.ChatCapabilityConfigOptions] = true
 	driver.setCapabilities(caps)
@@ -734,12 +746,20 @@ func TestAndroidLaunchReconnect(t *testing.T) {
 		}
 	}
 	view, err := svc.ApprovalPolicy(ctx, rec.ID, nil)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !view.ConfirmationRequired || view.Mode != "default" || view.Settings.ApprovalMode != "auto" {
+		t.Fatalf("missing guarded mismatch: %+v %v", view, err)
 	}
-	view, err = svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "acceptEdits"})
-	if err != nil || view.Settings.ApprovalMode != "accept-edits" || len(driver.sentMessages()) != 0 {
+	before := view.Revision
+	view, err = svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: value})
+	if err != nil || view.ConfirmationRequired || view.Revision == before || view.Settings.ApprovalMode != mode || !slices.Equal(driver.changes, []string{"mode=" + value}) || len(driver.sentMessages()) != 0 {
 		t.Fatalf("replacement policy: %s, err=%v", view.Settings.ApprovalMode, err)
+	}
+	saved, err := st.ConversationForSession(ctx, rec.ID)
+	if err != nil || saved.Settings.ApprovalMode != mode {
+		t.Fatalf("replacement not durable before retry: %+v %v", saved.Settings, err)
+	}
+	if _, err := svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: value}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("reconfirmed an already applied policy: %v", err)
 	}
 	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || !pending {
 		t.Fatalf("guard consumed before dispatch: %v", err)
@@ -747,7 +767,7 @@ func TestAndroidLaunchReconnect(t *testing.T) {
 	if err := send("replacement"); err != nil {
 		t.Fatal(err)
 	}
-	if sent := driver.sentMessages(); len(sent) != 1 || sent[0].Text != "replacement" || sent[0].Settings.Approval != "accept-edits" {
+	if sent := driver.sentMessages(); len(sent) != 1 || sent[0].Text != "replacement" || sent[0].Settings.Approval != mode {
 		t.Fatalf("unexpected sends: %+v", sent)
 	}
 	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || pending {

@@ -93,6 +93,12 @@ class OperationTest {
             mapOf("value" to "auto", "permissionMode" to "auto"), mapOf("value" to "acceptEdits", "permissionMode" to "accept-edits")))
         val response = mapOf("approvalPolicy" to policy, "options" to listOf(option))
         pick.approval!!.check(response)
+        val pending = mapOf("approvalPolicy" to policy + mapOf("approvalMode" to "default", "approvalModes" to listOf("default"),
+            "approvalModeLimits" to mapOf("confirmationRequired" to true, "requested" to "auto", "unavailable" to listOf("auto"))),
+            "options" to listOf(option + mapOf("currentValue" to "default",
+                "choices" to listOf(mapOf("value" to "default", "permissionMode" to "default")))))
+        operation(name, args.replace("acceptEdits", "default")).approval!!.check(pending)
+        assertThrows(Failure::class.java) { pick.approval.check(pending) }
         for (bad in listOf(response + ("options" to emptyList<Any>()), response + ("approvalPolicy" to policy + ("sessionId" to "other")),
             response + ("options" to listOf(option + ("currentValue" to "plan"))),
             response + ("options" to listOf(option + ("currentValue" to "acceptEdits"))),

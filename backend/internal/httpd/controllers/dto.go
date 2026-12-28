@@ -3428,9 +3428,10 @@ type ConversationApprovalPolicy struct {
 }
 
 type ConversationApprovalLimits struct {
-	Model       string                  `json:"model"`
-	Requested   domain.PermissionMode   `json:"requested,omitempty"`
-	Unavailable []domain.PermissionMode `json:"unavailable"`
+	ConfirmationRequired bool                    `json:"confirmationRequired,omitempty"`
+	Model                string                  `json:"model"`
+	Requested            domain.PermissionMode   `json:"requested,omitempty"`
+	Unavailable          []domain.PermissionMode `json:"unavailable"`
 }
 
 // ConversationConfigOptionResponse is one provider-advertised session control.

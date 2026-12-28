@@ -34,6 +34,7 @@ type ApprovalPolicy struct {
 	Model                                    string
 	Unavailable                              []domain.PermissionMode
 	ProviderBusy                             bool
+	ConfirmationRequired                     bool
 }
 
 func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, change *ApprovalChange) (ApprovalPolicy, error) {
@@ -74,7 +75,7 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	} else if change.ConfigID != "" {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
-	if !slices.Contains(view.Modes, mode) || mode == view.Mode {
+	if !slices.Contains(view.Modes, mode) || (mode == view.Mode && !view.ConfirmationRequired) {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
 	if change.ConfigID != "" {
@@ -258,6 +259,7 @@ func selectedPermission(option ports.ChatConfigOption, value string) domain.Perm
 func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.SessionRecord) (ApprovalPolicy, error) {
 	c.mu.Lock()
 	account := c.accountRevision
+	pendingLaunch := c.launchApprovalPending
 	c.mu.Unlock()
 	settings := c.Settings()
 	view := ApprovalPolicy{ConversationID: c.ConversationID(), ActiveBranchID: c.conversation.ActiveBranchID,
@@ -322,6 +324,9 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 			if rec.Harness == domain.HarnessClaudeCode && !slices.Contains(view.Modes, domain.PermissionModeAuto) &&
 				settings.ApprovalMode == domain.PermissionModeAuto && view.Mode == domain.PermissionModeDefault {
 				view.Unavailable = []domain.PermissionMode{domain.PermissionModeAuto}
+				// The provider clamped to Default, but a guarded opening cannot
+				// use that choice until the operator confirms and saves it.
+				view.ConfirmationRequired = pendingLaunch
 			} else if settings.ApprovalMode != "" && settings.ApprovalMode != view.Mode {
 				// A provider may have accepted a setter whose acknowledgement
 				// or durable write failed. Do not promise it for dispatch.

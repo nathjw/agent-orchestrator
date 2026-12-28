@@ -748,7 +748,9 @@ func (d *Driver) resumeSession(
 		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, err)
 	}
 	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
-		if !errors.Is(err, ErrACPSetterUnsupported) {
+		// Keep the restored controller available for an explicit policy change.
+		// SendTurn still applies the saved policy strictly before any prompt.
+		if !errors.Is(err, ErrACPSetterUnsupported) && !errors.Is(err, errLaunchModeUnavailable) {
 			conv.discard()
 			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, err)
 		}
