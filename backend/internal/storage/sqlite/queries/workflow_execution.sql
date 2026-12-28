@@ -145,8 +145,13 @@ SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
 UPDATE workflow_owners SET executor='engine',obsolete_agents=0,workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id='';
 
--- name: CommitWorkflowAutomation :exec
-UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL;
+-- name: CommitReadyAutomation :exec
+-- Async Chat can become ready before or after the workflow reservation.
+-- Whichever transaction finishes last records the completion marker.
+UPDATE sessions SET automation_launch_completed=1
+WHERE id=? AND automation_run_id IS NOT NULL AND provision_state='ready'
+  AND NOT EXISTS (SELECT 1 FROM workflow_owners o
+                  WHERE o.root=sessions.id AND o.executor='engine' AND o.provisioned=0);
 
 -- name: ProvisionWorkflow :execrows
 UPDATE workflow_owners SET brief=?,assign=?,provisioned=1

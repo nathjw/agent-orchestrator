@@ -128,6 +128,7 @@ func (f *schedulerMemoryStore) ReleaseAutomationRun(_ context.Context, id domain
 }
 
 type recordingSpawner struct {
+	provision      domain.SessionProvisionState
 	store          *schedulerMemoryStore
 	calls          []ports.SpawnConfig
 	kills          []domain.SessionID
@@ -146,7 +147,7 @@ func (s *recordingSpawner) Spawn(_ context.Context, cfg ports.SpawnConfig) (doma
 		}
 		return domain.Session{}, 0, 0, s.spawnErr
 	}
-	rec := domain.SessionRecord{ID: id, ProjectID: cfg.ProjectID, AutomationRunID: cfg.AutomationRunID}
+	rec := domain.SessionRecord{ID: id, ProjectID: cfg.ProjectID, AutomationRunID: cfg.AutomationRunID, ProvisionState: s.provision}
 	s.store.sessions[id] = rec
 	return domain.Session{SessionRecord: rec}, 0, 0, nil
 }
@@ -249,6 +250,52 @@ func TestReconcileCompletesTerminatedSessionForExpiredClaim(t *testing.T) {
 	run := store.runs[runID]
 	if run.Status != domain.AutomationRunCompleted || run.FinishedAt == nil || !run.FinishedAt.Equal(now) {
 		t.Fatalf("run = %#v, want completed at %s", run, now)
+	}
+}
+
+func TestTickAsyncAutomationWaitsForProvisioning(t *testing.T) {
+	now := time.Date(2026, time.August, 25, 12, 0, 0, 0, time.UTC)
+	store := newSchedulerStore()
+	store.automations["a"] = domain.Automation{ID: "a", ProjectID: "p", Kind: domain.KindOrchestrator, Enabled: true, NextRunAt: now.Add(time.Hour)}
+	for n, id := range []domain.AutomationRunID{"first", "next"} {
+		store.runs[id] = domain.AutomationRun{ID: id, AutomationID: "a", ScheduledFor: now.Add(time.Duration(n-1) * time.Hour), Status: domain.AutomationRunPending}
+	}
+	spawner := &recordingSpawner{store: store, provision: domain.SessionProvisionProvisioning}
+	svc := New(Deps{Store: store, Spawner: spawner})
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.calls) != 1 {
+		t.Fatalf("spawns=%d", len(spawner.calls))
+	}
+	runID := *spawner.calls[0].AutomationRunID
+	if got := store.runs[runID].Status; got != domain.AutomationRunSpawning {
+		t.Fatalf("before drain: %s", got)
+	}
+	now = now.Add(spawnLease + time.Second)
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawner.kills) != 0 || len(spawner.calls) != 1 {
+		t.Fatal("slow launch interrupted or duplicated")
+	}
+	session, _, _ := store.GetSessionByAutomationRunID(t.Context(), runID)
+	session.ProvisionState = domain.SessionProvisionFailed
+	store.sessions[session.ID] = session
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if store.runs[runID].Status != domain.AutomationRunFailed || len(spawner.calls) != 2 || *spawner.calls[1].AutomationRunID == runID {
+		t.Fatalf("runs=%+v spawns=%d", store.runs, len(spawner.calls))
+	}
+	next, _, _ := store.GetSessionByAutomationRunID(t.Context(), "next")
+	next.ProvisionState, next.AutomationLaunchCompleted = domain.SessionProvisionReady, true
+	store.sessions[next.ID] = next
+	if err := svc.Tick(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := store.runs["next"]; got.Status != domain.AutomationRunRunning || got.SessionID == nil || *got.SessionID != next.ID || len(spawner.calls) != 2 {
+		t.Fatalf("ready session was not adopted once: %+v", got)
 	}
 }
 

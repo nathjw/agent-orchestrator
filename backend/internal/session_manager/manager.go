@@ -1300,9 +1300,12 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 
+	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 	var brief string
 	commitLaunch := func(ctx context.Context, id domain.SessionID) error {
-		if cfg.AutomationRunID != nil {
+		// Async Chat commits its reservation now and the automation marker
+		// with SessionProvisionReady after the opening queue drains.
+		if !asyncChat && cfg.AutomationRunID != nil {
 			if err := m.markAutomationLaunchCompleted(ctx, id); err != nil {
 				return err
 			}
@@ -1388,7 +1391,6 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return writer.ProvisionWorkflow(context.WithoutCancel(ctx), id, brief, assign)
 		}
 	}
-	asyncChat := cfg.Async && mode == domain.SessionModeChat && m.chat != nil && (cfg.Kind == domain.KindOrchestrator || cfg.Kind == domain.KindWorker)
 
 	var prep *taskPreparation
 	if cfg.AutomationRunID == nil && cfg.Branch == "" {

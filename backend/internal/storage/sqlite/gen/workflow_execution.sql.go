@@ -335,12 +335,17 @@ func (q *Queries) ClearOldWorkflowSnapshots(ctx context.Context) error {
 	return err
 }
 
-const commitWorkflowAutomation = `-- name: CommitWorkflowAutomation :exec
-UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL
+const commitReadyAutomation = `-- name: CommitReadyAutomation :exec
+UPDATE sessions SET automation_launch_completed=1
+WHERE id=? AND automation_run_id IS NOT NULL AND provision_state='ready'
+  AND NOT EXISTS (SELECT 1 FROM workflow_owners o
+                  WHERE o.root=sessions.id AND o.executor='engine' AND o.provisioned=0)
 `
 
-func (q *Queries) CommitWorkflowAutomation(ctx context.Context, id domain.SessionID) error {
-	_, err := q.db.ExecContext(ctx, commitWorkflowAutomation, id)
+// Async Chat can become ready before or after the workflow reservation.
+// Whichever transaction finishes last records the completion marker.
+func (q *Queries) CommitReadyAutomation(ctx context.Context, id domain.SessionID) error {
+	_, err := q.db.ExecContext(ctx, commitReadyAutomation, id)
 	return err
 }
 

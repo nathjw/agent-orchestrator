@@ -159,7 +159,7 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		if session, ok, lookupErr := store.GetSessionByAutomationRunID(context.WithoutCancel(ctx), run.ID); lookupErr != nil {
 			return errors.Join(spawnErr, lookupErr)
 		} else if ok {
-			if session.AutomationLaunchCompleted {
+			if session.AutomationLaunchCompleted && session.ProvisionState.WithDefault() == domain.SessionProvisionReady {
 				_, markErr := store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 				return errors.Join(spawnErr, markErr)
 			}
@@ -181,6 +181,11 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		}
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
 		return errors.Join(spawnErr, releaseErr)
+	}
+	// Async Chat may have returned only a durable queue reservation. Let
+	// reconciliation adopt the launch once the controller drains that queue.
+	if session.ProvisionState.WithDefault() != domain.SessionProvisionReady {
+		return nil
 	}
 	_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 	return err
@@ -223,7 +228,11 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			session, ok, lookupErr := store.GetSessionByAutomationRunID(ctx, run.ID)
 			if lookupErr != nil {
 				problems = append(problems, lookupErr)
-			} else if ok && session.AutomationLaunchCompleted {
+			} else if ok && !session.IsTerminated && session.ProvisionState.IsProvisioning() {
+				// A live background start can outlast the spawn lease. Startup
+				// marks interrupted starts failed before scheduler recovery.
+				continue
+			} else if ok && session.AutomationLaunchCompleted && session.ProvisionState.WithDefault() == domain.SessionProvisionReady {
 				_, lookupErr = store.MarkAutomationRunRunning(ctx, run.ID, session.ID, now)
 				if lookupErr != nil {
 					problems = append(problems, lookupErr)

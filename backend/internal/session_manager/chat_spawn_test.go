@@ -2150,7 +2150,7 @@ func (s *fakeStore) ProvisionWorkflow(ctx context.Context, id domain.SessionID, 
 	s.provisionMu.Lock()
 	defer s.provisionMu.Unlock()
 	rec := s.sessions[id]
-	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil
+	rec.AutomationLaunchCompleted = rec.AutomationRunID != nil && rec.ProvisionState.WithDefault() == domain.SessionProvisionReady
 	rec.WorkflowLaunch.Brief = brief
 	s.sessions[id] = rec
 	if rec.ClientRequestID != "" {
