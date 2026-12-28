@@ -84,6 +84,25 @@ function PhoneCopies({ nav, listed, pin }: {
 }
 
 const pageSize = 30;
+const firstPages: Record<string, number> = {};
+
+// Keep keyed sections in host and tab order. The wide grid uses one track
+// whose height is the largest margin + lane height. Margins never change
+// the observed lane sizes. Read all heights before changing any placement.
+function arrangeLanes(container: HTMLElement) {
+	// Compute even on the cover. A fold can change the column count
+	// without changing the individual lane widths.
+	if (!container.clientWidth) return;
+	const lanes = Array.from(container.querySelectorAll<HTMLElement>(".queue-lane"));
+	const heights = lanes.map(lane => lane.getBoundingClientRect().height);
+	const ends = [0, 0];
+	lanes.forEach((lane, index) => {
+		const column = ends[0] <= ends[1] ? 0 : 1;
+		lane.style.setProperty("--lane-column", String(column + 1));
+		lane.style.setProperty("--lane-top", ends[column] + "px");
+		ends[column] += heights[index];
+	});
+}
 
 export function QueueList({ nav }: { nav: Navigation }) {
 	const { project, client, query, state, view, refresh, busy, incompatible, epoch } = useQueue(true)!;
@@ -106,21 +125,47 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		nav.open({ kind: "brief", lane });
 	}
 	const [search, find] = useView(scope, "search", "");
-	const [, setAnchor] = useView<Anchor | undefined>(scope, "anchor", undefined);
-	const [pages, more] = useView<Record<string, number>>(scope, "pages", {});
+	const [, setAnchor, currentAnchor] = useView<Anchor | undefined>(scope, "anchor", undefined);
+	const [pages, more] = useView<Record<string, number>>(scope, "pages", firstPages);
 	const term = search.trim().toLowerCase();
-	const matches = (i: Summary) => !term || [i.title, i.id, i.promptPreview, i.leadSessionId, i.category, i.outcome, i.taskGroupId]
-		.some(s => s?.toLowerCase().includes(term));
-	const filtered = (tab === "History" ? state?.history : state?.alerts)?.filter(matches) ?? [];
+	const matches = (query: string) => (i: Summary) => !query ||
+		[i.title, i.id, i.promptPreview, i.leadSessionId, i.category, i.outcome, i.taskGroupId].some(s => s?.toLowerCase().includes(query));
+	const filtered = (tab === "History" ? state?.history : state?.alerts)?.filter(matches(term)) ?? [];
+	const visibleItems = (name: string, items: Summary[], query = term) =>
+		query && !name.toLowerCase().includes(query) ? items.filter(matches(query)) : items;
 	function filter(value: string) {
-		setAnchor(undefined);
-		more(undefined);
+		// A surviving card can move between a column and the full-width list.
+		// Keep its offset and enough pages to reach it when search is cleared.
+		const id = browsing && currentAnchor()?.item;
+		const group = id && state?.lanes.find(g => g.items.some(i => i.id === id));
+		const index = group ? visibleItems(group.lane.name, group.items, value.trim().toLowerCase()).findIndex(i => i.id === id) : -1;
+		if (index < 0) setAnchor(undefined);
+		more(group && index >= pageSize ? { [group.lane.id]: Math.floor(index / pageSize) + 1 } : undefined);
 		find(value);
 	}
-	const visibleItems = (name: string, items: Summary[]) => term && !name.toLowerCase().includes(term) ? items.filter(matches) : items;
 	const groups = (state?.lanes ?? []).filter(g => !focus || g.lane === focused)
 		.map(g => ({ ...g, visible: visibleItems(g.lane.name, g.items) }))
 		.filter(g => g.visible.length || focused);
+	const container = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const node = container.current;
+		if (!node || node.childElementCount < 3) return;
+		// Place host changes and newly paged rows before restoring a selection.
+		arrangeLanes(node);
+		if (typeof ResizeObserver !== "function") return;
+		let frame = 0;
+		const observer = new ResizeObserver(() => {
+			// The reading pane observes its content height. Finish this resize
+			// delivery before changing that height.
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => arrangeLanes(node));
+		});
+		for (const lane of node.children) observer.observe(lane);
+		return () => {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		};
+	}, [view, tab, focus, term, pages, nav.route.detail]);
 	const empty = state?.lanes.filter(g => !g.items.length) ?? [];
 	const previous = useRef(nav.route.detail);
 	const [returnTo, setReturnTo] = useState<Extract<Detail, { kind: "item" }>>();
@@ -237,7 +282,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 					    WebViews can crash promoting a nested dialog to the top layer. */}
 					<section className="queue-work">
 						{browsing ? <>
-							{groups.length > 0 && <div className="queue-groups">
+							{groups.length > 0 && <div className="queue-groups" ref={container}>
 								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
 									<div className="queue-bar" data-anchor={"lane-" + lane.id}>
 										<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
