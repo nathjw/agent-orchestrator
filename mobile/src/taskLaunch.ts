@@ -45,7 +45,7 @@ export function reviewSettings(s: Brief["settings"], options: WorkOptions, queue
 		model?.id, model?.defaultEffort, effort, group, workflow?.ref, workflow?.revision, workflow?.requirements, workflow?.family?.archived]);
 }
 
-export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings">): Promise<LaunchReview> {
+export async function reviewLaunch(api: PairedClient, address: Address, brief: Brief, signal: AbortSignal, queue?: Pick<QueueBody, "draft" | "settings"> & { inheritedPolicy?: boolean }): Promise<LaunchReview> {
 	const { settings: s, files, prompt } = brief;
 	const projectId = address.scope.project;
 	if (api.scope.handle !== address.handle || (queue ? address.scope.kind !== "queue" : address.scope.kind !== "launch" || !files.every(local)))
@@ -59,7 +59,8 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 	const { defaults } = options;
 	if (queue) {
 		const q = queue.settings;
-		if (q.lead.agent !== defaults.worker) throw new HostError("getTaskLaunch", 409);
+		if (q.lead.agent !== defaults.worker || queue.inheritedPolicy && q.lead.agentConfig.permissions !== defaults.config.permissions)
+			throw new HostError("getTaskLaunch", 409);
 		defaults.config = q.lead.agentConfig ?? {};
 		defaults.autoReview = q.autoReview;
 		defaults.reviewers = [q.reviewer, ...q.additionalReviewers ?? []];
@@ -74,7 +75,7 @@ export async function reviewLaunch(api: PairedClient, address: Address, brief: B
 		projectId, workflowRef: workflow.ref, worker, taskType: s.taskType, fileCount: files.length, promptProvided: !!prompt.trim(),
 		direct: direct?.choiceKey ? { autoReview: direct.autoReview, autoMerge: direct.autoMerge } : undefined,
 		queue: queue && { draft: queue.draft, autoReview: defaults.autoReview, autoMerge: !!queue.settings.autoMerge,
-			reviewers: defaults.reviewers },
+			reviewers: [queue.settings.reviewer, ...queue.settings.additionalReviewers ?? []] },
 	}, signal)).body : undefined;
 	const issues = previewIssues(preview, queue?.draft);
 	if (workflow && !queue?.draft && !preview?.readerKey)

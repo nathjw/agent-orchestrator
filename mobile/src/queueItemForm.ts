@@ -3,6 +3,7 @@ import { HostError, StaleWrite, type PairedClient, type WriteGuard, type QueueBo
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
 import { itemContent, sameItem, sameRequest } from "./queueActions";
+import { checkedPolicies, checkOffers, policyIssue, reviewerName, type ReviewerSource } from "./queuePolicy";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
 import { initialSettings, known, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
 
@@ -17,6 +18,9 @@ export interface QueueForm {
 	budget: string;
 	draft: boolean;
 	copy?: boolean;
+	// Editor-only provenance. A mode can confer different access after a switch.
+	leadPolicyFor?: string;
+	reviewerSources?: ReviewerSource[];
 }
 
 const settingsKeys = new Set<keyof Settings>(["lead", "mode", "taskType", "workflowRef", "taskAgents", "maxCostUsd",
@@ -68,7 +72,9 @@ export function updateFields(form: QueueForm, next: WorkSettings): QueueForm {
 		lead = { agent: next.worker, agentConfig: rolePreferences(q.lead.agentConfig) };
 	else if (previous.model !== next.model || previous.effort !== next.effort)
 		lead = { ...q.lead, agentConfig: { ...q.lead.agentConfig, model: next.model || undefined, effort: next.effort || undefined } };
-	return { ...form, group: next.group, budget: next.budget, settings: {
+	const leadPolicyFor = previous.worker !== next.worker && q.lead.agentConfig?.permissions !== undefined ?
+		form.leadPolicyFor ?? previous.worker : form.leadPolicyFor;
+	return { ...form, leadPolicyFor, group: next.group, budget: next.budget, settings: {
 		...q, lead, taskType: next.taskType, workflowRef: next.workflowRef || undefined,
 		requestedOutput: next.output || undefined, maxCostUsd: next.budget ? Number(next.budget) : undefined,
 		...(next.taskType === "planning" && { autoReview: false, autoMerge: false }),
@@ -96,6 +102,26 @@ export function dependencyLabel(view: Queue, id: string, item?: Item) {
 	const lane = view.lanes.find(l => l.id === row?.laneId);
 	return row ? [row.title || id, lane?.name ?? "History", row.draft ? "Draft" : row.outcome ?? row.state.replace("_", " ")].join(" · ") :
 		id + (view.hasMore ? " · Outside loaded queue" : " · Missing");
+}
+
+export function reviewerSources(form: QueueForm): ReviewerSource[] {
+	const { reviewer, additionalReviewers } = form.settings;
+	return form.reviewerSources ?? [reviewer, ...additionalReviewers ?? []].map((r, original) => ({
+		original, policyFor: r.agentConfig?.permissions ? r.harness : undefined,
+	}));
+}
+
+export function approvalIssue(form: QueueForm, options: WorkOptions): FieldIssue | undefined {
+	const q = form.settings;
+	if (form.leadPolicyFor !== undefined && form.leadPolicyFor !== (q.lead.agent || options.defaults.worker))
+		return { section: "Agent", field: "Lead approval policy", message: "Choose the lead approval policy again for this agent." };
+	const index = [q.reviewer, ...q.additionalReviewers ?? []].findIndex((r, i) => {
+		const source = form.reviewerSources?.[i]?.policyFor;
+		return source && source !== r.harness && r.harness !== "claude-code";
+	});
+	if (index >= 0) return { section: "Reviewers", field: reviewerName(index) + " approval policy",
+		message: reviewerName(index) + " · Choose the approval policy again for this agent." };
+	return policyIssue(q, options.defaults.config.permissions);
 }
 
 export function queueFieldIssue(form: QueueForm, view: Queue, item?: Item): FieldIssue | undefined {
@@ -130,6 +156,7 @@ export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "depen
 
 export function bodyFor(form: QueueForm, brief: Brief, options: WorkOptions, item?: Item): QueueBody {
 	const { laneId, category, parallelisable, draft, dependencyIds } = form;
+	if (approvalIssue(form, options)) throw new Error("POLICY");
 	const settings = structuredClone(form.settings);
 	const selected = options.groups.find(g => g.id === form.group);
 	const group = selected ? { id: selected.id, revision: selected.revision } : { id: "", revision: 0 };
@@ -139,10 +166,10 @@ export function bodyFor(form: QueueForm, brief: Brief, options: WorkOptions, ite
 	if (settings.lead.agent && settings.lead.agent !== defaults.worker) throw new HostError("getTaskLaunch", 409);
 	const model = config.model || defaults.config.model || options.models.find(m => m.isDefault)?.id;
 	settings.lead = { ...settings.lead, agent: settings.lead.agent || defaults.worker, agentConfig: {
-		...config, model: config.mode ? config.model : model, permissions: config.permissions || defaults.config.permissions,
+		...config, model: config.mode ? config.model : model, permissions: config.permissions === undefined ? defaults.config.permissions : config.permissions,
 	} };
-	if ((!settings.lead.agentConfig?.model && !config.mode) || !settings.lead.agentConfig?.permissions)
-		throw new Error("CONFIG");
+	if (!settings.lead.agentConfig?.model && !config.mode) throw new Error("CONFIG");
+	if (!checkedPolicies(settings)) throw new Error("POLICY");
 	return { laneId, category, parallelisable, draft, dependencyIds, settings, title: brief.title.trim(), prompt: brief.prompt,
 		taskGroup: form.group === (item?.taskGroupId ?? "") ? undefined : group };
 }
@@ -193,10 +220,11 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 	options: WorkOptions, signal: AbortSignal, item?: Item, displayed?: Queue): Promise<QueueReview> {
 	const { project } = address.scope;
 	const body = bodyFor(form, brief, options, item);
-	const [view, current, review] = await Promise.all([
+	const [view, current, review, unavailable] = await Promise.all([
 		readQueue(api, project, signal),
 		item && readItem(api, project, item.id, signal),
-		reviewLaunch(api, address, brief, signal, body),
+		reviewLaunch(api, address, brief, signal, { ...body, inheritedPolicy: form.settings.lead.agentConfig?.permissions === undefined }),
+		checkOffers(api, body.settings, signal, item?.settings ?? displayed?.defaults, body.draft, form.reviewerSources),
 	]);
 	if (item) checkReviewedItem(view, item, current ?? null, brief);
 	const group = review.options.groups.find(g => g.id === form.group);
@@ -212,7 +240,7 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 			})]);
 		if (selection(displayed) !== selection(view)) throw new ItemChanged("The lane or prerequisites changed. Check the draft before saving.");
 	}
-	const invalid = queueFieldIssue(form, view, current ?? undefined);
+	const invalid = queueFieldIssue(form, view, current ?? undefined) ?? unavailable;
 	if (invalid) {
 		review.issues.push(invalid.message);
 		review.fieldIssue ??= invalid;
@@ -292,7 +320,8 @@ export function queueProblem(error: unknown, sent = true) {
 		if (error.status === 409 || error.failure === "STALE") return "The host or item changed. Refresh and review again.";
 		if (error.status === 413 || error.failure === "LIMIT") return "Reduce the brief or attachments before saving.";
 	}
-	if (error instanceof Error && error.message === "CONFIG") return "Choose a lead model and check permissions on Desktop.";
+	if (error instanceof Error && error.message === "CONFIG") return "Choose a lead model in Agent settings.";
+	if (error instanceof Error && error.message === "POLICY") return "Choose a supported approval policy in Settings.";
 	if (error instanceof Error && error.message === "STALE") return "Select unavailable files again.";
 	if (!sent) return "Couldn’t check the work item. Nothing sent. Refresh to try again.";
 	return "Couldn’t confirm the save. Check the host before retrying. Your phone copy is here.";

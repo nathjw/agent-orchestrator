@@ -6,7 +6,9 @@ import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types, useLive } from "./discovery";
 import { leadMemories, type Item, type Queue } from "./queue";
-import { cycleTargets, dependencyLabel, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
+import { QueueApproval } from "./QueueApproval";
+import { reviewerName, rolePolicy } from "./queuePolicy";
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
@@ -28,6 +30,9 @@ export function queueSections({ form, view, change, scope, item, options, client
 		if (settings.taskType !== next.taskType && settings.workflowRef) switchTask(next.taskType);
 		else change(updateFields(form, next));
 	} };
+	const harness = settings.worker || options?.defaults.worker || "";
+	const leadValue = q.lead.agentConfig?.permissions === undefined ? options?.defaults.config.permissions : q.lead.agentConfig.permissions;
+	const reselect = form.leadPolicyFor !== undefined && form.leadPolicyFor !== harness;
 	const lane = view.lanes.find(l => l.id === form.laneId);
 	const ids = form.dependencyIds;
 	const reviewers = [q.reviewer, ...q.additionalReviewers ?? []].map(r =>
@@ -50,9 +55,13 @@ export function queueSections({ form, view, change, scope, item, options, client
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },
 		{ name: "Agent", summary: getAgentIdentity(settings.worker || options?.defaults.worker || "Project default").label + " · " + model,
-			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · " + leadMemories(q),
+			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · " + leadMemories(q) +
+				" · " + (reselect ? "Choose approval policy" : rolePolicy(harness, leadValue).summary),
 			fields: <>
-				<AgentFields {...controls} />
+				<AgentFields {...controls} queueApproval={<QueueApproval name="Lead" harness={harness} client={client}
+					project={scope.project} model={selected?.modelId} value={leadValue} reselect={reselect}
+					change={permissions => change({ leadPolicyFor: harness, settings: { ...q,
+						lead: { ...q.lead, agentConfig: { ...q.lead.agentConfig, permissions } } } })} />} />
 				{/* The phone cannot verify the project or host memory directory. Only allow opting out. */}
 				{(settings.worker !== "claude-code" || q.useMemories) && <>
 					<label className="choice"><input type="checkbox" checked={!!q.useMemories} disabled={!q.useMemories}
@@ -61,8 +70,13 @@ export function queueSections({ form, view, change, scope, item, options, client
 					<small>{settings.worker === "claude-code" ? "Claude Code ignores this saved preference." :
 						"Check the memory directory and enable memories on Desktop."}</small>
 				</>}
-				<small>Permissions · {q.lead.agentConfig?.permissions || options?.defaults.config.permissions || "Host default"}
-					{" · "}{q.taskAgents.length} task agents</small>
+				{!!q.taskAgents.length && <section>
+					<strong>Task agents · {q.taskAgents.length}</strong>
+					{q.taskAgents.map(a => <QueueApproval key={a.name} name={a.name} harness={a.harness}
+						client={client} project={scope.project} value={a.agentConfig?.permissions} model={a.agentConfig?.model}
+						change={permissions => change({ settings: { ...q, taskAgents: q.taskAgents.map(row => row === a ?
+							{ ...a, agentConfig: { ...a.agentConfig, permissions } } : row) } })} />)}
+				</section>}
 			</> },
 		{ name: "Prerequisites", summary: "Prerequisites · " + ids.length,
 			detail: ids.length ? dependencyLabel(view, ids[0], item) + (ids.length > 1 ? " +" + (ids.length - 1) : "") : "None",
@@ -116,8 +130,8 @@ export function Prerequisites({ scope, view, item, form, change }: Fields & { sc
 }
 
 type Reviewer = Item["settings"]["reviewer"];
-function ReviewerFields({ value, label, options, client, change }: {
-	value: Reviewer; label: string; options?: WorkOptions; client?: PairedClient; change: (value: Reviewer) => void;
+function ReviewerFields({ value, label, options, client, reselect, change }: {
+	value: Reviewer; label: string; options?: WorkOptions; client?: PairedClient; reselect: boolean; change: (value: Reviewer, selected?: boolean) => void;
 }) {
 	const agent = value.harness;
 	const query = useLive(agent ? client : undefined, options?.project ?? "", "reviewer/" + agent,
@@ -135,6 +149,9 @@ function ReviewerFields({ value, label, options, client, change }: {
 		<Choice label={label + " effort"} value={config.effort ?? ""} rows={[["", "Default"],
 			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]}
 			change={effort => change({ ...value, agentConfig: { ...config, effort: effort || undefined } })} />
+		{agent && <QueueApproval name={label} harness={agent} reviewer client={client} project={options?.project ?? ""}
+			model={config.model} value={config.permissions} reselect={reselect}
+			change={permissions => change({ ...value, agentConfig: { ...config, permissions } }, true)} />}
 		{query.error && <p role="alert">Can’t load reviewer models. Saved settings are kept.</p>}
 	</>;
 }
@@ -142,30 +159,34 @@ function ReviewerFields({ value, label, options, client, change }: {
 export function ReviewFields({ form, change, options, client }: Fields & { options?: WorkOptions; client?: PairedClient }) {
 	const q = form.settings;
 	const extra = q.additionalReviewers ?? [];
-	const patch = (next: Partial<typeof q>) => change({ settings: { ...q, ...next } });
+	const reviewers = [q.reviewer, ...extra];
+	const sources = reviewerSources(form);
+	const patch = (next: Partial<typeof q>, reviewerSources = sources) => change({ settings: { ...q, ...next }, reviewerSources });
+	const [expanded, expand] = useState(false);
+	const configured = reviewers.some(r => !!r.harness);
+	const planning = q.taskType === "planning";
 	return <>
-		{q.taskType === "planning" ? <p>Planning results require acceptance. PR automation stays off.</p> :
+		{planning ? <p>Planning results require acceptance. PR automation stays off.</p> :
 			<small>Publisher · Confirm the host account at Review if a workflow requires a combined review.</small>}
-		{q.taskType !== "planning" && <>
-			<label className="choice"><input type="checkbox" checked={q.autoReview}
-				onChange={e => patch({ autoReview: e.target.checked })} />Auto Review eligible PR revisions</label>
-			{q.autoReview && <>
-				<section className="work-grid">
-					<ReviewerFields value={q.reviewer} label="Primary reviewer" options={options} client={client}
-						change={reviewer => patch({ reviewer })} />
-				</section>
-				{extra.map((r, i) => <section key={i} className="work-grid">
-					<ReviewerFields value={r} label={"Supporting reviewer " + (i + 1)} options={options} client={client}
-						change={next => patch({ additionalReviewers: extra.map((row, n) => n === i ? next : row) })} />
-					<button className="ghost" onClick={() => patch({ additionalReviewers: extra.filter((_, n) => n !== i) })}>
-						Remove reviewer {i + 1}</button>
-				</section>)}
-				{extra.length < 8 && <button className="secondary" onClick={() => patch({ additionalReviewers: [...extra, { harness: "" }] })}>
-					<PlusIcon />Add supporting reviewer</button>}
-			</>}
-			<label className="choice"><input type="checkbox" checked={!!q.autoMerge}
-				onChange={e => patch({ autoMerge: e.target.checked })} />Auto Merge when the host’s checks pass</label>
-		</>}
+		{!planning && <label className="choice"><input type="checkbox" checked={q.autoReview}
+			onChange={e => { expand(false); patch({ autoReview: e.target.checked }); }} />Auto Review eligible PR revisions</label>}
+		{!q.autoReview && configured && <button className="ghost setting-summary" aria-expanded={expanded}
+			onClick={() => expand(!expanded)}>Saved reviewers · Auto Review off</button>}
+		{(q.autoReview || expanded) && reviewers.map((r, i) => <section key={sources[i].original ?? "new-" + i} className="work-grid queue-reviewer">
+			<ReviewerFields value={r} label={reviewerName(i)} options={options} client={client}
+				reselect={!!sources[i].policyFor && sources[i].policyFor !== r.harness}
+				change={(next, selected) => patch(i ? { additionalReviewers: extra.map((row, n) => n + 1 === i ? next : row) } :
+					{ reviewer: next }, selected ? sources.map((source, n) => i === n ? { ...source, policyFor: next.harness } : source) : sources)} />
+			{i > 0 && !planning && <button className="ghost wide-choice" onClick={() => patch({
+				additionalReviewers: extra.filter((_, n) => n + 1 !== i),
+			}, sources.filter((_, n) => n !== i))}>Remove reviewer {i}</button>}
+		</section>)}
+		{q.autoReview && extra.length < 8 && <button className="secondary" onClick={() => patch({
+			additionalReviewers: [...extra, { harness: "" }],
+		}, [...sources, { original: null }])}>
+			<PlusIcon />Add supporting reviewer</button>}
+		{!planning && <label className="choice"><input type="checkbox" checked={!!q.autoMerge}
+			onChange={e => patch({ autoMerge: e.target.checked })} />Auto Merge when the host’s checks pass</label>}
 	</>;
 }
 
@@ -185,7 +206,7 @@ export function QueueReviewSummary({ review, host, attachments }: { review: Queu
 		{workflow && <p>Workflow revision · {workflow.revision}</p>}
 		{group && <p>Task group · {group.id} · Revision {group.revision}</p>}
 		<p>Lead · {leadMemories(s)}</p>
-		{s.taskAgents.map(a => <p key={a.name}>{[a.name, a.harness, a.agentConfig.model, a.agentConfig.effort,
-			a.agentConfig.permissions].filter(Boolean).join(" · ")}</p>)}
+		{s.taskAgents.map(a => <p key={a.name}>{[a.name, getAgentIdentity(a.harness).label, a.agentConfig.model, a.agentConfig.effort,
+			rolePolicy(a.harness, a.agentConfig.permissions).summary].filter(Boolean).join(" · ")}</p>)}
 	</>;
 }

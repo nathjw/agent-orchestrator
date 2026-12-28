@@ -10,7 +10,7 @@ import { useQueueEdits } from "./FileScreens";
 import type { Host } from "./hosts";
 import { eligibility, readItem, type Item, type Queue } from "./queue";
 import { itemContent, withQueueGuard } from "./queueActions";
-import { consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewQueue, updateFields, workFields,
+import { approvalIssue, consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewerSources, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
 import { queueSections, QueueReviewSummary } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
@@ -172,7 +172,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const found = creating && attempt && !retired ? receipt.value : undefined;
 	const remote = creating && files.some(f => !local(f));
 	const reason = queueFieldIssue(form, view, item) ?? (remote ? { message: "Reattach or remove files owned by the original item." } :
-		options && workIssue(brief, options, form.draft ? "draft" : "queue"));
+		options && (approvalIssue(form, options) ?? workIssue(brief, options, form.draft ? "draft" : "queue")));
 	const unavailable = !!missing || !ready || stale || !config.verified || config.value?.mutation !== mutation || !options || !!reason ||
 		picking || access !== "ready" || conflict || !!retired;
 	const blocked = unavailable || busy || !!(creating && attempt && (!receipt.verified || receipt.loading || receipt.value !== null));
@@ -206,9 +206,11 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	function change(patch: Partial<QueueForm>) {
 		const next = { ...form, ...patch };
 		const { autoReview, additionalReviewers } = next.settings;
-		// Planning and disabling Auto Review both hide the reviewer controls.
-		if (!autoReview && additionalReviewers?.some(row => !row.harness))
+		// Keep configured slots when the reviewer section collapses.
+		if (!autoReview && additionalReviewers?.some(row => !row.harness)) {
+			next.reviewerSources = reviewerSources(next).filter((_, i) => !i || additionalReviewers[i - 1]?.harness);
 			next.settings = { ...next.settings, additionalReviewers: additionalReviewers.filter(row => row.harness) };
+		}
 		store(next);
 		setReviewIssue(undefined);
 		mark(true);

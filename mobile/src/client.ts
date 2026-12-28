@@ -1,3 +1,4 @@
+import type { ApprovalMode } from "../../packages/product-ui/src/approval";
 import type { components, operations } from "../../frontend/src/api/schema";
 import type { NativePort } from "./bridge";
 
@@ -48,9 +49,17 @@ interface Upload {
 	ids: string[];
 	retained: Pick<Schema["WorkQueueAttachment"], "bytes" | "path">[];
 }
+type QueueConfig = Schema["AgentConfig"] & { permissions: ApprovalMode };
+type QueueReviewer = Schema["DomainReviewerConfig"] & { agentConfig?: Partial<QueueConfig> };
+type QueueSettings = Omit<Schema["WorkQueueSettings"], "lead" | "taskAgents" | "reviewer" | "additionalReviewers"> & {
+	lead: { agent: string; agentConfig: QueueConfig };
+	taskAgents: (Schema["AgentPreset"] & { agentConfig: QueueConfig })[];
+	reviewer: QueueReviewer;
+	additionalReviewers?: QueueReviewer[];
+};
 export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
-	"laneId" | "title" | "prompt" | "settings" | "dependencyIds">> & Pick<Schema["WorkQueueItemRequest"], "workflowReaderKey"> & {
-		category: NonNullable<Schema["WorkQueueItemRequest"]["category"]>; parallelisable: boolean;
+	"laneId" | "title" | "prompt" | "dependencyIds">> & Pick<Schema["WorkQueueItemRequest"], "workflowReaderKey"> & {
+		settings: QueueSettings; category: NonNullable<Schema["WorkQueueItemRequest"]["category"]>; parallelisable: boolean;
 		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
 	};
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
@@ -128,7 +137,7 @@ interface Reads {
 	previewWorkflow: Path<"editWorkflow"> & Pick<Schema["WorkflowLaunchCheck"], "fileCount" | "promptProvided"> &
 		Pick<LaunchBody, "taskType"> & { workflowRef: string; worker: string;
 			direct?: { autoReview: boolean; autoMerge: boolean };
-			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: Schema["DomainReviewerConfig"][] } };
+			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: QueueReviewer[] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;
 	getTaskUsage: { projectId: string };

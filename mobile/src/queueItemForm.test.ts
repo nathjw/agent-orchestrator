@@ -2,13 +2,14 @@ import { expect, it, vi } from "vitest";
 import { HostError, type PairedClient, type WriteGuard } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
-import { bodyFor, checkReviewedItem, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
+import { checkOffers, rolePolicy } from "./queuePolicy";
+import { approvalIssue, bodyFor, checkReviewedItem, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
 import { draftGuidance, requirements, workIssue, type WorkOptions } from "./workSettings";
 
 const settings: Item["settings"] = {
 	lead: { agent: "codex", agentConfig: { permissions: "accept-edits", model: "lab", effort: "high" } },
-	taskAgents: [{ name: "Reader", harness: "codex", agentConfig: { model: "other" }, useMemories: false }],
+	taskAgents: [{ name: "Reader", harness: "codex", agentConfig: { model: "other", permissions: "auto" }, useMemories: false }],
 	mode: "chat", useMemories: true, maxCostUsd: 0, taskType: "implementation",
 	autoReview: true, autoMerge: true, reviewer: { harness: "codex", agentConfig: { useMemories: false } },
 	additionalReviewers: [{ harness: "claude-code", agentConfig: { model: "review", useMemories: true } }],
@@ -175,4 +176,59 @@ it("checks the original brief, files and links even without a revision bump", ()
 	expect(() => checkReviewedItem({ ...view, items: [] }, item, item, edited)).toThrow();
 	expect(() => checkReviewedItem({ ...view, items: [], hasMore: true }, item, item, edited)).not.toThrow();
 	expect(edited.prompt).toBe("Keep my phone edits");
+});
+
+it("uses queue role copy and preserves the Codex default wire value and reviewer omissions", () => {
+	const policy = rolePolicy("codex", "default");
+	expect(policy.choices.map(c => c.label)).toEqual(["Auto", "Accept edits", "Bypass permissions"]);
+	expect(policy.selected).toBe("bypass-permissions");
+	expect(rolePolicy("deepseek-harness", undefined, true).summary).toBe("Read-only (default)");
+	expect(rolePolicy("deepseek-harness", "auto", true).choices[1].description).toMatch(/workspace writes/);
+	expect(rolePolicy("claude-code", "auto", true).fixed).toBe(true);
+	const local = structuredClone(form);
+	local.settings.lead.agentConfig!.permissions = "default";
+	const result = JSON.parse(JSON.stringify(bodyFor(local, brief, options, item)));
+	expect(result.settings.lead.agentConfig.permissions).toBe("default");
+	expect(result.settings.reviewer.agentConfig).toEqual({ useMemories: false });
+	const switched = updateFields(local, { ...brief.settings, worker: "claude-code" });
+	expect(approvalIssue(switched, options)?.field).toBe("Lead approval policy");
+	expect(() => bodyFor(switched, brief, options)).toThrow("POLICY");
+});
+
+it("fills only a missing lead policy from reviewed defaults and rejects unknown settings on every role", () => {
+	const inherited = structuredClone(form);
+	delete inherited.settings.lead.agentConfig!.permissions;
+	const defaults = { ...options.defaults, config: { permissions: "auto" } };
+	expect(bodyFor(inherited, brief, { ...options, defaults }).settings.lead.agentConfig.permissions).toBe("auto");
+	expect(() => bodyFor(inherited, brief, options)).toThrow("POLICY");
+	for (const index of [0, 1, 2, 3]) {
+		const local = structuredClone(form);
+		const q = local.settings;
+		[q.lead, q.taskAgents[0], q.reviewer, q.additionalReviewers![0]][index].agentConfig!.permissions = "future";
+		expect(() => bodyFor(local, brief, { ...options, defaults })).toThrow("POLICY");
+	}
+});
+
+it("rechecks the selected host once per harness and never substitutes an offered grant", async () => {
+	const read = vi.fn().mockResolvedValueOnce({ body: { agents: [{ agent: "codex", modes: ["bypass-permissions"] }] } })
+		.mockRejectedValueOnce(new HostError("listChatPermissionModes", 403))
+		.mockRejectedValueOnce(new HostError("listChatPermissionModes", 504));
+	const api = { read } as unknown as PairedClient;
+	for (const cause of [/unavailable/, /denied/, /confirm/]) {
+		expect((await checkOffers(api, settings, signal))?.message).toMatch(cause);
+		expect(settings.lead.agentConfig?.permissions).toBe("accept-edits");
+	}
+	expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("keeps dormant settings independent of readiness but rechecks edits even with Auto Review off", async () => {
+	const saved = { ...settings, autoReview: false };
+	const read = vi.fn().mockResolvedValue({ body: { agents: [{ agent: "codex", modes: ["accept-edits"] }] } });
+	const api = { read } as unknown as PairedClient;
+	expect(await checkOffers(api, saved, signal, saved, true)).toBeUndefined();
+	expect(read).not.toHaveBeenCalled();
+	const changed = structuredClone(saved);
+	changed.reviewer.agentConfig!.permissions = "auto";
+	expect(await checkOffers(api, changed, signal, saved, true)).toMatchObject({ section: "Reviewers", field: "Primary reviewer approval policy" });
+	expect(read).toHaveBeenCalledTimes(1);
 });

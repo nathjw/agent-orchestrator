@@ -144,7 +144,8 @@ private fun launchFields(body: Map<*, *>): Map<*, *> {
     return fields
 }
 
-private fun checkConfig(config: Map<*, *>) {
+private fun checkConfig(config: Map<*, *>, reviewer: Boolean = false) {
+    if (!reviewer || "permissions" in config) require(config["permissions"] in approvalModes)
     for ((key, value) in config) {
         if (key == "useMemories") require(value is Boolean)
         else require(key in setOf("model", "effort", "mode", "permissions") && value is String && value.length <= 512)
@@ -157,7 +158,7 @@ private fun checkReviewers(rows: List<*>) {
         val row = entry as Map<*, *>
         require(row.keys.all { it == "harness" || it == "agentConfig" })
         require(row.text("harness") in chatAgents || row.text("harness").isEmpty())
-        if ("agentConfig" in row) checkConfig(row["agentConfig"] as Map<*, *>)
+        if ("agentConfig" in row) checkConfig(row["agentConfig"] as Map<*, *>, reviewer = true)
     }
 }
 

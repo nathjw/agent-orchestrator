@@ -201,8 +201,10 @@ func TestAndroidQueueEditor(t *testing.T) {
 	}
 	create := fmt.Sprintf(`{"title":"Map","prompt":"Line one\nLine two","clientRequestId":"map","laneId":%q,
 		"settings":{"taskType":"implementation","mode":"chat","lead":{"agent":"codex","agentConfig":{"model":"test","permissions":"auto","effort":"high"}},
-		"autoMerge":true,"autoReview":true,"useMemories":true,"maxCostUsd":43,"taskAgents":[],
-		"reviewer":{"harness":"codex","agentConfig":{"useMemories":false}},"additionalReviewers":[{"harness":"claude-code"}]},
+		"autoMerge":true,"autoReview":true,"useMemories":true,"maxCostUsd":43,
+		"taskAgents":[{"name":"Survey","harness":"codex","agentConfig":{"model":"test","permissions":"accept-edits"}}],
+		"reviewer":{"harness":"codex","agentConfig":{"permissions":"bypass-permissions","useMemories":false}},
+		"additionalReviewers":[{"harness":"deepseek-harness","agentConfig":{"permissions":"default","useMemories":true}}]},
 		"draft":true,"parallelisable":true,"category":"bug","dependencyIds":[%q],
 		"attachments":[{"name":"brief.txt","mimeType":"text/plain","data":"YWJj"}]}`, other, first.ID)
 	phone("POST", "/items", create, 201) // Drop the first acknowledgement.
@@ -213,6 +215,16 @@ func TestAndroidQueueEditor(t *testing.T) {
 		len(row.DependencyIDs) != 1 || *row.Settings.MaxCostUSD != 43 || !reflect.DeepEqual(row, get(row.ID)) {
 		t.Fatal("failed to preserve create or open")
 	}
+	require.Equal(t, domain.PermissionModeAuto, row.Settings.Lead.AgentConfig.Permissions)
+	require.Equal(t, domain.PermissionModeAcceptEdits, row.Settings.TaskAgents[0].AgentConfig.Permissions)
+	require.Equal(t, domain.PermissionModeBypassPermissions, row.Settings.Reviewer.AgentConfig.Permissions)
+	require.Equal(t, domain.PermissionModeDefault, row.Settings.AdditionalReviewers[0].AgentConfig.Permissions)
+	row.Settings.AdditionalReviewers[0].AgentConfig.Permissions = domain.PermissionModeAuto
+	edit(phone, row, row.Title, 200)
+	row.Revision++
+	changed := get(row.ID)
+	row.UpdatedAt = changed.UpdatedAt
+	require.Equal(t, row, changed)
 	edit(phone, row, "Revised", 200)
 	next := get(row.ID)
 	if next.Revision != row.Revision+1 || next.Title != "Revised" {
@@ -256,9 +268,35 @@ func TestAndroidQueueEditor(t *testing.T) {
 	}
 	row.DependencyIDs = []string{}
 	edit(phone, row, row.Title, 200)
-	if len(get(row.ID).DependencyIDs) != 0 {
-		t.Fatal("link retained")
-	}
+	row = get(row.ID)
+	require.Empty(t, row.DependencyIDs)
+	require.True(t, row.Draft)
+	row.Draft = false
+	edit(phone, row, row.Title, 200)
+	edit(desktop, row, "Racing approval", 409)
+	promoted := get(row.ID)
+	require.False(t, promoted.Draft)
+	require.Equal(t, domain.ImplementationWorkflow, promoted.Settings.WorkflowRef)
+	require.NotEmpty(t, promoted.Settings.WorkflowSnapshot)
+	row.Settings.WorkflowRef, row.Settings.WorkflowSnapshot = promoted.Settings.WorkflowRef, promoted.Settings.WorkflowSnapshot
+	require.Equal(t, row.Settings, promoted.Settings)
+	promoted.Settings.Lead.AgentConfig.Permissions = domain.PermissionModeAcceptEdits
+	edit(phone, promoted, promoted.Title, 200)
+	pendingMap := get(row.ID)
+	require.NotEmpty(t, pendingMap.Settings.WorkflowSnapshot)
+	promoted.Settings.WorkflowSnapshot = pendingMap.Settings.WorkflowSnapshot
+	require.Equal(t, promoted.Settings, pendingMap.Settings)
+	claimed, ok, err := st.ClaimWorkQueueItem(ctx, "lab", "claim-map", "dispatch-map", time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, row.ID, claimed.ID)
+	require.Equal(t, promoted.Settings, claimed.Settings)
+	edit(phone, get(row.ID), "Already started", 409)
+	require.Equal(t, promoted.Settings, get(row.ID).Settings)
+	after, err := s.View(ctx, "lab")
+	require.NoError(t, err)
+	require.Equal(t, view.Defaults, after.Defaults)
+	require.Equal(t, domain.PermissionModeBypassPermissions, after.Defaults.Lead.AgentConfig.Permissions)
 }
 
 func TestAndroidQueueManagement(t *testing.T) {

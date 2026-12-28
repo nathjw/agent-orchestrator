@@ -1,3 +1,5 @@
+import { getAgentIdentity } from "../../packages/product-ui/src/agents";
+import { reviewerName, rolePolicy } from "./queuePolicy";
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -19,8 +21,9 @@ import { QueryState, TaskStatus } from "./TaskList";
 import { useQueue } from "./useQueue";
 import { useView, type Anchor, type Scope } from "./Workspace";
 
-function settingsLabel(agent?: string, config?: components["schemas"]["AgentConfig"]) {
-	return [agent || "Default", config?.model, config?.effort, config?.permissions].filter(Boolean).join(" · ");
+function settingsLabel(agent?: string, config?: components["schemas"]["AgentConfig"], reviewer = false) {
+	if (!agent) return "Not configured";
+	return [getAgentIdentity(agent).label, config?.model, config?.effort, "Approval policy · " + rolePolicy(agent, config?.permissions, reviewer).summary].filter(Boolean).join(" · ");
 }
 
 export function ItemInfo({ item, nav, scope, stale, review, preview, handle, open }: {
@@ -129,6 +132,8 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 			<summary>Execution details</summary>
 			{reason && reason !== issue && <p>{reason}</p>}
 			{id && <small>Lead · {id}{row && <> · <TaskStatus row={row} />{row.taskOperationId && " · Operation pending"}</>}</small>}
+			{item.state === "in_progress" && row?.mode === "chat" && !lead.error &&
+				<p>These are the saved settings. Open Lead to change approval policy in an eligible conversation. Live reviewer policies are fixed.</p>}
 			<Settings item={item} lane={lane} />
 			<ArtifactLinks text={item.prompt} handle={handle} open={open} />
 		</details>
@@ -160,7 +165,9 @@ function Settings({ item, lane }: { item: Item; lane: string }) {
 		<dt>Lead memory</dt><dd>{leadMemories(s)}</dd>
 		{s.taskAgents?.map(a => <div key={a.name} className="queue-agent"><dt>{a.name}</dt><dd>{settingsLabel(a.harness, a.agentConfig)}</dd></div>)}
 		<dt>Auto Review</dt><dd>{s.autoReview ? "On" : "Off"}</dd>
-		{s.autoReview && <><dt>Reviewers</dt><dd>{[s.reviewer, ...s.additionalReviewers ?? []].map(r => settingsLabel(r?.harness, r?.agentConfig)).join(", ")}</dd></>}
+		{[s.reviewer, ...s.additionalReviewers ?? []].map((r, i) => r?.harness && <div key={i} className="queue-agent">
+			<dt>{reviewerName(i)}</dt><dd>{settingsLabel(r.harness, r.agentConfig, true)}</dd>
+		</div>)}
 		<dt>Auto Merge</dt><dd>{s.autoMerge ? "On" : "Off"}</dd>
 		{s.workflowPublisher && <><dt>Publisher</dt><dd>@{s.workflowPublisher.login}</dd></>}
 	</dl>;

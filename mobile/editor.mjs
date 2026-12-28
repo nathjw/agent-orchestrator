@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 
 export async function checkEditor({ page, button, before, back, capture, cover, unfold, metrics }) {
+	await checkRolePolicies({ page, button, before, back, capture, cover, unfold, metrics });
+	await page.evaluate(() => sessionStorage.clear());
+	await page.reload();
+	await cover();
 	await button(/River Atlas/).click();
 	await button("Menu").click();
 	await button("Queue").click();
@@ -304,6 +308,11 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await button("More").click();
 	await button("Edit work item").click();
 	await brief.fill("Save map tiles offline.");
+	await button("Settings").click();
+	await section(/^Codex/);
+	await settings.getByRole("button", { name: /^Approval policy.*Lead/ }).tap();
+	await page.getByRole("radio", { name: /^Accept edits/ }).tap();
+	await back();
 	await button("Review pending").click();
 	const check = page.getByRole("checkbox", { name: /Use @field-review/ });
 	const csv = page.getByRole("dialog", { name: "Keep work pending?" }).getByRole("button", { name: /Preview Crossings.csv/ });
@@ -341,6 +350,8 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.getByText(/Pending item saved/).waitFor();
 	const saved = await page.evaluate(() => window.editorLab.writes.at(-1));
 	assert.equal(saved.body.settings.workflowPublisher.login, "second-review");
+	assert.equal(saved.body.settings.lead.agentConfig.permissions, "accept-edits");
+	assert.deepEqual(saved.body.settings.reviewer, { harness: "codex" });
 	assert.equal(saved.body.workflowReaderKey, "b".repeat(64));
 	assert.equal(saved.body.draft, false);
 	assert.equal(saved.body.revision, 3);
@@ -575,4 +586,154 @@ async function stressWriting({ page, field, brief, button, capture, metrics, bac
 		delete window.editorLab.selection;
 		return window.editorLab.writes.length;
 	}), writes);
+}
+
+async function checkRolePolicies({ page, button, before, back, capture, cover, unfold, metrics }) {
+	const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+	const section = name => settings.getByRole("button", { name });
+	const radio = name => page.getByRole("radio", { name });
+	const policy = page.getByRole("dialog", { name: "Approval policy" });
+	const writes = () => page.evaluate(() => window.editorLab.writes);
+	const pick = async (role, mode) => {
+		await section(role).click();
+		await radio(mode).tap();
+		await policy.waitFor({ state: "detached" });
+	};
+	const shot = name => capture("ux45-" + name + (before ? "-before" : "-after"));
+	await page.evaluate(() => Object.assign(window.editorLab.defaults, {
+		taskAgents: [{ name: "Accessibility and cartographic contrast specialist", harness: "claude-code",
+			agentConfig: { permissions: "accept-edits", model: "atlas", effort: "high" }, useMemories: false }],
+		reviewer: { harness: "codex", agentConfig: { permissions: "accept-edits", useMemories: false } },
+		additionalReviewers: [{ harness: "codex", agentConfig: { permissions: "auto", useMemories: true } }],
+	}));
+	await cover();
+	await button(/River Atlas/).click();
+	await button("Menu").click();
+	await button("Queue").click();
+	await button("Work item").click();
+	await page.getByLabel("Title", { exact: true }).fill("Check the trail colours");
+	await page.getByLabel("Brief", { exact: true }).fill("Verify contour contrast with the survey team.");
+	await button("Attach files").click();
+	await button("Settings").click();
+	await section(/^Codex/).click();
+	await metrics(false);
+	await shot("agent");
+	if (!before) {
+		const trigger = section(/^Approval policy.*Lead/);
+		await trigger.click();
+		assert.ok(await radio(/^Auto /).isChecked());
+		assert.equal(await radio(/Full access/).count(), 0);
+		assert.equal(await policy.getByRole("radio").count(), 3);
+		assert.ok(await policy.locator("label").evaluateAll(rows => rows.every(r => r.offsetHeight >= 48)));
+		await shot("cover");
+		await back();
+		assert.ok(await trigger.evaluate(el => document.activeElement === el));
+		await pick(/^Approval policy.*Lead/, /^Accept edits/);
+		await section(/^Approval policy.*Accessibility/).click();
+		await radio(/^Use Claude/).waitFor();
+		await page.evaluate(() => window.ordered("lab-0"));
+		await unfold();
+		await metrics(false);
+		assert.ok(await radio(/^Accept edits/).isChecked());
+		await shot("fold");
+		await page.setViewportSize({ width: 692, height: 457 });
+		await metrics(true);
+		await policy.getByText(/Save to apply/).scrollIntoViewIfNeeded();
+		await shot("keyboard");
+		await radio(/^Use Claude/).tap();
+	}
+	await unfold();
+	await metrics(false);
+	await section(/^Reviewers/).click();
+	await metrics(false);
+	await shot("reviewers");
+	if (!before) {
+		await pick(/^Approval policy.*Primary/, /^Auto /);
+		await pick(/^Approval policy.*Supporting/, /^Bypass permissions/);
+	}
+	await back();
+	assert.equal((await writes()).length, 0);
+	await button("Save draft").click();
+	await button(/^Choose view · Work item .*Revision 1/).waitFor();
+	const [create] = await writes();
+	assert.equal(create.body.draft, true);
+	assert.deepEqual(create.ids, ["one", "two"]);
+	const expected = create.body.settings;
+	if (!before) {
+		assert.deepEqual([expected.lead, expected.taskAgents[0], expected.reviewer, expected.additionalReviewers[0]]
+			.map(row => row.agentConfig.permissions), ["accept-edits", "default", "auto", "bypass-permissions"]);
+	}
+	const details = page.locator('.work-item details[data-anchor="settings"]');
+	await details.locator("summary").click();
+	await details.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await metrics(false);
+	await shot("details");
+	if (!before) assert.match(await details.innerText(), /Supporting reviewer 1[\s\S]*Bypass permissions/);
+	await button("More").click();
+	await button("Edit work item").click();
+	if (!before) {
+		await button("Settings").click();
+		await section(/^Reviewers/).click();
+		await pick(/^Approval policy.*Supporting/, /^Accept edits/);
+		expected.additionalReviewers[0].agentConfig.permissions = "accept-edits";
+		await back();
+		await button("Save draft").click();
+		await button(/^Choose view · Work item .*Revision 2/).waitFor();
+		const edit = (await writes())[1];
+		assert.equal(edit.body.draft, true);
+		assert.equal(edit.body.revision, 1);
+		assert.deepEqual(edit.body.settings, expected);
+		assert.equal(edit.retained.length, 2);
+		await button("More").click();
+		await button("Edit work item").click();
+	}
+	await page.getByRole("dialog", { name: "Edit work item" }).getByRole("button", { name: "Review", exact: true }).click();
+	const review = page.getByRole("dialog", { name: "Approve this work?" });
+	await review.locator(".launch-summary dl").evaluate(el => el.scrollIntoView({ block: "start" }));
+	await metrics(false);
+	await shot("review");
+	if (before) {
+		await back();
+		await back();
+		await page.getByRole("dialog", { name: "Edit work item" }).waitFor({ state: "detached" });
+		return;
+	}
+	assert.match(await review.innerText(), /Approval policy[\s\S]*Accept edits[\s\S]*Primary reviewer · Codex · Auto[\s\S]*Supporting reviewer 1 · Codex · Accept edits[\s\S]*Use Claude permissions/);
+	assert.equal((await writes()).length, 2);
+	await button("Mark pending").click();
+	await button(/^Choose view · Work item .*Revision 3/).waitFor();
+	const sent = await writes();
+	assert.equal(sent.length, 3);
+	assert.equal(sent[2].body.draft, false);
+	assert.equal(sent[2].body.revision, 2);
+	assert.deepEqual(sent[2].body.settings, expected);
+	assert.deepEqual(sent[2].retained, sent[1].retained);
+	await button("More").click();
+	await button("Edit work item").click();
+	await button("Settings").click();
+	await section(/^Implementation/).click();
+	await settings.getByLabel("Task type").selectOption("planning");
+	await button("Change type").click();
+	await settings.getByLabel("Workflow", { exact: true }).selectOption("field.open@1");
+	await section(/^Reviewers/).click();
+	await section(/Saved reviewers/).click();
+	await section(/^Approval policy.*Supporting/).click();
+	await radio(/^Read-only/).waitFor();
+	await shot("readonly");
+	await radio(/^Read-only/).tap();
+	await policy.waitFor({ state: "detached" });
+	await back();
+	await button("Review pending").click();
+	const planning = page.getByRole("dialog", { name: "Keep work pending?" });
+	await planning.getByText(/Planning results require acceptance/).evaluate(el => el.scrollIntoView({ block: "center" }));
+	await shot("planning");
+	assert.match(await planning.innerText(), /PR automation stays off[\s\S]*Primary reviewer · Codex · Auto · Inactive[\s\S]*Supporting reviewer 1 · Codex · Read-only \(default\) · Inactive/);
+	assert.equal((await writes()).length, 3);
+	await button("Save pending").click();
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	const saved = (await writes())[3].body;
+	assert.equal(saved.draft, false);
+	expected.additionalReviewers[0].agentConfig.permissions = "default";
+	assert.deepEqual(saved.settings, { ...expected, taskType: "planning", workflowRef: "field.open@1", autoReview: false, autoMerge: false });
+	console.log("Queue role policies, fold and keyboard, draft create, isolated edit, explicit promotion and Planning confirmation passed");
 }
