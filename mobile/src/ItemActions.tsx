@@ -13,9 +13,11 @@ type Request = Move | Exclude<ItemChange, { kind: "move" }>;
 export function ItemActions({ item, view, stale }: {
 	item: Item; view: Queue; stale: boolean;
 }) {
-	const { ready, submit } = useQueue()!;
+	const { ready, submit, busy, incompatible } = useQueue()!;
 	const [request, ask] = useState<Request>();
-	const unavailable = stale ? "Review the latest item and any phone edits first." :
+	const unavailable = busy ? "Another queue change is in progress." :
+		incompatible ? "Update AO on the host to change the queue." :
+		stale ? "Review the latest item and any phone edits first." :
 		!ready ? "Reconnect or refresh the queue first." : undefined;
 	const disabled = !!unavailable;
 	const close = () => ask(undefined);
@@ -48,11 +50,11 @@ export function ItemActions({ item, view, stale }: {
 				{option("Move down", () => move(pending[index + 2]?.id, next.id), index < 0 || partial && !pending[index + 2] ?
 					missing : !next ? "Already last in this lane." : undefined)}
 				{option("Move to lane or position", () => move())}
-				{!item.draft && option("Return to draft", () => ask({ kind: "draft", item }))}
+				{!item.draft && option("Return to draft", () => ask({ kind: "draft", item, view }))}
 			</>}
-			{retry && option("Retry", () => ask({ kind: "retry", item }))}
-			{cancel && option(followup ? "Cancel follow-up" : "Cancel work", () => ask({ kind: "cancel", item }))}
-			{editable && option("Delete work item", () => ask({ kind: "remove", item }), blocked ?
+			{retry && option("Retry", () => ask({ kind: "retry", item, view }))}
+			{cancel && option(followup ? "Cancel follow-up" : "Cancel work", () => ask({ kind: "cancel", item, view }))}
+			{editable && option("Delete work item", () => ask({ kind: "remove", item, view }), blocked ?
 				"Open Dependent work and remove this prerequisite from each linked item first." : undefined)}
 		</HeaderOptions>
 		{item.state === "in_progress" && item.cancelRequested &&

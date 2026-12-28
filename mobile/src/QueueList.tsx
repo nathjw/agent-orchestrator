@@ -190,7 +190,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 
 	// The host acknowledges a move before the destination lane refreshes.
 	// Keep the item identity until that read finishes or the user moves on.
-	const refreshing = !!client && !query.error && (busy || !!query.loading || query.value?.epoch !== epoch);
+	const refreshing = !!client && !query.error && (busy || !query.verified || query.value?.epoch !== epoch);
 	useLayoutEffect(() => {
 		if (!returnTo || !refreshing) return;
 		const cancel = () => setReturnTo(undefined);

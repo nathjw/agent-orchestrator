@@ -105,6 +105,7 @@ export function describe(item: Summary | Item, running: boolean, group?: ReturnT
 
 export function deletionBlock(view: Queue, lane: Lane) {
 	if (view.lanes.length === 1) return "Keep at least one lane.";
+	if (view.hasMore && !view.items.some(i => i.state === "completed")) return "The partial queue can’t confirm this lane is empty.";
 	if (laneState(view, lane).items.length) return "Move or finish all work, including drafts, before deleting this lane.";
 	return undefined;
 }

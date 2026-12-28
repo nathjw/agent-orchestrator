@@ -76,7 +76,7 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 				<button disabled={!ready || !!unsupported} onClick={() => reviewAgain(current)}>Review again</button>
 			</> : <button disabled={disabled || !!unsupported || !!error || !dirty} onClick={async () => {
 				const values = { name: name.trim(), limit };
-				if (await submit(lane ? { kind: "save", lane, ...values } : { kind: "create", ...values })) close();
+				if (view && await submit(lane ? { kind: "save", lane, view, ...values } : { kind: "create", ...values })) close();
 			}}>{lane ? "Save changes" : "Create lane"}</button>}>
 			<QueryState query={query} name="lanes" />
 			{unsupported ? <p role="alert">Update AO on the host to edit or pause lanes safely. You can still browse the queue.</p> :
@@ -107,7 +107,7 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 			{dirty && error && <p role="alert">{error}</p>}
 			{lane && !changed && <>
 				<button className="secondary" disabled={disabled || !!unsupported || dirty} onClick={async () => {
-					if (await submit({ kind: "pause", lane })) close();
+					if (view && await submit({ kind: "pause", lane, view })) close();
 				}}>{lane.paused ? "Resume lane" : "Pause lane"}</button>
 				<small>Pausing stops new starts. Active work continues. The lane stays paused across queue restarts.</small>
 				<button className="danger" disabled={disabled || !!block || dirty} onClick={() => confirm(true)}>Delete lane</button>

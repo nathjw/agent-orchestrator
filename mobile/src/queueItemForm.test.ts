@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { HostError, type PairedClient, type WriteGuard } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
-import { bodyFor, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
+import { bodyFor, checkReviewedItem, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
 import { draftGuidance, requirements, workIssue, type WorkOptions } from "./workSettings";
 
@@ -49,7 +49,7 @@ it("round trips proposal settings, file references and group on a title-only edi
 	const client = { scope: { handle: "phone" }, write } as unknown as PairedClient;
 	await writeQueueItem(client, address, submission, guard, signal);
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", { body: { ...body, revision: 7 }, ids: [],
-		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, guard, signal);
+		scope: address.scope, retained: [{ bytes: 12, path: file.path }] }, guard, signal, undefined);
 	for (const replacement of [{ revision: 8 }, { createdAt: "replacement" }, { draft: false }, { state: "in_progress" as const }]) {
 		await expect(writeQueueItem(client, address, { ...submission, item: { ...item, ...replacement } }, guard, signal)).rejects.toMatchObject({ status: 409 });
 	}
@@ -121,7 +121,7 @@ it("only promotes an explicitly confirmed review through the human item endpoint
 	await writeQueueItem(client, address, { ...promotion, confirmedIdentity: review.identity }, guard, signal);
 	expect(write).toHaveBeenCalledWith("editWorkQueueItem", expect.objectContaining({
 		body: { ...body, revision: 7, draft: false, workflowReaderKey: readerKey }, retained: [{ path: file.path, bytes: file.bytes }],
-	}), guard, signal);
+	}), guard, signal, undefined);
 });
 
 it("targets the exact hidden queue field without changing the workflow or title rules", () => {
@@ -161,4 +161,18 @@ it("guides incomplete drafts through file removal and whitespace edits without b
 		if (count === 2) expect(hint).toBeUndefined();
 		else expect(hint).toContain(count === 0 ? "Attach 2 more files." : "Attach 1 more file.");
 	}
+});
+
+it("checks the original brief, files and links even without a revision bump", () => {
+	const edited = { ...brief, files: [], prompt: "Keep my phone edits" };
+	const current = { ...item, updatedAt: "later" };
+	expect(() => checkReviewedItem(view, item, current, edited)).not.toThrow();
+	for (const patch of [{ prompt: "Changed remotely" }, { attachments: [] }, { revision: 8 },
+		{ taskGroupId: "two" }, { settings: { ...settings, autoMerge: false } }, { dependencyIds: [] },
+		{ createdAt: "reused" }, { laneId: "b" }]) {
+		expect(() => checkReviewedItem(view, item, { ...current, ...patch }, edited)).toThrow();
+	}
+	expect(() => checkReviewedItem({ ...view, items: [] }, item, item, edited)).toThrow();
+	expect(() => checkReviewedItem({ ...view, items: [], hasMore: true }, item, item, edited)).not.toThrow();
+	expect(edited.prompt).toBe("Keep my phone edits");
 });

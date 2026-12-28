@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coordinateTap, observeControl } from "./refresh.mjs";
 
 // Production UI and isolated, in-memory document and paired-data ports.
 export async function checkManagement({ page, button, before, capture, back, cover, unfold, metrics }) {
@@ -47,6 +48,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		return;
 	}
 	await page.addInitScript(() => sessionStorage.clear());
+	await checkLiveApproval({ page, button, enter, tap, back, dialog, settle, capture });
 	await page.reload();
 	await enter();
 	for (const [size, resize] of [["compact", cover], ["expanded", unfold]]) {
@@ -539,4 +541,130 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	assert.equal(await button("Cancel follow-up").count(), 0);
 	assert.equal(await button("Delete work item").count(), 0);
 	await back();
+}
+
+// Exercise both refresh windows without Playwright waiting for a button
+// to become enabled again. The bridge freezes each reply independently.
+async function checkLiveApproval({ page, button, enter, tap, back, dialog, settle, capture }) {
+	const held = op => page.waitForFunction(key => window.held.has(key), op);
+	const release = op => page.evaluate(key => window.held.get(key)(), op);
+	const edits = () => page.evaluate(() => window.editorLab.writes);
+	const review = dialog("Approve this work?");
+	const brief = review.getByLabel("Brief to send");
+	async function fresh() {
+		await page.setViewportSize({ width: 351, height: 758 });
+		await page.reload();
+		await enter();
+		await settle();
+	}
+	async function refresh(name, op, during) {
+		await observeControl(button(name));
+		await page.evaluate(key => {
+			window.holdNext("listProjects");
+			window.holdNext(key);
+			window.ordered("lab-0");
+		}, op);
+		await held("listProjects");
+		await release("listProjects");
+		await held(op);
+		await settle();
+		await coordinateTap(page, during);
+		console.log(name, op, await page.evaluate(() => window.tapTrace));
+	}
+	await fresh();
+	await tap("More");
+	await refresh("Move to lane or position", "getWorkQueueItem", async () => {
+		await release("getWorkQueueItem");
+		await settle();
+	});
+	await dialog("Move work item").waitFor();
+	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 0);
+	await back();
+	await refresh("Review", "getProjectWorkQueue");
+	await review.waitFor();
+	assert.match(await brief.textContent(), /^Check each crossing against the field notes/);
+	assert.equal((await edits()).length, 0);
+	await release("getProjectWorkQueue");
+	await refresh("Mark pending", "getTaskLaunch", () => page.evaluate(() => window.holdNext("getWorkQueueItem")));
+	await held("getWorkQueueItem");
+	await page.evaluate(() => window.unrelated());
+	await release("getWorkQueueItem");
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	await release("getTaskLaunch");
+	const [write] = await edits();
+	assert.equal((await edits()).length, 1);
+	assert.deepEqual([write.scope.owner, write.body.revision, write.body.draft], ["contrast", 3, false]);
+	console.log("Different project during approval, 1 edit to contrast at revision 3, draft=false");
+
+	for (const op of ["getProjectWorkQueue", "getWorkQueueItem"]) {
+		await fresh();
+		await tap("Review");
+		await review.waitFor();
+		await refresh("Mark pending", op);
+		await button(/^Choose view · Work item .*Revision 4/).waitFor();
+		await release(op);
+		await settle();
+		assert.equal((await edits()).length, 1);
+		assert.deepEqual((await edits()).map(w => [w.scope.owner, w.body.revision, w.body.draft]), [["contrast", 3, false]]);
+	}
+	await fresh();
+	await tap("Review");
+	await review.waitFor();
+	await page.evaluate(() => { window.editorLab.lanes[0].paused = true; });
+	await tap("Mark pending");
+	await review.getByText(/lane or start conditions changed/).waitFor();
+	assert.equal((await edits()).length, 0);
+	await review.getByText(/lane paused/).waitFor();
+
+	for (const action of ["unrelated item", "approved", "started", "edited", "disconnect", "revision", "unknown receipt"]) {
+		await fresh();
+		await tap("Review");
+		const original = await brief.textContent();
+		await page.evaluate(action => {
+			const lab = window.editorLab;
+			if (action === "revision") lab.fail = "revision";
+			else if (action === "unknown receipt") lab.fail = "reply";
+			else window.holdNext("getWorkQueueItem");
+		}, action);
+		await button("Mark pending").evaluate(el => { el.click(); el.click(); });
+		if (action !== "unknown receipt" && action !== "revision") {
+			await held("getWorkQueueItem");
+			await page.evaluate(action => {
+				const { items, proposal } = window.editorLab;
+				if (action === "disconnect") return window.disconnect();
+				if (action === "unrelated item") items.find(i => i.id === "tiles").revision++;
+				else {
+					proposal.revision++;
+					if (action === "edited") proposal.prompt = "Changed while checking";
+					else proposal.draft = false;
+					if (action === "started") Object.assign(proposal, { state: "in_progress", phase: "starting" });
+				}
+				window.ordered("lab-0");
+			}, action);
+			await release("getWorkQueueItem");
+		}
+		if (action === "unrelated item") {
+			await button(/^Choose view · Work item .*Revision 4/).waitFor();
+			await capture("approval-live");
+		} else if (action === "disconnect") {
+			await page.getByText(/Offline. Edits stay on this phone/).waitFor();
+		} else {
+			await button("Use latest").waitFor();
+			if (action === "edited") await page.getByText("Changed while checking", { exact: true }).filter({ visible: true }).first().waitFor();
+			if (action === "approved" || action === "started") {
+				await page.locator(".queue-conflict").getByText(/already (pending|started)/).waitFor();
+				if (action === "approved") await capture("approved-elsewhere");
+			}
+			if (action === "revision") {
+				await page.getByText(/host rejected this revision/).waitFor();
+				assert.equal((await edits())[0].body.revision, 3);
+				assert.equal(await page.evaluate(() => window.editorLab.proposal.draft), true);
+			}
+			if (action === "unknown receipt") await page.getByText(/Couldn’t confirm the save/).waitFor();
+		}
+		if (action !== "unrelated item") assert.equal(await page.getByRole("textbox", { name: "Brief", exact: true }).inputValue(), original);
+		const count = (await edits()).length;
+		assert.equal(count, ["unrelated item", "revision", "unknown receipt"].includes(action) ? 1 : 0);
+		console.log(action, "double activation, edit requests", count);
+	}
 }

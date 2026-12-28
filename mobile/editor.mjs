@@ -323,13 +323,14 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await observeControl(button("Save pending"));
 	const reviewed = await page.evaluate(() => {
 		window.holdNext("listProjects");
-		window.unrelated();
+		window.holdNext("getTaskLaunch");
+		window.ordered("lab-0");
 		return window.editorLab.writes.length;
 	});
-	await page.waitForFunction(() => window.held.has("listProjects"));
+	await page.waitForFunction(() => window.held.has("listProjects") && window.held.has("getTaskLaunch"));
 	assert(await check.isChecked());
 	await page.evaluate(() => { window.launchLab.login = "second-review"; window.editorLab.fail = ""; });
-	await coordinateTap(page);
+	await coordinateTap(page, () => page.evaluate(() => window.held.get("getTaskLaunch")()));
 	await page.evaluate(() => window.held.get("listProjects")());
 	const next = page.getByRole("checkbox", { name: /Use @second-review/ });
 	await next.waitFor();

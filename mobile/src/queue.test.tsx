@@ -136,6 +136,7 @@ it("keeps old hosts browsable without falling back to any unguarded lane write",
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "3" } });
 	fireEvent.click(button("Save changes"));
+	await reply();
 	expect(calls.at(-1)).toBe("updateWorkQueueLane");
 	await reply({ code: "ROUTE_NOT_FOUND" }, 404);
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
@@ -163,6 +164,8 @@ it("compares both copies after a Desktop edit, requires deliberate review and on
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	const save = button("Save changes");
 	act(() => { fireEvent.click(save); fireEvent.click(save); });
+	expect(writes).toEqual([]);
+	await reply();
 	const { position: _, ...reviewed } = lane;
 	expect(writes).toEqual([{ reviewed, name: "North", maxConcurrency: 1 }]);
 	Object.assign(snapshot.lanes[0], { name: "South", maxConcurrency: 4, paused: true });
@@ -178,6 +181,7 @@ it("compares both copies after a Desktop edit, requires deliberate review and on
 	expect(writes).toHaveLength(1);
 	expect(sheet.getByLabelText("Max concurrency")).toHaveValue("4");
 	fireEvent.click(button("Save changes"));
+	await reply();
 	expect(writes[1]).toEqual({ reviewed: { ...reviewed, name: "South", maxConcurrency: 4, paused: true },
 		name: "North", maxConcurrency: 4 });
 	await reply({ ok: true });
@@ -193,6 +197,7 @@ it("refreshes a stale pause only by deliberate reload and never replays it", asy
 	fireEvent.click(button("Field lane options"));
 	fireEvent.click(button("Edit lane"));
 	fireEvent.click(button("Pause lane"));
+	await reply();
 	expect(writes[0]).toMatchObject({ reviewed: { paused: false, name: "Field" }, paused: true });
 	snapshot.lanes[0].name = "South";
 	await reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
@@ -210,6 +215,7 @@ it.each([true, false])("keeps copyable input after deletion or replacement (remo
 	fireEvent.click(button("Edit lane"));
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.click(button("Save changes"));
+	await reply();
 	snapshot.items = [];
 	snapshot.lanes = [{ ...lane, id: removed ? "other" : lane.id, createdAt: "tomorrow" }];
 	await reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
@@ -287,6 +293,7 @@ it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early 
 	fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "North" } });
 	fireEvent.change(screen.getByLabelText("Max concurrency"), { target: { value: "2" } });
 	fireEvent.click(button("Save changes"));
+	await reply();
 	act(() => client.invalidate());
 	Object.assign(snapshot.lanes[0], { name: "North", maxConcurrency: 2 });
 	await reply({}, failure);
@@ -557,6 +564,7 @@ it.each(["queue", "item"])("reconciles a lost cancellation receipt with the %s r
 	fireEvent.click(confirm);
 	fireEvent.click(confirm);
 	await reply({ item: running });
+	await reply();
 	await reply({}, 504);
 	const stopping = { ...running, cancelRequested: true, phase: "stopping" as const, revision: 5 };
 	snapshot.items = [stopping];
@@ -722,4 +730,100 @@ it("rejects sparse expansion before lexing and counts padded cells and rows alon
 	} finally {
 		lex.mockRestore();
 	}
+});
+
+it("keeps Review and an open More action through separate queue and item reads", async () => {
+	const { snapshot, client, reply, calls } = fixture();
+	const item = { ...row, draft: true, prompt: "Go north" };
+	snapshot.items = [item];
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	const review = button("Review");
+	header("More");
+	const move = button("Move to lane or position");
+	move.focus();
+	vi.useFakeTimers();
+	try {
+		act(() => client.invalidate({ projectId: "lab", type: "queue", sessionId: "", seq: "1" }));
+		for (const ms of [1, 499, 100]) {
+			await act(async () => vi.advanceTimersByTime(ms));
+			expect(review).toBeEnabled();
+			expect(move).toBeEnabled();
+			expect(move).toHaveFocus();
+		}
+		expect(calls.slice(-2).sort()).toEqual(["getProjectWorkQueue", "getWorkQueueItem"]);
+		await reply(snapshot, 200, "getProjectWorkQueue");
+		expect(button("Move to lane or position")).toBe(move);
+		expect(move).toBeEnabled();
+		fireEvent.click(move);
+		await reply({ item }, 200, "getWorkQueueItem");
+		expect(button("Move item")).toBeEnabled();
+		expect(calls).not.toContain("moveWorkQueueItem");
+	} finally { vi.useRealTimers(); }
+});
+
+it("rechecks a lane reordering during a move and never writes to the old position", async () => {
+	const { snapshot, client, reply, calls } = fixture();
+	const item = { ...row, prompt: "Go north" };
+	snapshot.items.push({ ...row, id: "two", title: "Second", position: 3 });
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	more("Move down");
+	fireEvent.click(button("Move item"));
+	await reply({ item });
+	act(() => client.invalidate({ projectId: "lab", type: "queue", sessionId: "", seq: "1" }));
+	await reply();
+	expect(calls.at(-1)).toBe("getWorkQueueItem");
+	await reply({ item });
+	snapshot.items[1].position = 1;
+	await reply();
+	expect(calls).not.toContain("moveWorkQueueItem");
+	expect(screen.getAllByText(/order changed/).length).toBeGreaterThan(0);
+});
+
+it("keeps lane input during a refresh and rejects a changed run state before resuming", async () => {
+	const { snapshot, reply, writes } = fixture();
+	snapshot.lanes[0].paused = true;
+	await reply();
+	more("Refresh queue");
+	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
+	const resume = button("Resume lane");
+	expect(resume).toBeEnabled();
+	fireEvent.click(resume);
+	snapshot.queue.running = false;
+	await reply();
+	expect(writes).toEqual([]);
+	expect(screen.getAllByText(/Check the lane before saving/).length).toBeGreaterThan(0);
+});
+
+it.each(["other project", "item changed", "gap"])("checks queued deletion at the last bridge slot (%s)", async scenario => {
+	const { snapshot, client, reply, calls } = fixture();
+	if (calls.includes("getInbox")) await reply({ entries: [], hasMore: false }, 200, "getInbox");
+	const item = { ...row, prompt: "Keep my notes", dependencies: [{ ...active, title: "Prerequisite" }] };
+	snapshot.items = [item];
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	more("Delete work item");
+	fireEvent.click(button("Delete item"));
+	await reply({ item });
+	const occupied = Promise.allSettled(Array.from({ length: 4 }, () => client.read("listProjects", {})));
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(calls.filter(op => op === "listProjects")).toHaveLength(4);
+	expect(calls).not.toContain("deleteWorkQueueItem");
+	expect(button(/Prerequisite.*lead/)).toBeEnabled();
+	act(() => {
+		if (scenario === "gap") client.loseContinuity();
+		else client.invalidate({ projectId: scenario === "other project" ? "elsewhere" : "lab", type: "queue", sessionId: "", seq: "2" });
+	});
+	await reply({}, 200, "listProjects");
+	if (scenario === "item changed") {
+		expect(calls.at(-1)).toBe("getWorkQueueItem");
+		await reply({ item: { ...item, revision: 5, prompt: "Host edit" } });
+	}
+	expect(calls.filter(op => op === "deleteWorkQueueItem")).toHaveLength(scenario === "other project" ? 1 : 0);
+	await act(async () => { client.close(); await occupied; });
 });
