@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { delayed, phone } from "./test/setup";
 import { digest } from "./Attachments";
+import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
@@ -26,7 +27,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
-	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined,
+	const state = { chat: snapshot(), session: row, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -38,7 +39,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
-		else if (request.op === "getSession") respond(200, { session: row });
+		else if (request.op === "getSession") respond(200, { session: state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -1332,4 +1333,118 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	fireEvent.click(button(/2 steps/));
 	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelector("pre")).toBeNull();
+});
+
+it.each(["retained", "missing", "mismatched"])("honours a %s render revision when v2 is current", async availability => {
+	const { state, view, connect, calls } = fixture();
+	const fingerprint = "1".repeat(64);
+	const path = "trail.html";
+	state.session = { ...row, artifactFiles: [{ id: "map", path, sha256: "2".repeat(64) }] } as Session;
+	state.chat.activities = [{ kind: "activity", id: "page", sequence: 2, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Map", detail: { event: "render", render: {
+			id: "r", title: "Map", height: 400, path: "/api/v1/sessions/one/renders/r",
+			artifact: { sessionId: "one", projectId: "park", artifactId: "map", path, version: 1, fingerprint },
+		} } }];
+	render(view(connect()));
+	fireEvent.click(await screen.findByText(path));
+	await waitFor(() => expect(calls[0]?.op).toBe("listSessionArtifactVersions"));
+	const versions = [{ version: 2, fileFingerprint: "2".repeat(64), size: 12 }];
+	if (availability !== "missing") versions.push({ version: 1,
+		fileFingerprint: availability === "retained" ? fingerprint : "3".repeat(64), size: 10 });
+	await act(async () => calls[0].respond(200, { path, versions }));
+	if (calls[1]?.op === "listSessionArtifactVersions") await act(async () => calls[1].respond(200, { path, versions }));
+	if (availability === "retained") {
+		expect(calls.at(-1)).toMatchObject({ op: "previewVersion", args: { version: 1, fingerprint, path } });
+		await act(async () => calls.at(-1)!.respond(200, { kind: "text", text: "First map" }));
+		expect(screen.getByText("First map")).toBeVisible();
+	} else {
+		expect(screen.getByText(/Version 1 is unavailable/)).toBeVisible();
+		expect(calls).toHaveLength(1);
+	}
+});
+
+it("keeps a monitor notification folded and renders only the literal paged output", async () => {
+	const { state, view, connect } = fixture();
+	const link = "[Inspect](https://example.invalid/log)";
+	const full = link + "\n" + "private log line\n".repeat(4000) + "**end**";
+	const output = link + "\n…\n**end**";
+	state.chat.activities = [{ kind: "activity", id: "watch", sequence: 2, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Background task", detail: { event: "claude.background_task",
+			backgroundTask: { id: "watch" }, text: full, output, outputBytes: full.length } }];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	const pane = screen.getByRole("region", { name: "Conversation" });
+	expect(pane.textContent?.includes("Inspect")).toBe(false);
+	fireEvent.click(button(/Background task/));
+	expect(pane.querySelector("pre")).toBeNull();
+	expect(screen.queryByText("Details")).toBeNull();
+	fireEvent.click(button(new RegExp(full.length.toLocaleString("en-US") + " bytes on host")));
+	expect(pane.querySelector("pre")?.textContent).toBe(output);
+	expect(pane.querySelector("a")).toBeNull();
+});
+
+function commands(count: number): Conversation["activities"] {
+	return Array.from({ length: count }, (_, i) => ({ kind: "activity", id: "cmd-" + i, sequence: i + 2,
+		revision: 1, createdAt: "", activityKind: "command", status: "completed", summary: "Step " + i,
+		detail: { command: "cat file-" + i + ".md", output: "Result " + i } }));
+}
+
+it("keeps the open result after an earlier step fails and respects an explicit collapse", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.activities = commands(4);
+	state.chat.latestSequence = 5;
+	render(view(client));
+	fireEvent.click(await screen.findByText("4 steps · Completed"));
+	fireEvent.click(button(/Read file-3/));
+	fireEvent.click(button("Output"));
+	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	expect(button(/2 steps/)).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByText("Result 3")).toBeVisible();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.queryByText("Result 3")).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.getByText("Result 3")).toBeVisible();
+});
+
+it("reclaims old disclosure choices for a send receipt after cycling through steps", async () => {
+	const { state, view, connect, calls } = fixture();
+	const entries: [string, unknown][] = [];
+	const key = (name: string) => JSON.stringify(["park", "earlier", "one", "chat/reply", "old", name]);
+	const encode = () => JSON.stringify({ v: 1, handle: "test", entries });
+	const ids: string[] = [];
+	let size = encode().length;
+	while (size < workspaceLimit - 500) {
+		const id = "old-" + ids.length;
+		ids.push(id);
+		const step: [string, boolean] = [key(JSON.stringify(["step", id])), true];
+		const part: [string, boolean] = [key(JSON.stringify(["part", id, "output"])), true];
+		entries.push(step, part);
+		size += JSON.stringify([step, part, id]).length - 1;
+	}
+	entries.unshift([key("expandedSteps"), ids]);
+	state.saved = encode();
+	expect(state.saved.length).toBeLessThan(workspaceLimit);
+	state.chat.activities = commands(12);
+	render(view(connect()));
+	const group = await screen.findByText("12 steps · Completed");
+	fireEvent.click(group);
+	for (const step of document.querySelectorAll<HTMLButtonElement>(".step > button")) {
+		fireEvent.click(step);
+		fireEvent.click(screen.getByText("Output"));
+		fireEvent.click(step);
+	}
+	fireEvent.click(group);
+	text("Continue");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("sendSessionConversationMessage"));
+	expect(state.saved.length).toBeLessThanOrEqual(workspaceLimit);
+	expect(state.saved).toContain(calls[0].args.clientMessageId);
+	expect(state.saved).not.toContain("old-0");
+	expect(JSON.parse(state.saved).entries.some(([name, value]: [string, unknown]) =>
+		name.includes("cmd-") && value === false)).toBe(false);
+	await act(async () => calls[0].respond(202, { state: "running" }));
 });

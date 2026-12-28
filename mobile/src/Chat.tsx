@@ -250,7 +250,9 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 						const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
 						if (file && sessionId) return <article key={item.id} data-anchor={item.id} data-sequence={item.sequence}>
 							<button className="secondary" onClick={() => open({ handle, project: scope.project, sessionId,
-								path: file.path, artifactId: file.artifactId, version: saved?.savedVersion, fingerprint: saved?.fingerprint })}>
+								path: file.path, artifactId: file.artifactId,
+								version: saved?.savedVersion ?? (rendered && Number.isSafeInteger(rendered.version) && rendered.version > 0 ? rendered.version : undefined),
+								fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
 								<FileTextIcon />{saved?.name || file.path}
 							</button>
 						</article>;

@@ -28,6 +28,10 @@ export function stepHost() {
 		if (done) test.status = thought.status = "completed";
 		window.burstEvents();
 	};
+	window.splitSteps = () => {
+		edit(13, { status: "failed", revision: 2 });
+		window.burstEvents();
+	};
 	window.stepPage = args => {
 		const earlier = !!args.beforeSequence;
 		const page = earlier ? rows.slice(0, 12) : rows.slice(12);
@@ -149,6 +153,25 @@ export async function checkSteps({ page, button, before, capture, back }) {
 	assert.equal(await output.getAttribute("aria-expanded"), "true");
 	await scroll(page, button("2 steps · Completed").first());
 	assert.ok((await head.boundingBox()).y + hit.height <= (await pane.boundingBox()).y);
+	// A late failure splits the run while the reader is deep in step 15.
+	await scroll(page, output);
+	await page.mouse.wheel(0, Math.ceil(3 * (await pane.boundingBox()).height));
+	await page.waitForFunction(() => document.querySelector(".step-body pre").getBoundingClientRect().top < -1000);
+	await settle(page);
+	const result = pane.locator(".step-body pre");
+	const prior = await result.boundingBox();
+	await page.evaluate(() => window.splitSteps());
+	const segment = button("3 steps · Completed");
+	await segment.waitFor();
+	await settle(page);
+	assert.equal(await segment.getAttribute("aria-expanded"), "true");
+	assert.equal(await output.getAttribute("aria-expanded"), "true");
+	assert.ok(Math.abs((await result.boundingBox()).y - prior.y) < 1);
+	await reach(segment);
+	await segment.tap();
+	await settle(page);
+	assert.equal(await segment.getAttribute("aria-expanded"), "false");
+	assert.equal(await result.count(), 0);
 	await button("Jump to latest").tap();
 	await settle(page);
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));

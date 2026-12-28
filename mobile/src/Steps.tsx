@@ -47,6 +47,11 @@ function useMemory(client: PairedClient | undefined, sessionId: string, needed: 
 	return context && context.client === client && context.sessionId === sessionId ? context.memory : undefined;
 }
 
+// Monitor stdout is mirrored into text. Only output is capped for the page.
+function monitorOutput(item: Activity) {
+	return item.activityKind === "system" && item.detail?.event === "claude.background_task" && typeof item.detail.output === "string";
+}
+
 // The wire detail is an open JSON map. Only pass strings to Desktop's
 // command and tool classifiers, even for unfamiliar provider shapes.
 function describe(item: Activity, context?: Memory): Step {
@@ -98,7 +103,7 @@ export function useTimeline(chat: Conversation, hidden: Set<string>, client?: Pa
 			if (seen.has(item.id) || item.kind === "message" && hidden.has(item.id)) continue;
 			seen.add(item.id);
 			if (item.kind === "message" || item.presentation || item.detail?.event === "steer" ||
-				item.activityKind === "system" && !!item.detail?.event ||
+				item.activityKind === "system" && !!item.detail?.event && !monitorOutput(item) ||
 				["user_input", "approval", "error"].includes(item.activityKind)) {
 				rows.push(item);
 				continue;
@@ -160,7 +165,7 @@ function parts(row: Activity, label: string): Part[] {
 	add("command", "Command", command);
 	if (row.activityKind === "mcp_tool" && !command) add("arguments", "Arguments", mcpToolArguments(row));
 	add("input", "Terminal input", d.terminalInput, d.terminalInputTruncated ? "Truncated" : undefined);
-	if (d.text !== d.output) add("text", "Details", d.text, d.textTruncated ? "Truncated" : undefined);
+	if (!monitorOutput(row) && d.text !== d.output) add("text", "Details", d.text, d.textTruncated ? "Truncated" : undefined);
 	add("reason", "Explanation", d.reason);
 	add("files", "Files", d.files);
 	add("plan", "Plan", d.steps);
@@ -168,7 +173,7 @@ function parts(row: Activity, label: string): Part[] {
 	add("log", "Console log", d.consoleLog);
 	add("output", "Output", d.output, typeof d.outputBytes === "number" && d.outputBytes > 0 ?
 		"Partial output · " + d.outputBytes.toLocaleString("en-US") + " bytes on host" :
-		d.outputTruncated ? "Partial output · Truncated" : d.outputMayBePartial ? "May be partial" : undefined);
+		d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" : d.outputMayBePartial ? "May be partial" : undefined);
 	add("result", "Result", d.result);
 	add("content", "Tool response", d.content);
 	return result;
@@ -197,7 +202,7 @@ function Disclosure({ scope, item, name, children }: {
 }
 
 type Props = { scope: Scope; visit: (href: string) => void };
-function StepRow({ step, scope, visit, onToggle }: Props & { step: Step; onToggle?: (open: boolean) => void }) {
+function StepRow({ step, scope, visit, single, onToggle }: Props & { step: Step; single?: boolean; onToggle: (open: boolean) => void }) {
 	const { row } = step;
 	const { Icon, label, action, ao } = useMemo(() => title(step), [step]);
 	const thinking = row.activityKind === "reasoning";
@@ -219,8 +224,8 @@ function StepRow({ step, scope, visit, onToggle }: Props & { step: Step; onToggl
 		{toggle && <ChevronDown />}
 	</>;
 	return <div className="step" data-anchor={row.id} data-sequence={row.sequence}>
-		{toggle ? <button className="step-title" data-disclosure={onToggle && row.id} aria-expanded={expanded}
-			onClick={() => { save(!expanded); onToggle?.(!expanded); }}>
+		{toggle ? <button className="step-title" data-disclosure={single ? row.id : undefined} aria-expanded={expanded}
+			onClick={() => { save(expanded && !(thinking && live) ? undefined : !expanded); onToggle(!expanded); }}>
 			{heading}
 		</button> : <div className="step-title">{heading}</div>}
 		{action && <div>{actionDetailLines(row).filter(line => line !== status).map((line, i) => <p key={i}>{line}</p>)}
@@ -242,22 +247,30 @@ function StepRow({ step, scope, visit, onToggle }: Props & { step: Step; onToggl
 export function Steps({ rows, ...props }: Props & { rows: Step[] }) {
 	const [open, save] = useView<string[]>(props.scope, "expandedSteps", []);
 	const first = rows[0].row;
-	const expanded = rows.some(({ row }) => open.includes(row.id));
+	const members = new Set(open);
+	const expanded = rows.some(({ row }) => members.has(row.id));
 	// A live singleton can become the first or last row of a longer run.
-	if (rows.length === 1) return <div className="single-step"><StepRow step={rows[0]} {...props}
+	if (rows.length === 1) return <div className="single-step"><StepRow single step={rows[0]} {...props}
 		onToggle={next => { if (!rows[0].separate && next !== expanded) toggle(); }} /></div>;
 	const live = rows.find(({ row }) => stepInProgress(row));
 	const state = live?.row.status ?? first.status;
 	function toggle() {
-		const remaining = open.filter(id => !rows.some(({ row }) => row.id === id));
-		if (!expanded) remaining.push(first.id);
-		save(remaining.length ? remaining : undefined);
+		// A revision or memory lookup can split this run at any member.
+		// Keep both segments readable until explicitly collapsed.
+		for (const { row } of rows) {
+			if (expanded) members.delete(row.id);
+			else members.add(row.id);
+		}
+		save(members.size ? [...members] : undefined);
 	}
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
 			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={toggle}>
 			<ActivityIcon /><span>{rows.length} steps · {states[state]}</span>{live && !expanded && <Working />}<ChevronDown />
 		</button>
-		{expanded && rows.map(step => <StepRow key={step.row.id} step={step} {...props} />)}
+		{expanded && rows.map(step => <StepRow key={step.row.id} step={step} {...props} onToggle={next => {
+			// A newly appended or prepended step may not be in the original run.
+			if (next && !members.has(step.row.id)) save([...open, step.row.id]);
+		}} />)}
 	</div>;
 }

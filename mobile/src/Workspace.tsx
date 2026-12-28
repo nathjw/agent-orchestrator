@@ -18,12 +18,13 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
-// Read marks and versioned reading positions share a host-wide budget.
+// Read marks, reading positions and disclosure choices share a host-wide budget.
 // Drafts, decisions and other navigation state stay outside this cache.
 function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "chat/reply" && (field === "expandedSteps" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
 }
