@@ -120,7 +120,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const [opening, protect] = useState(false);
 	const [consent, confirm] = useState("");
 	const [sending, send] = useState(false);
-	const [unverified, warn] = useState<{ row: Session; clear: boolean }>();
+	const [unverified, warn] = useState<{ row: Session; matchedKey?: string }>();
 	const active = useRef<AbortController | null>(null);
 	const { open, viewer } = useEvidence(scope, client);
 	// On recreation the editor must enter the top layer before its file preview.
@@ -128,7 +128,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	useLayoutEffect(() => setEditorOpen(true), []);
 	const state = useWriteState(client);
 	const writable = state === "ready";
-	const brief = { settings, files, title, prompt: draft.text };
+	// JSON storage drops unset switches. Keep their order stable when restored
+	// without changing the serialization of drafts predating both fields.
+	const { autoReview, autoMerge, ...rest } = settings;
+	const brief = { settings: { ...rest, autoReview, autoMerge }, files, title, prompt: draft.text };
 	const fileKey = JSON.stringify(files);
 	const draftKey = JSON.stringify(brief);
 	const latest = useRef(draftKey);
@@ -206,14 +209,19 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		if (origin?.startsWith("published-")) list(published().filter(ref => "published-" + ref !== origin));
 	}
 
-	function complete(row: Session, clear: boolean) {
-		if (clear && latest.current === draftKey) clearDraft();
+	function complete(row: Session, matchedKey?: string) {
+		if (latest.current === matchedKey) clearDraft();
 		// A late receipt can leave an edited brief for another task. Require
 		// a new merge opt-in if the recovered request already used this one.
 		else if (settings.autoMerge && attempt?.automation?.autoMerge) change({ ...settings, autoMerge: undefined });
 		remember(undefined);
 		nav.replace(taskRoute(row));
 		client?.invalidate();
+	}
+
+	function recovered(row: Session, matches: boolean, matchedKey?: string) {
+		if (matches) complete(row, matchedKey);
+		else warn({ row, matchedKey });
 	}
 
 	// No confirmation survives navigation. Only read the receipt on reconnect,
@@ -231,8 +239,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		const found = lookup.value;
 		void digest(draftKey).then(hash => {
 			if (!live || client.signal.aborted) return;
-			if (found.matches) complete(found.row, hash === attempt.draft);
-			else warn({ row: found.row, clear: hash === attempt.draft });
+			recovered(found.row, found.matches, hash === attempt.draft ? draftKey : undefined);
 		});
 		return () => { live = false; };
 	}, [attempt, lookup.value, lookup.verified, client, sending, draftKey]);
@@ -252,8 +259,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		send(true);
 		setAside(false);
 		try {
-			await commitAttempt(undefined, controller.signal);
+			// The checkpoint waits for draft writes before retiring the receipt.
 			change({ ...settings, autoReview: undefined, autoMerge: undefined });
+			await commitAttempt(undefined, controller.signal);
 			report("");
 		} catch {
 			report("Couldn’t set aside the launch. Check device storage and try again.");
@@ -285,8 +293,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		const finish = async (row: Session, clear: boolean, expected?: Automation) => {
 			const matches = await confirmAutomation(client, row, expected, signal);
 			if (signal.aborted || client.signal.aborted) return;
-			if (matches) complete(row, clear);
-			else warn({ row, clear });
+			recovered(row, matches, clear ? draftKey : undefined);
 		};
 		try {
 			await checkLaunch(signal, [], async guard => {
@@ -444,8 +451,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 					onClick={() => { confirm(""); check.refresh(); config.refresh(); }}>Retry preview</button>}
 				{viewer}
 			</Sheet>}
-			{unverified && <Sheet title="Task started" close={() => complete(unverified.row, unverified.clear)}
-				actions={<button onClick={() => complete(unverified.row, unverified.clear)}>Open task</button>}>
+			{unverified && <Sheet title="Task started" close={() => complete(unverified.row, unverified.matchedKey)}
+				actions={<button onClick={() => complete(unverified.row, unverified.matchedKey)}>Open task</button>}>
 				<p role="alert">Couldn’t confirm both PR settings for {unverified.row.id}. Check Task settings before relying on automation.</p>
 			</Sheet>}
 		</>}

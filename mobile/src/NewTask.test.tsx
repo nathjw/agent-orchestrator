@@ -1,9 +1,9 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { digest } from "./Attachments";
-import { phone } from "./test/setup";
+import { full, phone } from "./test/setup";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
 import { AgentFields, TaskFields, WorkTitle } from "./WorkFields";
@@ -951,11 +951,11 @@ it("warns on a mismatched policy after recovery without replaying or patching", 
 	expect(state.requests.filter(r => r.op.startsWith("set"))).toEqual([]);
 });
 
-it("does not reuse a pending launch ID for a different automation choice", async () => {
-	const { view, state, writes } = fixture();
-	state.automation = policies;
-	state.timeout = state.noReceipt = true;
-	render(view);
+async function missingAutomationReceipt() {
+	const first = fixture();
+	first.state.automation = policies;
+	first.state.timeout = first.state.noReceipt = true;
+	const { unmount } = render(first.view);
 	await automationSettings();
 	fireEvent.click(reviewSwitch());
 	fireEvent.click(mergeSwitch());
@@ -963,6 +963,59 @@ it("does not reuse a pending launch ID for a different automation choice", async
 	await prepare();
 	fireEvent.click(button("Start task"));
 	await screen.findByText(/No receipt yet/);
+	return { ...first, unmount };
+}
+
+it("keeps the launch ID across recreation when the separate draft reset cannot be saved", async () => {
+	const first = await missingAutomationReceipt();
+	fireEvent.click(button("Prepare separate draft"));
+	full.add("home");
+	fireEvent.click(button("Set aside"));
+	await screen.findByText(/The phone couldn’t store this edit/);
+	first.unmount();
+	full.delete("home");
+	const second = fixture(first.state.saved);
+	second.state.automation = policies;
+	second.state.noReceipt = true;
+	render(second.view);
+	await screen.findByText(/No receipt yet/);
+	expect(second.state.requests.find(r => r.op === "getTaskReceipt")?.args.clientRequestId)
+		.toBe((first.writes()[0].args.body as { clientRequestId: string }).clientRequestId);
+	fireEvent.click(button("Prepare separate draft"));
+	fireEvent.click(button("Set aside"));
+	await screen.findByRole("button", { name: "Review & start" });
+	expect(second.state.saved).not.toContain("intentId");
+	expect(JSON.parse(phone.get("home")![legacyKey("settings")])).not.toHaveProperty("autoMerge");
+	expect(second.writes()).toEqual([]);
+});
+
+it("retries the identical policy after restoring the switches in reverse order across recreation", async () => {
+	const first = await missingAutomationReceipt();
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	fireEvent.click(button("Use project default"));
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).not.toContain("autoReview"));
+	fireEvent.click(button("Close Settings"));
+	first.unmount();
+	const second = fixture(first.state.saved);
+	second.state.automation = policies;
+	second.state.noReceipt = true;
+	render(second.view);
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
+	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
+	fireEvent.click(reviewSwitch());
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(second.replace).toHaveBeenCalledOnce());
+	expect(second.writes().map(r => r.args)).toEqual([first.writes()[0].args]);
+});
+
+it("does not reuse a pending launch ID for a different automation choice", async () => {
+	const { writes } = await missingAutomationReceipt();
 	fireEvent.click(button("Settings"));
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	fireEvent.click(button("Use project default"));
@@ -979,5 +1032,43 @@ it("does not reuse a pending launch ID for a different automation choice", async
 	fireEvent.click(button("Settings"));
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
+	expect(writes()).toHaveLength(1);
+});
+
+it.each(["Open task", "Close Task started"])("preserves a file imported during a policy warning on %s", async dismiss => {
+	const { view, state, replace, writes } = fixture();
+	state.automation = policies;
+	state.timeout = true;
+	state.hold = "getTaskReceipt";
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(state.release).toBeDefined());
+
+	const file = { id: "new", name: "notes.md", mimeType: "text/markdown", bytes: 12 };
+	let finishPick: (() => void) | undefined;
+	const removed: string[] = [];
+	const port: NativePort = { onmessage: null, postMessage(raw) {
+		const msg = JSON.parse(raw);
+		if (msg.op === "remove") return void removed.push(msg.file);
+		const result = msg.op === "pick" ? [file] : file;
+		const reply = () => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...msg, result }) }));
+		if (msg.op === "pick") finishPick = reply;
+		else reply();
+	} };
+	window.aoDocuments = port;
+	onTestFinished(() => { delete window.aoDocuments; });
+	fireEvent.click(button("Attach files"));
+	expect(finishPick).toBeDefined();
+	state.merge = true;
+	act(() => state.release!());
+	await screen.findByRole("button", { name: "Open task" });
+	await act(async () => finishPick!());
+	await screen.findByRole("button", { name: /Preview notes.md.*Ready/ });
+	fireEvent.click(button(dismiss));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(removed).toEqual([]);
+	expect(brief()).toHaveValue("Compare routes");
+	expect(JSON.parse(phone.get("home")![legacyKey("files")])).toEqual([file]);
 	expect(writes()).toHaveLength(1);
 });
