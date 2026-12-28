@@ -166,6 +166,34 @@ func permissionConfirmed(options []ports.ChatConfigOption, value string, mode do
 	})
 }
 
+// displayConfigOptions operates only on the annotated copy returned to Desktop,
+// under configMu. A legacy ACP relay can replay the setup mode, but Claude
+// reapplies an explicit non-default permission on the next prompt. Never use
+// this projection to confirm a provider write or rollback.
+func (c *Controller) displayConfigOptions(options []ports.ChatConfigOption) []ports.ChatConfigOption {
+	if c.harness != domain.HarnessClaudeCode || c.approvalBlocked {
+		return options
+	}
+	mode := c.Settings().ApprovalMode
+	if mode == "" || mode == domain.PermissionModeDefault {
+		return options
+	}
+	for i, option := range options {
+		if option.ID != "mode" || option.Type != ports.ChatConfigOptionSelect || option.Category == "model" ||
+			selectedPermission(option, option.Current.Select) == "" {
+			continue // Keep Plan and other execution modes intact.
+		}
+		// In particular, keep the provider's fallback when Auto is unavailable.
+		for _, choice := range option.Choices {
+			if choice.PermissionMode == mode {
+				options[i].Current.Select = choice.Value
+				break
+			}
+		}
+	}
+	return options
+}
+
 // A surviving provider may have accepted a mode change just before the
 // daemon lost its connection. Claude skips session/set_mode for Default, so
 // a stale grant would otherwise survive the very next dispatch.

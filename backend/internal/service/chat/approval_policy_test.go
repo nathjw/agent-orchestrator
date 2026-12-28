@@ -155,6 +155,9 @@ func TestAndroidProviderApproval(t *testing.T) {
 	if err != nil || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
 		t.Fatalf("model restriction %+v %v", view, err)
 	}
+	if options, err := h.svc.ConfigOptions(ctx, testSession); err != nil || len(options) != 2 || options[1].Current.Select != "default" {
+		t.Fatalf("Desktop ignored the model restriction: %+v %v", options, err)
+	}
 	for _, change := range []chat.ApprovalChange{
 		{ConfigID: "model", Value: "auto"}, {ConfigID: "mode", Value: "plan"}, {ConfigID: "mode", Value: "auto"}, {Value: "accept-edits"},
 	} {
@@ -171,6 +174,11 @@ func TestAndroidProviderApproval(t *testing.T) {
 	if !slices.Equal(driver.changes, []string{"mode=acceptEdits"}) || len(driver.sentMessages()) != 0 || h.ctrl.Settings() != want {
 		t.Fatalf("unexpected provider state %+v %+v", driver.changes, h.ctrl.Settings())
 	}
+	driver.options[1].Current.Select = "plan"
+	if options, err := h.svc.ConfigOptions(ctx, testSession); err != nil || len(options) != 2 || options[1].Current.Select != "plan" {
+		t.Fatalf("Desktop replaced Plan with a permission: %+v %v", options, err)
+	}
+	driver.options[1].Current.Select = "acceptEdits"
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatal(err)
 	}
@@ -594,8 +602,23 @@ func TestAndroidApprovalStaleCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetConfigOption(ctx, testSession, "model", ports.ChatConfigOptionValue{Select: "haiku"}); err != nil {
-		t.Fatal(err)
+	checkCatalog := func(operation string, options []ports.ChatConfigOption, err error) {
+		t.Helper()
+		if err != nil || len(options) != 2 || options[1].ID != "mode" || options[1].Current.Select != "bypassPermissions" ||
+			!slices.ContainsFunc(options[1].Choices, func(choice ports.ChatConfigOptionChoice) bool {
+				return choice.Value == options[1].Current.Select && choice.PermissionMode == "bypass-permissions"
+			}) {
+			t.Errorf("%s shows the wrong permission: %+v %v", operation, options, err)
+		}
+	}
+	options, err := svc.ConfigOptions(ctx, testSession)
+	checkCatalog("reattach GET", options, err)
+	options, err = svc.SetConfigOption(ctx, testSession, "model", ports.ChatConfigOptionValue{Select: "haiku"})
+	checkCatalog("model PATCH", options, err)
+	options, err = svc.ConfigOptions(ctx, testSession)
+	checkCatalog("subsequent GET", options, err)
+	if rejoined.options[1].Current.Select != "default" || !slices.Equal(rejoined.changes, []string{"model=haiku"}) {
+		t.Fatalf("display changed provider state: %+v %v", rejoined.options, rejoined.changes)
 	}
 	snap, err := h.st.LoadConversationSnapshot(ctx, view.ConversationID)
 	if err != nil || snap.Conversation.Settings.ApprovalMode != "bypass-permissions" || snap.Conversation.Settings.Model != "haiku" {

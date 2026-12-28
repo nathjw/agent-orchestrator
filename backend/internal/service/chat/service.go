@@ -2973,8 +2973,10 @@ func (s *Service) ConfigOptions(ctx context.Context, id domain.SessionID) ([]por
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
 	}
+	controller.configMu.Lock()
+	defer controller.configMu.Unlock()
 	options, err := configurer.ListConfigOptions(ctx)
-	return permissionConfigOptions(record.Harness, options), err
+	return controller.displayConfigOptions(permissionConfigOptions(record.Harness, options)), err
 }
 
 // SetConfigOption applies one provider-advertised value and returns the complete
@@ -3097,7 +3099,7 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 		// The provider accepted the model but did not confirm its new effort list.
 		return nil, ErrModelEffortChanged
 	}
-	return options, nil
+	return controller.displayConfigOptions(options), nil
 }
 
 func isOpenCodeHarness(harness domain.AgentHarness) bool {

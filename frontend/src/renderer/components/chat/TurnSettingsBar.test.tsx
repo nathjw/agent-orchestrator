@@ -420,6 +420,21 @@ describe("ACP session config options", () => {
 		expect(screen.getByRole("button", { name: "Mode" })).toHaveTextContent("YOLO");
 	});
 
+	it("shows Claude’s confirmed bypass selection and warning after a model edit", async () => {
+		const user = userEvent.setup();
+		render(<TurnSettingsBar harness="claude-code" models={[]} settings={{ approvalMode: "bypass-permissions" }}
+			agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} onChangeConfigOption={vi.fn()}
+			configOptions={[{ ...OPTIONS[2], currentValue: "bypassPermissions", choices: [
+				{ value: "default", name: "Default", permissionMode: "default" },
+				{ value: "bypassPermissions", name: "Bypass permissions", permissionMode: "bypass-permissions" },
+			] }]} />);
+		const trigger = screen.getByRole("button", { name: "Permission mode" });
+		expect(trigger).toHaveTextContent("Bypass permissions");
+		expect(trigger.querySelector("svg.text-status-needs-you")).toBeInTheDocument();
+		await user.click(trigger);
+		expect(screen.getByRole("menuitemradio", { name: /Bypass permissions/, checked: true })).toBeVisible();
+	});
+
 	it("keeps a mapped permission default selectable under its meaningful label", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
