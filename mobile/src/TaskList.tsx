@@ -179,8 +179,12 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
 			{needs && <QueryState query={attention} name="Inbox" />}
-			{needs && attention.previous && <button className="secondary" disabled={!attention.verified || attention.paging} onClick={attention.previous}>Earlier requests</button>}
-			{needs && attention.value?.more && <button className="secondary" disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
+			{needs && attention.previous && <button className="secondary"
+				data-destination={JSON.stringify(["requests", project, "previous", attention.value?.pages])}
+				disabled={!attention.verified || attention.paging} onClick={attention.previous}>Earlier requests</button>}
+			{needs && attention.value?.more && <button className="secondary"
+				data-destination={JSON.stringify(["requests", project, "more", attention.value?.pages])}
+				disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
 			{query.value && !visible.length && !alerts?.length && !unknown && query.verified &&
 				(!needs || attention.verified && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
 				(!project && !active && !more ? <section className="empty-chats">

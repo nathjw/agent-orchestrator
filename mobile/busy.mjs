@@ -232,9 +232,38 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	assert.deepEqual(await reads(), [...beforeRemoval, 2]);
 	assert.deepEqual(await details(), priorDetails);
 	console.log("Tasks 80 rows, moved Inbox paging opened page 2 once, removed paging opened no detail, Enter shared the Inbox read");
+	await page.evaluate(() => window.extraRequests = 1);
 	await touch(button("Menu"));
 	await touch(button("Tasks"));
+	await touch(button(/^Choose view/));
+	await touch(button("Needs you"));
 	const second = page.locator(".master .task-row").filter({ hasText: "Add elevation profiles" });
+	const checkMore = button("Check more requests");
+	await checkMore.waitFor();
+	await observeControl(checkMore);
+	await page.evaluate(() => window.extraRequests = 2);
+	await hold("attention");
+	await events();
+	await held("attention");
+	// Let the first page through, then remove paging with the second response mid-touch.
+	await hold("attention");
+	await release("attention");
+	await held("attention");
+	const taskReads = await reads();
+	assert.equal(taskReads.at(-1), 2);
+	const down = await page.evaluate(() => window.tapPoint());
+	await dispatchTouch(page, async () => {
+		await release("attention");
+		await checkMore.waitFor({ state: "detached" });
+		await settle(page);
+		assert.ok(await second.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), down));
+	});
+	assert.deepEqual(await details(), priorDetails);
+	assert.deepEqual(await reads(), taskReads);
+	await page.getByText(/That destination changed/).waitFor();
+	assert.ok(await second.isVisible());
+	console.log("Tasks → Needs you removed Check more requests during touch, no task opened");
+	await touch(button("Clear filters"), () => {});
 	await second.scrollIntoViewIfNeeded();
 	await page.getByRole("region", { name: "Task list" }).evaluate(el => { el.scrollTop = 0; });
 	await settle(page);
