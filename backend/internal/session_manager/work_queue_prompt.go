@@ -63,6 +63,9 @@ func (m *Manager) queueSpawnAttachments(ctx context.Context, cfg ports.SpawnConf
 	if !found || item.ProjectID != cfg.ProjectID || item.OrchestratorID != cfg.ParentSessionID || cfg.Kind != domain.KindWorker || cfg.TaskParentID != "" || item.State != "in_progress" || item.CancelRequested {
 		return nil, fmt.Errorf("queue attachment launch identity is no longer valid")
 	}
+	if item.Settings.TaskType.WithDefault() == domain.TaskImplementation && cfg.WorkflowLaunch.Item == "" {
+		return nil, domain.ErrWorkQueueConflict
+	}
 	if cfg.WorkflowLaunch.Item != "" {
 		graphs, ok := m.store.(interface {
 			WorkflowGraph(context.Context, string) (string, error)

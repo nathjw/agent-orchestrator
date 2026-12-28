@@ -691,25 +691,20 @@ func switchCandidate(ctx context.Context, q *gen.Queries, id domain.SessionID, r
 func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revision int64, ref string) error {
 	// Native resolution may start a CLI and query the account catalogue.
 	// Hold neither the task mutation lease nor SQLite's writer during I/O.
-	var launch domain.WorkflowLaunch
-	var selection workflow.Selection
-	var project domain.ProjectID
-	var sessionRevision int64
-	if ref != "" {
-		rec, _, err := switchCandidate(ctx, s.qr, id, revision)
-		if err != nil {
-			return err
-		}
-		record := rowToRecord(rec)
-		selection = switchSelection(record, ref)
-		project, sessionRevision = record.ProjectID, rec.Revision
-		candidate := selection
-		candidate.Review = &workflow.ReviewerSelection{AutoReview: &record.AutoReviewEnabled, Worker: selection.Harness, Override: &domain.ReviewerConfig{Harness: record.ReviewerHarness, AgentConfig: record.ReviewerConfig}}
-		launch, err = s.ResolveWorkflow(ctx, project, candidate)
-		if err != nil {
-			return err
-		}
+	rec, _, err := switchCandidate(ctx, s.qr, id, revision)
+	if err != nil {
+		return err
 	}
+	record := rowToRecord(rec)
+	selection := switchSelection(record, ref)
+	project, sessionRevision := record.ProjectID, rec.Revision
+	candidate := selection
+	candidate.Review = &workflow.ReviewerSelection{AutoReview: &record.AutoReviewEnabled, Worker: selection.Harness, Override: &domain.ReviewerConfig{Harness: record.ReviewerHarness, AgentConfig: record.ReviewerConfig}}
+	ref, launch, err := s.ResolveRootWorkflow(ctx, project, record.Kind, record.TaskParentID, candidate)
+	if err != nil {
+		return err
+	}
+	selection.Ref = ref
 	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
 	if err != nil {
 		return err
@@ -721,7 +716,7 @@ func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revisio
 			return err
 		}
 		record := rowToRecord(rec)
-		if ref != "" && (rec.Revision != sessionRevision || record.ProjectID != project || switchSelection(record, ref) != selection) {
+		if rec.Revision != sessionRevision || record.ProjectID != project || switchSelection(record, ref) != selection {
 			return domain.ErrTaskChanged
 		}
 		if err := requireTaskExecution(ctx, q, id); err != nil {
@@ -768,11 +763,9 @@ func (s *Store) SwitchWorkflow(ctx context.Context, id domain.SessionID, revisio
 		if err := q.ResetPlanningOwner(ctx, string(id)); err != nil {
 			return err
 		}
-		if ref != "" {
-			record.WorkflowRef, record.WorkflowLaunch, record.TaskType = ref, launch, domain.TaskImplementation
-			if err = selectWorkflow(ctx, q, record, true); err != nil {
-				return err
-			}
+		record.WorkflowRef, record.WorkflowLaunch, record.TaskType = ref, launch, domain.TaskImplementation
+		if err := selectWorkflow(ctx, q, record, true); err != nil {
+			return err
 		}
 		return q.SwitchPlanningTaskToImplementation(ctx, gen.SwitchPlanningTaskToImplementationParams{TaskID: id, Now: now})
 	})

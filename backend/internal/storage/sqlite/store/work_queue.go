@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // EnsureWorkQueue creates a stopped queue and its first lane exactly once.
@@ -488,6 +489,13 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 			}
 			// The immutable graph digest covers every resolved reader's account,
 			// model and effort. Never rebind a reviewed revision on promotion.
+			if !item.Draft && saved.WorkflowRef == "" && saved.TaskType.WithDefault() == domain.TaskImplementation {
+				effective, err := (workflow.Selection{Task: saved.TaskType}).ForRoot(domain.KindWorker, "")
+				if err != nil || effective.Ref != item.Settings.WorkflowRef {
+					return fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrTaskChanged)
+				}
+				saved.WorkflowRef, saved.WorkflowSnapshot = effective.Ref, launch.Snapshot
+			}
 			if !item.Draft && saved.WorkflowSnapshot != launch.Snapshot {
 				return fmt.Errorf("%w: %w", domain.ErrWorkQueueWorkflow, domain.ErrTaskChanged)
 			}
@@ -599,7 +607,7 @@ func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID
 	if err != nil || !found || candidate.ProjectID != project {
 		return domain.WorkQueueItem{}, false, err
 	}
-	check := s.checkWorkflowStart(ctx, candidate)
+	check := s.CheckWorkflowStart(ctx, candidate)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if check != nil {

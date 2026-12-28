@@ -71,7 +71,7 @@ func panelHarnessFixture(t *testing.T, count int, harness domain.ReviewerHarness
 		opts = options[0]
 	}
 	launcher.interfaceMode = opts.InterfaceMode
-	result, err := e.TriggerWithOptions(t.Context(), worker.ID, opts)
+	result, err := e.triggerBatch(t.Context(), worker.ID, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

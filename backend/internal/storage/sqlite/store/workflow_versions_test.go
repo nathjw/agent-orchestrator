@@ -137,7 +137,9 @@ func TestWorkflowVersionHistoryAndPinnedQueueRestart(t *testing.T) {
 	edit.Source = strings.Replace(edit.Source, "Inspect the original design.", "Inspect the updated design.", 1)
 	v10 := publish(edit)
 	before := queueItem(t, s, id, "before", "lane")
+	before.Settings.TaskType = domain.TaskImplementation
 	item := queueItem(t, s, id, "item", "lane")
+	item.Settings.TaskType = domain.TaskImplementation
 	item.Draft = true
 	item.Settings.WorkflowRef = v9.Ref
 	require.NoError(t, s.EditWorkQueueItem(ctx, item))

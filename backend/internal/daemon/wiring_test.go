@@ -723,7 +723,7 @@ func (c *captureMessenger) Send(_ context.Context, id domain.SessionID, msg stri
 // constructs the LCM with a real messenger by driving an SCM observation
 // through the wired stack and checking the messenger receives the CI-failure
 // nudge — a nil messenger here would silently drop the send inside sendOnce.
-func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
+func TestWiring_NoIndependentCIInput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	// Cancel must run BEFORE Stop so the reaper goroutine's ctx.Done() fires;
 	// Stop is a no-op otherwise. Cleanup is LIFO, so register Stop first.
@@ -773,22 +773,12 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 	if err := stack.LCM.ApplySCMObservation(ctx, rec.ID, obs); err != nil {
 		t.Fatalf("ApplySCMObservation: %v", err)
 	}
-	if len(messenger.msgs) != 1 {
-		t.Fatalf("want one nudge to flow through the wired messenger, got %d", len(messenger.msgs))
-	}
-	if messenger.msgs[0].id != rec.ID {
-		t.Fatalf("nudge sent to %q, want %q", messenger.msgs[0].id, rec.ID)
+	if len(messenger.msgs) != 0 {
+		t.Fatal("unbound Implementation dispatched CI input")
 	}
 }
 
-// TestWiring_MergeConflictNudgeReArmsAfterConflictClears is the end-to-end
-// counterpart to the lifecycle unit tests for #4528, over the real sqlite store
-// the daemon runs on: it drives the SCM observer's entrypoint
-// (ApplySCMObservation) through the full mergeable → conflicting → mergeable →
-// conflicting cycle and asserts the second conflict notifies again. The
-// dedup signature is persisted in pr.last_nudge_signature, so a fake store
-// cannot prove the round trip actually survives the real column.
-func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
+func TestWiring_NoIndependentConflictNudge(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	store, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
@@ -840,22 +830,12 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	observe(domain.MergeMergeable)
 	observe(domain.MergeConflicting)
-	if len(messenger.msgs) != 1 {
-		t.Fatalf("first conflict should nudge once, got %d: %v", len(messenger.msgs), messenger.msgs)
-	}
 	observe(domain.MergeConflicting)
-	if len(messenger.msgs) != 1 {
-		t.Fatalf("an unchanged conflict must stay deduplicated, got %d: %v", len(messenger.msgs), messenger.msgs)
-	}
 	observe(domain.MergeMergeable)
 	observe(domain.MergeConflicting)
-	if len(messenger.msgs) != 2 {
-		t.Fatalf("a conflict returning after the PR went mergeable should nudge again, got %d: %v", len(messenger.msgs), messenger.msgs)
+	if len(messenger.msgs) != 0 {
+		t.Fatal("unbound Implementation dispatched conflict input")
 	}
-	if messenger.msgs[1].id != rec.ID || !strings.Contains(messenger.msgs[1].msg, "merge conflicts") {
-		t.Fatalf("second nudge is not the merge-conflict nudge for this session: %+v", messenger.msgs[1])
-	}
-
 	// A daemon restart rebuilds the lifecycle manager with empty in-memory dedup
 	// maps, so only pr.last_nudge_signature carries the state forward. A bare
 	// lifecycle.New over the same store is that rebuild without the background

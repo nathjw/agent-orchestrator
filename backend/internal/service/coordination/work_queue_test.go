@@ -139,7 +139,7 @@ func TestImplementationProvisionBeforeAssignment(t *testing.T) {
 	svc, _, msg, caller, _ := coordinationFixture(t)
 	item := domain.WorkQueueItem{ID: "work", OrchestratorID: caller}
 	id := domain.WorkQueueLeadRequestID(item.ID)
-	input := Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}}
+	input := Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "work", WorkflowSnapshot: "approved", QueueGroupID: "group"}}
 	w, err := svc.Provision(t.Context(), input)
 	if err != nil || w.TargetSessionID == "" || w.AcceptedAt != nil || w.Phase != "pending" {
 		t.Fatal(w, err)
@@ -160,7 +160,7 @@ func TestImplementationProvisionBeforeAssignment(t *testing.T) {
 func TestImplementationDeferredChatReceipt(t *testing.T) {
 	svc, st, msg, caller, _ := coordinationFixture(t)
 	id := domain.WorkQueueLeadRequestID("work")
-	w, err := svc.Provision(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "brief", DeferInitialPrompt: true, QueueGroupID: "group"}})
+	w, err := svc.Provision(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "work", WorkflowSnapshot: "approved", QueueGroupID: "group"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestPendingQueueLeadMemories(t *testing.T) {
 			held := true
 			svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
 			input := Input{RequestID: domain.WorkQueueLeadRequestID("item"), CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn",
-				Spawn: &SpawnSpec{Harness: h, Mode: domain.SessionModeChat, Prompt: "saved", QueueGroupID: "group", DeferInitialPrompt: true, UseMemories: new(true)}}
+				Spawn: &SpawnSpec{Harness: h, Mode: domain.SessionModeChat, Prompt: "saved", WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: "item", WorkflowSnapshot: "approved", QueueGroupID: "group", DeferInitialPrompt: true, UseMemories: new(true)}}
 			pending, err := svc.Provision(t.Context(), input)
 			if err != nil || pending.TargetSessionID != "" {
 				t.Fatal("reserve pending lead", err)
@@ -204,6 +204,33 @@ func TestPendingQueueLeadMemories(t *testing.T) {
 			saved, err := svc.Get(t.Context(), pending.ID)
 			if err != nil || saved.PayloadJSON != pending.PayloadJSON || saved.RequestHash != pending.RequestHash {
 				t.Fatal("saved request changed", err)
+			}
+		})
+	}
+}
+
+func TestImplementationUpgradeFencesOldDispatchAndWake(t *testing.T) {
+	for phase, outcome := range map[string]string{"pending": "failed", "dispatching": "delivery_unknown"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			svc, st, msg, caller, target := coordinationFixture(t)
+			w, _, err := st.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: "legacy", RequestHash: "saved", PayloadJSON: `{"spawn":{"prompt":"legacy"}}`, CallerSessionID: caller, TargetSessionID: target, TargetMode: domain.SessionModeChat, Operation: "spawn", WakeState: "pending", CreatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phase == "dispatching" {
+				if ok, err := st.BeginCoordinationDispatch(ctx, w.ID, domain.SessionModeChat, "", time.Now()); err != nil || !ok {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := svc.Process(ctx, w.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved, ok, err := st.GetCoordinationWork(ctx, w.ID)
+			if err != nil || !ok || saved.Phase != "finished" || saved.Outcome != outcome || saved.WakeState != "unavailable" || len(msg.deliveries) != 0 {
+				t.Fatal(saved, err, msg.deliveries)
 			}
 		})
 	}

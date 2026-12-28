@@ -80,7 +80,18 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		return changed(domain.ErrWorkQueueConflict)
 	}
 	if i.State == "pending" {
-		returnErr := s.d.Store.EditWorkQueueItem(ctx, i)
+		if i.Settings.TaskType.WithDefault() == domain.TaskImplementation && i.Settings.WorkflowRef == "" {
+			return apierr.Conflict("WORK_QUEUE_APPROVAL_REQUIRED", "Review the workflow settings and save this item before starting.", nil)
+		}
+		// Retry the approved graph. Re-editing here would resolve a new
+		// snapshot with the current project settings and discard consent.
+		if i.Settings.WorkflowRef != "" {
+			if err := s.d.Store.CheckWorkflowStart(ctx, i); err != nil {
+				return invalid(err)
+			}
+		}
+		i.Error, i.UpdatedAt = "", s.d.Now().UTC()
+		returnErr := s.d.Store.UpdateWorkQueueItem(ctx, i)
 		s.WakeProject(project)
 		return changed(returnErr)
 	}
@@ -872,7 +883,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)
 	}
-	if i.Settings.WorkflowRef != "" {
+	if i.Settings.TaskType.WithDefault() == domain.TaskImplementation || i.Settings.WorkflowRef != "" {
 		if !i.DispatchAccepted && rootFound && root.AcceptedAt != nil && root.TargetSessionID == i.LeadSessionID {
 			i.DispatchAccepted = true
 			return s.save(ctx, i)
@@ -881,16 +892,6 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if found {
 		checks := s.itemChecks()
-		if i.Settings.AutoMerge {
-			attempted, err := s.merge(ctx, i, q.Generation, checks)
-			if err != nil {
-				return false, err
-			}
-			if attempted {
-				// A provider call may have changed the head or the merge state.
-				checks = s.itemChecks()
-			}
-		}
 		ready, err := checks.Ready(ctx, i)
 		if err != nil {
 			return false, err
@@ -910,7 +911,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 }
 
 func (s *Service) reconcileBlocked(ctx context.Context, i domain.WorkQueueItem, found bool) (bool, error) {
-	if i.Settings.WorkflowRef != "" {
+	if i.Settings.TaskType.WithDefault() == domain.TaskImplementation || i.Settings.WorkflowRef != "" {
 		return false, nil
 	}
 	if found {
@@ -979,24 +980,4 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 		return s.save(ctx, i)
 	}
 	return false, nil
-}
-
-// Coalesced chat/tool events must not repeatedly fetch GitHub while a ready
-// item awaits fresh checks. No delay is armed while agents/reviews still work.
-// Provider-confirmed completion is always read, even during this short backoff.
-func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64, checks itemChecks) (bool, error) {
-	s.mergeMu.Lock()
-	after := s.mergeAfter[i.ID]
-	s.mergeMu.Unlock()
-	if s.d.Now().Before(after) {
-		return false, nil
-	}
-	ready, err := checks.MergeReady(ctx, i)
-	if err != nil || !ready {
-		return false, err
-	}
-	s.mergeMu.Lock()
-	s.mergeAfter[i.ID] = s.d.Now().Add(30 * time.Second)
-	s.mergeMu.Unlock()
-	return true, s.d.Runtime.Merge(ctx, i, generation)
 }

@@ -1,3 +1,4 @@
+import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
 import { missingFiles, supportsLaunch, taskInputSummary, taskRequirements } from "../../packages/product-ui/src/workflow-inputs";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type Group, type LaunchBody, type PairedClient } from "./client";
@@ -142,7 +143,7 @@ export function taskMemories(options: WorkOptions) {
 
 export function selection(s: WorkSettings, options: WorkOptions) {
 	const { defaults, models, accounts } = options;
-	const workflow = options.workflows.find(d => d.ref === s.workflowRef && d.taskType === s.taskType);
+	const workflow = options.workflows.find(d => d.ref === effectiveWorkflow(s) && d.taskType === s.taskType);
 	const agent = options.agents.find(a => a.id === defaults.worker);
 	const group = options.groups.find(g => g.id === s.group);
 	const account = accounts.find(a => s.account ? a.id === s.account : a.default);
@@ -177,7 +178,7 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 		if (mode !== "direct") return costIssue;
 	}
 	if (!options.types.includes(s.taskType)) return { section: "Task", field: "Task type", message: "Choose a supported task type." };
-	if (s.workflowRef && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Choose another published version or Default." };
+	if (effectiveWorkflow(s) && !workflow) return { section: "Task", field: "Workflow", message: "This version is unavailable. Update AO on the host or choose a published version." };
 	const missing = fileGuidance(workflow, files.length);
 	const fileIssue = missing ? { message: missing, field: "Attachments" } : undefined;
 	if (mode === "direct" && fileIssue) return fileIssue;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -324,6 +325,11 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	}
 	worker, found, err := e.sessions.GetSession(ctx, root.SessionID)
 	if err != nil || !found || (!worker.TaskType.Eligibility().ImplementationReview && !worker.TaskType.Eligibility().RequestedPRReview) {
+		return err
+	}
+	if current.Status == domain.ReviewRunRunning && current.TriggerSource == domain.ReviewTriggerAuto && !strings.HasPrefix(current.BatchID, WorkflowBatchID("")) {
+		// An old automatic panel cannot authorise new synthesis on recovery.
+		_, err := e.store.UpdateReviewRunResult(ctx, current.ID, domain.ReviewRunFailed, domain.VerdictNone, "Review interrupted by upgrade. Check published results before requesting a fresh review.", "", current.AutoInjectReview)
 		return err
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, root.SessionID)

@@ -641,16 +641,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// TriggerAuto starts a daemon-initiated review pass.
-func (s *Service) TriggerAuto(ctx context.Context, workerID domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
-	rec, _, err := s.store.GetSession(ctx, workerID)
-	if err != nil {
-		return reviewcore.TriggerResult{}, err
-	}
-	if rec.WorkflowRef != "" {
-		return reviewcore.TriggerResult{SkipReason: "workflow_owned"}, nil
-	}
-	return s.triggerWithOptions(ctx, workerID, reviewcore.TriggerOptions{Harness: harness, Source: domain.ReviewTriggerAuto})
+// TriggerAuto cannot start unclaimed passes, even during upgrade.
+func (s *Service) TriggerAuto(context.Context, domain.SessionID, domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	return reviewcore.TriggerResult{SkipReason: "workflow_owned"}, nil
 }
 
 // triggerWithOptions validates reviewer configuration and acquires the account gate.
@@ -898,6 +891,9 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
 	}
 
+	if run.TriggerSource == domain.ReviewTriggerAuto && run.Status == domain.ReviewRunRunning && !strings.HasPrefix(run.BatchID, reviewcore.WorkflowBatchID("")) && !strings.HasPrefix(run.ID, reviewcore.WorkflowPrefix) {
+		return domain.ReviewRun{}, errRunSuperseded
+	}
 	if targets, ok := s.store.(ports.ReviewTargetStore); ok && run.ParentRunID == "" {
 		req, found, err := targets.GetReviewRequest(ctx, run.ID)
 		if err != nil {

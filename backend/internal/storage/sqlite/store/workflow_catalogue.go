@@ -97,10 +97,17 @@ func (s *Store) EditWorkflowDocument(ctx context.Context, id domain.ProjectID, o
 			return flow.Preview{}, errors.New("launch checks require a preview")
 		}
 		launch = review.Launch
+		selected, err := (flow.Selection{Ref: d.Ref, Task: launch.Task}).ForRoot(domain.KindWorker, "")
+		if err != nil {
+			return flow.Preview{}, err
+		}
+		d.Ref = selected.Ref
 		if launch.FileCount < 0 || launch.FileCount > attachmentstore.MaxFiles {
 			return flow.Preview{}, errors.New("invalid launch input size or attachment count")
 		}
-		i := slices.IndexFunc(docs, func(candidate flow.Definition) bool { return candidate.Published && candidate.Ref == d.Ref })
+		i := slices.IndexFunc(docs, func(candidate flow.Definition) bool {
+			return candidate.Published && candidate.Ref == d.Ref && (candidate.Family == nil || !candidate.Family.Archived)
+		})
 		if i < 0 {
 			return flow.Preview{}, fmt.Errorf("publish %s in this project first", d.Ref)
 		}
@@ -477,11 +484,8 @@ func readerKey(id domain.ProjectID, ref string, agents map[string]flow.TaskAgent
 }
 
 func (s *Store) ResolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection) (domain.WorkflowLaunch, error) {
-	docs, err := workflowDefinitions(ctx, s.qr, id)
-	if err != nil {
-		return domain.WorkflowLaunch{}, err
-	}
-	return s.resolveWorkflow(ctx, id, selection, docs)
+	_, launch, err := s.ResolveRootWorkflow(ctx, id, domain.KindWorker, "", selection)
+	return launch, err
 }
 
 func (s *Store) resolveWorkflow(ctx context.Context, id domain.ProjectID, selection flow.Selection, docs []flow.Definition) (domain.WorkflowLaunch, error) {

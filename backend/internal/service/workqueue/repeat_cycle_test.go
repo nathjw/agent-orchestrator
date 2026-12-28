@@ -16,6 +16,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
+func seedCycle(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem) {
+	t.Helper()
+	now := time.Now()
+	i.State, i.Phase, i.Outcome, i.CompletedAt, i.Error = "completed", "completed", "completed", &now, ""
+	if err := sqlitetest.SeedDelivery(t.Context(), st, i); err != nil {
+		t.Fatal(err)
+	}
+}
 func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
 	return followupFixtureRoot(t, "completed", change...)
 }
@@ -109,16 +117,8 @@ func followupFixtureAt(t *testing.T, dir string, outcome string, grouped bool, c
 	}
 	rt.ready[i.ID] = true
 	rt.merged = map[string]bool{i.ID: true}
-	if outcome != "completed" {
-		i = read(t, s, i.ID)
-		now := time.Now()
-		i.State, i.Phase, i.Outcome, i.CompletedAt, i.Error = "completed", "completed", "completed", &now, ""
-		if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		sweep(t, s, 3)
-	}
+	seedCycle(t, st, read(t, s, i.ID))
+	sweep(t, s, 3)
 	i = read(t, s, i.ID)
 	if i.State != "completed" || i.LeadSessionID != lead.ID {
 		t.Fatal("first cycle did not complete", i)
@@ -166,13 +166,14 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 		}
 		rt.ready[i.ID] = true
 		sweep(t, s, 1)
-		if rt.merges != before+1 || read(t, s, i.ID).State != "in_progress" {
-			t.Fatal("follow-up did not enter guarded merge", rt.merges)
+		if rt.merges != before || read(t, s, i.ID).State != "in_progress" {
+			t.Fatal("queue dispatched a follow-up merge", rt.merges)
 		}
 		if err := st.MarkPRMerged(t.Context(), pr.URL, pr.HeadSHA, "merge", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		rt.merged[i.ID] = true
+		seedCycle(t, st, read(t, s, i.ID))
 		sweep(t, s, 2)
 		i = read(t, s, i.ID)
 		if i.State != "completed" || i.CompletedAt == nil {

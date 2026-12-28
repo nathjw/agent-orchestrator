@@ -615,7 +615,7 @@ func TestReviewerOperationsWaitForStartupRecovery(t *testing.T) {
 					_, err := eng.List(ctx, review.SessionID)
 					return err
 				}
-				_, err := eng.TriggerWithOptions(ctx, review.SessionID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+				_, err := eng.triggerBatch(ctx, review.SessionID, TriggerOptions{Source: domain.ReviewTriggerAuto})
 				return err
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
@@ -3199,7 +3199,7 @@ func TestExplicitRerunStartsFreshPassAndReusesAnActivePass(t *testing.T) {
 	launcher := &fakeLauncher{alive: true, handle: "review-mer-1"}
 	eng := newEngineForTest(store, fakeSessions{rec: liveWorker(), ok: true}, prAt("sha1"), fakeProjects{}, launcher)
 	opts := TriggerOptions{Rerun: true}
-	res, err := eng.TriggerWithOptions(context.Background(), "mer-1", opts)
+	res, err := eng.triggerBatch(context.Background(), "mer-1", opts)
 	if err != nil || !res.Created || res.Run.ID == "approved" || len(store.runs) != 2 || !launcher.notified {
 		t.Fatalf("rerun = %+v runs=%+v launcher=%+v error=%v", res, store.runs, launcher, err)
 	}
@@ -3207,11 +3207,11 @@ func TestExplicitRerunStartsFreshPassAndReusesAnActivePass(t *testing.T) {
 		t.Fatal("previous verdict changed")
 	}
 	launcher.notified = false
-	again, err := eng.TriggerWithOptions(context.Background(), "mer-1", opts)
+	again, err := eng.triggerBatch(context.Background(), "mer-1", opts)
 	if err != nil || again.Created || len(store.runs) != 2 || launcher.notified {
 		t.Fatalf("active rerun duplicated: %+v %v", again, err)
 	}
-	if _, err := eng.TriggerWithOptions(context.Background(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Rerun: true}); !errors.Is(err, ErrInvalid) {
+	if _, err := eng.triggerBatch(context.Background(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto, Rerun: true}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("automatic rerun error = %v", err)
 	}
 }

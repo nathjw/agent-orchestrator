@@ -455,7 +455,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		}
 		accountID = in.ExpectedDefaultAccountID
 	}
-	if in.WorkflowReaderKey != "" && in.WorkflowRef == "" {
+	if in.WorkflowReaderKey != "" && in.WorkflowRef == "" && (in.TaskType.WithDefault() != domain.TaskImplementation || in.Kind != domain.KindWorker || in.TaskParentID != "") {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_WORKFLOW", "Reader settings require a workflow", nil))
 		return
 	}
@@ -1844,7 +1844,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	if (in.WorkflowPublisher != nil || in.WorkflowPanelKey != "") && !allowWorkflowPublisher(w, r) {
 		return
 	}
-	if in.WorkflowReaderKey != "" && in.WorkflowRef == "" {
+	if in.WorkflowReaderKey != "" && in.WorkflowRef == "" && in.TaskType.WithDefault() != domain.TaskImplementation {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_WORKFLOW", "Reader settings require a workflow", nil))
 		return
 	}

@@ -193,6 +193,7 @@ func TestAgentDraftWorkflowRevalidatedOnApproval(t *testing.T) {
 	item.Draft = true
 	require.NoError(t, s.EditWorkQueueItem(ctx, item))
 	item = readQueueItem(t, s, item.ID)
+	item.Settings.TaskType = domain.TaskImplementation
 	item.Settings.WorkflowRef = domain.ImplementationWorkflow
 	require.NoError(t, s.EditWorkQueueDraft(ctx, &item, actor.ID))
 	saved := readQueueItem(t, s, item.ID)

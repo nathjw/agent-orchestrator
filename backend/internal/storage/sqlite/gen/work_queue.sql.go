@@ -79,7 +79,7 @@ func (q *Queries) CancelCompletedWorkQueueFollowup(ctx context.Context, arg Canc
 
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
-WHERE (COALESCE(json_extract(settings_json,'$.workflowRef'),'')='' OR (work_queue_items.id=?4 AND revision=?5))
+WHERE work_queue_items.id=?4 AND revision=?5
  AND id=(SELECT c.id FROM work_queue_start_candidates c
  WHERE c.project_id=?6 AND c.pr_review_enabled=CAST(?7 AS BOOLEAN)
  ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING id, project_id, lane_id, position, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id, parallelisable, obsolete_agents, prompt

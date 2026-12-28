@@ -331,6 +331,15 @@ func (q *Queries) ClearOldWorkflowSnapshots(ctx context.Context) error {
 	return err
 }
 
+const commitWorkflowAutomation = `-- name: CommitWorkflowAutomation :exec
+UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL
+`
+
+func (q *Queries) CommitWorkflowAutomation(ctx context.Context, id domain.SessionID) error {
+	_, err := q.db.ExecContext(ctx, commitWorkflowAutomation, id)
+	return err
+}
+
 const consumeWorkflowOffer = `-- name: ConsumeWorkflowOffer :execrows
 UPDATE workflow_signals SET receipt=?1,offered=0 WHERE run_id=(
  SELECT r.id FROM workflow_runs r JOIN workflow_owners o ON o.run_id=r.id AND o.root=r.root AND o.executor=r.executor
@@ -577,7 +586,7 @@ func (q *Queries) ImplementationOutstanding(ctx context.Context, arg Implementat
 }
 
 const implementationRoots = `-- name: ImplementationRoots :many
-SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL AND is_task_preparation=0
  AND task_type IN ('','implementation') ORDER BY id
 `
 
@@ -864,6 +873,37 @@ func (q *Queries) ParkQueuedWorkflow(ctx context.Context, root string) (int64, e
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const pendingImplementationRoots = `-- name: PendingImplementationRoots :many
+SELECT s.id FROM sessions s
+ JOIN workflow_owners o ON o.root=s.id AND o.executor='legacy'
+ JOIN task_workflows t ON t.task_id=s.id AND t.lifecycle IN ('open','on_hold')
+ WHERE s.kind='worker' AND s.task_parent_id IS NULL AND s.is_terminated=0
+ AND s.is_task_preparation=0 AND s.task_type IN ('','implementation') ORDER BY s.id
+`
+
+func (q *Queries) PendingImplementationRoots(ctx context.Context) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, pendingImplementationRoots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const pinWorkflowArtifact = `-- name: PinWorkflowArtifact :execrows

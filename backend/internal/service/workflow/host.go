@@ -65,6 +65,9 @@ func (h *Host) Start(ctx context.Context, log *slog.Logger) <-chan struct{} {
 		var busy sync.Map
 		slots := make(chan struct{}, 8)
 		for ctx.Err() == nil {
+			if err := h.Store.ReconcileImplementationOwners(ctx, false); err != nil && ctx.Err() == nil {
+				log.WarnContext(ctx, "reconcile Implementation ownership", "error", err)
+			}
 			owners, err := h.Store.LiveWorkflows(ctx)
 			if err != nil {
 				log.WarnContext(ctx, "read workflow owners", "error", err)

@@ -124,7 +124,7 @@ func TestPauseAndCancelWaitForRetainedLeadDelivery(t *testing.T) {
 				// deferred dispatch: both retain the existing lead and input ID.
 				id := domain.WorkQueueLeadRequestID(i.ID)
 				input := coordination.Input{RequestID: id, CallerSessionID: caller, Operation: "spawn", Message: "saved assignment",
-					NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: "p", Prompt: "saved assignment"}}
+					NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: "p", TaskType: domain.TaskPlanning, Prompt: "saved assignment"}}
 				payload, err := json.Marshal(input)
 				if err != nil {
 					t.Fatal(err)

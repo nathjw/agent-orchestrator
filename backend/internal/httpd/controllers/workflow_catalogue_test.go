@@ -1062,6 +1062,7 @@ func TestWorkflowStandaloneImplementationPreview(t *testing.T) {
 	router := chi.NewRouter()
 	(&controllers.SessionsController{Workflows: &svc.Coordinator{Store: db, Agents: noSimulationAgent{t}}}).Register(router)
 	const path = "/projects/__standalone__/workflows"
+	definition := `{"ref":"ao.implementation@1"}`
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest("GET", path+"?launchOnly=true", nil))
 	require.Equal(t, 200, w.Code)
@@ -1073,7 +1074,7 @@ func TestWorkflowStandaloneImplementationPreview(t *testing.T) {
 		data, err := json.Marshal(launch)
 		require.NoError(t, err)
 		out := httptest.NewRecorder()
-		router.ServeHTTP(out, httptest.NewRequest("POST", path, strings.NewReader(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"launch":`+string(data)+`}`)))
+		router.ServeHTTP(out, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"operation":"preview","definition":`+definition+`,"launch":`+string(data)+`}`)))
 		return out
 	}
 	launch := map[string]any{"taskType": "implementation", "queued": false, "autoMerge": false, "draft": false, "fileCount": 0, "promptProvided": false}
@@ -1097,4 +1098,12 @@ func TestWorkflowStandaloneImplementationPreview(t *testing.T) {
 	require.Empty(t, result.Issues)
 	require.Empty(t, result.InputIssues)
 	require.NotEmpty(t, result.ReaderKey)
+	definition = `{}`
+	w = preview(launch)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var implicit flow.Preview
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &implicit))
+	require.Equal(t, domain.ImplementationWorkflow, implicit.Definition.Ref)
+	require.Equal(t, result.Digest, implicit.Digest)
+	require.Equal(t, result.ReaderKey, implicit.ReaderKey)
 }

@@ -40,6 +40,16 @@ func matchesStateNotice(w domain.CoordinationWork, notice domain.WorkQueueStateN
 // intent; SetRunning never waits for this lock or provider I/O. Stale pending
 // notices retire without waking an agent or relaxing ordinary queue holds.
 func (s *Service) QueueNoticeGate(ctx context.Context, w domain.CoordinationWork) (func(), bool, error) {
+	// A pending attention message from an unbound Implementation lead
+	// cannot be reissued on restart. Let coordination reconcile any delivery
+	// receipt and retire only the unaccepted request.
+	if id, attention := domain.WorkQueueAttentionItem(w); attention && (w.Phase == "pending" || w.Phase == "dispatching") {
+		item, found, err := s.d.Store.GetWorkQueueItem(ctx, id)
+		if err != nil {
+			return nil, false, err
+		}
+		return func() {}, found && (item.Settings.TaskType.WithDefault() != domain.TaskImplementation || item.Settings.WorkflowRef != ""), nil
+	}
 	project, notice := domain.WorkQueueStateNoticeProject(w)
 	if !notice {
 		return func() {}, true, nil

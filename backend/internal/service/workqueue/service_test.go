@@ -132,6 +132,14 @@ func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
 	return fixtureAt(t, t.TempDir())
 }
 
+func implementationFixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
+	t.Helper()
+	s, st, rt := fixture(t)
+	s.d.Defaults = func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
+		return settingsFixture(), nil
+	}
+	return s, st, rt
+}
 func fixtureAt(t *testing.T, dir string) (*Service, *sqlite.Store, *fakeRuntime) {
 	t.Helper()
 	st := sqlitetest.MustOpenAt(t, dir)
@@ -140,7 +148,9 @@ func fixtureAt(t *testing.T, dir string) (*Service, *sqlite.Store, *fakeRuntime)
 	}
 	rt := &fakeRuntime{store: st, leads: map[string]domain.SessionRecord{}, work: map[string]domain.CoordinationWork{}, ready: map[string]bool{}}
 	svc := New(Deps{Store: st, Runtime: rt, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
-		return settingsFixture(), nil
+		cfg := settingsFixture()
+		cfg.TaskType = domain.TaskPlanning
+		return cfg, nil
 	}})
 	if _, err := svc.View(t.Context(), "p"); err != nil {
 		t.Fatal(err)
@@ -465,68 +475,17 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	}
 	rt.ready[first.ID] = true
 	sweep(t, s, 4)
-	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.merges == 0 {
-		t.Fatal("ready work released merge lane")
+	if read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" || rt.merges != 0 {
+		t.Fatal("queue alone merged or released the lane")
 	}
 	now := s.d.Now().Add(time.Minute)
 	s.d.Now = func() time.Time { return now }
-	rt.mergeError = errors.New("auto merge forbidden")
-	for range runtimeRetryLimit {
-		sweep(t, s, 1)
-		now = now.Add(time.Minute)
-	}
-	blocked := read(t, s, first.ID)
-	if blocked.Phase != "blocked" || !strings.Contains(blocked.Error, "forbidden") {
-		t.Fatal("merge failure hidden", blocked)
-	}
-	rt.mergeError = nil
-	if err := s.Retry(t.Context(), "p", first.ID, blocked.Revision); err != nil {
-		t.Fatal(err)
-	}
-	sweep(t, s, 2)
 	rt.merged = map[string]bool{first.ID: true}
-	sweep(t, s, 3)
-	if read(t, s, first.ID).State != "completed" || read(t, s, next.ID).State == "pending" {
-		t.Fatal("confirmed merge did not release lane")
-	}
-}
-
-func TestAutoMergeDoesNotRefetchForEveryUnrelatedChatEvent(t *testing.T) {
-	s, _, rt := fixture(t)
-	settings := settingsFixture()
-	settings.AutoMerge = true
-	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "throttled", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
-	if err != nil {
-		t.Fatal(err)
-	}
-	start(t, s)
-	sweep(t, s, 3)
-	i = read(t, s, i.ID)
-	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
-		t.Fatal(err)
-	}
 	sweep(t, s, 10)
-	if rt.merges != 0 {
-		t.Fatal("merged before agents settled")
-	}
-	rt.ready[i.ID] = true
-	sweep(t, s, 20)
-	if rt.merges != 1 {
-		t.Fatal("repeated merge checks for unrelated events", rt.merges)
-	}
-	now := s.d.Now().Add(time.Minute)
-	s.d.Now = func() time.Time { return now }
-	sweep(t, s, 1)
-	if rt.merges != 2 {
-		t.Fatal("never retried fresh provider readiness")
-	}
-	rt.merged = map[string]bool{i.ID: true}
-	sweep(t, s, 1)
-	if read(t, s, i.ID).State != "completed" {
-		t.Fatal("backoff delayed confirmed completion")
+	if rt.merges != 0 || read(t, s, first.ID).State != "in_progress" || read(t, s, next.ID).State != "pending" {
+		t.Fatal("queue released a workflow lane without a delivery receipt")
 	}
 }
-
 func TestTitlePersistsAcrossCreateEditAndAdmission(t *testing.T) {
 	s, st, _ := fixture(t)
 	in := ItemInput{ClientRequestID: "titled", LaneID: view(t, s).Lanes[0].ID, Title: "  Cancel safely  ", Prompt: "Keep the full brief independent of its title."}

@@ -90,6 +90,10 @@ func TestReadyCompletionRetiresFailedDeliveryResumePause(t *testing.T) {
 				t.Fatal("merged delivery is not settled and Ready", ready, err)
 			}
 			sweep(t, s, 1)
+			if read(t, s, item.ID).State == "completed" {
+				t.Fatal("scheduler delivered without a workflow receipt")
+			}
+			seedCycle(t, st, read(t, s, item.ID))
 			completed := read(t, s, item.ID)
 			if completed.State != "completed" || completed.Outcome != "completed" || completed.Error != "" {
 				t.Fatal("blocked Ready delivery did not complete", completed)

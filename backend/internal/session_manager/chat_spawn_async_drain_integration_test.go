@@ -79,7 +79,7 @@ func TestIncompleteClientRequestAfterStartupCrashDoesNotReplayOpeningPrompt(t *t
 	})
 	first.browserCapabilities = browsersvc.NewAuthority()
 	first.runBackground = func(func()) {} // daemon dies before its scheduled startup runs
-	cfg := asyncChatSpawnConfig("opening brief")
+	cfg := planningChatSpawnConfig("opening brief")
 	cfg.ClientRequestID, cfg.ClientRequestHash = "draft-1", "v1:opening brief"
 	if _, _, _, err := first.Spawn(ctx, cfg); !errors.Is(err, ErrSpawnCommit) {
 		t.Fatalf("first create error = %v, want commit interruption", err)
@@ -174,7 +174,7 @@ func TestAsyncChatSpawnRealDrainFailureStaysRetryable(t *testing.T) {
 	})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	rec, _, _, err := m.Spawn(ctx, asyncChatSpawnConfig("opening brief"))
+	rec, _, _, err := m.Spawn(ctx, planningChatSpawnConfig("opening brief"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,11 +336,20 @@ func TestWorkflowTrackedChatOpening(t *testing.T) {
 	close(st.proceed)
 	adapter := trackedOpening{m: m}
 	svc := coordination.New(coordination.Deps{Store: st.Store, Spawner: adapter, Messenger: adapter, InputGate: m})
-	work, err := svc.Submit(ctx, coordination.Input{RequestID: "tracked-chat", CallerSessionID: ids[0], Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{WorkflowRef: domain.ImplementationWorkflow, ProjectID: "mer", Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "tracked brief"}})
+	input := coordination.Input{RequestID: "tracked-chat", CallerSessionID: ids[0], Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: "mer", Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "tracked brief"}}
+	work, err := svc.Submit(ctx, input)
 	require.NoError(t, err)
 	require.Equal(t, "pending", work.Phase, work.ErrorMessage)
 	id := work.TargetSessionID
 	require.NotEmpty(t, id)
+	owner, err := st.WorkflowOwner(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "engine", owner.Executor)
+	require.Equal(t, domain.ImplementationWorkflow, owner.WorkflowRef)
+	replay, err := svc.Submit(ctx, input)
+	require.NoError(t, err)
+	require.Equal(t, id, replay.TargetSessionID)
+	require.Equal(t, work.RequestHash, replay.RequestHash)
 	correction, err := chat.Send(ctx, id, ports.ChatUserMessage{Text: "correction", Origin: domain.MessageOriginHuman, ClientMessageID: "correction"})
 	require.NoError(t, err)
 	require.Equal(t, domain.TurnStateQueued, correction.State)
@@ -486,7 +495,6 @@ func TestWorkflowChatOpening(t *testing.T) {
 			close(st.proceed)
 			deferred := deferredBackground(m)
 			cfg := asyncChatSpawnConfig("opening brief")
-			cfg.WorkflowRef = domain.ImplementationWorkflow
 			rec, _, _, err := m.Spawn(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
@@ -510,7 +518,7 @@ func TestWorkflowChatOpening(t *testing.T) {
 				t.Fatal("provider started before workflow admission", sent())
 			}
 			owner, err := st.WorkflowOwner(ctx, rec.ID)
-			if err != nil || !owner.Assign {
+			if err != nil || !owner.Assign || owner.Executor != "engine" || owner.WorkflowRef != domain.ImplementationWorkflow {
 				t.Fatal("missing opening", err)
 			}
 			if followup {
@@ -600,5 +608,24 @@ func TestWorkflowChatOpening(t *testing.T) {
 				t.Fatal("retry", got)
 			}
 		})
+	}
+}
+
+func TestImplementationEmptyChatOpening(t *testing.T) {
+	ctx := t.Context()
+	m, st, _, _, _ := archiveChatFixture(t)
+	close(st.proceed)
+	deferred := deferredBackground(m)
+	rec, _, _, err := m.Spawn(ctx, asyncChatSpawnConfig(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	owner, err := st.WorkflowOwner(ctx, rec.ID)
+	if err != nil || owner.Assign || owner.Brief != "" || owner.Executor != "engine" || owner.WorkflowRef != domain.ImplementationWorkflow {
+		t.Fatal("unexpected assignment", owner, err)
+	}
+	if _, pending, err := st.WorkflowChatOpening(ctx, rec.ID); err != nil || pending {
+		t.Fatal("unexpected reserved input", err)
 	}
 }

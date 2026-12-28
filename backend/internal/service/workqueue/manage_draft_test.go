@@ -391,7 +391,7 @@ func TestAgentDraftCannotEnterCompletedLane(t *testing.T) {
 func TestHumanDeletionFencesInFlightDraftMutation(t *testing.T) {
 	for _, action := range []string{"edit", "delete"} {
 		t.Run(action, func(t *testing.T) {
-			s, st, _ := fixture(t)
+			s, st, _ := implementationFixture(t)
 			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
 			item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "in-flight", Description: "Original brief"})
 			if err != nil {

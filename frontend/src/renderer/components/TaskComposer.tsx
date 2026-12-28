@@ -1,3 +1,4 @@
+import { effectiveWorkflow } from "../../../../packages/product-ui/src/workflow-default";
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { TaskWorkflowFields, type WorkflowValidityChange } from "./TaskWorkflowFields";
 import { useTaskTypes, workflowFields, workflowSupported, workflowValid, type WorkflowDraft, type WorkflowLaunchFields } from "../hooks/useTaskTypes";
@@ -180,7 +181,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
-	const [previewValid, setPreviewValid] = useState(!initialWorkflow?.workflowRef);
+	const [previewValid, setPreviewValid] = useState(!effectiveWorkflow(initialWorkflow ?? {}));
 	const [readerKey, setReaderKey] = useState<string>();
 	const validatePanel = useCallback<WorkflowValidityChange>((valid, _panel, _active, key) => {
 		setPreviewValid(valid);
@@ -265,7 +266,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		toSettledPayload,
 	} = useFileAttachments();
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
-	const panelValid = previewValid && (!workflow.workflowRef || isStandalone || (types.canDelegateWorkflow && !!readerKey));
+	const panelValid = previewValid && (!effectiveWorkflow(workflow) || isStandalone || (types.canDelegateWorkflow && !!readerKey));
 	const sessionDefaults = useSessionDefaults(isStandalone ? hostId : undefined);
 	// Choices belong to this draft only; new tasks always start from configured defaults.
 	const agentDrafts = useMemo<Record<string, AgentDraft>>(() => ({}), [hostId, projectId, taskParentId]);
@@ -456,7 +457,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
  const requestedWorkflow: WorkflowLaunchFields = type === "pr_review" ? {
   ...workflow,
   review: {pr:"", publish:true, autoArchiveOnMerge:true, ...workflow.review, reviewer:requestedReviewer},
- } : { ...workflow, workflowReaderKey: readerKey };
+ } : { ...workflow, workflowRef: taskParentId ? undefined : effectiveWorkflow(workflow) || undefined, workflowReaderKey: readerKey };
 
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider ? accountPicks[accountProvider] : undefined;
@@ -992,7 +993,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	return {
 		workflowFileIds: attachments.filter(file => file.bytes > 0 && file.data).map(file => file.id),
 		preparingFiles,
-		workflowControl: taskParentId ? undefined : {value:workflow, onValidityChange:validatePanel, lead:JSON.stringify([requestedModel,requestedEffort,accountId]), review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);if(value.workflowRef!==workflow.workflowRef||value.workflowPublisher)setError(undefined);}},
+		workflowControl: taskParentId ? undefined : {value:{...workflow,workflowRef:effectiveWorkflow(workflow)||undefined}, onValidityChange:validatePanel, lead:JSON.stringify([requestedModel,requestedEffort,accountId]), review:{worker:selectedAgent,autoReview:projectQuery.data?.config?.autoReview??false}, hostId, projectId:isStandalone?undefined:projectId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);if(value.taskType!==workflow.taskType)setAutoMerge(false);if(value.workflowRef!==workflow.workflowRef||value.workflowPublisher)setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
    compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}

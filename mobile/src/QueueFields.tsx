@@ -1,3 +1,4 @@
+import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useState, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -44,7 +45,7 @@ export function queueSections({ form, view, change, scope, item, options, client
 					onChange={e => change({ parallelisable: e.target.checked })} />Parallelisable · Allow overlap within lane limits</label>
 			</> },
 		{ name: "Task", summary: types[settings.taskType],
-			detail: [settings.workflowRef || "Default workflow", selected?.workflow && requirements(selected.workflow), settings.taskType === "planning" &&
+			detail: [workflowLabel(settings), selected?.workflow && requirements(selected.workflow), settings.taskType === "planning" &&
 				(settings.output ? outputs[settings.output] : "No output preference"), selected?.group?.name || settings.group || "No group"]
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },

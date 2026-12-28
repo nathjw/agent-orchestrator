@@ -2,12 +2,15 @@ package autoreview
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 )
 
 type fakeStore struct {
@@ -119,7 +122,7 @@ func TestEvaluateSessionEligibility(t *testing.T) {
 				tt.mutate(store)
 			}
 			trigger := &fakeTrigger{}
-			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(context.Background(), "s1")
+			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,7 +202,7 @@ func TestEvaluateSessionRoutesSoleRunningReviewThroughEngine(t *testing.T) {
 		Runs:    []domain.ReviewRun{running},
 	}}
 
-	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(context.Background(), "s1")
+	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +225,7 @@ func TestEvaluateSessionReportsCancelledAfterStaleRunningReconciliation(t *testi
 		Runs:    []domain.ReviewRun{cancelled},
 	}}
 
-	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(context.Background(), "s1")
+	result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +259,7 @@ func TestEvaluateSessionReviewerHarnessPrecedence(t *testing.T) {
 				store.project.Config.Reviewers = []domain.ReviewerConfig{{Harness: tt.project}}
 			}
 			trigger := &fakeTrigger{}
-			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(context.Background(), "s1")
+			result, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(context.Background(), "s1")
 			if err != nil || !result.Triggered {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -286,8 +289,44 @@ func TestCoordinatorPeriodicallyEvaluatesPersistedFacts(t *testing.T) {
 		synctest.Wait()
 		cancel()
 		<-done
-		if trigger.calls != 3 || trigger.session != "s1" {
-			t.Fatalf("got %d calls, last session %q, want 3 calls for s1", trigger.calls, trigger.session)
+		if trigger.calls != 0 {
+			t.Fatalf("got %d calls, last session %q, want no independent starts", trigger.calls, trigger.session)
 		}
 	})
+}
+
+// Exercise the historical policy only in parity tests.
+func (c *Coordinator) exerciseReviewPolicy(ctx context.Context, id domain.SessionID) (Result, error) {
+	s, err := c.Collect(ctx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	if s.WorkflowRef != "" {
+		return Result{Reason: "workflow_owned"}, nil
+	}
+	decision, prs, harness := s.Decision, s.PRs, s.Harness
+	f := s.ReviewEvidence(nil, false)[0]
+	legacy := workflow.Check{State: workflow.Blocked, Reason: decision.Reason}
+	if decision.ShouldTrigger() {
+		legacy.State = workflow.Ready
+	}
+	heads := map[string]string{}
+	for _, target := range decision.Targets {
+		heads[target.URL] = target.SHA
+	}
+	shadow.Review(f, legacy, heads, s.Now, s.Due)
+	if !decision.ShouldTrigger() {
+		return Result{Reason: decision.Reason}, nil
+	}
+	result, err := c.reviews.TriggerAuto(ctx, id, harness)
+	if err != nil {
+		return Result{}, fmt.Errorf("trigger auto review for %s: %w", id, err)
+	}
+	if result.SkipReason != "" {
+		return Result{Reason: result.SkipReason}, nil
+	}
+	if !result.Created {
+		return Result{Reason: triggerResultReason(prs, result, harness)}, nil
+	}
+	return Result{Triggered: true, Reason: "triggered"}, nil
 }

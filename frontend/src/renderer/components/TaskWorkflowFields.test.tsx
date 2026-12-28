@@ -168,7 +168,7 @@ it.each([true, false])("offers only eligible project revisions and keeps a missi
 	const picker = screen.getByRole("button", { name: "Workflow" });
 	expect(picker).toHaveValue("team.missing@3");
 	await user.click(picker);
-	expect(screen.getByRole("button", { name: "Default" })).toBeEnabled();
+	expect(screen.queryByRole("button", { name: "Default" })).toBeNull();
 	expect(screen.getByRole("button", { name: /ao.implementation@1/ })).toBeEnabled();
 	expect(screen.queryByRole("button", { name: /team.panel|team.plan|team.draft/ })).toBeNull();
 	await user.click(screen.getByRole("button", { name: /team.build@2/ }));
@@ -471,7 +471,7 @@ it.each([true, false])("navigates eligible history by keyboard and keeps the old
 	expect(screen.getByRole("searchbox")).toHaveFocus();
 	expect(screen.getByRole("button", { name: /team.design-first@10/ })).toHaveAttribute("aria-pressed", "false");
 	expect(screen.queryByRole("button", { name: /team.design-first@9/ })).toBeNull();
-	await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+	await user.keyboard("{ArrowDown}{ArrowDown}");
 	expect(screen.getByRole("button", { name: /Choose another version/ })).toHaveFocus();
 	await user.keyboard("{Enter}");
 	expect(screen.getByRole("button", { name: /team.design-first@12/ })).toBeDisabled();
@@ -718,9 +718,10 @@ it.each([true, false])("requires a current launch check for standalone Implement
 	api.post.mockResolvedValue({data:{definition, readerKey:"checked", width:1, maxTurns:1}});
 	const valid = vi.fn();
 	render(<QueryClientProvider client={new QueryClient()}>
-		<TaskWorkflowFields hostId="host" value={{workflowRef:ref}} onChange={vi.fn()} onValidityChange={valid} />
+		<TaskWorkflowFields hostId="host" value={{}} onChange={vi.fn()} onValidityChange={valid} />
 	</QueryClientProvider>);
-	expect(await screen.findByLabelText(/Use workflow engine/)).toBeChecked();
+	expect(await screen.findByText("Implementation v1 (Default)")).toBeVisible();
+ expect(screen.queryByLabelText(/Use workflow engine/)).toBeNull();
 	if (supported) {
 		await screen.findByText(/1 initial turn/);
 		expect(api.post.mock.calls[0][1].body.launch).toMatchObject({fileCount:0, promptProvided:false, queued:false});

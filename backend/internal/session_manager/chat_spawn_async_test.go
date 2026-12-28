@@ -24,6 +24,11 @@ func deferredBackground(m *Manager) *[]func() {
 	return deferred
 }
 
+func planningChatSpawnConfig(prompt string) ports.SpawnConfig {
+	cfg := asyncChatSpawnConfig(prompt)
+	cfg.TaskType = domain.TaskPlanning
+	return cfg
+}
 func asyncChatSpawnConfig(prompt string) ports.SpawnConfig {
 	return ports.SpawnConfig{
 		ProjectID:     chatTestProject,
@@ -98,9 +103,10 @@ func testAsyncChatAnswersBeforeWorkspaceAndController(t *testing.T, kind domain.
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 
-	cfg := asyncChatSpawnConfig("do the thing")
+	cfg := planningChatSpawnConfig("do the thing")
 	cfg.Kind = kind
 	if kind == domain.KindOrchestrator {
+		cfg.TaskType = ""
 		cfg.RequestedMode = ""
 	}
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -158,7 +164,7 @@ func TestSpawnAsyncChat_FirstRowIsProvisioning(t *testing.T) {
 	m.store = store
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferredBackground(m)
-	if _, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing")); err != nil {
+	if _, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing")); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if len(store.seeded) != 1 || store.seeded[0] != domain.SessionProvisionProvisioning {
@@ -182,7 +188,7 @@ func TestSpawnAsyncChatPreservesForegroundEffortDuringBackgroundTitle(t *testing
 			project.Config.AgentConfig.Effort = "high"
 			st.projects[string(chatTestProject)] = project
 
-			cfg := asyncChatSpawnConfig("do the thing")
+			cfg := planningChatSpawnConfig("do the thing")
 			if prepared {
 				token, err := m.PrepareTaskWorkspace(context.Background(), project)
 				if err != nil {
@@ -219,7 +225,7 @@ func TestAsyncChatSpawnHoldsHarnessGateThroughControllerStart(t *testing.T) {
 	gate := &countingHarnessUseGate{}
 	m.SetHarnessUseGate(gate)
 
-	if _, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing")); err != nil {
+	if _, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing")); err != nil {
 		t.Fatal(err)
 	}
 	if gate.active != 1 {
@@ -241,7 +247,7 @@ func TestSpawnAsyncChat_FailedStartKeepsSessionAndReason(t *testing.T) {
 	ws := m.workspace.(*fakeWorkspace)
 	ws.createErr = errors.New("branch already checked out")
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -267,7 +273,7 @@ func TestSpawnAsyncChat_DrainFailureLeavesRetryableSession(t *testing.T) {
 	m, st, _ := newChatManager(launcher)
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +327,7 @@ func TestResumeFailedAsyncChatSpawnPreservesResolvedEffort(t *testing.T) {
 				project := st.projects[string(chatTestProject)]
 				project.Config.AgentConfig.Effort = selection.projectEffort
 				st.projects[string(chatTestProject)] = project
-				cfg := asyncChatSpawnConfig("do the thing")
+				cfg := planningChatSpawnConfig("do the thing")
 				cfg.AgentConfig = ports.AgentConfig{Model: "gpt-test", Effort: selection.effort}
 				cfg.EffortOverride = selection.effort != ""
 				rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -401,7 +407,7 @@ func TestResumeFailedAsyncChatSpawnRevalidatesSavedTuning(t *testing.T) {
 			deferred := deferredBackground(m)
 			ws := m.workspace.(*fakeWorkspace)
 			ws.createErr = errors.New("temporary git failure")
-			cfg := asyncChatSpawnConfig("do the thing")
+			cfg := planningChatSpawnConfig("do the thing")
 			cfg.AgentConfig = ports.AgentConfig{Model: tc.model, Effort: "xhigh"}
 			cfg.EffortOverride = true
 			rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -484,9 +490,10 @@ func testResumeFailedAsyncChatSpawn(t *testing.T, kind domain.SessionKind) {
 	m.SetHarnessUseGate(gate)
 	ws := m.workspace.(*fakeWorkspace)
 	ws.createErr = errors.New("temporary git failure")
-	cfg := asyncChatSpawnConfig("do the thing")
+	cfg := planningChatSpawnConfig("do the thing")
 	cfg.Kind = kind
 	if kind == domain.KindOrchestrator {
+		cfg.TaskType = ""
 		cfg.RequestedMode = ""
 	}
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -534,7 +541,7 @@ func TestResumeCannotStartSecondControllerDuringInitialAsyncSpawn(t *testing.T) 
 	m, _, _ := newChatManager(&recordingLauncher{})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -560,7 +567,7 @@ func TestResumeFailedAsyncChatSpawnRetainsOpeningAttachments(t *testing.T) {
 	})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	cfg := asyncChatSpawnConfig("look at this")
+	cfg := planningChatSpawnConfig("look at this")
 	cfg.Attachments = []ports.SpawnAttachment{{Ext: ".png", Data: []byte("image")}}
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
 	if err != nil {
@@ -597,7 +604,7 @@ func TestResumeFailedAsyncChatSpawnRetriesAttachmentProjection(t *testing.T) {
 	})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	cfg := asyncChatSpawnConfig("look at this")
+	cfg := planningChatSpawnConfig("look at this")
 	cfg.Attachments = []ports.SpawnAttachment{{Ext: ".png", Data: []byte("image")}}
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
 	if err != nil {
@@ -773,7 +780,7 @@ func TestSpawnAsyncChat_PublishedSessionIsNeverDeleted(t *testing.T) {
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig(""))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig(""))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -805,7 +812,7 @@ func TestSpawnAsyncChat_PublishesTheWorktreeBeforeTheController(t *testing.T) {
 	launcher.beforeStart = func(start ChatStart) {
 		publishedPath = st.sessions[start.SessionID].Metadata.WorkspacePath
 	}
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -834,7 +841,7 @@ func TestSpawnAsyncChat_DaemonShutdownCancelsAndWaitsForWorker(t *testing.T) {
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -862,7 +869,7 @@ func TestSpawnAsyncChat_ReadyWriteFailureMarksSessionFailed(t *testing.T) {
 	m.store = &failReadyProvisionStore{fakeStore: st}
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +893,7 @@ func TestSpawnAsyncChat_FailedCleanupRetainsWorkspacePath(t *testing.T) {
 	project := st.projects[string(chatTestProject)]
 	project.Config.PostCreate = []string{"exit 3"}
 	st.projects[string(chatTestProject)] = project
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -913,7 +920,7 @@ func TestSpawnAsyncChat_WorktreeRecordFailurePreservesDirtyWorkspace(t *testing.
 	}
 	st.upsertWTErr = errors.New("record worktree failed")
 	ws.destroyErr = ports.ErrWorkspaceDirty
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -959,7 +966,7 @@ func TestSpawnAsyncChat_KillFencesWorkspacePublicationAndControllerStart(t *test
 	deferred := deferredBackground(m)
 	ws := m.workspace.(*fakeWorkspace)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -1020,7 +1027,7 @@ func TestSpawnAsyncChat_PreparedProvisionFailureClearsRemovedWorkspace(t *testin
 		t.Fatal(err)
 	}
 	deferred := deferredBackground(m)
-	cfg := asyncChatSpawnConfig("do the thing")
+	cfg := planningChatSpawnConfig("do the thing")
 	cfg.TaskPreparation = token
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
 	if err != nil {
@@ -1119,7 +1126,7 @@ func TestStageAttachments_DuringProvisioningLandsInTheWorktree(t *testing.T) {
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("look at this"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("look at this"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -1168,7 +1175,7 @@ func TestStageAttachments_AtWorkspacePublicationLandsInTheWorktree(t *testing.T)
 	})
 	m.browserCapabilities = browsersvc.NewAuthority()
 	deferred := deferredBackground(m)
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("look at this"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("look at this"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1228,7 +1235,7 @@ func TestSpawnAsyncChat_PublishesStartChecklist(t *testing.T) {
 	st.projects[string(chatTestProject)] = project
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1268,7 +1275,7 @@ func TestSpawnAsyncChat_FailedStartLeavesItsStageRunning(t *testing.T) {
 	m.workspace.(*fakeWorkspace).createErr = errors.New("branch already checked out")
 	deferred := deferredBackground(m)
 
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1299,7 +1306,7 @@ func TestSpawnAsyncChat_PreparedWorktreeChecklistSkipsFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	deferred := deferredBackground(m)
-	cfg := asyncChatSpawnConfig("do the thing")
+	cfg := planningChatSpawnConfig("do the thing")
 	cfg.TaskPreparation = token
 
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
@@ -1321,8 +1328,9 @@ func TestSpawnOrchestratorPrefersAsyncChat(t *testing.T) {
 func TestSpawnOrchestratorFallsBackToTerminalWhenChatUnsupported(t *testing.T) {
 	launcher := &recordingLauncher{preflightErr: ports.ErrChatUnsupported}
 	m, _, rt := newChatManager(launcher)
-	cfg := asyncChatSpawnConfig("")
+	cfg := planningChatSpawnConfig("")
 	cfg.Kind = domain.KindOrchestrator
+	cfg.TaskType = ""
 	cfg.RequestedMode = ""
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
 	if err != nil {
@@ -1365,7 +1373,7 @@ func TestAsyncChatSpawnReportsProvisionStatesToTheObserver(t *testing.T) {
 				states, causes = append(states, state), append(causes, cause)
 				requestBound = append(requestBound, ctx.Value(requestKey{}) != nil)
 			})
-			if _, _, _, err := m.Spawn(context.WithValue(context.Background(), requestKey{}, true), asyncChatSpawnConfig("do the thing")); err != nil {
+			if _, _, _, err := m.Spawn(context.WithValue(context.Background(), requestKey{}, true), planningChatSpawnConfig("do the thing")); err != nil {
 				t.Fatalf("spawn: %v", err)
 			}
 			(*deferred)[0]()
@@ -1394,7 +1402,7 @@ func TestKillDuringAsyncChatStartReportsCancellationToTheObserver(t *testing.T) 
 			failedCauses = append(failedCauses, cause)
 		}
 	})
-	rec, _, _, err := m.Spawn(context.Background(), asyncChatSpawnConfig("do the thing"))
+	rec, _, _, err := m.Spawn(context.Background(), planningChatSpawnConfig("do the thing"))
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
@@ -1455,7 +1463,7 @@ func TestSpawnAsyncRequiresSuccessfulSessionSeed(t *testing.T) {
 				m.store = &failAsyncSeedStore{st}
 			}
 			ctx := t.Context()
-			_, _, _, err := m.Spawn(ctx, asyncChatSpawnConfig(""))
+			_, _, _, err := m.Spawn(ctx, planningChatSpawnConfig(""))
 			if (err != nil) != failSeed {
 				t.Fatalf("spawn error = %v", err)
 			}
@@ -1476,7 +1484,7 @@ func TestRetryFailedChatSpawnKeepsExplicitBranchWhenWorkspaceMissing(t *testing.
 	}
 	m.chat = launcher
 	deferred := deferredBackground(m)
-	cfg := asyncChatSpawnConfig("Fix login")
+	cfg := planningChatSpawnConfig("Fix login")
 	cfg.Branch = "feature/login"
 	rec, _, _, err := m.Spawn(context.Background(), cfg)
 	if err != nil {

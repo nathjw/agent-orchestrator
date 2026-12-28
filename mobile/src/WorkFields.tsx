@@ -1,3 +1,4 @@
+import { effectiveWorkflow, implementationLabel, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { useFieldFocus, useView, type Scope } from "./Workspace";
@@ -85,13 +86,13 @@ export function TaskFields({ mode, settings: s, change, options }: Controls) {
 		<div className="work-grid">
 			<Choice label="Task type" value={s.taskType} rows={(options?.types ?? []).map(t => [t, types[t]])}
 				change={taskType => patch({ taskType: taskType as WorkSettings["taskType"], workflowRef: "", output: "" })} />
-			<Choice label="Workflow" wide value={s.workflowRef} rows={[["", "Default"],
+			<Choice label="Workflow" wide value={effectiveWorkflow(s)} rows={[...(s.taskType === "implementation" ? [] : [["", "Default"] as [string, string]]),
 				...(options?.workflows ?? []).filter(w => w.taskType === s.taskType)
-					.map(w => [w.ref, workflowName(w) + " · " + w.ref] as [string, string])]}
+					.map(w => [w.ref, w.ref === implementationRef ? implementationLabel : workflowName(w) + " · " + w.ref] as [string, string])]}
 				change={workflowRef => patch({ workflowRef })} />
 		</div>
 		{selected?.workflow && <>
-			<WorkflowInfo definition={selected.workflow} />
+			{selected.workflow.ref !== implementationRef && <WorkflowInfo definition={selected.workflow} />}
 			{mode === "queue" && <small>Workflow revision · {selected.workflow.revision}</small>}
 		</>}
 		<div className="work-grid">
@@ -157,7 +158,7 @@ export function launchSections(props: Controls): SettingSection[] {
 	const model = selected?.model?.label || selected?.model?.id || selected?.modelId || s.model || "Provider default";
 	return [
 		{ name: "Task", summary: types[s.taskType],
-			detail: [s.workflowRef || "Default workflow", selected?.workflow && requirements(selected.workflow),
+			detail: [workflowLabel(s), selected?.workflow && requirements(selected.workflow),
 				!implementation && (s.output ? outputs[s.output] : "No output preference"),
 				selected?.group?.name || s.group || "No group"].filter(Boolean).join(" · "),
 			fields: <TaskFields {...props} /> },
@@ -192,7 +193,7 @@ export function WorkSummary({ memory, attachments, brief, options, host, preview
 			{attachments ?? files.map((f, i) => <bdi key={i}>{f.name} · {f.bytes.toLocaleString()} bytes</bdi>)}</section>}
 		<dl>
 			<dt>Task</dt><dd>{types[s.taskType]}{group && " · " + group.name}</dd>
-			<dt>Workflow</dt><dd>{s.workflowRef || "Default"}{s.workflowRef && !workflow && " · Unavailable"}</dd>
+			<dt>Workflow</dt><dd>{workflowLabel(s)}{effectiveWorkflow(s) && !workflow && " · Unavailable"}</dd>
 			{s.output && <><dt>Output</dt><dd>{outputs[s.output]}</dd></>}
 			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
 			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>

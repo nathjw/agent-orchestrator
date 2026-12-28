@@ -44,7 +44,7 @@ type SubmitCoordinationRequest struct {
 type CoordinationSpawnRequest struct {
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
-	WorkflowRef         string                 `json:"workflowRef,omitempty"`
+	WorkflowRef         string                 `json:"workflowRef,omitempty" description:"Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root."`
 	UseMemories         *bool                  `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when configured; explicit false opts out."`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -751,7 +751,7 @@ type SpawnSessionRequest struct {
 	WorkflowPanelKey         string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher        *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
-	WorkflowRef        string                  `json:"workflowRef,omitempty"`
+	WorkflowRef        string                  `json:"workflowRef,omitempty" description:"Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root."`
 	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
 	TaskType           domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -1491,7 +1491,7 @@ type DelegateTaskRequest struct {
 	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
-	WorkflowRef     string                  `json:"workflowRef,omitempty"`
+	WorkflowRef     string                  `json:"workflowRef,omitempty" description:"Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root."`
 	UseMemories     bool                    `json:"useMemories,omitempty"`
 	RequestedOutput domain.RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 	Review          *domain.ReviewLaunch    `json:"review,omitempty"`
@@ -4809,7 +4809,7 @@ type DeliverPlanningResultRequest = domain.PlanningDelivery
 
 // SwitchToImplementationRequest promotes an open Planning task once.
 type SwitchToImplementationRequest struct {
-	WorkflowRef      string `json:"workflowRef,omitempty"`
+	WorkflowRef      string `json:"workflowRef,omitempty" description:"Published workflow ID@VERSION. Implementation roots default to ao.implementation@1. Task agents inherit their root."`
 	ExpectedRevision int64  `json:"expectedRevision" minimum:"1"`
 }
 

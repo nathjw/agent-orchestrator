@@ -1,22 +1,14 @@
-# Implementation adapters and the opt-in boundary
+# Implementation execution and adapter checks
 
-See [live execution](live.md) for the opt-in launch and recovery path. The
-legacy selection sites from increment 04 pass recorded values to
-[`workflow/shadow`](../../workflow/shadow/shadow.go). Each comparison starts
-a fresh reducer at one selection boundary. This checks subscriptions, waits,
-keys, reasons, assignment, review timing and target sets, merge decisions,
-offers and settlement without scheduling competing candidates against each
-other. It cannot test scheduling across wakes. The SQLite scenarios below
-exercise that separately.
+The compiled graph owns automatic Implementation execution. See [live execution](live.md)
+for launch and recovery. The queue still admits work and reports that a lead
+started. The graph requests actionable supervisor input and consumes the lane
+receipt. Native review, SCM, merge and task lifecycle services enforce each
+request's current preconditions. Their background reconciliation cannot start
+a replacement automatic action.
 
-The shadow imports the pure workflow package and standard library only.
-It has no clock, provider, prompt, store, messenger, command lease, queue
-writer or acknowledgement handle. `shadow.Counts()` returns process-local
-comparison and mismatch counts. A mismatch has no effect on the caller.
-Inspect a single case with `go test -v -count=1 -run TestName/case` in its
-package. The fixture expectations are independent of row IDs and clocks.
-The negative comparison test deliberately changes a reason, a head set
-and the idle boundary.
+Historical comparison fixtures exercise the old selector decisions in isolation.
+The comparison counters grant no authority and cannot select an executor.
 
 ## Repeatable comparisons
 

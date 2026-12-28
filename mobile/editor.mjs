@@ -121,7 +121,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	const settings = page.getByRole("dialog", { name: "Settings", exact: true });
 	const section = name => settings.getByRole("button", { name }).click();
 	await unfold();
-	await button(/^Implementation.*Default workflow/).click();
+	await button(/^Implementation.*Implementation v1 \(Default\)/).click();
 	await field("Task type").selectOption("implementation");
 	await section(/^Prerequisites/);
 	await button("Choose").click();

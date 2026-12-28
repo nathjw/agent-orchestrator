@@ -5,15 +5,13 @@ package autoreview
 import (
 	"cmp"
 	"context"
-	"fmt"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
-	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
 	"log/slog"
 	"slices"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 const (
@@ -215,39 +213,9 @@ func (s Snapshot) ReviewEvidence(prev map[string]workflow.Subject, custom bool) 
 	return []workflow.Fact{workflow.Evidence("ao.reviewBatch", check, worker.Identity, append(heads, worker)...)}
 }
 
-func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) (Result, error) {
-	s, err := c.Collect(ctx, id)
-	if err != nil {
-		return Result{}, err
-	}
-	if s.WorkflowRef != "" {
-		return Result{Reason: "workflow_owned"}, nil
-	}
-	decision, prs, harness := s.Decision, s.PRs, s.Harness
-	f := s.ReviewEvidence(nil, false)[0]
-	legacy := workflow.Check{State: workflow.Blocked, Reason: decision.Reason}
-	if decision.ShouldTrigger() {
-		legacy.State = workflow.Ready
-	}
-	heads := map[string]string{}
-	for _, target := range decision.Targets {
-		heads[target.URL] = target.SHA
-	}
-	shadow.Review(f, legacy, heads, s.Now, s.Due)
-	if !decision.ShouldTrigger() {
-		return Result{Reason: decision.Reason}, nil
-	}
-	result, err := c.reviews.TriggerAuto(ctx, id, harness)
-	if err != nil {
-		return Result{}, fmt.Errorf("trigger auto review for %s: %w", id, err)
-	}
-	if result.SkipReason != "" {
-		return Result{Reason: result.SkipReason}, nil
-	}
-	if !result.Created {
-		return Result{Reason: triggerResultReason(prs, result, harness)}, nil
-	}
-	return Result{Triggered: true, Reason: "triggered"}, nil
+// EvaluateSession leaves automatic dispatch to the workflow that owns the root.
+func (c *Coordinator) EvaluateSession(context.Context, domain.SessionID) (Result, error) {
+	return Result{Reason: "workflow_owned"}, nil
 }
 
 type ReviewHead struct{ URL, SHA string }
@@ -401,29 +369,16 @@ func SessionGate(session domain.SessionRecord, now time.Time, threshold time.Dur
 	return ""
 }
 
-// Sweep evaluates every known session, isolating per-session failures.
+// Sweep only reconciles existing native panels and independent PR Review.
+// The live workflow consumes Collect and owns every new automatic request.
 func (c *Coordinator) Sweep(ctx context.Context) error {
 	if panels, ok := c.reviews.(interface{ ReconcileReviewPanels(context.Context) error }); ok {
-		if err := panels.ReconcileReviewPanels(ctx); err != nil {
-			c.logger.Error("review panel reconciliation failed", "err", err)
-		}
-	}
-	sessions, err := c.store.ListAllSessions(ctx)
-	if err != nil {
-		return err
-	}
-	for _, session := range sessions {
-		if reason := SessionGate(session, c.clock(), c.idleThreshold); reason != "" {
-			continue
-		}
-		if _, err := c.EvaluateSession(ctx, session.ID); err != nil {
-			c.logger.Error("auto-review: evaluate session failed", "session_id", session.ID, "err", err)
-		}
+		return panels.ReconcileReviewPanels(ctx)
 	}
 	return nil
 }
 
-// Start evaluates persisted session and PR facts on the configured cadence
+// Start reconciles previously admitted panels on the configured cadence
 // until ctx is cancelled.
 func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})

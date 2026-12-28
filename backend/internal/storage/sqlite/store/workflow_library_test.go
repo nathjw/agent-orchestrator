@@ -90,6 +90,7 @@ func TestWorkflowLibraryArchiveAndQueueRestart(t *testing.T) {
 	require.Error(t, err)
 	require.NoError(t, s.EnsureWorkQueue(ctx, id, "lane", time.Now()))
 	item := queueItem(t, s, id, "item", "lane")
+	item.Settings.TaskType = domain.TaskImplementation
 	item.Draft = true
 	item.Settings.WorkflowRef = ref
 	require.NoError(t, s.EditWorkQueueItem(ctx, item))
@@ -120,7 +121,7 @@ func TestWorkflowLibraryArchiveAndQueueRestart(t *testing.T) {
 	require.Equal(t, []string{"Queue item · item"}, usage.Uses)
 	require.Empty(t, usage.Uncertain)
 	saved.Draft = false
-	require.NoError(t, s.EditWorkQueueItem(ctx, saved))
+	require.ErrorContains(t, s.EditWorkQueueItem(ctx, saved), "restore")
 	require.Equal(t, saved.Settings, readQueueItem(t, s, item.ID).Settings)
 	_, err = manage("deletePermanently")
 	require.Error(t, err)

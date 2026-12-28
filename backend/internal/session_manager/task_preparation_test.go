@@ -778,7 +778,7 @@ func TestClaimedPreparationRollsBackWhenChatQueueFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := asyncChatSpawnConfig("do the thing")
+	cfg := planningChatSpawnConfig("do the thing")
 	cfg.TaskPreparation = token
 	if _, _, _, err := m.Spawn(context.Background(), cfg); err == nil {
 		t.Fatal("spawn succeeded despite queue failure")

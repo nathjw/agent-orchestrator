@@ -71,7 +71,7 @@ func recoveryFailureFixture(t *testing.T, operation string, failures int64) (*Se
 	s.d.Now = func() time.Time { return now }
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
 	settings := settingsFixture()
-	settings.AutoMerge = operation == "merge"
+	settings.TaskType = domain.TaskPlanning
 	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "recovery-budget", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement the saved assignment", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
@@ -122,7 +122,7 @@ func assertRestoredBudget(t *testing.T, actual, failed domain.WorkQueueItem) {
 }
 
 func TestRunningFailureBudgetSurvivesDaemonRecovery(t *testing.T) {
-	for _, operation := range []string{"merge", "readiness", "progress"} {
+	for _, operation := range []string{"readiness", "progress"} {
 		for _, graceful := range []bool{false, true} {
 			for _, initial := range []int64{1, 2} {
 				t.Run(fmt.Sprintf("%s/graceful-%t/count-%d", operation, graceful, initial), func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestDaemonRecoveryPreservesRetryDeadline(t *testing.T) {
 }
 
 func TestRecoveredWorkflowSuccessClearsRetryBudget(t *testing.T) {
-	for _, operation := range []string{"merge", "readiness", "progress"} {
+	for _, operation := range []string{"readiness", "progress"} {
 		for _, graceful := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/graceful-%t", operation, graceful), func(t *testing.T) {
 				s, _, rt, i, now := recoveryFailureFixture(t, operation, 2)

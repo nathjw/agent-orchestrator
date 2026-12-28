@@ -113,7 +113,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	if err != nil || !ok {
 		return err
 	}
-	if rec.WorkflowRef != "" {
+	if rec.TaskType.WithDefault() == domain.TaskImplementation || rec.WorkflowRef != "" {
 		return nil
 	}
 	gate := PlanObservation(rec, o)
@@ -127,57 +127,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		return nil
 	}
-	// Re-arm the merge-conflict dedup on a definitively-cleared observation
-	// BEFORE the dead-session delivery gate below. Re-arming is non-delivery
-	// bookkeeping — it only drops this PR's dedup entry in the store, it writes
-	// nothing to a pane — so it must run even for a session that has exited or is
-	// terminated. Otherwise conflicting -> agent exits -> mergeable -> agent
-	// restored -> conflicting keeps the durable "conflicting" signature and
-	// sendOnce swallows the recurrence: exited sessions are still polled, and a
-	// terminated session that is later restored resumes polling, so the cleared
-	// state must land regardless of current liveness. The error is deferred past
-	// the nudge send loop (returned as rearmErr) so a persist failure here cannot
-	// discard CI/review nudges an unstable PR still queues below.
-	var rearmErr error
-	if gate.Rearm {
-		rearmErr = m.rearmMergeConflict(ctx, o.URL)
-	}
-	// A genuinely dead session — terminated, or its pane already exited to a
-	// shell — has nowhere to deliver any nudge, merge-conflict included, so
-	// return once the non-delivery re-arm above has run.
-	if !gate.Deliver {
-		return rearmErr
-	}
-	facts, err, ciPolicyErr, feedbackErr, blockedCheckErr := m.collectReactions(ctx, id, o, gate, m.reviewFeedbackReady)
-	if err != nil {
-		return err
-	}
-	for _, n := range PlanReactions(gate, facts) {
-		mirrorReaction(facts, n)
-		outcome, err := m.sendOnce(ctx, id, o.URL, n.Key, n.Signature, n.Message, n.MaxAttempts, n.Urgent, n.FeedbackItems)
-		if err != nil {
-			if strings.HasPrefix(n.Key, "feedback:") {
-				feedbackErr = err
-				continue
-			}
-			return err
-		}
-		if outcome != sendOnceAccounted && strings.HasPrefix(n.Key, "feedback:") {
-			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
-		}
-	}
-	// Surface deferred policy/parent-stack read errors only after independent
-	// nudges have been sent, so one failed lookup cannot hide another reaction.
-	if ciPolicyErr != nil {
-		return ciPolicyErr
-	}
-	if blockedCheckErr != nil {
-		return blockedCheckErr
-	}
-	if feedbackErr != nil {
-		return feedbackErr
-	}
-	return rearmErr
+	return nil
 }
 
 // collectReactions has no delivery, teardown or acknowledgement path. Keep

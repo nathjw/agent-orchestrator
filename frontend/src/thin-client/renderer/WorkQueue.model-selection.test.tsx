@@ -1,3 +1,4 @@
+import { launchClient } from "../../renderer/components/workflow-picker.test-support";
 import { pickWorkflow } from "../../renderer/components/workflow-picker.test-support";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,7 +12,7 @@ import { useWorkQueueDraftStore } from "./work-queue-drafts";
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
 vi.mock("../../renderer/hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }) }));
 vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
-vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: api.get, POST: api.post, PUT: api.put }) }));
+vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ ...launchClient(api.get,api.post), PUT: api.put }) }));
 vi.mock("../../renderer/hooks/useAgentModelsQuery", () => ({
 	agentModelsQueryOptions: (agent: string) => ({
 		queryKey: ["fixture-models", agent],
@@ -276,7 +277,7 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	await user.click(dialog.getByText("Additional reviewers", { exact: true }));
 	await user.click(dialog.getByRole("button", { name: "Remove additional reviewer 1" }));
 	expect(dialog.queryByRole("button", { name: "Undo" })).toBeNull();
-	await pickWorkflow(user, picker, "");
+	await pickWorkflow(user, picker, "ao.implementation@1");
 	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
 	expect(dialog.getByLabelText("Reviewer harness")).toHaveValue(defaults.reviewer.harness);
 	await pickWorkflow(user, picker, ref);
@@ -431,7 +432,7 @@ it("drops an inherited supporting reviewer on Default after a primary approval e
 	await dialog.findByText("Undo");
 	await user.click(dialog.getByRole("button", { name: "Reviewer approval" }));
 	await dialog.findByText(/Already matches/);
-	await pickWorkflow(user, picker, "");
+	await pickWorkflow(user, picker, "ao.implementation@1");
 	expect(dialog.getByText("Additional reviewers")).toHaveTextContent("Optional");
 	await user.click(dialog.getByText("Add to queue"));
 	const settings = api.post.mock.calls.find(([path]) => path.endsWith("/work-queue/items"))![1].body.settings;

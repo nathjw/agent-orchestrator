@@ -1,3 +1,4 @@
+import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
 import { BriefEditor } from "./BriefEditor";
@@ -334,7 +335,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				<section>
 					<small>Phone copy{!found && " · Based on revision " + version}</small>
 					<strong>{title}</strong><p className="queue-brief" tabIndex={0}>{draft.text}</p>
-					<small>{view.lanes.find(l => l.id === form.laneId)?.name || form.laneId} · {settings.workflowRef || "Default"}
+					<small>{view.lanes.find(l => l.id === form.laneId)?.name || form.laneId} · {workflowLabel(settings)}
 						{" · "}{settings.worker} · {form.category}</small>
 				</section>
 			</div>
@@ -437,7 +438,7 @@ function HostCopy({ item, view }: { item: Item; view: Queue }) {
 	return <section>
 		<small>Host · {item.draft ? "Draft" : item.outcome || item.phase} · Revision {item.revision}</small>
 		<strong>{item.title}</strong><p className="queue-brief" tabIndex={0}>{item.prompt}</p>
-		<small>{view.lanes.find(l => l.id === item.laneId)?.name || item.laneId} · {item.settings?.workflowRef || "Default"}
+		<small>{view.lanes.find(l => l.id === item.laneId)?.name || item.laneId} · {workflowLabel(item.settings ?? {})}
 			{" · "}{item.settings?.lead.agent} · {item.category}</small>
 	</section>;
 }

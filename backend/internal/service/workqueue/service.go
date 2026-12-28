@@ -66,6 +66,7 @@ type Store interface {
 	TransitionWorkQueueDraft(context.Context, *domain.WorkQueueItem, domain.SessionID) error
 	DeleteWorkQueueDraft(context.Context, domain.ProjectID, string, int64, domain.SessionID, time.Time) error
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
+	CheckWorkflowStart(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, string, int64, time.Time) error
 	ClaimWorkQueueItem(context.Context, domain.ProjectID, string, string, time.Time) (domain.WorkQueueItem, bool, error)

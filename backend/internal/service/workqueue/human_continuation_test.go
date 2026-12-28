@@ -73,8 +73,7 @@ func TestInterruptedQueueLeadHumanContinuation(t *testing.T) {
 					require.False(t, strings.HasPrefix(request.ID, "queue-retry-"), "recovery sent a duplicate prompt")
 				}
 			}
-			// After recovery the next pass must use normal merge readiness,
-			// even though the original coordination outcome never changed.
+			// Recovery must not let a scheduler readiness check dispatch a merge.
 			rt := &fakeRuntime{
 				work:  map[string]domain.CoordinationWork{root.ID: work},
 				leads: map[string]domain.SessionRecord{i.ID: {ID: root.TargetSessionID}},
@@ -85,7 +84,7 @@ func TestInterruptedQueueLeadHumanContinuation(t *testing.T) {
 			require.Zero(t, rt.merges)
 			rt.ready[i.ID] = true
 			sweep(t, s, 1)
-			require.Equal(t, 1, rt.merges)
+			require.Zero(t, rt.merges)
 			require.Zero(t, rt.resumes)
 		})
 	}

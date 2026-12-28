@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -81,7 +82,11 @@ func pilotReview(t *testing.T, auto bool, ref string) []string {
 	if ref != implementation {
 		publishPilotCopy(h, ref)
 	}
-	q := launchQueueOn(h, auto, uninterrupted, ref, domain.TaskImplementation, domain.ReviewerClaudeCode)
+	selected := ref
+	if ref == implementation {
+		selected = ""
+	}
+	q := launchQueueOn(h, auto, uninterrupted, selected, "", domain.ReviewerClaudeCode)
 	root := q.item.LeadSessionID
 	original := h.id
 	must(t, h.Store.FinishCoordinationWork(h.ctx, domain.WorkQueueLeadRequestID(q.item.ID), "completed", "", "", h.now))
@@ -506,19 +511,18 @@ func TestImplementationPilotDirectOwnership(t *testing.T) {
 				if ref == pilotCopy {
 					publishPilotCopy(h, ref)
 				}
-				if ref != "" {
-					launch, err := h.Store.ResolveWorkflow(h.ctx, "project", flow.Selection{Ref: ref, Harness: "codex"})
-					must(t, err)
-					worker.WorkflowLaunch = launch
+				var err error
+				worker.WorkflowRef, worker.WorkflowLaunch, err = h.Store.ResolveRootWorkflow(h.ctx, "project", worker.Kind, "", flow.Selection{Ref: ref, Harness: "codex"})
+				must(t, err)
+				if ref == "" {
+					require.Equal(t, domain.ImplementationWorkflow, worker.WorkflowRef)
 				}
 				rec, err := h.Store.CreateSession(h.ctx, worker)
 				must(t, err)
 				h.id.Root = rec.ID
 				pr := domain.PullRequest{URL: "https://github.com/a/b/pull/1", Number: 1, SessionID: rec.ID, HeadSHA: "A", UpdatedAt: h.now}
 				must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve))
-				if ref != "" {
-					must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "", false))
-				}
+				must(t, h.Store.ProvisionWorkflow(h.ctx, rec.ID, "", false))
 				launcher := &nativeLauncher{alive: true}
 				sessions := &observedSessions{current: domain.Session{SessionRecord: rec, PRs: []domain.PRFacts{{URL: pr.URL, Number: 1, HeadSHA: "A"}}}}
 				for i, elapsed := range []time.Duration{59 * time.Second, time.Second, 2 * time.Second} {
@@ -530,23 +534,16 @@ func TestImplementationPilotDirectOwnership(t *testing.T) {
 					h.Reviewers = host.Review.TaskReviewerSettings
 					decision, err := host.Auto.EvaluateSession(h.ctx, rec.ID)
 					must(t, err)
-					if ref != "" {
-						require.Equal(t, "workflow_owned", decision.Reason)
-						advanceLive(h, host)
-						run, err := h.InspectRun(h.ctx, rec.ID, nil)
-						must(t, err)
-						require.Equal(t, ref, run.WorkflowRef)
-						require.Contains(t, run.Selection, "Native review")
-						require.Contains(t, run.Selection, "Primary reviewer · "+string(primary))
-						require.Contains(t, run.Selection, "Additional reviewer · codex")
-						for _, step := range run.Steps {
-							require.NotEqual(t, "task.lead", step.Name)
-						}
-					} else {
-						owner, err := h.Store.WorkflowOwner(h.ctx, rec.ID)
-						must(t, err)
-						require.Equal(t, "legacy", owner.Executor)
-						require.Empty(t, owner.RunID)
+					require.Equal(t, "workflow_owned", decision.Reason)
+					advanceLive(h, host)
+					run, err := h.InspectRun(h.ctx, rec.ID, nil)
+					must(t, err)
+					require.Equal(t, worker.WorkflowRef, run.WorkflowRef)
+					require.Contains(t, run.Selection, "Native review")
+					require.Contains(t, run.Selection, "Primary reviewer · "+string(primary))
+					require.Contains(t, run.Selection, "Additional reviewer · codex")
+					for _, step := range run.Steps {
+						require.NotEqual(t, "task.lead", step.Name)
 					}
 					if i == 0 {
 						require.Zero(t, launcher.launches)
@@ -576,6 +573,63 @@ func TestImplementationPilotDirectOwnership(t *testing.T) {
 							require.Equal(t, parent, run.ParentRunID)
 						}
 					}
+				}
+			})
+		}
+	}
+}
+
+func TestImplementationDirectDefaultPolicy(t *testing.T) {
+	for _, review := range []bool{false, true} {
+		for _, merge := range []bool{false, true} {
+			t.Run(fmt.Sprintf("review=%t/merge=%t", review, merge), func(t *testing.T) {
+				h, sessions := previewRoot(t, false)
+				id := h.id.Root
+				rec, err := h.Store.MutateSessionRecord(h.ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+					rec.AutoReviewEnabled = review
+					rec.ReviewerHarness = domain.ReviewerClaudeCode
+					rec.Metadata.WorkspacePath = h.dir
+					return true, nil
+				})
+				must(t, err)
+				sessions.current.SessionRecord = rec
+				if merge {
+					_, err = h.Store.SetTaskAutoMerge(h.ctx, id, true, 0)
+					must(t, err)
+				}
+				h.now = h.now.Add(2 * time.Minute)
+				pr := readyPR(h, sessions, 1, "A")
+				launcher, provider := &nativeLauncher{}, &mergeProvider{}
+				host := liveHost(h, sessions, &reactionSink{}, launcher, reviews.WithPublicationVerifier(func(context.Context, domain.ReviewRun, string, ports.SCMReviewPublicationVerifier) error { return nil }))
+				host.Merge.Runtime.Merger = provider
+				must(t, host.Auto.Sweep(h.ctx))
+				must(t, host.Merge.Reconcile(h.ctx))
+				require.Zero(t, launcher.launches)
+				require.Empty(t, provider.calls)
+				advanceLive(h, host)
+				owner, err := h.Store.WorkflowOwner(h.ctx, id)
+				must(t, err)
+				require.Equal(t, "engine", owner.Executor)
+				require.Equal(t, implementation, owner.WorkflowRef)
+				require.NotEmpty(t, owner.RunID)
+				if review {
+					require.Empty(t, provider.calls)
+					runs, err := h.Store.ListReviewRunsBySession(h.ctx, id)
+					must(t, err)
+					require.Len(t, runs, 1)
+					require.True(t, strings.HasPrefix(runs[0].BatchID, "native-"))
+					_, err = host.Review.Submit(h.ctx, id, runs[0].ID, domain.VerdictApproved, "approved", "102")
+					must(t, err)
+					pr.ReviewObservedAt = h.now
+					must(t, h.Store.WriteSCMObservation(h.ctx, pr, nil, []domain.PullRequestReview{{ID: "102", TargetSHA: "A", State: domain.ReviewApproved, SubmittedAt: h.now}}, nil, nil, ports.ReviewWriteReplace))
+				}
+				for range 2 {
+					advanceLive(h, host)
+				}
+				require.Equal(t, map[bool]int{true: 1}[review], launcher.launches)
+				require.Equal(t, map[bool]int{true: 1}[merge], len(provider.calls))
+				if merge {
+					require.Equal(t, []string{"A"}, provider.calls)
 				}
 			})
 		}

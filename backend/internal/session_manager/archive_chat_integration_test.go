@@ -502,7 +502,7 @@ func TestCompletionAfterExitAndIdleChatHibernation(t *testing.T) {
 					if err := st.WriteSCMObservation(t.Context(), domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: ids[0], Number: 1, Provider: "github", Host: "github.com", Repo: "o/r", Merged: true, MergedAtProvider: now, UpdatedAt: now}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
 						t.Fatal(err)
 					}
-					if err := m.CompleteSettledTasks(t.Context()); err != nil {
+					if err := completeFromDelivery(t, m, ids[0]); err != nil {
 						t.Fatal(err)
 					}
 				} else if _, err := completeChatTask(t.Context(), m, ids[0]); err != nil {
@@ -874,11 +874,11 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage,
 	m.workspace = ws
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: mode,
 		ClientRequestID: "work:queue-lead-queued", ClientRequestHash: "same", TaskGroup: &domain.TaskGroupLaunch{Group: ref, SavedAssignment: true}}
-	if workflowRef != "" {
+	{
 		m.agents = singleAgent{agent: trackedQueueAgent{}}
 		item, _, err := st.GetWorkQueueItem(ctx, "queued")
 		check(err)
-		cfg.WorkflowRef = workflowRef
+		cfg.WorkflowRef = item.Settings.WorkflowRef
 		cfg.WorkflowLaunch = domain.WorkflowLaunch{Item: item.ID, RequestID: domain.WorkQueueLeadRequestID(item.ID), Snapshot: item.Settings.WorkflowSnapshot, Brief: "Start"}
 	}
 	_, _, _, err = m.Spawn(ctx, cfg)
@@ -950,11 +950,11 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage,
 	if err != nil || !ok || work.Phase != "finished" || work.Outcome != "interrupted" || work.TargetSessionID != lead.ID {
 		t.Fatal("deferred input was not cancelled", work.Phase, work.Outcome, err)
 	}
-	if workflowRef != "" {
-		owners, err := st.LiveWorkflows(ctx)
+	{
+		owner, err := st.WorkflowOwner(ctx, lead.ID)
 		check(err)
-		if len(owners) != 1 || owners[0].Root != string(lead.ID) || owners[0].Assign || owners[0].Item != item.ID || owners[0].Brief != "Start" {
-			t.Fatal("resumed lead is not monitoring-only", len(owners))
+		if owner.WorkflowRef != domain.ImplementationWorkflow || owner.Assign || owner.Item != item.ID || owner.Brief != "Start" {
+			t.Fatal("resumed lead is not monitoring-only")
 		}
 	}
 	if mode == domain.SessionModeChat {

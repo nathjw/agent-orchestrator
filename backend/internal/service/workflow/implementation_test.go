@@ -1247,7 +1247,7 @@ func TestImplementationDeferredLead(t *testing.T) {
 			q := &queueLead{Store: h.Store, target: h.id.Root, uncertain: uncertain}
 			svc := coordination.New(coordination.Deps{Store: q, Spawner: q, Messenger: q, InputGate: q})
 			id := domain.WorkQueueLeadRequestID(item.ID)
-			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, QueueGroupID: "group"}})
+			_, err = svc.Provision(h.ctx, coordination.Input{RequestID: id, CallerSessionID: caller.ID, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &coordination.SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "saved brief", DeferInitialPrompt: true, WorkflowRef: domain.ImplementationWorkflow, WorkflowItem: item.ID, WorkflowSnapshot: "approved", QueueGroupID: "group"}})
 			must(t, err)
 			h.start()
 			a := bindPanel(h, nil)

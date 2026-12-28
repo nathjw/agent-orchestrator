@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +13,6 @@ import (
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workflow/shadow"
-	"sort"
-	"strings"
 )
 
 func TestReviewParity(t *testing.T) {
@@ -102,7 +102,7 @@ func TestReviewParity(t *testing.T) {
 			} else if tc.Calls > 0 {
 				want = "triggered"
 			}
-			got, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).EvaluateSession(t.Context(), "lead")
+			got, err := New(store, trigger, Config{Clock: func() time.Time { return now }}).exerciseReviewPolicy(t.Context(), "lead")
 			after, nextGaps := shadow.Counts()
 			if after <= before || gaps != nextGaps {
 				t.Fatal("shadow mismatch", tc.Name)

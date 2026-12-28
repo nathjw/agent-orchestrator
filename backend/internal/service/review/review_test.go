@@ -711,7 +711,7 @@ func TestTriggerRequestedRefreshesOpenPRsBeforePlanning(t *testing.T) {
 	}
 
 	order = nil
-	if _, err := svc.TriggerAuto(context.Background(), "mer-1", "claude-code"); err != nil {
+	if _, err := svc.TriggerBatch(context.Background(), "mer-1", "claude-code", reviewcore.AutoBatch{EffectKey: "requested"}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(order, ",") != "trigger" {

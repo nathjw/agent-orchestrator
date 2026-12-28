@@ -134,7 +134,7 @@ func TestTaskReviewerSettingsTriggerPolicies(t *testing.T) {
 			if _, err := e.SaveTaskReviewerSettings(t.Context(), "mer-1", settings); err != nil {
 				t.Fatal(err)
 			}
-			result, err := e.TriggerWithOptions(t.Context(), "mer-1", tc.opts)
+			result, err := e.triggerBatch(t.Context(), "mer-1", tc.opts)
 			if tc.reject {
 				if !errors.Is(err, ErrReviewAlreadyRunning) {
 					t.Fatalf("error=%v; wanted running-review rejection", err)
@@ -218,7 +218,7 @@ func queueReviewerFixture(t *testing.T) (*Engine, *fakeLauncher, domain.SessionR
 func TestSwitchReviewerClearKeepsLiveQueuePrimary(t *testing.T) {
 	ctx := t.Context()
 	e, launcher, worker := queueReviewerFixture(t)
-	started, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
+	started, err := e.triggerBatch(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto})
 	if err != nil || !started.Created || started.Run.Harness != domain.ReviewerDeepSeek {
 		t.Fatal(started, err)
 	}
@@ -251,7 +251,7 @@ func TestQueueReviewerConfigOnlyOverrideAndClear(t *testing.T) {
 			}
 			disabled := false
 			save(domain.AgentConfig{UseMemories: &disabled})
-			if _, err := e.TriggerWithOptions(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+			if _, err := e.triggerBatch(ctx, worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
 				t.Fatal(err)
 			}
 			want := worker.ReviewerConfig

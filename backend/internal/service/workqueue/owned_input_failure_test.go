@@ -136,6 +136,12 @@ func ownedInputFixtureAt(t *testing.T, dir string, settings domain.WorkQueueSett
 	s.d.Runtime = rt
 	// Model a crash/race before Service.Launch records the returned target.
 	root, err := rt.Launch(t.Context(), read(t, s, i.ID))
+	if err == nil && root.Phase == "pending" {
+		err = coordinator.AssignBound(t.Context(), root.ID, orchestrator.ID, root.TargetSessionID)
+		if err == nil {
+			root, err = coordinator.Get(t.Context(), root.ID)
+		}
+	}
 	if err != nil || root.Phase != "running" || root.TargetSessionID == "" || read(t, s, i.ID).LeadSessionID != "" {
 		t.Fatal("could not prepare asynchronous startup before queue bookkeeping", root, err)
 	}

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"log/slog"
 	"net/http"
 	"os"
@@ -93,6 +92,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/terminal"
+	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 )
 
 // usageReconcileTick is the safety-net interval for the usage pipeline
@@ -257,6 +257,11 @@ func Run(version, commit string) (retErr error) {
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
+	// Capture durable ownership before controller recovery can mark idle
+	// sessions exited. No receiver or automatic dispatch is live at this point.
+	if err := store.ReconcileImplementationOwners(ctx, true); err != nil {
+		return fmt.Errorf("inventory Implementation owners: %w", err)
+	}
 	hostIdentity, err := startupIdentity(ctx, store, cfg.DataDir, log)
 	if err != nil {
 		return err
@@ -1255,9 +1260,6 @@ func Run(version, commit string) (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if err := sessMgr.CompleteSettledTasks(ctx); err != nil && ctx.Err() == nil {
-						log.Warn("task completion sweep failed", "err", err)
-					}
 					if !settingsSvc.ChatHibernationEnabled() {
 						continue
 					}

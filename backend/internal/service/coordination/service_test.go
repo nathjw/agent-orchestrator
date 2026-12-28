@@ -191,7 +191,7 @@ func TestQueueStartupLeaseExcludesReceiptProcessing(t *testing.T) {
 			}
 		}
 	}
-	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil || w.Phase != "running" {
 		t.Fatalf("launch: %+v %v", w, err)
 	}
@@ -213,7 +213,7 @@ func TestQueueStopBeforeSpawnPreventsControllerCreation(t *testing.T) {
 		checks++
 		return checks > 1, nil
 	}
-	_, err := svc.Submit(t.Context(), Input{RequestID: "queue-stop-before-spawn", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
+	_, err := svc.Submit(t.Context(), Input{RequestID: "queue-stop-before-spawn", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestQueueStopDuringSpawnKeepsLeadWithoutSendingItsPrompt(t *testing.T) {
 			t.Error("Stop could not see the in-flight spawn")
 		}
 	}
-	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: id, CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, Prompt: "work"}})
 	if err != nil || w.Phase != "pending" || w.TargetSessionID == "" {
 		t.Fatalf("retained startup: %+v %v", w, err)
 	}
@@ -258,7 +258,7 @@ func TestCoordinationNativeLaunchCanFinishBeforeSpawnReturnsWithoutSecondPrompt(
 	svc, st, msg, caller, _ := coordinationFixture(t)
 	spawner := &testSpawner{st: st, native: true, finishNative: true}
 	svc.d.Spawner = spawner
-	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
 	if err != nil || w.Outcome != "completed" || w.ResultExcerpt != "Native launch response" || spawner.cfg.CoordinationPrompt != "Review only" {
 		t.Fatal(w, err)
 	}
@@ -276,7 +276,7 @@ func TestCoordinationNativeLaunchCanFinishBeforeSpawnReturnsWithoutSecondPrompt(
 func TestCoordinationNativeLaunchWaitsForAdmissionAndNeverReplays(t *testing.T) {
 	svc, st, msg, caller, _ := coordinationFixture(t)
 	svc.d.Spawner = &testSpawner{st: st, native: true}
-	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
 	if err != nil || w.Phase != "dispatching" || w.DispatchStartedAt == nil {
 		t.Fatal(w, err)
 	}
@@ -301,7 +301,7 @@ func TestCoordinationNativeLaunchWaitsForAdmissionAndNeverReplays(t *testing.T) 
 func TestCoordinationNativeAdmissionWinsOverStartupConfirmationFailure(t *testing.T) {
 	svc, st, msg, caller, _ := coordinationFixture(t)
 	svc.d.Spawner = &testSpawner{st: st, native: true, admitNative: true, nativeErr: errors.New("runtime probe could not confirm startup")}
-	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
+	w, err := svc.Submit(t.Context(), Input{RequestID: "native-start", CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn", Spawn: &SpawnSpec{TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, Harness: domain.HarnessDeepSeek, Prompt: "Review only"}})
 	if err != nil || w.Phase != "running" || w.Outcome != "" || len(msg.deliveries) != 0 {
 		t.Fatal("startup uncertainty invented a finished turn", w, err)
 	}
@@ -505,15 +505,18 @@ func TestCoordinationSpawnRegistersBeforeStartingAndUsesTrackedPrompt(t *testing
 		Spawn: &SpawnSpec{ProjectID: "coord", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Prompt: "Implement this small change", DisplayName: "Implementation"}}
 	w, err := svc.Submit(t.Context(), input)
 	spawner := svc.d.Spawner.(*testSpawner)
-	if err != nil || w.TargetSessionID == "" || w.Outcome != "completed" || spawner.calls != 1 ||
+	if err != nil || w.TargetSessionID == "" || w.Phase != "pending" || len(msg.deliveries) != 0 || spawner.cfg.WorkflowRef != domain.ImplementationWorkflow || spawner.calls != 1 ||
 		spawner.cfg.ClientRequestID != domain.CoordinationWorkDeliveryID(input.RequestID) || spawner.cfg.ParentSessionID != caller {
 		t.Fatalf("spawn was not correlated: %+v calls=%d err=%v", w, spawner.calls, err)
 	}
 	if _, err := svc.Submit(t.Context(), input); err != nil {
 		t.Fatal(err)
 	}
-	if spawner.calls != 1 {
-		t.Fatal("retry created another child")
+	if err := svc.AssignBound(t.Context(), w.ID, caller, w.TargetSessionID); err != nil {
+		t.Fatal(err)
+	}
+	if spawner.calls != 1 || len(msg.deliveries) == 0 {
+		t.Fatal("retry created another child or lost assignment")
 	}
 }
 

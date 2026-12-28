@@ -2530,7 +2530,7 @@ function WorkflowStatus({ session, hostId, task }: {
 	const local = useTaskWorkflow(session.taskParentId ?? session.id, hostId, !hostId);
 	if (!hostId) task = local.data;
 	const catalogue = useCatalogue(hostId, session.workspaceId, !!task?.workflowRef && !task.workflowRef.startsWith("ao."));
-	if (!task?.workflowRef) return null;
+	if (!task?.workflowRef && !task?.waitReason) return null;
 	const archived = catalogue.data?.archived?.some(d => d.ref === task.workflowRef);
 	return task.workflowRun ? (
 		<WorkflowRun projectId={session.taskParentId ? undefined : session.workspaceId} hostId={hostId} id={session.taskParentId ?? session.id} title={session.title}

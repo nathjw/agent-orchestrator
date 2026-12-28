@@ -68,7 +68,7 @@ func TestSpawn_RenderedScreenReadinessMatchesAlternateScreen(t *testing.T) {
 		RenderedScreen: true,
 	})
 
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
 		t.Fatal(err)
 	}
 	if rt.styledCalls < 2 {
@@ -99,7 +99,7 @@ func TestSpawn_BlockingPatternHoldsReadinessUntilDialogCloses(t *testing.T) {
 		BlockingPatterns: []string{testTrustDialog},
 	})
 
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
 		t.Fatal(err)
 	}
 	if rt.styledCalls < 2 {
@@ -124,7 +124,7 @@ func TestSpawn_BlockingPatternAtTimeoutFailsInsteadOfTypingIntoDialog(t *testing
 		BlockingPatterns: []string{testTrustDialog},
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
 	if !errors.Is(err, errPromptBlockedByDialog) {
 		t.Fatalf("Spawn err = %v, want errPromptBlockedByDialog", err)
 	}
@@ -149,7 +149,7 @@ func TestSpawn_RenderedScreenReadinessFallsBackToRawOutput(t *testing.T) {
 		RenderedScreen: true,
 	})
 
-	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
+	if _, _, _, err := m.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"}); err != nil {
 		t.Fatal(err)
 	}
 	if rt.outputCalls != 1 {
@@ -193,7 +193,7 @@ func TestSpawn_WrappedBlockingDialogAtTimeoutStillFails(t *testing.T) {
 		BlockingPatterns: []string{testTrustDialog},
 	})
 
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
+	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
 	if !errors.Is(err, errPromptBlockedByDialog) {
 		t.Fatalf("Spawn err = %v, want errPromptBlockedByDialog for a wrapped dialog heading", err)
 	}
@@ -246,7 +246,7 @@ func TestSpawn_ShortDeadlineStillGuardsBlockingDialog(t *testing.T) {
 
 			spawnCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, _, _, err := m.Spawn(spawnCtx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
+			_, _, _, err := m.Spawn(spawnCtx, ports.SpawnConfig{TaskType: domain.TaskPlanning, ProjectID: "mer", Kind: domain.KindWorker, Prompt: "Run ao status"})
 			if tc.delivers {
 				if err != nil {
 					t.Fatalf("Spawn: %v", err)

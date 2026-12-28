@@ -391,7 +391,7 @@ func TestWorkflowPanelLaunchRequiresAutomaticDirectWorker(t *testing.T) {
 	}
 	for _, change := range []func(*ports.SpawnConfig){
 		func(c *ports.SpawnConfig) { c.TaskType = domain.TaskPlanning },
-		func(c *ports.SpawnConfig) { c.WorkflowRef = "" },
+		func(c *ports.SpawnConfig) { c.WorkflowRef = domain.PlanningWorkflow },
 		func(c *ports.SpawnConfig) { c.WorkflowPublisher = nil },
 		func(c *ports.SpawnConfig) { c.ReviewerOverride = &domain.ReviewerConfig{} },
 		func(c *ports.SpawnConfig) { c.TaskParentID = "lead" },

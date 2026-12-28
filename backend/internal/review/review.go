@@ -316,6 +316,13 @@ type TriggerOptions struct {
 // one session cannot change what any other session in the project runs. The
 // harness-change path below already handles the swap by respawning the pane.
 func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (out TriggerResult, triggerErr error) {
+	if opts.Source == domain.ReviewTriggerAuto && opts.Expected == nil && !opts.Rerun && !opts.RejectReviewedHead {
+		return TriggerResult{SkipReason: "workflow_owned"}, nil
+	}
+	return e.triggerBatch(ctx, workerID, opts)
+}
+
+func (e *Engine) triggerBatch(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (out TriggerResult, triggerErr error) {
 	// Classify admission failures at their source. The same errors can
 	// also surface after a run insert or a synthesis launch.
 	started := false

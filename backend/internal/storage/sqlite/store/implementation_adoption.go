@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -181,7 +182,7 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 	if err != nil {
 		return c, rec, err
 	}
-	if busy || row.TaskCostLimitReached != 0 || rec.TaskAgentArchived || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
+	if row.IsTaskPreparation || busy || row.TaskCostLimitReached != 0 || rec.TaskAgentArchived || rec.ProvisionState.WithDefault() != domain.SessionProvisionReady ||
 		!c.Held && (task.Lifecycle != string(domain.TaskOpen) || rec.Activity.State != domain.ActivityIdle) {
 		c.block("Wait for idle members or explicitly resume stopped, locked or budget-held work.")
 		return c, rec, nil
@@ -377,4 +378,46 @@ func (s *Store) AdoptImplementation(ctx context.Context, candidate Implementatio
 		}
 		return bindWorkflow(ctx, q, id, ref, launch, true)
 	})
+}
+
+// ReconcileImplementationOwners runs before queue recovery on boot. Later
+// passes visit only unbound live roots (including explicit reopens). A failed
+// compare-and-set leaves the candidate fenced for a fresh inventory.
+func (s *Store) ReconcileImplementationOwners(ctx context.Context, startup bool) error {
+	var candidates []ImplementationCandidate
+	var err error
+	if startup {
+		candidates, err = s.ImplementationInventory(ctx)
+	} else {
+		err = s.WorkflowRead(ctx, func(q *gen.Queries) error {
+			ids, err := q.PendingImplementationRoots(ctx)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				candidate, _, err := implementationCandidate(ctx, q, id)
+				if err != nil {
+					return err
+				}
+				candidates = append(candidates, candidate)
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		return err
+	}
+	for _, c := range candidates {
+		switch c.State {
+		case AdoptionReady, AdoptionReview:
+			if err := s.AdoptImplementation(ctx, c); err != nil {
+				slog.WarnContext(ctx, "Implementation ownership deferred", "task", c.Root, "item", c.Item, "error", err)
+			}
+		case AdoptionBlocked:
+			if startup {
+				slog.WarnContext(ctx, "Implementation needs reconciliation", "task", c.Root, "item", c.Item, "reason", c.Reason)
+			}
+		}
+	}
+	return ctx.Err()
 }

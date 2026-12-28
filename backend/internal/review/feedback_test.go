@@ -18,12 +18,12 @@ func TestEveryReviewTriggerHonorsFeedbackBarrier(t *testing.T) {
 			eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("new-head"), nil, launcher)
 			checks := 0
 			eng.feedbackCheck = func(context.Context, domain.PullRequest) error { checks++; return ErrFeedbackOutstanding }
-			_, err := eng.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: source})
+			_, err := eng.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: source})
 			if !errors.Is(err, ErrFeedbackOutstanding) || checks != 1 || launcher.spawned || launcher.notified || len(store.runs) != 0 {
 				t.Fatalf("barrier bypass: checks=%d err=%v launcher=%+v runs=%v", checks, err, launcher, store.runs)
 			}
 			eng.feedbackCheck = func(context.Context, domain.PullRequest) error { return nil }
-			result, err := eng.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: source})
+			result, err := eng.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: source})
 			if err != nil || !result.Created {
 				t.Fatalf("resolved feedback did not release review: %+v %v", result, err)
 			}

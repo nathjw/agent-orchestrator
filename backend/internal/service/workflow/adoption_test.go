@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/scm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
@@ -166,6 +167,15 @@ func TestImplementationAdoption(t *testing.T) {
 	}
 }
 
+// Seed the persisted settings of a host which never selected a workflow.
+func unbindQueueFixture(h *harness, id string) {
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(h.T, err)
+	_, err = db.ExecContext(h.ctx, `UPDATE work_queue_items SET settings_json=json_remove(settings_json,'$.workflowRef','$.workflowSnapshot') WHERE id=?`, id)
+	must(h.T, err)
+	must(h.T, db.Close())
+}
+
 func TestImplementationApprovalInventory(t *testing.T) {
 	h := fixture(t, implementation, false)
 	ctx := h.ctx
@@ -181,6 +191,9 @@ func TestImplementationApprovalInventory(t *testing.T) {
 		}
 		item, err := h.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ProjectID: "project", ID: id, LaneID: "lane", Draft: id == "draft", CreationHash: id, Prompt: "brief", CreatedAt: h.now, Settings: domain.WorkQueueSettings{WorkflowRef: ref, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}})
 		must(t, err)
+		if id == "legacy" {
+			unbindQueueFixture(h, id)
+		}
 		c := inventory(h, id)
 		if id == "legacy" {
 			require.Equal(t, store.AdoptionReview, c.State)
@@ -245,6 +258,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			i, ok, err := h.Store.ClaimWorkQueueItem(ctx, "project", "attempt", "dispatch", h.now)
 			must(t, err)
 			require.True(t, ok)
+			unbindQueueFixture(h, i.ID)
 			require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
 			key := domain.WorkQueueLeadRequestID(i.ID)
 			_, _, err = h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: key, CallerSessionID: caller, Operation: "spawn", RequestHash: "hash", PayloadJSON: `{"spawn":{"prompt":"brief"}}`, WakeState: "unavailable", CreatedAt: h.now})
@@ -381,9 +395,18 @@ func TestImplementationAdoptionPR(t *testing.T) {
 	comments := []domain.PullRequestComment{{ID: "one", Body: "original finding", AutoInjectReview: true}}
 	must(t, h.Store.WriteSCMObservation(ctx, pr, nil, nil, nil, comments, ports.ReviewWriteReplace))
 	must(t, host.Lifecycle.ApplySCMObservation(ctx, id, scm.RecordedObservation(pr, nil)))
+	require.Empty(t, sink.inputs)
+	sample := scm.RecordedObservation(pr, nil)
+	_, facts, err := host.Lifecycle.SCMFacts(ctx, id, sample, nil)
+	must(t, err)
+	for _, fact := range facts {
+		if fact.Name == "ao.feedbackReady" {
+			must(t, host.Lifecycle.SendReaction(ctx, id, sample, fact))
+		}
+	}
 	require.Len(t, sink.inputs, 1)
 	h.now = h.now.Add(2 * time.Minute)
-	_, err = host.Review.TriggerAuto(ctx, id, domain.ReviewerClaudeCode)
+	_, err = host.Review.TriggerBatch(ctx, id, domain.ReviewerClaudeCode, reviewcore.AutoBatch{EffectKey: "fixture", Heads: map[string]string{pr.URL: pr.HeadSHA}})
 	must(t, err)
 	runs, err := h.Store.ListReviewRunsBySession(ctx, id)
 	must(t, err)
@@ -570,7 +593,8 @@ func TestImplementationAdoptionAfterPlanning(t *testing.T) {
 	h.restart()
 	c := inventory(h, "")
 	require.Equal(t, task.Epoch+1, c.Epoch)
-	require.Equal(t, store.AdoptionReady, c.State, c)
+	require.Equal(t, store.AdoptionPreserve, c.State, c)
+	require.Equal(t, implementation, c.Ref)
 
 	// Model a receipt from the previous epoch still awaiting inspection.
 	// Even an already inventoried candidate must be rechecked at handover.
@@ -578,12 +602,13 @@ func TestImplementationAdoptionAfterPlanning(t *testing.T) {
 	must(t, err)
 	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='inspection' WHERE run_id=? AND status='settled'", previous.ID)
 	must(t, err)
-	require.Equal(t, store.AdoptionBlocked, inventory(h, "").State)
-	require.ErrorIs(t, h.Store.AdoptImplementation(ctx, c), domain.ErrTaskChanged)
+	pending, _, err := h.Store.GetTaskWorkflow(ctx, rec.ID)
+	must(t, err)
+	require.Contains(t, pending.WaitReason, "Unconfirmed")
 	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='settled' WHERE run_id=? AND status='inspection'", previous.ID)
 	must(t, err)
 	must(t, db.Close())
-	must(t, h.Store.AdoptImplementation(ctx, c))
+	must(t, h.Store.ReconcileImplementationOwners(ctx, true))
 	sessions.current.SessionRecord, _, err = h.Store.GetSession(ctx, rec.ID)
 	must(t, err)
 	host = liveHost(h, sessions, &feedbackSink{}, &nativeLauncher{})

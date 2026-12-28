@@ -350,7 +350,7 @@ func ValidateWorkQueueTitle(title string) error {
 // A human may save a workflow draft before supplying its question. Keep the
 // same size and content limits, including on incomplete drafts.
 func (s WorkQueueSettings) ValidatePrompt(prompt string, draft bool) error {
-	if draft && s.WorkflowRef != "" && strings.TrimSpace(prompt) == "" && len(prompt) <= 102400 {
+	if draft && (s.WorkflowRef != "" || s.TaskType.WithDefault() == TaskImplementation) && strings.TrimSpace(prompt) == "" && len(prompt) <= 102400 {
 		return nil
 	}
 	return ValidateWorkQueuePrompt(prompt)

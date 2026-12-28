@@ -269,7 +269,12 @@ func TestTaskReviewerSettingsAppendUsesPanelForEveryTrigger(t *testing.T) {
 			}
 			// New task choices survive engine recreation and changing project defaults.
 			e = New(Deps{Store: st, Sessions: st, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}}, Launcher: launcher})
-			result, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: source})
+			opts := TriggerOptions{Source: source}
+			if source == domain.ReviewTriggerAuto {
+				opts.Harness = settings.Reviewers[0].Harness
+				opts.Expected = &AutoBatch{EffectKey: "panel", Heads: map[string]string{"https://github.com/o/r/pull/1": "sha1"}}
+			}
+			result, err := e.TriggerWithOptions(t.Context(), worker.ID, opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -355,7 +360,7 @@ func TestTaskReviewerSettingsAppendDuringReviewOnlyAffectsNextAttempt(t *testing
 			if beforePanel.ExpectedReports != afterPanel.ExpectedReports || !reflect.DeepEqual(beforePanel.MemberSettings, afterPanel.MemberSettings) || len(launcher.specs) != count+1 || len(launcher.destroyedHandles) != 0 {
 				t.Fatal("addition changed active attempt")
 			}
-			if _, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+			if _, err := e.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
 				t.Fatal(err)
 			}
 			if len(launcher.specs) != count+1 {
@@ -366,7 +371,7 @@ func TestTaskReviewerSettingsAppendDuringReviewOnlyAffectsNextAttempt(t *testing
 					t.Fatal(err)
 				}
 			}
-			if _, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+			if _, err := e.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
 				t.Fatal(err)
 			}
 			found := false
@@ -439,7 +444,7 @@ func TestTaskReviewerSettingsAppendAfterCompletedHeadAndSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.prs = prAt("sha2")
-	second, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto})
+	second, err := e.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +459,7 @@ func TestTaskReviewerSettingsAppendAfterCompletedHeadAndSkip(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.prs = prAt("sha3")
-	third, err := e.TriggerWithOptions(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto})
+	third, err := e.triggerBatch(t.Context(), "mer-1", TriggerOptions{Source: domain.ReviewTriggerAuto})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +505,7 @@ func TestTaskReviewerSettingsAppendOverridesQueueSnapshot(t *testing.T) {
 	if _, err := e.SaveTaskReviewerSettings(t.Context(), worker.ID, settings); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.TriggerWithOptions(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
+	if _, err := e.triggerBatch(t.Context(), worker.ID, TriggerOptions{Source: domain.ReviewTriggerAuto}); err != nil {
 		t.Fatal(err)
 	}
 	models := map[string]bool{}

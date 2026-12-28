@@ -112,7 +112,7 @@ func TestAgentDraftWorkflowLifecycle(t *testing.T) {
 }
 
 func TestAgentDraftWorkflowValidation(t *testing.T) {
-	s, st, _ := fixture(t)
+	s, st, _ := implementationFixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
 	operatorCtx := t.Context()
 	require.NoError(t, st.UpsertProject(operatorCtx, domain.ProjectRecord{ID: "other", Path: t.TempDir(), RegisteredAt: time.Now()}))
@@ -255,4 +255,45 @@ func TestImplementationLaunchPrecedence(t *testing.T) {
 	}
 	require.Empty(t, cleared.WorkflowRef)
 	require.Equal(t, "team.project@3", project.WorkflowRef)
+}
+
+func TestImplementationDefaultDraftApprovalRetry(t *testing.T) {
+	s, st, _ := implementationFixture(t)
+	ctx := t.Context()
+	draft := true
+	in := ItemInput{Title: "New work", LaneID: view(t, s).Lanes[0].ID, ClientRequestID: "blank", Draft: &draft}
+	saved, err := s.Create(ctx, "p", in)
+	require.NoError(t, err)
+	require.Equal(t, domain.ImplementationWorkflow, saved.Settings.WorkflowRef)
+	require.True(t, saved.Draft)
+	in.Prompt = "Make the change"
+	draft = false
+	in.Revision = saved.Revision
+	approved, err := s.Edit(ctx, "p", saved.ID, in)
+	require.NoError(t, err)
+	require.Equal(t, domain.ImplementationWorkflow, approved.Settings.WorkflowRef)
+	require.NotEmpty(t, approved.Settings.WorkflowSnapshot)
+	approved.Error = "transient failure"
+	require.NoError(t, st.UpdateWorkQueueItem(ctx, approved))
+	current := read(t, s, saved.ID)
+	require.NoError(t, s.Retry(ctx, "p", current.ID, current.Revision))
+	retried := read(t, s, current.ID)
+	require.Empty(t, retried.Error)
+	require.Equal(t, approved.Settings, retried.Settings)
+	require.Error(t, s.Retry(ctx, "p", current.ID, current.Revision))
+}
+
+func TestImplementationAgentApprovalPinsOmittedDefault(t *testing.T) {
+	s, st, _ := implementationFixture(t)
+	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+	ctx := draftContext(t, actor.ID)
+	draft, err := s.Raise(ctx, "p", actor.ID, AgentDraftInput{ClientRequestID: "new", Title: "New work", Description: "Implement this"})
+	require.NoError(t, err)
+	require.Empty(t, draft.Settings.WorkflowRef)
+	approved, err := s.EditDraft(ctx, "p", draft.ID, actor.ID, AgentDraftEdit{Revision: draft.Revision, Transition: draftString("mark-pending")})
+	require.NoError(t, err)
+	require.False(t, approved.Item.Draft)
+	require.Equal(t, domain.ImplementationWorkflow, approved.Item.Settings.WorkflowRef)
+	require.NotEmpty(t, approved.Item.Settings.WorkflowSnapshot)
+	require.Equal(t, approved.Item.Settings, read(t, s, draft.ID).Settings)
 }

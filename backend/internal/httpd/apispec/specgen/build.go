@@ -7,7 +7,6 @@ package specgen
 
 import (
 	"fmt"
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	"net/http"
 	"reflect"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	workflowsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	jsonschema "github.com/swaggest/jsonschema-go"
 	openapi "github.com/swaggest/openapi-go"
@@ -3917,7 +3917,7 @@ func sessionOperations() []operation {
 			},
 			contentTypes: map[int]string{http.StatusOK: "application/octet-stream"},
 		},
-		{method: http.MethodGet, path: "/api/v1/task-types", id: "getTaskTypes", tag: "sessions", summary: "Supported task types and opt-in workflow revisions", resps: []respUnit{{http.StatusOK, controllers.TaskTypesResponse{}}}},
+		{method: http.MethodGet, path: "/api/v1/task-types", id: "getTaskTypes", tag: "sessions", summary: "Supported task types and workflow revisions. Implementation defaults to ao.implementation@1", resps: []respUnit{{http.StatusOK, controllers.TaskTypesResponse{}}}},
 		{method: http.MethodGet, path: "/api/v1/inbox", id: "getInbox", tag: "sessions", summary: "List current human requirements or recent project activity", pathParams: []any{controllers.InboxQuery{}}, resps: []respUnit{{http.StatusOK, controllers.InboxResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow", id: "getTaskWorkflow", tag: "sessions", summary: "Get task lifecycle, results and independent review target evidence", pathParams: []any{controllers.SessionIDParam{}}, reqBody: nil, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow", id: "applyTaskCommand", tag: "sessions", summary: "Hold, release, complete, archive or restore a task", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.TaskCommandRequest{}, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},

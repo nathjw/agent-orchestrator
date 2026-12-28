@@ -145,6 +145,9 @@ SELECT EXISTS(SELECT 1 FROM sessions WHERE id=sqlc.arg(root) AND
 UPDATE workflow_owners SET executor='engine',obsolete_agents=0,workflow_ref=?,snapshot=?,item=?,request_id=?,brief=?,provisioned=?
 WHERE root=? AND executor='legacy' AND run_id='';
 
+-- name: CommitWorkflowAutomation :exec
+UPDATE sessions SET automation_launch_completed=1 WHERE id=? AND automation_run_id IS NOT NULL;
+
 -- name: ProvisionWorkflow :execrows
 UPDATE workflow_owners SET brief=?,assign=?,provisioned=1
 WHERE root=? AND executor='engine' AND provisioned=0 AND run_id='';
@@ -591,8 +594,15 @@ WHERE u.project_id=sqlc.arg(project_id) AND u.kind IN ('Queue item','Task','Proj
       OR (u.kind='Project defaults' AND COALESCE(u.ref,'')<>'' AND COALESCE(u.snapshot,'')=''))
 ORDER BY u.kind,u.id LIMIT 21;
 
+-- name: PendingImplementationRoots :many
+SELECT s.id FROM sessions s
+ JOIN workflow_owners o ON o.root=s.id AND o.executor='legacy'
+ JOIN task_workflows t ON t.task_id=s.id AND t.lifecycle IN ('open','on_hold')
+ WHERE s.kind='worker' AND s.task_parent_id IS NULL AND s.is_terminated=0
+ AND s.is_task_preparation=0 AND s.task_type IN ('','implementation') ORDER BY s.id;
+
 -- name: ImplementationRoots :many
-SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL
+SELECT id FROM sessions WHERE kind='worker' AND task_parent_id IS NULL AND is_task_preparation=0
  AND task_type IN ('','implementation') ORDER BY id;
 
 -- name: ImplementationUnboundItems :many

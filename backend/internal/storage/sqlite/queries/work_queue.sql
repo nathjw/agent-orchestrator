@@ -133,7 +133,7 @@ WHERE work_queue_items.id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND work_
 
 -- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=sqlc.arg(now),updated_at=sqlc.arg(now)
-WHERE (COALESCE(json_extract(settings_json,'$.workflowRef'),'')='' OR (work_queue_items.id=sqlc.arg(checked_id) AND revision=sqlc.arg(checked_revision)))
+WHERE work_queue_items.id=sqlc.arg(checked_id) AND revision=sqlc.arg(checked_revision)
  AND id=(SELECT c.id FROM work_queue_start_candidates c
  WHERE c.project_id=sqlc.arg(project_id) AND c.pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
  ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING *;

@@ -1,3 +1,4 @@
+import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
@@ -152,7 +153,7 @@ function Settings({ item, lane }: { item: Item; lane: string }) {
 		<dt>Created</dt><dd>{new Date(item.createdAt).toLocaleString()}</dd>
 		{item.completedAt && <><dt>Finished</dt><dd>{new Date(item.completedAt).toLocaleString()}</dd></>}
 		{item.taskGroupId && <><dt>Group</dt><dd>{item.taskGroupId}</dd></>}
-		<dt>Workflow</dt><dd>{s.workflowRef || "Default"}{s.workflowSnapshot && " · Pinned"}</dd>
+		<dt>Workflow</dt><dd>{workflowLabel(s)}{s.workflowSnapshot && " · Pinned"}</dd>
 		{s.requestedOutput && <><dt>Output</dt><dd>{s.requestedOutput.replace("_", " ")}</dd></>}
 		<dt>Lead</dt><dd>{settingsLabel(s.lead?.agent, s.lead?.agentConfig)} · {s.mode === "chat" ? "Chat" : "Terminal"}</dd>
 		<dt>Cost limit</dt><dd>{s.maxCostUsd == null ? "Unlimited" : "$" + s.maxCostUsd}</dd>

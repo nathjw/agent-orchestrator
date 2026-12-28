@@ -27,7 +27,9 @@ func queueFixture(t *testing.T) (*sqlite.Store, domain.ProjectID) {
 }
 func queueItem(t *testing.T, s *sqlite.Store, p domain.ProjectID, id, lane string) domain.WorkQueueItem {
 	t.Helper()
-	i, err := s.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: id, CreationHash: "hash-" + id, ProjectID: p, LaneID: lane, Prompt: "Review the change", Settings: queueSettings(), CreatedAt: time.Now()})
+	settings := queueSettings()
+	settings.TaskType = domain.TaskPlanning
+	i, err := s.CreateWorkQueueItem(t.Context(), domain.WorkQueueItem{ID: id, CreationHash: "hash-" + id, ProjectID: p, LaneID: lane, Prompt: "Review the change", Settings: settings, CreatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}

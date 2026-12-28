@@ -82,11 +82,11 @@ func TestReviewBatchWaitsForPanelAndSurvivesRetry(t *testing.T) {
 	o := ports.PRObservation{Fetched: true, URL: "pr1"}
 	apply := func() {
 		t.Helper()
-		if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err != nil {
+		if err := m.exerciseReactions(t.Context(), "mer-1", o); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); err == nil {
 		t.Fatal("pending snapshot must remain unacknowledged for retry")
 	}
 	if len(msg.keys) != 0 {
@@ -95,19 +95,19 @@ func TestReviewBatchWaitsForPanelAndSurvivesRetry(t *testing.T) {
 	st.runs[0].Status = domain.ReviewRunComplete
 	st.runs[0].Verdict = domain.VerdictChangesRequested
 	st.runs[0].GithubReviewID = "6102896316"
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); err == nil {
 		t.Fatal("pending snapshot must remain unacknowledged for retry")
 	}
 	if len(msg.keys) != 0 {
 		t.Fatal("delivered before provider observed final review")
 	}
 	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "PRR_kwDOV2jm3c8AAAABa8MvnA", URL: "https://github.com/o/r/pull/76#pullrequestreview-6102896316"}}
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) || len(msg.keys) != 0 {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) || len(msg.keys) != 0 {
 		t.Fatal("publication must wait for a later complete snapshot")
 	}
 	st.prs["mer-1"][0].ReviewObservedAt = time.Now().Add(time.Second)
 	msg.fail = true
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); err == nil {
 		t.Fatal("uncertainty swallowed")
 	}
 	msg.fail = false
@@ -151,14 +151,14 @@ func TestFeedbackErrorDoesNotStarveMergeConflict(t *testing.T) {
 	msg := &feedbackRecorder{fail: true}
 	m := New(st, msg)
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); err == nil {
 		t.Fatal("feedback failure must remain retryable")
 	}
 	if len(msg.keys) != 1 || len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts") {
 		t.Fatalf("independent nudge lost: keys=%v messages=%v", msg.keys, msg.msgs)
 	}
 	msg.fail = false
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err != nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.msgs) != 2 || !strings.Contains(msg.msgs[1], "fix this") {
@@ -198,7 +198,7 @@ func TestPublicationLookupFailureDoesNotStarveMergeConflict(t *testing.T) {
 	m.SetReviewPublicationVerifier(func(context.Context, domain.PullRequest, string) (bool, error) {
 		return false, errors.New("provider unavailable")
 	})
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err == nil {
+	if err := m.exerciseReactions(t.Context(), "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err == nil {
 		t.Fatal("publication error must remain pending")
 	}
 	if len(msg.keys) != 0 || len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts") {
@@ -213,11 +213,11 @@ func TestReviewBodyDoesNotRedeliverAfterPush(t *testing.T) {
 	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "PRR_result", State: domain.ReviewChangesRequest, Body: "required fix", TargetSHA: "old", AutoInjectReview: true}}
 	msg := &feedbackRecorder{}
 	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
-	if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil {
+	if err := New(st, msg).exerciseReactions(t.Context(), "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	st.prs["mer-1"][0].HeadSHA = "fixed"
-	if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil {
+	if err := New(st, msg).exerciseReactions(t.Context(), "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
 	if len(msg.keys) != 1 || len(msg.msgs) != 1 {
@@ -233,7 +233,7 @@ func TestRunningPanelWaitDoesNotRequestSnapshotRefresh(t *testing.T) {
 		m := New(st, &feedbackRecorder{})
 		o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIPassing}
 		for range 3 {
-			if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
+			if err := m.exerciseReactions(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
 				t.Fatalf("running panel (partial=%v): got %v, want panel wait", partial, err)
 			}
 		}
@@ -241,7 +241,7 @@ func TestRunningPanelWaitDoesNotRequestSnapshotRefresh(t *testing.T) {
 		st.runs[0].Verdict = domain.VerdictChangesRequested
 		st.runs[0].GithubReviewID = "123"
 		m.SetReviewPublicationVerifier(func(context.Context, domain.PullRequest, string) (bool, error) { return true, nil })
-		if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+		if err := m.exerciseReactions(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
 			t.Fatalf("completed panel: got %v, want snapshot refresh", err)
 		}
 	}
