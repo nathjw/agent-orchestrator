@@ -254,6 +254,7 @@ class OperationTest {
         val read = operation("getSessionConversation", page)
         assertEquals("9", read.url.queryParameter("beforeSequence"))
         assertEquals("8", read.url.queryParameter("limit"))
+        assertEquals("true", read.url.queryParameter("steerSummaries"))
         for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
             page.replace("limit", "url"))) {
             assertThrows(Exception::class.java) { operation("getSessionConversation", bad) }
@@ -264,7 +265,22 @@ class OperationTest {
         assertTrue(operation("sendSessionConversationMessage", withQuote).post!!.contains(quote))
         assertThrows(Exception::class.java) { operation("sendSessionConversationMessage", withQuote.replace("3", "-1")) }
         assertThrows(Exception::class.java) { operation("steerSessionConversationTurn", withQuote) }
-        assertTrue(operation("steerSessionConversationTurn", send).url.encodedPath.endsWith("/steer"))
+        assertThrows(Exception::class.java) { operation("steerSessionConversationTurn", send) }
+        val receipt = send.replace("Check", "").dropLast(1) + ""","recoverOnly":true}"""
+        assertTrue(operation("steerSessionConversationTurn", receipt).url.encodedPath.endsWith("/steer"))
+        val promote = "promoteQueuedSessionConversationTurn"
+        val ref = """{"turnId":"q","messageId":"m","revision":3}"""
+        val body = """{"conversationId":"c","activeTurnId":"a","providerTurnId":"p","prefix":[$ref]}"""
+        val request = """{"sessionId":"task","turnId":"q","body":$body}"""
+        val checked = operation(promote, request)
+        assertEquals("/api/v1/sessions/task/conversation/turns/q/steer", checked.url.encodedPath)
+        assertEquals(body, checked.post)
+        for (bad in listOf(send, request.replace("3", "-1"), request.replace("3", "1.5"),
+            request.replace(ref, ""), request.replace(ref, "$ref,$ref"), request.replaceFirst("\"q\"", "\"x\""),
+            request.replace("\"q\"", "\"../q\""), request.replace("prefix", "text"),
+            request.replace("revision", "text"))) {
+            assertThrows(Exception::class.java) { operation(promote, bad) }
+        }
         assertThrows(Exception::class.java) { operation("interruptSessionConversationTurn", send) }
         assertTrue(operation("interruptSessionConversationTurn", """{"sessionId":"task"}""").noContent)
     }

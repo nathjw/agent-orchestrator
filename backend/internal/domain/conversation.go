@@ -572,8 +572,9 @@ type ConversationSettings struct {
 // ConversationTurn is one user or automation request plus the agent work it
 // caused.
 type ConversationTurn struct {
-	ID             string `json:"id"`
-	ConversationID string `json:"conversationId"`
+	QueuedPrompt   *QueuedPromptReference `json:"queuedPrompt,omitempty"`
+	ID             string                 `json:"id"`
+	ConversationID string                 `json:"conversationId"`
 	// BranchID is durable provider-lineage metadata used to keep opaque turn ids
 	// inside the provider ownership epoch that created them.
 	BranchID string `json:"-"`
@@ -705,6 +706,8 @@ type ConversationDiffFile struct {
 // delivered, so the queue survives a daemon restart as data rather than living
 // only in a controller's memory.
 type QueuedTurn struct {
+	MessageID       string
+	Revision        int64
 	MessageMetadata *MessageMetadata
 	TurnID          string
 	Text            string
@@ -966,4 +969,11 @@ type ConversationBatchedDelivery struct {
 	TurnID              string `json:"turnId"`
 	DeliveredWithTurnID string `json:"deliveredWithTurnId"`
 	SteerActivityID     string `json:"steerActivityId,omitempty"`
+}
+
+// QueuedPromptReference identifies a prompt even when the message is on an older page.
+type QueuedPromptReference struct {
+	MessageID string `json:"messageId"`
+	Revision  int64  `json:"revision"`
+	Sequence  int64  `json:"sequence"`
 }

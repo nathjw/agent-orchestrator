@@ -1229,6 +1229,7 @@ type conversationSnapshotQuery struct {
 }
 
 type sessionConversationSnapshotQuery struct {
+	SteerSummaries *bool  `query:"steerSummaries,omitempty" description:"Return guidance receipts and attachment summaries without embedded attachments or provider replay input."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
 	AfterSequence  *int64 `query:"afterSequence,omitempty" minimum:"1" description:"Read only items newer than this conversation sequence. The response echoes afterSequence when it applied the floor. Omit for a whole page."`
@@ -1879,7 +1880,8 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/steer", id: "promoteQueuedSessionConversationTurn", tag: "conversations",
-			summary:    "Promote a queued message into the in-flight turn",
+			summary: "Promote a queued message into the in-flight turn",
+			reqBody: controllers.PromoteQueuedTurnRequest{}, optionalReqBody: true,
 			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationTurnIDParam{}},
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.PromoteQueuedTurnResponse{}},

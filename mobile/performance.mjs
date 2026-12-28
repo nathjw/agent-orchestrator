@@ -77,8 +77,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		await checkFocus("Queue message");
 		await button("More").press("Enter");
 		await button("Expand reply").press("Tab");
-		await checkFocus("Steer current turn");
-		await page.keyboard.press("Tab");
+		assert.equal(await button("Steer current turn").count(), 0);
 		await checkFocus("Interrupt");
 		await page.keyboard.press("Escape");
 	}

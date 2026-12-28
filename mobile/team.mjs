@@ -246,7 +246,9 @@ export async function checkTeam(context) {
 	await capture("chat-child-folded");
 	assert.deepEqual(await page.evaluate(() => window.teamMessages), []);
 	await button("Queue message").click();
-	await page.getByText("Queued for the next turn").waitFor();
+	await button("Show 1 queued message · Check the markers · Pending confirmation").waitFor();
+	await page.getByRole("status").filter({ hasText: "Pending" }).waitFor();
+	assert.equal(await button("Steer").count(), 0);
 	assert.deepEqual(await page.evaluate(() => window.teamMessages.map(({ sessionId, text }) => [sessionId, text])),
 		[["field", "Check the markers"]]);
 	await back();

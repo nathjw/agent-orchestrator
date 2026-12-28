@@ -21,6 +21,7 @@ type Output<K extends keyof operations> = operations[K]["responses"] extends
 	operations[K]["responses"] extends { 201: { content: { "application/json": infer T } } } ? T :
 	operations[K]["responses"] extends { 202: { content: { "application/json": infer T } } } ? T : never;
 
+export type Promotion = Schema["ControllersPromoteQueuedTurnRequest"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type Session = Schema["ControllersSessionView"];
@@ -58,7 +59,8 @@ interface FileWrites {
 	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
 		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> & { excerpts?: [Excerpt] };
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
-		Required<Pick<Schema["SteerConversationRequest"], "text" | "clientMessageId">> & { recoverOnly?: true };
+		{ text: ""; clientMessageId: string; recoverOnly: true };
+	promoteQueuedSessionConversationTurn: Path<"promoteQueuedSessionConversationTurn"> & { body: Promotion };
 	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
 	createPendingItem: Upload & { body: QueueBody & { draft: false; clientRequestId: string } };
 	createFileDraft: Upload & { body: QueueBody & { draft: true; clientRequestId: string } };
@@ -135,6 +137,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
+	K extends "promoteQueuedSessionConversationTurn" ? Output<K> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
 	Output<K extends "createDraft" | "createFileDraft" | "createPendingItem" ? "createWorkQueueItem" :

@@ -264,11 +264,38 @@ class AndroidTransportTest {
                 val chat = next("22")["body"] as Map<*, *>
                 assertEquals(1, (chat["messages"] as List<*>).size)
                 assertEquals(listOf("steer"), chat["capabilities"])
-                send("23", "steerSessionConversationTurn", message + ("clientMessageId" to "guide"))
+                val receipt = thread + mapOf("clientMessageId" to "guide", "text" to "", "recoverOnly" to true)
+                send("23", "steerSessionConversationTurn", receipt)
                 assertEquals(202.0, next("23")["status"])
+                send("27", "sendSessionConversationMessage", message + ("clientMessageId" to "desk"))
+                assertEquals("queued", (next("27")["body"] as Map<*, *>)["state"])
+                send("90", "getSessionConversation", thread)
+                val snapshot = next("90")["body"] as Map<*, *>
+                assertEquals(listOf("steer"), snapshot["capabilities"])
+                val queued = (snapshot["turns"] as List<*>).last() as Map<*, *>
+                val prompt = queued["queuedPrompt"] as Map<*, *>
+                assertEquals("m2", prompt["messageId"])
+                val prefix = listOf(mapOf("turnId" to queued["id"], "messageId" to prompt["messageId"], "revision" to prompt["revision"]))
+                val review = mapOf("conversationId" to "thread", "providerTurnId" to "1", "activeTurnId" to "1", "prefix" to prefix)
+                val promote = thread + mapOf("turnId" to "2", "body" to review)
+                send("28", "promoteQueuedSessionConversationTurn", promote)
+                assertEquals(mapOf("sourceTurnId" to "2", "activityId" to "activity", "providerTurnId" to "1"), next("28")["body"])
+                send("91", "getSessionConversation", thread + ("limit" to 1))
+                val promoted = next("91")["body"] as Map<*, *>
+                val activity = (promoted["activities"] as List<*>).single() as Map<*, *>
+                assertEquals("activity", activity["id"])
+                val detail = activity["detail"] as Map<*, *>
+                assertEquals("2", detail["sourceTurnId"])
+                assertEquals("desk", detail["clientMessageId"])
+                assertFalse(detail.containsKey("providerInputContent") || detail.containsKey("content"))
+                val summary = (activity["content"] as List<*>).single() as Map<*, *>
+                assertEquals("map.png", summary["name"])
+                assertFalse(summary.containsKey("data"))
+                send("29", "promoteQueuedSessionConversationTurn", promote)
+                assertEquals(409.0, next("29")["status"])
                 send("24", "interruptSessionConversationTurn", thread)
                 assertEquals(204.0, next("24")["status"])
-                send("25", "steerSessionConversationTurn", message + ("clientMessageId" to "late"))
+                send("25", "steerSessionConversationTurn", receipt + ("clientMessageId" to "late"))
                 assertEquals(409.0, next("25")["status"])
                 send("26", "sendSessionConversationMessage", message + ("clientMessageId" to "followup"))
                 assertEquals(202.0, next("26")["status"])

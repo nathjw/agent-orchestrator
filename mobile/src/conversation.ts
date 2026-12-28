@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
-import { instance, presentation, useLive } from "./discovery";
+import { instance, presentation, title, useLive } from "./discovery";
 
 export type Message = Conversation["messages"][number];
 export type Activity = Conversation["activities"][number];
 export type Turn = Conversation["turns"][number];
 export const activeTurn = (chat: Conversation) => chat.turns.find(t => t.state === "running" && !t.rolledBack);
 export const identity = (chat: Conversation) => JSON.stringify([chat.conversationId, chat.activeBranchId]);
-export const recorded = (chat: Conversation, id: string) => chat.messages.some(m => m.clientMessageId === id) ||
+export const recorded = (chat: ThreadSnapshot, id: string) => chat.offPage?.some(m => m.clientMessageId === id) || chat.messages.some(m => m.clientMessageId === id) ||
 	chat.activities.some(a => a.detail?.event === "steer" && a.detail.clientMessageId === id);
 
 export function canQuote(message: Message, turn?: Turn) {
@@ -57,20 +57,86 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 	// The host includes every live turn in each page. A queued/running
 	// entry absent from the head has finished or been removed on Desktop.
 	const past = older.turns.filter(t => t.state !== "running" && t.state !== "queued");
-	const turns = new Map([...past, ...newer.turns].map(t => [t.id, t]));
+	// requestedAt is truncated to seconds on the wire. Only the daemon
+	// knows the sub-second order and its row-id tie breaker.
+	const current = new Set(newer.turns.map(t => t.id));
+	const turns = [...past.filter(t => !current.has(t.id)), ...newer.turns];
 	const deliveries = new Map([...(older.batchedDeliveries ?? []), ...(newer.batchedDeliveries ?? [])]
 		.map(d => [d.turnId, d]));
 	return { ...newer, batchedDeliveries: [...deliveries.values()], messages: combine(older.messages, newer.messages), activities: combine(older.activities, newer.activities),
-		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)), hasMoreBefore: older.hasMoreBefore, oldestSequence: older.oldestSequence };
+		turns, hasMoreBefore: older.hasMoreBefore, oldestSequence: older.oldestSequence };
+}
+
+export const waitingTurns = (chat: Conversation) => chat.turns.filter(t => t.state === "queued" && !t.rolledBack);
+export function matchesPrompt(turn: Turn, message?: Message) {
+	const ref = turn.queuedPrompt;
+	return message?.role === "user" && message.turnId === turn.id && (!ref ||
+		message.id === ref.messageId && message.revision === ref.revision && message.sequence === ref.sequence);
+}
+
+// Keep off-page prompts separate from the reading cursor. A single range
+// read fills a page of missing or edited prompts, cached by exact revision.
+// Re-read departures inside retained history too: a cancellation disappears,
+// a batch member stays in sequence and a promoted source becomes an activity.
+export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepartures?: number[] };
+async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
+	page: (before: number) => Promise<Conversation>, budget: number, headStart: number) {
+	const queued = waitingTurns(next);
+	const prior = previous ? waitingTurns(previous) : [];
+	const floor = next.oldestSequence ?? 0;
+	// A burst can consume the entire read budget before we verify a departure.
+	// Keep its sequence until a fresh page covers it or it leaves the retained range.
+	const departures = new Set(previous?.pendingDepartures?.filter(n => n >= floor && n < headStart));
+	if (!queued.length && !prior.length && !departures.size) return;
+	const live = new Set(queued.map(t => t.id));
+	const messages = new Map(next.messages.map(m => [m.id, m]));
+	const cached = new Map(previous?.offPage?.map(m => [m.id, m]));
+	const needed = new Set(departures);
+	for (const turn of queued) {
+		const ref = turn.queuedPrompt;
+		if (!ref || matchesPrompt(turn, messages.get(ref.messageId))) continue;
+		const old = cached.get(ref.messageId);
+		if (old && matchesPrompt(turn, old)) messages.set(old.id, old);
+		else needed.add(ref.sequence);
+	}
+	for (const turn of prior) {
+		const ref = turn.queuedPrompt;
+		if (ref && ref.sequence < headStart && !live.has(turn.id) && messages.has(ref.messageId)) {
+			messages.delete(ref.messageId);
+			departures.add(ref.sequence);
+			needed.add(ref.sequence);
+		}
+	}
+	for (const seq of [...needed].sort((a, b) => b - a)) {
+		if (!needed.has(seq)) continue;
+		if (budget-- <= 0) break;
+		let range: Conversation;
+		try {
+			range = await page(seq + 1);
+		} catch (error) {
+			// Even one message with its activities can exceed the bridge limit.
+			// Keep the usable head and leave this range unverified for refresh.
+			if (error instanceof HostError && error.failure === "LIMIT") continue;
+			throw error;
+		}
+		if (identity(range) !== identity(next)) throw new HostError("getSessionConversation", 409);
+		for (const m of range.messages) if (needed.delete(m.sequence)) messages.set(m.id, m);
+		// Sequences absent inside this authoritative range were removed.
+		for (const n of needed) if (n <= seq && n >= (range.oldestSequence ?? 0)) needed.delete(n);
+	}
+	next.pendingDepartures = [...departures].filter(n => needed.has(n));
+	next.messages = [...messages.values()].filter(m => m.sequence >= floor).sort((a, b) => a.sequence - b.sequence);
+	next.offPage = [...messages.values()].filter(m => m.sequence < floor && live.has(m.turnId ?? ""));
 }
 
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
 export function useConversation(api: PairedClient | undefined, scope: FileScope, anchor?: string, sequence?: number, turnId?: string) {
 	const earlier = useRef(false);
-	const query = useLive(api, scope.project, scope.instance, async (client, signal, previous?: Conversation) => {
+	const query = useLive(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
 		const page = (before?: number) => readPage(client, scope.owner, signal, before);
-		let next = await page();
+		let next: ThreadSnapshot = await page();
+		let headStart = next.oldestSequence ?? 0;
 		const same = previous && identity(previous) === identity(next);
 		if (same && next.latestSequence < previous.latestSequence) return previous;
 		const requested = earlier.current;
@@ -89,6 +155,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 				await prepend();
 			if (next.oldestSequence! <= previous.latestSequence + 1) {
 				const boundary = next.oldestSequence;
+				headStart = boundary ?? 0;
 				next = mergeHistory(previous, next);
 				// A resolution updates the old sequence in place. Refresh retained
 				// gates even when newer queued messages own the entire live page.
@@ -110,6 +177,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 			(!previous || sequence && next.oldestSequence! > sequence) &&
 			!next.messages.some(matches) && !next.activities.some(matches))
 			await prepend();
+		await refreshQueue(next, same ? previous : undefined, page, remaining, headStart);
 		return next;
 	});
 	const restoring = !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
@@ -144,11 +212,12 @@ export function canReply(session: Session) {
 export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&
 	chat.threadState?.status !== "closed" && !chat.threadState?.archivedAt && !chat.threadState?.closedAt;
 
-export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session) {
+export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session, expectedRow?: Session) {
 	const sessionId = scope.owner;
 	const stale = new HostError("getSessionConversation", 409);
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
 	if (instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project || !canReply(session)) throw stale;
+	if (expectedRow && (session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow))) throw stale;
 	if (expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw stale;
 	if (session.taskParentId) {
 		const { body: { session: lead } } = await api.read("getSession", { sessionId: session.taskParentId }, signal);

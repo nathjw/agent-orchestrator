@@ -4766,6 +4766,8 @@ func (q *Queries) SelectProvisioningConversationsForSession(ctx context.Context,
 
 const selectQueuedConversationBatch = `-- name: SelectQueuedConversationBatch :many
 SELECT conversation_turns.id,
+       conversation_messages.id AS message_id,
+       conversation_messages.revision,
        conversation_messages.text,
        conversation_messages.client_message_id,
        conversation_messages.origin,
@@ -4792,6 +4794,8 @@ ORDER BY conversation_turns.requested_at, conversation_turns.rowid
 
 type SelectQueuedConversationBatchRow struct {
 	ID                  string
+	MessageID           string
+	Revision            int64
 	Text                string
 	ClientMessageID     string
 	Origin              domain.MessageOrigin
@@ -4814,6 +4818,8 @@ func (q *Queries) SelectQueuedConversationBatch(ctx context.Context, conversatio
 		var i SelectQueuedConversationBatchRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.MessageID,
+			&i.Revision,
 			&i.Text,
 			&i.ClientMessageID,
 			&i.Origin,
@@ -4910,6 +4916,50 @@ func (q *Queries) SelectQueuedConversationTurnOrder(ctx context.Context, convers
 	for rows.Next() {
 		var i SelectQueuedConversationTurnOrderRow
 		if err := rows.Scan(&i.ID, &i.RequestedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const selectQueuedPromptReferences = `-- name: SelectQueuedPromptReferences :many
+SELECT t.id AS turn_id, m.id AS message_id, m.revision, m.sequence
+FROM conversation_turns t
+JOIN conversation_messages m ON m.turn_id = t.id AND m.role = 'user'
+WHERE t.conversation_id = ? AND t.state = 'queued'
+`
+
+type SelectQueuedPromptReferencesRow struct {
+	TurnID    string
+	MessageID string
+	Revision  int64
+	Sequence  int64
+}
+
+// Page snapshots include all live turns, even when their prompts are outside
+// the timeline window. Read lightweight references without attachment data.
+func (q *Queries) SelectQueuedPromptReferences(ctx context.Context, conversationID string) ([]SelectQueuedPromptReferencesRow, error) {
+	rows, err := q.db.QueryContext(ctx, selectQueuedPromptReferences, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SelectQueuedPromptReferencesRow{}
+	for rows.Next() {
+		var i SelectQueuedPromptReferencesRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.MessageID,
+			&i.Revision,
+			&i.Sequence,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

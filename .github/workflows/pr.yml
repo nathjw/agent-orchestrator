@@ -88,6 +88,7 @@ jobs:
           timeout 60 node mobile/discovery.mjs --budget
           node mobile/discovery.mjs --screens
           node mobile/discovery.mjs --chat
+          node mobile/discovery.mjs --queued
           node mobile/adaptive.mjs
           node mobile/discovery.mjs --navigation
           node mobile/discovery.mjs --menus
@@ -104,7 +105,8 @@ jobs:
           node mobile/discovery.mjs --results
       - name: Check chat and queue contracts
         run: |
-          (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+          (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(SteerSnapshot|ReviewedPromotion|ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+          (cd backend && go test ./internal/service/chat -run '^TestQueuedEditAttachmentChanges$/^image_only$')
           (cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
           (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
       - &android-report

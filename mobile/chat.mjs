@@ -19,8 +19,21 @@ export function chatHost(screens) {
 		"[Read the field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)";
 	if (screens) messages.at(-3).text += "\n\n| Crossing | Revision | Status | Required |\n|---|---|---|---|\n| North | 9f8b45fa12345678 | Superseded | Indirectly |";
 	const writes = [];
-	let turn = { id: "active", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
+	let turn = { id: "active", providerTurnId: "provider", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
 	window.chatWrites = writes;
+	const waiting = [];
+	function enqueue(id, text, extra) {
+		const sequence = messages.length + 1;
+		messages.push({ kind: "message", id, role: "user", origin: "human", revision: 1,
+			sequence, text, turnId: id, ...extra });
+		waiting.push({ id, state: "queued", requestedAt: turn.requestedAt, queuedPrompt: { messageId: id, sequence, revision: 1 } });
+	}
+	window.fromDesktop = () => {
+		enqueue("desktop", "Include a photo of the sign.", { content: [{ type: "excerpt", text: "The ford is closed." },
+			{ type: "image", name: "sign.jpg" }] });
+		enqueue("later", "Check the map legend.");
+		window.burstEvents();
+	};
 	window.inspectionUpdate = () => messages.push({ ...messages[1], id: "update", sequence: messages.length + 1,
 		text: "Review in progress." });
 	window.inspection = () => {
@@ -51,7 +64,7 @@ export function chatHost(screens) {
 			};
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
-			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn],
+			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn, ...waiting],
 				capabilities: ["steer"], controller: turn.state === "running" ? "busy" : "ready",
 				messages: page.filter(m => m.kind === "message"), activities: page.filter(m => m.kind === "activity"),
 				oldestSequence: page[0].sequence, latestSequence: messages.length,
@@ -61,11 +74,10 @@ export function chatHost(screens) {
 			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md") };
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
-			if (screens) {
+			if (screens || window.queueLab) {
 				sessionStorage.sent = Number(sessionStorage.sent ?? 0) + 1;
-				messages.push({ kind: "message", id: "queued", role: "user", origin: "human", revision: 1,
-					sequence: messages.length + 1, text: args.text, clientMessageId: args.clientMessageId, turnId: "next" });
-				return { duplicate: false, state: "queued", turnId: "next" };
+				enqueue("queued", args.text, { clientMessageId: args.clientMessageId });
+				return { duplicate: false, state: "queued", turnId: "queued" };
 			}
 			const quote = args.excerpts[0];
 			const source = messages.find(m => m.id === quote.messageId);
@@ -75,6 +87,18 @@ export function chatHost(screens) {
 			messages.push({ kind: "message", id: "accepted", role: "user", origin: "human", revision: 1,
 				sequence: messages.length + 1, ...args });
 			return { duplicate: false, state: "running" };
+		}
+		if (op === "promoteQueuedSessionConversationTurn") {
+			const n = waiting.findIndex(t => t.id === args.turnId) + 1;
+			if (!n || n !== args.body.prefix.length || args.body.prefix.some((p, i) => p.turnId !== waiting[i].id))
+				throw new Error("Wrong prefix");
+			waiting.splice(0, n);
+			const source = messages.find(m => m.turnId === args.turnId);
+			const activityId = "guide-" + source.id;
+			messages[messages.indexOf(source)] = { kind: "activity", id: activityId, turnId: "active",
+				activityKind: "system", status: "completed", sequence: source.sequence, revision: 1,
+				summary: "Guidance", content: source.content, detail: { event: "steer", text: source.text, origin: "human", sourceTurnId: args.turnId } };
+			return { sourceTurnId: args.turnId, activityId, providerTurnId: turn.providerTurnId };
 		}
 		if (op === "interruptSessionConversationTurn") {
 			messages.at(-1).streaming = false;
@@ -343,4 +367,105 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.equal(await details.count(), 1);
 	assert.equal(await page.evaluate(() => window.chatWrites.length), 2);
 	console.log("Paged chat, live revisions, anchor, fold, selection, evidence, interrupt, quote and attached send passed");
+}
+
+export async function checkQueued({ page, button, before, capture, back }) {
+	const prefix = before ? "before-" : "after-";
+	const resize = async (width, height, scale = 1) => {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(metrics => {
+			window.aoWindow = metrics;
+			window.dispatchEvent(new Event("ao-window"));
+		}, { scale, ime: height < 500 });
+		await settle(page);
+	};
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await resize(351, 758);
+	await button(/River Atlas/).tap();
+	await button(/Survey creek/).tap();
+	const field = page.getByRole("textbox", { name: /^Message/ });
+	const pane = page.getByRole("region", { name: "Conversation" });
+	await pane.getByText("Checking the signs…").waitFor();
+	assert.equal(await page.locator(".queued-replies").count(), 0);
+	await page.evaluate(() => window.queueLab = true);
+	await field.fill("Use the western route.");
+	await button("Queue message").tap();
+	await (before ? pane.getByText("Use the western route.") : button("Steer")).waitFor();
+	const draft = "Keep the ford closed.";
+	await field.fill(draft);
+	await field.press("Shift+ArrowLeft");
+	await capture(prefix + "single");
+	await button("More").tap();
+	await button("Interrupt").waitFor();
+	assert.equal(await button("Steer current turn").count(), Number(before));
+	await capture(prefix + "more");
+	await back();
+	await field.focus();
+	await field.press("End");
+	await field.press("Shift+ArrowLeft");
+	await page.evaluate(() => window.fromDesktop());
+	const list = button(/^Show 3 queued messages/);
+	await (before ? pane.getByText("Check the map legend.") : list).waitFor();
+	for (const [w, h, scale] of [[351, 758, 1], [692, 716, 1], [692, 457, 1], [351, 425, 1], [351, 275, 1.4]]) {
+		await resize(w, h, scale);
+		await capture(prefix + "queue-" + w + "x" + h);
+		if (before) continue;
+		await reach(list, button("Steer"), field, button("Attach files"), button("Queue message"));
+		assert.equal(await pane.locator("article.human").filter({ hasText: /western route|map legend/ }).count(), 0);
+		assert.deepEqual(await field.evaluate(el => [el.value, el === document.activeElement, el.selectionStart, el.selectionEnd]),
+			[draft, true, draft.length - 1, draft.length]);
+		const strip = await page.locator(".queued-replies").boundingBox();
+		assert.equal(strip.height, 48);
+		assert.equal(strip.y + strip.height, (await page.locator(".reply").boundingBox()).y);
+		console.log("Queue", w, h, "strip", strip.height, "reading", (await pane.boundingBox()).height);
+	}
+	if (before) return;
+	await list.tap();
+	const sheet = page.locator("dialog[open] .sheet-body");
+	await sheet.hover();
+	await page.mouse.wheel(0, 600);
+	await page.waitForFunction(() => document.querySelector("dialog[open] .sheet-body").scrollTop > 0);
+	await back();
+	await resize(351, 758);
+	await button("More").tap();
+	await button("Appearance").tap();
+	await page.getByLabel("Light").check();
+	await back();
+	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+	await pane.hover();
+	await page.mouse.wheel(0, -400);
+	await button("Jump to latest").waitFor();
+	await reach(list, button("Jump to latest"));
+	await button("Attach files").tap();
+	const files = button(/^2 files/);
+	await files.waitFor();
+	await reach(files, field, list, button("Steer"));
+	await capture("after-attachments");
+	await resize(351, 425, 1.4);
+	await reach(files, field, list, button("Steer"), button("Jump to latest"));
+	await resize(351, 758);
+	await button("Jump to latest").tap();
+	await list.tap();
+	await capture("after-list");
+	await button("Steer through message 2").tap();
+	const review = page.getByRole("dialog");
+	assert.match(await review.innerText(), /Codex[\s\S]*western route[\s\S]*ford is closed[\s\S]*sign.jpg[\s\S]*photo/);
+	assert.doesNotMatch(await review.innerText(), /map legend/);
+	await capture("after-prefix");
+	await page.keyboard.press("Escape");
+	await button("Steer through message 2").tap();
+	await button("Steer 2 messages").tap();
+	await button("Show 1 queued message · Check the map legend.").waitFor();
+	await pane.getByText("Include a photo of the sign.").waitFor();
+	await pane.getByText("sign.jpg · Saved on host").waitFor();
+	await pane.getByText("The ford is closed.").waitFor();
+	await button("Steer").tap();
+	await pane.getByText("Check the map legend.").waitFor();
+	assert.equal(await page.locator(".queued-replies").count(), 0);
+	assert.deepEqual(await page.evaluate(() => window.chatWrites.map(({ op, args }) => [op, args.turnId, args.text])),
+		[["sendSessionConversationMessage", undefined, "Use the western route."],
+			["promoteQueuedSessionConversationTurn", "desktop", undefined], ["promoteQueuedSessionConversationTurn", "later", undefined]]);
+	assert.equal(await field.inputValue(), draft);
+	await reach(files, field, button("Queue message"));
+	await capture("after-delivery");
 }

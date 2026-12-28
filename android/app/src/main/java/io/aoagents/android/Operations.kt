@@ -377,6 +377,7 @@ internal class Operation private constructor(
                     require(limit <= 24)
                     val url = route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
                         .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
+                        .addQueryParameter("steerSummaries", "true")
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     Operation(url.build())
                 }
@@ -566,6 +567,25 @@ internal class Operation private constructor(
                     Operation(route("projects/${scope.project}/work-queue/items$suffix"),
                         upload = Upload(payload, selected, retained, true), edit = edit)
                 }
+                "promoteQueuedSessionConversationTurn" -> {
+                    fields("sessionId", "turnId", "body")
+                    val source = args.identifier("turnId")
+                    val body = args["body"] as Map<*, *>
+                    require(body.keys == setOf("conversationId", "activeTurnId", "providerTurnId", "prefix"))
+                    for (key in listOf("conversationId", "activeTurnId", "providerTurnId"))
+                        require(body.text(key).length in 1..512 && body.text(key).isNotBlank())
+                    val prefix = (body["prefix"] as List<*>).map {
+                        val item = it as Map<*, *>
+                        require(item.keys == setOf("turnId", "messageId", "revision"))
+                        item.identifier("turnId")
+                        require(item.text("messageId").length in 1..512)
+                        item + ("revision" to if (item["revision"] == 0.0) 0L else item.positive("revision"))
+                    }
+                    require(prefix.isNotEmpty() && prefix.last()["turnId"] == source)
+                    require(prefix.map { it["turnId"] }.distinct().size == prefix.size)
+                    val url = route("sessions/${args.identifier("sessionId")}/conversation/turns/$source/steer")
+                    Operation(url, json.toJson(body + ("prefix" to prefix)))
+                }
                 "interruptSessionConversationTurn" -> {
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/interrupt"), "", noContent = true)
@@ -577,6 +597,7 @@ internal class Operation private constructor(
                     else fields("sessionId", "text", "clientMessageId")
                     require(creationId.matches(args.text("clientMessageId")))
                     val recovery = "recoverOnly" in args
+                    if (steer) require(recovery)
                     if (recovery) require(args["recoverOnly"] == true && args.text("text").isEmpty())
                     else require(args.text("text").toByteArray().size in 1..102400)
                     val body = args.filterKeys { it != "sessionId" }.toMutableMap()

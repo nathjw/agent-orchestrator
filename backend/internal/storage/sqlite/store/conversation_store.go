@@ -3084,7 +3084,7 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 				return err
 			}
 			batch = append(batch, domain.QueuedTurn{
-				TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
+				TurnID: row.ID, MessageID: row.MessageID, Revision: row.Revision, Text: row.Text, ClientMessageID: row.ClientMessageID,
 				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName,
@@ -4726,6 +4726,9 @@ func (s *Store) loadConversationSnapshotRange(
 			snapshot.Activities = append(snapshot.Activities, activityToDomain(activityRows[i]))
 		}
 	}
+	if err := s.attachQueuedReferences(ctx, conversationID, snapshot.Turns); err != nil {
+		return ConversationSnapshot{}, err
+	}
 	if err := s.projectMessages(ctx, &snapshot); err != nil {
 		return ConversationSnapshot{}, fmt.Errorf("project messages: %w", err)
 	}
@@ -4858,6 +4861,9 @@ func (s *Store) LoadConversationSnapshot(
 	}
 	for _, row := range activityRows {
 		snapshot.Activities = append(snapshot.Activities, activityToDomain(row))
+	}
+	if err := s.attachQueuedReferences(ctx, conversationID, snapshot.Turns); err != nil {
+		return ConversationSnapshot{}, err
 	}
 	if err := s.projectMessages(ctx, &snapshot); err != nil {
 		return ConversationSnapshot{}, fmt.Errorf("project messages: %w", err)
@@ -5932,4 +5938,29 @@ func batchedDelivery(row gen.ListConversationBatchedTurnsInRangeRow) domain.Conv
 		DeliveredWithTurnID: row.PromotedToTurnID.String,
 		SteerActivityID:     row.BatchDeliverySteerID,
 	}
+}
+
+func (s *Store) attachQueuedReferences(ctx context.Context, conversationID string, turns []domain.ConversationTurn) error {
+	var queued map[string]*domain.ConversationTurn
+	for i := range turns {
+		if turns[i].State == domain.TurnStateQueued {
+			if queued == nil {
+				queued = make(map[string]*domain.ConversationTurn)
+			}
+			queued[turns[i].ID] = &turns[i]
+		}
+	}
+	if len(queued) == 0 {
+		return nil
+	}
+	refs, err := s.qr.SelectQueuedPromptReferences(ctx, conversationID)
+	if err != nil {
+		return fmt.Errorf("read queued prompts: %w", err)
+	}
+	for _, ref := range refs {
+		if turn := queued[ref.TurnID]; turn != nil {
+			turn.QueuedPrompt = &domain.QueuedPromptReference{MessageID: ref.MessageID, Revision: ref.Revision, Sequence: ref.Sequence}
+		}
+	}
+	return nil
 }

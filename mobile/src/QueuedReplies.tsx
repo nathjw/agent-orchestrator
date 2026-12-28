@@ -1,0 +1,209 @@
+import { useEffect, useRef, useState } from "react";
+import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import type { Echo } from "./Attachments";
+import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
+import { acceptsMessages, activeTurn, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
+import { Sheet } from "./Surface";
+import { useCommitView, useView, type Scope } from "./Workspace";
+
+type Entry = { turn: Turn; message?: Message };
+type Attempt = { source: string; active: string; provider: string; activity?: string };
+type Review = { client: PairedClient; target: string; body: Promotion };
+const changed = "The queue or running turn changed. Choose again.";
+const uncertain = "Steer unconfirmed. Check the conversation for guidance. Nothing will be retried.";
+
+function owned(m: Message) {
+	const p = m.presentation;
+	if (p?.direction === "incoming" && !p.embedded && ["agent_message", "agent_progress"].includes(p.metadata?.sourceKind ?? "")) return false;
+	return m.origin === "human" || m.origin === "automation" && m.authoredByUser;
+}
+
+export function queuedReplies(chat: ThreadSnapshot) {
+	const byTurn = new Map<string, Message>();
+	const turns = waitingTurns(chat);
+	const waiting = new Map(turns.map(t => [t.id, t]));
+	for (const m of [...chat.messages, ...(chat.offPage ?? [])]) {
+		const turn = m.turnId && waiting.get(m.turnId);
+		if (turn && m.role === "user" && (!turn.queuedPrompt || m.id === turn.queuedPrompt.messageId))
+			byTurn.set(turn.id, m);
+	}
+	const entries = turns.map(turn => ({ turn, message: byTurn.get(turn.id) }));
+	const hidden = new Set(entries.flatMap(({ message }) => message && owned(message) ? [message.id] : []));
+	return { entries, hidden };
+}
+
+// Include automation in a reviewed prefix even though it is never a
+// selectable source. Older daemons ignore the body, so require references.
+function reviewFor(chat: Conversation, count: number): Promotion | undefined {
+	const active = activeTurn(chat);
+	if (!active?.providerTurnId || !chat.capabilities?.includes("steer") || !acceptsMessages(chat)) return;
+	const prefix: Promotion["prefix"] = [];
+	for (const turn of waitingTurns(chat).slice(0, count)) {
+		const ref = turn.queuedPrompt;
+		if (!ref?.messageId || !Number.isSafeInteger(ref.revision) || ref.revision < 0) return;
+		prefix.push({ turnId: turn.id, messageId: ref.messageId, revision: ref.revision });
+	}
+	if (prefix.length === count) return { conversationId: chat.conversationId, activeTurnId: active.id,
+		providerTurnId: active.providerTurnId, prefix };
+	return undefined;
+}
+
+function refusal(error: unknown) {
+	if (!(error instanceof HostError)) return;
+	if (error.failure === "STALE") return changed;
+	if (error.body?.code === "CHAT_CONTROLLER_NOT_READY") return "The agent isn’t ready. Check the latest turn.";
+	if (error.body?.code === "UPDATE_IN_PROGRESS") return "Host update in progress. Check the queue after reconnecting.";
+	if (error.status === 501 || error.body?.code === "CHAT_STEER_UNSUPPORTED") return "This agent can’t take guidance.";
+	if (error.body?.code === "CHAT_UNSUPPORTED_STEER_CONTENT") return "This agent can’t steer these attachments. Leave them queued.";
+	if (error.body?.code === "CHAT_PROMOTION_UNCERTAIN") return;
+	if (error.body?.code === "CHAT_NO_ACTIVE_TURN") return "The running turn ended. Check the latest reply.";
+	if (error.body?.code === "CHAT_TURN_NOT_STEERABLE" || error.body?.code === "CHAT_PROVIDER_REFUSED")
+		return "This turn refused guidance. Check the queue.";
+	if (error.status === 401 || error.status === 403) return "Access expired. Reconnect to check the queue.";
+	if (error.status >= 400 && error.status < 500) return changed;
+	return undefined;
+}
+
+function Content({ message }: { message: Message }) {
+	const { body, attachments } = stagedAttachmentParts(message.text);
+	return <>
+		{message.content?.map((part, i) => part.type === "excerpt" ? <blockquote key={i}>{part.text}{part.comment && <small>{part.comment}</small>}</blockquote> :
+			<small key={i}>{part.fileReference?.path || part.name || part.mimeType || part.type} · Saved on host{part.fileReference?.comment && " · " + part.fileReference.comment}</small>)}
+		{body}
+		{attachments.map((path, i) => <small key={i}>{attachmentName(path)} · Saved on host</small>)}
+	</>;
+}
+
+interface Props {
+	client?: PairedClient; scope: FileScope; view: Scope; row: Session; lead: Session; target: string;
+	chat: ThreadSnapshot; entries: Entry[]; pending: Echo[]; enabled: boolean; eligible: boolean;
+	report: (value: string) => void;
+}
+
+export function QueuedReplies({ client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
+	const [open, show] = useState(false);
+	const [review, select] = useState<Review>();
+	const [attempt, save, current] = useView<Attempt | undefined>(view, "promotion", undefined);
+	const commit = useCommitView<Attempt>(view, "promotion");
+	const [posting, setPosting] = useState(false);
+	const request = useRef<AbortController | null>(null);
+	useEffect(() => () => request.current?.abort(), []);
+	const count = entries.length + pending.length;
+	const through = review?.body.prefix.length ?? 0;
+	const unknown = entries.findIndex(({ turn, message }) => !turn.queuedPrompt || !matchesPrompt(turn, message));
+	const valid = review && (unknown < 0 || unknown >= through) && client === review.client &&
+		eligible && target === review.target &&
+		JSON.stringify(review.body) === JSON.stringify(reviewFor(chat, through));
+	useEffect(() => {
+		if (review && !valid) { select(undefined); show(false); report(changed); }
+		if (!count) show(false);
+	}, [review, valid, count]);
+
+	// A lost HTTP reply is not permission to repeat the write. Only a
+	// matching activity or an acknowledged removal settles this receipt.
+	useEffect(() => {
+		if (!attempt || posting) return;
+		const destination = chat.turns.find(t => t.id === attempt.active);
+		const guidance = chat.activities.find(a => a.detail?.event === "steer" && a.detail.sourceTurnId === attempt.source);
+		const landed = guidance && guidance.turnId === attempt.active && destination?.providerTurnId === attempt.provider &&
+			(!attempt.activity || guidance.id === attempt.activity);
+		const gone = !entries.some(e => e.turn.id === attempt.source);
+		if (gone && (landed || attempt.activity && !guidance)) {
+			save(undefined);
+			report("");
+		} else if (!attempt.activity || guidance) {
+			report(uncertain);
+			if (gone && activeTurn(chat)?.id !== attempt.active) save(undefined);
+		}
+	}, [attempt, posting, chat]);
+
+	const unavailable = !client || client.signal.aborted ? "Offline · Reconnect to steer." :
+		!chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
+		!activeTurn(chat)?.providerTurnId ? "No confirmed running turn." : !eligible ? "Steer unavailable. Check the task status." : "";
+	// A single native image supplies no steer text. File references, excerpts
+	// and a reviewed multi-message batch are formatted by the host.
+	const first = entries[0] && matchesPrompt(entries[0].turn, entries[0].message) ? entries[0].message : undefined;
+	const needsText = first && !first.text.trim() && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
+	const blocked = !enabled || posting || !!attempt;
+	function allowed(i: number) {
+		const message = entries[i]?.message;
+		return !(i === 0 && needsText) && !unavailable && (unknown < 0 || i < unknown) && !!message && owned(message);
+	}
+	async function promote(body: Promotion) {
+		if (!client || blocked || current() || request.current || !allowed(body.prefix.length - 1)) return;
+		const controller = new AbortController();
+		request.current = controller;
+		setPosting(true);
+		select(undefined);
+		show(false);
+		report("");
+		const version = client.version;
+		const source = body.prefix.at(-1)!.turnId;
+		const receipt = { source, active: body.activeTurnId, provider: body.providerTurnId };
+		let submitted = false;
+		try {
+			const fresh = await checkDestination(client, scope, controller.signal, chat, lead, row);
+			if (fresh.harness !== chat.harness || JSON.stringify(reviewFor(fresh, body.prefix.length)) !== JSON.stringify(body)) {
+				report(changed);
+				return;
+			}
+			await commit(receipt, controller.signal);
+			if (controller.signal.aborted) return;
+			submitted = true;
+			const { body: result } = await client.write("promoteQueuedSessionConversationTurn",
+				{ sessionId: scope.owner, turnId: source, body }, version, controller.signal);
+			if (result.sourceTurnId !== source || result.providerTurnId !== receipt.provider ||
+				typeof result.activityId !== "string" || !result.activityId.trim()) throw new Error("Unconfirmed");
+			save({ ...receipt, activity: result.activityId });
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			const reason = refusal(error);
+			if (submitted && reason) save(undefined);
+			report(reason ?? (submitted ? uncertain : "Couldn’t verify or save the queue. Steer wasn’t sent."));
+		} finally {
+			request.current = null;
+			setPosting(false);
+			if (!client.signal.aborted) client.invalidate();
+		}
+	}
+	function choose(n: number) {
+		const body = reviewFor(chat, n);
+		if (!body || !client || blocked) return;
+		if (n === 1) void promote(body);
+		else select({ body, client, target });
+	}
+	if (!count || !pending.length && entries.every(e => e.message && !owned(e.message))) return null;
+	const parts = first && stagedAttachmentParts(first.text);
+	const preview = (first ? parts?.body || parts?.attachments.map(attachmentName).join(", ") || first.content?.[0]?.name || "Attachment" :
+		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
+	const label = count === 1 ? "Queued" : count + " queued";
+	const pendingLabel = pending.length ? " · Pending confirmation" : "";
+	return <>
+		<div className="queued-replies">
+			<button className="ghost" aria-label={"Show " + count + " queued " + (count === 1 ? "message" : "messages") + " · " + preview + pendingLabel}
+				onClick={() => show(true)}>
+				<strong>{label}</strong><span>{!!pending.length && <b role="status">Pending · </b>}{preview}</span>
+			</button>
+			{allowed(0) && <button key={entries[0].turn.id} className="ghost" disabled={blocked} onClick={() => choose(1)}>Steer</button>}
+		</div>
+		{open && <Sheet key={valid ? "review" : "list"} title={valid ? "Steer through message " + through : "Queued messages"}
+			close={() => valid ? select(undefined) : show(false)}>
+			{valid && <p>{target} will receive these {through} messages together, in order.</p>}
+			{!valid && (unavailable || unknown >= 0 || attempt) && <p role="status">{unavailable || (attempt ?
+				attempt.activity ? "Guidance accepted. Refreshing…" : uncertain : "Queue details unverified. Refresh or update the host before steering.")}</p>}
+			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
+				<section key={turn.id} className="queued-entry">
+					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
+					{message && matchesPrompt(turn, message) ? <Content message={message} /> : "Waiting for message details…"}
+					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}
+					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>
+						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}
+				</section>)}
+			{!valid && pending.map(echo => <section key={echo.id} className="queued-entry"><strong>Pending confirmation</strong>
+				{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
+				{echo.files?.map((name, i) => <small key={i}>{name}</small>)}</section>)}
+			{valid && <><button disabled={blocked} onClick={() => promote(review.body)}>Steer {through} messages</button>
+				<button className="secondary" onClick={() => select(undefined)}>Back</button></>}
+		</Sheet>}
+	</>;
+}

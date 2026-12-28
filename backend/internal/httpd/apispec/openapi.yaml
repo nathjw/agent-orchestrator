@@ -10268,6 +10268,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Return guidance receipts and attachment summaries without embedded
+          attachments or provider replay input.
+        in: query
+        name: steerSummaries
+        schema:
+          description: Return guidance receipts and attachment summaries without embedded
+            attachments or provider replay input.
+          type:
+          - "null"
+          - boolean
       - description: Read items older than this conversation sequence. Omit for the
           newest page.
         in: query
@@ -12362,6 +12372,11 @@ paths:
           description: AO conversation turn identifier, from the snapshot's turns
             array.
           type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersPromoteQueuedTurnRequest'
       responses:
         "202":
           content:
@@ -20440,6 +20455,20 @@ components:
       required:
       - agents
       type: object
+    ChatReviewedPrompt:
+      properties:
+        messageId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        turnId:
+          type: string
+      required:
+      - turnId
+      - messageId
+      - revision
+      type: object
     ChatTurnCost:
       properties:
         amount:
@@ -21554,6 +21583,24 @@ components:
       - kind
       - title
       type: object
+    ControllersPromoteQueuedTurnRequest:
+      properties:
+        activeTurnId:
+          type: string
+        conversationId:
+          type: string
+        prefix:
+          items:
+            $ref: '#/components/schemas/ChatReviewedPrompt'
+          type: array
+        providerTurnId:
+          type: string
+      required:
+      - conversationId
+      - activeTurnId
+      - providerTurnId
+      - prefix
+      type: object
     ControllersRecoverTaskOperationRequest:
       properties:
         operationId:
@@ -22354,6 +22401,10 @@ components:
           - user_input
           - ao_action
           type: string
+        content:
+          items:
+            $ref: '#/components/schemas/ConversationContentSummaryResponse'
+          type: array
         createdAt:
           type: string
         detail:
@@ -23170,6 +23221,8 @@ components:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
           type: string
+        queuedPrompt:
+          $ref: '#/components/schemas/DomainQueuedPromptReference'
         requestedAt:
           type: string
         retryOfTurnId:
@@ -24358,6 +24411,21 @@ components:
       - references
       - deliveredAt
       - current
+      type: object
+    DomainQueuedPromptReference:
+      properties:
+        messageId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        sequence:
+          format: int64
+          type: integer
+      required:
+      - messageId
+      - revision
+      - sequence
       type: object
     DomainReviewLaunch:
       properties:

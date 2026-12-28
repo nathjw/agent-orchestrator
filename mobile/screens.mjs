@@ -252,7 +252,9 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 	assert.deepEqual(await selected(), [draft, 5, 8]);
 	assert.equal(await page.evaluate(() => sessionStorage.sent), undefined);
 	await send.tap();
-	await page.locator('[data-anchor="queued"]').getByText(draft, { exact: true }).waitFor();
+	await button("Show 1 queued message · " + draft).waitFor();
+	await button("Steer").waitFor();
+	assert.equal(await page.locator('[data-anchor="queued"]').count(), 0);
 	assert.equal(await page.evaluate(() => sessionStorage.sent), "1");
 	await page.waitForFunction(() => document.querySelector(".reply textarea")?.value === "");
 	assert.deepEqual(await page.evaluate(() => window.chatWrites.map(({ op, args }) => [op, args.sessionId, args.text])),

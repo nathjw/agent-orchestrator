@@ -7,7 +7,7 @@ import { checkNavigation } from "./navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { changesHost, checkChanges } from "./changes.mjs";
-import { chatHost, checkChat } from "./chat.mjs";
+import { chatHost, checkChat, checkQueued } from "./chat.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
@@ -38,7 +38,8 @@ try {
 	const menus = process.argv.includes("--menus");
 	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
-	const chat = screens || menus || navigation || budget || process.argv.includes("--chat");
+	const queued = process.argv.includes("--queued");
+	const chat = queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -258,7 +259,7 @@ try {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await button(/River Atlas/).click();

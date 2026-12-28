@@ -2,16 +2,21 @@ package chat_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
@@ -72,6 +77,9 @@ func (s *steerRecorder) Steer(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, steerCall{turnID: providerTurnID, msg: msg})
+	if strings.TrimSpace(msg.Text) == "" {
+		return ports.ChatTurnRef{}, errors.New("empty steer")
+	}
 	if s.err != nil {
 		return ports.ChatTurnRef{}, s.err
 	}
@@ -1327,5 +1335,124 @@ func TestSteerOrSendRefusalAndUncertaintyRemainBlockedAfterTurnEnds(t *testing.T
 				t.Fatal("restart redispatched receipt")
 			}
 		})
+	}
+}
+
+func TestAndroidReviewedPromotion(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	var ids []string
+	for i, text := range []string{"same", "same", "later"} {
+		h.advance(time.Millisecond)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: fmt.Sprintf("queued-%d", i), Origin: domain.MessageOriginHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, turn.ID)
+	}
+	read := func() chatsvc.PromotionReview {
+		snap, err := h.st.LoadConversationSnapshotPage(ctx, h.ctrl.ConversationID(), 0, 1)
+		if err != nil || !snap.HasMoreBefore {
+			t.Fatalf("page: %v, %v", snap.HasMoreBefore, err)
+		}
+		review := chatsvc.PromotionReview{ConversationID: h.ctrl.ConversationID()}
+		for _, turn := range snap.Turns {
+			if turn.State == domain.TurnStateRunning {
+				review.ActiveTurnID, review.ProviderTurnID = turn.ID, turn.ProviderTurnID
+			}
+			if turn.State == domain.TurnStateQueued {
+				ref := turn.QueuedPrompt
+				if ref == nil || ref.Sequence == 0 {
+					t.Fatal("missing off-page reference")
+				}
+				review.Prefix = append(review.Prefix, chatsvc.ReviewedPrompt{TurnID: turn.ID, MessageID: ref.MessageID, Revision: ref.Revision})
+				if turn.ID == ids[1] {
+					break
+				}
+			}
+		}
+		return review
+	}
+	reject := func(review chatsvc.PromotionReview) {
+		t.Helper()
+		if _, err := h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review); !errors.Is(err, chatsvc.ErrPromotionChanged) || len(provider.steers()) != 0 {
+			t.Fatalf("changed review: %v", err)
+		}
+	}
+	review := read()
+	wrong := review
+	wrong.ProviderTurnID = "other"
+	reject(wrong)
+	wrong = review
+	wrong.ActiveTurnID = ids[0]
+	reject(wrong)
+	if err := h.svc.ReorderQueuedTurns(ctx, testSession, []string{ids[2], ids[1], ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	reject(review)
+	review = read()
+	if err := h.svc.EditQueuedTurn(ctx, testSession, ids[2], chatsvc.QueuedMessageEdit{Text: "edited"}); err != nil {
+		t.Fatal(err)
+	}
+	reject(review)
+	review = read()
+	if len(review.Prefix) != 2 || review.Prefix[0].TurnID != ids[2] {
+		t.Fatal("incorrect delivery order")
+	}
+	result, err := h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review)
+	if err != nil || result.SourceTurnID != ids[1] || result.ProviderTurnID != review.ProviderTurnID || result.ActivityID == "" {
+		t.Fatalf("result %+v: %v", result, err)
+	}
+	if _, err = h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review); !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 {
+		t.Fatalf("provider calls %d", len(calls))
+	}
+	items := parseDeliveredBatch(t, calls[0].msg.Text)
+	if len(items) != 2 || items[0].Text != "edited" || items[1].Text != "same" {
+		t.Fatal("wrong batch")
+	}
+}
+
+func TestAndroidSteerSnapshot(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	data := base64.StdEncoding.EncodeToString(make([]byte, 500<<10))
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "Read the map", Origin: domain.MessageOriginHuman, ClientMessageID: "desktop", Content: []ports.ChatContent{{Type: "image", Name: "map.png", MIMEType: "image/png", Data: data}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID)
+	if err != nil || len(provider.steers()) != 1 {
+		t.Fatalf("promotion: %v", err)
+	}
+	router := chi.NewRouter()
+	controller := controllers.ConversationsController{Svc: h.svc}
+	router.Route("/api/v1", controller.Register)
+	read := func(query string) []byte {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sessions/"+string(testSession)+"/conversation?limit=1&outputLimit=1024"+query, nil))
+		if w.Code != 200 {
+			t.Fatalf("snapshot status %d", w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	mobile := read("&steerSummaries=true")
+	t.Logf("Android snapshot: %d bytes", len(mobile))
+	if len(mobile) > 524288 || strings.Contains(string(mobile), "providerInput") || strings.Contains(string(mobile), `"data"`) {
+		t.Fatalf("Android snapshot includes replay data (%d bytes)", len(mobile))
+	}
+	var snapshot controllers.ConversationSnapshotResponse
+	if err := json.Unmarshal(mobile, &snapshot); err != nil || len(snapshot.Activities) != 1 {
+		t.Fatalf("activity missing: %v", err)
+	}
+	a := snapshot.Activities[0]
+	if a.ID != result.ActivityID || a.Detail["sourceTurnId"] != turn.ID || a.Detail["clientMessageId"] != "desktop" || a.Detail["text"] != "Read the map" || len(a.Content) != 1 || a.Content[0].Name != "map.png" || a.Content[0].MIMEType != "image/png" {
+		t.Fatal("missing summary or receipt")
+	}
+	if strings.Count(string(read("")), data) != 2 {
+		t.Fatal("original replay content changed")
 	}
 }

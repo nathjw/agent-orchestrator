@@ -148,16 +148,40 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// PromoteQueuedTurnRequest is optional for bodyless Desktop calls. When
+// present the host must verify the reviewed prefix before steering.
+type PromoteQueuedTurnRequest chatsvc.PromotionReview
+
+type reviewedPromotionService interface {
+	PromoteReviewedTurn(context.Context, domain.SessionID, string, chatsvc.PromotionReview) (chatsvc.PromoteQueuedTurnResult, error)
+}
+
 func (c *ConversationsController) promoteQueuedTurn(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "POST", queuedTurnSteerPath)
 		return
 	}
-	result, err := c.Svc.PromoteQueuedTurn(
-		r.Context(),
-		domain.SessionID(chi.URLParam(r, "sessionId")),
-		chi.URLParam(r, "turnId"),
-	)
+	id, source := domain.SessionID(chi.URLParam(r, "sessionId")), chi.URLParam(r, "turnId")
+	var result chatsvc.PromoteQueuedTurnResult
+	var err error
+	if r.ContentLength == 0 {
+		result, err = c.Svc.PromoteQueuedTurn(r.Context(), id, source)
+	} else {
+		var req PromoteQueuedTurnRequest
+		if !decodeConversationBodyLimit(w, r, &req, 262144) {
+			return
+		}
+		if req.ActiveTurnID == "" || req.ProviderTurnID == "" || req.ConversationID == "" || len(req.Prefix) == 0 || req.Prefix[len(req.Prefix)-1].TurnID != source {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_BODY", "expected the active turn and reviewed queue prefix", nil)
+			return
+		}
+		svc, ok := c.Svc.(reviewedPromotionService)
+		if !ok {
+			apispec.NotImplemented(w, r, "POST", queuedTurnSteerPath)
+			return
+		}
+		result, err = svc.PromoteReviewedTurn(r.Context(), id, source, chatsvc.PromotionReview(req))
+	}
 	if err != nil {
 		writeQueuedTurnSteerError(w, r, err)
 		return
@@ -170,6 +194,8 @@ func (c *ConversationsController) promoteQueuedTurn(w http.ResponseWriter, r *ht
 
 func writeQueuedTurnSteerError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case errors.Is(err, chatsvc.ErrPromotionChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_PROMOTION_CHANGED", "the active turn or queued messages changed", nil)
 	case errors.Is(err, chatsvc.ErrTurnNotQueued):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_TURN_NOT_QUEUED", "that message is no longer queued", nil)

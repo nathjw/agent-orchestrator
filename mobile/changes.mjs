@@ -227,7 +227,8 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	}
 	assert.deepEqual(await selection(), [true, 22, 23]);
 	await button("More").click();
-	await button("Steer current turn").waitFor();
+	await button("Interrupt").waitFor();
+	assert.equal(await button("Steer current turn").count(), 0);
 	await back();
 	await editor.focus();
 	await metrics(false);

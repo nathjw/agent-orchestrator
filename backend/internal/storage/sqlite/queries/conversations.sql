@@ -1179,6 +1179,8 @@ LIMIT 1;
 
 -- name: SelectQueuedConversationBatch :many
 SELECT conversation_turns.id,
+       conversation_messages.id AS message_id,
+       conversation_messages.revision,
        conversation_messages.text,
        conversation_messages.client_message_id,
        conversation_messages.origin,
@@ -2322,3 +2324,11 @@ SET detail_json = json_set(detail_json, '$.state', 'sent', '$.acceptedAt', sqlc.
     status = 'completed', updated_at = sqlc.arg(at), revision = revision + 1
 WHERE id = sqlc.arg(id) AND json_extract(detail_json, '$.runtimeLaunchId') = sqlc.arg(launch)
   AND json_extract(detail_json, '$.state') <> 'sent';
+
+-- Page snapshots include all live turns, even when their prompts are outside
+-- the timeline window. Read lightweight references without attachment data.
+-- name: SelectQueuedPromptReferences :many
+SELECT t.id AS turn_id, m.id AS message_id, m.revision, m.sequence
+FROM conversation_turns t
+JOIN conversation_messages m ON m.turn_id = t.id AND m.role = 'user'
+WHERE t.conversation_id = ? AND t.state = 'queued';

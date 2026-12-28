@@ -6702,6 +6702,12 @@ export interface components {
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
         };
+        ChatReviewedPrompt: {
+            messageId: string;
+            /** Format: int64 */
+            revision: number;
+            turnId: string;
+        };
         ChatTurnCost: {
             /** Format: double */
             amount: number;
@@ -7135,6 +7141,12 @@ export interface components {
             /** @description The tab's label. */
             title: string;
         };
+        ControllersPromoteQueuedTurnRequest: {
+            activeTurnId: string;
+            conversationId: string;
+            prefix: components["schemas"]["ChatReviewedPrompt"][];
+            providerTurnId: string;
+        };
         ControllersRecoverTaskOperationRequest: {
             operationId: string;
         };
@@ -7422,6 +7434,7 @@ export interface components {
         ConversationActivityResponse: {
             /** @enum {string} */
             activityKind: "command" | "file_change" | "plan" | "reasoning" | "approval" | "usage" | "error" | "system" | "mcp_tool" | "auto_review" | "user_input" | "ao_action";
+            content?: components["schemas"]["ConversationContentSummaryResponse"][];
             createdAt: string;
             detail?: {
                 [key: string]: unknown;
@@ -7740,6 +7753,7 @@ export interface components {
             id: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            queuedPrompt?: components["schemas"]["DomainQueuedPromptReference"];
             requestedAt: string;
             retryOfTurnId?: string;
             rolledBack?: boolean;
@@ -8203,6 +8217,13 @@ export interface components {
             summary: string;
             taskId: string;
             turnId?: string;
+        };
+        DomainQueuedPromptReference: {
+            messageId: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            sequence: number;
         };
         DomainReviewLaunch: {
             autoArchiveOnMerge?: null | boolean;
@@ -25115,6 +25136,8 @@ export interface operations {
     getSessionConversation: {
         parameters: {
             query?: {
+                /** @description Return guidance receipts and attachment summaries without embedded attachments or provider replay input. */
+                steerSummaries?: null | boolean;
                 /** @description Read items older than this conversation sequence. Omit for the newest page. */
                 beforeSequence?: null | number;
                 /** @description Maximum messages to return; tool activity between them comes along without counting. Defaults to 200. */
@@ -27475,7 +27498,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersPromoteQueuedTurnRequest"];
+            };
+        };
         responses: {
             /** @description Accepted */
             202: {

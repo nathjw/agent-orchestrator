@@ -3533,9 +3533,11 @@ type CompactConversationResponse struct {
 
 // ConversationTurnResponse is one request and the work that followed it.
 type ConversationTurnResponse struct {
-	ID             string `json:"id"`
-	State          string `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
-	ProviderTurnID string `json:"providerTurnId,omitempty"`
+	// QueuedPrompt also signals support for checked prefix promotion.
+	QueuedPrompt   *domain.QueuedPromptReference `json:"queuedPrompt,omitempty"`
+	ID             string                        `json:"id"`
+	State          string                        `json:"state" enum:"queued,running,completed,recovered,interrupted,failed,cancelled"`
+	ProviderTurnID string                        `json:"providerTurnId,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
@@ -3680,12 +3682,14 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
-	Presentation *domain.MessagePresentation `json:"presentation,omitempty"`
-	Kind         string                      `json:"kind" enum:"activity"`
-	ID           string                      `json:"id"`
-	TurnID       string                      `json:"turnId,omitempty"`
-	Sequence     int64                       `json:"sequence"`
-	Revision     int64                       `json:"revision"`
+	// Content contains display-only steer attachments when steerSummaries is requested.
+	Content      []ConversationContentSummaryResponse `json:"content,omitempty"`
+	Presentation *domain.MessagePresentation          `json:"presentation,omitempty"`
+	Kind         string                               `json:"kind" enum:"activity"`
+	ID           string                               `json:"id"`
+	TurnID       string                               `json:"turnId,omitempty"`
+	Sequence     int64                                `json:"sequence"`
+	Revision     int64                                `json:"revision"`
 	// ActivityKind discriminates the payload in Detail.
 	//
 	// mcp_tool is not command: an MCP call has a server, a tool name, structured

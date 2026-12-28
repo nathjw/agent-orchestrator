@@ -129,6 +129,7 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
@@ -542,17 +543,27 @@ reply**. Enter inserts a newline. Ctrl+Enter or Command+Enter submits an ordinar
 message, which can queue behind a running turn. While offline you can keep
 editing. Reconnecting never submits a draft.
 
-**More → Steer current turn** delivers guidance and eligible queued messages
-to the running agent now. Quotes require ordinary send. **More → Interrupt**
-cancels the turn and messages queued behind it. Both actions require confirmation
-and affect messages queued on other devices. Agent questions use a separate
+While messages wait above the reply field, tap the count for the full queue.
+**Steer** promotes the first queued reply into the running turn. For a later
+reply, **Steer through message N** shows the recipient and the whole prefix
+for confirmation, including any earlier messages from Desktop. An older
+host without checked promotion can still display queued messages. Unconfirmed
+guidance is never retried automatically. **Check guidance receipt** only
+looks up an outstanding direct steer from an earlier phone version. If the
+host has no receipt, choose **Start separate reply** and edit the draft to
+send a new message. The old receipt stays available in **More**. A native
+image without text stays queued for normal delivery when sent on its own.
+
+**More → Interrupt** asks before stopping the turn and cancelling messages
+queued behind it, including those from other devices. Agent questions use a separate
 answer draft. **Review answer** shows the selected responses before **Send answer**.
 If an interrupt is unconfirmed, **Retry interrupt** rechecks the active turn
 before submitting. A missing acknowledgement never triggers a background retry.
 Earlier phone drafts saved without a conversation ID are available to copy
 within the same task instance. Reattach files manually.
 
-The production browser check with `--chat` uses synthetic messages, simulated
+Use `--queued` with the production browser fixture for matched queue, review,
+fold and delivery checks. The production browser check with `--chat` uses synthetic messages, simulated
 live revisions, 64 expanded steps, a wide table, file selections and an isolated
 preview. The `--navigation` and `--team` journeys measure the visible conversation
 after clipping and hit-test the edges. Use `--baseline` with those journeys and
