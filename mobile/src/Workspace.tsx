@@ -550,7 +550,12 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		}
 		function remember() {
 			const y = top();
-			const row = firstVisible(y);
+			// Tab can cross columns without scrolling. Preserve the focused
+			// card or lane header on a fold until the reader scrolls past it.
+			const focused = ordered === "groups" && pane.contains(document.activeElement)
+				? document.activeElement?.closest<HTMLElement>("[data-anchor]") : undefined;
+			const box = focused?.getBoundingClientRect();
+			const row = box && box.top >= y && box.bottom <= y + pane.clientHeight ? focused : firstVisible(y);
 			const next = { item: row?.dataset.anchor, sequence: Number(row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
@@ -579,11 +584,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			restore();
 		});
 		mutations.observe(pane, { childList: true, subtree: true, characterData: true,
-			...(follow && { attributeFilter: ["data-anchor"] }) });
+			...(follow && { attributeFilter: ["data-anchor"] }),
+			...(ordered === "groups" && { attributeFilter: ["style"] }) });
+		if (ordered === "groups") pane.addEventListener("focusin", remember);
 		pane.addEventListener("scroll", save);
 		return () => {
 			observer?.disconnect();
 			mutations.disconnect();
+			pane.removeEventListener("focusin", remember);
 			pane.removeEventListener("scroll", save);
 			pane.removeEventListener("click", hold, true);
 			document.removeEventListener("selectionchange", hold);

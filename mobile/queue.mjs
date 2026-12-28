@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { settle } from "./screen-space.mjs";
 
 // Isolated data port for the production bundle. No credentials or daemon.
 export function queueHost({ editor, management }) {
@@ -444,6 +445,11 @@ async function checkBrowse({ page, button, before, capture, back }) {
 		await button("More").click();
 		await button("Refresh queue").click();
 	}
+	if (!before) {
+		await checkUneven({ page, button, back, capture, refresh, resize });
+		await page.reload();
+		await button("Build lane options").waitFor();
+	}
 	async function measure(name, ids) {
 		for (const [width, height] of sizes) {
 			await resize(width, height);
@@ -579,4 +585,188 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	assert.equal(await lanes.count(), 0);
 	await capture("empty-queue");
 	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.editorLab.writes, window.editorLab.laneWrites]), [[], [], []]);
+}
+
+async function checkUneven({ page, button, back, capture, refresh, resize }) {
+	const lanes = page.locator(".queue-lane");
+	const android = [
+		"Protect large unsent drafts across reloads, folds and upgrades",
+		"Save lane changes atomically and show conflicts with Desktop",
+		"Serve a saved queue attachment for the exact reviewed item revision",
+		"Open saved queue files from the brief, editor and review",
+		"Replace stacked navigation with one adaptive header and a drawer",
+		"Open tasks in context and put views, team and controls within reach",
+		"Give Chat the screen and keep replies usable while agents work",
+		"Fill the queue with work items and show lane management on demand",
+		"Lead with the formatted brief and keep queue actions close",
+		"Make Tasks and Inbox quick to scan, search and resume",
+		"Make the queue editor a writing surface with a separate review",
+		"Use the shared brief editor for task and workflow launch",
+		"Keep workflow evidence beside decisions and lead with Planning results",
+		"Give diffs and file previews the full reading area or a useful companion",
+		"Simplify projects, host switching, preferences and workspace tools",
+		"Enforce screen space, accessibility and fold continuity in PR checks",
+	];
+	await page.evaluate(titles => {
+		const { items, lanes, proposal } = window.editorLab;
+		items.length = 0;
+		lanes[0].name = "Platform";
+		Object.assign(lanes[1], { name: "Android", paused: false });
+		const add = (laneId, id, title, position, extra) => items.push({
+			...proposal, dependencies: [], raisedByAgent: undefined, laneId, id, title, promptPreview: title, position, ...extra,
+		});
+		add("lane-0", "verify", "Verify the latest desktop build", 1, { state: "in_progress", phase: "running",
+			leadSessionId: "river-200", taskType: "planning", parallelisable: true, draft: false });
+		titles.forEach((title, i) => add("lane-1", "android-" + i, title, i + 1, { draft: i >= 8 }));
+		add("lane-2", "picker", "Review the new project picker", 1, { draft: true });
+		add("lane-2", "theme", "Check light theme contrast", 2, { draft: true });
+	}, android);
+	for (const mirrored of [false, true]) {
+		if (mirrored) await page.evaluate(() => {
+			const { lanes } = window.editorLab;
+			lanes[0].position = 1;
+			lanes[1].position = 0;
+		});
+		await refresh();
+		await lanes.first().getByText(mirrored ? "Android" : "Platform", { exact: true }).waitFor();
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await resize(width, height);
+			// Measure before any clicks, focus or Playwright scrolling.
+			const bounds = await laneBounds(lanes, width === 692 ? 2 : 1);
+			assert.deepEqual(bounds.map(lane => lane.name),
+				mirrored ? ["Android", "Platform", "Design"] : ["Platform", "Android", "Design"]);
+			const [platform, mobile, design] = mirrored ? [bounds[1], bounds[0], bounds[2]] : bounds;
+			assert.deepEqual(platform.ids, ["verify"]);
+			assert.deepEqual(mobile.ids, android.map((_, i) => "android-" + i));
+			assert.deepEqual(design.ids, ["picker", "theme"]);
+			assert.equal(await lanes.getByText("Awaiting host admission", { exact: true }).count(), 8);
+			assert.equal(await page.locator("header:visible").count(), 1);
+			assert.equal(bounds[0].top, 52);
+			assert.ok(bounds[0].first <= 120 && bounds[0].hit);
+			if (width === 692) {
+				assert.equal(design.left, platform.left);
+				assert.equal(design.top, platform.bottom);
+				assert.ok(design.bottom < mobile.bottom && design.bottom <= height);
+				assert.ok(platform.hit && mobile.hit && design.hit);
+			}
+			console.log("Queue", width, bounds.map(({ left, top, width, bottom }) => ({ left, top, width, bottom })));
+			await capture("after-" + (mirrored ? "16-1-2" : "1-16-2") + "-" + width);
+		}
+	}
+	await button("Focus Design").click();
+	assert.ok((await lanes.boundingBox()).width >= 650);
+	await back();
+	await button("Focus Android").waitFor();
+	const row = id => page.locator('.queue-row[data-anchor="' + id + '"]');
+	const focused = el => el.evaluate(node => node === document.activeElement);
+	// Tab follows the host even when the next lane starts higher up.
+	await row("android-15").focus();
+	for (const name of ["Focus Platform", "Platform lane options", /Verify the latest desktop build/, "Focus Design",
+		"Design lane options", /Review the new project picker/]) {
+		await page.keyboard.press("Tab");
+		assert.ok(await focused(button(name)), String(name));
+	}
+	const picker = row("picker");
+	for (const size of [[351, 758], [692, 716]]) {
+		await resize(...size);
+		assert.ok(await focused(picker));
+		const box = await picker.boundingBox();
+		assert.ok(box.y >= 52 && box.y + box.height <= size[1], "Keep focused Design card visible");
+	}
+	const lower = row("android-10");
+	await settle(page);
+	const reads = await page.evaluate(() => window.calls.length);
+	await lower.evaluate(el => el.scrollIntoView({ block: "center" }));
+	await settle(page);
+	assert.equal(await page.evaluate(() => window.calls.length), reads);
+	const top = (await lower.boundingBox()).y;
+	await lower.click();
+	await button("Back to lanes").waitFor();
+	await back();
+	for (const size of [[692, 716], [351, 758], [692, 716]]) {
+		await resize(...size);
+		assert.ok(await focused(lower));
+		assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2);
+	}
+	// Insert above the saved row and grow the other column beyond it.
+	await page.evaluate(() => {
+		const { lanes, items } = window.editorLab;
+		items.push({ ...items[1], id: "new", position: 0 });
+		for (let i = 0; i < 32; i++) items.push({ ...items[1], laneId: "lane-0", id: "later-" + i, position: i + 2 });
+		lanes.push({ ...lanes[2], name: "Checks", id: "checks", position: 3, paused: true });
+		items.push({ ...items[1], laneId: "checks", id: "check" });
+		window.change();
+	});
+	await button("Checks lane options").waitFor();
+	await settle(page);
+	assert.ok(await focused(lower));
+	assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2);
+	await laneBounds(lanes, 2);
+	await button("Search").click();
+	await page.getByLabel("Search lanes").fill("android-10");
+	await settle(page);
+	assert.equal(await lanes.count(), 1);
+	assert.ok((await lower.boundingBox()).width >= 650);
+	await button("Clear search").click();
+	await page.keyboard.press("Escape");
+	await settle(page);
+	assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2, "Restore the matching card after search");
+	await button(/Show more/).click();
+	await row("later-31").waitFor();
+	await settle(page);
+	await laneBounds(lanes, 2);
+	await resize(692, 716, 1.4);
+	await laneBounds(lanes, 1);
+	await resize(692, 716);
+	// Equal-height groups must restart in the leading column.
+	await page.evaluate(() => {
+		const { items, lanes } = window.editorLab;
+		const sample = items.find(item => item.id === "picker");
+		items.splice(0, items.length, ...lanes.map(lane => ({
+			...sample, laneId: lane.id, title: "Test " + lane.name, id: "tie-" + lane.id,
+		})));
+	});
+	await refresh();
+	await row("tie-checks").waitFor();
+	await settle(page);
+	const tied = await laneBounds(lanes, 2);
+	assert.equal(tied[0].bottom, tied[1].bottom);
+	assert.equal(tied[2].left, tied[0].left);
+	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.editorLab.writes, window.editorLab.laneWrites]), [[], [], []]);
+	await page.locator(".reading:visible").evaluate(el => { el.scrollTop = 0; });
+	await settle(page);
+}
+
+async function laneBounds(lanes, columns) {
+	const bounds = await lanes.evaluateAll(nodes => nodes.map(node => {
+		const { left, top, width, bottom, right } = node.getBoundingClientRect();
+		const pane = node.closest(".reading");
+		const buttons = [...node.querySelectorAll("button")];
+		const rows = [...node.querySelectorAll(".queue-row")];
+		const hit = buttons.slice(0, 4).every(button => {
+			const r = button.getBoundingClientRect();
+			return [r.left + 5, r.right - 5].every(x => [r.top + 5, r.bottom - 5].every(y =>
+				button.contains(document.elementFromPoint(x, y))));
+		});
+		let end = node.querySelector(".queue-bar").getBoundingClientRect().bottom;
+		const fits = left >= 0 && right <= innerWidth && pane.scrollWidth <= pane.clientWidth && buttons.every(button => {
+			const r = button.getBoundingClientRect();
+			return r.width >= 48 && r.height >= 48 && r.left >= left && r.right <= right;
+		}) && rows.every(row => {
+			const r = row.getBoundingClientRect(), start = end;
+			end = r.bottom;
+			return r.top >= start && end <= bottom;
+		});
+		return { name: node.querySelector("[role=heading]").textContent, left, top, width, bottom, hit, fits,
+			first: rows[0].getBoundingClientRect().top, ids: rows.map(row => row.dataset.anchor) };
+	}));
+	const ends = Array(columns).fill(bounds[0].top);
+	for (const lane of bounds) {
+		assert.ok(lane.fits && lane.width >= 310);
+		const column = ends.indexOf(Math.min(...ends));
+		assert.equal(lane.left, bounds[0].left + column * (bounds[0].width + 18));
+		assert.equal(lane.top, ends[column]);
+		ends[column] = lane.bottom;
+	}
+	return bounds;
 }

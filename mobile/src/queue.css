@@ -41,6 +41,11 @@
 .queue-row .task-status:not(.attention, .working) { color: var(--blue); }
 @container (min-width: 40rem) {
 	.queue-groups:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.queue-groups:has(> :nth-child(3)) > .queue-lane {
+		grid-row: 1;
+		grid-column: var(--lane-column, 1);
+		margin-top: var(--lane-top, 0);
+	}
 	.queue-lane:only-child .queue-copy, .queue-work > .queue-row .queue-copy {
 		display: grid; grid-template-columns: 3fr 2fr; align-items: center; gap: 1rem;
 	}
