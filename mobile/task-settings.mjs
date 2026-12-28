@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { coordinateTap, observeControl } from "./refresh.mjs";
+import { settle } from "./screen-space.mjs";
+
+export function settingsHost() {
+	const hosts = {};
+	window.writes = [];
+	window.settingsReply = ({ op, args, handle }, row, reply) => {
+		const lab = window.settings = hosts[handle] ??= {
+			reviews: {}, policy: { taskId: row.id, enabled: false, owner: "task", revision: 0, state: "off", reason: "Daemon Auto Merge is off" },
+		};
+		const { reviews, policy } = lab;
+		Object.assign(row, { taskType: "implementation", hasActiveTaskAgent: true,
+			taskEligibility: { implementationReview: true, autoMerge: true }, ...lab.task });
+		if (op.startsWith("set")) window.writes.push({ op, args, handle });
+		if (op === "getSessionConversation" && args.sessionId === row.id) {
+			const body = window.teamReply(op, args, row);
+			body.messages = Array.from({ length: 12 }, (_, i) => ({
+				...body.messages[0], id: "point-" + i, sequence: i + 1,
+				text: "Waypoint " + (i + 1) + " · Checked the crossing and marked the nearest access track.",
+			}));
+			body.latestSequence = body.activities[0].sequence = 13;
+			reply({ status: 200, body });
+		} else if (op === "getProjectWorkQueue" && policy.owner === "queue") {
+			reply({ status: 200, body: { queue: { projectId: row.projectId, revision: 10, running: false }, lanes: [],
+				items: [{ id: "survey", title: "Survey crossings", projectId: row.projectId, leadSessionId: row.id,
+					revision: 8, state: "completed", outcome: "cancelled", createdAt: row.createdAt }] } });
+		} else if (op === "getTaskAutoMerge") {
+			lab.read = args.sessionId;
+			reply(lab.unsupported ? { status: 501 } : { status: 200, body: policy });
+		} else if (op === "setTaskAutoMerge") {
+			if (lab.conflict) {
+				lab.conflict = false;
+				policy.revision++;
+			}
+			if (args.revision !== policy.revision || policy.owner === "queue")
+				reply({ status: 409, body: { code: "AUTO_MERGE_CONFLICT" } });
+			else {
+				Object.assign(policy, { enabled: args.enabled, revision: policy.revision + 1,
+					state: args.enabled ? "pending" : "off", reason: args.enabled ? "Waiting for tracked PRs" : "Daemon Auto Merge is off" });
+				reply(lab.drop ? { status: 502 } : { status: 200, body: policy });
+				lab.drop = false;
+			}
+		} else if (["getSession", "listTaskAgents", "setSessionAutoReview"].includes(op)) {
+			if (op === "setSessionAutoReview") reviews[args.sessionId] = args.enabled;
+			const body = window.teamReply(op === "listTaskAgents" ? op : "getSession", args, row);
+			for (const member of body.agents ?? [body.session]) member.autoReviewEnabled = reviews[member.id] ?? false;
+			reply({ status: 200, body });
+		} else return false;
+		return true;
+	};
+}
+
+export async function checkSettings({ page, button, before, capture, metrics, back }) {
+	const review = page.getByRole("switch", { name: "Auto Review" });
+	const merge = page.getByRole("switch", { name: "Auto Merge PRs" });
+	const field = page.getByRole("textbox", { name: /^Message / });
+	const open = async () => {
+		await button("More").tap();
+		await page.getByRole("dialog", { name: "More" }).getByRole("button", { name: "Task settings" }).tap();
+	};
+	const both = async (r, m) => {
+		for (const [name, enabled] of [["Auto Review", r], ["Auto Merge PRs", m]])
+			await page.getByRole("switch", { name, checked: enabled }).waitFor();
+	};
+	const select = async tab => { await button(/^Choose view/).tap(); await button(tab).tap(); };
+	const record = async name => {
+		for (const [width, height] of [[351, 758], [692, 716]]) {
+			await page.setViewportSize({ width, height });
+			await metrics(false);
+			await settle(page);
+			assert.equal(await page.locator("dialog[open] .sheet-body, .reading").evaluateAll(nodes =>
+				nodes.every(node => node.scrollWidth <= node.clientWidth + 1)), true);
+			await capture("settings-" + (before ? "before-" : "after-") + name + "-" + width);
+		}
+		await page.setViewportSize({ width: 351, height: 758 });
+		await metrics(false);
+	};
+	const lead = "river-200";
+	const task = button(/Survey creek crossings/);
+	const hold = op => page.evaluate(op => window.holdNext(op), op);
+	const held = op => page.waitForFunction(op => window.held.has(op), op);
+	const release = op => page.evaluate(op => window.held.get(op)(), op);
+	const writes = () => page.evaluate(() => window.writes);
+	await page.setViewportSize({ width: 351, height: 758 });
+	await button(/River Atlas/).tap();
+	await task.tap();
+	await field.fill("Keep this draft");
+	await field.evaluate(el => el.setSelectionRange(2, 7));
+	const anchor = () => page.getByRole("region", { name: "Conversation" }).evaluate(el => el.scrollTop);
+	await page.getByRole("region", { name: "Conversation" }).evaluate(el => { el.scrollTop = 145; });
+	await settle(page);
+	const top = await anchor();
+	assert.equal(top, 145);
+	await button("More").tap();
+	await record("menu");
+	if (before) await back();
+	else {
+		await button("Task settings").tap();
+		await both(false, false);
+		await record("off");
+		await page.setViewportSize({ width: 692, height: 716 });
+		await metrics(false, { vertical: true, start: 340, end: 352 });
+		for (const control of [merge, review]) {
+			const box = await control.boundingBox();
+			assert.ok(box.height >= 48 && (box.x >= 352 || box.x + box.width <= 340));
+		}
+		await page.setViewportSize({ width: 351, height: 758 });
+		await metrics(false);
+		await back();
+		assert.deepEqual(await field.evaluate(el => [el.value, el.selectionStart, el.selectionEnd, el === document.activeElement]),
+			["Keep this draft", 2, 7, true]);
+		assert.equal(await anchor(), top);
+	}
+	await select("Details");
+	await button("Put on hold").waitFor();
+	await record("details");
+	assert.deepEqual(await writes(), []);
+	if (before) return;
+	await button("Task settings").tap();
+	await both(false, false);
+	await review.focus();
+	await observeControl(review);
+	await hold("getTaskAutoMerge");
+	await page.evaluate(() => window.ordered("lab-0", "other"));
+	await held("getTaskAutoMerge");
+	await hold("setSessionAutoReview");
+	await coordinateTap(page, () => release("getTaskAutoMerge"));
+	await held("setSessionAutoReview");
+	assert.ok(await review.isDisabled() && await merge.isEnabled());
+	await review.evaluate(b => b.click());
+	await release("setSessionAutoReview");
+	await both(true, false);
+	await merge.focus();
+	await observeControl(merge);
+	await hold("getTaskAutoMerge");
+	await page.evaluate(() => window.ordered("lab-0", "other"));
+	await held("getTaskAutoMerge");
+	await coordinateTap(page, () => release("getTaskAutoMerge"));
+	await both(true, true);
+	await record("waiting");
+	await review.tap();
+	await both(false, true);
+	await merge.tap();
+	await both(false, false);
+	await back();
+	await open();
+	await both(false, false);
+	await back();
+	await back();
+	await select("Team");
+	await button(/Survey assistant ·/).tap();
+	await open();
+	await both(false, false);
+	assert.equal(await page.evaluate(() => window.settings.read), "field");
+	await review.tap();
+	await both(true, false);
+	await merge.tap();
+	await both(true, true);
+	await record("agent");
+	await back();
+	await open();
+	await both(true, true);
+	await page.evaluate(() => {
+		window.settings.reviews.field = false;
+		Object.assign(window.settings.policy, { revision: 4, state: "merged", reason: "All tracked PRs merged" });
+		window.settings.task = { taskCostLimitReached: true, prs: [{ number: 42, state: "merged", review: "approved" }] };
+		window.ordered("lab-0");
+	});
+	await both(false, true);
+	await page.locator(".task-settings .merged").waitFor();
+	await page.getByRole("dialog").getByText("Cost limit reached", { exact: true }).waitFor();
+	assert.ok(await review.isDisabled() && await merge.isEnabled());
+	await record("merged");
+	await merge.tap();
+	await both(false, false);
+	assert.ok(await merge.isDisabled());
+	await page.evaluate(() => {
+		window.settings.task.taskCostLimitReached = false;
+		window.settings.conflict = true;
+		window.ordered("lab-0");
+	});
+	await merge.tap();
+	await page.getByText(/Settings or access changed/).waitFor();
+	await both(false, false);
+	await page.evaluate(() => { window.settings.drop = true; });
+	await merge.tap();
+	await page.getByText(/Save unconfirmed/).waitFor();
+	await both(false, true);
+	await back();
+	await open();
+	await both(false, true);
+	await page.evaluate(() => {
+		Object.assign(window.settings.policy, { enabled: true, revision: 8, owner: "queue", state: "blocked", reason: "Queue paused" });
+		window.ordered("lab-0");
+	});
+	await page.getByText("Managed by work queue").waitFor();
+	await button("View queue item · Survey crossings").waitFor();
+	assert.ok(await merge.isDisabled() && await review.isEnabled());
+	await record("queue");
+	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+	await page.getByText("Waiting for verified task access.").waitFor();
+	await page.evaluate(() => {
+		delete sessionStorage.offline;
+		window.savedGeneration = "e".repeat(36);
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await both(false, true);
+	await page.getByText("Managed by work queue").waitFor();
+	const reviewWrite = (sessionId, enabled) => ({ op: "setSessionAutoReview", args: { sessionId, enabled } });
+	const mergeWrite = (revision, enabled) => ({ op: "setTaskAutoMerge", args: { sessionId: lead, revision, enabled } });
+	const expected = [reviewWrite(lead, true), mergeWrite(0, true), reviewWrite(lead, false), mergeWrite(1, false),
+		reviewWrite("field", true), mergeWrite(2, true), mergeWrite(4, false), mergeWrite(5, true), mergeWrite(6, true)];
+	assert.deepEqual(await writes(), expected.map(row => ({ ...row, handle: "a".repeat(36) })));
+	await hold("setSessionAutoReview");
+	await review.tap();
+	await held("setSessionAutoReview");
+	await page.evaluate(() => window.replaceHost());
+	await page.waitForFunction(() => window.requests.some(r => r.op === "listProjects" && r.handle.startsWith("c")));
+	await button(/River Atlas/).tap();
+	await task.tap();
+	await field.waitFor();
+	await open();
+	await both(false, false);
+	await release("setSessionAutoReview");
+	await settle(page);
+	await both(false, false);
+	assert.equal((await writes()).length, expected.length + 1);
+	await page.evaluate(() => { window.settings.unsupported = true; window.ordered("lab-0"); });
+	await page.getByText("Auto Merge unavailable").waitFor();
+	assert.equal(await merge.count(), 0);
+	assert.ok(await review.isEnabled());
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => !/^(get|list|events|setTaskAutoMerge|setSessionAutoReview)/.test(op))), []);
+	console.log("Task settings · cover and inner · session review, root merge, conflict, lost response and host switch");
+}

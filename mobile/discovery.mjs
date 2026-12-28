@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { changesHost, checkChanges } from "./changes.mjs";
 import { chatHost, checkChat, checkQueued } from "./chat.mjs";
+import { checkSettings, settingsHost } from "./task-settings.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch, checkMemories } from "./new-task.mjs";
 import { checkManagement } from "./management.mjs";
@@ -60,8 +61,10 @@ try {
 		await page.addInitScript(timeHost);
 	}
 	const chat = times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
-	const team = process.argv.includes("--team");
+	const settings = process.argv.includes("--task-settings");
+	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
+	if (settings) await page.addInitScript(settingsHost);
 	const memories = process.argv.includes("--memories");
 	const general = process.argv.includes("--general");
 	if (general) await page.addInitScript(generalHost);
@@ -258,6 +261,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
 			if (window.inboxReply?.(op, args, tasks, reply)) return;
@@ -333,6 +337,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (memories) {
 		await checkMemories({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (settings) {
+		await checkSettings({ page, button, before, capture, metrics, back });
 		assert.deepEqual(errors, []);
 	} else if (refresh) {
 		await (busy ? checkBusy : checkRefresh)({ page, button, before, capture, metrics, back });

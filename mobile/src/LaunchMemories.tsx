@@ -1,3 +1,4 @@
+import { SettingSwitch } from "./SettingSwitch";
 import type { components } from "../../frontend/src/api/schema";
 
 type Memories = components["schemas"]["SessionManagerLaunchMemories"];
@@ -24,10 +25,7 @@ export function MemorySwitch({ choice, enabled, change }: {
 	choice: MemoryChoice; enabled: boolean; change: (enabled: boolean) => void;
 }) {
 	return <div className="memory-choice" data-anchor="Use memories">
-		<button type="button" className="ghost" role="switch" aria-label="Use memories" aria-checked={enabled}
-			aria-description={choice.note} disabled={!choice.key && !enabled} onClick={() => change(!enabled)}>
-			Use memories <span aria-hidden="true" />
-		</button>
-		<small>{choice.note}</small>
+		<SettingSwitch label="Use memories" enabled={enabled} help={choice.note}
+			disabled={!choice.key && !enabled} change={change} />
 	</div>;
 }

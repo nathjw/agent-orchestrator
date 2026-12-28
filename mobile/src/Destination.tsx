@@ -11,6 +11,7 @@ import { useState } from "react";
 import { QueueEditor } from "./QueueEditor";
 import { useEvidence, type Artifact } from "./Evidence";
 import { Team } from "./Team";
+import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { TaskControls, Usage } from "./TaskControls";
 import { Changes } from "./Changes";
 import { NewChat } from "./NewChat";
@@ -23,7 +24,7 @@ import type { Host } from "./hosts";
 import type { Entry } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
-import { HeaderOptions, ScreenHeader, Views, connection } from "./Header";
+import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
 import type { Detail, Navigation, TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { ReadingPane, useAppearance, useView } from "./Workspace";
@@ -162,6 +163,9 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const query = useLive(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
 	const [copy, showCopy] = useState(false);
+	const { reply } = useChatMenu();
+	const [settings, showSettings] = useState<{ owner: string; reply?: HTMLTextAreaElement }>();
+	const owner = JSON.stringify([host.handle, project, key]);
 	const queue = useQueue(!!project && (target.tab === "Results" ||
 		!!query.value?.lead.queueOwned && ["Summary", "Details"].includes(target.tab)));
 	const related = queue?.view?.items.filter(i => i.leadSessionId === target.sessionId || i.raisedByAgent?.sessionId === row?.id && !!row);
@@ -220,6 +224,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		const go = keepSource ? nav.open : nav.replace;
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));
 	}
+	const configure = hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const tools = <>
 		<button className="ghost" onClick={() => showCopy(true)}>Copy task reference</button>
 		<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refreshIfIdle}>Refresh details</button>
@@ -234,8 +239,13 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				{row.taskParentId && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
 					Return to lead<small>{agent(lead)} · {lead.id}</small></button>}
 			</Views>
-			<HeaderOptions more>{tools}</HeaderOptions>
+			<HeaderOptions more>
+				{configure && <button className="ghost" onClick={configure}>Task settings</button>}
+				{tools}
+			</HeaderOptions>
 		</ScreenHeader>
+		{configure && <TaskSettings key={owner} open={settings?.owner === owner} reply={settings?.reply} close={() => showSettings(undefined)}
+			lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
 		{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
@@ -262,7 +272,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					{row.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
 				</>}
 				{fullView && target.tab === "Details" && <>
-					<TaskControls key={target.instance} lead={lead} client={client} stale={!query.verified} />
+					<TaskControls configure={configure} key={target.instance} lead={lead} client={client} stale={!query.verified} />
 					{lead.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
 					{lead.taskGroupId && <button className="secondary" onClick={() => nav.open({
 						kind: "settings", page: "usage", group: lead.taskGroupId,

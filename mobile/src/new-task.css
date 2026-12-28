@@ -26,11 +26,3 @@
 .published-entry small { line-height: 1.125rem; }
 
 .memory-choice { grid-column: 1 / -1; }
-.memory-choice .ghost { color: inherit; justify-content: space-between; width: 100%; padding: .25rem 0; }
-.memory-choice span {
-	flex: none; display: flex; padding: 3px; background: var(--muted-foreground);
-	width: 44px; border-radius: 1rem;
-}
-.memory-choice span::after { content: ""; width: 18px; height: 18px; background: var(--background); border-radius: 50%; }
-.memory-choice [aria-checked="true"] span { background: var(--blue); justify-content: flex-end; }
-.memory-choice [aria-checked="true"] span::after { background: var(--on-blue); }

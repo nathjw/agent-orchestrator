@@ -6,6 +6,7 @@ import { taskSummary } from "../lib/workflow-status";
 import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
+import { implementationTask } from "../../../../packages/product-ui/src/task-automation";
 import { TaskAutoMergeEditor } from "./TaskAutoMerge";
 import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
 import { TaskGroupEditor } from "./TaskGroups";
@@ -432,7 +433,7 @@ const SummaryView = memo(function SummaryView({
 	// Implementation policies also apply to future PRs. Standalone sessions keep Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID;
 	const showSessionControls = hasPRs || scratchpadSession || (
-		session.kind !== "orchestrator" && (!session.taskType || session.taskType === "implementation")
+		session.kind !== "orchestrator" && implementationTask(session.taskType)
 	);
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
@@ -536,7 +537,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<>{session.workflowRef && <WorkflowStatus session={session} hostId={hostId} task={workflow} />}{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
+			workers={<>{session.workflowRef && <WorkflowStatus session={session} hostId={hostId} task={workflow} />}{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{implementationTask(session.taskType) ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });
@@ -872,7 +873,7 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 
 	return (
 		<Section title="Session controls">
-			{(!session.taskType || session.taskType === "implementation") ? <><AutoInjectCIPolicyControl hostId={hostId} session={session} /><AutoInjectReviewPolicyControl hostId={hostId} session={session} /></> : null}
+			{implementationTask(session.taskType) ? <><AutoInjectCIPolicyControl hostId={hostId} session={session} /><AutoInjectReviewPolicyControl hostId={hostId} session={session} /></> : null}
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
 			) : session.taskType && session.taskType !== "implementation" ? null : (
@@ -2330,7 +2331,7 @@ function ReviewPanel({
 							))}
 						</>
 						: null}
-					{(!session.taskType || session.taskType === "implementation") ? <InspectorPolicyRow
+					{implementationTask(session.taskType) ? <InspectorPolicyRow
 						checked={autoReviewEnabled}
 						description="When enabled, PRs will get auto-reviewed. When disabled, you can manually trigger the reviews."
 						disabled={isAutoReviewSaving}

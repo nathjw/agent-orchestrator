@@ -233,7 +233,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{pin && <p>Base · {pin.base || "Unavailable"}</p>}
 			{summary && <>
 				<p>Mergeability · {[summary.mergeability?.state || "unknown", ...summary.mergeability?.reasons ?? []].join(" · ")}</p>
-				<p>Auto Review · {lead.autoReviewEnabled ? "On" : "Off"}</p>
+				<p>Auto Review · {typeof lead.autoReviewEnabled !== "boolean" ? "Unavailable" : lead.autoReviewEnabled ? "On" : "Off"}</p>
 			</>}
 			{pr && <ProviderLink pr={pr} client={client} />}
 		</Sheet>}

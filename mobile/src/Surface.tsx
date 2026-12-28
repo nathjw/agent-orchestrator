@@ -31,6 +31,7 @@ interface SheetProps {
 	title: string;
 	subtitle?: string;
 	returnAnchor?: string;
+	returnFocus?: HTMLElement;
 	tools?: ReactNode;
 	children: ReactNode;
 	actions?: ReactNode;
@@ -51,7 +52,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, pending = false, done, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, pending = false, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -68,7 +69,7 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 		// surface, since the same file can appear in several nested sheets.
 		const opener = returnAnchor && Array.from(dialog.parentElement!.querySelectorAll<HTMLElement>("[data-anchor]"))
 			.find(row => row.dataset.anchor === returnAnchor)?.querySelector("button");
-		const previous = opener || document.activeElement;
+		const previous = opener || returnFocus || document.activeElement;
 		const focused = navigation ? panelFocus(dialog) :
 			dialog.querySelector<HTMLElement>("[data-restore-focus]") ?? dialog.querySelector<HTMLElement>("h2");
 		const release = portal?.();

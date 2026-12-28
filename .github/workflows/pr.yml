@@ -120,6 +120,7 @@ jobs:
           node mobile/discovery.mjs --saved
           node mobile/discovery.mjs --changes
           node mobile/discovery.mjs --team
+          node mobile/discovery.mjs --task-settings
           node mobile/discovery.mjs --launch
           node mobile/discovery.mjs --general
           node mobile/discovery.mjs --memories
