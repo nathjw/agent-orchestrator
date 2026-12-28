@@ -40,6 +40,7 @@ import (
 type launchProvider struct {
 	ports.ChatDriver
 	ports.ChatConversation
+	preflight   func() error
 	beforeStart func(domain.SessionID) error
 	events      chan ports.ChatEvent
 	starts      chan ports.ChatStartConfig
@@ -62,6 +63,12 @@ func (p *launchProvider) Probe(context.Context) (ports.ChatCapabilities, error) 
 }
 func (*launchProvider) Capabilities() ports.ChatCapabilities {
 	return ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}
+}
+func (p *launchProvider) ValidateEnvironment(context.Context, map[string]string) error {
+	if p.preflight != nil {
+		return p.preflight()
+	}
+	return nil
 }
 func (p *launchProvider) Start(_ context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
 	if p.beforeStart != nil {

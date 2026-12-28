@@ -107,3 +107,23 @@ func (c AgentConfig) Validate() error {
 	}
 	return fmt.Errorf("invalid permissions %q: choose a supported permission mode", c.Permissions)
 }
+
+// WithRole applies project role settings. Model, effort and mode belong
+// to the selected harness. Permissions apply across harnesses.
+func (merged AgentConfig) WithRole(harness AgentHarness, role RoleOverride) AgentConfig {
+	override := role.AgentConfig
+	harnessMatches := role.Harness == "" || role.Harness == harness
+	if harnessMatches && override.Model != "" {
+		merged.Model = override.Model
+	}
+	if harnessMatches && override.Effort != "" {
+		merged.Effort = override.Effort
+	}
+	if harnessMatches && override.Mode != "" {
+		merged.Mode = override.Mode
+	}
+	if override.Permissions != "" {
+		merged.Permissions = override.Permissions
+	}
+	return merged
+}

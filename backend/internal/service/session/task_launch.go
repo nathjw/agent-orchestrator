@@ -68,9 +68,9 @@ func (s *Service) launchReceipt(ctx context.Context, project domain.ProjectID, r
 
 // Native automatic review uses the project roster for this worker. A selected
 // workflow panel resolves and checks its own proposed agents in ResolveWorkflow.
-func (s *Service) checkLaunchReviewers(ctx context.Context, project domain.ProjectConfig, worker domain.AgentHarness) error {
+func (s *Service) checkLaunchReviewers(ctx context.Context, reviewers []domain.ReviewerConfig) error {
 	seen := map[domain.ReviewerHarness]bool{}
-	for _, r := range append([]domain.ReviewerConfig{project.ResolveReviewer(worker)}, project.AdditionalReviewers...) {
+	for _, r := range reviewers {
 		if !r.Harness.IsKnown() || r.AgentConfig.Validate() != nil {
 			return apierr.Invalid("INVALID_REVIEW_SETTINGS", "Check the project reviewers before starting", nil)
 		}

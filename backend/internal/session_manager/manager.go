@@ -1139,7 +1139,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
-	reviewedAutomation, err := CheckLaunchDefaults(project, cfg)
+	checkedDefaults, reviewedAutomation, err := CheckLaunchDefaults(project, cfg)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -1414,6 +1414,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec = prep.record
 	} else {
 		seed := seedRecord(cfg, project.Config, m.clock())
+		seed.ExpectedLaunchDefaultsKey = checkedDefaults.Key
 		if mode == domain.SessionModeChat {
 			seed.Metadata.Model = cfg.AgentConfig.Model
 			seed.Metadata.Effort = cfg.AgentConfig.Effort
@@ -1545,6 +1546,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			}
 		}
 		seed := seedRecord(cfg, project.Config, m.clock())
+		seed.ExpectedLaunchDefaultsKey = checkedDefaults.Key
 		seed.ID = id
 		seed.Metadata.ArtifactDir = artifactDir
 		if mode == domain.SessionModeChat {
@@ -2749,32 +2751,8 @@ func roleConfigName(kind domain.SessionKind) string {
 	return "worker"
 }
 
-// effectiveAgentConfig merges the role override's agent config over the
-// project's base agent config; set override fields win.
-//
-// Model/Mode are inherited only when the launch harness matches the role's
-// configured harness — otherwise they were tuned for a different agent and
-// would leak a provider-specific alias onto the wrong harness. An empty role
-// harness means "not pinned" and always matches. Permissions is
-// harness-neutral and is always inherited.
 func effectiveAgentConfig(harness domain.AgentHarness, kind domain.SessionKind, cfg domain.ProjectConfig) ports.AgentConfig {
-	merged := cfg.AgentConfig
-	role := roleOverride(kind, cfg)
-	override := role.AgentConfig
-	harnessMatches := role.Harness == "" || role.Harness == harness
-	if harnessMatches && override.Model != "" {
-		merged.Model = override.Model
-	}
-	if harnessMatches && override.Effort != "" {
-		merged.Effort = override.Effort
-	}
-	if harnessMatches && override.Mode != "" {
-		merged.Mode = override.Mode
-	}
-	if override.Permissions != "" {
-		merged.Permissions = override.Permissions
-	}
-	return merged
+	return cfg.AgentConfig.WithRole(harness, roleOverride(kind, cfg))
 }
 
 // launchOptionsStore keeps a terminal session's launch choices; optional.

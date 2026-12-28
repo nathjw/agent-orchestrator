@@ -490,7 +490,7 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_WORKFLOW", err.Error(), nil)
 	}
 	cfg.WorkflowRef = selection.Ref
-	reviewedAutomation, err := sessionmanager.CheckLaunchDefaults(project, cfg)
+	checkedDefaults, reviewedAutomation, err := sessionmanager.CheckLaunchDefaults(project, cfg)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -499,7 +499,7 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 		automatic = reviewedAutomation && *cfg.AutoReviewOverride
 	}
 	if reviewedAutomation && automatic && cfg.WorkflowPanelKey == "" {
-		if err := s.checkLaunchReviewers(ctx, project.Config, cfg.Harness); err != nil {
+		if err := s.checkLaunchReviewers(ctx, checkedDefaults.Reviewers); err != nil {
 			return domain.SessionRecord{}, 0, 0, err
 		}
 	}

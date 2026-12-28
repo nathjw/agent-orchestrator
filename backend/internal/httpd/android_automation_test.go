@@ -61,12 +61,14 @@ func TestAndroidTaskAutomation(t *testing.T) {
 			previewBody := fmt.Sprintf(`{"operation":"preview","definition":{"ref":"ao.implementation@1"},"review":{"worker":"codex","autoReview":%t},"launch":{"taskType":"implementation","queued":false,"draft":false,"autoMerge":%t,"fileCount":1,"promptProvided":true}}`, effective, tc.merge)
 			require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/workflows", previewBody, 200)), &flow))
 			require.NotEmpty(t, flow.ReaderKey)
+			// Supply a branch so the synthetic provider only handles the worker
+			// conversation, without a separate branch-naming call.
 			body := func(review *bool, merge bool) string {
 				field := ""
 				if review != nil {
 					field = fmt.Sprintf(`"autoReview":%t,`, *review)
 				}
-				return fmt.Sprintf(`{"projectId":"lab","clientRequestId":"first","mode":"chat","harness":"codex","prompt":"Compare","taskType":"implementation","expectedLaunchKey":%q,"workflowReaderKey":%q,%s"autoMerge":%t,"attachments":[{"mimeType":"text/plain","data":"bm90ZXM="}]}`, key, flow.ReaderKey, field, merge)
+				return fmt.Sprintf(`{"projectId":"lab","clientRequestId":"first","branch":"lab-task","mode":"chat","harness":"codex","prompt":"Compare","taskType":"implementation","expectedLaunchKey":%q,"workflowReaderKey":%q,%s"autoMerge":%t,"attachments":[{"mimeType":"text/plain","data":"bm90ZXM="}]}`, key, flow.ReaderKey, field, merge)
 			}
 			original := body(tc.review, tc.merge)
 			changedReview := body(new(!effective), tc.merge)
@@ -92,6 +94,22 @@ func TestAndroidTaskAutomation(t *testing.T) {
 			rows, err := h.store.ListAllSessions(ctx)
 			require.NoError(t, err)
 			require.Empty(t, rows)
+			require.NoError(t, h.store.UpsertProject(ctx, project))
+			// Change the native reviewer after both preview and manager checks.
+			// No panel resolver runs for the built-in workflow.
+			changed := project
+			changed.Config.Reviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerDeepSeek}}
+			h.provider.preflight = func() error {
+				return h.store.UpsertProject(ctx, changed)
+			}
+			require.Contains(t, h.check(t, "sessions", original, 409), "TASK_CHANGED")
+			require.Empty(t, h.provider.starts)
+			require.Empty(t, h.provider.sends)
+			rows, err = h.store.ListAllSessions(ctx)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			require.Contains(t, h.check(t, "projects/lab/task-receipts/first", "", 200), `"sessionId":""`)
+			h.provider.preflight = nil
 			require.NoError(t, h.store.UpsertProject(ctx, project))
 			before, _, err := h.store.GetProject(ctx, "lab")
 			require.NoError(t, err)
