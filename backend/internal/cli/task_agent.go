@@ -68,7 +68,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			memories = preset.UseMemories
+			memories = preset.launchMemories()
 			harness, model, effort, approval = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
 		}
 		if cmd.Flags().Changed("use-memories") {

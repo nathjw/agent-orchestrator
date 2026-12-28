@@ -55,6 +55,7 @@ type systemPromptConfig struct {
 
 // Spawn resolves this before prepared-row promotion; restore reads saved policy.
 type promptTaskPolicy struct {
+	ExpectedMemoryKey string
 	UseMemories       bool
 	Harness           domain.AgentHarness
 	TaskType          domain.TaskType

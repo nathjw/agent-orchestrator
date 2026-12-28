@@ -5718,6 +5718,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -5772,6 +5778,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -9137,12 +9149,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -17463,6 +17487,115 @@ paths:
       summary: ""
       tags:
       - conversations
+  /api/v1/standalone/launch:
+    get:
+      operationId: getStandaloneLaunch
+      parameters:
+      - in: query
+        name: worker
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersStandaloneLaunchResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: List Chat harnesses and preview host memories for a standalone worker
+      tags:
+      - sessions
+  /api/v1/standalone/receipts/{clientRequestId}:
+    get:
+      operationId: getStandaloneReceipt
+      parameters:
+      - in: path
+        name: clientRequestId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskReceiptResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Look up a standalone Chat creation without starting work
+      tags:
+      - sessions
   /api/v1/system/install/{target}:
     get:
       operationId: getSystemInstallStatus
@@ -22222,6 +22355,21 @@ components:
           type: boolean
       required:
       - enabled
+      type: object
+    ControllersStandaloneLaunchResponse:
+      properties:
+        chatHarnesses:
+          items:
+            type: string
+          type: array
+        memories:
+          $ref: '#/components/schemas/SessionManagerLaunchMemories'
+        worker:
+          type: string
+      required:
+      - chatHarnesses
+      - worker
+      - memories
       type: object
     ControllersSwitchToImplementationRequest:
       properties:
@@ -28402,6 +28550,25 @@ components:
       - supported
       - targetMode
       type: object
+    SessionManagerLaunchMemories:
+      properties:
+        key:
+          type: string
+        source:
+          enum:
+          - host
+          - project
+          type: string
+        status:
+          enum:
+          - available
+          - unconfigured
+          - unsupported
+          - unavailable
+          type: string
+      required:
+      - status
+      type: object
     SessionManagerTaskLaunchDefaults:
       properties:
         autoReview:
@@ -28412,6 +28579,8 @@ components:
           type: string
         key:
           type: string
+        memories:
+          $ref: '#/components/schemas/SessionManagerLaunchMemories'
         projectId:
           type: string
         reviewers:
@@ -30141,6 +30310,10 @@ components:
         expectedLaunchKey:
           description: Require the reviewed project worker and review defaults at
             launch.
+          type: string
+        expectedMemoryKey:
+          description: With useMemories true, require the reviewed memory configuration
+            for this worker and scope.
           type: string
         harness:
           enum:

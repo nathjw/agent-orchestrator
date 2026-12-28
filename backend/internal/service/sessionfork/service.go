@@ -345,7 +345,9 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 	release := s.takeNumber(&plan)
 	defer release()
 	cfg := ports.SpawnConfig{
-		UseMemoriesOverride: &plan.source.UseMemories,
+		// Older Claude rows could retain a true preference without receiving
+		// AO memories. Inherit the effective choice, including explicit off.
+		UseMemoriesOverride: new(plan.source.UseMemories && plan.source.Harness.SupportsAOMemories()),
 		ProjectID:           plan.source.ProjectID,
 		TaskParentID:        plan.source.TaskParentID,
 		WorkflowRef:         plan.source.WorkflowRef,

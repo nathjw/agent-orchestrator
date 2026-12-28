@@ -45,7 +45,7 @@ func TestMemoryPromptOptInAndProjectOverride(t *testing.T) {
 		{"other harness", true, domain.HarnessDeepSeek, "", "HOST INDEX"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			prompt, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectConfig{MemoryDirectory: tc.directory}, "", &promptTaskPolicy{UseMemories: tc.enabled, Harness: tc.harness})
+			prompt, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectRecord{Config: domain.ProjectConfig{MemoryDirectory: tc.directory}}, "", &promptTaskPolicy{UseMemories: tc.enabled, Harness: tc.harness})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,12 +60,12 @@ func TestMemoryPromptOptInAndProjectOverride(t *testing.T) {
 	}
 	st.sessions["saved"] = domain.SessionRecord{ID: "saved", Harness: domain.HarnessCodex, UseMemories: true}
 	writeMemoryIndex(t, host, "UPDATED INDEX")
-	prompt, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectConfig{}, "saved", nil)
+	prompt, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectRecord{}, "saved", nil)
 	if err != nil || !strings.Contains(prompt, "UPDATED INDEX") {
 		t.Fatalf("restored index: %q %v", prompt, err)
 	}
 	m.defaults = memoryDefaults("")
-	if _, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectConfig{}, "saved", nil); err == nil {
+	if _, err := m.sessionMemoryPrompt(t.Context(), domain.ProjectRecord{}, "saved", nil); err == nil {
 		t.Fatal("missing folder accepted")
 	}
 }

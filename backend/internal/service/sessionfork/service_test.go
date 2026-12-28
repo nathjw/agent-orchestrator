@@ -513,3 +513,23 @@ func TestForkedFromShowsTheOriginalsCurrentName(t *testing.T) {
 		t.Fatalf("title = %q, want the stored name", opts.ForkedFrom.Title)
 	}
 }
+
+func TestForkInheritsEffectiveMemories(t *testing.T) {
+	for _, h := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		t.Run(string(h), func(t *testing.T) {
+			rec := source()
+			rec.Harness, rec.UseMemories = h, true
+			s, sp, _ := newService(rec)
+			if _, err := s.ForkTurn(t.Context(), rec.ID, "fork-memory", ""); err != nil {
+				t.Fatal(err)
+			}
+			if len(sp.got) != 1 {
+				t.Fatal("expected one fork launch")
+			}
+			choice := sp.got[0].UseMemoriesOverride
+			if choice == nil || *choice != (h == domain.HarnessCodex) {
+				t.Fatalf("wrong inherited AO memory choice for %s", h)
+			}
+		})
+	}
+}

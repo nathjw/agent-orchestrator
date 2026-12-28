@@ -465,12 +465,15 @@ type SessionRecord struct {
 	AutomationLaunchCompleted bool `json:"-"`
 	// ClientRequestID binds one manual task creation attempt to its durable row.
 	// A retry may return this row only after ClientRequestCommitted is set.
-	ClientRequestID        string       `json:"-"`
-	ClientRequestHash      string       `json:"-"`
-	ClientRequestCommitted bool         `json:"-"`
-	IssueID                IssueID      `json:"issueId,omitempty"`
-	Kind                   SessionKind  `json:"kind"`
-	Harness                AgentHarness `json:"harness,omitempty"`
+	ClientRequestID        string `json:"-"`
+	ClientRequestHash      string `json:"-"`
+	ClientRequestCommitted bool   `json:"-"`
+	// ClientRequestMode is the original controller, populated by the request
+	// lookup only. Mode below continues to describe the current controller.
+	ClientRequestMode SessionMode  `json:"-"`
+	IssueID           IssueID      `json:"issueId,omitempty"`
+	Kind              SessionKind  `json:"kind"`
+	Harness           AgentHarness `json:"harness,omitempty"`
 	// ReviewerHarness is this session's preferred reviewer. Empty delegates to
 	// the project configuration.
 	ReviewerHarness   ReviewerHarness `json:"reviewerHarness,omitempty" enum:"claude-code,codex,opencode-v2,deepseek-harness"`

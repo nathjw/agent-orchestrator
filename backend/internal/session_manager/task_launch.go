@@ -20,6 +20,8 @@ type TaskLaunchDefaults struct {
 	WorkersRequestReview bool                    `json:"workersRequestReview"`
 	Reviewers            []domain.ReviewerConfig `json:"reviewers"`
 	Key                  string                  `json:"key"`
+	// Populated after computing Key so existing project reviews stay valid.
+	Memories *LaunchMemories `json:"memories,omitempty"`
 }
 
 func LaunchDefaults(p domain.ProjectRecord, worker domain.AgentHarness) TaskLaunchDefaults {

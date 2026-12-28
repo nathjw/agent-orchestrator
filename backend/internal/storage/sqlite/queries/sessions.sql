@@ -35,7 +35,15 @@ INSERT INTO sessions (
 );
 
 -- name: GetClientRequestSession :one
-SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?;
+-- Interface transitions are append-only for a surviving session. The source
+-- of the first transition is the original controller, even across rollbacks
+-- and clock changes. Without a transition the initial controller is current.
+SELECT id, client_request_hash, client_request_committed,
+    CAST(COALESCE((
+        SELECT t.source_mode FROM session_interface_transitions AS t
+        WHERE t.session_id = sessions.id ORDER BY t.rowid LIMIT 1
+    ), session_mode) AS TEXT) AS launch_mode
+FROM sessions WHERE client_request_id = ?;
 
 -- name: CommitClientRequestSession :execrows
 UPDATE sessions SET client_request_committed = 1 WHERE id = ? AND client_request_id <> '';

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // agentPreset mirrors domain.AgentPreset without coupling CLI to controllers.
@@ -26,6 +28,15 @@ func (p agentPreset) launchModel() string {
 	}
 	// The spawn API uses model for native mode-list harnesses too (e.g. Amp).
 	return p.AgentConfig.Mode
+}
+
+// A preset can retain an opt-in after switching to Claude Code. Apply the
+// effective preference here so an explicit --use-memories still takes precedence.
+func (p agentPreset) launchMemories() *bool {
+	if p.UseMemories == nil {
+		return nil
+	}
+	return new(*p.UseMemories && domain.AgentHarness(p.Harness).SupportsAOMemories())
 }
 
 type agentPresetList struct {

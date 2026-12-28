@@ -447,9 +447,10 @@ type Manager struct {
 	// defaults resolves the daemon-owned default session interface for a spawn
 	// that names no mode. Nil falls back to the compatibility default, so a build
 	// without it behaves exactly as before.
-	defaults     SessionModeDefaults
-	chat         ChatLauncher
-	modelCatalog interface {
+	defaults           SessionModeDefaults
+	memoryReviewSecret string
+	chat               ChatLauncher
+	modelCatalog       interface {
 		Models(context.Context, string, bool) (ports.AgentModelCatalog, error)
 	}
 	lcm                         lifecycleRecorder
@@ -947,6 +948,7 @@ func New(d Deps) *Manager {
 		store:                          d.Store,
 		forkSeeds:                      gitForkSeeds{},
 		defaults:                       d.Defaults,
+		memoryReviewSecret:             uuid.NewString(),
 		chat:                           d.Chat,
 		lcm:                            d.Lifecycle,
 		browserCapabilities:            d.BrowserCapabilities,
@@ -1154,7 +1156,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
 	}
-	if cfg.ExpectedLaunchKey != "" && (!project.ArchivedAt.IsZero() || LaunchDefaults(project, cfg.Harness).Key != cfg.ExpectedLaunchKey) {
+	if cfg.ExpectedLaunchKey != "" && (cfg.ProjectID == "" || !project.ArchivedAt.IsZero() || LaunchDefaults(project, cfg.Harness).Key != cfg.ExpectedLaunchKey) {
 		return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
 	}
 	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
@@ -1198,16 +1200,7 @@ func (m *Manager) spawn(ctx context.Context, cfg ports.SpawnConfig, deferInput *
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
-	if cfg.UseMemoriesOverride != nil {
-		cfg.UseMemories = *cfg.UseMemoriesOverride
-	} else if cfg.TaskParentID != "" && !cfg.UseMemories {
-		directory, err := m.memoryDirectory(ctx, project.Config)
-		if err != nil {
-			return domain.SessionRecord{}, 0, 0, err
-		}
-		cfg.UseMemories = directory != "" && cfg.Harness != domain.HarnessClaudeCode
-	}
-	if _, err := m.sessionMemoryPrompt(ctx, project.Config, "", &promptTaskPolicy{UseMemories: cfg.UseMemories, Harness: cfg.Harness}); err != nil {
+	if err := m.resolveSpawnMemories(ctx, &cfg, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
@@ -6859,7 +6852,7 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	// A prepared task's row is promoted after prompt construction. Use the
 	// launch settings, including queue overrides, rather than that older row.
 	record := seedRecord(cfg, project.Config, m.clock())
-	policy := promptTaskPolicy{UseMemories: cfg.UseMemories, Harness: cfg.Harness, TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
+	policy := promptTaskPolicy{ExpectedMemoryKey: cfg.ExpectedMemoryKey, UseMemories: cfg.UseMemories, Harness: cfg.Harness, TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
 	systemPrompt, err = m.buildSystemPromptWithTaskPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &policy)
 	if err != nil {
 		return "", "", err
@@ -7035,7 +7028,7 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
 	}
-	memoryPrompt, err := m.sessionMemoryPrompt(ctx, project.Config, sessionID, policy)
+	memoryPrompt, err := m.sessionMemoryPrompt(ctx, project, sessionID, policy)
 	if err != nil {
 		return "", err
 	}

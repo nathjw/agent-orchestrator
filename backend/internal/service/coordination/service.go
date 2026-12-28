@@ -771,6 +771,12 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 			return domain.ErrCoordinationRequestConflict
 		}
 		cfg := input.Spawn.config(w.CallerSessionID, w.ID, w.RequestHash)
+		// Pending queue requests may predate memory normalization. Keep the
+		// saved envelope and fingerprint intact when resuming dispatch.
+		queueLead := input.Spawn.QueueGroupID != "" || (w.MessageMetadata != nil && w.MessageMetadata.SourceKind == domain.MessageSourceQueue)
+		if queueLead && !cfg.Harness.SupportsAOMemories() {
+			cfg.UseMemoriesOverride = new(false)
+		}
 		cfg.PinNewSessionAccount = workflowAgent(w)
 		if s.d.HoldWork != nil {
 			held, err := s.d.HoldWork(ctx, w)

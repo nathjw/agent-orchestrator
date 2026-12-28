@@ -179,3 +179,32 @@ func TestImplementationDeferredChatReceipt(t *testing.T) {
 		t.Fatal(err, saved.Phase, saved.TargetTurnID, msg.deliveries)
 	}
 }
+
+func TestPendingQueueLeadMemories(t *testing.T) {
+	for _, h := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
+		t.Run(string(h), func(t *testing.T) {
+			svc, _, _, caller, _ := coordinationFixture(t)
+			held := true
+			svc.d.HoldWork = func(context.Context, domain.CoordinationWork) (bool, error) { return held, nil }
+			input := Input{RequestID: domain.WorkQueueLeadRequestID("item"), CallerSessionID: caller, NotificationPolicy: "on-completion", Operation: "spawn",
+				Spawn: &SpawnSpec{Harness: h, Mode: domain.SessionModeChat, Prompt: "saved", QueueGroupID: "group", DeferInitialPrompt: true, UseMemories: new(true)}}
+			pending, err := svc.Provision(t.Context(), input)
+			if err != nil || pending.TargetSessionID != "" {
+				t.Fatal("reserve pending lead", err)
+			}
+			held = false
+			if err := svc.ProvisionLead(t.Context(), "item"); err != nil {
+				t.Fatal(err)
+			}
+			spawner := svc.d.Spawner.(*testSpawner)
+			choice := spawner.cfg.UseMemoriesOverride
+			if spawner.calls != 1 || choice == nil || *choice != (h == domain.HarnessCodex) {
+				t.Fatalf("wrong pending AO memory choice for %s", h)
+			}
+			saved, err := svc.Get(t.Context(), pending.ID)
+			if err != nil || saved.PayloadJSON != pending.PayloadJSON || saved.RequestHash != pending.RequestHash {
+				t.Fatal("saved request changed", err)
+			}
+		})
+	}
+}
