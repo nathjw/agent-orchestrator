@@ -106,6 +106,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	};
 	const page = useRef<(request: PageRead) => void>(undefined);
 	const [prepending, setPrepending] = useState(false);
+	const [failedPage, setFailedPage] = useState<{ error: HostError; matches: PageRead["matches"] }>();
 	latest.current = read;
 	useEffect(() => {
 		if (!client) return;
@@ -123,6 +124,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		const prefixes: Prepend[] = [];
 		let readingPage: (PageRead & { controller: AbortController }) | undefined;
 		setPrepending(false);
+		setFailedPage(undefined);
 		function cancelPage() {
 			readingPage?.controller.abort();
 			readingPage = undefined;
@@ -133,6 +135,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			const pageController = new AbortController();
 			readingPage = { ...request, controller: pageController };
 			setPrepending(true);
+			setFailedPage(undefined);
 			try {
 				const prepend = await request.read(client, pageController.signal);
 				if (!active() || pageController.signal.aborted || previous === undefined) return;
@@ -147,6 +150,9 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 					controller.abort();
 					set({ handle, project, key, error });
 					setPrepending(false);
+				} else if (error.failure === "LIMIT") {
+					// A response size limit says nothing about the live connection.
+					setFailedPage({ error, matches: request.matches });
 				} else set(old => ({ ...old, error, verifiedOn: undefined }));
 			} finally {
 				if (active() && !pageController.signal.aborted) {
@@ -166,6 +172,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 				if (readingPage && !readingPage.matches(head)) cancelPage();
 				const value = prefixes.reduce<T>((current, prepend) => prepend(current), head);
 				previous = value;
+				setFailedPage(failure => failure?.matches(value) ? failure : undefined);
 				set({ handle, project, key, continuity, value, synced: Date.now(), verifiedOn: client.signal });
 			} catch (cause) {
 				if (!active()) return;
@@ -211,7 +218,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	const verified = matches && !!client && !client.signal.aborted && snapshot.verifiedOn === client.signal &&
 		snapshot.continuity === continuity;
 	return { ...(matches ? snapshot : {}), verified, refreshing: verified && !!snapshot.loading,
-		prepending, prepend: (readPage: PageRead) => { if (verified) page.current?.(readPage); },
+		pageError: verified ? failedPage?.error : undefined, prepending,
+		prepend: (readPage: PageRead) => { if (verified) page.current?.(readPage); },
 		refreshIfIdle: () => request.current?.(), refresh: () => retry(n => n + 1) };
 }
 

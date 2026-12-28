@@ -398,8 +398,11 @@ export function Chat(props: Props) {
 	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
 	const missing = chat && (messageId ? ![...chat.messages, ...chat.activities].some(item =>
 		item.id === messageId && (!turnId || item.turnId === turnId)) : !!turnId);
-	const earlier = !changed && chat?.hasMoreBefore && <button className={missing ? undefined : "ghost earlier"}
-		disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>;
+	const earlier = !changed && chat?.hasMoreBefore && <>
+		<button className={missing ? undefined : "ghost earlier"} data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
+			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>
+		{query.pageError && <small role="alert">This page is too large for the phone. Tap Earlier messages to retry.</small>}
+	</>;
 	return <div className="chat">
 		<QueryState query={query} name="conversation" />
 		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}

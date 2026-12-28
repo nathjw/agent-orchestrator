@@ -32,7 +32,7 @@ function paired(label = "Home", editor = false, saved = "") {
 	const scope = { handle: label, generation: "g" };
 	const data = { ...scope, projects: [project], synced: 100 };
 	const inbox = { manual: false };
-	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number) => void }[] = [];
+	const calls: { op: string; args: Record<string, string>; reply: (body: object, status?: number, failure?: string) => void }[] = [];
 	const port = { onmessage: null, postMessage(raw: string) {
 		const request = JSON.parse(raw);
 		if (request.op === "checkpoint") { saved = request.workspace; return; }
@@ -62,8 +62,8 @@ function paired(label = "Home", editor = false, saved = "") {
 				return;
 			}
 		}
-		calls.push({ ...request, reply(body, status = 200) {
-			receiver(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status }) }));
+		calls.push({ ...request, reply(body, status = 200, failure?: string) {
+			receiver(new MessageEvent("message", { data: JSON.stringify({ ...request, body, status, failure }) }));
 		} });
 	} };
 	const clientPort: import("./bridge").NativePort = port;
@@ -1517,27 +1517,89 @@ it("keeps Inbox windows separate when a tap crosses a page boundary during refre
 	home.client.close();
 });
 
+const liveHead = { sessionId: task.id, conversationId: "field", mode: "chat", controller: "busy",
+	messages: [], turns: [], activities: [], oldestSequence: 20, latestSequence: 30, hasMoreBefore: true };
+const chatScope = { kind: "chat" as const, owner: task.id, project: "same", instance: instance(task), draft: "reply", version: "1" };
+
 it.each(["poll", "history"])("does not restore a denied conversation from the competing read (%s denied)", async denied => {
 	vi.useFakeTimers();
 	const { client, respond, calls } = paired();
-	const hook = renderHook(() => useConversation(client, {
-		kind: "chat", owner: task.id, project: "same", instance: instance(task), draft: "reply", version: "1",
-	}));
-	const head = { sessionId: task.id, conversationId: "field", mode: "chat", controller: "busy",
-		messages: [], turns: [], activities: [], oldestSequence: 20, latestSequence: 30, hasMoreBefore: true };
-	await respond("getSessionConversation", head);
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
 	await act(() => vi.advanceTimersByTimeAsync(900));
 	act(() => hook.result.current.earlier());
 	expect(calls).toHaveLength(3);
 	const [poll, history] = calls.slice(1);
 	const [blocked, late] = denied === "poll" ? [poll, history] : [history, poll];
 	await act(async () => blocked.reply({}, 403));
-	await act(async () => late.reply(denied === "poll" ? { ...head, oldestSequence: 8 } : head));
+	await act(async () => late.reply(denied === "poll" ? { ...liveHead, oldestSequence: 8 } : liveHead));
 	expect(hook.result.current.error?.status).toBe(403);
 	expect(hook.result.current.value).toBeUndefined();
 	expect(hook.result.current.verified).toBe(false);
 	act(() => hook.result.current.refresh());
-	await respond("getSessionConversation", head);
+	await respond("getSessionConversation", liveHead);
 	expect(hook.result.current.verified).toBe(true);
+	client.close();
+});
+
+it.each(["poll", "history"])("rechecks an off-page departure during history merge (%s first)", async first => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const prompt = { kind: "message", role: "user", text: "Cancelled on Desktop", id: "m", turnId: "q", sequence: 15, revision: 1 };
+	const second = { ...prompt, text: "Queued", id: "m2", turnId: "q2", sequence: 14 };
+	const messages = [second, prompt];
+	const turns = messages.map(m => ({ id: m.turnId, state: "queued",
+		queuedPrompt: { messageId: m.id, sequence: m.sequence, revision: 1 } }));
+	const older = { ...liveHead, oldestSequence: 8, messages, turns };
+	await respond("getSessionConversation", { ...liveHead, turns });
+	await respond("getSessionConversation", older);
+	expect(hook.result.current.value?.offPage).toEqual(messages);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	act(() => hook.result.current.earlier());
+	const [poll, history] = calls.slice(2);
+	if (first === "poll") await act(async () => poll.reply(liveHead));
+	await act(async () => history.reply(older));
+	if (first === "history") await act(async () => poll.reply(liveHead));
+	expect(hook.result.current.value?.oldestSequence).toBe(8);
+	expect(hook.result.current.value?.messages).toEqual([]);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	await respond("getSessionConversation", liveHead);
+	expect(calls.at(-1)?.args.beforeSequence).toBe(16);
+	const delivered = { ...second, text: "Delivered", revision: 2 };
+	await respond("getSessionConversation", { ...liveHead, oldestSequence: 5, messages: [delivered] });
+	expect(hook.result.current.loading).toBeFalsy();
+	expect(hook.result.current.value?.messages).toEqual([delivered]);
+	expect(hook.result.current.value?.pendingDepartures).toEqual([]);
+	client.close();
+});
+
+it.each(["poll", "history"])("keeps a history LIMIT retry separate from the live poll (%s first)", async first => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	act(() => hook.result.current.earlier());
+	const poll = calls[1];
+	if (first === "poll") await act(async () => poll.reply(liveHead));
+	for (const limit of [12, 4, 1]) {
+		const page = calls.at(-1)!;
+		expect(page.args).toMatchObject({ beforeSequence: 20, limit });
+		await act(async () => page.reply({}, 0, "LIMIT"));
+	}
+	if (first === "history") await act(async () => poll.reply(liveHead));
+	expect(hook.result.current.verified).toBe(true);
+	expect(hook.result.current.error).toBeUndefined();
+	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	expect(calls).toHaveLength(6);
+	await respond("getSessionConversation", liveHead);
+	expect(hook.result.current.pageError?.failure).toBe("LIMIT");
+	act(() => hook.result.current.earlier());
+	expect(calls[6].args.beforeSequence).toBe(20);
+	await respond("getSessionConversation", { ...liveHead, oldestSequence: 8 });
+	expect(hook.result.current.pageError).toBeUndefined();
+	expect(hook.result.current.value?.oldestSequence).toBe(8);
 	client.close();
 });

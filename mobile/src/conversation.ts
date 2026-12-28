@@ -89,6 +89,32 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepartures?: number[] };
+
+// The poll may have observed a cancellation before this page was retained.
+// Check again on prefix replay too. Keep departures out of the transcript
+// until refreshQueue reads the sequence and can distinguish delivery from removal.
+function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSnapshot {
+	const merged: ThreadSnapshot = mergeHistory(older, current);
+	if (merged === current) return current;
+	const queued = new Set(waitingTurns(older).map(t => t.id));
+	if (!queued.size) return merged;
+	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
+	const departures = new Set(current.pendingDepartures);
+	merged.messages = merged.messages.flatMap(message => {
+		if (message.sequence >= current.oldestSequence! || message.role !== "user" ||
+			!message.turnId || !queued.has(message.turnId)) return [message];
+		const turn = live.get(message.turnId);
+		if (turn && matchesPrompt(turn, message)) return [message];
+		const cached = turn && current.offPage?.find(m => matchesPrompt(turn, m));
+		if (cached && cached.sequence === message.sequence) return [cached];
+		departures.add(message.sequence);
+		return [];
+	});
+	merged.pendingDepartures = [...departures];
+	merged.offPage = current.offPage?.filter(m => m.sequence < merged.oldestSequence!);
+	return merged;
+}
+
 async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
 	page: (before: number) => Promise<Conversation>, budget: number, headStart: number) {
 	const queued = waitingTurns(next);
@@ -205,7 +231,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
-				return current => (current.oldestSequence ?? Infinity) <= cursor ? mergeHistory(older, current) : current;
+				return current => (current.oldestSequence ?? Infinity) <= cursor ? prependHistory(older, current) : current;
 			},
 		});
 	}

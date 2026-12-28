@@ -1862,6 +1862,29 @@ it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submi
 	expect(button(/^Model & effort/)).toHaveTextContent(label);
 });
 
+it("allows a local Earlier messages retry without interrupting a busy composer", async () => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), controller: "busy", turns: [running], oldestSequence: 2, latestSequence: 2,
+		hasMoreBefore: true, messages: [message(2, "Current reply")] };
+	state.earlier = () => "LIMIT";
+	render(view(client));
+	await screen.findByText("Current reply");
+	text("Keep this draft");
+	const history = button("Earlier messages");
+	fireEvent.click(history);
+	expect(await screen.findByText(/Tap Earlier messages to retry/)).toBeVisible();
+	expect(button("Queue message")).toBeEnabled();
+	expect(button("Earlier messages")).toBe(history);
+	state.earlier = () => snapshot();
+	fireEvent.click(history);
+	expect(await screen.findByText("First reply")).toBeVisible();
+	expect(screen.queryByText(/Tap Earlier messages to retry/)).toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
+	expect(calls).toHaveLength(0);
+	client.close();
+});
+
 it.each(["branch", "offline", "progress"])("binds a double history tap to one cursor across %s", async change => {
 	const { state, view, connect, calls } = fixture();
 	const client = connect();
