@@ -92,7 +92,7 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 		busy.current = controller;
 		wait(true);
 		report("");
-		const checked = client.version;
+		const guard = client.guard(lead.projectId ?? "", [lead.id]);
 		let sent = false;
 		try {
 			const hash = await digest(JSON.stringify([version, choice, draft.text]));
@@ -101,7 +101,7 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 			await commit(attempt, signal);
 			if (latest().text !== draft.text || signal.aborted) throw new HostError("getWorkflowRun", 409);
 			sent = true;
-			const { body: result } = await client.write("decideWorkflowGate", { sessionId: lead.id, ...body }, checked, signal);
+			const { body: result } = await client.write("decideWorkflowGate", { sessionId: lead.id, ...body }, guard, signal);
 			if (!sameRun(run, result) || !(result.revision >= run.revision) || !Array.isArray(result.steps) ||
 				!lookup && !result.steps.some(s => s.effectKey === step.key && s.revision === step.revision && s.decision?.choice === choice &&
 					(s.decision.notes ?? "") === draft.text)) throw new Error();
@@ -121,6 +121,7 @@ export function RunDecision({ scope, lead, host, expandDecision, client, inspect
 			} else if (!sent) report("Couldn’t verify this request or save its identity. Nothing sent.");
 			else report("Reply unconfirmed. Check Activity. Nothing will be sent again automatically.", step);
 		} finally {
+			guard.dispose();
 			busy.current = null;
 			wait(false);
 			ask(undefined);

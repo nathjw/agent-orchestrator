@@ -66,11 +66,13 @@ it("deduplicates events, reconciles gaps, coalesces bursts and discards late eve
 	await vi.advanceTimersByTimeAsync(0);
 	expect(first.writable).toBe(true);
 	f.event("8");
+	expect(first.writable).toBe(true);
 	f.event("8");
 	f.event("6");
 	expect(invalidated).toHaveBeenCalledTimes(2);
 	expect(invalidated).toHaveBeenLastCalledWith(expect.objectContaining({ seq: "8" }));
 	f.event("12");
+	expect(first.writable).toBe(false);
 	expect(invalidated).toHaveBeenLastCalledWith(undefined);
 	await vi.advanceTimersByTimeAsync(500);
 	for (let n = 13; n < 90; n++) f.event(String(n));
@@ -91,16 +93,20 @@ it("deduplicates events, reconciles gaps, coalesces bursts and discards late eve
 	}
 	expect(update).toHaveBeenCalledTimes(2);
 	expect(update.mock.calls.at(-1)![0]).toMatchObject({ ...projects("B"), handle: b.handle });
-	expect(second.writable).toBe(false);
+	expect(second.writable).toBe(true);
 	await vi.advanceTimersByTimeAsync(500);
 	expect(f.sent.at(-1)).toMatchObject({ op: "listProjects", ...b });
+	expect(second.writable).toBe(true);
+	f.reply(projects("Renamed"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(update.mock.calls.at(-1)![0]).toMatchObject(projects("Renamed"));
 	second.close();
 	await vi.runAllTimersAsync();
 	expect(lost).not.toHaveBeenCalled();
 	expect(vi.getTimerCount()).toBe(0);
 });
 
-it("publishes each active snapshot during sustained change traffic and gates writes until a quiet read", async () => {
+it("publishes each active snapshot during sustained change traffic and verifies without a quiet read", async () => {
 	vi.useFakeTimers();
 	const f = fixture();
 	const update = vi.fn();
@@ -109,11 +115,12 @@ it("publishes each active snapshot during sustained change traffic and gates wri
 	for (let n = 1; n <= 3; n++) {
 		await vi.advanceTimersByTimeAsync(500);
 		expect(f.ops().filter(op => op === "listProjects")).toHaveLength(n);
+		expect(client.writable).toBe(n !== 1);
 		f.event(String(n));
 		f.reply(projects("Lab " + n));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Lab " + n)));
-		expect(client.writable).toBe(false);
+		expect(client.writable).toBe(true);
 	}
 	await vi.advanceTimersByTimeAsync(500);
 	f.reply(projects("Current"));
@@ -163,7 +170,7 @@ it("blocks an invalidated preflight and re-reads a conflicting revision without 
 	const attempt = new WriteAttempt(a.handle, { operation: "moveWorkQueueItem",
 		args: { projectId: "same", itemId: "item", body: { revision: 3, laneId: "lane" } } });
 	const stale = attempt.submit(client);
-	client.invalidate();
+	client.loseContinuity();
 	f.reply(queue);
 	await expect(stale).rejects.toThrow(HostError);
 	client.reconciled(1);
@@ -181,7 +188,6 @@ it("blocks an invalidated preflight and re-reads a conflicting revision without 
 	f.reply({ item: { ...item, revision: 4 } });
 	expect(await move).toBe("conflict");
 	expect(attempt.current?.revision).toBe(4);
-	client.reconciled(client.version);
 	expect(await attempt.submit(client, true)).toBe("conflict");
 	expect(f.ops().filter(x => x === "moveWorkQueueItem")).toHaveLength(1);
 	client.close();
@@ -228,7 +234,7 @@ it("rejects an oversized upload locally and a missing stream capability without 
 	next.reconciled(0);
 	const args = draft();
 	args.body.attachments = [{ name: "test.txt", data: "a".repeat(262144), mimeType: "text/plain" }];
-	await expect(next.write("createDraft", args, 0)).rejects.toMatchObject({ status: 413 });
+	await expect(next.write("createDraft", args, next.guard("same"))).rejects.toMatchObject({ status: 413 });
 	expect(f.ops()).toEqual(["events"]);
 	next.close();
 });
@@ -241,12 +247,12 @@ it("drops cancelled and stale queued operations without posting them or using th
 	const stream = client.stream(vi.fn()).catch(e => e);
 	const controller = new AbortController();
 	const cancelled = client.read("getSession", { sessionId: "task" }, controller.signal);
-	const write = client.write("createDraft", draft(), 0);
+	const write = client.write("createDraft", draft(), client.guard("same"));
 	const next = client.read("getSession", { sessionId: "next" });
 	controller.abort();
 	await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
 	expect(f.ops()).toEqual([...Array(4).fill("listProjects"), "events"]);
-	client.invalidate();
+	client.loseContinuity();
 	f.deliver({ body: projects("lab"), status: 200 }, f.sent[0]);
 	await expect(write).rejects.toMatchObject({ failure: "STALE" });
 	expect(f.ops().slice(5)).toEqual(["getSession"]);
@@ -264,8 +270,8 @@ it.each(["resumeAgent", "applyTaskCommand"] as const)("keeps a slow %s alive for
 	const client = new PairedClient(f.port, a, lost);
 	client.reconciled(0);
 	const pending = op === "resumeAgent" ?
-		client.write(op, { sessionId: "task", expectedOpenRevision: 2 }, 0) :
-		client.write(op, { sessionId: "task", expectedRevision: 2, command: "hold", requestId: "hold" }, 0);
+		client.write(op, { sessionId: "task", expectedOpenRevision: 2 }, client.guard("same")) :
+		client.write(op, { sessionId: "task", expectedRevision: 2, command: "hold", requestId: "hold" }, client.guard("same"));
 	const received = expect(pending).resolves.toMatchObject({ status: 200 });
 	vi.advanceTimersByTime(600000);
 	f.reply({ ok: true });
@@ -282,7 +288,7 @@ it("keeps lane conflicts, uncertain delivery and missing support distinct on the
 	const reviewed = { projectId: "same", id: "lane", name: "Build", createdAt: "2026-01-01T00:00:00.123456789Z",
 		maxConcurrency: 1, paused: false };
 	const send = () => client.write("updateWorkQueueLane", { projectId: "same", laneId: "lane",
-		body: { reviewed, name: "Checks", maxConcurrency: 2 } }, client.version);
+		body: { reviewed, name: "Checks", maxConcurrency: 2 } }, client.guard("same", []));
 	const conflict = send();
 	f.reply({ code: "WORK_QUEUE_LANE_CHANGED" }, 409);
 	await expect(conflict).rejects.toMatchObject({ body: { code: "WORK_QUEUE_LANE_CHANGED" }, unsupported: false });
@@ -298,4 +304,98 @@ it("keeps lane conflicts, uncertain delivery and missing support distinct on the
 	await expect(send()).rejects.toMatchObject({ unsupported: true });
 	expect(f.sent).toHaveLength(3);
 	client.close();
+});
+
+it("discards a pre-gap read and recovers on a post-gap snapshot even as events continue", async () => {
+	vi.useFakeTimers();
+	const f = fixture(), update = vi.fn(), ready = vi.fn();
+	const client = foreground(f.port, a, update, vi.fn());
+	client.observeReadiness(ready);
+	f.deliver({ event: { type: "cursor", seq: "5" } });
+	await vi.advanceTimersByTimeAsync(500);
+	f.reply(projects("Verified"));
+	await vi.advanceTimersByTimeAsync(0);
+	const guard = client.guard("same", []);
+	client.invalidate();
+	await vi.advanceTimersByTimeAsync(500);
+	expect(ready).toHaveBeenCalledTimes(1);
+	f.event("8");
+	expect(client.writable).toBe(false);
+	f.reply(projects("Too early"));
+	await vi.advanceTimersByTimeAsync(500);
+	expect(update).toHaveBeenCalledOnce();
+	f.event("9");
+	f.reply(projects("Current"));
+	await vi.advanceTimersByTimeAsync(0);
+	expect(client.writable).toBe(true);
+	expect(ready).toHaveBeenCalledTimes(3);
+	expect(update).toHaveBeenLastCalledWith(expect.objectContaining(projects("Current")));
+	expect(() => client.write("createDraft", draft(), guard)).toThrow(HostError);
+	expect(f.ops()).toEqual(["events", "listProjects", "listProjects", "listProjects"]);
+	client.close();
+});
+
+it.each(["progress", "target", "gap", "removed", "cancel"])(
+	"checks the original intent behind four reads at dispatch (%s)", async scenario => {
+		const f = fixture();
+		const client = new PairedClient(f.port, a, vi.fn());
+		client.reconciled(0, projects("A").projects);
+		const reads = Array.from({ length: 4 }, () => client.read("listProjects", {}));
+		const controller = new AbortController();
+		const guard = client.guard("same", ["task"]);
+		const change = { type: "session_updated", projectId: "same", sessionId: "other", seq: "1" };
+		client.invalidate(change);
+		const write = client.write("interruptSessionConversationTurn", { sessionId: "task" }, guard, controller.signal);
+		expect(f.sent).toHaveLength(4);
+		client.invalidate({ ...change, projectId: "elsewhere", sessionId: "task" });
+		client.invalidate();
+		if (scenario === "target") client.invalidate({ ...change, sessionId: "task" });
+		if (scenario === "gap") { client.loseContinuity(); client.reconciled(client.continuity); }
+		if (scenario === "cancel") controller.abort();
+		if (scenario === "removed") client.reconciled(0, []);
+		f.deliver({ body: projects("A"), status: 200 }, f.sent[0]);
+		if (scenario === "progress") {
+			await reads[0];
+			expect(f.sent[4]).toMatchObject({ ...a, op: "interruptSessionConversationTurn", args: { sessionId: "task" } });
+			f.reply({});
+			await write;
+			expect(f.sent).toHaveLength(5);
+		} else {
+			await expect(write).rejects.toMatchObject(scenario === "cancel" ? { name: "AbortError" } : { failure: "STALE" });
+			expect(f.sent).toHaveLength(4);
+		}
+		client.close();
+		await Promise.allSettled(reads);
+	});
+
+it("refuses a guard from another pairing even at the same cursor and generation", () => {
+	const home = new PairedClient(fixture().port, a, vi.fn());
+	const away = fixture();
+	const other = new PairedClient(away.port, { ...a, handle: b.handle }, vi.fn());
+	home.reconciled(0);
+	other.reconciled(0);
+	expect(() => other.write("createDraft", draft(), home.guard("same"))).toThrow(HostError);
+	expect(away.sent).toEqual([]);
+	home.close();
+	other.close();
+});
+
+it.each([200, 403])("applies a project refresh (%s) before releasing its slot to a queued write", async status => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const client = foreground(f.port, a, vi.fn(), vi.fn());
+	f.deliver({ event: { type: "cursor", seq: "7" } });
+	await vi.advanceTimersByTimeAsync(500);
+	f.reply(projects("Home"));
+	await vi.advanceTimersByTimeAsync(0);
+	client.invalidate();
+	await vi.advanceTimersByTimeAsync(500);
+	const held = f.sent.at(-1)!;
+	const reads = Array.from({ length: 3 }, () => client.read("getSession", { sessionId: "task" }));
+	const write = client.write("createDraft", draft(), client.guard("same", []));
+	f.deliver({ body: { projects: [] }, status }, held);
+	await expect(write).rejects.toMatchObject(status === 200 ? { failure: "STALE" } : { name: "AbortError" });
+	expect(f.ops()).not.toContain("createDraft");
+	client.close();
+	await Promise.allSettled(reads);
 });

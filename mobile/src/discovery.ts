@@ -90,7 +90,12 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	{ projectEventsOnly = false, epoch = 0, watch = true, hostWide = false }: { hostWide?: boolean; projectEventsOnly?: boolean; epoch?: number; watch?: boolean } = {}) {
 	// The last successful connection survives an in-flight refresh but is
 	// cleared on failure, even if we keep the snapshot for offline reading.
-	const [snapshot, set] = useState<Query<T> & { key: string; verifiedOn?: AbortSignal }>({ key });
+	const continuity = useSyncExternalStore(client?.observeReadiness ?? offline, () => client?.signal.aborted ? undefined : client?.continuity);
+	const [snapshot, set] = useState<Query<T> & {
+		project: string; key: string; handle?: string; verifiedOn?: AbortSignal; continuity?: number;
+	}>({ project, key });
+	const handle = client?.scope.handle;
+	const matches = snapshot.project === project && snapshot.key === key && (!client || snapshot.handle === handle);
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
 	latest.current = read;
@@ -101,23 +106,25 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		let running = false;
 		let pending = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		let previous = snapshot.key === key ? snapshot.value : undefined;
+		// Keep reading anchors and history for the same pairing. Reuse of a
+		// paging cursor additionally requires the original live connection.
+		let previous = matches ? snapshot.value : undefined;
 		async function update() {
 			if (!client || signal.aborted || client.signal.aborted) return;
 			running = true;
 			pending = false;
-			set(old => ({ ...(old.key === key && old), key, loading: true, error: undefined }));
+			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
 				const value = await latest.current(client, signal, previous);
-				if (signal.aborted || client.signal.aborted) return;
+				if (signal.aborted || client.signal.aborted || client.continuity !== continuity) return;
 				previous = value;
-				set({ key, value, synced: Date.now(), verifiedOn: client.signal });
+				set({ handle, project, key, continuity, value, synced: Date.now(), verifiedOn: client.signal });
 			} catch (cause) {
-				if (signal.aborted || client.signal.aborted) return;
+				if (signal.aborted || client.signal.aborted || client.continuity !== continuity) return;
 				const error = cause instanceof HostError ? cause : new HostError("read");
 				if ([403, 404, 410].includes(error.status)) previous = undefined;
 				const retained = previous;
-				set(old => ({ key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
+				set(old => ({ handle, project, key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
 			} finally {
 				running = false;
 				if (pending && !signal.aborted) schedule();
@@ -132,8 +139,13 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		});
 		void update();
 		return () => { controller.abort(); clearTimeout(timer); if (unsubscribe) unsubscribe(); };
-	}, [client, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);
-	return { ...(snapshot.key === key ? snapshot : {}), refresh: () => retry(n => n + 1) };
+	}, [client, continuity, project, key, attempt, projectEventsOnly, epoch, watch, hostWide]);
+	// Loading describes a read, never a mutation or an outstanding receipt.
+	// Consumers keep those locks independently, even during passive refresh.
+	const verified = matches && !!client && !client.signal.aborted && snapshot.verifiedOn === client.signal &&
+		snapshot.continuity === continuity;
+	return { ...(matches ? snapshot : {}), verified, refreshing: verified && !!snapshot.loading,
+		refresh: () => retry(n => n + 1) };
 }
 
 export function valid(row: Session) {
@@ -143,16 +155,16 @@ export function valid(row: Session) {
 		(!row.artifactFiles || Array.isArray(row.artifactFiles) && row.artifactFiles.every(f => f && typeof f.size === "number"));
 }
 
-export interface Page { rows: Session[]; cursor: string; pages: number; version: number; generation: string }
+export interface Page { rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal }
 export async function sessions(client: PairedClient, signal: AbortSignal, project: string,
 	history: boolean, pages: number, previous?: Page, orchestrator = false): Promise<Page> {
 	const rows = new Map<string, Session>();
 	const cursors = new Set<string>();
 	const { generation } = client.scope;
-	const version = client.version;
+	const version = client.cacheVersion;
 	// Load more can continue a settled snapshot. An invalidation or a fresh
 	// connection requires new cursors even if the filter did not change.
-	const append = previous && previous.generation === generation && previous.version === version &&
+	const append = previous?.signal === client.signal && previous.generation === generation && previous.version === version &&
 		previous.pages < pages && previous.cursor;
 	let cursor = append ? previous.cursor : "";
 	let count = append ? previous.pages : 0;
@@ -181,5 +193,5 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 		const row = rows.get(instance(old));
 		if (row) { ordered.push(row); rows.delete(instance(old)); }
 	}
-	return { rows: ordered.concat([...rows.values()]), cursor, pages: count, generation, version };
+	return { rows: ordered.concat([...rows.values()]), cursor, pages: count, generation, version, signal: client.signal };
 }

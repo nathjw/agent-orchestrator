@@ -122,6 +122,7 @@ export AO_CAPTURE="$(mktemp -d)"
 timeout 45 python3 android/pairing-smoke.py --contracts
 timeout 60 node mobile/discovery.mjs --budget
 node mobile/discovery.mjs --screens
+node mobile/discovery.mjs --refresh
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
 node mobile/discovery.mjs --menus
@@ -360,6 +361,12 @@ and `--inbox` journeys measure the first row and visible buttons at 351 × 758
 and 692 × 716, then scroll at 160% text scale without additional host reads.
 Use `AO_CAPTURE` for screenshots and `--baseline` with a base bundle in
 `mobile/.cache/base` to compare the same fixtures.
+
+Run `node mobile/discovery.mjs --refresh` to exercise live changes while
+Send, Queue message, Review and Mark pending are on screen. The fixture
+holds bridge replies with `holdNext`, advances the stream with `ordered`
+and counts clicks and writes from coordinate taps. Use `--baseline` with
+the earlier bundle to capture the dropped taps.
 
 #### Android Queue
 

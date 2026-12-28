@@ -53,7 +53,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const current = live || revision === target.revision;
 	const item = !replaced && (current || conflict) ? latest : undefined;
 	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
-	const stale = !!query.error || !!query.loading || !current || !!(editable && conflict);
+	const stale = !query.verified || !current || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
@@ -85,7 +85,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				{viewer}
 			</>}
-			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!!query.error || !!query.loading}
+			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!query.verified}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
 				close={() => {
@@ -236,7 +236,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
 			<Chat key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
-				row={row} lead={lead} handle={host.handle} client={client} stale={!!query.error}
+				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
 				nav={nav} readOnlyHeader={finished} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} />
 		</> : <ReadingPane scope={scope} label="Task details">

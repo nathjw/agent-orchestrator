@@ -192,7 +192,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		const controller = new AbortController();
 		interrupting.current = controller;
 		setPosting(true);
-		const version = client.version;
+		const guard = client.guard(scope.project, [row.id, lead.id]);
 		ask(undefined);
 		report("");
 		try {
@@ -202,7 +202,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				return;
 			}
 			stop(confirm.turn);
-			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, version, controller.signal);
+			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, guard, controller.signal);
 			acknowledge(confirm.turn);
 		} catch (error) {
 			if (controller.signal.aborted) return;
@@ -210,6 +210,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				stop(undefined);
 			report("Interrupt unconfirmed. Check the latest turn before trying again.");
 		} finally {
+			guard.dispose();
 			interrupting.current = undefined;
 			setPosting(false);
 			if (!client.signal.aborted) client.invalidate();
@@ -346,7 +347,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
-			controls={{ snapshot: chat, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
+			controls={{ snapshot: chat, lead, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
 				interrupt: canInterrupt && <button className="danger"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, client })}>
@@ -391,7 +392,7 @@ export function Chat(props: Props) {
 				{!changed && chat.hasMoreBefore && <button disabled={!client || query.loading} onClick={query.earlier}>Earlier messages</button>}
 				{props.recovery}
 			</section> : <Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
-				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={identity(chat)} chat={chat} stale={props.stale || !!query.error}
+				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={identity(chat)} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

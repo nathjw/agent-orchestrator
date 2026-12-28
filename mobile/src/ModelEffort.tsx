@@ -140,7 +140,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const canApply = !!(available && view && !disabled && !needsEffort && (modelChanged || effortChanged));
 	async function apply() {
 		if (!canApply || pending.current || !client || !view || !selection || !available) return;
-		const version = client.version;
+		const guard = client.guard(scope.project, [row.id, lead.id]);
 		const signal = lifetime.current!.signal;
 		pending.current = true;
 		save(true);
@@ -152,7 +152,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 			if (unavailable(latest, row, false) || latest.harness !== chat.harness ||
 				["config_options", "models"].some(cap => latest.capabilities?.includes(cap) !== chat.capabilities?.includes(cap))) throw new Error();
 			uncertain.current = true;
-			const result = await client.write("changeSessionConversationModelEffort", { sessionId, body }, version, signal);
+			const result = await client.write("changeSessionConversationModelEffort", { sessionId, body }, guard, signal);
 			if (signal.aborted) return;
 			const current = checked(result.body, latest);
 			if (current.model !== selection.model || !available.dependent && current.reasoningEffort !== selection.reasoningEffort) throw new Error();
@@ -180,6 +180,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 				if (!signal.aborted) report("Change unconfirmed. Refresh to check current settings before sending.");
 			}
 		} finally {
+			guard.dispose();
 			if (!signal.aborted) {
 				pending.current = false;
 				save(false);

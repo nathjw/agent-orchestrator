@@ -151,7 +151,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!answer && !decision)) return;
 		const result = answer && fields ? validate(fields, answer) : undefined;
 		if (result?.errors.length) { report(result.errors.join(" ")); return; }
-		const version = client.version;
+		const guard = client.guard(scope.project, [row.id, lead.id]);
 		const controller = new AbortController();
 		attempt.current = controller;
 		setBusy(true);
@@ -171,8 +171,8 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 			const target = { sessionId: row.id, requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
 			await commit({ key, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
-			if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, version, controller.signal);
-			else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, version, controller.signal);
+			if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, guard, controller.signal);
+			else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, guard, controller.signal);
 			setReceipt("Host accepted your response. Refreshing…");
 			if (result) answers.update(key);
 		} catch (cause) {
@@ -182,6 +182,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 					cause.status === 403 ? "Permission denied by host." : "Request changed or refused. Check the current conversation.");
 			} else report("Couldn’t verify this request. Reconnect and check the host.");
 		} finally {
+			guard.dispose();
 			attempt.current = undefined;
 			setBusy(false);
 			if (!client.signal.aborted) client.invalidate();

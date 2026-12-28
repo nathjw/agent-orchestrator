@@ -146,7 +146,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 		select(undefined);
 		show(false);
 		report("");
-		const version = client.version;
+		const guard = client.guard(scope.project, [row.id, lead.id]);
 		const source = body.prefix.at(-1)!.turnId;
 		const receipt = { source, active: body.activeTurnId, provider: body.providerTurnId };
 		let submitted = false;
@@ -160,7 +160,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 			if (controller.signal.aborted) return;
 			submitted = true;
 			const { body: result } = await client.write("promoteQueuedSessionConversationTurn",
-				{ sessionId: scope.owner, turnId: source, body }, version, controller.signal);
+				{ sessionId: scope.owner, turnId: source, body }, guard, controller.signal);
 			if (result.sourceTurnId !== source || result.providerTurnId !== receipt.provider ||
 				typeof result.activityId !== "string" || !result.activityId.trim()) throw new Error("Unconfirmed");
 			save({ ...receipt, activity: result.activityId });
@@ -170,6 +170,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 			if (submitted && reason) save(undefined);
 			report(reason ?? (submitted ? uncertain : "Couldn’t verify or save the queue. Steer wasn’t sent."));
 		} finally {
+			guard.dispose();
 			request.current = null;
 			setPosting(false);
 			if (!client.signal.aborted) client.invalidate();

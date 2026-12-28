@@ -221,6 +221,19 @@ it.each([true, false])("keeps copyable input after deletion or replacement (remo
 	expect(writes).toHaveLength(1);
 });
 
+it("keeps the queue menu usable during manual refresh and blocks it on a failed read", async () => {
+	const { reply, calls } = fixture();
+	await reply();
+	more("Refresh queue");
+	expect(calls.at(-1)).toBe("getProjectWorkQueue");
+	header("More");
+	const stop = button("Stop queue");
+	expect(stop).toBeEnabled();
+	await reply({}, 403);
+	expect(stop.isConnected && !stop.hasAttribute("disabled")).toBe(false);
+	expect(calls).not.toContain("setProjectWorkQueueRunning");
+});
+
 it("gates duplicate stops and lost replies until a verified read, never replays on refresh", async () => {
 	const { calls, reply, snapshot } = fixture();
 	snapshot.items.push(active);
@@ -277,7 +290,6 @@ it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early 
 	act(() => client.invalidate());
 	Object.assign(snapshot.lanes[0], { name: "North", maxConcurrency: 2 });
 	await reply({}, failure);
-	await act(async () => client.reconciled(client.version));
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	await reply({}, 503);
 	expect(button("Review again")).toBeDisabled();
@@ -516,10 +528,13 @@ it("disables item writes offline and refuses deletion when the host admitted it 
 	await reply();
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item: { ...row, prompt: "Go north" } });
-	act(() => client.invalidate());
+	act(() => client.loseContinuity());
 	header("More");
 	for (const action of ["Return to draft", "Move to lane or position", "Delete work item"]) expect(button(action)).toBeDisabled();
-	act(() => client.reconciled(client.version));
+	act(() => client.reconciled(client.continuity));
+	expect(button("Delete work item")).toBeDisabled();
+	await reply(undefined, 200, "getProjectWorkQueue");
+	await reply({ item: { ...row, prompt: "Go north" } }, 200, "getWorkQueueItem");
 	fireEvent.click(button("Delete work item"));
 	expect(screen.getByRole("dialog")).toHaveTextContent(row.title!);
 	fireEvent.click(button("Delete item"));
@@ -529,7 +544,7 @@ it("disables item writes offline and refuses deletion when the host admitted it 
 });
 
 it("reconciles a lost cancellation receipt without repeating the request or deleting history", async () => {
-	const { snapshot, reply, calls, client } = fixture();
+	const { snapshot, reply, calls } = fixture();
 	const running = { ...active, prompt: "Go north" };
 	snapshot.items = [running];
 	await reply();
@@ -547,7 +562,6 @@ it("reconciles a lost cancellation receipt without repeating the request or dele
 	snapshot.items = [stopping];
 	await reply({ item: stopping }, 200, "getWorkQueueItem");
 	await reply(snapshot, 200, "getProjectWorkQueue");
-	act(() => client.reconciled(client.version));
 	expect(screen.getByText(/Stopping the team/)).toBeVisible();
 	header("More");
 	expect(screen.queryByRole("button", { name: "Cancel work" })).toBeNull();

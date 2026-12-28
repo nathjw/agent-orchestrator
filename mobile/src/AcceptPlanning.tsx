@@ -41,11 +41,11 @@ export function AcceptPlanning({ teamBlocked, host, lead, task, checks, client, 
 		active.current = controller;
 		setPending(true);
 		report("");
+		const guard = client.guard(project);
 		let sent = false;
 		try {
 			const problem = await verifyFiles(client, checks, signal);
 			if (problem) { report(problem); return; }
-			const version = client.version;
 			const [fresh, state, roster, run] = await Promise.all([
 				project ? readQueue(client, project, signal) : undefined, readState(client, signal, lead),
 				client.read("listTaskAgents", { sessionId: lead.id }, signal),
@@ -57,13 +57,13 @@ export function AcceptPlanning({ teamBlocked, host, lead, task, checks, client, 
 			const verified = await inspectResults(client, state.lead, current(state.task), fresh, signal);
 			const missing = verified.find(c => c.error);
 			if (missing) { report(missing.error!); return; }
-			if (key !== reviewKey(state.lead, state.task, fresh, verified) || !client.writable || version !== client.version)
+			if (key !== reviewKey(state.lead, state.task, fresh, verified) || !guard.current())
 				throw new HostError("getTaskWorkflow", 409);
 			const attempt = retry ?? { epoch: task.epoch, revision: task.revision, requestId: crypto.randomUUID() };
 			if (!retry) await commit(attempt, signal);
 			sent = true;
 			const { body } = await client.write("applyTaskCommand", { sessionId: lead.id, command: "complete", reason: "accepted",
-				expectedRevision: task.revision, requestId: attempt.requestId }, version, signal);
+				expectedRevision: task.revision, requestId: attempt.requestId }, guard, signal);
 			if (body.task?.taskId !== lead.id || body.task.epoch !== task.epoch || body.task.completionReason !== "accepted" ||
 				body.task.lifecycle !== "completed") throw new Error();
 			// A newer epoch may already exist. Never install the command reply.
@@ -80,6 +80,7 @@ export function AcceptPlanning({ teamBlocked, host, lead, task, checks, client, 
 			else if (!sent) report("Couldn’t verify this delivery or save its request ID. No acceptance sent.");
 			else report("Acceptance unconfirmed. Checking the latest task state.");
 		} finally {
+			guard.dispose();
 			show(undefined);
 			active.current = null;
 			setPending(false);

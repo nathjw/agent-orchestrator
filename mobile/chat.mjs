@@ -22,6 +22,10 @@ export function chatHost(screens) {
 	const writes = [];
 	let turn = { id: "active", providerTurnId: "provider", state: "running", requestedAt: "2026-01-01T10:01:00Z" };
 	window.chatWrites = writes;
+	window.finishTurn = () => {
+		turn.state = "completed";
+		messages.at(-1).streaming = false;
+	};
 	const waiting = [];
 	function enqueue(id, text, extra) {
 		const sequence = messages.length + 1;
@@ -103,6 +107,7 @@ export function chatHost(screens) {
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
 			if (screens || window.queueLab) {
+				if (turn.state === "completed") return { duplicate: false, state: "running", turnId: "new" };
 				sessionStorage.sent = Number(sessionStorage.sent ?? 0) + 1;
 				enqueue("queued", args.text, { clientMessageId: args.clientMessageId });
 				return { duplicate: false, state: "queued", turnId: "queued" };

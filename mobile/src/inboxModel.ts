@@ -113,7 +113,7 @@ export function useInbox(client?: PairedClient, project?: string) {
 	function move(to: number) { set(to); query.refresh(); }
 	// A later window has a partial count, but its individual requests can
 	// still be current. Keep cached rows in Inbox without applying them to Tasks.
-	const current = !!client && !client.signal.aborted && query.verifiedOn === client.signal;
+	const current = query.verified;
 	return { ...query, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
 		previous: first > 1 ? () => move(first - 1) : undefined, more: () => move(pages + 1) };
 }

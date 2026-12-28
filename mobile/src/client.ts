@@ -177,6 +177,18 @@ export class HostError extends Error {
 	}
 }
 
+// A local refusal is the only safe point to recheck without risking replay.
+export class StaleWrite extends HostError {
+	constructor(operation: string) { super(operation, 0, undefined, undefined, "STALE"); }
+}
+
+export interface WriteGuard {
+	readonly signal: AbortSignal;
+	readonly continuity: number;
+	current(): boolean;
+	dispose(): void;
+}
+
 // Correlate on the native pairing (bound to a verified daemon identity), a
 // fresh connection and a per-frame id. Replies never carry a URL or headers.
 let sequence = 0;
@@ -201,13 +213,15 @@ export class PairedClient {
 		this.readiness.add(listener);
 		return () => { this.readiness.delete(listener); };
 	};
-	private setReady(next: boolean) {
+	private setReady(next: boolean, changed = false) {
 		// Closing during reconciliation changes the connection even when writes are already disabled.
-		if (this.ready === next && !this.signal.aborted) return;
+		if (!changed && this.ready === next && !this.signal.aborted) return;
 		this.ready = next;
 		for (const listener of this.readiness) listener();
 	}
 	private revision = 0;
+	private epoch = 0;
+	private projects?: Set<string>;
 	constructor(private readonly port: NativePort, readonly scope: Scope,
 		private readonly lost: (error: HostError) => void) {
 		if (port.onmessage) throw new Error("Connection already active");
@@ -225,13 +239,43 @@ export class PairedClient {
 		this.listeners.add(listener);
 		return () => { this.listeners.delete(listener); };
 	}
+	// Cache dirtiness never revokes trust. Only a snapshot started after
+	// the last gap can establish (or restore) continuity.
 	invalidate(change?: Change) {
-		this.setReady(false);
 		this.revision++;
 		for (const listener of this.listeners) listener(change);
 	}
-	get version() { return this.revision; }
-	reconciled(version: number) { this.setReady(version === this.revision && !this.signal.aborted); }
+	get cacheVersion() { return this.revision; }
+	get continuity() { return this.epoch; }
+	loseContinuity() {
+		this.epoch++;
+		this.setReady(false, true);
+		this.invalidate();
+	}
+	reconciled(epoch: number, projects?: Projects["projects"]) {
+		if (this.signal.aborted || epoch !== this.epoch) return false;
+		if (projects) this.projects = new Set(projects.filter(p => !p.archivedAt).map(p => p.id));
+		this.setReady(true);
+		return true;
+	}
+
+	// Watch only during preflight and dispatch. No history of every session
+	// on the host. Project-wide changes can affect any target in the project.
+	// Omit sessions for team-wide actions, pass [] for project metadata only.
+	guard(project: string, sessions?: readonly string[]): WriteGuard {
+		const epoch = this.epoch;
+		let valid = this.writable;
+		const unsubscribe = this.subscribe(change => {
+			if (!change || change.projectId && change.projectId !== project) return;
+			if (!change.sessionId || !sessions || sessions.includes(change.sessionId)) valid = false;
+		});
+		return {
+			signal: this.signal, continuity: epoch,
+			current: () => valid && this.writable && epoch === this.epoch &&
+				(!project || !this.projects || this.projects.has(project)),
+			dispose: () => { valid = false; unsubscribe(); },
+		};
+	}
 	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 
@@ -253,13 +297,17 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);
 	}
-	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: number, signal?: AbortSignal) {
-		if (!this.writable || checked !== this.version) throw new HostError(op, 0, undefined, undefined, "STALE");
+	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal) {
+		if (!this.canDispatch(checked)) throw new StaleWrite(op);
 		return this.call(op, args, signal, undefined, checked);
 	}
 
+	private canDispatch(guard: WriteGuard) {
+		return this.writable && guard.signal === this.signal && guard.continuity === this.epoch && guard.current();
+	}
+
 	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void,
-		checked?: number) {
+		checked?: WriteGuard) {
 		return new Promise<Response<Reply<K>>>((resolve, reject) => {
 			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
 			if (this.missing.has(op)) return reject(new HostError(op, 501));
@@ -302,20 +350,23 @@ export class PairedClient {
 					try { consume(reply.event as Frame); } catch { cancel(); }
 					return;
 				}
-				finish();
 				const status = typeof reply.status === "number" ? reply.status : 0;
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
 					// The native raster may still be waiting for its single image request.
 					if (op === "downloadWorkQueueAttachment" && "src" in reply.body)
 						signal?.addEventListener("abort", release, { once: true });
+					// Let the snapshot consumer see removals or access loss before
+					// the next queued write takes this operation's slot.
 					resolve({ status, requestId: requestId ?? "", body: reply.body as Reply<K> });
+					finish();
 					return;
 				}
 				const error = new HostError(op, status, reply.body as Schema["APIError"], requestId,
 					typeof reply.failure === "string" ? reply.failure : undefined);
 				if (error.unsupported && op !== "downloadWorkQueueAttachment") this.missing.add(op);
 				reject(error);
+				finish();
 				if (status === 401 || status === 421 || ["IDENTITY", "STORAGE", "OFFLINE"].includes(error.failure ?? "")) this.lost(error);
 			};
 			const start = () => {
@@ -324,9 +375,10 @@ export class PairedClient {
 					finish();
 					return reject(new HostError(op, 501));
 				}
-				if (checked !== undefined && (!this.writable || checked !== this.version)) {
+				if (this.signal.aborted || signal?.aborted) return cancel();
+				if (checked && !this.canDispatch(checked)) {
 					finish();
-					return reject(new HostError(op, 0, undefined, undefined, "STALE"));
+					return reject(new StaleWrite(op));
 				}
 				if (!consume) this.active++;
 				this.pending.set(id, receive);

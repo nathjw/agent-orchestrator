@@ -66,10 +66,10 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 	const catalogue = useLive(client, "", "chat-agents", chatAgents, { watch: false });
 	const agents = catalogue.value ?? [];
 	const { worker } = settings;
-	const installed = catalogue.verifiedOn === client?.signal && agents.some(a => a.id === worker);
+	const installed = catalogue.verified && agents.some(a => a.id === worker);
 	const config = useLive(installed ? client : undefined, "", worker,
 		(api, signal) => chatOptions(api, worker, signal), { watch: false });
-	const options = installed && config.verifiedOn === client?.signal ? config.value : undefined;
+	const options = installed && config.verified ? config.value : undefined;
 	const selection = options && chatSelection(settings, options);
 	useLayoutEffect(() => {
 		if (attempt || sending) return;
@@ -103,7 +103,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 	// Native file access is unnecessary for a committed launch.
 	const lookup = useLive(attempt && !sending ? client : undefined, "", JSON.stringify([id, sending, attempt?.acknowledged, attempt?.conflict]),
 		(api, signal) => standaloneReceipt(api, id, attempt!, signal), { watch: false });
-	const verified = client && !client.signal.aborted && lookup.verifiedOn === client.signal && !lookup.loading && !lookup.error;
+	const verified = lookup.verified && !lookup.loading;
 	useLayoutEffect(() => {
 		if (verified && lookup.value && attempt && !sending && !active.current && attempt === currentAttempt()) finish(lookup.value);
 	}, [lookup.value, verified, attempt, sending]);
@@ -118,7 +118,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		const control = new AbortController();
 		active.current = control;
 		const { signal } = control;
-		const version = client.version;
+		const guard = client.guard("", []);
 		const prompt = draft.text;
 		const stale = () => signal.aborted || client.signal.aborted || currentDraft().text !== prompt;
 		report("");
@@ -160,7 +160,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				return;
 			}
 			submitted = true;
-			const response = await client.write("spawnStandalone", { scope, ...request, retained: [] }, version, signal);
+			const response = await client.write("spawnStandalone", { scope, ...request, retained: [] }, guard, signal);
 			if (signal.aborted || client.signal.aborted) return;
 			try {
 				remember({ ...request, acknowledged: checkStandalone(response.body.session, body) });
@@ -190,6 +190,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 				config.refresh();
 			report(explain(cause));
 		} finally {
+			guard.dispose();
 			active.current = null;
 			lock(false);
 		}

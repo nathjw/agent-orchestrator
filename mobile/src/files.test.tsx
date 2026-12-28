@@ -109,7 +109,6 @@ it("keeps an unconfirmed receipt visible through picker and validation errors af
 	await screen.findByText(/Delivery uncertain/);
 	const saved = JSON.parse(checkpoint.postMessage.mock.calls.at(-1)![0]).workspace;
 	first.unmount();
-	act(() => client.reconciled(client.version));
 	render(view(saved));
 	const receipt = /Previous attempt unconfirmed. Check the host/;
 	expect(await screen.findByText(receipt)).toBeVisible();
@@ -173,7 +172,6 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 		await screen.findByText(/Delivery uncertain/);
 		expect(send()).toHaveAccessibleName("Retry · Send message");
 		expect(send()).toHaveAttribute("aria-busy", "false");
-		act(() => client.reconciled(client.version));
 	}
 	await submit();
 	await submit();
@@ -199,10 +197,10 @@ it("keeps queue writes and unreviewed direct launches out of Chat", async () => 
 	const input: Submission = { handle, scope: { ...scope, kind: "launch", owner: "lab" }, files: [file("chosen")],
 		prompt: "Read", requestId: "id" };
 	const signal = new AbortController().signal;
-	await expect(submitFiles(client, input, vi.fn(), signal)).rejects.toMatchObject({ status: 409 });
+	await expect(submitFiles(client, input, vi.fn(), signal, client.guard("lab"))).rejects.toMatchObject({ status: 409 });
 	expect(calls.some(call => call.op === "spawnSession")).toBe(false);
-	await expect(submitFiles(client, { ...input, handle: "other" }, vi.fn(), signal)).rejects.toMatchObject({ status: 409 });
-	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" } }, vi.fn(), signal))
+	await expect(submitFiles(client, { ...input, handle: "other" }, vi.fn(), signal, client.guard("lab"))).rejects.toMatchObject({ status: 409 });
+	await expect(submitFiles(client, { ...input, scope: { ...scope, kind: "queue" } }, vi.fn(), signal, client.guard("lab")))
 		.rejects.toMatchObject({ status: 409 });
 	expect(calls.some(call => call.op === "editWorkQueueItem")).toBe(false);
 });
@@ -289,7 +287,6 @@ it("accounts for UTF-8 Chat references before staging and checks the exact stage
 	enter("Short");
 	fireEvent.click(send());
 	await screen.findByText(/Delivery uncertain/);
-	act(() => client.reconciled(client.version));
 	const suffix = String(calls.at(-1)?.args.text).slice("Short".length);
 	const exact = "é".repeat(50000) + "a".repeat(2400 - suffix.length);
 	enter(exact + "x");

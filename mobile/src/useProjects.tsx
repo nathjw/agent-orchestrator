@@ -9,7 +9,6 @@ const disconnected = () => () => {};
 export function useProjects(host: Host | undefined, busy: string, reconnect: () => void, revoked: (storageFailed: boolean) => void) {
 	const [generation, bind] = useState<string>();
 	const [client, setClient] = useState<PairedClient>();
-	const writable = useSyncExternalStore(client?.observeReadiness ?? disconnected, () => client?.writable ?? false);
 	const current = useRef<PairedClient | undefined>(undefined);
 	const [data, setData] = useState<SnapshotData>();
 	const [failure, setFailure] = useState<HostError>();
@@ -19,6 +18,9 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	const callbacks = useRef({ reconnect, revoked });
 	callbacks.current = { reconnect, revoked };
 	const [background, setBackground] = useState(document.hidden);
+	const active = client?.scope.handle === handle && client?.scope.generation === generation &&
+		status === "ONLINE" && !busy && !background ? client : undefined;
+	const writable = useSyncExternalStore(active?.observeReadiness ?? disconnected, () => active?.writable ?? false);
 	function pause() {
 		current.current?.close();
 		current.current = undefined;
@@ -77,7 +79,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	}, []);
 
 	return {
-		pause, client, writable, failure: connectionFailure(failure),
+		pause, client: active, writable, failure: connectionFailure(failure),
 		data: data?.handle === handle && (status === "ONLINE" || status === "OFFLINE") ? data : undefined,
 		bind(value?: string) {
 			setFailure(undefined);

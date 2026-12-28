@@ -4,6 +4,7 @@ import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
+import { checkRefresh } from "./refresh.mjs";
 import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkMenus } from "./menus.mjs";
@@ -41,7 +42,8 @@ try {
 	if (inbox) await page.addInitScript(inboxHost);
 	const changes = process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
-	const screens = process.argv.includes("--screens");
+	const refresh = process.argv.includes("--refresh");
+	const screens = refresh || process.argv.includes("--screens");
 	const menus = process.argv.includes("--menus");
 	const navigation = process.argv.includes("--navigation");
 	const budget = process.argv.includes("--budget");
@@ -66,7 +68,7 @@ try {
 	if (run || inbox) await page.addInitScript(runHost, await inspections());
 	const results = process.argv.includes("--results");
 	if (results) await page.addInitScript(resultsHost);
-	const management = process.argv.includes("--management");
+	const management = refresh || process.argv.includes("--management");
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
@@ -98,8 +100,15 @@ try {
 		});
 	});
 	await page.addInitScript(({ files, map, screens, menus, html }) => {
-		const handle = "a".repeat(36);
+		let handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
+		window.replaceHost = () => {
+			handle = host.handle = "c".repeat(36);
+			host.label = "Replacement";
+			window.savedGeneration = "d".repeat(36);
+			sessionStorage.removeItem("view");
+			window.dispatchEvent(new Event("ao-network"));
+		};
 		window.aoBootstrap = { postMessage(raw) {
 			const { id, op, workspace } = JSON.parse(raw);
 			if (op === "checkpoint") { sessionStorage.setItem("view", workspace); return; }
@@ -168,11 +177,21 @@ try {
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,
 			status: "terminated", prs: [{ number: 7, state: "merged", review: "approved", ci: "passing" }] };
 		let stream;
+		const holds = new Set();
+		window.held = new Map();
+		window.holdNext = op => holds.add(op);
+		window.requests = [];
 		window.aoData = { postMessage(raw) {
 			const request = JSON.parse(raw);
 			const { op, args } = request;
 			if (op !== "cancel") (window.calls ??= []).push(op);
-			const reply = payload => queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ ...request, ...payload }) }));
+			window.requests.push({ op, handle: request.handle, generation: request.generation });
+			const reply = payload => {
+				const data = JSON.stringify({ ...request, ...payload });
+				const deliver = () => queueMicrotask(() => this.onmessage?.({ data }));
+				if (!holds.delete(op)) return deliver();
+				window.held.set(op, () => { window.held.delete(op); deliver(); });
+			};
 			if (op === "openHtmlArtifact") {
 				window.report = request;
 				window.finishReport = failure => reply(failure === "VERSIONS" ? { status: 200, body: { versions: true } } : failure ? { failure } : { status: 200, body: { closed: true } });
@@ -194,7 +213,9 @@ try {
 					for (let i = 0; i < 100; i++) reply({ event: { type: "session_updated", projectId: "lab-0", seq: String(++sequence) } });
 				};
 				window.duplicate = () => reply({ event: { type: "session_updated", projectId: "lab-0", seq: "1" } });
-				window.unrelated = () => reply({ event: { type: "session_updated", projectId: "lab-1", seq: String(++sequence) } });
+				window.ordered = (projectId, sessionId = "", type = "session_updated") =>
+					reply({ event: { type, projectId, sessionId, seq: String(++sequence) } });
+				window.unrelated = () => window.ordered("lab-1", "other");
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);
 					tasks[0].updatedAt = "2099-01-01T00:00:00Z";
@@ -298,6 +319,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (memories) {
 		await checkMemories({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (refresh) {
+		await checkRefresh({ page, button, before, capture, metrics });
 		assert.deepEqual(errors, []);
 	} else if (screens) {
 		await checkScreens({ page, button, before, capture, back });
