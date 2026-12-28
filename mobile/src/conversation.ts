@@ -275,7 +275,7 @@ export async function checkDestination(api: PairedClient, scope: FileScope, sign
 	const sessionId = scope.owner;
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
 	if (!session || session.id !== sessionId || instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project ||
-		expectedRow && (session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow)) ||
+		expectedRow && (session.kind !== expectedRow.kind || session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow)) ||
 		expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw new ChatChanged("recipient");
 	checkAccess(session);
 	if (session.taskParentId) {

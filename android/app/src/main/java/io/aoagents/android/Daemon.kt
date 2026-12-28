@@ -125,7 +125,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         html: RandomAccessFile? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
         if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
         val approval = operation.approval
-        if (approval?.change != null) {
+        val project = approval?.project
+        if (approval != null && (approval.change != null || project != null)) {
             val read = Operation.from(url, "listSessionConversationConfigOptions", mapOf("sessionId" to approval.session))
             val current = Daemon(url, work).use { it.execute(host, read, emit = emit) }
             if (current["status"] != 200) return current
@@ -141,6 +142,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         if (operation.preview?.queue != null || operation.preview?.html != null) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
         }
+        if (project != null) request.header("X-AO-Project-Policy", "${approval.session}:${project.live}:${project.revision}")
         if (operation.delete) request.delete()
         operation.post?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
@@ -201,6 +203,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 null
             }
             if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            if (project != null) return mapOf("status" to status, "body" to project.receipt(status, body), "requestId" to requestId)
             if (response.isSuccessful && operation.launchAgent != null)
                 checkLaunchModes(operation.launchAgent, requireNotNull(body))
             if (response.isSuccessful && approval != null && approval.change?.containsKey("approvalMode") != true)

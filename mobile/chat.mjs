@@ -66,9 +66,19 @@ export function chatHost(screens) {
 	};
 	const settings = { model: "atlas", reasoningEffort: "high", approvalMode: "auto" };
 	window.policyWrites = [];
+	window.projectWrites = [];
+	window.projectPolicy = { projectId: "lab-0", name: "River Atlas", revision: "a".repeat(64) };
 	window.modelWrites = [];
 	window.chatReply = (op, args) => {
+		if (op === "setProjectPermissions" || op === "forgetProjectPermissions") {
+			window.projectWrites.push({ op, args });
+			const save = op === "setProjectPermissions";
+			window.projectPolicy = { projectId: "lab-0", name: "River Atlas", revision: (save ? "b" : "c").repeat(64),
+				shared: save ? args.permissions : undefined };
+			return {};
+		}
 		if (op === "listSessionConversationConfigOptions") return { options: [], approvalPolicy: {
+			project: window.projectPolicy,
 			sessionId: args.sessionId, harness: "codex", conversationId: "field", providerBusy: false,
 			revision: "d".repeat(64), approvalMode: settings.approvalMode, approvalModes: ["default", "accept-edits", "auto", "bypass-permissions"],
 		} };
@@ -182,12 +192,26 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	if (!before) await button(/Model & effort.*Atlas.*High/).waitFor();
 	if (!before) await button(/Approval policy.*Approve for me/).waitFor();
 	await capture("model-menu-" + (before ? "before" : "after"));
+	if (before && process.argv.includes("--project-policy")) {
+		await button(/Approval policy.*Approve for me/).tap();
+		await capture("ux46-before-cover");
+		await resize(692, 716);
+		await capture("ux46-before-inner");
+		await resize(351, 758);
+		await back();
+		await jump.tap();
+		return;
+	}
 	if (before) { await back(); await jump.tap(); return; }
 	const policy = page.getByRole("dialog", { name: "Approval policy" });
 	await button(/Approval policy.*Approve for me/).tap();
 	const radio = name => policy.getByRole("radio", { name });
 	assert.ok(await radio(/^Approve for me/).isChecked());
 	assert.ok(await button("Apply").isDisabled());
+	const remember = policy.getByRole("switch", { name: "Remember for this project" });
+	await remember.waitFor();
+	assert.ok(!await remember.isChecked());
+	assert.ok((await remember.boundingBox()).height >= 48);
 	await capture("policy-cover");
 	await radio(/^Full access/).tap();
 	await radio(/^Ask for approval/).tap();
@@ -195,6 +219,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await resize(692, 716);
 	assert.ok(await radio(/^Ask for approval/).isChecked());
 	await policy.getByText(/Applied.*Approve for me/).waitFor();
+	await policy.getByText("Apply this choice before remembering it").waitFor();
+	assert.ok(await remember.isDisabled());
 	await capture("policy-inner");
 	for (const width of [692, 351]) {
 		await resize(width, 420, 1.4);
@@ -224,6 +250,58 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await button("More").tap();
 	await button(/Approval policy.*Ask for approval/).waitFor();
 	await capture("policy-applied");
+	assert.deepEqual(await page.evaluate(() => window.projectWrites), []);
+	await page.evaluate(() => {
+		window.projectPolicy = { ...window.projectPolicy, name: "River Atlas · Northern region and creek crossing field surveys",
+			worker: "auto", orchestrator: "default", revision: "e".repeat(64) };
+	});
+	await button(/Approval policy.*Ask for approval/).tap();
+	await page.evaluate(() => window.ordered("lab-0", "", "session_updated"));
+	await policy.getByText("Saved · Approve for me").waitFor();
+	await capture("ux46-different");
+	await button("Forget saved policy").tap();
+	await page.getByText(/won’t restore previous overrides/).waitFor();
+	await page.getByText(/default to Auto-approve.*only native permissions/).waitFor();
+	await page.getByText(/OpenCode and DSH automatically approve every request.*Allow once.*including commands/).waitFor();
+	await capture("ux46-forget");
+	await resize(692, 716);
+	await capture("ux46-forget-inner");
+	await resize(351, 758);
+	await back();
+	assert.deepEqual(await page.evaluate(() => window.projectWrites), []);
+	await remember.tap();
+	const warning = page.getByRole("dialog", { name: "Remember for this project?" });
+	await warning.getByText(/Worker · Auto-approve.*Orchestrator · Use agent permissions/).waitFor();
+	await warning.getByText(/default to Accept edits/).waitFor();
+	await warning.getByText(/OpenCode and DSH automatically approve edit, delete and move requests/).waitFor();
+	for (const [w, h, scale] of [[351, 758, 1], [692, 716, 1], [692, 420, 1.4], [351, 420, 1.4]]) {
+		await resize(w, h, scale);
+		await warning.getByText(/Both role overrides/).scrollIntoViewIfNeeded();
+		const save = await button("Save").boundingBox();
+		assert.ok(save.height >= 48 && save.y + save.height <= h);
+		assert.ok(await warning.evaluate(el => el.scrollWidth <= el.clientWidth));
+		await capture("ux46-scope-" + w + "-" + h);
+	}
+	await resize(692, 716);
+	await button("Save").tap();
+	await policy.getByText("Project policy saved.").waitFor();
+	assert.ok(await remember.isChecked());
+	await capture("ux46-checked");
+	await remember.tap();
+	await button("Forget").tap();
+	await policy.getByText("Project policy cleared.").waitFor();
+	assert.ok(!await remember.isChecked());
+	const args = { sessionId: "river-200", projectId: "lab-0", approvalRevision: "d".repeat(64),
+		permissions: "accept-edits", sourceHarness: "codex" };
+	assert.deepEqual(await page.evaluate(() => window.projectWrites), [
+		{ op: "setProjectPermissions", args: { ...args, revision: "e".repeat(64) } },
+		{ op: "forgetProjectPermissions", args: { ...args, revision: "b".repeat(64) } },
+	]);
+	assert.equal(await page.evaluate(() => window.policyWrites.length), 1);
+	await resize(351, 758);
+	await back();
+	assert.deepEqual(await selection(), saved);
+	await button("More").tap();
 	await menu.tap();
 	await dialog.getByText(/Linux lab.*river-200/).waitFor();
 	await reach(model, effort, button("Cancel"), button("Apply"));
@@ -374,7 +452,7 @@ async function checkDelivery({ page, button, before, capture }) {
 }
 
 export async function checkChat({ page, button, before, capture, back, cover, unfold }) {
-	await checkDelivery({ page, button, before, capture });
+	if (!before || !process.argv.includes("--project-policy")) await checkDelivery({ page, button, before, capture });
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();

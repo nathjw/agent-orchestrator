@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 // A disposable provider behind the real HTTP handlers. Replaying a client ID
@@ -24,6 +25,7 @@ import (
 type androidChat struct {
 	controllers.ConversationService
 	mu         sync.Mutex
+	store      *sqlite.Store
 	model      string
 	policy     domain.PermissionMode
 	turns      []domain.ConversationTurn
@@ -31,7 +33,7 @@ type androidChat struct {
 	activities []domain.ConversationActivity
 }
 
-func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, change *chat.ApprovalChange) (chat.ApprovalPolicy, error) {
+func (a *androidChat) ApprovalPolicy(ctx context.Context, id domain.SessionID, change *chat.ApprovalChange) (chat.ApprovalPolicy, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if id == "blocked" {
@@ -62,7 +64,24 @@ func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, cha
 	}
 	view.Mode = a.policy
 	view.Settings = domain.ConversationSettings{Model: a.model, ApprovalMode: a.policy, ReasoningEffort: "high", PlanMode: true}
+	if a.store != nil && id == "lab-1" {
+		p, ok, err := a.store.GetProject(ctx, "lab")
+		if err != nil || !ok {
+			return chat.ApprovalPolicy{}, chat.ErrApprovalChanged
+		}
+		saved := p.PermissionDefaults()
+		view.Project = &saved
+		view.Settings.PlanMode = false
+	}
 	return view, nil
+}
+
+func (a *androidChat) WithProjectPolicy(ctx context.Context, id domain.SessionID, commit func(chat.ApprovalPolicy) error) error {
+	v, err := a.ApprovalPolicy(ctx, id, nil)
+	if err != nil {
+		return err
+	}
+	return commit(v)
 }
 
 func (a *androidChat) SetTurnSettingsPreservingApproval(_ context.Context, _ domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error) {

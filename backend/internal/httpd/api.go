@@ -168,7 +168,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
 		projects: &controllers.ProjectsController{
-			Mgr: deps.Projects,
+			Mgr: deps.Projects, Chat: deps.Conversations,
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
 		sessions: &controllers.SessionsController{

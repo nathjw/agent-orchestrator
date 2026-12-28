@@ -623,6 +623,9 @@ func (c *ConversationsController) approvalPolicy(w http.ResponseWriter, r *http.
 		Revision: view.Revision, Harness: string(view.Harness), ApprovalMode: view.Mode,
 		ApprovalModes: append([]domain.PermissionMode{}, view.Modes...), ProviderBusy: view.ProviderBusy,
 	}
+	if pairedDevice(r.Context()) && launchOperator(r) {
+		payload.ApprovalPolicy.Project = view.Project
+	}
 	if len(view.Unavailable) != 0 {
 		payload.ApprovalPolicy.ApprovalModeLimits = &ConversationApprovalLimits{
 			Model: view.Model, Requested: view.Settings.ApprovalMode, Unavailable: view.Unavailable,

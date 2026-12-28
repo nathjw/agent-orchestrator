@@ -322,7 +322,7 @@ func nullTime(t time.Time) sql.NullTime {
 }
 
 // SetProjectPermissions serializes a focused read-modify-write with other writes.
-func (s *Store) SetProjectPermissions(ctx context.Context, id string, permissions domain.PermissionMode) (domain.ProjectRecord, bool, error) {
+func (s *Store) SetProjectPermissions(ctx context.Context, id string, permissions domain.PermissionMode, expected string) (domain.ProjectRecord, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var row domain.ProjectRecord
@@ -339,6 +339,9 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		if !row.ArchivedAt.IsZero() {
 			return nil
 		}
+		if expected != "" && row.PermissionDefaults().Revision != expected {
+			return domain.ErrProjectPermissionsChanged
+		}
 		worker := row.Config.AgentConfig.Permissions
 		if row.Config.Worker.AgentConfig.Permissions != "" {
 			worker = row.Config.Worker.AgentConfig.Permissions
@@ -353,7 +356,9 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		if orchestrator == "" {
 			orchestrator = domain.PermissionModeDefault
 		}
-		for kind, mode := range map[domain.SessionKind]domain.PermissionMode{domain.KindWorker: worker, domain.KindOrchestrator: orchestrator} {
+		for kind, mode := range map[domain.SessionKind]domain.PermissionMode{
+			domain.KindWorker: worker, domain.KindOrchestrator: orchestrator,
+		} {
 			if err := q.PinProjectSessionPermissions(ctx, gen.PinProjectSessionPermissionsParams{ProjectID: optionalProjectID(domain.ProjectID(id)), Kind: kind, Permissions: string(mode)}); err != nil {
 				return err
 			}

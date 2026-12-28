@@ -414,6 +414,38 @@ class AndroidTransportTest {
                 assertEquals("accept-edits", settings["approvalMode"])
                 send("606", "setSessionConversationTurnSettings", changePolicy)
                 assertEquals("STALE", next("606")["failure"])
+                fun mutations(): Int {
+                    output.write("count\n")
+                    output.flush()
+                    return input.readLine().toInt()
+                }
+                val initialMutations = mutations()
+                fun defaults(id: String): Map<*, *> {
+                    send(id, "listSessionConversationConfigOptions", thread)
+                    val current = (next(id)["body"] as Map<*, *>)["approvalPolicy"] as Map<*, *>
+                    assertEquals("accept-edits", current["approvalMode"])
+                    return current["project"] as Map<*, *>
+                }
+                val priorPolicy = defaults("607")
+                assertEquals(setOf("projectId", "name", "revision"), priorPolicy.keys)
+                val args = thread + mapOf("projectId" to "lab", "revision" to priorPolicy["revision"]!!,
+                    "approvalRevision" to "d".repeat(64), "sourceHarness" to "codex", "permissions" to "accept-edits")
+                send("608", "setProjectPermissions", args + ("projectId" to "phone"))
+                assertEquals("STALE", next("608")["failure"])
+                send("609", "setProjectPermissions", args)
+                assertEquals(emptyMap<String, Any>(), next("609")["body"])
+                val updated = defaults("610")
+                assertEquals("accept-edits", updated["shared"])
+                send("611", "forgetProjectPermissions", args)
+                assertEquals("STALE", next("611")["failure"])
+                send("612", "forgetProjectPermissions", args + ("revision" to updated["revision"]!!))
+                assertEquals(emptyMap<String, Any>(), next("612")["body"])
+                assertEquals(priorPolicy, defaults("613"))
+                command("lose-policy-reply")
+                send("614", "setProjectPermissions", args)
+                assertNotNull(next("614")["failure"])
+                assertEquals(updated, defaults("615"))
+                assertEquals(initialMutations + 3, mutations())
                 val message = thread + mapOf("text" to "Check the north route", "clientMessageId" to "phone")
                 send("20", "sendSessionConversationMessage", message)
                 assertEquals(202.0, next("20")["status"])
@@ -470,11 +502,6 @@ class AndroidTransportTest {
                 assertEquals(204.0, next("31")["status"])
                 send("32", "resolveSessionConversationApproval", approval + ("expected" to (ref + ("revision" to 1))))
                 assertEquals(409.0, next("32")["status"])
-                fun mutations(): Int {
-                    output.write("count\n")
-                    output.flush()
-                    return input.readLine().toInt()
-                }
                 val lead = mapOf("sessionId" to "lab-2")
                 val child = mapOf("sessionId" to "lab-3")
                 fun workflow(id: String, source: Map<String, String>): Map<*, *> {

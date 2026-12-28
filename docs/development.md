@@ -784,6 +784,25 @@ model, settings and provider options. The client reads back the result even
 when an acknowledgement was lost. Older hosts without a scoped response
 remain read-only for this action.
 
+**Remember for this project** uses the confirmed live mode. The scoped
+catalog includes the project name, raw defaults and a separate revision for
+eligible paired operators. Save and Forget each require confirmation. They
+clear both role overrides and leave existing conversations and queue items
+on their own policies. Codex Full access is saved as Bypass permissions.
+General Chat, provider Plan and unmapped modes have no project action.
+
+Kotlin rechecks the catalog, sends the session and both revisions in
+`X-AO-Project-Policy` on the focused PATCH or DELETE and discards the returned
+project. The daemon checks the conversation under its settings lock and the
+project revision in the SQLite transaction. Read back the catalog after
+any outcome before another attempt. Desktop can still use the original
+project operation without this header.
+
+Use `--chat` and `--launch` for the footer, warning and inheritance checks.
+For comparison captures of the previous app use `--chat --baseline --project-policy`.
+`TestAndroidProjectPolicy` checks the paired first dispatch and
+`TestRememberProjectPermissionsPinsExistingSessions` checks durable pins.
+
 After a failed provider update the daemon restores and verifies the prior
 selection. If that fails, confirm the provider permission in Desktop before
 sending more work. A change to the stored policy emits a conversation update.

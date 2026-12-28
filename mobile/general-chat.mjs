@@ -172,6 +172,7 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await button("More").tap();
 	await button(/Approval policy.*Approve for me/).tap();
 	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+	assert.equal(await page.getByText("Remember for this project").count(), 0);
 	await capture("policy-general");
 	await button("Apply").tap();
 	await page.getByRole("dialog").waitFor({ state: "hidden" });

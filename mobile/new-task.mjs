@@ -36,7 +36,7 @@ export function launchHost() {
 		if (op === "getTaskLaunch") return finish({ automation: lab.automation, chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
-				config: { permissions: "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
+				config: { permissions: lab.permissions ?? "auto", model: lab.alias }, reviewers, autoReview: lab.autoReview } });
 		if (op === "listChatPermissionModes") return finish({ launchApprovalCheck: true, agents: [
 			{ agent: args.agents, modes: lab.modes ?? ["default", "accept-edits", "auto", "bypass-permissions"] },
 		] });
@@ -691,8 +691,20 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 				await trigger.tap();
 				await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
 				await button(/^Approval policy.*Ask for approval/).waitFor();
+				const defaults = permissions => page.evaluate(value => {
+					window.launchLab.permissions = value;
+					window.ordered("lab-0", "", "session_updated");
+				}, permissions);
+				await defaults("bypass-permissions");
 				await trigger.tap();
-				await inherit.tap();
+				assert.equal(await page.getByRole("switch", { name: "Remember for this project" }).count(), 0);
+				const updated = page.getByRole("radio", { name: /^Project default · Bypass permissions/ });
+				await updated.waitFor();
+				assert.ok(await page.getByRole("radio", { name: /^Ask for approval/ }).isChecked());
+				await updated.tap();
+				await button(/^Approval policy.*Project default · Bypass permissions/).waitFor();
+				await defaults("auto");
+				await button(/^Approval policy.*Project default · Approve for me/).waitFor();
 				await button(/^Approval policy.*Project default/).waitFor();
 			}
 		}

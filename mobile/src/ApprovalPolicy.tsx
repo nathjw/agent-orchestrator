@@ -7,6 +7,7 @@ import { HostError, type Conversation, type FileScope, type PairedClient, type P
 import { acceptsMessages, chatWrite, checkDestination } from "./conversation";
 import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
+import { portable, ProjectPolicy, type SavedPolicy } from "./ProjectPolicy";
 import { Sheet } from "./Surface";
 
 export interface PolicyChoice {
@@ -90,7 +91,12 @@ export function livePolicy(body: PolicyCatalog, chat: Conversation, row: Session
 			(confirmationRequired ? ". Confirm a policy before sending." : ". Using " + current.label + ".") :
 		harness === "claude-code" && !option && !approvalModes.includes("default") && current ?
 			"This agent can’t reset to its own permissions without a provider permission selector." : "";
-	return { current: confirmationRequired ? undefined : current, confirmationRequired, choices, reason, note, revision, provider: !!option, harness };
+	const saved = policy.project;
+	const project = saved && !chat.settings?.planMode && row.projectId && row.projectId !== "__standalone__" && saved.projectId === row.projectId &&
+		saved.name?.trim() && /^[a-f0-9]{64}$/.test(saved.revision) &&
+		[saved.shared, saved.worker, saved.orchestrator].every(value => value === undefined || known(value))
+		? saved as SavedPolicy : undefined;
+	return { project, busy: policy.providerBusy, current: confirmationRequired ? undefined : current, confirmationRequired, choices, reason, note, revision, provider: !!option, harness };
 }
 
 type View = ReturnType<typeof livePolicy>;
@@ -135,7 +141,15 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 		report("");
 		if (!visible) select(undefined);
 		return () => controller.abort();
-	}, [visible, client, sessionId, row.harness]);
+	}, [visible, client, sessionId, row.harness, scope.instance, scope.project, chat.conversationId, chat.activeBranchId]);
+
+	useEffect(() => {
+		if (!open || !client || !view?.project || !scope.project) return;
+		return client.subscribe(change => {
+			if (!pending.current && (!change || change.projectId === scope.project && !change.sessionId))
+				refresh(n => n + 1);
+		});
+	}, [open, client, scope.project, view?.project]);
 
 	useEffect(() => {
 		if (!visible || !client || reason || pending.current) return;
@@ -158,13 +172,75 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 				"Couldn’t confirm the policy. Refresh to check again.");
 		});
 		return () => controller.abort();
-	}, [visible, client, sessionId, row.harness, reason, retry, chat.settings?.model, chat.settings?.approvalMode, chat.controller, chat.capabilities?.includes("config_options")]);
+	}, [visible, client, sessionId, row.harness, scope.instance, scope.project, chat.conversationId, chat.activeBranchId, reason, retry, chat.settings?.planMode, chat.settings?.model, chat.settings?.approvalMode, chat.controller, chat.capabilities?.includes("config_options")]);
 
 	const changed = draft && (draft.revision !== view?.revision || draft.client !== client ||
 		!view?.choices.some(c => !c.disabled && c.value === draft.choice.value && c.mode === draft.choice.mode));
 	const disabled = saving || !!reason || !!view?.reason || readiness !== "ready" || observed.current !== client;
 	const canApply = !disabled && !changed && view && draft && draft.choice.value !== view.current?.value;
 	const close = () => { if (!pending.current) show(false); };
+	const staged = !!draft && (!!changed || draft.choice.value !== view?.current?.value);
+	const project = view?.project;
+	const host = menu.host;
+	const projectDisabled = saving || !!reason || readiness !== "ready" || observed.current !== client || !!view?.busy;
+
+	async function remember(remembering: boolean): Promise<"review" | void> {
+		if (projectDisabled || staged || pending.current || !client || !view?.current || !project ||
+			host?.handle !== client.scope.handle || scope.project !== project.projectId) return;
+		const signal = lifetime.current!.signal;
+		const guard = client.guard(scope.project, [sessionId, lead.id]);
+		const mode = view.current.mode;
+		const operation = remembering ? "setProjectPermissions" : "forgetProjectPermissions";
+		reading.current?.abort();
+		pending.current = true;
+		save(true);
+		report("");
+		let problem = "";
+		let posted = false;
+		try {
+			const latest = await checkDestination(client, scope, signal, chat, lead, row);
+			const now = await read(client, signal);
+			if (!acceptsMessages(latest) || latest.controller === "hibernated" || latest.harness !== chat.harness ||
+				now.revision !== view.revision || now.current?.mode !== mode || now.project?.revision !== project.revision || now.busy)
+				throw new Error();
+			await client.write(operation, { sessionId, projectId: project.projectId, revision: project.revision,
+				approvalRevision: view.revision, permissions: mode, sourceHarness: view.harness }, guard, signal, () => { posted = true; });
+		} catch (error) {
+			problem = error instanceof HostError && [401, 403].includes(error.status) ? "The host declined the project change." :
+				!(error instanceof HostError) || error.status === 409 || error.failure === "STALE" ?
+					"Chat or project settings changed. Review the current defaults and confirm again." : "Project change unconfirmed.";
+		} finally {
+			guard.dispose();
+		}
+		// Always read back, even after a lost response. No project outcome
+		// can resubmit or roll back a separate chat Apply.
+		try {
+			const current = await read(client, signal);
+			if (signal.aborted) return;
+			confirm(current);
+			const stored = current.project;
+			const matches = stored && !stored.worker && !stored.orchestrator &&
+				stored.shared === (remembering ? portable(view.harness, mode) : undefined);
+			if (stored && stored.revision !== project.revision && (!posted || !matches)) {
+				report("Project settings changed. Review the updated defaults.");
+				return "review";
+			}
+			report(matches && posted ? remembering ? "Project policy saved." : "Project policy cleared." :
+				problem || "Project policy changed. Review the current defaults.");
+		} catch {
+			if (!signal.aborted) {
+				confirm(undefined);
+				report("Project change unconfirmed. Refresh to check the saved policy.");
+			}
+		} finally {
+			if (!signal.aborted) {
+				save(false);
+				client.invalidate({ type: "project_updated", projectId: project.projectId, sessionId: "", seq: "" });
+				pending.current = false;
+			}
+		}
+	}
+
 	async function apply() {
 		if (!canApply || !client || !view || !draft || pending.current) return;
 		const signal = lifetime.current!.signal;
@@ -222,11 +298,14 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			if (!signal.aborted) {
 				select(undefined);
 				save(false);
-				pending.current = false;
 				client.invalidate();
+				pending.current = false;
 			}
 		}
 	}
+
+	const effect = view?.provider ? "Changes this agent’s permissions immediately." :
+		"Applies from the next turn, including a queued reply. A running turn keeps its policy.";
 
 	return <>
 		{menu.target && createPortal(<button className="ghost model-action" onClick={() => {
@@ -241,13 +320,18 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			</div>}>
 			<p className="policy-recipient"><bdi>{menu.host?.label}</bdi> · <bdi>{target}</bdi></p>
 			{view && !reason && <>
-				{view.current && <p>Applied · <bdi>{view.current.label}</bdi></p>}
+				{view.current && <p>Applied · <bdi>{view.current.label}</bdi>
+					{view.project && !view.reason && <small className="policy-effect">{effect}</small>}</p>}
 				{view.note && <p>{view.note}</p>}
 				<ApprovalSelector harness={view.harness} choices={view.choices} disabled={disabled}
 					selected={changed ? undefined : draft?.choice.value ?? view.current?.value}
+					projectAction={project && view.current && host && client && host.handle === client.scope.handle &&
+						project.projectId === scope.project && <ProjectPolicy
+							key={JSON.stringify([...client.key(sessionId, view.revision), client.continuity, row.kind, host.address, host.label])}
+							{...{ project, host, staged }} pending={saving} orchestrator={row.kind === "orchestrator"} harness={view.harness}
+							mode={view.current.mode} disabled={projectDisabled} change={remember} />}
 					choose={choice => { if (client) { report(""); select({ choice, revision: view.revision, client }); } }} />
-				{!view.reason && <p>{view.provider ? "Changes this agent’s permissions immediately." :
-					"Applies from the next turn, including a queued reply. A running turn keeps its policy."}</p>}
+				{!view.reason && (!view.project || !view.current) && <p>{effect}</p>}
 			</>}
 			<p role="status">{reason || (saving ? "Checking policy…" : notice || view?.reason ||
 				(changed ? "Settings changed. Review your choice of " + draft.choice.label + " and select again." :

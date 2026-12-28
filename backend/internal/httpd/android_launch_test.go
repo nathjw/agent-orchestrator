@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
@@ -82,7 +83,9 @@ func (p *launchProvider) Start(_ context.Context, cfg ports.ChatStartConfig) (po
 		}
 	}
 	p.starts <- cfg
-	return p, nil
+	conversation := *p
+	conversation.events = make(chan ports.ChatEvent)
+	return &conversation, nil
 }
 func (*launchProvider) ProviderConversationID() string   { return "thread" }
 func (p *launchProvider) Events() <-chan ports.ChatEvent { return p.events }
@@ -126,7 +129,7 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	t.Setenv("AO_DATA_DIR", dir)
 	st := sqlitetest.MustOpen(t)
 	services := launchServices(t, st, dir)
-	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: services.sessions, Settings: services.defaults, Conversations: services.chat, TaskAutoMerge: st, Workflows: &workflow.Coordinator{Store: st}}, ControlDeps{})
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Projects: project.New(st), Sessions: services.sessions, Settings: services.defaults, Conversations: services.chat, TaskAutoMerge: st, Workflows: &workflow.Coordinator{Store: st}}, ControlDeps{})
 	lan := NewMobileLAN(router, id, 0, discardLogger())
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
 	require.NoError(t, err)
@@ -625,4 +628,107 @@ func TestAndroidLaunchPolicy(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAndroidProjectPolicy(t *testing.T) {
+	ctx := t.Context()
+	h, second := newLaunchHost(t, "alpha"), newLaunchHost(t, "beta")
+	for _, host := range []*launchHost{h, second} {
+		for _, id := range []string{"lab", "other"} {
+			require.NoError(t, host.store.UpsertProject(ctx, domain.ProjectRecord{ID: id, DisplayName: "Same project", Path: t.TempDir(), RegisteredAt: time.Now(),
+				Config: domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: "auto"}, Worker: domain.RoleOverride{Harness: "codex", AgentConfig: domain.AgentConfig{Permissions: "accept-edits"}},
+					Orchestrator: domain.RoleOverride{Harness: "codex", AgentConfig: domain.AgentConfig{Permissions: "default"}}}}))
+		}
+	}
+	get := func(host *launchHost, id string) domain.ProjectRecord {
+		p, ok, err := host.store.GetProject(ctx, id)
+		require.NoError(t, err)
+		require.True(t, ok)
+		return p
+	}
+	launch := func(key, override string, want domain.PermissionMode) domain.SessionID {
+		t.Helper()
+		var preview controllers.TaskLaunchResponse
+		require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-launch?worker=codex", "", 200)), &preview))
+		if override == "" {
+			require.Equal(t, want, preview.Defaults.Config.Permissions)
+		}
+		body := fmt.Sprintf(`{"projectId":"lab","mode":"chat","taskType":"planning","branch":"lab-%s","harness":"codex","clientRequestId":%q,"prompt":"Compare","useMemories":false,"expectedLaunchKey":%q,"expectedApprovalMode":%q%s}`, key, key, preview.Defaults.Key, want, override)
+		h.check(t, "sessions", body, 201)
+		require.Eventually(t, func() bool { return len(h.provider.sends) == 1 }, 3*time.Second, 10*time.Millisecond)
+		start := <-h.provider.starts
+		require.Equal(t, want, start.Permissions)
+		require.Contains(t, <-h.provider.sends, "Compare")
+		require.Equal(t, want, <-h.provider.approvals)
+		return start.SessionID
+	}
+	id := launch("first", `,"approvalMode":"default"`, "default")
+	read := func() string {
+		t.Helper()
+		var response struct {
+			ApprovalPolicy controllers.ConversationApprovalPolicy `json:"approvalPolicy"`
+		}
+		data := h.check(t, "sessions/"+string(id)+"/conversation/config-options?approvalPolicy=true", "", 200)
+		require.NoError(t, json.Unmarshal([]byte(data), &response))
+		p := response.ApprovalPolicy
+		require.Equal(t, domain.PermissionModeDefault, p.ApprovalMode)
+		require.NotNil(t, p.Project)
+		require.Equal(t, get(h, "lab").PermissionDefaults(), *p.Project)
+		return string(id) + ":" + p.Revision + ":" + p.Project.Revision
+	}
+	write := func(project, body, header, agent string, want int) {
+		t.Helper()
+		w := h.request("projects/"+project+"/permissions", body, func(r *http.Request) {
+			r.Method = "PATCH"
+			if body == "" {
+				r.Method = "DELETE"
+			}
+			if header != "" {
+				r.Header.Set("X-AO-Project-Policy", header)
+			}
+			if agent != "" {
+				r.Header.Set(caller.Header, agent)
+			}
+		})
+		require.Equal(t, want, w.Code, w.Body.String())
+	}
+	const save = `{"permissions":"default","sourceHarness":"codex"}`
+	before := get(h, "lab")
+	reviewed := read()
+	write("lab", save, reviewed, string(id), 403)
+	write("lab", "", reviewed, string(id), 403)
+	write("lab", save, "bad", "", 400)
+	write("other", save, reviewed, "", 409)
+	write("lab", strings.Replace(save, "codex", "claude-code", 1), reviewed, "", 409)
+	write("lab", strings.Replace(save, "default", "auto", 1), reviewed, "", 409)
+	require.Equal(t, before, get(h, "lab"))
+	// Desktop changed only the other role after the warning opened.
+	cfg := before.Config
+	cfg.Orchestrator.AgentConfig.Permissions = "auto"
+	ok, err := h.store.UpdateProjectSettings(ctx, "lab", before.DisplayName, cfg)
+	require.NoError(t, err)
+	require.True(t, ok)
+	write("lab", save, reviewed, "", 409)
+	require.Equal(t, cfg, get(h, "lab").Config)
+	reviewed = read()
+	write("lab", save, reviewed, "", 200)
+	write("lab", "", reviewed, "", 409)
+	require.Empty(t, h.provider.starts)
+	require.Empty(t, h.provider.sends)
+	after := get(h, "lab").Config
+	require.Empty(t, after.Worker.AgentConfig.Permissions)
+	require.Empty(t, after.Orchestrator.AgentConfig.Permissions)
+	require.Equal(t, domain.PermissionModeBypassPermissions, after.AgentConfig.Permissions)
+	pinned := launch("saved", "", "bypass-permissions")
+	write("lab", "", read(), "", 200)
+	require.Empty(t, get(h, "lab").Config.AgentConfig.Permissions)
+	launch("forgotten", "", "auto")
+	for session, mode := range map[domain.SessionID]domain.PermissionMode{id: "default", pinned: "bypass-permissions"} {
+		row, ok, err := h.store.GetSession(ctx, session)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, mode, row.Metadata.Permissions)
+	}
+	require.Equal(t, before.Config, get(h, "other").Config)
+	require.Equal(t, before.Config, get(second, "lab").Config)
 }

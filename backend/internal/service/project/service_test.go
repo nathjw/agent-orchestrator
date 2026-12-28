@@ -2194,7 +2194,7 @@ func TestManager_SetPermissionsPreservesConfig(t *testing.T) {
 	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := m.SetPermissions(ctx, "ao", project.SetPermissionsInput{Permissions: domain.PermissionModeAuto})
+	got, err := m.SetPermissions(ctx, "ao", project.SetPermissionsInput{Permissions: domain.PermissionModeAuto}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2208,7 +2208,7 @@ func TestManager_SetPermissionsPreservesConfig(t *testing.T) {
 		id   string
 		mode domain.PermissionMode
 	}{{"missing", domain.PermissionModeAuto}, {"../bad", domain.PermissionModeAuto}, {"ao", ""}, {"ao", "invalid"}} {
-		if _, err := m.SetPermissions(ctx, domain.ProjectID(tc.id), project.SetPermissionsInput{Permissions: tc.mode}); err == nil {
+		if _, err := m.SetPermissions(ctx, domain.ProjectID(tc.id), project.SetPermissionsInput{Permissions: tc.mode}, ""); err == nil {
 			t.Fatalf("accepted %#v", tc)
 		}
 	}
@@ -2224,7 +2224,7 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 		source domain.AgentHarness
 		want   domain.PermissionMode
 	}{{domain.HarnessCodex, domain.PermissionModeBypassPermissions}, {domain.HarnessClaudeCode, domain.PermissionModeDefault}, {"", domain.PermissionModeDefault}} {
-		got, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: tc.source, Permissions: domain.PermissionModeDefault})
+		got, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: tc.source, Permissions: domain.PermissionModeDefault}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2232,7 +2232,7 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 			t.Fatalf("%s: got %q want %q", tc.source, got.Config.AgentConfig.Permissions, tc.want)
 		}
 	}
-	if _, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: "unknown", Permissions: domain.PermissionModeAuto}); err == nil {
+	if _, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: "unknown", Permissions: domain.PermissionModeAuto}, ""); err == nil {
 		t.Fatal("accepted unknown harness")
 	}
 }

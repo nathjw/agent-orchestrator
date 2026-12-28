@@ -4838,6 +4838,14 @@ paths:
         schema:
           description: Project identifier (registry key).
           type: string
+      - description: 'Paired Chat confirmation: session ID, live revision and project
+          permissions revision separated by colons.'
+        in: header
+        name: X-AO-Project-Policy
+        schema:
+          description: 'Paired Chat confirmation: session ID, live revision and project
+            permissions revision separated by colons.'
+          type: string
       responses:
         "200":
           content:
@@ -4851,12 +4859,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -4875,6 +4895,14 @@ paths:
         required: true
         schema:
           description: Project identifier (registry key).
+          type: string
+      - description: 'Paired Chat confirmation: session ID, live revision and project
+          permissions revision separated by colons.'
+        in: header
+        name: X-AO-Project-Policy
+        schema:
+          description: 'Paired Chat confirmation: session ID, live revision and project
+            permissions revision separated by colons.'
           type: string
       requestBody:
         content:
@@ -4895,12 +4923,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
         "404":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
         "500":
           content:
             application/json:
@@ -22776,6 +22816,8 @@ components:
           type: string
         harness:
           type: string
+        project:
+          $ref: '#/components/schemas/DomainProjectPermissions'
         providerBusy:
           type: boolean
         revision:
@@ -24795,6 +24837,25 @@ components:
       - references
       - deliveredAt
       - current
+      type: object
+    DomainProjectPermissions:
+      properties:
+        name:
+          type: string
+        orchestrator:
+          type: string
+        projectId:
+          type: string
+        revision:
+          type: string
+        shared:
+          type: string
+        worker:
+          type: string
+      required:
+      - projectId
+      - name
+      - revision
       type: object
     DomainQueuedPromptReference:
       properties:

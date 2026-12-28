@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -35,9 +37,21 @@ type ApprovalPolicy struct {
 	Unavailable                              []domain.PermissionMode
 	ProviderBusy                             bool
 	ConfirmationRequired                     bool
+	Project                                  *domain.ProjectPermissions
 }
 
 func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, change *ApprovalChange) (ApprovalPolicy, error) {
+	return s.withApprovalPolicy(ctx, id, change, nil)
+}
+
+// WithProjectPolicy holds the same controller and settings locks as Apply
+// through the guarded project write. It never calls a provider setter.
+func (s *Service) WithProjectPolicy(ctx context.Context, id domain.SessionID, commit func(ApprovalPolicy) error) error {
+	_, err := s.withApprovalPolicy(ctx, id, nil, commit)
+	return err
+}
+
+func (s *Service) withApprovalPolicy(ctx context.Context, id domain.SessionID, change *ApprovalChange, commit func(ApprovalPolicy) error) (ApprovalPolicy, error) {
 	c, rec, release, err := s.readingController(ctx, id)
 	if err != nil {
 		return ApprovalPolicy{}, err
@@ -46,7 +60,7 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	if c.reviewID != "" || rec.TaskType == domain.TaskPRReview {
 		return ApprovalPolicy{}, ErrReviewerPermissionsFixed
 	}
-	if change != nil {
+	if change != nil || commit != nil {
 		c.sendMu.Lock()
 		defer c.sendMu.Unlock()
 	}
@@ -56,6 +70,12 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 		return ApprovalPolicy{}, ErrApprovalUnconfirmed
 	}
 	view, err := s.approvalPolicy(ctx, c, rec)
+	if err == nil && commit != nil {
+		if view.Project == nil || view.ProviderBusy || s.checkSettingsOwner(ctx, c, rec) != nil {
+			return ApprovalPolicy{}, ErrApprovalChanged
+		}
+		return view, commit(view)
+	}
 	if err != nil || change == nil {
 		return view, err
 	}
@@ -256,6 +276,10 @@ func selectedPermission(option ports.ChatConfigOption, value string) domain.Perm
 	return ""
 }
 
+// Execution-only Build and Agent selectors leave the native approval setting
+// in force. Never turn Plan or an unmapped custom mode into a project grant.
+var nativeExecution = regexp.MustCompile(`(?i)^(build|agent)([\s_-]mode)?$`)
+
 func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.SessionRecord) (ApprovalPolicy, error) {
 	c.mu.Lock()
 	account := c.accountRevision
@@ -275,6 +299,7 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 		}
 	}
 	var providerModel string
+	portable := !settings.PlanMode
 	// Codex's only option is Daybreak. Its readiness cannot gate approvals.
 	if caps[ports.ChatCapabilityConfigOptions] && rec.Harness != domain.HarnessCodex {
 		config, ok := c.conv.(ports.ChatConfigOptionController)
@@ -286,6 +311,10 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 			return ApprovalPolicy{}, err
 		}
 		for _, o := range permissionConfigOptions(rec.Harness, options) {
+			if (o.ID == "mode" || o.Category == "mode") && o.Type == ports.ChatConfigOptionSelect && o.Category != "model" &&
+				selectedPermission(o, o.Current.Select) == "" && !nativeExecution.MatchString(strings.TrimSpace(o.Current.Select)) {
+				portable = false
+			}
 			if o.ID == "model" {
 				providerModel = o.Current.Select
 				if view.Model == "" {
@@ -347,10 +376,23 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 	if !c.settingsReady(rec, account) {
 		return ApprovalPolicy{}, ErrNoController
 	}
-	raw, err := json.Marshal([]any{rec.ID, rec.CreatedAt, rec.ProjectID, rec.TaskParentID, rec.TaskType, c.Generation(), account, providerModel, caps[ports.ChatCapabilityConfigOptions], view})
+	raw, err := json.Marshal([]any{rec.ID, rec.CreatedAt, rec.ProjectID, rec.Kind, rec.TaskParentID, rec.TaskType, c.Generation(), account, providerModel, caps[ports.ChatCapabilityConfigOptions], view})
 	if err != nil {
 		return ApprovalPolicy{}, err
 	}
 	view.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
+	// The project has its own revision. Editing defaults on Desktop must
+	// never invalidate an unrelated live chat edit.
+	if portable && !rec.IsStandalone() && !view.ConfirmationRequired && view.Mode != "" && slices.Contains(view.Modes, view.Mode) {
+		if reader, ok := s.store.(interface {
+			GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
+		}); ok {
+			p, found, err := reader.GetProject(ctx, string(rec.ProjectID))
+			if err == nil && found && p.ArchivedAt.IsZero() && p.ID == string(rec.ProjectID) {
+				v := p.PermissionDefaults()
+				view.Project = &v
+			}
+		}
+	}
 	return view, nil
 }

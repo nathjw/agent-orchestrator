@@ -99,7 +99,13 @@ export type Report = Schema["ReportResponse"];
 type Interaction = { expected: Schema["ChatInteractionReference"] };
 export type GateInput = Pick<Schema["WorkflowGateInput"], "run" | "key" | "evidence" | "requestId" | "revision"> &
 	({ operation: "recheck"; choice?: never; notes?: never } | { operation?: never; choice: string; notes: string });
+type ProjectPolicyChange = {
+	projectId: string; sessionId: string; revision: string; approvalRevision: string;
+	sourceHarness: string; permissions: ApprovalMode;
+};
 interface TaskWrites {
+	setProjectPermissions: ProjectPolicyChange;
+	forgetProjectPermissions: ProjectPolicyChange;
 	switchToImplementation: Path<"switchToImplementation"> & Pick<Schema["ControllersSwitchToImplementationRequest"], "expectedRevision">;
 	setSessionAutoReview: Path<"setSessionAutoReview"> & Schema["ControllersSetSessionAutoReviewRequest"];
 	setTaskAutoMerge: Path<"setTaskAutoMerge"> & Schema["SetTaskAutoMergeRequest"];
@@ -174,6 +180,7 @@ export interface Writes {
 }
 type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
+	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
