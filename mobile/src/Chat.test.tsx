@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { delayed, phone } from "./test/setup";
 import { digest } from "./Attachments";
+import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
@@ -26,7 +27,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
-	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined,
+	const state = { chat: snapshot(), session: row, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -37,7 +38,8 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			const data = JSON.stringify({ ...request, status, body, failure });
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
-		if (request.op === "getSession") respond(200, { session: row });
+		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
+		else if (request.op === "getSession") respond(200, { session: state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -87,7 +89,7 @@ it("finds the pinned response on an earlier page of the same turn", async () => 
 	expect(await screen.findByText("Pinned reply")).toBeVisible();
 });
 
-const button = (name: string) => screen.getByRole("button", { name });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText(/^Message Codex · one/), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
 
@@ -344,7 +346,11 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	const client = connect();
 	const app = render(view(client));
 	await screen.findByText("First reply");
-	expect(screen.getByText("One result").closest("details")?.open).toBe(false);
+	expect(screen.queryByText("One result")).toBeNull();
+	fireEvent.click(button(/Check.*Completed/));
+	expect(screen.queryByText("One result")).toBeNull();
+	fireEvent.click(button("Output"));
+	expect(screen.getByText("One result")).toBeVisible();
 	expect(document.querySelector("img, a")).toBeNull();
 	text("Private");
 	app.rerender(view());
@@ -663,7 +669,7 @@ it.each([true, false])("rechecks a paged-out question at its sequence and compar
 		state.page.activities[0].revision++;
 		await act(async () => calls[0].respond(204, {}));
 		await refresh();
-		expect(screen.getByText(/user input · resolved/)).toBeVisible();
+		expect(screen.getByText(/Question · Resolved/)).toBeVisible();
 		expect(screen.queryByText("Send answer")).toBeNull();
 	} else {
 		expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
@@ -1252,3 +1258,242 @@ it("preserves both historical PRs when only the second review has a body", async
 	expect(article).toHaveTextContent(/Review 1.*pull\/84.*Review 2.*pull\/842.*Keep the other crossing/);
 	expect(article.querySelector(".pr-event")).toBeNull();
 });
+
+it("keeps memory, AO operations, faults and visible provider thoughts in sequence", async () => {
+	const { state, view, connect } = fixture();
+	const add = (activityKind: Conversation["activities"][number]["activityKind"], summary: string,
+		detail: Record<string, unknown>, status: "running" | "completed" | "failed" | "cancelled" = "completed") => {
+		const sequence = ++state.chat.latestSequence;
+		state.chat.activities.push({ kind: "activity", sequence, id: "s" + sequence, createdAt: "", activityKind, status, summary, detail, revision: 1 });
+	};
+	add("command", "Check A", {});
+	add("command", "Check B", {});
+	add("command", "Shell", { command: "cat memories/map.md" });
+	add("command", "Shell", { command: "ao send --session trail --message ok" });
+	add("ao_action", "Saved", { action: "pull_request.created", prNumber: 12, prTitle: "Footbridge" });
+	add("command", "Shell", { command: "rm old.txt", exitCode: 2 }, "failed");
+	add("mcp_tool", "Read", { providerToolName: "Read", input: { file_path: "/lab/maps/west.json" } }, "cancelled");
+	add("system", "Report", { event: "artifact", artifact: { path: "map.html", name: "Map preview", url: "/api/v1/sessions/one/artifact-files/map.html" } });
+	add("reasoning", "Reasoning", { text: "Checking **the map**.", raw: "private" });
+	add("reasoning", "Reasoning", { text: "Reading notes." }, "running");
+	state.chat.messages.push(message(12, "Reasoning is part of my own prose."));
+	render(view(connect()));
+	await screen.findByText("Read memory map.md");
+	expect(screen.getByText("2 steps · Completed")).toBeVisible();
+	expect(screen.getByText(/Messaged session trail/)).toBeVisible();
+	expect(screen.getByText("Created a pull request")).toBeVisible();
+	expect(screen.getByText("#12 Footbridge")).toBeVisible();
+	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
+	expect(screen.getByText("Cancelled")).toBeVisible();
+	expect(button("Map preview")).toBeVisible();
+	expect(screen.queryByText("Reasoning")).toBeNull();
+	expect(screen.getByText("Reasoning is part of my own prose.")).toBeVisible();
+	expect(screen.queryByText("the map")).toBeNull();
+	fireEvent.click(button("Thought"));
+	expect(screen.getByText("the map")).toBeVisible();
+	expect(screen.queryByText("private")).toBeNull();
+	expect(button("Thinking")).toHaveAttribute("aria-expanded", "true");
+	expect(document.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
+	expect(Array.from(document.querySelectorAll(".thread [data-anchor]"), e => e.getAttribute("data-sequence")))
+		.toEqual(["1", "2", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+});
+
+it("mounts only selected command, console and structured tool bodies and scopes choices by conversation", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = [
+		{ kind: "activity", id: "a", activityKind: "command", revision: 1, createdAt: "", summary: "npm test",
+			sequence: 2, status: "completed", detail: { command: "npm test", text: "npm test", output: "partial", outputBytes: 65703, consoleLog: "\u001b[32mlogged\u001b[0m" } },
+		{ kind: "activity", id: "b", activityKind: "mcp_tool", revision: 1, createdAt: "", summary: "Called lab/report",
+			sequence: 3, status: "pending", detail: { arguments: { day: "Tue" }, result: { state: "open" }, progress: "Busy" } },
+	];
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByText("2 steps · Pending"));
+	fireEvent.click(button(/Ran tests/));
+	fireEvent.click(button(/report.*Pending/));
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(button("Command"));
+	expect(screen.getAllByText("npm test")).toHaveLength(1);
+	fireEvent.click(button("Console log"));
+	expect(screen.getByText("logged")).toBeVisible();
+	expect(screen.queryByText("partial")).toBeNull();
+	fireEvent.click(button(/Partial output · 65,703 bytes on host/));
+	fireEvent.click(button("Result"));
+	expect(screen.getByText(/"state": "open"/)).toBeVisible();
+	expect(screen.queryByText(/Tue|Busy/)).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.getByText("partial")).toBeVisible();
+	app.unmount();
+	client.close();
+	state.chat.conversationId = "different";
+	render(view(connect()));
+	expect(await screen.findByText("2 steps · Pending")).toBeVisible();
+	fireEvent.click(button(/2 steps/));
+	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
+	expect(document.querySelector("pre")).toBeNull();
+});
+
+it.each(["retained", "missing", "mismatched"])("honours a %s render revision when v2 is current", async availability => {
+	const { state, view, connect, calls } = fixture();
+	const fingerprint = "1".repeat(64);
+	const path = "trail.html";
+	state.session = { ...row, artifactFiles: [{ id: "map", path, sha256: "2".repeat(64) }] } as Session;
+	state.chat.activities = [{ kind: "activity", id: "page", sequence: 2, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Map", detail: { event: "render", render: {
+			id: "r", title: "Map", height: 400, path: "/api/v1/sessions/one/renders/r",
+			artifact: { sessionId: "one", projectId: "park", artifactId: "map", path, version: 1, fingerprint },
+		} } }];
+	render(view(connect()));
+	fireEvent.click(await screen.findByText(path));
+	await waitFor(() => expect(calls[0]?.op).toBe("listSessionArtifactVersions"));
+	const versions = [{ version: 2, fileFingerprint: "2".repeat(64), size: 12 }];
+	if (availability !== "missing") versions.push({ version: 1,
+		fileFingerprint: availability === "retained" ? fingerprint : "3".repeat(64), size: 10 });
+	await act(async () => calls[0].respond(200, { path, versions }));
+	if (calls[1]?.op === "listSessionArtifactVersions") await act(async () => calls[1].respond(200, { path, versions }));
+	if (availability === "retained") {
+		expect(calls.at(-1)).toMatchObject({ op: "previewVersion", args: { version: 1, fingerprint, path } });
+		await act(async () => calls.at(-1)!.respond(200, { kind: "text", text: "First map" }));
+		expect(screen.getByText("First map")).toBeVisible();
+	} else {
+		expect(screen.getByText(/Version 1 is unavailable/)).toBeVisible();
+		expect(calls).toHaveLength(1);
+	}
+});
+
+it("keeps a monitor notification folded and renders only the literal paged output", async () => {
+	const { state, view, connect } = fixture();
+	const link = "[Inspect](https://example.invalid/log)";
+	const full = link + "\n" + "private log line\n".repeat(4000) + "**end**";
+	const output = link + "\n…\n**end**";
+	state.chat.activities = [{ kind: "activity", id: "watch", sequence: 2, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Background task", detail: { event: "claude.background_task",
+			backgroundTask: { id: "watch" }, text: full, output, outputBytes: full.length } }];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	const pane = screen.getByRole("region", { name: "Conversation" });
+	expect(pane.textContent?.includes("Inspect")).toBe(false);
+	fireEvent.click(button(/Background task/));
+	expect(pane.querySelector("pre")).toBeNull();
+	expect(screen.queryByText("Details")).toBeNull();
+	fireEvent.click(button(new RegExp(full.length.toLocaleString("en-US") + " bytes on host")));
+	expect(pane.querySelector("pre")?.textContent).toBe(output);
+	expect(pane.querySelector("a")).toBeNull();
+});
+
+function commands(count: number): Conversation["activities"] {
+	return Array.from({ length: count }, (_, i) => ({ kind: "activity", id: "cmd-" + i, sequence: i + 2,
+		revision: 1, createdAt: "", activityKind: "command", status: "completed", summary: "Step " + i,
+		detail: { command: "cat file-" + i + ".md", output: "Result " + i } }));
+}
+
+it("keeps the open result after an earlier step fails and respects an explicit collapse", async () => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.activities = commands(4);
+	state.chat.latestSequence = 5;
+	render(view(client));
+	fireEvent.click(await screen.findByText("4 steps · Completed"));
+	fireEvent.click(button(/Read file-3/));
+	fireEvent.click(button("Output"));
+	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	expect(button(/2 steps/)).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByText("Result 3")).toBeVisible();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.queryByText("Result 3")).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.getByText("Result 3")).toBeVisible();
+});
+
+it("reclaims old disclosure choices for a send receipt after cycling through steps", async () => {
+	const { state, view, connect, calls } = fixture();
+	const entries: [string, unknown][] = [];
+	const key = (name: string) => JSON.stringify(["park", "earlier", "one", "chat/reply", "old", name]);
+	const encode = () => JSON.stringify({ v: 1, handle: "test", entries });
+	const ids: string[] = [];
+	let size = encode().length;
+	while (size < workspaceLimit - 500) {
+		const id = "old-" + ids.length;
+		ids.push(id);
+		const step: [string, boolean] = [key(JSON.stringify(["step", id])), true];
+		const part: [string, boolean] = [key(JSON.stringify(["part", id, "output"])), true];
+		entries.push(step, part);
+		size += JSON.stringify([step, part, id]).length - 1;
+	}
+	entries.unshift([key("expandedSteps"), ids]);
+	state.saved = encode();
+	expect(state.saved.length).toBeLessThan(workspaceLimit);
+	state.chat.activities = commands(12);
+	render(view(connect()));
+	const group = await screen.findByText("12 steps · Completed");
+	fireEvent.click(group);
+	for (const step of document.querySelectorAll<HTMLButtonElement>(".step > button")) {
+		fireEvent.click(step);
+		fireEvent.click(screen.getByText("Output"));
+		fireEvent.click(step);
+	}
+	fireEvent.click(group);
+	text("Continue");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("sendSessionConversationMessage"));
+	expect(state.saved.length).toBeLessThanOrEqual(workspaceLimit);
+	expect(state.saved).toContain(calls[0].args.clientMessageId);
+	expect(state.saved).not.toContain("old-0");
+	expect(JSON.parse(state.saved).entries.some(([name, value]: [string, unknown]) =>
+		name.includes("cmd-") && value === false)).toBe(false);
+	await act(async () => calls[0].respond(202, { state: "running" }));
+});
+
+it.each([true, false])("respects group collapse (%s) when a running command fails into a singleton", async collapse => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.activities = commands(2);
+	const last = state.chat.activities[1];
+	last.status = "running";
+	state.chat.latestSequence = last.sequence;
+	render(view(client));
+	const group = await screen.findByText("2 steps · Running");
+	fireEvent.click(group);
+	fireEvent.click(button(/Reading file-1/));
+	fireEvent.click(button("Output"));
+	expect(screen.getByText("Result 1")).toBeVisible();
+	if (collapse) fireEvent.click(group);
+	state.chat.activities[1] = { ...last, status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	const failed = button(/file-1.*Failed/);
+	expect(failed).toHaveAttribute("aria-expanded", String(!collapse));
+	if (collapse) {
+		expect(document.querySelector("pre")).toBeNull();
+		fireEvent.click(failed);
+	}
+	expect(screen.getByText("Result 1")).toBeVisible();
+	fireEvent.click(failed);
+	expect(screen.queryByText("Result 1")).toBeNull();
+});
+
+it("opens a group of 900 UUIDs and remembers only the selected result on reopen", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = commands(900).map(item => ({ ...item, id: crypto.randomUUID() }));
+	state.chat.latestSequence = 901;
+	render(view(connect()));
+	const group = (await screen.findByText("900 steps · Completed")).closest("button")!;
+	fireEvent.click(group);
+	expect(group).toHaveAttribute("aria-expanded", "true");
+	expect(document.querySelectorAll(".step")).toHaveLength(900);
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(document.querySelectorAll(".step > button")[899]);
+	fireEvent.click(within(document.querySelector<HTMLElement>(".step-body")!).getByRole("button", { name: "Output" }));
+	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+	expect(state.saved.length).toBeLessThan(2048);
+	fireEvent.click(group);
+	expect(document.querySelector(".step")).toBeNull();
+	fireEvent.click(group);
+	expect(document.querySelectorAll("pre")).toHaveLength(1);
+	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+}, 15000);

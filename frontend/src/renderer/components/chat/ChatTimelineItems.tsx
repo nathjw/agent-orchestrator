@@ -47,103 +47,37 @@ import { pageHidden } from "../../lib/page-hidden";
 import { fetchActivityOutput } from "../../hooks/useConversation";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-	AlertTriangle,
 	Bot,
 	ArrowRight,
-	ArrowRightLeft,
 	Ban,
 	Brain,
 	ChevronDown,
 	ChevronRight,
 	CircleAlert,
-	CircleCheck,
-	CircleDot,
 	CircleHelp,
 	CircleStop,
-	Clock,
-	Copy,
 	CornerDownLeft,
 	CornerDownRight,
 	File as FileIcon,
-	FileDiff,
-	FilePen,
-	FilePlus,
-	FileSearch,
-	FileText,
-	FlaskConical,
-	FolderOpen,
-	FolderPlus,
-	Gauge,
-	GitBranch,
-	GitCommitHorizontal,
-	GitPullRequest,
-	Globe,
-	Hammer,
 	History,
 	Hourglass,
 	KeyRound,
 	Keyboard,
-	ListChecks,
 	Loader2,
-	Package,
-	Paintbrush,
 	Pencil,
-	Plug,
 	RotateCw,
-	Search,
 	ShieldCheck,
-	ShieldQuestion,
 	ShieldX,
 	SquareTerminal,
-	Trash2,
 	Undo2,
 	User,
-	Wrench,
 	X,
 } from "@/components/app-icons";
 
-/** The mark beside a command, tool or file-edit step, by what the step did. */
-const stepIcon: Record<StepIcon, typeof SquareTerminal> = {
-	list: FolderOpen,
-	read: FileText,
-	search: Search,
-	find: FileSearch,
-	git: GitBranch,
-	commit: GitCommitHorizontal,
-	pr: GitPullRequest,
-	issue: CircleDot,
-	web: Globe,
-	"folder-new": FolderPlus,
-	"file-new": FilePlus,
-	write: FilePen,
-	move: ArrowRightLeft,
-	copy: Copy,
-	delete: Trash2,
-	test: FlaskConical,
-	install: Package,
-	build: Hammer,
-	check: CircleCheck,
-	format: Paintbrush,
-	wait: Clock,
-	tool: Wrench,
-	run: SquareTerminal,
-};
-
-/** Fixed icon column, matching the prototype's row anatomy. */
-const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
-	command: SquareTerminal,
-	file_change: FileDiff,
-	plan: ListChecks,
-	reasoning: Brain,
-	approval: ShieldQuestion,
-	usage: Gauge,
-	error: AlertTriangle,
-	system: CircleAlert,
-	mcp_tool: Plug,
-	auto_review: ShieldCheck,
-	user_input: Keyboard,
-	ao_action: Bot,
-};
+import { commandOutputText, formatJson, normalizeToolCode, toolContentText, truncationNote } from "./activity-payload";
+import { activityIcon, stepIcon } from "./activity-icons";
+import { fileChangeVerb, liveFileChangeVerb, splitSummary, stepInProgress, stepTense } from "./activity-summary";
+export { stepInProgress } from "./activity-summary";
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { getApiBaseUrl } from "../../lib/api-client";
@@ -168,7 +102,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, type CommandStep, type StepIcon } from "./activity-step";
+import { activityToolStep, fileBasename } from "./activity-step";
 import { actionDetailLines, describeConversationActivity } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -1447,15 +1381,6 @@ export function liveTaskLabel(activity: ConversationActivity): string {
 }
 
 /**
- * A step still under way. Claude Code reports a tool call as pending and then done,
- * with nothing in between, so a pending step is in progress too: "Reading a.ts",
- * not "Read a.ts", and "Deleting build" while it waits for approval.
- */
-export function stepInProgress(activity: ConversationActivity): boolean {
-	return activity.status === "running" || activity.status === "pending";
-}
-
-/**
  * What the reader chose on the live row for a step, open or closed, by step id.
  * The step's own row starts from it once the step moves up from the live row, so
  * output the reader opened to follow stays open where it lands.
@@ -1463,18 +1388,6 @@ export function stepInProgress(activity: ConversationActivity): boolean {
 export const LiveStepChoices = createContext<Map<string, boolean> | undefined>(undefined);
 /** The activity a search match opened at: the folds that hold it open, and its row opens on its output. */
 export const RevealedChatActivity = createContext<string | undefined>(undefined);
-
-/**
- * Which form of a step's label to show. In progress reads in the present tense, and
- * so does a step that failed or stopped when its past tense would claim the result:
- * "Deleting build  failed", not "Deleted build  failed". "Ran tests  exit 1" is true
- * as it stands. `step` is absent for a file edit, whose past tense always claims it.
- */
-function stepTense(activity: ConversationActivity, step?: CommandStep): "live" | "done" {
-	if (stepInProgress(activity)) return "live";
-	const unfinished = activity.status === "failed" || activity.status === "cancelled" || activity.status === "recovered";
-	return unfinished && !(step && pastTenseHoldsOnFailure(step)) ? "live" : "done";
-}
 
 /**
  * A provider retry, split for display: the attempt count up front and the reason
@@ -2255,21 +2168,6 @@ function TerminalInput({ text, truncated }: { text: string; truncated?: boolean 
 	);
 }
 
-// ACP can store structured tool results. Prefer the command's own output
-// over its metadata, as the provider adapter does for streamed results.
-function commandOutputText(value: unknown): string {
-	if (typeof value === "string") return value;
-	if (value == null) return "";
-	if (typeof value === "object") {
-		const result = value as Record<string, unknown>;
-		for (const key of ["output", "text", "error", "metadata"]) {
-			const text = commandOutputText(result[key]);
-			if (text) return text;
-		}
-	}
-	return JSON.stringify(value) ?? "";
-}
-
 /**
  * A command's output, with an honest account of what it is.
  *
@@ -2369,38 +2267,6 @@ function CommandOutput({
 			) : null}
 		</>
 	);
-}
-
-/**
- * Split a summary into an action and a muted target, which is how the row scans:
- * what happened, then what it happened to ("Read" README.md, "Searched for" TODO).
- * A step still in progress says it in the present tense ("Reading"). Anything
- * without a natural split keeps its whole label.
- */
-function splitSummary(activity: ConversationActivity): { label: string; path?: string; pathTitle?: string; icon?: StepIcon } {
-	if (activity.activityKind === "command") {
-		const step = activityCommandStep(activity);
-		return { label: step[stepTense(activity, step)], path: step.target, pathTitle: step.targetTitle ?? step.target, icon: step.icon };
-	}
-	const tense = stepTense(activity);
-	const files = fileChangeFiles(activity);
-	if (activity.activityKind === "file_change" && files.length === 1) {
-		const status = files[0]!.status ?? "modified";
-		// Basename sits in the chip next to the status verb; the full path is the hover.
-		return {
-			label: `${tense === "live" ? liveFileChangeVerb(status) : fileChangeVerb(status)} ${fileBasename(files[0]!.path)}`,
-			icon: fileChangeIcon(status),
-		};
-	}
-	// The provider sums up an edit of several files once it is done ("Edited 3 files");
-	// while it is under way, the row says so itself.
-	if (activity.activityKind === "file_change" && files.length > 1 && tense === "live") {
-		const statuses = new Set(files.map((file) => file.status ?? "modified"));
-		const verb = statuses.size === 1 ? liveFileChangeVerb([...statuses][0]!) : "Editing";
-		return { label: `${verb} ${files.length} files`, icon: "write" };
-	}
-	if (activity.activityKind === "file_change") return { label: activity.summary, icon: "write" };
-	return { label: activity.summary };
 }
 
 function ActivityState({
@@ -2884,11 +2750,6 @@ function ToolContent({ value }: { value: unknown }) {
 	);
 }
 
-function normalizeToolCode(text: string): string {
-	const fenced = text.match(/^\s*```[^\n]*\n([\s\S]*?)\n```\s*$/);
-	return (fenced?.[1] ?? text).replace(/\r\n?/g, "\n");
-}
-
 function looksLikeUnifiedDiff(text: string): boolean {
 	const lines = text.split("\n");
 	return (
@@ -2933,18 +2794,6 @@ function ToolDiffCode({ text }: { text: string }) {
 	);
 }
 
-function toolContentText(value: unknown): string {
-	if (typeof value === "string") return value;
-	if (Array.isArray(value)) return value.map(toolContentText).filter(Boolean).join("\n");
-	if (!value || typeof value !== "object") return "";
-	const record = value as Record<string, unknown>;
-	for (const key of ["text", "content", "output", "data"]) {
-		const text = toolContentText(record[key]);
-		if (text) return text;
-	}
-	return "";
-}
-
 /**
  * A tool's arguments or answer, as JSON.
  *
@@ -2974,30 +2823,6 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 			)}
 		</div>
 	);
-}
-
-/** The daemon's stand-in for a payload past its cap, or nothing. */
-function truncationNote(value: unknown): string | undefined {
-	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-	const record = value as { truncated?: unknown; bytes?: unknown; note?: unknown };
-	if (record.truncated !== true) return undefined;
-	const bytes = typeof record.bytes === "number" ? ` (${formatBytes(record.bytes)})` : "";
-	return `This payload${bytes} was larger than Orchestrator stores, so it was not kept.`;
-}
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatJson(value: unknown): string {
-	if (typeof value === "string") return value;
-	try {
-		return JSON.stringify(value, null, 2) ?? String(value);
-	} catch {
-		return String(value);
-	}
 }
 
 /** The most recent line of a progress stream, for the collapsed row. */
@@ -3910,46 +3735,6 @@ const diffStatusMark: Record<DiffStatus, { mark: string; tone: string; label: st
 	deleted: { mark: "D", tone: "text-destructive", label: "deleted" },
 	renamed: { mark: "R", tone: "text-muted-foreground", label: "renamed" },
 };
-
-/** Match the daemon's file_change summary verbs (Created/Deleted/Renamed/Edited). */
-function fileChangeVerb(status: DiffStatus): string {
-	switch (status) {
-		case "added":
-			return "Created";
-		case "deleted":
-			return "Deleted";
-		case "renamed":
-			return "Renamed";
-		default:
-			return "Edited";
-	}
-}
-
-function liveFileChangeVerb(status: DiffStatus): string {
-	switch (status) {
-		case "added":
-			return "Creating";
-		case "deleted":
-			return "Deleting";
-		case "renamed":
-			return "Renaming";
-		default:
-			return "Editing";
-	}
-}
-
-function fileChangeIcon(status: DiffStatus): StepIcon {
-	switch (status) {
-		case "added":
-			return "file-new";
-		case "deleted":
-			return "delete";
-		case "renamed":
-			return "move";
-		default:
-			return "write";
-	}
-}
 
 /** Fills a 5:4 tile with a page laid out 1000 wide, as the Summary's previews do. */
 const TURN_ARTIFACT_PAGE_HEIGHT = 800;

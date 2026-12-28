@@ -371,6 +371,10 @@ internal class Operation private constructor(
                         .newBuilder().addPathSegment(request).addPathSegment("resolve").build()
                     Operation(url, json.toJson(body), noContent = true)
                 }
+                "getSessionMemoryContext" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/memory-context"))
+                }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })
                     val limit = if ("limit" in args) args.positive("limit") else 12L

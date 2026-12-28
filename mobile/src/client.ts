@@ -112,6 +112,7 @@ interface Reads {
 	listCoordinationWork: { callerSessionId: string };
 	getTaskWorkflow: Path<"getTaskWorkflow">;
 	getWorkflowRun: Path<"getWorkflowRun"> & Pick<NonNullable<operations["getWorkflowRun"]["parameters"]["query"]>, "beforeRevision" | "draftFor">;
+	getSessionMemoryContext: Path<"getSessionMemoryContext">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };

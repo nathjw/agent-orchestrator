@@ -146,7 +146,7 @@ async function journey(ref) {
 	await click("Footbridge", "label");
 	await click("Review answer");
 	await click("Send answer");
-	await content("user input · resolved");
+	await content("Question · Resolved");
 	await click("Choose view");
 	await click("Run");
 	await wait("one gate", () => document.querySelector('header button[aria-description^="Inbox · 1 open"]'));

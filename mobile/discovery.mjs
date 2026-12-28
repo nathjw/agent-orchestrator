@@ -1,3 +1,4 @@
+import { checkSteps, stepHost } from "./steps.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
 import { checkScreens } from "./screens.mjs";
@@ -42,7 +43,9 @@ try {
 	const queued = process.argv.includes("--queued");
 	const feedback = process.argv.includes("--feedback");
 	if (feedback) await page.addInitScript(rows => { window.feedbackRows = rows; }, feedbackRows);
-	const chat = feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const steps = process.argv.includes("--steps");
+	if (steps) await page.addInitScript(stepHost);
+	const chat = steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const team = process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
 	const launch = process.argv.includes("--launch");
@@ -215,6 +218,7 @@ try {
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
+			else if (op === "getSessionMemoryContext") body = { directory: "/lab/memories", workspacePath: "/lab" };
 			else if (window.chatReply && (op.includes("Conversation") || op === "stageSessionAttachments")) body = window.chatReply(op, args);
 			else if (op === "getSessionConversation") body = { sessionId: args.sessionId, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
@@ -253,7 +257,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (feedback) {
+	if (steps) {
+		await checkSteps({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (feedback) {
 		await checkFeedback({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (screens) {

@@ -129,3 +129,34 @@
 .pr-event small { font-size: .875rem; }
 .pr-event .document-link { min-width: 48px; min-height: 48px; }
 .pr-event details pre, .pr-original pre { max-height: 16rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Keep the control inside its own group and its own reading pane. Only
+   normal-flow step boxes participate in ordered reading anchors. */
+.step-group { border-block: 1px solid var(--border); }
+.step-title, .step-part {
+	display: flex; align-items: center; justify-content: start; gap: .5rem; text-align: left;
+	padding: .375rem .25rem; min-height: 48px; border-radius: 0; font-size: .875rem;
+	color: var(--foreground); background: transparent;
+}
+.step-title strong { flex: 1; font-weight: 500; }
+.single-step button.step-title strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.step-title small, .step-part small { display: block; color: var(--muted-foreground); font-weight: 400; font-size: .8125rem; }
+.step-title svg, .step-part svg { width: 1rem; height: 1rem; color: var(--blue); }
+.step-group > .step-title, .step-part { color: var(--blue); }
+.step-group > button[aria-expanded=true], .single-step > .step > button[aria-expanded=true] {
+	position: sticky; top: 0; z-index: 1; background: var(--background); box-shadow: inset 0 -1px var(--border);
+}
+.step-title:focus-visible, .step-part:focus-visible { outline-offset: -3px; }
+.step-group > .step { padding-inline-start: .5rem; }
+.step-body { border-inline-start: 2px solid var(--border); padding-inline-start: .75rem; }
+.thread .step-body pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: visible; user-select: text; }
+.step-group .step button, .step-body button { scroll-margin-block-start: max(50px, 3.25rem); }
+.step-title .icon-chevron-down, .step-part .icon-chevron-down {
+	margin-inline-start: auto; transition: transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+.step .step-title[aria-expanded=false] .icon-chevron-down { transform: rotate(-90deg); }
+:is(.step-title, .step-part)[aria-expanded=true] .icon-chevron-down { transform: rotate(180deg); }
+.step-body, .step-body pre { animation: step-reveal .2s cubic-bezier(.22, 1, .36, 1); }
+@keyframes step-reveal { from { opacity: 0; transform: translateY(-3px); } }
+.working { flex: none; color: var(--blue); }
+.working:not(.in-view) .chat-lattice-dot { animation: none; }

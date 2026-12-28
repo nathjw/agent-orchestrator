@@ -41,6 +41,7 @@ export function chatHost(screens) {
 			kind: "activity", activityKind: "command", id: "step" + i, sequence: messages.length + i + 1,
 			status: "completed", summary: "Check waypoint " + i, detail: { output: "Crossing " + i + " is open." },
 		}));
+		steps[32].detail = { outputBytes: 65703, output: "N\n".repeat(500) + "…\nEnd of retained output" };
 		const first = { ...messages[1], id: "long", sequence: steps.at(-1).sequence + 1,
 			senderDisplayName: "Survey team · " + "Northern region ".repeat(6),
 			text: "A full report follows.\n\n" + "The northern footbridge is marked and open. ".repeat(120) +
@@ -58,6 +59,7 @@ export function chatHost(screens) {
 	};
 	window.chatReply = (op, args) => {
 		if (op === "getSessionConversation") {
+			if (window.stepPage) return window.stepPage(args);
 			if (window.feedbackRows) return {
 				sessionId: args.sessionId, conversationId: "feedback", mode: "chat", turns: [settled], controller: "ready",
 				messages: window.feedbackRows.filter(m => m.kind === "message"), activities: window.feedbackRows.filter(m => m.kind === "activity"),
@@ -65,7 +67,11 @@ export function chatHost(screens) {
 			};
 			if (screens && args.sessionId === "river-197") return {
 				sessionId: args.sessionId, conversationId: "export", mode: "chat", turns: [settled], controller: "ready",
-				messages: messages.slice(167, 179), activities: [], oldestSequence: 168, latestSequence: 179, hasMoreBefore: true,
+				messages: messages.slice(167, 179), activities: window.completedSteps ? Array.from({ length: 4 }, (_, i) => ({
+					kind: "activity", id: "export" + i, sequence: 180 + i, activityKind: "command", status: "completed",
+					summary: "Read", detail: { command: "cat " + ["notes", "map", "route", "ford"][i] + ".md",
+						output: "N\n".repeat(500) + "…\nEnd", outputBytes: 65703 },
+				})) : [], oldestSequence: 168, latestSequence: window.completedSteps ? 183 : 179, hasMoreBefore: true,
 			};
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
@@ -365,11 +371,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Jump to latest").click();
 	await table.scrollIntoViewIfNeeded();
 	await capture("chat-table");
-	const steps = pane.getByText("64 steps · completed");
+	const steps = pane.getByText("64 steps · Completed");
 	await steps.click();
-	const details = pane.locator("details[open]");
+	const details = pane.locator(".step-group:has(> button[aria-expanded=true])");
 	await details.getByText("Check waypoint 63", { exact: true }).waitFor();
 	assert.deepEqual(await details.locator("strong").allTextContents(), Array.from({ length: 64 }, (_, i) => "Check waypoint " + i));
+	assert.equal(await details.locator("pre").count(), 0);
+	await details.getByText("Check waypoint 32").tap();
+	assert.equal(await button(/65,703 bytes on host/).getAttribute("aria-expanded"), "false");
 	await details.getByText("Check waypoint 32").evaluate(el => el.scrollIntoView({ block: "center" }));
 	const offset = await anchor();
 	await page.evaluate(() => { window.burst(); window.burstEvents(); });
@@ -378,6 +387,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await unfold();
 	await cover();
 	assert.equal(await details.count(), 1);
+	await button(/65,703 bytes on host/).tap();
+	await details.locator("pre").evaluate(el => el.scrollIntoView({ block: "center" }));
+	await settle(page);
+	const header = details.locator(":scope > button");
+	await reach(header);
+	await header.tap();
+	await reach(steps.locator(".."));
+	assert.equal(await details.count(), 0);
 	assert.equal(await page.evaluate(() => window.chatWrites.length), 2);
 	console.log("Paged chat, live revisions, anchor, fold, selection, evidence, interrupt, quote and attached send passed");
 }

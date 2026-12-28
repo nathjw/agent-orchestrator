@@ -246,6 +246,7 @@ const MYNA_VIEWBOX = "1.2 1.2 21.6 21.6";
 
 type MynaComponent = (props: Record<string, unknown>) => unknown;
 
+/* @__NO_SIDE_EFFECTS__ */
 function fromMyna(Icon: MynaComponent, name: string, frame: "crop" | "full" = "crop"): AppIcon {
 	const Component = Icon as unknown as ForwardRefExoticComponent<Record<string, unknown> & RefAttributes<SVGSVGElement>>;
 	const scale = frame === "crop" ? MYNA_CROP : 1;
@@ -263,6 +264,7 @@ function fromMyna(Icon: MynaComponent, name: string, frame: "crop" | "full" = "c
 	return Wrapped;
 }
 
+/* @__NO_SIDE_EFFECTS__ */
 function fromLucide(Icon: LucideComponent, name: string): AppIcon {
 	const Wrapped = forwardRef<SVGSVGElement, AppIconProps>(({ className, strokeWidth, ...rest }, ref) => (
 		<Icon {...rest} className={cn("icon", `icon-${name}`, className)} ref={ref} strokeWidth={strokeWidth ?? STROKE} />

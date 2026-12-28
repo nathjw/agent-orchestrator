@@ -117,6 +117,15 @@ func (s *androidSessions) ListPage(ctx context.Context, filter session.ListFilte
 	return session.ListPage{Sessions: []domain.Session{task}}, err
 }
 
+func (s *androidSessions) GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	task, err := s.Get(ctx, id)
+	return task.SessionRecord, err
+}
+
+func (*androidProjects) Get(context.Context, domain.ProjectID) (project.GetResult, error) {
+	return project.GetResult{Project: &project.Project{Config: &domain.ProjectConfig{MemoryDirectory: "/lab/memories"}}}, nil
+}
+
 func (*androidSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	if id != "lab-1" {
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Missing task")

@@ -1,4 +1,4 @@
-import { checkJump } from "./screen-space.mjs";
+import { checkJump, reach, settle } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -81,7 +81,10 @@ export function changesHost(sessionId = "river-199") {
 				compareBaseSha: args.expectedBaseSha, fileFingerprint: args.expectedTipSha || (window.edited ? "edit" : "work") };
 		} else if (op === "listReviews") body = { runs, reviews: [{ prUrl: url + 34, targetSha: head, status: "needs_review" }] };
 		else if (op === "getSessionConversation") body = { sessionId, controller: window.busy ? "busy" : "ready", mode: "chat", conversationId: "field",
-			activities: [], capabilities: ["steer"], turns: window.busy ? [{ id: "live", state: "running", requestedAt: at }] : [],
+			activities: window.companionSteps ? [2, 3].map(sequence => ({
+				kind: "activity", id: "work" + sequence, activityKind: "command", sequence, summary: "Inspect trail " + sequence,
+				status: "completed", detail: { output: "Pass\n".repeat(180), outputBytes: 65703 },
+			})) : [], capabilities: ["steer"], turns: window.busy ? [{ id: "live", state: "running", requestedAt: at }] : [],
 			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
 				text: (window.busy ? "The search matches the selected trail and season. ".repeat(50) + "\n\n" : "") +
 					"Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
@@ -178,6 +181,21 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	if (!before) {
 		const conversation = page.locator(".companion").getByRole("region", { name: "Conversation" });
 		await checkJump(page, conversation, button);
+		await page.evaluate(() => { window.companionSteps = true; window.burstEvents(); });
+		const group = conversation.getByRole("button", { name: "2 steps · Completed" });
+		await group.tap();
+		await button(/Inspect trail 2/).tap();
+		await button(/65,703 bytes on host/).tap();
+		await conversation.locator(".step-body pre").evaluate(el => el.scrollIntoView({ block: "center" }));
+		await settle(page);
+		await reach(group);
+		assert.ok(Math.abs((await conversation.boundingBox()).y - (await group.boundingBox()).y) < 1);
+		await capture("companion-steps");
+		await group.tap();
+		await reach(group);
+		assert.equal(await group.getAttribute("aria-expanded"), "false");
+		await page.evaluate(() => { window.companionSteps = false; window.burstEvents(); });
+		await group.waitFor({ state: "detached" });
 	}
 	await unfold();
 	await button("Field report").click();
@@ -426,7 +444,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await back();
 	await diff.waitFor();
 	assert.equal(await editor.isVisible(), false);
-	const allowed = ["getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation",
+	const allowed = ["getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation", "getSessionMemoryContext",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);

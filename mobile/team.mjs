@@ -188,7 +188,7 @@ export async function checkTeam(context) {
 	await back();
 	await button("Review answer").press("Enter");
 	await button("Send answer").press("Enter");
-	await page.getByText(/user input · resolved/).waitFor();
+	await page.getByText(/Question · Resolved/).waitFor();
 	await button(/^Choose view/).click();
 	await button("Team").click();
 	await page.getByText("Reports · 2").click();
@@ -226,7 +226,7 @@ export async function checkTeam(context) {
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
 	await button("Allow once").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Allow once" }).click();
-	await page.getByText(/approval · resolved/).waitFor();
+	await page.getByText(/Permission · Resolved/).waitFor();
 	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");

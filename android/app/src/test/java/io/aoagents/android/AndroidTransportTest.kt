@@ -260,6 +260,8 @@ class AndroidTransportTest {
                 assertEquals(202.0, next("20")["status"])
                 send("21", "sendSessionConversationMessage", message)
                 assertEquals(true, (next("21")["body"] as Map<*, *>)["duplicate"])
+                send("501", "getSessionMemoryContext", thread)
+                assertEquals("/lab/memories", (next("501")["body"] as Map<*, *>)["directory"])
                 send("22", "getSessionConversation", thread)
                 val chat = next("22")["body"] as Map<*, *>
                 assertEquals(1, (chat["messages"] as List<*>).size)

@@ -1,3 +1,4 @@
+@import "./components/chat/lattice.css";
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "../styles/tokens.css";
@@ -2084,42 +2085,6 @@ textarea,
 @media (prefers-reduced-motion: reduce) {
 	.chat-live-label {
 		animation: none;
-	}
-}
-
-/* The live row's working mark (components/chat/LatticeLoader.tsx): sixteen 2.5px
-   dots on a 3.5px pitch, 13px across. It starts at the left edge of the step
-   icons' 12px slot (STEP_MARK_SLOT_CLASS in ChatTimelineItems.tsx), so every dot
-   lands on whole device pixels on a 2x display. The outer twelve share one beat,
-   staggered inline. */
-.chat-lattice {
-	display: grid;
-	grid-template-columns: repeat(4, 2.5px);
-	grid-auto-rows: 2.5px;
-	gap: 1px;
-}
-
-.chat-lattice-dot {
-	border-radius: 9999px;
-	background: currentColor;
-	opacity: 0.1;
-}
-
-.chat-lattice-dot[data-trail-step] {
-	opacity: 0.2;
-	animation: chat-lattice-trail 1200ms cubic-bezier(0.65, 0, 0.35, 1) infinite;
-}
-
-@keyframes chat-lattice-trail {
-	0%, 100% { opacity: 0.2; }
-	12%, 22% { opacity: 1; }
-	40% { opacity: 0.2; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.chat-lattice-dot[data-trail-step] {
-		animation: none;
-		opacity: 0.45;
 	}
 }
 

@@ -18,12 +18,13 @@ function key(scope: Scope, name: string) {
 	return JSON.stringify([scope.project, scope.instance, scope.agent, scope.form, scope.version, name]);
 }
 
-// Read marks and versioned reading positions share a host-wide budget.
+// Read marks, reading positions and disclosure choices share a host-wide budget.
 // Drafts, decisions and other navigation state stay outside this cache.
 function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "chat/reply" && (field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
 }
@@ -442,7 +443,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	</label>;
 }
 
-export interface Anchor { item?: string; sequence?: number; offset: number; top: number }
+export interface Anchor { item?: string; start?: string; sequence?: number; offset: number; top: number }
 
 // Mark stable message/file/row identities with data-anchor. Restore relative
 // to that content after reflow or a prepend, even when rows changed height.
@@ -566,19 +567,36 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				? document.activeElement?.closest<HTMLElement>("[data-anchor]") : undefined;
 			const box = focused?.getBoundingClientRect();
 			const row = box && box.top >= y && box.bottom <= y + pane.clientHeight ? focused : firstVisible(y);
-			const next = { item: row?.dataset.anchor, sequence: Number(row?.dataset.sequence) || undefined,
+			// Include the beginning of the expanded run in the history request
+			// on Back, while restoring the offset against the actual step.
+			const group = row?.parentElement?.dataset;
+			const next = { item: row?.dataset.anchor, start: group?.start,
+				sequence: Number(group?.startSequence ?? row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
 		}
 		// Expanding a large step group or selecting text at the tail is an
 		// explicit reading action. Keep that position as the live head grows.
 		function hold(event: Event) {
-			if (!follow || !pane.clientHeight || store.get(id)) return;
+			if (!follow || !pane.clientHeight) return;
+			const button = event.target instanceof Element && event.target.closest<HTMLElement>("[data-disclosure]");
+			if (button) {
+				// The pinned button moves independently of its content. Before
+				// removing a deep anchor, point at the collapsed summary instead.
+				const offset = Math.max(0, button.getBoundingClientRect().top - top());
+				const openingGroup = button.dataset.anchor && button.ariaExpanded === "false";
+				const parent = button.parentElement!.dataset;
+				store.set(id, { item: button.dataset.disclosure, sequence: Number(parent.startSequence ?? parent.sequence),
+					offset: offset + (openingGroup ? button.offsetHeight : 0), top: pane.scrollTop });
+				button.focus({ preventScroll: true });
+				return;
+			}
+			if (store.get(id)) return;
 			if (event.type === "selectionchange") {
 				if (pane.querySelector("textarea:focus, input:focus")) return;
 				const selection = window.getSelection();
 				if (!selection || selection.isCollapsed || !pane.contains(selection.anchorNode)) return;
-			} else if (!(event.target instanceof Element && event.target.closest("summary"))) return;
+			} else if (!(event.target instanceof Element && event.target.closest("summary, .step button"))) return;
 			remember();
 		}
 		if (follow) {

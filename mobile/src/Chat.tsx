@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
+import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileComposer, type Echo } from "./Attachments";
@@ -19,6 +20,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
+import { activityLabel, Steps, useTimeline } from "./Steps";
 import "./chat.css";
 
 interface Props {
@@ -39,45 +41,6 @@ interface Props {
 function ContentSummary({ content }: { content: Message["content"] }) {
 	return content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
 		<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>);
-}
-
-function Diagnostics({ rows, scope }: { rows: Activity[]; scope: Scope }) {
-	// A page prepend can extend the same group at its leading edge.
-	const [open, save] = useView<string[]>(scope, "expandedSteps", []);
-	const expanded = rows.some(row => open.includes(row.id));
-	function disclose(next: boolean) {
-		if (next === expanded) return;
-		const remaining = open.filter(id => !rows.some(row => row.id === id));
-		if (next) remaining.push(rows[0].id);
-		save(remaining.length ? remaining : undefined);
-	}
-	return <details open={expanded} onToggle={event => disclose(event.currentTarget.open)}>
-		<summary data-anchor={rows[0].id} data-sequence={rows[0].sequence}>{rows.length === 1 ? rows[0].activityKind.replace("_", " ") : rows.length + " steps"}
-			{" · "}{rows.at(-1)?.status}</summary>
-		{rows.map((row, index) => <div key={row.id} data-anchor={expanded && index ? row.id : undefined} data-sequence={row.sequence}>
-			<strong>{row.summary}</strong>
-			{[row.detail?.command, row.detail?.text, row.detail?.output].map((s, i) =>
-				typeof s === "string" && s !== row.summary && <pre key={i} tabIndex={0}>{s}</pre>)}
-			{!!row.detail?.outputBytes && <small>Partial output · {String(row.detail.outputBytes)} bytes on host</small>}
-		</div>)}
-	</details>;
-}
-
-function timeline(chat: Conversation, hidden: Set<string>) {
-	const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
-	const rows: (Message | Activity | Activity[])[] = [];
-	const seen = new Set<string>();
-	for (const item of items) {
-		if (seen.has(item.id) || item.kind === "message" && hidden.has(item.id)) continue;
-		seen.add(item.id);
-		if (item.kind === "activity" && !item.presentation && item.detail?.event !== "steer" &&
-			!["user_input", "approval", "error"].includes(item.activityKind)) {
-			const last = rows.at(-1);
-			if (Array.isArray(last)) last.push(item);
-			else rows.push([item]);
-		} else rows.push(item);
-	}
-	return rows;
 }
 
 function Bubble({ message, turn, name, receipt, quote, open, handle, preview, capture }: {
@@ -242,7 +205,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	const answers = useAnswers(lead, row, chat);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
-	const rows = useMemo(() => timeline(chat, queue.hidden), [chat, queue]);
+	const rows = useTimeline(chat, queue.hidden, client);
 	const ended = chat.turns.at(-1);
 	const name = agent(row);
 	const canInterrupt = turn && !closed;
@@ -260,7 +223,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
-					if (Array.isArray(item)) return <Diagnostics key={item[0].id} rows={item} scope={view} />;
+					if (Array.isArray(item)) return <Steps key={item[0].row.id} rows={item} scope={view} visit={visit} />;
 					if (item.kind === "message") return <Bubble key={item.id} message={item} name={name}
 						turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 						capture={nav && row.kind === "orchestrator" && scope.project ? text => {
@@ -280,13 +243,27 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 					const steer = item.detail?.event === "steer";
 					const feedback = steer && pullRequestEvent(item, visit);
 					if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>{feedback}</article>;
+					if (item.activityKind === "system") {
+						const saved = readArtifactRef(item.detail);
+						const rendered = readRenderRef(item.detail)?.artifact;
+						const file = saved ?? rendered;
+						const sessionId = saved ? renderResourceOwner(saved.url) : rendered?.sessionId;
+						if (file && sessionId) return <article key={item.id} data-anchor={item.id} data-sequence={item.sequence}>
+							<button className="secondary" onClick={() => open({ handle, project: scope.project, sessionId,
+								path: file.path, artifactId: file.artifactId,
+								version: saved?.savedVersion ?? (rendered && Number.isSafeInteger(rendered.version) && rendered.version > 0 ? rendered.version : undefined),
+								fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
+								<FileTextIcon />{saved?.name || file.path}
+							</button>
+						</article>;
+					}
 					const decision = ["user_input", "approval"].includes(item.activityKind);
 					const request = decision && item.status === "pending";
 					const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
 					return <article data-anchor={item.id} data-sequence={item.sequence} key={item.id}>
 						{request ? <small className="attention">{item.activityKind === "approval" ? "Permission needed" : "Answer needed"}</small> :
 							<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
-								item.activityKind.replace("_", " ") + " · " + item.status}</small>}
+								activityLabel(item)}</small>}
 						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 							client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
 							{steer && <ContentSummary content={item.content} />}
@@ -332,7 +309,7 @@ export function Chat(props: Props) {
 	const scope: FileScope = { project: row.projectId ?? "", owner: row.id, instance: instance(row),
 		kind: "chat", draft: "reply", version: "1" };
 	const anchor = useReadingAnchor(readingScope(scope));
-	const query = useConversation(client, scope, props.messageId || (!turnId ? anchor?.item : undefined),
+	const query = useConversation(client, scope, props.messageId || (!turnId ? anchor?.start ?? anchor?.item : undefined),
 		props.messageId || turnId ? undefined : anchor?.sequence, turnId);
 	const chat = query.value;
 	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id ??
