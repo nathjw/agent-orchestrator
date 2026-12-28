@@ -1,3 +1,4 @@
+import { mergeLabels } from "../../../../packages/product-ui/src/task-automation";
 import { taskPollInterval } from "../lib/remote-polling";
 import { Clock3, GitMerge, Info, Power, TriangleAlert } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -10,10 +11,10 @@ import { Switch } from "./ui/switch";
 import type { components } from "../../api/schema";
 
 const mergeStates = {
-  off: { icon: Power, tone: "bg-muted text-muted-foreground", label: "Off" },
-  pending: { icon: Clock3, tone: "bg-working/10 text-working", label: "Waiting" },
-  blocked: { icon: TriangleAlert, tone: "bg-warning/10 text-warning", label: "Blocked" },
-  merged: { icon: GitMerge, tone: "bg-status-merged/10 text-status-merged", label: "Merged" },
+  off: { icon: Power, tone: "bg-muted text-muted-foreground", label: mergeLabels.off },
+  pending: { icon: Clock3, tone: "bg-working/10 text-working", label: mergeLabels.pending },
+  blocked: { icon: TriangleAlert, tone: "bg-warning/10 text-warning", label: mergeLabels.blocked },
+  merged: { icon: GitMerge, tone: "bg-status-merged/10 text-status-merged", label: mergeLabels.merged },
 } as const satisfies Record<components["schemas"]["TaskAutoMergeResponse"]["state"], unknown>;
 
 function AutoMergeHelp() {

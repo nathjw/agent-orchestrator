@@ -232,6 +232,15 @@ h2 { margin: 0; font-size: 1.2rem; }
 .actions.recovery { padding: 0; }
 .actions.recovery button { padding-inline: .375rem; }
 fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
+.task-settings small { display: block; margin-block: .25rem; }
+button.setting-switch.ghost { color: inherit; justify-content: space-between; width: 100%; padding: .25rem 0; }
+.setting-switch span {
+	flex: none; display: flex; padding: 3px; background: var(--muted-foreground);
+	width: 44px; border-radius: 1rem;
+}
+.setting-switch span::after { content: ""; width: 18px; height: 18px; background: var(--background); border-radius: 50%; }
+.setting-switch[aria-checked="true"] span { background: var(--blue); justify-content: flex-end; }
+.setting-switch[aria-checked="true"] span::after { background: var(--on-blue); }
 .choice { min-height: 48px; }
 .choice input { margin: 0; width: 1.4rem; accent-color: var(--blue); }
 @media (prefers-reduced-motion: reduce) {
@@ -260,7 +269,7 @@ fieldset { border: 1px solid var(--border); border-radius: var(--radius); }
 .preferences :is(.choice, .task-row) > svg:first-child { color: var(--muted-foreground); width: 1.125rem; }
 .preferences .choice { justify-content: space-between; font-weight: 600; padding-block: .375rem; border-bottom: 1px solid var(--border); }
 .usage { gap: .5rem; }
-.usage .attention { color: var(--amber); }
+.task-settings .attention, .usage .attention { color: var(--amber); }
 :is(.projects, .preferences, .usage) .task-row { border-radius: 0; padding: calc(.625 * var(--pad)) 0; }
 :is(.projects, .preferences) .task-row strong { display: block; overflow: visible; font-weight: 600; }
 .projects .task-row > span { flex: 1; }

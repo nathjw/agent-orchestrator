@@ -150,7 +150,7 @@ async function readControls(api: PairedClient, signal: AbortSignal, expected: Se
 	return { ...state, group, action, key, budgetKey };
 }
 
-export function TaskControls({ client, lead, stale }: { client?: PairedClient; lead: Session; stale: boolean }) {
+export function TaskControls({ client, lead, stale, configure }: { configure?: () => void; client?: PairedClient; lead: Session; stale: boolean }) {
 	const project = lead.projectId ?? "";
 	const state = useTaskRead(client, project, instance(lead), (api, signal) => readControls(api, signal, lead));
 	const [confirm, ask] = useState<{ key: string; client: PairedClient }>();
@@ -241,7 +241,10 @@ export function TaskControls({ client, lead, stale }: { client?: PairedClient; l
 			<strong data-anchor="usage">Usage and limits</strong>
 			<Spend name="Task spend · USD" value={data.budget} />
 			{group && <Spend {...group} />}
-			<strong data-anchor="controls">Task controls</strong>
+		</>}
+		<strong data-anchor="controls">Task controls</strong>
+		{configure && <button className="secondary" onClick={configure}>Task settings</button>}
+		{data && <>
 			{refreshing && <p role="status">Shutdown or task change in progress · {data.task.operation?.phase.replaceAll("_", " ")}
 				{" "}Wait for the host to confirm.</p>}
 			{(stopped(data.budget) || data.lead.taskCostLimitReached || group?.value.reached || group?.value.resumeRequired) && <p>

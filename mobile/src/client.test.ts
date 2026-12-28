@@ -399,3 +399,27 @@ it.each([200, 403])("applies a project refresh (%s) before releasing its slot to
 	client.close();
 	await Promise.allSettled(reads);
 });
+
+it("keeps automation writes bound to the pairing and distinguishes a lost receipt from a missing route", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("same", ["lead", "child"]);
+	const read = client.read("getTaskAutoMerge", { sessionId: "child" });
+	expectTypeOf<Awaited<typeof read>["body"]>().toEqualTypeOf<components["schemas"]["TaskAutoMergeResponse"]>();
+	f.reply({ taskId: "lead", revision: 0, enabled: false });
+	const { body } = await read;
+	const merge = client.write("setTaskAutoMerge", { sessionId: body.taskId, enabled: true, revision: body.revision }, guard);
+	f.deliver({ ...b, status: 200, body: { enabled: true } });
+	f.deliver({ failure: "INCOMPATIBLE" });
+	await expect(merge).rejects.toMatchObject({ unsupported: false });
+	const review = () => client.write("setSessionAutoReview", { sessionId: "child", enabled: false }, guard);
+	const missing = review();
+	f.reply({ code: "ROUTE_NOT_FOUND" }, 404);
+	await expect(missing).rejects.toMatchObject({ unsupported: true });
+	await expect(review()).rejects.toMatchObject({ unsupported: true });
+	expect(f.ops()).toEqual(["getTaskAutoMerge", "setTaskAutoMerge", "setSessionAutoReview"]);
+	expect(f.sent[1]).toMatchObject({ ...a, args: { sessionId: "lead", enabled: true, revision: 0 } });
+	guard.dispose();
+	client.close();
+});

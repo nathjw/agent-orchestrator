@@ -25,6 +25,7 @@ export type Promotion = Schema["ControllersPromoteQueuedTurnRequest"];
 export type ModelEffort = Schema["ConversationModelEffortResponse"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
+export type AutoMerge = Output<"getTaskAutoMerge">;
 export type Session = Schema["ControllersSessionView"];
 export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
@@ -82,6 +83,8 @@ type Interaction = { expected: Schema["ChatInteractionReference"] };
 export type GateInput = Pick<Schema["WorkflowGateInput"], "run" | "key" | "evidence" | "requestId" | "revision"> &
 	({ operation: "recheck"; choice?: never; notes?: never } | { operation?: never; choice: string; notes: string });
 interface TaskWrites {
+	setSessionAutoReview: Path<"setSessionAutoReview"> & Schema["ControllersSetSessionAutoReviewRequest"];
+	setTaskAutoMerge: Path<"setTaskAutoMerge"> & Schema["SetTaskAutoMergeRequest"];
 	decideWorkflowGate: Path<"decideWorkflowGate"> & GateInput;
 	resolveSessionConversationInput: Path<"resolveSessionConversationInput"> & Interaction &
 		Required<Pick<Schema["ControllersSessionInputRequest"], "content">>;
@@ -93,6 +96,7 @@ interface TaskWrites {
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
+	getTaskAutoMerge: Path<"getTaskAutoMerge">;
 	getInbox: Required<NonNullable<operations["getInbox"]["parameters"]["query"]>>;
 	listSessionPRs: Path<"listSessionPRs">;
 	listReviews: Path<"listReviews">;
@@ -171,9 +175,10 @@ export class HostError extends Error {
 	get unsupported() {
 		return this.status === 501 || this.status === 405 || this.body?.code === "ROUTE_NOT_FOUND" ||
 			this.status === 404 && (!this.body?.code || ["listProjects", "events"].includes(this.operation)) ||
-			// Native decoding can fail after the lane PUT committed. Only an
-			// explicit missing route should disable further guarded edits.
-			this.failure === "INCOMPATIBLE" && this.operation !== "updateWorkQueueLane";
+			// Decoding can fail after a PUT committed. Only an explicit
+			// missing route should disable further guarded edits.
+			this.failure === "INCOMPATIBLE" &&
+			!["updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge"].includes(this.operation);
 	}
 }
 

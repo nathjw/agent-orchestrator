@@ -189,6 +189,10 @@ it("stops before launch if the displayed default model changes, even with compat
 	await screen.findByText(/Launch settings changed/);
 	expect(state.writes).toHaveLength(0);
 	expect(field()).toHaveValue("Same title");
+	header("Chat settings");
+	await waitFor(() => expect(screen.getByLabelText("Model")).toHaveDisplayValue("Default · stream"));
+	expect(screen.getByLabelText("Effort")).toHaveValue("high");
+	await back();
 	await send();
 	await waitFor(() => expect(state.writes).toHaveLength(1));
 	expect(state.writes[0]).toMatchObject({ model: "stream", effort: "high" });

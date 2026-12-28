@@ -14,6 +14,40 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun taskSettingsOnlyAllowExplicitPolicyChanges() {
+        val session = """{"sessionId":"child"}"""
+        val review = """{"sessionId":"child","enabled":false}"""
+        val merge = """{"sessionId":"lead","enabled":true,"revision":0}"""
+        val get = operation("getTaskAutoMerge", session)
+        assertEquals("/api/v1/sessions/child/auto-merge", get.url.encodedPath)
+        assertNull(get.post)
+        assertFalse(get.put)
+        val change = operation("setSessionAutoReview", review)
+        assertTrue(change.put)
+        assertEquals("/api/v1/sessions/child/auto-review", change.url.encodedPath)
+        assertEquals("""{"enabled":false}""", change.post)
+        for (revision in listOf("0", "7", "9007199254740991")) {
+            val save = operation("setTaskAutoMerge", merge.replace("0", revision))
+            assertTrue(save.put)
+            assertEquals("/api/v1/sessions/lead/auto-merge", save.url.encodedPath)
+            assertEquals("""{"enabled":true,"revision":$revision}""", save.post)
+        }
+        for ((op, args) in listOf("getTaskAutoMerge" to session, "setSessionAutoReview" to review, "setTaskAutoMerge" to merge)) {
+            for (bad in listOf("{}", args.replace(Regex("lead|child"), "../other"), args.replace("}", ""","extra":true}"""),
+                args.replace("sessionId", "taskId"))) assertThrows(Exception::class.java) { operation(op, bad) }
+        }
+        assertThrows(Exception::class.java) { operation("getTaskAutoMerge", review) }
+        assertThrows(Exception::class.java) { operation("setSessionAutoReview", merge) }
+        assertThrows(Exception::class.java) { operation("setTaskAutoMerge", review) }
+        for (bad in listOf("null", "1", "\"true\"", "{}")) {
+            assertThrows(Exception::class.java) { operation("setSessionAutoReview", review.replace("false", bad)) }
+            assertThrows(Exception::class.java) { operation("setTaskAutoMerge", merge.replace("true", bad)) }
+        }
+        for (bad in listOf("null", "true", "\"0\"", "-1", "1.5", "9007199254740992")) {
+            assertThrows(Exception::class.java) { operation("setTaskAutoMerge", merge.replace("0", bad)) }
+        }
+    }
+
     @Test fun modelEffortOnlyPatchesReviewedSelections() {
         val revision = "b".repeat(64)
         val name = "changeSessionConversationModelEffort"

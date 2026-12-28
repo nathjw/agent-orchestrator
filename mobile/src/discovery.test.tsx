@@ -8,6 +8,8 @@ import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
 import { readBudget, TaskControls } from "./TaskControls";
+import { SettingSwitch } from "./SettingSwitch";
+import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { canReply, useConversation } from "./conversation";
 import { Workspace } from "./Workspace";
 import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
@@ -1602,4 +1604,106 @@ it.each(["poll", "history"])("keeps a history LIMIT retry separate from the live
 	expect(hook.result.current.pageError).toBeUndefined();
 	expect(hook.result.current.value?.oldestSequence).toBe(8);
 	client.close();
+});
+
+const implementation: Session = { ...task, taskType: "implementation", taskLifecycle: "open", hasActiveTaskAgent: true,
+	taskEligibility: { ...task.taskEligibility, implementationReview: true, autoMerge: true } };
+const policy = { taskId: task.id, revision: 0, enabled: false, owner: "task", state: "off", reason: "" };
+const setting = (name: string) => screen.getByRole("switch", { name });
+async function settings(lead = implementation, merge = {}, review = {}) {
+	const phone = paired();
+	phone.client.reconciled(0, [project]);
+	render(<TaskSettings lead={lead} row={lead} client={phone.client} open close={vi.fn()}
+		stale={false} refreshTask={vi.fn()} nav={{} as Navigation} />);
+	await phone.respond("getSession", { session: { ...lead, ...review } });
+	await phone.respond("getTaskAutoMerge", { ...policy, ...merge });
+	return phone;
+}
+
+it("discards a press when only the policy revision changes, then accepts a new activation", () => {
+	const change = vi.fn();
+	const toggle = (revision: number) => <SettingSwitch label="Auto Merge PRs" enabled revision={revision}
+		disabled={false} help="Merge tracked PRs" change={change} />;
+	const view = render(toggle(0));
+	const control = setting("Auto Merge PRs");
+	fireEvent.pointerDown(control);
+	view.rerender(toggle(1));
+	fireEvent.click(control);
+	expect(change).not.toHaveBeenCalled();
+	fireEvent.click(control);
+	expect(change).toHaveBeenCalledExactlyOnceWith(false);
+});
+
+it("discards a held Space activation when Desktop changes Auto Review", () => {
+	const change = vi.fn();
+	const toggle = (enabled: boolean) => <SettingSwitch label="Auto Review" enabled={enabled}
+		disabled={false} help="Review tracked PRs" change={change} />;
+	const view = render(toggle(true));
+	const control = setting("Auto Review");
+	fireEvent.keyDown(control, { key: " " });
+	view.rerender(toggle(false));
+	fireEvent.keyUp(control, { key: " " });
+	fireEvent.click(control);
+	expect(change).not.toHaveBeenCalled();
+});
+
+it("uses Desktop’s legacy Implementation default and excludes other task types and orchestrators", async () => {
+	const legacy = { ...implementation, taskType: undefined, taskEligibility: undefined } as unknown as Session;
+	expect(hasTaskSettings({ lead: legacy, row: legacy })).toBe(true);
+	for (const lead of [task, { ...task, taskType: "pr_review" as const }, { ...implementation, kind: "orchestrator" }])
+		expect(hasTaskSettings({ lead, row: lead })).toBe(false);
+	await settings(legacy);
+	expect(setting("Auto Review")).toBeEnabled();
+	expect(setting("Auto Merge PRs")).toBeEnabled();
+});
+
+it.each([{ taskId: "other" }, { enabled: null }, { owner: "unknown" }, { state: "unknown" },
+	{ revision: undefined }, { revision: -1 }, { revision: 0.5 }, { revision: 2 ** 53 }])(
+	"never treats a missing or mismatched setting as Off (%j)", async invalid => {
+		const { calls } = await settings(implementation, invalid, { autoReviewEnabled: undefined });
+		expect(screen.queryAllByRole("switch")).toHaveLength(0);
+		expect(screen.getByText("Auto Merge unavailable")).toBeVisible();
+		expect(screen.getByText("Auto Review unavailable")).toBeVisible();
+		expect(calls.map(c => c.op).sort()).toEqual(["getSession", "getTaskAutoMerge"]);
+	});
+
+it.each(["completed", "on_hold", "archived"] as const)("keeps task-owned revocation available when %s", async taskLifecycle => {
+	await settings({ ...implementation, taskLifecycle, interactionState: "blocked" }, { enabled: true, state: "blocked" });
+	expect(setting("Auto Merge PRs")).toBeEnabled();
+	expect(setting("Auto Review")).toBeDisabled();
+});
+
+it.each([
+	{ taskOperationId: "active" }, { taskEligibility: task.taskEligibility }, { interactionState: undefined },
+])("blocks ineligible task writes (%j)", async restriction => {
+	const { calls } = await settings({ ...implementation, ...restriction }, { enabled: "taskOperationId" in restriction });
+	for (const control of screen.getAllByRole("switch")) {
+		expect(control).toBeDisabled();
+		fireEvent.click(control);
+	}
+	expect(calls).toHaveLength(2);
+});
+
+it.each([{ createdAt: "2026-02-01T00:00:00Z" }, { taskOperationId: "op" }, { autoReviewEnabled: true }])(
+	"rechecks session identity, permission and the reviewed value before sending (%j)", async change => {
+		const { calls, respond } = await settings();
+		fireEvent.click(setting("Auto Review"));
+		await respond("getSession", { session: { ...implementation, ...change } });
+		expect(screen.getByRole("alert")).toHaveTextContent("Nothing sent");
+		expect(calls.some(c => c.op.startsWith("set"))).toBe(false);
+	});
+
+it("reads after an ambiguous Auto Review response and blocks duplicate taps until verified", async () => {
+	const { calls, respond } = await settings();
+	const toggle = setting("Auto Review");
+	fireEvent.click(toggle);
+	await respond("getSession", { session: implementation });
+	await respond("setSessionAutoReview", { session: { ...implementation, id: "other", autoReviewEnabled: true } });
+	expect(screen.getByRole("alert")).toHaveTextContent("Save unconfirmed");
+	expect(toggle).toBeDisabled();
+	fireEvent.click(toggle);
+	await respond("getSession", { session: { ...implementation, autoReviewEnabled: true } });
+	expect(toggle).toBeEnabled();
+	expect(toggle).toHaveAttribute("aria-checked", "true");
+	expect(calls.filter(c => c.op.startsWith("set")).map(c => c.args)).toEqual([{ sessionId: task.id, enabled: true }]);
 });

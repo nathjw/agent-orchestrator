@@ -17,6 +17,7 @@ interface Slots {
 	title: HTMLElement;
 	views: HTMLElement | null;
 	more: HTMLElement | null;
+	reply?: HTMLTextAreaElement;
 	choose: (panel?: Panel) => void;
 	project: string;
 	host: Host;
@@ -38,7 +39,7 @@ export function HeaderScope({ active, children }: { active: boolean; children: R
 // screen also contributes task actions. Read choices only while visible.
 export function useChatMenu() {
 	const slots = useContext(SlotsContext);
-	return { target: slots?.more?.firstElementChild, host: slots?.host, close: slots?.choose };
+	return { target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
 }
 
 export function HeaderOptions({ children, more = false }: { children: ReactNode; more?: boolean }) {
@@ -130,6 +131,7 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 }) {
 	const [appearance, showAppearance] = useView({ project: "" }, "appearance", false);
 	const [panel, choose] = useState<Panel>();
+	const reply = useRef<HTMLTextAreaElement | undefined>(undefined);
 	const [title, setTitle] = useState<HTMLDivElement | null>(null);
 	const [options, setOptions] = useState<HTMLDivElement | null>(null);
 	const size = useWindow();
@@ -144,7 +146,7 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 	}, [searching, title]);
 	const slots = host && title && project && search ? {
 		title, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
-		choose, project, host, width: size.width / size.scale, searching: !!searching, search,
+		reply: panel === "More" ? reply.current : undefined, choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
@@ -160,7 +162,15 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
-			{!editor && <button className="ghost" aria-label="More" onClick={() => choose("More")}><MoreHorizontalIcon /></button>}
+			{!editor && <button className="ghost" aria-label="More"
+				onPointerDown={() => {
+					// A task sheet can return to the reply that had focus before More.
+					const field = document.activeElement;
+					reply.current = field instanceof HTMLTextAreaElement && field.closest(".reply") ? field : undefined;
+				}} onClick={event => {
+					if (!event.detail) reply.current = undefined;
+					choose("More");
+				}}><MoreHorizontalIcon /></button>}
 		</header>
 		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
 		{panel && <Sheet title={panel} panel={panel === "Menu" ? "drawer" : "options"}

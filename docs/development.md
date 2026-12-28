@@ -139,6 +139,7 @@ node mobile/discovery.mjs --feedback
 node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
+node mobile/discovery.mjs --task-settings
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --general
 node mobile/discovery.mjs --memories
@@ -373,6 +374,13 @@ Run `node mobile/discovery.mjs --busy` to hold a live conversation poll while
 paging, then follow one draft through Chat, Queue review and back. The same
 check covers task and Inbox paging and a list update between touch down and
 release. With `--baseline` it captures the original dropped history tap.
+
+For an Implementation task, open **More → Task settings** or **Details → Task controls → Task settings**.
+Open the lead to change Auto Review. Additional agents can still access Auto Merge PRs, which covers the lead’s
+current and future tracked PRs. A queue-owned policy links to its work item
+when available. After a conflict or lost reply, check the refreshed settings
+before choosing again. Run `node mobile/discovery.mjs --task-settings` to test
+these controls on both screen sizes, including a change of host during a save.
 
 #### Android Queue
 
