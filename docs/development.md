@@ -140,6 +140,7 @@ node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --task-settings
+node mobile/discovery.mjs --switch
 node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --general
 node mobile/discovery.mjs --memories
@@ -536,6 +537,14 @@ and revision again. The device saves the request ID for an explicit retry of
 that revision after refresh. Only the host advances the queue. Run
 `node mobile/discovery.mjs --results` with the production bundle to test
 both layouts, stale evidence, lost replies, draft restoration and Back.
+
+On an open Planning lead, choose **More → Switch to Implementation** or use the
+same action in **Results**. Confirming changes the existing task permanently,
+even without a delivery. Stop and resume running agents to reload instructions.
+Earlier deliveries stay in **Results** as read-only plan history. The phone opens
+**Task settings** so you can check both automatic actions. Neither is enabled by
+the switch. Run `node mobile/discovery.mjs --switch` for confirmation, conflicts,
+lost replies, plan history and automation on both screen sizes.
 
 #### Android New task
 

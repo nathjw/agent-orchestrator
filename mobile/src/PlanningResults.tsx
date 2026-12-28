@@ -4,7 +4,7 @@ import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/i
 import type { components } from "../../frontend/src/api/schema";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
 import { AcceptPlanning } from "./AcceptPlanning";
-import type { PairedClient, Session } from "./client";
+import type { PairedClient, Session, Workflow } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, useLive } from "./discovery";
 import type { Artifact } from "./Evidence";
@@ -14,7 +14,7 @@ import { describe, itemTitle, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
 import type { Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
-import { useTaskRead } from "./taskReview";
+import type { useTaskRead } from "./taskReview";
 import { useQueue } from "./useQueue";
 import { useAppendDraft, useView } from "./Workspace";
 
@@ -85,7 +85,7 @@ function proposalRevisions(results: Delivery[], queue?: Queue) {
 		.map(ref => proposalFacts(ref, queue));
 }
 
-function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Props & {
+export function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Props & {
 	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[]; feedback?: boolean;
 }) {
 	const queue = useQueue();
@@ -153,14 +153,18 @@ function DeliveryCard({ lead, nav, result, open, client, checks, feedback }: Pro
 	</section>;
 }
 
-export function PlanningResults({ open, lead, nav, client, host, refreshTask, stale, recovery, teamBlocked, agents }: Props & {
+export type PlanQuery = ReturnType<typeof useTaskRead<Workflow>>;
+
+export function PlanningResults({ open, lead, nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, switchAction, query }: Props & {
 	open: (file: Artifact) => void; host: Host; recovery?: React.ReactNode; refreshTask: () => void; stale: boolean; teamBlocked?: boolean; agents: Session[];
+	switchAction?: React.ReactNode; query: PlanQuery;
 }) {
 	const project = lead.projectId ?? "";
-	const scope = { project, instance: instance(lead), form: "deliveries" };
 	const queue = useQueue();
-	const query = useTaskRead(client, project, scope.instance, (api, signal) => workflow(api, lead, signal));
+	const queueItems = queue?.view?.items.filter(i => i.leadSessionId === lead.id);
 	const task = query.value;
+	// Keep a wrapping queue restriction beside the queue details, below the recommendation.
+	const showWithQueue = !!task && (lead.queueOwned || !!queueItems?.length);
 	const actual = task ? current(task) : [];
 	const pin = nav.route.detail?.kind === "task" ? nav.route.detail.result : undefined;
 	const accepted = task?.completionReason === "accepted" && ["completed", "archived"].includes(task.lifecycle);
@@ -197,6 +201,7 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 		return { result, checks: checks.value?.slice(start, offset) ?? [] };
 	}).reverse();
 	return <>
+		{!showWithQueue && switchAction}
 		<QueryState query={query} name="Planning deliveries" />
 		<QueryState query={checks} name="delivery evidence" />
 		<QueryState query={run} name="workflow evidence" />
@@ -216,10 +221,11 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 				<DeliveryCard key={result.id} {...{ result, lead, client, open, nav, checks }} feedback={task.lifecycle === "open"} />)}
 			{task.waitReason && <WorkflowSummary task={task} showLifecycle={!!task.operation} />}
 			{run.value && <Research run={run.value} />}
-			{queue?.view?.items.filter(i => i.leadSessionId === lead.id).map(item =>
+			{queueItems?.map(item =>
 				<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
-					View queue item · {itemTitle(item)} · {describe(item, !!queue.view?.queue.running).phase}
+					View queue item · {itemTitle(item)} · {describe(item, !!queue?.view?.queue.running).phase}
 				</button>)}
+			{showWithQueue && switchAction}
 			{teamBlocked && !accepted && actual.length > 0 &&
 				<p role="status">Check Team before accepting. Agents are locked, stopping or unavailable.</p>}
 			{checks.loading && !checks.verified && <p role="status">Checking delivery evidence…</p>}

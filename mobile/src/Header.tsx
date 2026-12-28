@@ -39,7 +39,7 @@ export function HeaderScope({ active, children }: { active: boolean; children: R
 // screen also contributes task actions. Read choices only while visible.
 export function useChatMenu() {
 	const slots = useContext(SlotsContext);
-	return { target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
+	return { viewsOpen: !!slots?.views, target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
 }
 
 export function HeaderOptions({ children, more = false }: { children: ReactNode; more?: boolean }) {

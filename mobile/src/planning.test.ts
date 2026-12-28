@@ -1,3 +1,5 @@
+import { planningLead } from "../../packages/product-ui/src/task-automation";
+import { switchBlock } from "./SwitchToImplementation";
 import { expect, it, vi } from "vitest";
 import type { PairedClient, Session, Workflow } from "./client";
 import { acceptanceBlock, current, fileTarget, impact, inspectResults, ready, reviewKey, runBlocked, teamKey, verifyFiles,
@@ -159,4 +161,21 @@ it("pins team instances and linked proposal identity while ignoring unrelated ac
 	const original = await check();
 	item.createdAt = "two";
 	expect(await check()).not.toBe(original);
+});
+
+it("offers conversion only for an open Planning worker lead, even before delivery", () => {
+	expect(planningLead(lead)).toBe(true);
+	for (const patch of [{ kind: "orchestrator" }, { taskParentId: "lead" }, { taskType: "implementation" },
+		{ taskType: "pr_review" }, { isTerminated: true }, { taskOperationId: "pending" },
+		{ taskLifecycle: "on_hold" }, { taskLifecycle: "completed" }, { taskLifecycle: "archived" }])
+		expect(planningLead({ ...lead, ...patch })).toBe(false);
+	expect(switchBlock(lead, [])).toBeUndefined();
+	expect(switchBlock(lead, [], true)).toMatch(/original workflow/);
+	for (const patch of [{ taskAgentLocked: true }, { taskAgentStopPending: true }, { hasActiveTaskAgent: true },
+		{ taskCostLimitReached: true }, { provisionState: "provisioning" as const },
+		...["active", "blocked", "unknown"].map(state => ({ activity: { state, lastActivityAt: "" } }))]) {
+		const busy = { ...lead, ...patch };
+		expect(switchBlock(busy, [])).toBeTruthy();
+		expect(switchBlock(lead, [busy])).toBeTruthy();
+	}
 });

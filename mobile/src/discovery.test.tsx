@@ -1707,3 +1707,30 @@ it("reads after an ambiguous Auto Review response and blocks duplicate taps unti
 	expect(toggle).toHaveAttribute("aria-checked", "true");
 	expect(calls.filter(c => c.op.startsWith("set")).map(c => c.args)).toEqual([{ sessionId: task.id, enabled: true }]);
 });
+
+it.each([
+	{ createdAt: "new" }, { taskParentId: "root" }, { taskType: "implementation" },
+	{ taskOperationId: "hold" }, { queueOwned: true }, { hasActiveTaskAgent: true },
+	{ taskLifecycle: "on_hold" }, { taskCostLimitReached: true }, { provisionState: "provisioning" },
+	{ workflow: { revision: 0 } }, { workflow: { revision: 1.5 } }, { workflow: { taskId: "other" } },
+	{ workflow: { operation: { phase: "stopping" } } }, { budget: { groupResumeRequired: true } },
+])("rechecks the confirmed Planning lead before switching %j", async ({ workflow, budget, ...patch }) => {
+	const { view, respond, client, calls } = paired();
+	client.reconciled(0);
+	const lead = { ...task, taskLifecycle: "open" };
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [lead] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: lead });
+	await respond("listTaskAgents", { agents: [] });
+	choose("Summary");
+	more("Switch to Implementation");
+	fireEvent.click(button("Switch to Implementation"));
+	await respond("getSession", { session: { ...lead, ...patch } });
+	await respond("listTaskAgents", { agents: [] });
+	await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, reached: false, stopPending: false, ...budget });
+	await respond("getTaskWorkflow", { task: { taskId: lead.id, revision: 8, epoch: 1, lifecycle: "open", ...workflow } });
+	expect(await screen.findByRole("alert")).toBeVisible();
+	expect(calls.map(call => call.op).filter(op => !/^(get|list)/.test(op))).toEqual([]);
+});

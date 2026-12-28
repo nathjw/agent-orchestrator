@@ -104,8 +104,8 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 		message: unavailable ? "Update AO on the host to change this setting." : error };
 }
 
-export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav, open, reply }: Target & {
-	client?: PairedClient; stale: boolean; refreshTask: () => void; close: () => void; nav: Navigation; open: boolean; reply?: HTMLTextAreaElement;
+export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav, open, reply, switched }: Target & {
+	client?: PairedClient; stale: boolean; refreshTask: () => void; close: () => void; nav: Navigation; open: boolean; reply?: HTMLTextAreaElement; switched?: string;
 }) {
 	const api = open ? client : undefined;
 	const project = lead.projectId ?? "";
@@ -170,6 +170,7 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 	}
 	return <Sheet title="Task settings" small close={dismiss} dismissDisabled={saving} returnFocus={reply}>
 		<div className="task-settings"><strong>{title(lead)}</strong><small>Lead · {agent(lead)} · {lead.id}</small></div>
+		{switched && <p role="status">{switched}. Stop and resume running agents to reload their instructions.</p>}
 		<div className="task-settings">
 			{typeof reviewed === "boolean" ? <SettingSwitch label="Auto Review" enabled={reviewed}
 				help={"Automatically review PRs for lead " + row.id + "."}

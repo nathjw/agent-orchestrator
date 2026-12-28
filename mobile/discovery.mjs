@@ -24,6 +24,7 @@ import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
 import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
+import { checkSwitch } from "./switch.mjs";
 import { checkResults, resultsHost } from "./results.mjs";
 import { checkFiles, checkHtml } from "./files.mjs";
 import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
@@ -71,8 +72,9 @@ try {
 	const launch = general || memories || process.argv.includes("--launch");
 	const run = process.argv.includes("--run");
 	if (run || inbox) await page.addInitScript(runHost, await inspections());
-	const results = process.argv.includes("--results");
-	if (results) await page.addInitScript(resultsHost);
+	const switching = process.argv.includes("--switch");
+	const results = switching || process.argv.includes("--results");
+	if (results) await page.addInitScript(resultsHost, switching);
 	const management = refresh || process.argv.includes("--management");
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
@@ -337,6 +339,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (memories) {
 		await checkMemories({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (switching) {
+		await checkSwitch({ page, button, before, capture, metrics, back });
 		assert.deepEqual(errors, []);
 	} else if (settings) {
 		await checkSettings({ page, button, before, capture, metrics, back });

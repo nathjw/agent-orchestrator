@@ -378,6 +378,20 @@ def secondary(emulator):
             if not emulator:
                 child = "sessions/lab-3"
                 lead = "sessions/lab-2"
+                workflow = lead + "/workflow"
+                start = api(phone, workflow)["task"]
+                command("deliver-plan")
+                api(phone, workflow + "/implement", dict(expectedRevision=start["revision"]), 409)
+                plan = api(desktop, workflow)["task"]
+                assert plan["outputReady"]
+                converted = api(phone, workflow + "/implement", dict(expectedRevision=plan["revision"]))["task"]
+                assert api(desktop, workflow)["task"] == converted
+                assert converted["epoch"] == plan["epoch"] + 1 and not converted["outputReady"]
+                assert converted["planningResults"][0]["id"] == plan["planningResults"][0]["id"]
+                for member in (lead, child):
+                    row = api(desktop, member)["session"]
+                    assert row["taskType"] == "implementation" and not row["autoReviewEnabled"]
+                command("count", "5")
                 root = lead + "/auto-merge"
                 policy = api(phone, child + "/auto-merge")
                 assert policy["taskId"] == "lab-2" and policy["revision"] == 0
@@ -391,8 +405,8 @@ def secondary(emulator):
                 api(desktop, lead + "/auto-review", dict(enabled=False), method="PUT")
                 assert not api(phone, lead)["session"]["autoReviewEnabled"]
                 assert api(phone, child + "/auto-merge") == current
-                command("count", "7")
-                print("Paired Android and Desktop observed the same session and rejected a stale root policy")
+                command("count", "9")
+                print("Paired Android and Desktop preserved plan history and rejected a stale root policy")
         finally:
             if reverse:
                 adb("shell", "wm", "size", "reset")

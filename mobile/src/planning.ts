@@ -26,8 +26,12 @@ export function ready(task: Workflow) {
 
 export async function workflow(api: PairedClient, lead: Session, signal: AbortSignal) {
 	const { body: { task } } = await api.read("getTaskWorkflow", { sessionId: lead.id }, signal);
-	if (task?.taskId !== lead.id || task.planningResults && (!Array.isArray(task.planningResults) ||
-		task.planningResults.some(r => !r || r.taskId !== lead.id || !r.id || typeof r.summary !== "string" ||
+	return checkedWorkflow(task, lead.id);
+}
+
+export function checkedWorkflow(task: Workflow, sessionId: string) {
+	if (task?.taskId !== sessionId || task.planningResults && (!Array.isArray(task.planningResults) ||
+		task.planningResults.some(r => !r || r.taskId !== sessionId || !r.id || typeof r.summary !== "string" ||
 			!Array.isArray(r.references) || r.references.some(ref => !ref || ref.supporting && !Array.isArray(ref.supporting)))))
 		throw new HostError("getTaskWorkflow", 409);
 	return task;

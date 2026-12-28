@@ -3,7 +3,7 @@ import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 
 // Production bundle with isolated data-port replies. No daemon or accounts.
-export function resultsHost() {
+export function resultsHost(direct) {
 	const projectId = "lab-0", id = "river-200", title = "Compare tile providers";
 	const base = { projectId, laneId: "research", revision: 2, position: 1, createdAt: "2026-01-01T00:00:00Z",
 		state: "pending", phase: "pending", taskType: "planning", prompt: "Check colour contrast on the night map." };
@@ -21,6 +21,14 @@ export function resultsHost() {
 	const task = { taskId: id, epoch: 2, revision: 9, lifecycle: "open", outputReady: true, workflowRun: "run",
 		planningResults: [{ ...result, id: "report-1", epoch: 1, current: false, summary: "First survey", references: [file] }, result] };
 	const lab = window.resultLab = { task, proposal, origin, next, writes: [], previews: [], syncs: 0 };
+	const policy = lab.policy = { taskId: id, enabled: false, revision: 0, state: "off", reason: "Daemon Auto Merge is off", owner: "task" };
+	lab.convert = () => {
+		lab.implementation = true;
+		task.revision++;
+		task.epoch++;
+		task.outputReady = false;
+		task.planningResults.forEach(r => { r.current = false; });
+	};
 	if (sessionStorage.getItem("cancelled")) {
 		task.planningResults[0].references.push(result.references[1]);
 		const entry = lab.leadFile = { id: "report", path: "trial.csv", size: 1842, sha256: "3".repeat(64) };
@@ -31,16 +39,22 @@ export function resultsHost() {
 		lab.delayQueue = true;
 	}
 	window.resultsReply = (op, args, tasks, reply) => {
-		const lead = { ...tasks.find(task => task.id === id), displayName: title, queueOwned: true, taskLifecycle: task.lifecycle,
+		const lead = { ...tasks.find(task => task.id === id), displayName: title, queueOwned: !direct, taskLifecycle: task.lifecycle,
 			status: "idle", artifactFiles: [], workflowRef: "team.research@2" };
+		if (direct) Object.assign(lead, { taskType: lab.implementation ? "implementation" : "planning",
+			autoReviewEnabled: !!lab.review, workflowRef: lab.implementation ? "ao.implementation@1" : "ao.planning@1", ...lab.patch });
 		if (lab.leadFile) lead.artifactFiles.push(lab.leadFile);
 		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
 			taskAgentArchived: true, taskAgentLocked: !!lab.locked, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
+		if (lab.implementation && lab.failedRead === op) {
+			reply({ status: 503, body: {} });
+			return true;
+		}
 		let body;
 		switch (op) {
 			case "getInbox":
 				lab.indexReads = (lab.indexReads ?? 0) + 1;
-				body = { hasMore: false, entries: task.lifecycle === "open" ? [{ project: lead.projectId, task: id, agent: id, created: lead.createdAt,
+				body = { hasMore: false, entries: task.lifecycle === "open" && (!direct || lab.pin && !lab.implementation) ? [{ project: lead.projectId, task: id, agent: id, created: lead.createdAt,
 					agentCreated: lead.createdAt, title: lead.displayName, kind: "planning", ref: result.id, revision: task.revision }] : [] };
 				break;
 			case "listProjects": lab.syncs++; return false;
@@ -58,11 +72,30 @@ export function resultsHost() {
 					id: "m1", revision: 1, turnId: "t1", sequence: 1, text: "Regional pack · 42 MB for the trial route." }] }; break;
 			case "getProjectWorkQueue": body = { defaults, queue: { projectId, running: true, revision: 3 },
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
-				items: [origin, proposal, next] }; break;
+				items: direct ? [proposal] : [origin, proposal, next] }; break;
 			case "getWorkQueueItem": body = { item: { ...proposal, settings: defaults } }; break;
 			case "previewVersion":
 				lab.previews.push(args);
 				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes", truncated: false }; break;
+			case "getTaskAutoMerge": body = policy; break;
+			case "setSessionAutoReview":
+				lab.writes.push({ op, args });
+				lab.review = lead.autoReviewEnabled = args.enabled;
+				body = { session: lead }; break;
+			case "setTaskAutoMerge":
+				lab.writes.push({ op, args });
+				Object.assign(policy, { enabled: args.enabled, revision: policy.revision + 1, state: "pending", reason: "Waiting for tracked PRs" });
+				body = policy; break;
+			case "switchToImplementation":
+				lab.writes.push({ op, args });
+				if (lab.reject) {
+					if (lab.reject === "TASK_CHANGED") task.revision++;
+					reply({ status: 409, body: { code: lab.reject } });
+					return true;
+				}
+				lab.convert();
+				if (lab.lost) { reply({ status: 504, body: {} }); return true; }
+				body = { task }; break;
 			case "applyTaskCommand":
 				lab.writes.push(args);
 				if (lab.dropBefore) { lab.dropBefore = false; reply({ status: 504, body: {} }); return true; }
@@ -147,7 +180,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	}
 	await evidence.waitFor();
 	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
-	await reviewLayout({ page, before, capture }, "results", page.locator(".delivery").first().getByText(/^Trial regional/));
+	const recommendation = page.locator(".delivery").first().getByText(/^Trial regional/);
+	await reviewLayout({ page, before, capture }, "results", recommendation);
+	if (!before) {
+		const restricted = button("Switch to Implementation");
+		assert.ok(await restricted.isDisabled());
+		assert.ok((await restricted.boundingBox()).y > (await recommendation.boundingBox()).y);
+	}
 	await accept.click();
 	await capture((before ? "before" : "after") + "-confirm-results");
 	if (before) return;

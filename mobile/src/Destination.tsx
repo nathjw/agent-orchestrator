@@ -7,7 +7,9 @@ import { describe, eligibility, readItem } from "./queue";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
-import { useState } from "react";
+import { useImplementationSwitch } from "./SwitchToImplementation";
+import { useTaskRead } from "./taskReview";
+import { useEffect, useState } from "react";
 import { QueueEditor } from "./QueueEditor";
 import { useEvidence, type Artifact } from "./Evidence";
 import { Team } from "./Team";
@@ -160,17 +162,35 @@ function Summary({ row }: { row: Session }) {
 function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: Navigation }) {
 	const { project, client, host } = context;
 	const key = JSON.stringify([target.sessionId, target.instance, target.agent, target.agentInstance]);
-	const query = useLive(client, project, key, (api, signal) => readTask(api, signal, project, target));
+	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
 	const [copy, showCopy] = useState(false);
-	const { reply } = useChatMenu();
+	const { reply, viewsOpen } = useChatMenu();
 	const [settings, showSettings] = useState<{ owner: string; reply?: HTMLTextAreaElement }>();
 	const owner = JSON.stringify([host.handle, project, key]);
 	const queue = useQueue(!!project && (target.tab === "Results" ||
 		!!query.value?.lead.queueOwned && ["Summary", "Details"].includes(target.tab)));
 	const related = queue?.view?.items.filter(i => i.leadSessionId === target.sessionId || i.raisedByAgent?.sessionId === row?.id && !!row);
+	const results = target.tab === "Results";
+	const planning = results && row?.taskType === "planning" && !row.taskParentId;
+	const implementation = row?.kind === "worker" && !row.taskParentId && row.taskType === "implementation";
+	// Session details do not advertise prior Planning deliveries. Discover
+	// them when choosing a view or restoring a Results link.
+	const change = useImplementationSwitch({ host, client, row, reply, taskRead: query,
+		agents: query.value?.agents ?? [], unavailable: query.value?.unavailable,
+		readPlans: planning || implementation && (viewsOpen || results),
+		queued: !!related?.some(item => item.leadSessionId === target.sessionId) });
+	const history = change.plans;
+	const task = history.value;
+	const hasHistory = implementation && task?.planningResults?.some(r => !r.current && r.epoch < task.epoch);
+	useEffect(() => {
+		if (results && row && !row.artifactFiles?.length && row.taskType !== "planning" && !target.result &&
+			supportsTarget(target, row) && query.verified && (!implementation || history.verified && !hasHistory)) {
+			nav.replace(taskRoute(query.value!.lead, {}, row.taskParentId ? row : undefined));
+		}
+	}, [results, row, target, query.verified, implementation, history.verified, hasHistory]);
 	const scope = { project, instance: target.instance, agent: target.agentInstance ?? target.agent, form: target.tab, version: target.version };
-	const resultScope = { project, instance: target.agentInstance ?? target.instance, form: "results" };
+	const resultScope = { project, instance: target.agentInstance ?? target.instance, form: "results", version: target.result?.id };
 	const [file, selectFile] = useView<Artifact | undefined>(resultScope, "evidence", undefined);
 	const [delivery, selectDelivery] = useView<Artifact | undefined>({ ...resultScope, form: "deliveries" }, "evidence", undefined);
 	const selected = file ?? delivery;
@@ -187,13 +207,15 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			<button disabled={!client} onClick={query.refresh}>Try again</button>
 		</>}
 	</ReadingPane>;
-	const planning = target.tab === "Results" && row.taskType === "planning" && !row.taskParentId;
 	const { lead, agents, unavailable } = query.value!;
+	// File-free tasks can still have response-only deliveries. Keep Results
+	// reachable until the host verifies there is no history.
+	const unknownHistory = implementation && !row.artifactFiles?.length && !hasHistory && !history.verified;
 	const tabs: TaskTab[] = [];
 	if (row.mode === "chat") tabs.push("Chat");
 	if (lead.workflowRef) tabs.push("Run");
 	if (lead.prs.length || lead.branchState || lead.kind === "worker" && lead.taskType === "implementation") tabs.push("Changes");
-	if (row.artifactFiles?.length || row.taskType === "planning") tabs.push("Results");
+	if (row.artifactFiles?.length || row.taskType === "planning" || hasHistory || unknownHistory || implementation && results) tabs.push("Results");
 	if (lead.kind === "worker") tabs.push("Team", "Details");
 	tabs.push("Summary");
 	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" || target.tab === "Details" ? lead : row;
@@ -210,10 +232,13 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		Chat: recipient, Run: row.taskParentId ? "Lead workflow" : lead.workflowRef,
 		Changes: row.taskParentId ? "Lead task" : lead.prs.length === 1 ? "#" + lead.prs[0].number : undefined,
 		Team: unavailable ? "Unavailable" : agents.length ? (agents.length + 1) + " participants" : "Lead only", Details: "Usage and controls",
-		Results: row.taskType === "planning" ? "Deliveries and files" : "Files", Summary: "Task information",
+		Results: row.taskType === "planning" ? "Deliveries and files" : hasHistory ? "Plan history and files" :
+			!unknownHistory ? "Files" : !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…",
+		Summary: "Task information",
 	};
 	function select(tab: TaskTab) {
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
+		if (tab === "Results" && history.error) history.refresh();
 		// Only a deliberate selection can release a deep link.
 		const chatPin = hasChatPin(target);
 		if (tab === current && (nav.foldedReply || fullView && !target.result && !chatPin)) return;
@@ -240,11 +265,15 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					Return to lead<small>{agent(lead)} · {lead.id}</small></button>}
 			</Views>
 			<HeaderOptions more>
+				{change.action}
 				{configure && <button className="ghost" onClick={configure}>Task settings</button>}
 				{tools}
 			</HeaderOptions>
 		</ScreenHeader>
-		{configure && <TaskSettings key={owner} open={settings?.owner === owner} reply={settings?.reply} close={() => showSettings(undefined)}
+		{change.sheet}
+		{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
+			switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
+			reply={change.intent?.reply ?? settings?.reply} close={() => { showSettings(undefined); change.close(); }}
 			lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
 		{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		{fullView && target.tab === "Changes" ? <>
@@ -298,7 +327,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 							</button>)}
 						{unavailable && <p>Task agents unavailable.</p>}
 					</> :
-					target.tab === "Results" ? <Results open={openFile} recovery={recovery} row={row} host={host} client={client} nav={nav}
+					target.tab === "Results" ? <Results open={openFile} switchAction={change.action}
+						query={history} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!query.verified} agents={agents}
 						teamBlocked={unavailable || agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
 				{fullView && (target.tab === "Summary" || target.tab === "Details") && <div className="task-utilities">{tools}</div>}
@@ -314,7 +344,8 @@ export function Destination({ target, nav, manage, requests, ...context }: Conte
 	target: Detail; nav: Navigation; manage: () => void; requests?: Entry[];
 }) {
 	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
-	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
+	if (target.kind === "task") return <TaskDetail key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}
+		{...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;
 		if (target.lane === undefined) return <NewTask key={target.origin} {...context} nav={nav} origin={target.origin} />;

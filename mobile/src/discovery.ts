@@ -72,7 +72,7 @@ export function supportsTarget(target: Task, row: Session) {
 	if (hasChatPin(target) && tab !== "Chat") return false;
 	if ((runId || stepId || version || evidence || gateRevision) && tab !== "Run") return false;
 	if ((evidence || gateRevision) && !(runId && stepId && evidence && gateRevision && !version)) return false;
-	if (result && (tab !== "Results" || row.taskType !== "planning" || row.taskParentId)) return false;
+	if (result && (tab !== "Results" || row.taskType !== "planning" && row.taskType !== "implementation" || row.taskParentId)) return false;
 	return !pr || tab === "Changes";
 }
 

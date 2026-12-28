@@ -14,6 +14,26 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun switchOnlyPostsThePositiveWorkflowRevision() {
+        val name = "switchToImplementation"
+        val request = """{"sessionId":"lead","expectedRevision":7}"""
+        for (n in listOf("1", "7", "9007199254740991")) {
+            val change = operation(name, request.replace("7", n))
+            assertEquals("/api/v1/sessions/lead/workflow/implement", change.url.encodedPath)
+            assertNull(change.url.query)
+            assertFalse(change.put)
+            assertEquals("""{"expectedRevision":$n}""", change.post)
+        }
+        for (bad in listOf("0", "-1", "0.1", "1.5", "null", "true", "\"7\"", "{}", "9007199254740992"))
+            assertThrows(Exception::class.java) { operation(name, request.replace("7", bad)) }
+        for (bad in listOf("", "..", "../other", "a/b", "%2f", "x?y", "x".repeat(129)))
+            assertThrows(Exception::class.java) { operation(name, request.replace("lead", bad)) }
+        for (bad in listOf("{}", """{"sessionId":"lead"}""", """{"expectedRevision":1}""",
+            request.replace("\"lead\"", "1"), request.replace("expectedRevision", "revision"),
+            request.replace("}", ""","workflowRef":"team.test@1"}"""), request.replace("}", ""","enabled":true}""")))
+            assertThrows(Exception::class.java) { operation(name, bad) }
+    }
+
     @Test fun taskSettingsOnlyAllowExplicitPolicyChanges() {
         val session = """{"sessionId":"child"}"""
         val review = """{"sessionId":"child","enabled":false}"""

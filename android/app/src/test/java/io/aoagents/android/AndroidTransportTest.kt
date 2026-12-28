@@ -425,10 +425,49 @@ class AndroidTransportTest {
                 }
                 val lead = mapOf("sessionId" to "lab-2")
                 val child = mapOf("sessionId" to "lab-3")
+                fun workflow(id: String, source: Map<String, String>): Map<*, *> {
+                    send(id, "getTaskWorkflow", source)
+                    return (next(id)["body"] as Map<*, *>)["task"] as Map<*, *>
+                }
+                command("deliver-plan")
+                val plan = workflow("930", lead)
+                val revision = (plan["revision"] as Double).toLong()
+                send("931", "switchToImplementation", lead + ("expectedRevision" to revision + 1))
+                assertEquals(409.0, next("931")["status"])
+                val start = mutations()
+                send("932", "switchToImplementation", lead + ("expectedRevision" to revision))
+                val converted = (next("932")["body"] as Map<*, *>)["task"] as Map<*, *>
+                assertEquals("open", converted["lifecycle"])
+                assertEquals((plan["epoch"] as Double) + 1, converted["epoch"])
+                assertEquals(converted, workflow("933", lead))
+                assertEquals(false, converted["outputReady"])
+                val delivery = (plan["planningResults"] as List<*>).single() as Map<*, *>
+                val previousDelivery = (converted["planningResults"] as List<*>).single() as Map<*, *>
+                assertEquals(true, delivery["current"])
+                assertEquals(delivery["id"], previousDelivery["id"])
+                assertEquals(delivery["references"], previousDelivery["references"])
+                assertNotEquals(true, previousDelivery["current"])
+                for ((index, member) in listOf(lead, child).withIndex()) {
+                    val call = (934 + index).toString()
+                    send(call, "getSession", member)
+                    val row = (next(call)["body"] as Map<*, *>)["session"] as Map<*, *>
+                    assertEquals(member["sessionId"], row["id"])
+                    assertEquals("implementation", row["taskType"])
+                    assertEquals(false, row["autoReviewEnabled"])
+                    assertEquals("idle", (row["activity"] as Map<*, *>)["state"])
+                }
+                assertEquals(start + 1, mutations())
+                val other = mapOf("sessionId" to "lab-4")
+                val beforeLoss = workflow("936", other)
+                send("937", "switchToImplementation", other + ("expectedRevision" to beforeLoss["revision"]!!))
+                assertNotNull(next("937")["failure"])
+                assertEquals((beforeLoss["epoch"] as Double) + 1, workflow("938", other)["epoch"])
+                assertEquals(start + 2, mutations())
                 val prior = mutations()
                 send("920", "getTaskAutoMerge", child)
                 val initial = next("920")["body"] as Map<*, *>
                 assertEquals("lab-2", initial["taskId"])
+                assertEquals(false, initial["enabled"])
                 assertEquals(0.0, initial["revision"])
                 send("921", "setSessionAutoReview", lead + ("enabled" to true))
                 val reviewSession = (next("921")["body"] as Map<*, *>)["session"] as Map<*, *>

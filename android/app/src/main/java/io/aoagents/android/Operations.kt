@@ -302,6 +302,11 @@ internal class Operation private constructor(
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow"))
                 }
+                "switchToImplementation" -> {
+                    fields("sessionId", "expectedRevision")
+                    val body = mapOf("expectedRevision" to args.positive("expectedRevision"))
+                    Operation(route("sessions/${args.identifier("sessionId")}/workflow/implement"), json.toJson(body))
+                }
                 "getWorkflowRun" -> {
                     val url = route("sessions/${args.identifier("sessionId")}/workflow/run").newBuilder()
                     when {

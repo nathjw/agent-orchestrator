@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { planningLead, switchWait } from "../../../../packages/product-ui/src/task-automation";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForSessionHost } from "../lib/host-clients";
 import { useUiStore } from "../stores/ui-store";
@@ -32,11 +33,9 @@ export function useSwitchToImplementation(session?: WorkspaceSession) {
 			if (error) void cache.invalidateQueries({ queryKey: taskWorkflowKey(sessionId, hostId) });
 		},
 	});
-	if (!session?.hostId || session.kind !== "worker" || session.taskParentId || session.taskType !== "planning" ||
-		session.taskLifecycle !== "open" || session.isTerminated || session.taskOperationId) return null;
+	if (!session?.hostId || !planningLead(session)) return null;
 	const { hostId, id: sessionId } = session;
-	const busy = session.hasActiveTaskAgent || session.activity?.state === "active" || session.activity?.state === "blocked" ||
-		session.provisionState === "provisioning" || session.taskCostLimitReached;
+	const busy = switchWait(session);
 	return {
 		label: "Switch to Implementation",
 		disabled: Boolean(busy || change.isPending),

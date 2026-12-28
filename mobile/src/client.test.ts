@@ -423,3 +423,19 @@ it("keeps automation writes bound to the pairing and distinguishes a lost receip
 	guard.dispose();
 	client.close();
 });
+
+it("binds a single Implementation POST to the current pairing and workflow revision", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("same", ["lead"]);
+	const args = { sessionId: "lead", expectedRevision: 11 };
+	const write = client.write("switchToImplementation", args, guard);
+	expectTypeOf<Awaited<typeof write>["body"]>().toEqualTypeOf<components["schemas"]["ControllersTaskWorkflowResponse"]>();
+	f.deliver({ ...b, status: 200, body: { task: {} } });
+	f.deliver({ failure: "INCOMPATIBLE" });
+	await expect(write).rejects.toMatchObject({ unsupported: false });
+	expect(f.sent).toEqual([expect.objectContaining({ ...a, op: "switchToImplementation", args })]);
+	guard.dispose();
+	client.close();
+});
