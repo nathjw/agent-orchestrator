@@ -27,7 +27,8 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
-	const state = { chat: snapshot(), session: recipient, checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
+	const state = { chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -39,12 +40,15 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
-		else if (request.op === "getSession") respond(200, { session: state.session });
+		else if (request.op === "getSession") respond(state.sessionStatus, { session: state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
 			if (range === "LIMIT") respond(0, {}, range);
-			else respond(200, range ?? state.chat);
+			else if (state.holdPage) {
+				const saved = structuredClone(range ?? state.chat);
+				state.holdPage(() => respond(200, saved));
+			} else respond(200, range ?? state.chat);
 		}
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
@@ -169,7 +173,8 @@ it.each(["other project", "streaming", "branch", "gap"])("checks the original Se
 	};
 	fireEvent.click(button("Send message"));
 	if (change === "branch" || change === "gap") {
-		await screen.findByText(/destination changed/i);
+		await screen.findByText(change === "gap" ? /verify this chat/ : /branch changed/);
+		expect(state.saved).not.toContain("intentId");
 		expect(calls).toHaveLength(0);
 		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
 	} else {
@@ -180,6 +185,106 @@ it.each(["other project", "streaming", "branch", "gap"])("checks the original Se
 		expect(calls).toHaveLength(1);
 	}
 });
+
+const progress = { type: "session_updated", seq: "1", projectId: "park", sessionId: row.id };
+
+it.each([false, true])("keeps the quoted send across a live page and turn transition (initially busy %s)", async busy => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	function working(on: boolean) {
+		state.chat.turns = on ? [running] : [];
+		state.chat.controller = on ? "busy" : "ready";
+	}
+	working(busy);
+	await act(async () => { render(view(client)); });
+	fireEvent.click(await screen.findByText("Quote"));
+	text("Check the crossing");
+	const send = button(busy ? "Queue message" : "Send message");
+	let release: (() => void) | undefined;
+	state.holdPage = done => { release = done; };
+	fireEvent.click(send);
+	await waitFor(() => expect(release).toBeDefined());
+	state.holdPage = undefined;
+	working(!busy);
+	state.chat.messages.push(message(++state.chat.latestSequence, "From Desktop", "desk"));
+	act(() => { client.invalidate(progress); release!(); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const { clientMessageId } = calls[0].args;
+	expect(state.saved).toContain(clientMessageId);
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: {
+		sessionId: row.id, text: "Check the crossing", excerpts: [{ messageId: "1", revision: 1, text: "First reply" }],
+	} });
+	text("Newer input");
+	const field = screen.getByLabelText<HTMLTextAreaElement>(/^Message Codex/);
+	field.setSelectionRange(2, 4);
+	await act(async () => calls[0].respond(202, { duplicate: false, state: busy ? "running" : "queued", turnId: "new" }));
+	expect(field).toHaveValue("Newer input");
+	expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4]);
+	expect(button(/^Quote · First reply/)).toBeVisible();
+	expect(screen.getByRole("status")).toHaveTextContent(busy ? "Message accepted" : "Queued");
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(calls).toHaveLength(1);
+});
+
+it.each(["progress", "branch", "recipient", "access", "quote", "cancel", "interrupt", "approval", "steer"])(
+	"rechecks the intended action behind four occupied slots (%s)", async change => {
+		const { state, calls, view, connect } = pending(true);
+		addQueue(state.chat);
+		const client = connect();
+		await act(async () => { render(view(client)); });
+		fireEvent.click(await screen.findByText("Quote"));
+		text("Stay here");
+		let release: (() => void) | undefined;
+		state.holdPage = done => { release = done; };
+		if (change === "interrupt") {
+			fireEvent.click(button("More"));
+			fireEvent.click(button("Interrupt"));
+			fireEvent.click(button("Interrupt"));
+		} else if (change === "approval") {
+			fireEvent.click(button("Allow once"));
+			fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
+		} else if (change === "steer") fireEvent.click(button("Steer"));
+		else fireEvent.click(button("Queue message"));
+		await waitFor(() => expect(release).toBeDefined());
+		state.holdPage = undefined;
+		// The fourth read takes the preflight's slot before its continuation
+		// can post the write. The real PairedClient owns the wait queue.
+		const reads = Array.from({ length: 4 }, () => client.read("listProjects", {}));
+		expect(calls).toHaveLength(3);
+		await act(async () => release!());
+		expect(calls.map(c => c.op)).toEqual(Array(4).fill("listProjects"));
+		const slots = calls.splice(0);
+		if (change === "branch") state.chat.activeBranchId = "new";
+		if (change === "recipient") state.session = { ...row, createdAt: "replacement" };
+		if (change === "access") state.session = { ...row, interactionState: "blocked" };
+		if (change === "quote") state.chat.messages[0].revision++;
+		if (change === "interrupt") state.chat.turns[0].id = "replacement";
+		if (change === "approval") state.chat.activities[0].status = "resolved";
+		if (change === "steer") state.chat.turns[1].queuedPrompt!.revision++;
+		if (change === "cancel") fireEvent.click(button("Cancel submission"));
+		await act(async () => {
+			client.invalidate(progress);
+			for (const slot of slots) slot.respond(200, { projects: [] });
+			await Promise.all(reads);
+		});
+		if (change === "progress") {
+			expect(calls).toHaveLength(1);
+			expect(calls[0].op).toBe("sendSessionConversationMessage");
+			expect(state.saved).toContain(calls[0].args.clientMessageId);
+			await act(async () => calls[0].respond(202, { duplicate: false, state: "queued" }));
+			expect(screen.getByRole("status")).toHaveTextContent("3 queued");
+			expect(screen.queryByRole("alert")).toBeNull();
+			return;
+		}
+		const reasons: Record<string, RegExp> = { branch: /branch changed/, recipient: /recipient changed/, access: /your access/,
+			quote: /quoted reply changed/, interrupt: /active turn changed/, approval: /Request changed or refused/,
+			steer: /queue or running turn changed/ };
+		if (change !== "cancel") expect(screen.getByText(reasons[change])).toBeVisible();
+		expect(calls).toHaveLength(0);
+		expect(state.saved).not.toMatch(/intentId|interruptPending|Receipt unconfirmed|promotion/);
+		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Stay here");
+		expect(button(/^Quote · First reply/)).toBeVisible();
+	});
 
 it("coalesces taps and IME submit, preserves edits through a late acknowledgement and reconciles the desktop copy", async () => {
 	const { state, calls, view, connect } = fixture();
@@ -211,7 +316,7 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	text("Keep this draft");
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "queued", turnId: "queued" }));
 	expect(field).toHaveValue("Keep this draft");
-	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getByRole("status")).toHaveTextContent("Queued");
 	expect(screen.getByText("Queued")).toBeVisible();
 	expect(screen.queryByText("Steer")).toBeNull();
 	state.chat.messages.push(message(2, "From Desktop", "desktop"), message(3, sent, clientMessageId));
@@ -234,7 +339,7 @@ it("keeps a lost acknowledgement visible after a rejected oversized quote", asyn
 	fireEvent.click(button("Send message"));
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(503, {}));
-	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the destination before retrying/);
+	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the conversation before retrying/);
 	act(() => client.close());
 	app.unmount();
 	render(view(connect()));
@@ -242,6 +347,50 @@ it("keeps a lost acknowledgement visible after a rejected oversized quote", asyn
 	expect(screen.getByText(/Previous attempt unconfirmed. Check the host/)).toBeVisible();
 	expect(screen.getByLabelText(/^Message Codex · one/)).toHaveValue("Send without quoting");
 	expect(calls).toHaveLength(1);
+});
+
+it("reconciles the original ID when a 400 follows a durable enqueue", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = await act(async () => render(view(client)));
+	text("Check the crossing");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const { clientMessageId } = calls[0].args;
+	await act(async () => calls[0].respond(400, { code: "CHAT_CONFIG_OPTION_INVALID" }));
+	expect(state.saved).toContain(clientMessageId);
+	expect(screen.getByRole("alert")).toHaveTextContent("Delivery uncertain");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Check the crossing");
+	app.unmount();
+	client.close();
+	state.chat.messages.push(message(++state.chat.latestSequence, "Check the crossing", clientMessageId));
+	render(view(connect()));
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	expect(screen.getAllByText("Check the crossing")).toHaveLength(1);
+	expect(state.saved).not.toContain("intentId");
+	expect(calls.map(call => call.op)).toEqual(["sendSessionConversationMessage"]);
+});
+
+it("reuses an ambiguous message ID on manual retry but clears a known intake refusal", async () => {
+	const { state, calls, view, connect } = fixture();
+	await act(async () => { render(view(connect())); });
+	text("Send once");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(400, { code: "CHAT_CONFIG_OPTION_INVALID" }));
+	fireEvent.click(button("Retry · Send message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args).toEqual(calls[0].args);
+	await act(async () => calls[1].respond(202, { duplicate: true }));
+	expect(state.saved).not.toContain("intentId");
+	text("New reply");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	await act(async () => calls[2].respond(409, { code: "TASK_AGENT_READ_ONLY" }));
+	expect(screen.getByRole("alert")).toHaveTextContent("read-only");
+	expect(state.saved).not.toContain("intentId");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("New reply");
 });
 
 it("restores the quote and unsent text on recreation and never replays a lost receipt on reconnect", async () => {
@@ -457,6 +606,29 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	fireEvent.click(screen.getByRole("button", { name: /^Quote · First reply/ }));
 	fireEvent.click(button("Remove quote"));
 	expect(button("Retry · Send message")).toBeEnabled();
+});
+
+it.each(["edited", "closed", "stopped"])("verifies a restored quote on an older page (%s)", async change => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = await act(async () => render(view(client)));
+	fireEvent.click(button("Quote"));
+	text("My answer");
+	app.unmount();
+	state.page = state.chat;
+	if (change === "closed") state.page.threadState = { status: "closed" };
+	else if (change === "stopped") state.page.controller = "stopped";
+	else state.page.messages[0].revision++;
+	state.chat = { ...snapshot(), oldestSequence: 13, latestSequence: 13, hasMoreBefore: true,
+		messages: [message(13, "New reply")] };
+	state.earlier = vi.fn(() => state.page!);
+	await act(async () => { render(view(client)); });
+	fireEvent.click(button("Send message"));
+	await screen.findByText(change === "edited" ? /quoted reply changed/ : /isn’t accepting messages/);
+	expect(state.earlier).toHaveBeenCalledWith(2, 12);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("My answer");
+	expect(calls).toHaveLength(0);
+	expect(state.saved).not.toContain("intentId");
 });
 
 it("retains the edited draft after recovering a pre-upgrade guidance receipt", async () => {
@@ -743,7 +915,7 @@ it("keeps the same permission review through an unrelated change but drops it on
 });
 
 it.each([false, true])("blocks a pending request during an unconfirmed interrupt (permission %s)", async approval => {
-	const { view, connect, calls } = pending(approval);
+	const { view, connect, calls, state } = pending(approval);
 	const client = connect();
 	render(view(client));
 	await screen.findByText("First reply");
@@ -754,6 +926,12 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(500, {}));
 	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
+	state.sessionStatus = 500;
+	fireEvent.click(button("More"));
+	fireEvent.click(button("Retry interrupt"));
+	await act(async () => { fireEvent.click(button("Interrupt")); });
+	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
+	expect(state.saved).toContain("interruptPending");
 	expect(button(approval ? "Allow once" : "Review answer")).toBeDisabled();
 	expect(button("Queue message")).toBeDisabled();
 	fireEvent.keyDown(screen.getByLabelText(/^Message Codex/), { key: "Enter", ctrlKey: true });
@@ -1001,7 +1179,7 @@ it("reconciles identical phone echoes by client and source ID, keeping the Deskt
 	state.chat.messages[2].clientMessageId = calls[0].args.clientMessageId;
 	await screen.findByRole("button", { name: /^Show 3 queued/ }, { timeout: 2000 });
 	expect(button("Steer")).toBeEnabled();
-	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getByRole("status")).toHaveTextContent("3 queued");
 	expect(screen.getAllByRole("article")).toHaveLength(1);
 	expect(calls).toHaveLength(2);
 });
@@ -1381,8 +1559,8 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 			sequence: 3, status: "pending", detail: { arguments: { day: "Tue" }, result: { state: "open" }, progress: "Busy" } },
 	];
 	const client = connect();
-	const app = render(view(client));
-	fireEvent.click(await screen.findByText("2 steps · Pending"));
+	const app = await act(async () => render(view(client)));
+	fireEvent.click(button(/2 steps · Pending/));
 	fireEvent.click(button(/Ran tests/));
 	fireEvent.click(button(/report.*Pending/));
 	expect(document.querySelector("pre")).toBeNull();
@@ -1402,8 +1580,8 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	app.unmount();
 	client.close();
 	state.chat.conversationId = "different";
-	render(view(connect()));
-	expect(await screen.findByText("2 steps · Pending")).toBeVisible();
+	await act(async () => { render(view(connect())); });
+	expect(screen.getByText("2 steps · Pending")).toBeVisible();
 	fireEvent.click(button(/2 steps/));
 	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelector("pre")).toBeNull();

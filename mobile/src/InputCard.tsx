@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
-import { activeTurn, checkDestination, identity, readPage, type Activity } from "./conversation";
+import { acceptsMessages, activeTurn, chatWrite, checkDestination, identity, readPage, type Activity } from "./conversation";
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
@@ -101,6 +101,8 @@ interface Props {
 export function InputCard({ item, chat, lead, row, client, scope, enabled, answers }: Props) {
 	const key = requestKey(chat, item);
 	const detail = item.detail;
+	const turn = activeTurn(chat);
+	const reviewed = JSON.stringify([key, turn?.providerTurnId, item.sequence, item.summary, detail]);
 	const prompt = string(detail?.message) ?? item.summary;
 	const approval = item.activityKind === "approval";
 	const fields = approval ? undefined : question(detail);
@@ -115,13 +117,13 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const receipt = saved?.key === key ? saved.text : undefined;
 	const setReceipt = (text?: string) => saveReceipt(text ? { key, text } : undefined);
 	const attempt = useRef<AbortController | undefined>(undefined);
-	useEffect(() => () => attempt.current?.abort(), []);
 	const pending = item.status === "pending";
 	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
-		item.turnId === activeTurn(chat)?.id && Number.isSafeInteger(item.revision);
+		item.turnId === turn?.id && Number.isSafeInteger(item.revision);
+	useLayoutEffect(() => () => attempt.current?.abort(), [client, reviewed, current]);
 	const eligible = current && !busy && !receipt;
 	const allowed = enabled && eligible;
-	const reviewing = eligible && review && review.client === client && review.detail === JSON.stringify(detail);
+	const reviewing = eligible && review && review.client === client && review.detail === reviewed;
 	const decision = reviewing ? access?.decisions.find(d => d.id === review.id) : undefined;
 	const answer = reviewing && fields && review.answer;
 	useEffect(() => {
@@ -145,7 +147,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		const result = validate(fields, draft.values);
 		if (result.errors.length) { report(result.errors.join(" ")); return; }
 		report("");
-		setReview({ client, detail: JSON.stringify(detail), answer: result.content });
+		setReview({ client, detail: reviewed, answer: result.content });
 	}
 	async function submit() {
 		if (!client?.writable || !allowed || attempt.current || !item.requestId || (!answer && !decision)) return;
@@ -157,22 +159,28 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		setBusy(true);
 		setReview(undefined);
 		report("");
+		let dispatched = false;
+		const sent = () => { dispatched = true; };
 		try {
-			const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
-			// Queued messages can push the blocked turn's request out of the live page.
-			const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
-				? await readPage(client, row.id, controller.signal, item.sequence + 1) : fresh;
-			const actual = page.activities.find(a => requestKey(page, a) === key);
-			if (!actual || actual.sequence !== item.sequence || actual.status !== "pending" ||
-				fresh.controller !== "busy" || actual.turnId !== activeTurn(fresh)?.id ||
-				page.controller !== "busy" || actual.turnId !== activeTurn(page)?.id ||
-				JSON.stringify(actual.detail) !== JSON.stringify(detail))
-				throw new HostError("request", 409);
 			const target = { sessionId: row.id, requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
 			await commit({ key, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
-			if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, guard, controller.signal);
-			else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, guard, controller.signal);
+			await chatWrite(client, scope, lead, controller.signal, guard, "request", async checked => {
+				const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
+				// Queued messages can push the blocked turn's request out of the live page.
+				const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
+					? await readPage(client, row.id, controller.signal, item.sequence + 1) : fresh;
+				const actual = page.activities.find(a => requestKey(page, a) === key);
+				if (!actual || actual.sequence !== item.sequence || actual.status !== "pending" ||
+					!acceptsMessages(fresh) || !acceptsMessages(page) ||
+					fresh.controller !== "busy" || actual.turnId !== activeTurn(fresh)?.id ||
+					page.controller !== "busy" || actual.turnId !== activeTurn(page)?.id ||
+					activeTurn(fresh)?.providerTurnId !== turn?.providerTurnId || activeTurn(page)?.providerTurnId !== turn?.providerTurnId ||
+					actual.summary !== item.summary || JSON.stringify(actual.detail) !== JSON.stringify(detail))
+					throw new HostError("request", 409);
+				if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, checked, controller.signal, sent);
+				else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, checked, controller.signal, sent);
+			});
 			setReceipt("Host accepted your response. Refreshing…");
 			if (result) answers.update(key);
 		} catch (cause) {
@@ -180,7 +188,10 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				setReceipt(undefined);
 				report(cause.unsupported ? "Host can’t resolve this request. Update AO or use Desktop." :
 					cause.status === 403 ? "Permission denied by host." : "Request changed or refused. Check the current conversation.");
-			} else report("Couldn’t verify this request. Reconnect and check the host.");
+			} else if (!dispatched) {
+				setReceipt(undefined);
+				report("Couldn’t verify this request. Reconnect and check the host.");
+			}
 		} finally {
 			guard.dispose();
 			attempt.current = undefined;
@@ -225,13 +236,13 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				{action}
 				{access && <div className="actions">{access.decisions.map(option =>
 					<button key={option.id} className={option.allow ? "" : "danger"} disabled={!allowed}
-						onClick={() => client && setReview({ id: option.id, client, detail: JSON.stringify(detail) })}>{option.label}</button>)}</div>}
+						onClick={() => client && setReview({ id: option.id, client, detail: reviewed })}>{option.label}</button>)}</div>}
 				{decision && <Sheet title={decision.label + "?"} close={() => setReview(undefined)} small>
 					{context}{action}<p>This applies only to the displayed request.</p>
 					<button disabled={!allowed} onClick={submit}>{decision.label}</button>
 				</Sheet>}
 			</>}
-		{receipt && <p role="status">{receipt}</p>}
+		{receipt && !busy && <p role="status">{receipt}</p>}
 		{receipt && !busy && <button className="secondary" disabled={!enabled} onClick={() => {
 			setReceipt(undefined); client?.invalidate();
 		}}>Check request again</button>}

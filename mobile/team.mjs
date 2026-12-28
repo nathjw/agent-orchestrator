@@ -1,3 +1,4 @@
+import { coordinateTap, observeControl } from "./refresh.mjs";
 import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
@@ -279,9 +280,17 @@ export async function checkTeam(context) {
 	assert.equal(await button(/^Choose view/).getByRole("heading").innerText(), "Survey assistant");
 	await capture("chat-child-folded");
 	assert.deepEqual(await page.evaluate(() => window.teamMessages), []);
-	await button("Queue message").click();
-	await button("Show 1 queued message · Check the markers · Pending confirmation").waitFor();
-	await page.getByRole("status").filter({ hasText: "Pending" }).waitFor();
+	await observeControl(button("Queue message"));
+	await page.evaluate(() => window.holdNext("getSession"));
+	await coordinateTap(page);
+	await page.waitForFunction(() => window.held.has("getSession"));
+	await page.evaluate(() => {
+		window.ordered("lab-0", "river-200");
+		window.ordered("lab-0", "field");
+		window.held.get("getSession")();
+	});
+	await button("Show 1 queued message · Check the markers").waitFor();
+	await page.getByRole("status").filter({ hasText: "Queued" }).waitFor();
 	assert.equal(await button("Steer").count(), 0);
 	assert.deepEqual(await page.evaluate(() => window.teamMessages.map(({ sessionId, text }) => [sessionId, text])),
 		[["field", "Check the markers"]]);

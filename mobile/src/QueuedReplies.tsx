@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
-import { acceptsMessages, activeTurn, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
+import { acceptsMessages, activeTurn, chatWrite, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
 import type { Clock } from "./ChatTime";
 import { Sheet } from "./Surface";
 import { useCommitView, useView, type Scope } from "./Workspace";
@@ -42,6 +42,8 @@ function reviewFor(chat: Conversation, count: number): Promotion | undefined {
 	for (const turn of waitingTurns(chat).slice(0, count)) {
 		const ref = turn.queuedPrompt;
 		if (!ref?.messageId || !Number.isSafeInteger(ref.revision) || ref.revision < 0) return;
+		const prompt = chat.messages.find(message => message.id === ref.messageId);
+		if (prompt && (!matchesPrompt(turn, prompt) || prefix.length === count - 1 && !owned(prompt))) return;
 		prefix.push({ turnId: turn.id, messageId: ref.messageId, revision: ref.revision });
 	}
 	if (prefix.length === count) return { conversationId: chat.conversationId, activeTurnId: active.id,
@@ -96,7 +98,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 	const commit = useCommitView<Attempt>(view, "promotion");
 	const [posting, setPosting] = useState(false);
 	const request = useRef<AbortController | null>(null);
-	useEffect(() => () => request.current?.abort(), []);
+	useLayoutEffect(() => () => request.current?.abort(), [client, eligible]);
 	const count = entries.length + pending.length;
 	const through = review?.body.prefix.length ?? 0;
 	const unknown = entries.findIndex(({ turn, message }) => !turn.queuedPrompt || !matchesPrompt(turn, message));
@@ -151,23 +153,21 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 		const receipt = { source, active: body.activeTurnId, provider: body.providerTurnId };
 		let submitted = false;
 		try {
-			const fresh = await checkDestination(client, scope, controller.signal, chat, lead, row);
-			if (fresh.harness !== chat.harness || JSON.stringify(reviewFor(fresh, body.prefix.length)) !== JSON.stringify(body)) {
-				report(changed);
-				return;
-			}
 			await commit(receipt, controller.signal);
-			if (controller.signal.aborted) return;
-			submitted = true;
-			const { body: result } = await client.write("promoteQueuedSessionConversationTurn",
-				{ sessionId: scope.owner, turnId: source, body }, guard, controller.signal);
+			const { body: result } = await chatWrite(client, scope, lead, controller.signal, guard, "promoteQueuedSessionConversationTurn", async checked => {
+				const fresh = await checkDestination(client, scope, controller.signal, chat, lead, row);
+				if (fresh.harness !== chat.harness || JSON.stringify(reviewFor(fresh, body.prefix.length)) !== JSON.stringify(body))
+					throw new HostError("promotion", 409);
+				return client.write("promoteQueuedSessionConversationTurn",
+					{ sessionId: scope.owner, turnId: source, body }, checked, controller.signal, () => { submitted = true; });
+			});
 			if (result.sourceTurnId !== source || result.providerTurnId !== receipt.provider ||
 				typeof result.activityId !== "string" || !result.activityId.trim()) throw new Error("Unconfirmed");
 			save({ ...receipt, activity: result.activityId });
 		} catch (error) {
-			if (controller.signal.aborted) return;
 			const reason = refusal(error);
-			if (submitted && reason) save(undefined);
+			if ((!submitted || reason) && current() === receipt) save(undefined);
+			if (controller.signal.aborted) return;
 			report(reason ?? (submitted ? uncertain : "Couldn’t verify or save the queue. Steer wasn’t sent."));
 		} finally {
 			guard.dispose();
@@ -187,12 +187,13 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 	const preview = (first ? parts?.body || parts?.attachments.map(attachmentName).join(", ") || first.content?.[0]?.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
 	const label = count === 1 ? "Queued" : count + " queued";
-	const pendingLabel = pending.length ? " · Pending confirmation" : "";
+	const sending = pending.some(e => e.status === "Sending…");
+	const pendingLabel = sending ? " · Pending confirmation" : "";
 	return <>
 		<div className="queued-replies">
 			<button className="ghost" aria-label={"Show " + count + " queued " + (count === 1 ? "message" : "messages") + " · " + preview + pendingLabel}
 				onClick={() => show(true)}>
-				<strong>{label}</strong><span>{!!pending.length && <b role="status">Pending · </b>}{preview}</span>
+				<strong role="status">{label}</strong><span>{sending && <b>Pending · </b>}{preview}</span>
 			</button>
 			{allowed(0) && <button key={entries[0].turn.id} className="ghost" disabled={blocked} onClick={() => choose(1)}>Steer</button>}
 		</div>
@@ -210,7 +211,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>
 						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}
 				</section>)}
-			{!valid && pending.map(echo => <section key={echo.id} className="queued-entry"><strong>Pending confirmation</strong>
+			{!valid && pending.map(echo => <section key={echo.id} className="queued-entry"><strong>{echo.status}</strong>
 				{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
 				{echo.files?.map((name, i) => <small key={i}>{name}</small>)}</section>)}
 			{valid && <><button disabled={blocked} onClick={() => promote(review.body)}>Steer {through} messages</button>

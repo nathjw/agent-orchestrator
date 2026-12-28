@@ -297,9 +297,9 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, consume);
 	}
-	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal) {
+	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal, dispatched?: () => void) {
 		if (!this.canDispatch(checked)) throw new StaleWrite(op);
-		return this.call(op, args, signal, undefined, checked);
+		return this.call(op, args, signal, undefined, checked, dispatched);
 	}
 
 	private canDispatch(guard: WriteGuard) {
@@ -307,7 +307,7 @@ export class PairedClient {
 	}
 
 	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void,
-		checked?: WriteGuard) {
+		checked?: WriteGuard, dispatched?: () => void) {
 		return new Promise<Response<Reply<K>>>((resolve, reject) => {
 			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
 			if (this.missing.has(op)) return reject(new HostError(op, 501));
@@ -383,7 +383,8 @@ export class PairedClient {
 				if (!consume) this.active++;
 				this.pending.set(id, receive);
 				arm();
-				try { this.port.postMessage(payload); } catch { cancel(); }
+				try { this.port.postMessage(payload); } catch { cancel(); return; }
+				dispatched?.();
 			};
 			this.signal.addEventListener("abort", cancel);
 			signal?.addEventListener("abort", cancel);

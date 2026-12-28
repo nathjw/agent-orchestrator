@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
+import { HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { instance, presentation, title, useLive } from "./discovery";
 
 export type Message = Conversation["messages"][number];
@@ -15,13 +15,22 @@ export function canQuote(message: Message, turn?: Turn) {
 		(!message.turnId || turn?.state === "completed" && !turn.rolledBack);
 }
 
-export function checkQuote(chat: Conversation, quote?: Excerpt) {
-	if (!quote) return;
-	const source = chat.messages.find(m => m.id === quote.messageId);
-	// Sources outside this page are validated by the host on send.
+// Older phone drafts may only have the wire reference. Keep the cursor
+// locally for newer quotes so a restart or a busy page can't hide an edit.
+export type DraftQuote = Excerpt & { sequence?: number };
+
+export async function checkQuote(api: PairedClient, chat: Conversation, signal: AbortSignal, quote: DraftQuote) {
+	const { sequence } = quote;
+	const page = sequence && chat.hasMoreBefore && sequence < (chat.oldestSequence ?? 0)
+		? await readPage(api, chat.sessionId, signal, sequence + 1) : chat;
+	if (identity(page) !== identity(chat)) throw new ChatChanged("branch");
+	if (!acceptsMessages(page)) throw new ChatChanged("closed");
+	const source = page.messages.find(m => m.id === quote.messageId);
+	// The host still validates an older off-page excerpt with no cursor.
 	if (chat.conversationId !== quote.conversationId || (source ?
-		source.revision !== quote.revision || !canQuote(source, chat.turns.find(t => t.id === source.turnId)) :
-		!chat.hasMoreBefore)) throw new Error("STALE_QUOTE");
+		sequence !== undefined && source.sequence !== sequence || source.revision !== quote.revision ||
+			!canQuote(source, page.turns.find(t => t.id === source.turnId)) :
+		sequence !== undefined || !page.hasMoreBefore)) throw new Error("STALE_QUOTE");
 }
 
 export async function readPage(api: PairedClient, sessionId: string, signal: AbortSignal, beforeSequence?: number) {
@@ -29,6 +38,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 		try {
 			const { body } = await api.read("getSessionConversation", { sessionId, beforeSequence, limit }, signal);
 			if (body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
+				(body.activeBranchId != null && typeof body.activeBranchId !== "string") ||
 				![body.messages, body.turns, body.activities].every(Array.isArray) ||
 				!body.messages.every(m => m?.kind === "message" && m.id && typeof m.text === "string") ||
 				!body.activities.every(a => a?.kind === "activity" && a.id && typeof a.activityKind === "string") ||
@@ -212,18 +222,52 @@ export function canReply(session: Session) {
 export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&
 	chat.threadState?.status !== "closed" && !chat.threadState?.archivedAt && !chat.threadState?.closedAt;
 
+export class ChatChanged extends HostError {
+	constructor(readonly reason: "recipient" | "branch" | "access" | "closed") {
+		super("getSessionConversation", 409);
+	}
+}
+
+function checkAccess(row: Session, lead = false) {
+	if (presentation(row).closed) throw new ChatChanged("closed");
+	if (lead ? restriction(row) || row.statusReadiness !== "ready" : !canReply(row)) throw new ChatChanged("access");
+}
+
 export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session, expectedRow?: Session) {
 	const sessionId = scope.owner;
-	const stale = new HostError("getSessionConversation", 409);
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
-	if (instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project || !canReply(session)) throw stale;
-	if (expectedRow && (session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow))) throw stale;
-	if (expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw stale;
+	if (!session || session.id !== sessionId || instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project ||
+		expectedRow && (session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow)) ||
+		expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw new ChatChanged("recipient");
+	checkAccess(session);
 	if (session.taskParentId) {
 		const { body: { session: lead } } = await api.read("getSession", { sessionId: session.taskParentId }, signal);
-		if (lead.id !== session.taskParentId || expectedLead && instance(lead) !== instance(expectedLead) || restriction(lead) || (lead.projectId ?? "") !== scope.project) throw stale;
-	}
+		if (!lead || lead.id !== session.taskParentId || lead.taskParentId || expectedLead && instance(lead) !== instance(expectedLead) ||
+			(lead.projectId ?? "") !== scope.project) throw new ChatChanged("recipient");
+		checkAccess(lead, true);
+	} else if (expectedLead && instance(session) !== instance(expectedLead)) throw new ChatChanged("recipient");
 	const current = await readPage(api, sessionId, signal);
-	if (expected && identity(current) !== identity(expected)) throw stale;
+	if (expected && (expected.sessionId !== sessionId || identity(current) !== identity(expected))) throw new ChatChanged("branch");
 	return current;
+}
+
+// Start a new observation window for each distinct operation. Updates during a
+// previous upload or phone save are covered by the next authoritative read.
+// Only a local refusal at the bridge (including in its slot queue) can repeat
+// preflight. Never retry a posted operation or cross a connection/gap boundary.
+export async function chatWrite<T>(api: PairedClient, scope: FileScope, lead: Session | undefined, signal: AbortSignal,
+	original: WriteGuard, operation: string, run: (guard: WriteGuard) => Promise<T>): Promise<T> {
+	for (let retry = 0; ; retry++) {
+		if (signal.aborted || !api.writable || api.signal !== original.signal || api.continuity !== original.continuity)
+			throw new StaleWrite(operation);
+		const guard = original.current() ? original : api.guard(scope.project, [scope.owner, lead?.id ?? scope.owner]);
+		try {
+			if (!guard.current()) throw new ChatChanged("access");
+			return await run(guard);
+		} catch (error) {
+			if (!(error instanceof StaleWrite) || retry >= 2) throw error;
+		} finally {
+			if (guard !== original) guard.dispose();
+		}
+	}
 }
