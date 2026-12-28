@@ -74,6 +74,7 @@ test('the PR matrix covers the entire Go inventory exactly once, including new p
   const groups = partition(packages);
   const matrix = workflow.match(/group: \[([^\]]+)\]/)[1].split(', ');
   assert.deepEqual(matrix.flatMap(name => groups[name]).sort(), packages.slice().sort());
+  assert.deepEqual(groups.workflow, ['./internal/service/workflow']);
   assert.deepEqual(groups.controllers, ['./internal/httpd/controllers']);
   assert.deepEqual(groups.remaining, ['./internal/cli', './new/internal/storage/sqlite']);
   assert.throws(() => partition(packages.slice(1)), /inventory mismatch/);
@@ -123,5 +124,74 @@ while (( $# )) && [[ $1 != --custom-trusted-root ]]; do shift; done
     assert.equal(result.status === 0, !fail, result.stderr);
     const checked = readFileSync(join(dir, 'checked'), 'utf8').split('\n').filter(Boolean);
     assert.deepEqual(checked.sort(), ['fetch', 'empty'].includes(fail) ? [] : [...names].sort());
+  }
+});
+
+test('Android builds overlap the emulator and a failed build stops before device tests', t => {
+  const sdk = mkdtempSync(join(tmpdir(), 'ao-sdk-'));
+  t.after(() => rmSync(sdk, { recursive: true, force: true }));
+  const tool = (path, body) => {
+    const file = join(sdk, path);
+    mkdirSync(join(file, '..'), { recursive: true });
+    writeFileSync(file, '#!/usr/bin/env bash\nset -eu\n' + body, { mode: 0o755 });
+  };
+  tool('cmdline-tools/latest/bin/avdmanager', `
+    read -r answer
+    mkdir "$ANDROID_AVD_HOME/ao.avd"
+    echo hw.keyboard=no > "$ANDROID_AVD_HOME/ao.avd/config.ini"
+  `);
+  tool('emulator/emulator', `
+    echo "$ANDROID_AVD_HOME" > "$ANDROID_HOME/avd"
+    exec sleep 30
+  `);
+  tool('platform-tools/adb', `
+    case "$*" in
+      devices) exit 0 ;;
+      wait-for-device) echo ready ;;
+      'shell getprop sys.boot_completed') echo 1 ;;
+      'shell cmd activity wait-for-broadcast-idle') echo idle ;;
+    esac
+  `);
+  tool('platform-tools/timeout', `
+    case "$3" in
+      smoke.sh|-u) echo "$*" ;;
+      *) shift; exec "$@" ;;
+    esac
+  `);
+  const script = fileURLToPath(new URL('../android/emulator-smoke.sh', import.meta.url));
+  for (const status of [0, 7]) {
+    writeFileSync(join(sdk, 'avd'), '');
+    const result = spawnSync('bash', [script, 'adaptive', 'bash', '-ec', `
+      test "$PWD" = "$ANDROID_HOME"
+      for i in {1..100}; do test -s avd && break; sleep 0.01; done
+      test -s avd
+      echo building
+      exit ${status}
+    `], { cwd: sdk, env: { ...process.env, ANDROID_HOME: sdk }, encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout, status ? 'building\n' :
+      'building\nready\nidle\n120 bash smoke.sh --offline-only\n420 python3 -u pairing-smoke.py --adaptive\n');
+    const avd = readFileSync(join(sdk, 'avd'), 'utf8').trim();
+    assert.throws(() => readFileSync(avd), { code: 'ENOENT' });
+  }
+});
+
+test('signing depends on the isolated APK and publishing still requires all platforms', () => {
+  const release = readFileSync(new URL('../.github/workflows/releases.yml', import.meta.url), 'utf8');
+  const sign = release.split('\n  sign:\n')[1].split('\n  publish:\n')[0];
+  assert.match(sign, /needs: \[prepare, android\]/);
+  assert.match(sign, /needs\.android\.outputs\.unsigned_sha256/);
+  assert.match(release.split('\n  publish:\n')[1], /needs: \[prepare, build, android, sign\]/);
+  const filter = release.match(/archives=\$\(jq -ce '([^']+)'/)[1];
+  for (const targets of ['all', 'no-macos']) {
+    const matrix = spawnSync('python3', ['scripts/release.py', 'matrix', '--targets', targets, '--tag', 'v1.2.3'],
+      { encoding: 'utf8' });
+    assert.equal(matrix.status, 0, matrix.stderr);
+    const result = spawnSync('jq', ['-nce', '--argjson', 'matrix', matrix.stdout, '$matrix | ' + filter],
+      { encoding: 'utf8', timeout: 5000 });
+    assert.equal(result.status, 0, result.stderr);
+    const jobs = JSON.parse(result.stdout).include;
+    assert.equal(jobs.length, targets === 'all' ? 7 : 5);
+    assert.deepEqual(jobs, JSON.parse(matrix.stdout).include.filter(job => job.target !== 'android'));
   }
 });

@@ -90,15 +90,19 @@ Pull requests build temporary [Windows](windows-daemon.md) and Linux daemon inst
 
 ## What gets published
 
-Platform builds run in parallel. The Windows client runs two Vitest shards on
-its native runner against the same versioned export. Both must pass before packaging.
+Platform builds run in parallel from shallow checkouts of the selected tag.
+Each builder checks the commit before exporting source. Windows and Linux clients
+use a shared queue of thin-client tests with four workers per native runner.
+macOS uses two workers. The full native test command must pass before packaging.
 Each read-only build passes its tested files to the publisher via a one-day Actions artifact.
 The Android build exports the tagged commit and runs the release test with
 Node 24, Temurin 17, SDK 36 and Build Tools 35.0.0. A separate read-only
 `release` job uses protected main to validate the source and the unsigned
-APK against the build job digest. Only its signing step receives the key
-material. It decodes the store into private temporary storage and removes it
-on exit. No Gradle or tagged scripts run on the signer. The publisher checks
+APK against the build job digest. Signing can start while other platforms
+are still building. If a later platform fails, a signed APK may already exist
+as a one-day workflow artifact. Publication still requires all selected platforms
+and signing to succeed. Only the signing step receives the key material. It
+decodes the store into private temporary storage and removes it on exit. No Gradle or tagged scripts run on the signer. The publisher checks
 the signed APK independently. Android stays out of installer feeds.
 
 Once all selected builds pass, the publisher verifies the archives against the tag and adds

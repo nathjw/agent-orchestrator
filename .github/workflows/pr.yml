@@ -151,11 +151,10 @@ jobs:
         name: Install Android SDK packages
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" platform-tools emulator "system-images;android-35;google_apis;x86_64"
-      - run: android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
       - &kvm
         run: sudo chown "$USER" /dev/kvm
-      - run: bash android/emulator-smoke.sh pairing
-        timeout-minutes: 20
+      - name: Build and test debug APK during emulator startup, then check pairing
+        run: bash android/emulator-smoke.sh pairing android/gradlew -p android lintDebug testDebugUnitTest assembleDebug
       - *android-report
 
   android-adaptive:
@@ -172,10 +171,11 @@ jobs:
       - *android-npm
       - *android-sdk
       - *chromium
-      - run: android/gradlew -p android assembleFixture
-      - name: Generate inspections, exercise the workday and package it in the test APK
-        timeout-minutes: 12
+      - *kvm
+      - name: Build workday fixtures during emulator startup, then check adaptive WebView
         run: |
+          bash android/emulator-smoke.sh adaptive timeout 720 bash -eo pipefail /dev/fd/3 3<<'BUILD'
+          android/gradlew -p android assembleFixture
           export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
           (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
           timeout 90 node mobile/workday.mjs
@@ -183,9 +183,7 @@ jobs:
           node mobile/discovery.mjs --run
           node mobile/discovery.mjs --inbox
           if grep -REq "Compare tile providers|window.launchLab|workday.js" mobile/dist; then exit 1; fi
-      - *kvm
-      - run: bash android/emulator-smoke.sh adaptive
-        timeout-minutes: 20
+          BUILD
       - *android-report
 
   android-upgrade:
@@ -210,13 +208,13 @@ jobs:
           fi
       # Each release build installs dependencies in a fresh Git export.
       - run: echo "AO_ANDROID_CANDIDATES=$RUNNER_TEMP/candidates" >> "$GITHUB_ENV"
-      - name: Build and independently verify disposable release candidates
+      - *kvm
+      - name: Verify disposable builds during emulator startup, then check offline upgrade
         run: |
+          bash android/emulator-smoke.sh upgrade bash -eo pipefail /dev/fd/3 3<<'BUILD'
           bash android/candidates.sh "$AO_ANDROID_CANDIDATES"
           python3 -m unittest discover -s scripts -p 'test_android_release.py'
-      - *kvm
-      - run: bash android/emulator-smoke.sh upgrade
-        timeout-minutes: 20
+          BUILD
       - *android-report
 
   frontend:
@@ -264,7 +262,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [storage, sessions, controllers, services, remaining]
+        group: [storage, sessions, controllers, workflow, services, remaining]
     env:
       GOFLAGS: -gcflags=modernc.org/...=-race=false
       skip_global_compinit: '1'
@@ -377,6 +375,7 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_local_daemon.py'
           cd backend
           go test -count=1 ./internal/service/daemonupdate
+      - uses: ./.github/actions/tmux-cache
       - name: Build and smoke-test Linux daemon and runtime
         run: |
           python3 scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/linux-release"

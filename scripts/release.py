@@ -119,13 +119,10 @@ def client(source, destination, info, target):
         raise ValueError("Install Node.js 24 and npm to build the native client")
     run([npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "typecheck"], cwd=source)
-    tests = [npm, "--prefix", "frontend", "run", "thin:test", "--", "--maxWorkers=2"]
-    if target == "client-windows-x64":
-        # Both shards test the same versioned export before packaging. Avoid
-        # concurrent writes to the Vitest results cache.
-        run_parallel([tests + ["--no-cache", "--no-fsModuleCache", f"--shard={i}/2"] for i in (1, 2)], cwd=source)
-    else:
-        run(tests, cwd=source)
+    # Keep one queue of files so a free worker can pick up the next test even
+    # when the slowest files would have landed on the same fixed shard.
+    workers = 4 if target in ("client-windows-x64", "client-linux-x64") else 2
+    run([npm, "--prefix", "frontend", "run", "thin:test", "--", f"--maxWorkers={workers}"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:package"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:audit"], cwd=source)
     system, packaged = client_package(target)
@@ -180,7 +177,9 @@ def client(source, destination, info, target):
 def docker_build(source, destination, dockerfile, info, platform="linux/amd64"):
     # This directory is a fresh Git export, never the user's checkout or node_modules.
     export = 'type=local,"dest=' + str(destination).replace('"', '""') + '"'
-    run(["docker", "buildx", "build", "--platform", platform, "--progress", "plain",
+    cache = os.environ.get("AO_TMUX_CACHE")
+    layers = ["--cache-from", f"type=local,src={cache}"] if cache and dockerfile == "scripts/asb-container/Dockerfile" else []
+    run(["docker", "buildx", "build", "--platform", platform, "--progress", "plain", *layers,
          "--file", source / dockerfile, "--output", export,
          "--build-arg", "SOURCE_COMMIT=" + info["sourceCommit"],
          "--build-arg", "SOURCE_VERSION=" + info["version"],

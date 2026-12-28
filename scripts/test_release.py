@@ -238,6 +238,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(source / "scripts/releases/Dockerfile.client", command)
         self.assertIn("SOURCE_VERSION=1.2.3", command)
 
+    def test_only_linux_daemon_builds_import_prepared_tmux_layers(self):
+        with patch.dict(os.environ, AO_TMUX_CACHE="/runner/tmux-layers"), patch.object(release, "run") as run:
+            for dockerfile in ("scripts/releases/Dockerfile.client", "scripts/asb-container/Dockerfile"):
+                release.docker_build(self.directory, self.directory / "output", dockerfile, INFO)
+        client, daemon = [call.args[0] for call in run.call_args_list]
+        self.assertNotIn("--cache-from", client)
+        self.assertEqual(daemon[daemon.index("--cache-from") + 1], "type=local,src=/runner/tmux-layers")
+        self.assertNotIn("--cache-to", daemon)
+
     def test_daemon_repack_preserves_linux_modes_and_links_without_host_extraction(self):
         source = self.directory / "source"
         for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py", "scripts/daemon_state.py",
@@ -337,24 +346,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads((source / "frontend/package.json").read_bytes())["version"], "0.1.0")
         self.assertEqual((source / "tracked.txt").read_text(), "uncommitted")
 
-    def test_windows_client_requires_both_test_shards_before_packaging(self):
-        ready = Barrier(2, timeout=10)
-
+    def test_native_clients_require_the_full_test_pool_before_packaging(self):
         def command(args, cwd):
             if "thin:test" in args:
-                ready.wait()
-                if "--shard=2/2" in args:
-                    raise subprocess.CalledProcessError(1, args)
+                raise subprocess.CalledProcessError(1, args)
 
-        with patch.object(release, "run", side_effect=command) as run, \
-                patch.object(release.shutil, "which", return_value="npm"), \
-                patch.object(release, "native_target", return_value="client-windows-x64"):
-            with self.assertRaises(subprocess.CalledProcessError):
-                release.client(self.directory, self.directory, INFO, "client-windows-x64")
-        commands = [call.args[0] for call in run.call_args_list]
-        self.assertCountEqual([args[-1] for args in commands if "thin:test" in args],
-                              ["--shard=1/2", "--shard=2/2"])
-        self.assertFalse(any("thin:package" in args for args in commands))
+        for target, workers in (("client-windows-x64", 4), ("client-linux-x64", 4), ("client-macos-arm64", 2)):
+            with self.subTest(target=target), patch.object(release, "run", side_effect=command) as run, \
+                    patch.object(release.shutil, "which", return_value="npm"), \
+                    patch.object(release, "native_target", return_value=target):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.client(self.directory, self.directory, INFO, target)
+                commands = [call.args[0] for call in run.call_args_list]
+                self.assertEqual([args for args in commands if "thin:test" in args],
+                                 [["npm", "--prefix", "frontend", "run", "thin:test", "--", f"--maxWorkers={workers}"]])
+                self.assertFalse(any("thin:package" in args for args in commands))
 
     @unittest.skipUnless(sys.platform == "linux", "Linux launcher permission preservation")
     def test_linux_client_restores_launcher_modes_from_windows_source_export(self):

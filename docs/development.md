@@ -57,6 +57,15 @@ to check for drift. From the repository root, check storage output with
 (expect no untracked files); check API output with
 `git diff --exit-code -- backend/internal/httpd/apispec/openapi.yaml frontend/src/api/schema.ts`.
 
+## CI dependency caches
+
+[Warm build caches](../.github/workflows/warm-caches.yml) runs on dependency
+changes on main and twice a week to replenish evicted entries. It prepares
+Gradle dependencies and the Linux tmux BuildKit stage on x64 and ARM64.
+The tmux cache key covers the Dockerfile, runtime scripts and runner architecture.
+Only the warming job saves these layers. PRs and releases can build on a cache
+miss. The tagged daemon, APKs and smoke tests still run from source.
+
 ## Reproducing CI locally
 
 Use these commands on request or to investigate a specific failure.
@@ -167,7 +176,11 @@ bash android/emulator-smoke.sh
 
 PR CI runs four jobs in parallel. The browser job builds both web entries
 directly with npm. Each of the other jobs builds its own APKs and boots a
-fresh offline AVD. To repeat just one device suite, pass its name to
+fresh AVD in parallel. The emulator runner accepts an optional build command
+after the suite name. It runs from the caller's directory and must succeed
+before device checks start. The runner still waits for boot and broadcast idle,
+forces offline mode and cleans up the AVD on exit.
+To repeat just one device suite, pass its name to
 `bash android/emulator-smoke.sh` after preparing its inputs.
 
 | Suite | Required inputs |
@@ -723,7 +736,7 @@ without identifiable data. Repeat compact steps on an ordinary phone.
 
 ### Backend race tests
 
-For complete suites, the four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
+For complete suites, the five large packages use the [sharded runner](../.github/scripts/go-test-parallel.sh)
 to avoid long serial runs and package-wide timeouts. SQLite-backed tests share a
 process-wide goose lock; separate test processes can make progress independently.
 
@@ -734,11 +747,11 @@ From `backend`, on Linux with Bash 4+ and GNU tools:
 export GOFLAGS='-gcflags=modernc.org/...=-race=false'
 ../.github/scripts/go-test-parallel.sh 4 \
   ./internal/storage/sqlite ./internal/service/chat \
-  ./internal/session_manager ./internal/storage/sqlite/store
+  ./internal/session_manager ./internal/storage/sqlite/store ./internal/service/workflow
 ```
 
 Pass only the affected packages from that list when the change does not require
-all four. The runner compiles race-enabled binaries and executes every listed
+all five. The runner compiles race-enabled binaries and executes every listed
 top-level test across four processes; it does not reuse cached test results.
 Run other affected packages normally, for example:
 
@@ -747,14 +760,14 @@ go test -race -count=1 -timeout=10m \
   ./internal/service/coordination ./internal/service/report ./internal/daemon
 ```
 
-For a complete Linux race run, the following loop replaces the four-package
+For a complete Linux race run, the following loop replaces the five-package
 command above. CI runs these groups on separate runners. Each runner checks
 the partition against `go list ./...`. The controller group runs the cost guard
 alone because of its 100 ms database admission limit.
 
 ```sh
 export GOFLAGS='-gcflags=modernc.org/...=-race=false' skip_global_compinit=1
-for group in storage sessions controllers services remaining; do
+for group in storage sessions controllers workflow services remaining; do
   node ../.github/scripts/go-tests.mjs "$group" || exit 1
 done
 ```
