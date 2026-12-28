@@ -285,7 +285,9 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("More").click();
 	await button("Interrupt").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Interrupt", exact: true }).click();
-	await button("Send message").waitFor();
+	// The conversation can switch to idle before the foreground refresh
+	// re-enables writes. Wait without tapping or scrolling the control.
+	await page.getByRole("button", { name: "Send message", exact: true, disabled: false }).waitFor();
 	assert.equal(await activeQuote.count(), 0);
 	assert.deepEqual(await arrow("Send message"), queued);
 	await button("More").click();
