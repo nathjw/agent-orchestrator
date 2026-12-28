@@ -1,7 +1,8 @@
 import { effectiveWorkflow } from "../../packages/product-ui/src/workflow-default";
-import { HostError, type PairedClient, type WriteGuard, type QueueBody } from "./client";
+import { HostError, StaleWrite, type PairedClient, type WriteGuard, type QueueBody } from "./client";
 import { local, validateSelection, type Address } from "./files";
 import { eligibility, laneState, readItem, readQueue, type Item, type Queue } from "./queue";
+import { itemContent, sameItem, sameRequest } from "./queueActions";
 import { reviewLaunch, type LaunchReview } from "./taskLaunch";
 import { initialSettings, known, supported, type Brief, type FieldIssue, type WorkOptions, type WorkSettings } from "./workSettings";
 
@@ -154,10 +155,42 @@ export interface QueueReview extends LaunchReview {
 	effect: string;
 }
 
+class ItemChanged extends HostError {
+	constructor(readonly detail: string) { super("getWorkQueueItem", 409); }
+}
+
+export function checkReviewedItem(view: Queue, item: Item, current: Item | null, brief: Brief) {
+	if (!current) throw new ItemChanged("This item was deleted on the host.");
+	if (!item.createdAt || current.createdAt !== item.createdAt) throw new ItemChanged("The host replaced this item.");
+	if (current.state === "in_progress") throw new ItemChanged("This work has already started.");
+	if (current.state === "completed") throw new ItemChanged("This work has finished.");
+	if (item.draft && !current.draft) throw new ItemChanged("This item is already pending.");
+	const row = view.items.find(row => row.id === item.id);
+	if (!eligibility(current).editable || !sameRequest(item, current) ||
+		(row ? !sameItem(current, row) : !view.hasMore) ||
+		brief.files.some(f => !local(f) && !current.attachments?.some(a => a.path === f.path && a.bytes === f.bytes)))
+		throw new ItemChanged("The brief or its links changed. Check the host copy before saving.");
+}
+
+// Draft launch checks omit executable consent, but the saved payload
+// still includes the active panel key. Bind rechecks to that same key.
+function panelKey({ preview }: LaunchReview) {
+	return preview?.panel?.active ? preview.panel.key : undefined;
+}
+
+export function reviewDifference(previous: QueueReview, next: QueueReview) {
+	if (previous.lane !== next.lane || previous.effect !== next.effect) return "The lane or start conditions changed.";
+	if (JSON.stringify(previous.dependencies) !== JSON.stringify(next.dependencies)) return "The prerequisites changed.";
+	if (panelKey(previous) !== panelKey(next)) return "The workflow review panel changed.";
+	if (previous.preview?.readerKey !== next.preview?.readerKey) return "Workflow readers changed.";
+	if (previous.preview?.workflowPublisher?.login !== next.preview?.workflowPublisher?.login) return "The workflow publisher changed.";
+	return "Work settings or links changed.";
+}
+
 // Also used for reviewing a new pending intent or a promotion. Only callers
 // holding a current, explicit confirmation may request an executable payload.
 export async function reviewQueue(api: PairedClient, address: Address, form: QueueForm, brief: Brief,
-	options: WorkOptions, signal: AbortSignal, item?: Item): Promise<QueueReview> {
+	options: WorkOptions, signal: AbortSignal, item?: Item, displayed?: Queue): Promise<QueueReview> {
 	const { project } = address.scope;
 	const body = bodyFor(form, brief, options, item);
 	const [view, current, review] = await Promise.all([
@@ -165,13 +198,20 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 		item && readItem(api, project, item.id, signal),
 		reviewLaunch(api, address, brief, signal, body),
 	]);
-	if (item && (!current || current.createdAt !== item.createdAt || !eligibility(current).editable ||
-		current.revision !== item.revision || !!current.draft !== !!item.draft ||
-		brief.files.some(f => !local(f) && !current.attachments?.some(a => a.path === f.path && a.bytes === f.bytes))))
-		throw new HostError("getWorkQueueItem", 409);
+	if (item) checkReviewedItem(view, item, current ?? null, brief);
 	const group = review.options.groups.find(g => g.id === form.group);
-	if (group && body.taskGroup && group.revision !== body.taskGroup.revision)
+	if (group && group.revision !== options.groups.find(g => g.id === form.group)?.revision)
 		throw new HostError("listTaskGroups", 409);
+	// Save draft has no second confirmation. Compare the selected lane
+	// and links with the editor the user actually submitted.
+	if (form.draft && displayed) {
+		const selection = (queue: Queue) => JSON.stringify([queue.lanes.find(l => l.id === form.laneId),
+			form.dependencyIds.map(id => {
+				const row = queue.items.find(i => i.id === id);
+				return [row?.createdAt, row?.revision, dependencyLabel(queue, id, item)];
+			})]);
+		if (selection(displayed) !== selection(view)) throw new ItemChanged("The lane or prerequisites changed. Check the draft before saving.");
+	}
 	const invalid = queueFieldIssue(form, view, current ?? undefined);
 	if (invalid) {
 		review.issues.push(invalid.message);
@@ -183,20 +223,22 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 		return dependencyLabel(view, id, current ?? undefined) + " · " + id + (revision ? " · Revision " + revision : "");
 	});
 	const effect = consequence(view, form, current ?? undefined);
-	const identity = JSON.stringify([review.identity, body, current?.revision, lane, dependencies, effect]);
+	const source = current && [current.createdAt, current.revision, itemContent(current), current.dependencies, current.dependents];
+	const links = form.dependencyIds.map(id => view.items.find(row => row.id === id)?.createdAt);
+	const identity = JSON.stringify([review.identity, body, panelKey(review), source, group?.revision, lane, dependencies, links, effect]);
 	return { ...review, body, brief, identity, dependencies, lane: lane?.name ?? "", effect };
 }
 
 export function reviewedBody(review: QueueReview, consent: string) {
 	const { body, issues, preview, identity } = review;
 	const workflowRef = effectiveWorkflow(body.settings) || undefined;
- const executableWorkflow = !body.draft && !!workflowRef;
+	const executableWorkflow = !body.draft && !!workflowRef;
 	if (issues.length || !identity || executableWorkflow && !preview?.readerKey ||
 		!body.draft && preview?.panel?.active && consent !== identity)
 		throw new HostError("previewWorkflow", 409);
 	return { ...body, ...(executableWorkflow && { workflowReaderKey: preview?.readerKey }),
 		settings: { ...body.settings, workflowRef, ...(preview?.panel?.active && {
-			workflowPanelKey: preview.panel.key, workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
+			workflowPanelKey: panelKey(review), workflowPublisher: body.draft ? undefined : preview.workflowPublisher,
 		}) } };
 }
 
@@ -206,12 +248,13 @@ interface QueueSubmission {
 	consent: string;
 	item?: Item;
 	requestId?: string;
+	dispatched?: () => void;
 }
 
 export async function writeQueueItem(api: PairedClient, address: Address, submission: QueueSubmission,
 	guard: WriteGuard, signal: AbortSignal) {
 	const { scope } = address;
-	const { review, item, requestId, consent, confirmedIdentity } = submission;
+	const { review, item, requestId, consent, confirmedIdentity, dispatched } = submission;
 	const { files } = review.brief;
 	const stale = new HostError("editWorkQueueItem", 409);
 	if (!review.body.draft && confirmedIdentity !== review.identity) throw stale;
@@ -223,9 +266,9 @@ export async function writeQueueItem(api: PairedClient, address: Address, submis
 	await validateSelection(address, files);
 	const upload = { scope, ids: files.filter(local).map(f => f.id),
 		retained: files.flatMap(f => local(f) ? [] : [{ path: f.path, bytes: f.bytes }]) };
-	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, guard, signal) :
-		!body.draft ? await api.write("createPendingItem", { ...upload, body: { ...body, draft: false, clientRequestId: requestId! } }, guard, signal) :
-		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, guard, signal);
+	const response = item ? await api.write("editWorkQueueItem", { ...upload, body: { ...body, revision: item.revision } }, guard, signal, dispatched) :
+		!body.draft ? await api.write("createPendingItem", { ...upload, body: { ...body, draft: false, clientRequestId: requestId! } }, guard, signal, dispatched) :
+		await api.write("createFileDraft", { ...upload, body: { ...body, draft: true, clientRequestId: requestId! } }, guard, signal, dispatched);
 	const saved = response.body.item;
 	if (saved?.id !== (item?.id ?? "wq-" + requestId) || saved.projectId !== scope.project ||
 		!Number.isSafeInteger(saved.revision) || saved.revision <= (item?.revision ?? 0) ||
@@ -233,19 +276,24 @@ export async function writeQueueItem(api: PairedClient, address: Address, submis
 	return saved;
 }
 
-export function queueProblem(error: unknown) {
+export function queueProblem(error: unknown, sent = true) {
+	if (error instanceof ItemChanged) return error.detail;
+	if (error instanceof StaleWrite) return "Couldn’t verify this work. Nothing sent. Refresh and review again.";
 	if (error instanceof HostError) {
 		if (error.unsupported) return "Update AO on the host to support " + error.operation + ".";
 		if (error.status === 403) return "Access denied. Check this device’s pairing.";
 		if (error.failure === "CANCELLED") return "Check the saved agent settings and attachments on Desktop. This phone couldn’t submit them.";
 		if (error.body?.code === "WORKFLOW_READERS_CHANGED") return "Workflow readers changed. Review the current settings before saving.";
-		if (error.body?.code === "TASK_GROUP_CHANGED") return "The task group changed. Check the group and try again.";
+		if (error.operation === "listTaskGroups" && error.status === 409 || error.body?.code === "TASK_GROUP_CHANGED") return "The task group changed. Check the group and try again.";
 		if (error.body?.code === "TASK_GROUP_BUDGET") return "Check the group cost limit and release any stop on Desktop.";
 		if (error.status === 400 && error.body?.message) return error.body.message;
+		if (error.operation === "editWorkQueueItem" && error.status === 409)
+			return "The host rejected this revision. Review the current work item.";
 		if (error.status === 409 || error.failure === "STALE") return "The host or item changed. Refresh and review again.";
 		if (error.status === 413 || error.failure === "LIMIT") return "Reduce the brief or attachments before saving.";
 	}
 	if (error instanceof Error && error.message === "CONFIG") return "Choose a lead model and check permissions on Desktop.";
 	if (error instanceof Error && error.message === "STALE") return "Select unavailable files again.";
+	if (!sent) return "Couldn’t check the work item. Nothing sent. Refresh to try again.";
 	return "Couldn’t confirm the save. Check the host before retrying. Your phone copy is here.";
 }

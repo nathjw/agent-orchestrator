@@ -1,12 +1,41 @@
-import { HostError, type PairedClient, type WriteGuard } from "./client";
+import { HostError, StaleWrite, type PairedClient, type WriteGuard } from "./client";
 import { deletionBlock, eligibility, laneError, laneState, queueState, readItem, readQueue, type Item, type Lane, type Queue, type Summary } from "./queue";
 
+// Only a local bridge refusal can repeat the reads. A posted write, even
+// one returning STALE, may already have taken effect on the host.
+export async function withQueueGuard<T>(client: PairedClient, project: string, signal: AbortSignal,
+	check: (guard: WriteGuard) => Promise<T>): Promise<T> {
+	const continuity = client.continuity;
+	for (let retry = 0; ; retry++) {
+		if (signal.aborted || !client.writable || client.continuity !== continuity) throw new StaleWrite("queue");
+		const guard = client.guard(project, []);
+		try {
+			if (!guard.current()) throw new HostError("queue", 403);
+			return await check(guard);
+		} catch (error) {
+			if (!(error instanceof StaleWrite) || retry >= 2) throw error;
+		} finally {
+			guard.dispose();
+		}
+	}
+}
+
 export type ItemChange =
-	| { kind: "retry"; item: Item }
-	| { kind: "remove"; item: Item }
-	| { kind: "cancel"; item: Item }
-	| { kind: "draft"; item: Item }
+	| { kind: "retry"; item: Item; view: Queue }
+	| { kind: "remove"; item: Item; view: Queue }
+	| { kind: "cancel"; item: Item; view: Queue }
+	| { kind: "draft"; item: Item; view: Queue }
 	| { kind: "move"; item: Item; laneId: string; beforeId?: string; afterId?: string; snapshot: string };
+
+function scheduling(row: Summary) {
+	return [row.id, row.createdAt, row.revision, row.laneId, row.position, row.state, row.phase, row.draft,
+		row.parallelisable, row.dependencies, row.leadSessionId, row.cancelRequested, row.error];
+}
+
+function laneImpact(view: Queue, id: string) {
+	const lane = view.lanes.find(l => l.id === id);
+	return [view.queue.running, view.queue.error, lane, lane && laneState(view, lane).items.filter(i => !i.draft).map(scheduling)];
+}
 
 export function placement(view: Queue, item: Item, laneId: string) {
 	const lane = view.lanes.find(l => l.id === laneId);
@@ -14,21 +43,29 @@ export function placement(view: Queue, item: Item, laneId: string) {
 	const pending = rows.filter(i => i.state === "pending");
 	const index = pending.findIndex(i => sameItem(item, i));
 	const partial = view.hasMore && !view.items.some(i => i.state === "completed");
-	const snapshot = JSON.stringify([view.queue.running, view.queue.revision, lane, partial,
-		rows.map(i => [i.id, i.createdAt, i.revision, i.position, i.state, i.draft, i.dependencies])]);
+	const snapshot = JSON.stringify([view.queue.running, view.queue.error, lane, partial, rows.map(scheduling),
+		item.laneId !== laneId && laneImpact(view, item.laneId)]);
 	return { lane, pending, index, partial, snapshot };
 }
 
 export function sameItem(item: Item, current?: Item | Summary | null) {
 	return !!current && current.projectId === item.projectId && current.id === item.id && current.createdAt === item.createdAt &&
 		current.revision === item.revision && current.state === item.state && current.laneId === item.laneId && !!current.draft === !!item.draft &&
-		current.outcome === item.outcome && current.leadSessionId === item.leadSessionId && !!current.cancelRequested === !!item.cancelRequested;
+		current.outcome === item.outcome && current.leadSessionId === item.leadSessionId && !!current.cancelRequested === !!item.cancelRequested &&
+		current.position === item.position && current.phase === item.phase && current.error === item.error &&
+		current.taskGroupId === item.taskGroupId && current.title === item.title &&
+		JSON.stringify([current.dependencies, current.dependents]) === JSON.stringify([item.dependencies, item.dependents]);
+}
+
+// Activity timestamps change without affecting a reviewed brief. Include
+// the original files even when the phone has removed one from its copy.
+export function itemContent(item: Item) {
+	return JSON.stringify([item.title, item.prompt, item.attachments, item.category, item.parallelisable, item.settings,
+		item.taskGroupId, item.raisedByAgent, item.dependencyIds, item.laneId, item.position, item.orchestratorId]);
 }
 
 export function sameRequest(item: Item, current: Item) {
-	return sameItem(item, current) && item.phase === current.phase && item.error === current.error &&
-		JSON.stringify([item.dependencyIds, item.dependencies, item.dependents]) ===
-		JSON.stringify([current.dependencyIds, current.dependencies, current.dependents]);
+	return sameItem(item, current) && itemContent(item) === itemContent(current);
 }
 
 export function canCancelFollowup(item: Item, view: Queue) {
@@ -38,8 +75,8 @@ export function canCancelFollowup(item: Item, view: Queue) {
 export type QueueChange =
 	| ItemChange
 	| { kind: "create"; name: string; limit: string }
-	| { kind: "save"; lane: Lane; name: string; limit: string }
-	| { kind: "pause"; lane: Lane }
+	| { kind: "save"; lane: Lane; view: Queue; name: string; limit: string }
+	| { kind: "pause"; lane: Lane; view: Queue }
 	| { kind: "delete"; lane: Lane }
 	| { kind: "toggle"; view: Queue; retry?: boolean };
 
@@ -57,12 +94,10 @@ export function impact(view: Queue, retry = false) {
 	const { active, shutdown, pending, followups } = queueState(view);
 	// Desktop can change admission without advancing the queue revision.
 	// Retrying a running queue clears its error and can admit new work.
-	const candidates = requestedRunning(view, retry) && view.items.filter(i => i.state === "pending")
-		.map(i => [i.id, i.revision, i.laneId, i.draft]);
+	const candidates = requestedRunning(view, retry) && view.items.filter(i => eligibility(i).executable).map(scheduling);
 	return JSON.stringify([view.queue.revision, view.queue.running, view.queue.error, view.hasMore, shutdown, pending,
-		active.map(i => [i.id, i.leadSessionId, i.cancelRequested]),
-		followups.map(i => [i.id, i.revision, i.leadSessionId, i.cancelRequested, i.error]),
-		candidates, view.lanes.map(l => [l.id, l.paused, l.maxConcurrency])]);
+		active.map(scheduling), followups.map(scheduling),
+		candidates, view.lanes.map(l => [l.id, l.createdAt, l.paused, l.maxConcurrency])]);
 }
 
 class Changed extends Error {}
@@ -76,6 +111,7 @@ export interface Outcome {
 }
 
 function failure(error: unknown, operation: string) {
+	if (error instanceof StaleWrite) return "Couldn’t verify the queue. Nothing sent. Refresh and check again.";
 	if (error instanceof Changed) return error.message || "The queue changed. Review the latest values.";
 	if (error instanceof HostError) {
 		if (error.unsupported) return "Update AO on the host to use " + error.operation + ".";
@@ -105,6 +141,7 @@ async function updateLane(client: PairedClient, lane: Lane, edit: LaneEdit,
 		return { ok: true, message: "paused" in edit ?
 			(edit.paused ? "Lane paused. Active work continues." : "Lane resumed.") : "Lane changes saved." };
 	} catch (error) {
+		if (error instanceof StaleWrite) throw error;
 		if (error instanceof HostError && error.unsupported)
 			return { ok: false, message: "Update AO on the host to edit or pause lanes safely." };
 		const conflict = error instanceof HostError && error.body?.code === "WORK_QUEUE_LANE_CHANGED";
@@ -118,9 +155,14 @@ async function updateLane(client: PairedClient, lane: Lane, edit: LaneEdit,
 export async function applyChange(client: PairedClient, projectId: string, change: QueueChange,
 	signal: AbortSignal): Promise<Outcome> {
 	let step = "Queue refresh";
-	const guard = client.guard(projectId, []);
 	try {
-		if (!client.writable || signal.aborted) throw new Changed("Reconnect and refresh before changing the queue.");
+		return await withQueueGuard(client, projectId, signal, checked);
+	} catch (error) {
+		return { ok: false, message: failure(error, step),
+			unsupported: error instanceof HostError && error.unsupported ? error.operation : undefined };
+	}
+	async function checked(guard: WriteGuard): Promise<Outcome> {
+		step = "Queue refresh";
 		if ("item" in change) {
 			const itemId = change.item.id;
 			const item = await readItem(client, projectId, itemId, signal);
@@ -129,6 +171,15 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				throw new Changed("Remove the links in Dependent work before deleting this item.");
 			if (!sameRequest(change.item, item)) throw new Changed(item.state === "in_progress" ? "Work was admitted or changed. Check the lead and status." :
 				item.state === "completed" ? "Work finished. History retained." : "The item changed. Review the latest revision.");
+			const view = await readQueue(client, projectId, signal);
+			const summary = view.items.find(i => i.id === itemId);
+			if (summary ? !sameItem(item, summary) : !view.hasMore) throw new Changed("The item changed. Review the latest revision.");
+			if (change.kind !== "move" && !item.draft && item.state !== "completed") {
+				const lane = change.view.lanes.find(l => l.id === item.laneId);
+				if (!lane || !sameLane(view.lanes.find(l => l.id === lane.id), lane) ||
+					view.queue.running !== change.view.queue.running || view.queue.error !== change.view.queue.error)
+					throw new Changed("The queue or lane changed. Review the current status.");
+			}
 			const path = { projectId, itemId };
 			const revision = item.revision;
 			if (change.kind === "retry") {
@@ -139,7 +190,6 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			}
 			if (change.kind === "cancel") {
 				if (item.state === "completed") {
-					const view = await readQueue(client, projectId, signal);
 					if (!canCancelFollowup(item, view)) throw new Changed();
 				} else if (item.state !== "in_progress" || item.cancelRequested) throw new Changed();
 				step = "Cancellation";
@@ -163,7 +213,6 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				return { ok: true, message: "Returned to draft." };
 			}
 			const { laneId, beforeId, afterId } = change;
-			const view = await readQueue(client, projectId, signal);
 			const target = placement(view, item, laneId);
 			const neighbour = target.index + 1;
 			if (!target.lane || change.snapshot !== target.snapshot ||
@@ -176,13 +225,20 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				throw new Error();
 			return { ok: true, message: "Moved to " + target.lane.name + "." };
 		}
+		const view = await readQueue(client, projectId, signal);
 		if (change.kind === "pause" || change.kind === "save") {
 			const lane = change.lane;
-			if (lane.projectId !== projectId || !lane.createdAt) throw new Changed();
-			return await updateLane(client, lane, change.kind === "pause" ? { paused: !lane.paused } :
-				{ name: change.name, maxConcurrency: Number(change.limit) }, guard, signal);
+			if (!lane.createdAt || !sameLane(view.lanes.find(l => l.id === lane.id), lane)) throw new Changed("Lane changed on the host.");
+			const edit = change.kind === "pause" ? { paused: !lane.paused } : { name: change.name, maxConcurrency: Number(change.limit) };
+			if ((change.kind === "pause" || Number(change.limit) !== lane.maxConcurrency) &&
+				JSON.stringify(laneImpact(change.view, lane.id)) !== JSON.stringify(laneImpact(view, lane.id)))
+				throw new Changed("The queue or work in this lane changed. Check the lane before saving.");
+			if (change.kind === "save") {
+				const error = laneError(view, change.name, change.limit, lane.id);
+				if (error) throw new Changed(error);
+			}
+			return updateLane(client, lane, edit, guard, signal);
 		}
-		const view = await readQueue(client, projectId, signal);
 		if (change.kind === "toggle") {
 			if (impact(view, change.retry) !== impact(change.view, change.retry) || queueState(view).shutdown) throw new Changed();
 			if (change.retry && !view.queue.error) throw new Changed();
@@ -196,7 +252,7 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 		}
 		if (change.kind === "delete") {
 			const lane = change.lane;
-			if (!sameLane(view.lanes.find(l => l.id === lane.id), lane)) throw new Changed();
+			if (!lane.createdAt || !sameLane(view.lanes.find(l => l.id === lane.id), lane)) throw new Changed();
 			const reason = deletionBlock(view, lane);
 			if (reason) throw new Changed(reason);
 			step = "Lane deletion";
@@ -212,10 +268,5 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 		if (body.lane?.projectId !== projectId || body.lane.name !== name || body.lane.maxConcurrency !== maxConcurrency)
 			throw new Error();
 		return { ok: true, message: "Created " + name + " · Max " + maxConcurrency };
-	} catch (error) {
-		return { ok: false, message: failure(error, step),
-			unsupported: error instanceof HostError && error.unsupported ? error.operation : undefined };
-	} finally {
-		guard.dispose();
 	}
 }

@@ -42,6 +42,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const [edits] = useQueueEdits(project);
 	const editing = edits.find(edit => edit.item === target.item);
 	const [review, requestReview] = useState<number>();
+	const [reload, resetEditor] = useState(0);
 	const [savedRevision, setSavedRevision] = useState<string>();
 	const latest = query.value?.item;
 	const deleted = latest === null;
@@ -57,7 +58,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const current = live || revision === target.revision;
 	const item = !replaced && (current || conflict) ? latest : undefined;
 	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
-	const stale = !verified || !current || !!(editable && conflict);
+	const stale = !verified || !current || !latest || !latest.createdAt || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
@@ -89,7 +90,8 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				{viewer}
 			</>}
-			{edit && <QueueEditor key={version} reviewOnOpen={review === item?.revision && !!review} host={context.host} latest={latest} stale={!verified}
+			{edit && <QueueEditor key={version + "/" + reload} reviewOnOpen={review === item?.revision && !!review}
+				host={context.host} latest={latest} stale={!verified || !!latest && !latest.createdAt}
 				address={{ handle: context.host.handle, scope: { project, kind: "queue", owner: target.item,
 					instance: editing?.instance ?? owner, draft: "edit", version } }}
 				close={() => {
@@ -97,12 +99,16 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 					if (latest) nav.replace({ ...target, edit: false, revision: String(latest.revision), createdAt: latest.createdAt });
 					else nav.back();
 				}}
-				reload={() => latest && advance(latest, false)} saved={row => advance(row, true)} />}
+				reload={() => {
+					requestReview(undefined);
+					resetEditor(n => n + 1);
+					if (latest) advance(latest, false);
+				}} saved={row => advance(row, true)} />}
 		</section> : !query.loading && <>
 			<Reference {...context} target={target} reason="This revision is unavailable. Go back to the queue or check the original reference on Desktop." />
 			{latest && <button className="secondary" onClick={() => nav.open(itemRoute(latest))}>Open revision {latest.revision}</button>}
 		</>}
-		<HeaderOptions more><button className="ghost" disabled={!client || query.loading}
+		<HeaderOptions more><button className="ghost" disabled={!client || query.loading && !query.verified}
 			onClick={queue?.refresh ?? query.refresh}>Refresh item</button></HeaderOptions>
 	</ReadingPane>;
 }

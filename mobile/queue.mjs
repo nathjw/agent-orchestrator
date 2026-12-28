@@ -75,6 +75,10 @@ export function queueHost({ editor, management }) {
 			}
 			if (lab.retired === id) { reply({ status: 409, body: { code: "WORK_QUEUE_ITEM_RETIRED" } }); return true; }
 			const source = items.find(r => r.id === id);
+			if (source && lab.fail === "revision") {
+				source.revision++;
+				source.prompt = "Changed before the host applied the edit";
+			}
 			if (source && b.revision !== source.revision) { reply({ status: 409, body: {} }); return true; }
 			const attachments = [...args.retained.map(ref => source?.attachments?.find(f => f.path === ref.path) ??
 				{ ...ref, name: "Crossings.csv", mimeType: "text/csv" }),
@@ -385,14 +389,14 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 	if (before) {
 		await button("Reload host").click();
 	} else {
-		assert.equal((await writes()).length, 1);
+		assert.equal((await writes()).length, 0);
 		await button("Review again").click();
-		assert.equal((await writes()).length, 1);
+		assert.equal((await writes()).length, 0);
 		assert.equal(await label.inputValue(), "Verification");
 		await button("Save changes").click();
 		await page.getByRole("dialog").getByText("Verification", { exact: true }).click();
-		assert.equal((await writes()).length, 2);
-		assert.deepEqual((await writes())[1].body.reviewed, { id: "lane-2", projectId: "lab-0", createdAt: "2026-01-01T00:00:00Z",
+		assert.equal((await writes()).length, 1);
+		assert.deepEqual((await writes())[0].body.reviewed, { id: "lane-2", projectId: "lab-0", createdAt: "2026-01-01T00:00:00Z",
 			name: "Field design", maxConcurrency: 3, paused: true });
 		await page.evaluate(() => { window.editorLab.lanes[2].maxConcurrency = 5; });
 		await button("Resume lane").click();
@@ -403,7 +407,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await sheet.getByText("The host now matches your change.").waitFor();
 		await capture("lane-lost");
 		await button("Reload host").click();
-		assert.equal((await writes()).length, 4);
+		assert.equal((await writes()).length, 2);
 		await label.fill("Keep for another lane");
 		await page.evaluate(() => { window.editorLab.lanes.pop(); });
 		await button("Save changes").click();
@@ -420,7 +424,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await sheet.getByText(/Update AO on the host/).waitFor();
 		assert(await button("Pause lane").isDisabled());
 		await capture("lane-unsupported");
-		assert.equal((await writes()).length, 6);
+		assert.equal((await writes()).length, 3);
 	}
 	await button("Close Edit lane").click();
 	await button("Close Manage lanes").click();

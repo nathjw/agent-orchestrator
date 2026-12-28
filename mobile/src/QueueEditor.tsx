@@ -2,14 +2,15 @@ import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
 import { BriefEditor } from "./BriefEditor";
-import { HostError } from "./client";
+import { HostError, StaleWrite, type WriteGuard } from "./client";
 import { useLive } from "./discovery";
 import { sizeLabel, useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
 import { useQueueEdits } from "./FileScreens";
 import type { Host } from "./hosts";
 import { eligibility, readItem, type Item, type Queue } from "./queue";
-import { consequence, formFor, queueFieldIssue, queueProblem, reviewedBody, reviewQueue, updateFields, workFields,
+import { itemContent, withQueueGuard } from "./queueActions";
+import { consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
 import { queueSections, QueueReviewSummary } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
@@ -126,7 +127,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	scope: Scope; form: QueueForm; store: (form?: QueueForm) => void; view: Queue;
 }) {
 	const { project, version, instance } = address.scope;
-	const { client, ready, refresh, afterWrite, query, epoch } = useQueue()!;
+	const { client, ready, refresh, afterWrite, query, epoch, mutation } = useQueue()!;
 	const { register, unlist } = usePhoneIndex(address, lane);
 	const [draft, setDraft] = useDraft(scope, latest?.prompt);
 	const [title, rename] = useView(scope, "title", latest?.title ?? "");
@@ -150,8 +151,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [missing, disable] = useState("");
 	useEffect(() => disable(""), [client]);
 	const active = useRef<AbortController | null>(null);
+	const warning = useRef<HTMLParagraphElement>(null);
+	useLayoutEffect(() => { warning.current?.scrollIntoView?.({ block: "nearest" }); }, [error, review]);
 	const creating = lane !== undefined || !!form.copy;
+	const original = useRef(latest);
 	const conflict = !creating && (!latest || !eligibility(latest).editable || !!latest.draft !== form.draft ||
+		original.current && itemContent(original.current) !== itemContent(latest) ||
 		String(latest.revision) !== version || JSON.stringify([latest.id, latest.createdAt]) !== instance);
 	const item = !creating && !conflict ? latest ?? undefined : undefined;
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
@@ -159,8 +164,8 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const settings = workFields(form);
 	const brief = { title, prompt: draft.text, files, settings };
 	const config = useLive(client, project, "queue-options/" + settings.worker,
-		(api, signal) => workOptions(api, project, settings.worker, signal), { epoch });
-	const options = config.value;
+		async (api, signal) => ({ options: await workOptions(api, project, settings.worker, signal), mutation }), { epoch });
+	const options = config.value?.options;
 	const retired = creating && attempt?.retired;
 	const receipt = useLive(creating && attempt && !retired && !busy ? client : undefined, project, attempt?.id ?? "",
 		(api, signal) => readItem(api, project, "wq-" + attempt!.id, signal), { epoch });
@@ -168,11 +173,15 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const remote = creating && files.some(f => !local(f));
 	const reason = queueFieldIssue(form, view, item) ?? (remote ? { message: "Reattach or remove files owned by the original item." } :
 		options && workIssue(brief, options, form.draft ? "draft" : "queue"));
-	const blocked = !!missing || !ready || stale || !config.verified || !options || !!reason ||
-		picking || access !== "ready" || conflict || busy || !!retired || !!(creating && attempt && (!receipt.verified || receipt.loading || receipt.value !== null));
-	const key = JSON.stringify([form, brief, client?.scope]);
-	const current = useRef(key);
-	current.current = key;
+	const unavailable = !!missing || !ready || stale || !config.verified || config.value?.mutation !== mutation || !options || !!reason ||
+		picking || access !== "ready" || conflict || !!retired;
+	const blocked = unavailable || busy || !!(creating && attempt && (!receipt.verified || receipt.loading || receipt.value !== null));
+	// A live read can show our own new revision before the write reply.
+	// Availability gates dispatch. The receipt belongs to the submitted copy.
+	const key = JSON.stringify([address, form, brief]);
+	const current = useRef({ key, client, unavailable });
+	current.current = { key, client, unavailable };
+	const showConflict = conflict && !busy;
 	const isEdit = lane === undefined;
 	// Pin the complete phone copy once, before background reads can advance
 	// its source. The host sees only read operations until an explicit save.
@@ -193,7 +202,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	function dismiss() { show(undefined); approve(""); }
 	// Reconciliation gates Save. Submission checks the complete review identity
 	// again, so unrelated activity need not interrupt reading or clear consent.
-	useEffect(() => { dismiss(); setReviewIssue(undefined); }, [conflict, client]);
+	useEffect(() => { dismiss(); setReviewIssue(undefined); }, [showConflict, client, client?.continuity]);
 	function change(patch: Partial<QueueForm>) {
 		const next = { ...form, ...patch };
 		const { autoReview, additionalReviewers } = next.settings;
@@ -241,16 +250,16 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		lock(true);
 		setReviewIssue(undefined);
 		report("");
-		const guard = client.guard(project, []);
 		let sent = false;
 		let intent: Attempt | undefined;
-		try {
-			const result = await reviewQueue(client, address, { ...form, draft: asDraft }, brief, options, signal, item);
-			if (signal.aborted || key !== current.current) return;
-			if (!guard.current()) {
-				report("The host refreshed during the check. Review and try again.");
-				return;
-			}
+		let first: QueueReview | undefined;
+		const sameCopy = () => !signal.aborted && current.current.key === key && current.current.client === client;
+		const canSubmit = () => sameCopy() && !current.current.unavailable;
+		const checked = async (guard: WriteGuard) => {
+			if (!canSubmit()) return;
+			const result = await reviewQueue(client, address, { ...form, draft: asDraft }, brief, options, signal, item, view);
+			if (!canSubmit()) return;
+			if (!guard.current()) throw new StaleWrite("queue");
 			if (result.issues.length) {
 				// The review may have discovered a newer catalogue than the open editor.
 				if (result.fieldIssue?.section === "Agent" && !workIssue(brief, options, "queue")) config.refresh();
@@ -263,11 +272,17 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			if (!asDraft && confirmed?.identity !== result.identity) {
 				approve("");
 				show(result);
-				if (confirmed) report("Settings changed. Review the updated values and confirm again.");
+				if (confirmed) report(reviewDifference(confirmed, result) + " Review and confirm again.");
 				return;
 			}
+			if (first && first.identity !== result.identity) {
+				report(reviewDifference(first, result) + " Check the draft before saving.");
+				refresh();
+				return;
+			}
+			first = result;
 			if (!creating) await durable();
-			if (creating) {
+			if (creating && !intent) {
 				const body = reviewedBody(result, consent);
 				const hash = await digest(JSON.stringify([address.scope, body, files]));
 				if (signal.aborted) return;
@@ -284,12 +299,15 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 				try { await checkpoint(intent, signal); }
 				catch { report("Couldn’t save recovery details on this phone. Nothing sent."); return; }
 			}
-			if (signal.aborted || key !== current.current) return;
-			sent = true;
-			const row = await writeQueueItem(client, address, {
+			if (!canSubmit()) return;
+			return writeQueueItem(client, address, {
 				review: result, confirmedIdentity: confirmed?.identity, consent, item, requestId: intent?.id,
-			}, guard, signal);
-			if (signal.aborted || key !== current.current) return;
+				dispatched: () => { sent = true; },
+			}, { ...guard, current: () => canSubmit() && guard.current() }, signal);
+		};
+		try {
+			const row = await withQueueGuard(client, project, signal, checked);
+			if (!row || !sameCopy()) return;
 			clear();
 			saved(row);
 		} catch (cause) {
@@ -307,14 +325,14 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			if (sent && intent && intent.id !== attempt?.id && (rejected || incompatible)) remember(undefined);
 			if (cause instanceof HostError && cause.unsupported) disable(queueProblem(cause));
 			if (!sent && cause instanceof HostError && (cause.status === 409 || cause.status === 404)) refresh();
-			report(incompatible ? "Update AO on the host to verify workflow readers before approval." : queueProblem(cause));
+			report(incompatible ? "Update AO on the host to verify workflow readers before approval." : queueProblem(cause, sent));
 			dismiss();
 		} finally {
-			guard.dispose();
 			active.current = null;
 			if (!signal.aborted) {
 				lock(false);
 				if (sent) { client.invalidate(); afterWrite(); }
+				else if (intent) remember(attempt);
 			}
 		}
 	}
@@ -323,14 +341,19 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const comparison = found ?? (conflict ? latest : undefined);
 	const laneName = view.lanes.find(l => l.id === form.laneId)?.name || form.laneId || "Choose lane";
 	const state = creating ? "Phone only" : (pending ? "Pending" : "Draft") + " · r" + version;
+	const status = found ? "Create recorded on host" : !latest ? "Item deleted on the host" :
+		latest.state === "in_progress" ? "This work has already started." :
+		latest.state === "pending" && !latest.draft && form.draft ? "This item is already pending." : "This item changed";
+	const notice = conflict && error === status ? "" : error;
 	const actions = <>
 		<button className={pending || form.copy ? undefined : "secondary"} disabled={blocked || !!attempt?.pending}
-			onClick={() => void submit(!pending)}>{busy ? "Checking…" : pending ? "Review pending" : "Save draft"}</button>
-		{!pending && !form.copy && <button disabled={blocked} onClick={() => void submit(false)}>Review</button>}
+			aria-busy={busy} onClick={() => void submit(!pending)}>{pending ? "Review pending" : "Save draft"}</button>
+		{!pending && !form.copy && <button disabled={blocked} aria-busy={busy} onClick={() => void submit(false)}>Review</button>}
 	</>;
 	const notices = <>
-		{(conflict || found) && <section className="queue-conflict" tabIndex={-1}>
-			<strong className="queue-alert">{found ? "Create recorded on host" : latest ? "This item changed" : "Item deleted on the host"}</strong>
+		{busy && !review && <small role="status">Checking with host…</small>}
+		{(showConflict || found) && <section className="queue-conflict" tabIndex={-1}>
+			<strong className="queue-alert">{status}</strong>
 			<div className="work-grid">
 				{comparison && <HostCopy item={comparison} view={view} />}
 				<section>
@@ -365,7 +388,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			receipt.error ? "Can’t check the previous save. Reconnect or refresh." : "Checking the previous save…"}</p>}
 		{attempt?.pending && !found && !retired && !busy && receipt.value === null &&
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>}
-		{(missing || error || expired) && <p role="alert">{missing || error || "Remove unavailable files and select them again."}</p>}
+		{!review && (missing || notice || expired) && <p role="alert">{missing || notice || "Remove unavailable files and select them again."}</p>}
 	</>;
 	return <BriefEditor title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
 		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy}
@@ -416,7 +439,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			if (review.fieldIssue?.section) setReviewIssue(review.fieldIssue);
 			dismiss();
 		}} actions={
-			<button disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
+			<button aria-busy={busy} disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
 				onClick={() => void submit(false, review)}>{pending ? "Save pending" : "Mark pending"}</button>}>
 			<section className="review-layout">
 				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution. It may start immediately." :
@@ -426,7 +449,9 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 					<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
 						local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
 				} />
-				{error && <p role="alert">{error}</p>}
+				{busy && <small role="status">Checking with host…</small>}
+				{!busy && (error || unavailable) && <p role="alert" ref={warning}>
+					{error || reason?.message || missing || "Close the review and refresh the work item."}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
 					disabled={blocked} consent={value => approve(value ? review.identity : "")} />
 			</section>
