@@ -96,11 +96,13 @@ const effects = {
 };
 export async function readBudget(api: PairedClient, signal: AbortSignal, sessionId: string) {
 	const { body } = await api.read("getTaskCostLimit", { sessionId }, signal);
+	// The Android bridge omits null map entries when re-encoding a response.
+	const maxCostUsd = body.maxCostUsd ?? null;
 	if (body.taskId !== sessionId || !Number.isSafeInteger(body.revision) || body.revision < 0 ||
-		body.maxCostUsd !== null && (!Number.isSafeInteger(body.maxCostUsd) || body.maxCostUsd < 0) ||
+		maxCostUsd !== null && (!Number.isSafeInteger(maxCostUsd) || maxCostUsd < 0) ||
 		typeof body.reached !== "boolean" || typeof body.stopPending !== "boolean")
 		throw new HostError("getTaskCostLimit", 409);
-	return body;
+	return { ...body, maxCostUsd };
 }
 
 export function limits(lead: Session, budget: Budget) {

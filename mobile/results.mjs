@@ -50,7 +50,7 @@ export function resultsHost() {
 				body = { session: args.sessionId === id ? lead : reader }; break;
 			case "listTaskAgents": body = { agents: [reader] }; break;
 			case "getTaskWorkflow": body = { task }; break;
-			case "getTaskCostLimit": body = { taskId: id, revision: 1, maxCostUsd: lab.limit ?? null, reached: false, stopPending: false }; break;
+			case "getTaskCostLimit": body = { taskId: id, revision: 1, maxCostUsd: lab.limit, reached: false, stopPending: false }; break;
 			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
 				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
 			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",

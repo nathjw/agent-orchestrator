@@ -7,7 +7,7 @@ import { PairedClient, type Session } from "./client";
 import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
-import { TaskControls } from "./TaskControls";
+import { readBudget, TaskControls } from "./TaskControls";
 import { canReply } from "./conversation";
 import { Workspace } from "./Workspace";
 import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
@@ -1202,6 +1202,18 @@ it("requires positive host input eligibility for an ordinary agent reply", () =>
 	] as Partial<Session>[]) expect(canReply({ ...child, ...patch })).toBe(false);
 });
 
+it.each([undefined, null, 0, 12, -1, 0.5, "10", Number.MAX_SAFE_INTEGER + 1])(
+	"validates a bridged task budget with maxCostUsd %s", async maxCostUsd => {
+		const { client, respond } = paired();
+		const read = readBudget(client, client.signal, task.id);
+		const expected = maxCostUsd == null || maxCostUsd === 0 || maxCostUsd === 12 ?
+			expect(read).resolves.toMatchObject({ maxCostUsd: maxCostUsd ?? null }) :
+			expect(read).rejects.toMatchObject({ status: 409 });
+		await Promise.all([expected, respond("getTaskCostLimit", {
+			taskId: task.id, revision: 0, maxCostUsd, reached: false, stopPending: false,
+		})]);
+	});
+
 it("rechecks the task revision, prevents offline holds and keeps incompatible host errors visible", async () => {
 	const { client, port, calls, respond } = paired();
 	const lead: Session = { ...task, taskLifecycle: "open" };
@@ -1211,7 +1223,7 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	const read = async (revision: number, reached = false) => {
 		await respond("getSession", { session: lead });
 		await respond("getTaskWorkflow", { task: { taskId: lead.id, lifecycle: "open", epoch: 1, revision } });
-		await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, maxCostUsd: null, reached, stopPending: false });
+		await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, reached, stopPending: false });
 	};
 	client.reconciled(0);
 	const app = render(view(true));
