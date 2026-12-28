@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { editableInput, inputListLimit, inputTransition } from "../lib/workflow-input";
 import { dataType } from "../lib/workflow-language";
 import { label, record } from "../lib/workflow-graph";
 import { baseName, safeTypes, validName } from "../lib/workflow-ports";
@@ -55,18 +56,68 @@ export function TypeChoice({ value, name, doc, result, change, workflowTypes }: 
 	</div>;
 }
 
-export function ContractFields({ doc, fields, change, name, workflowTypes, workflowInput }: {
-	doc: Fields; fields: Fields; change: (v: Fields) => void; name: string; workflowTypes?: string[]; workflowInput?: boolean;
+export function ContractFields({ doc, fields, change, name, workflowTypes, workflowInput, readOnly }: {
+	doc: Fields; fields: Fields; change: (v: Fields) => void; name: string; workflowTypes?: string[]; workflowInput?: boolean; readOnly?: boolean;
 }) {
-	return <div className="space-y-3 py-2">
+	const [pending, setPending] = useState<{ doc: Fields; key: string; type: Value }>();
+	const description = useId();
+	const active = useRef<HTMLDivElement>(null);
+	// The editor keys the inspector by scope, draft and selection. Within
+	// that inspector a new projection (including undo) invalidates the choice.
+	const current = pending?.doc === doc && !readOnly ? pending : undefined;
+	if (pending && !current) setPending(undefined);
+
+	function dismiss() {
+		active.current?.querySelector("select")?.focus();
+		setPending(undefined);
+	}
+
+	function field(key: string, value: Value) {
+		function save(next: Value) {
+			if (!readOnly) change({ ...fields, [key]: next });
+		}
+		if (!workflowInput) return <TypeChoice workflowTypes={workflowTypes} value={inputType(value)} name={key} doc={doc} change={save} />;
+		if (!editableInput(value, workflowTypes ?? safeTypes(doc))) {
+			return <p className="text-muted-foreground">Check this input in YAML.</p>;
+		}
+		const proposal = current?.key === key ? inputTransition(value, current.type) : undefined;
+		return <div ref={proposal ? active : undefined}>
+			<TypeChoice workflowTypes={workflowTypes} value={inputType(value)} name={key} doc={doc} change={type => {
+				if (readOnly) return;
+				const { next, removal } = inputTransition(value, type);
+				if (removal) setPending({ doc, key, type });
+				else if (next !== value) save(next);
+			}} />
+			<InputRule name={key} value={value} change={save} />
+			{proposal?.removal && <div className="mt-2 space-y-2 rounded-lg bg-muted/60 p-2">
+				<p role="alert" id={description}>
+					Changing {key} to {isRecord(proposal.next) ? "Enum" : dataType(proposal.next)} {proposal.removal}
+				</p>
+				<div className="flex flex-wrap gap-2">
+					<button type="button" className={button} aria-describedby={description} autoFocus onClick={dismiss}>Keep current type</button>
+					<button type="button" className={button} aria-describedby={description} onClick={() => {
+						dismiss();
+						save(proposal.next);
+					}}>Change type and remove rule</button>
+				</div>
+			</div>}
+		</div>;
+	}
+
+	return <div className="space-y-3 py-2" onKeyDown={e => {
+		if (current && e.key === "Escape" && !e.nativeEvent.isComposing) {
+			e.preventDefault();
+			e.stopPropagation();
+			dismiss();
+		}
+	}}>
 		{Object.entries(fields).map(([key, value]) => <div key={key}>
 			<div className="flex items-center justify-between gap-2">
 				<span>{key} · {dataType(value)}</span>
 				<button type="button" className="px-2" aria-label={"Remove " + name + " " + key}
 					onClick={() => { const next = { ...fields }; delete next[key]; change(next); }}>×</button>
 			</div>
-			<TypeChoice workflowTypes={workflowTypes} value={inputType(value)} name={key} doc={doc} change={type => change({ ...fields, [key]: type })} />
-			{workflowInput && <InputRule name={key} value={value} change={next => change({ ...fields, [key]: next })} />}
+			{field(key, value)}
 		</div>)}
 		<NamedEntry name={name} taken={Object.keys(fields)} add={key => change({ ...fields, [key]: "Text" })} />
 	</div>;
@@ -86,7 +137,7 @@ function InputRule({ name, value, change }: { name: string; value: Value; change
 		<select className={input} aria-label={name + (files ? " minimum files" : " minimum items")}
 			value={String(rule.minItems ?? "")} onChange={e => change(e.target.value === "" ? type : { type, minItems: Number(e.target.value) })}>
 			<option value="">Unspecified</option>
-			{Array.from({ length: files ? 9 : 33 }, (_, i) => <option key={i} value={i}>{i}</option>)}
+			{Array.from({ length: inputListLimit(type) + 1 }, (_, i) => <option key={i} value={i}>{i}</option>)}
 		</select>
 	</label>;
 }
