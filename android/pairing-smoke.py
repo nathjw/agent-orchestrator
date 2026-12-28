@@ -397,7 +397,7 @@ def check_adaptive(port):
     global report, saved_report
     # Keep pairing codes and server credentials out of instrumentation.
     adb("install", "-r", "app/build/outputs/apk/androidTest/fixture/app-fixture-androidTest.apk")
-    for phase in ("AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
+    for phase in ("LauncherIconTest#keyCrew", "AdaptiveTest#editAcrossFolds", "AdaptiveTest#restoreAndNavigate", "AdaptiveTest#isolatedFilePreviews",
                   "WorkdayTest#cover", "WorkdayTest#expanded", "HtmlViewerTest#interactiveReport",
                   "HtmlViewerTest#reclaimAfterRestart"):
         if phase == "HtmlViewerTest#interactiveReport":
@@ -415,7 +415,7 @@ def check_adaptive(port):
         ], text=True, timeout=110)
         if "OK (1 test)" not in result or "FAILURES" in result:
             # Only print test locations. Runner diagnostics can contain input values.
-            for location in re.findall(r"(?:Adaptive|Workday|HtmlViewer)Test[.]kt:[0-9]+", result):
+            for location in re.findall(r"(?:LauncherIcon|Adaptive|Workday|HtmlViewer)Test[.]kt:[0-9]+", result):
                 print(phase, location)
             if phase.startswith("WorkdayTest#") and os.getenv("AO_CAPTURE"):
                 image = subprocess.run(["adb", "exec-out", "run-as", package, "cat", "cache/workday.png"],

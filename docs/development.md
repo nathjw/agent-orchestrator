@@ -1110,7 +1110,22 @@ npm install --no-save --ignore-scripts sharp@0.35.5
 node scripts/generate-brand-assets.mjs
 ```
 
-Commit the generated images with the SVG. The Android build uses the desktop PNG. When packaging on macOS, Forge uses `iconutil` and Xcode’s `actool` to compile the flat ICNS artwork into the AppIcon catalog for the app and its launcher. The compiled catalog stays out of source control.
+Commit the generated images with the SVG, including both Android layers in
+`android/app/src/main/res/drawable-xxxhdpi`. Gradle reads these directly.
+The adaptive icon in `mipmap-anydpi/ic_launcher.xml` uses the opaque navy
+`launcher_background` for both normal and round icons. The generator removes
+the SVG tile for the colour layer and uses the tray silhouette for themed
+icons. On the 108 dp canvas the keys span about 50 dp, with the rounded
+corners inside the [66 dp safe circle](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive).
+Keep the desktop export's transparent margin out of these layers.
+
+The adaptive emulator suite renders the installed launcher icon and checks
+the edges, key colours, eyes, prompt and themed cutouts. The upgrade suite
+checks the signed APK's manifest and compiled layer references. For a visual
+check, pin AO Debug before updating with `adb install -r`, then compare the
+same shortcut, app drawer, cold start and Recents after the update.
+
+When packaging on macOS, Forge uses `iconutil` and Xcode’s `actool` to compile the flat ICNS artwork into the AppIcon catalog for the app and its launcher. The compiled catalog stays out of source control.
 
 ## Prompt and guide verification
 

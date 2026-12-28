@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -129,6 +130,29 @@ class SignedAPKTest(unittest.TestCase):
         self.path, = self.folder.glob("*.apk")
         self.info = apk.identity("v1.2.3", 100200361, True)
         self.cert = json.loads(self.path.with_suffix(".apk.json").read_bytes())["certificateSha256"]
+
+    def test_packaged_launcher(self):
+        def dump(kind, *args):
+            return apk.output([apk.sdk("aapt"), "dump", kind, self.path, *args])
+
+        # Follow the merged manifest into the compiled resources. Both launcher
+        # choices must resolve to the same adaptive XML, even on round devices.
+        manifest = dump("xmltree", "AndroidManifest.xml")
+        normal, = re.findall(r"android:icon\(.*?\)=@(0x\w+)", manifest)
+        self.assertEqual(re.findall(r"android:roundIcon\(.*?\)=@(0x\w+)", manifest), [normal])
+        resources = dump("resources")
+        self.assertIn(f"resource {normal} {self.info['applicationId']}:mipmap/ic_launcher:", resources)
+        self.assertNotIn(":drawable/icon:", resources)
+        path, = re.findall(r"application: label='[^']+' icon='([^']+)'", dump("badging"))
+        self.assertTrue(path.endswith("/ic_launcher.xml"))
+        icon = dump("xmltree", path)
+        self.assertEqual(re.findall(r"E: ([\w-]+)", icon), ["adaptive-icon", "background", "foreground", "monochrome"])
+        layers = re.findall(r"android:drawable\(.*?\)=@(0x\w+)", icon)
+        self.assertEqual(len(layers), 3)
+        names = ("color/launcher_background", "drawable/launcher_keys", "drawable/launcher_monochrome")
+        for ref, name in zip(layers, names):
+            self.assertIn(f"resource {ref} {self.info['applicationId']}:{name}:", resources)
+        self.assertRegex(resources, r":color/launcher_background: .*d=0xff212039 ")
 
     def test_production_package_with_disposable_signing_identity(self):
         # Exercise the real production ID, launcher and publisher verifier without
