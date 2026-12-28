@@ -112,6 +112,22 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	if (!legacy) await checkJump(page, pane, button, before, () => capture(prefix + "-read-only"));
 	assert.equal(await field.count(), 0);
 	if (!before) {
+		await page.evaluate(() => { window.completedSteps = true; window.burstEvents(); });
+		const group = button("4 steps · Completed");
+		await group.tap();
+		await button(/Read notes.md/).tap();
+		await button(/65,703 bytes on host/).tap();
+		for (const size of sizes) {
+			await resize(...size);
+			await pane.locator(".step-body pre").evaluate(el => el.scrollIntoView({ block: "center" }));
+			await settle(page);
+			await reach(group);
+			assert.ok(Math.abs((await group.boundingBox()).y - (await pane.boundingBox()).y) < 1);
+			await capture("completed-steps-" + size[0]);
+		}
+		await group.tap();
+		await reach(group);
+		assert.ok(await group.evaluate(el => el === document.activeElement));
 		await go("Inbox · 1 open in River Atlas");
 		await rows.first().waitFor();
 		await pending();

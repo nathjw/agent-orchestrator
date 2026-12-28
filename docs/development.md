@@ -129,6 +129,7 @@ node mobile/discovery.mjs
 node mobile/discovery.mjs --files
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
+node mobile/discovery.mjs --steps
 node mobile/discovery.mjs --feedback
 node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
@@ -562,6 +563,13 @@ If an interrupt is unconfirmed, **Retry interrupt** rechecks the active turn
 before submitting. A missing acknowledgement never triggers a background retry.
 Earlier phone drafts saved without a conversation ID are available to copy
 within the same task instance. Reattach files manually.
+
+Use `--steps` for matched activity groups and Thinking. It checks initially
+folded commands and results, partial output, live revisions, history prepend,
+Back, rotation and the pinned collapse target. Use `--screens` for completed
+Chat and `--changes` for the companion pane. Memory labels use a single
+session memory context read when tools are present. If unavailable, the
+ordinary tool row remains. Opening output only shows retained activity data.
 
 Use `--feedback` for completed Chat with a synthetic review steer, failing checks
 and a damaged message. It checks link destinations, folded logs, refresh position

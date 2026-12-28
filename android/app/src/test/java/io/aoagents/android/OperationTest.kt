@@ -249,6 +249,17 @@ class OperationTest {
         }
     }
 
+    @Test fun chatMemoryContextOnlyAcceptsASession() {
+        val name = "getSessionMemoryContext"
+        val read = operation(name, """{"sessionId":"task"}""")
+        assertEquals("/api/v1/sessions/task/memory-context", read.url.encodedPath)
+        assertNull(read.post)
+        assertNull(read.url.query)
+        for (bad in listOf("""{"sessionId":"../task"}""", """{"sessionId":"task","path":"file"}""")) {
+            assertThrows(Exception::class.java) { operation(name, bad) }
+        }
+    }
+
     @Test fun chatIsPagedAndOnlyPostsReviewedFields() {
         val page = """{"sessionId":"task","beforeSequence":9,"limit":8}"""
         val read = operation("getSessionConversation", page)

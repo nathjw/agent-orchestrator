@@ -92,7 +92,19 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 	}
 	await measure("chat", "Conversation");
 	if (!before) await checkJump(page, page.getByRole("region", { name: "Conversation" }), button);
-	if (!before) await button("Menu").click();
+	if (!before) {
+		await page.evaluate(() => window.inspection());
+		const group = page.locator(".step-group");
+		await group.waitFor();
+		assert.ok(await group.locator("*").count() < 12);
+		await button("64 steps · Completed").tap();
+		assert.equal(await group.locator(".step").count(), 64);
+		assert.equal(await group.locator("pre").count(), 0);
+		assert.equal(await page.evaluate(() => window.calls.filter(op => op === "getSessionMemoryContext").length), 1);
+		await button("64 steps · Completed").tap();
+		assert.equal(await group.locator(".step").count(), 0);
+		await button("Menu").click();
+	}
 	await button("Queue").click();
 	if (!before) await button("More").click();
 	await button("Appearance").click();

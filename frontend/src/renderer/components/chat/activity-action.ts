@@ -1,5 +1,4 @@
-import { isSessionLink } from "../../lib/session-links";
-import { isWebLink } from "../../lib/external-link-policy";
+import { parseSessionLink } from "../../../../../packages/shared/artifacts/links";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
 
 export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
@@ -83,7 +82,7 @@ export function describeConversationActivity(activity: ConversationActivity): Ac
 		state,
 		batchPolicy: "ordinary",
 		href,
-		linkLabel: href ? (isSessionLink(href) ? "Open session" : "Open pull request") : undefined,
+		linkLabel: href ? (parseSessionLink(href) ? "Open session" : "Open pull request") : undefined,
 		operationId,
 		ariaLabel,
 	};
@@ -164,8 +163,7 @@ function statusLabel(state: ActivityDisplayState): string {
 function safeActionHref(value: unknown): string | undefined {
 	if (typeof value !== "string") return undefined;
 	const href = value.trim();
-	if (isSessionLink(href)) return href;
-	if (!isWebLink(href)) return undefined;
+	if (parseSessionLink(href)) return href;
 	try {
 		const url = new URL(href);
 		if (url.protocol !== "https:" || url.username || url.password) return undefined;

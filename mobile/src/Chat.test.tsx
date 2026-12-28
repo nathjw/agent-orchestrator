@@ -37,7 +37,8 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			const data = JSON.stringify({ ...request, status, body, failure });
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
-		if (request.op === "getSession") respond(200, { session: row });
+		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
+		else if (request.op === "getSession") respond(200, { session: row });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -87,7 +88,7 @@ it("finds the pinned response on an earlier page of the same turn", async () => 
 	expect(await screen.findByText("Pinned reply")).toBeVisible();
 });
 
-const button = (name: string) => screen.getByRole("button", { name });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const text = (value: string) => fireEvent.change(screen.getByLabelText(/^Message Codex · one/), { target: { value } });
 const running = { id: "live", state: "running" as const, requestedAt: "" };
 
@@ -344,7 +345,11 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	const client = connect();
 	const app = render(view(client));
 	await screen.findByText("First reply");
-	expect(screen.getByText("One result").closest("details")?.open).toBe(false);
+	expect(screen.queryByText("One result")).toBeNull();
+	fireEvent.click(button(/Check.*Completed/));
+	expect(screen.queryByText("One result")).toBeNull();
+	fireEvent.click(button("Output"));
+	expect(screen.getByText("One result")).toBeVisible();
 	expect(document.querySelector("img, a")).toBeNull();
 	text("Private");
 	app.rerender(view());
@@ -663,7 +668,7 @@ it.each([true, false])("rechecks a paged-out question at its sequence and compar
 		state.page.activities[0].revision++;
 		await act(async () => calls[0].respond(204, {}));
 		await refresh();
-		expect(screen.getByText(/user input · resolved/)).toBeVisible();
+		expect(screen.getByText(/Question · Resolved/)).toBeVisible();
 		expect(screen.queryByText("Send answer")).toBeNull();
 	} else {
 		expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
@@ -1251,4 +1256,80 @@ it("preserves both historical PRs when only the second review has a body", async
 	const article = await screen.findByRole("article");
 	expect(article).toHaveTextContent(/Review 1.*pull\/84.*Review 2.*pull\/842.*Keep the other crossing/);
 	expect(article.querySelector(".pr-event")).toBeNull();
+});
+
+it("keeps memory, AO operations, faults and visible provider thoughts in sequence", async () => {
+	const { state, view, connect } = fixture();
+	const add = (activityKind: Conversation["activities"][number]["activityKind"], summary: string,
+		detail: Record<string, unknown>, status: "running" | "completed" | "failed" | "cancelled" = "completed") => {
+		const sequence = ++state.chat.latestSequence;
+		state.chat.activities.push({ kind: "activity", sequence, id: "s" + sequence, createdAt: "", activityKind, status, summary, detail, revision: 1 });
+	};
+	add("command", "Check A", {});
+	add("command", "Check B", {});
+	add("command", "Shell", { command: "cat memories/map.md" });
+	add("command", "Shell", { command: "ao send --session trail --message ok" });
+	add("ao_action", "Saved", { action: "pull_request.created", prNumber: 12, prTitle: "Footbridge" });
+	add("command", "Shell", { command: "rm old.txt", exitCode: 2 }, "failed");
+	add("mcp_tool", "Read", { providerToolName: "Read", input: { file_path: "/lab/maps/west.json" } }, "cancelled");
+	add("system", "Report", { event: "artifact", artifact: { path: "map.html", name: "Map preview", url: "/api/v1/sessions/one/artifact-files/map.html" } });
+	add("reasoning", "Reasoning", { text: "Checking **the map**.", raw: "private" });
+	add("reasoning", "Reasoning", { text: "Reading notes." }, "running");
+	state.chat.messages.push(message(12, "Reasoning is part of my own prose."));
+	render(view(connect()));
+	await screen.findByText("Read memory map.md");
+	expect(screen.getByText("2 steps · Completed")).toBeVisible();
+	expect(screen.getByText(/Messaged session trail/)).toBeVisible();
+	expect(screen.getByText("Created a pull request")).toBeVisible();
+	expect(screen.getByText("#12 Footbridge")).toBeVisible();
+	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
+	expect(screen.getByText("Cancelled")).toBeVisible();
+	expect(button("Map preview")).toBeVisible();
+	expect(screen.queryByText("Reasoning")).toBeNull();
+	expect(screen.getByText("Reasoning is part of my own prose.")).toBeVisible();
+	expect(screen.queryByText("the map")).toBeNull();
+	fireEvent.click(button("Thought"));
+	expect(screen.getByText("the map")).toBeVisible();
+	expect(screen.queryByText("private")).toBeNull();
+	expect(button("Thinking")).toHaveAttribute("aria-expanded", "true");
+	expect(document.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
+	expect(Array.from(document.querySelectorAll(".thread [data-anchor]"), e => e.getAttribute("data-sequence")))
+		.toEqual(["1", "2", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+});
+
+it("mounts only selected command, console and structured tool bodies and scopes choices by conversation", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = [
+		{ kind: "activity", id: "a", activityKind: "command", revision: 1, createdAt: "", summary: "npm test",
+			sequence: 2, status: "completed", detail: { command: "npm test", text: "npm test", output: "partial", outputBytes: 65703, consoleLog: "\u001b[32mlogged\u001b[0m" } },
+		{ kind: "activity", id: "b", activityKind: "mcp_tool", revision: 1, createdAt: "", summary: "Called lab/report",
+			sequence: 3, status: "pending", detail: { arguments: { day: "Tue" }, result: { state: "open" }, progress: "Busy" } },
+	];
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByText("2 steps · Pending"));
+	fireEvent.click(button(/Ran tests/));
+	fireEvent.click(button(/report.*Pending/));
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(button("Command"));
+	expect(screen.getAllByText("npm test")).toHaveLength(1);
+	fireEvent.click(button("Console log"));
+	expect(screen.getByText("logged")).toBeVisible();
+	expect(screen.queryByText("partial")).toBeNull();
+	fireEvent.click(button(/Partial output · 65,703 bytes on host/));
+	fireEvent.click(button("Result"));
+	expect(screen.getByText(/"state": "open"/)).toBeVisible();
+	expect(screen.queryByText(/Tue|Busy/)).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(button(/2 steps/));
+	expect(screen.getByText("partial")).toBeVisible();
+	app.unmount();
+	client.close();
+	state.chat.conversationId = "different";
+	render(view(connect()));
+	expect(await screen.findByText("2 steps · Pending")).toBeVisible();
+	fireEvent.click(button(/2 steps/));
+	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
+	expect(document.querySelector("pre")).toBeNull();
 });
