@@ -29,6 +29,7 @@ export function activityLabel(item: Activity) {
 
 type Memory = { directory: string; workspacePath: string };
 type Step = { row: Activity; memory?: string; separate: boolean };
+const toolKinds = ["command", "mcp_tool", "file_change"];
 const string = (value: unknown) => typeof value === "string" ? value : "";
 
 // Only the session's own configuration can identify memory. Older hosts can
@@ -85,7 +86,7 @@ function describe(item: Activity, context?: Memory): Step {
 		].filter(Boolean).join(" · ");
 		if (memory) return { row, memory, separate: true };
 	}
-	return { row, separate: !["command", "mcp_tool", "file_change"].includes(row.activityKind) ||
+	return { row, separate: !toolKinds.includes(row.activityKind) ||
 		!["running", "pending", "completed", "resolved"].includes(row.status) ||
 		!!row.detail?.error || row.detail?.success === false || !!row.detail?.event ||
 		activityOrchestratorCommands(activity).length > 0 || mcpToolName(activity).server === "ao" };
@@ -93,7 +94,7 @@ function describe(item: Activity, context?: Memory): Step {
 
 export function useTimeline(chat: Conversation, hidden: Set<string>, client?: PairedClient) {
 	const context = useMemory(client, chat.sessionId, chat.activities.some(a => !!a.detail &&
-		["command", "mcp_tool", "file_change"].includes(a.activityKind)));
+		toolKinds.includes(a.activityKind)));
 	const cache = useMemo(() => new WeakMap<Activity, Step>(), [context]);
 	return useMemo(() => {
 		const items = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
@@ -202,7 +203,9 @@ function Disclosure({ scope, item, name, children }: {
 }
 
 type Props = { scope: Scope; visit: (href: string) => void };
-function StepRow({ step, scope, visit, single, onToggle }: Props & { step: Step; single?: boolean; onToggle: (open: boolean) => void }) {
+function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
+	step: Step; single?: boolean; restore: boolean; onToggle: (open: boolean) => void;
+}) {
 	const { row } = step;
 	const { Icon, label, action, ao } = useMemo(() => title(step), [step]);
 	const thinking = row.activityKind === "reasoning";
@@ -213,7 +216,9 @@ function StepRow({ step, scope, visit, single, onToggle }: Props & { step: Step;
 	const long = !thinking && (label.length > 80 || label.includes("\n"));
 	if (long) fields.unshift({ id: "summary", name: "Summary", value: label });
 	const [choice, save] = useView<boolean | undefined>(scope, JSON.stringify(["step", row.id]), undefined);
-	const expanded = choice ?? (thinking && live);
+	// A folded group retains the nested choices for an explicit reopen.
+	// A failure or memory lookup turning this into a singleton is not a tap.
+	const expanded = restore && (choice ?? (thinking && live));
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
 	const toggle = !!summary || !!fields.length;
 	const status = ao?.state === "failed" || d?.success === false || d?.error ? "Failed" : states[row.status];
@@ -244,33 +249,54 @@ function StepRow({ step, scope, visit, single, onToggle }: Props & { step: Step;
 	</div>;
 }
 
+// Sequence is stable across revisions and history prepends within this
+// conversation and branch. Keep one interval per open run, even for 1,000
+// activities. Step and part choices still belong to the exact activity ID.
+type Run = [start: number, end: number];
+
+function setRun(runs: Run[], start: number, end: number, expand: boolean) {
+	const next: Run[] = [];
+	for (const [lo, hi] of runs) {
+		if (hi < start || lo > end) next.push([lo, hi]);
+		else if (expand) {
+			start = Math.min(start, lo);
+			end = Math.max(end, hi);
+		} else {
+			// Closing one side of a split leaves the other side alone.
+			if (lo < start) next.push([lo, start - 1]);
+			if (hi > end) next.push([end + 1, hi]);
+		}
+	}
+	if (expand) next.push([start, end]);
+	// Bound even a conversation with hundreds of independently opened runs.
+	// 512 pairs of safe integers fit comfortably in the 32 KiB view cache.
+	return next.length ? next.slice(-512) : undefined;
+}
+
 export function Steps({ rows, ...props }: Props & { rows: Step[] }) {
-	const [open, save] = useView<string[]>(props.scope, "expandedSteps", []);
+	const [runs, save] = useView<Run[]>(props.scope, "expandedRuns", []);
 	const first = rows[0].row;
-	const members = new Set(open);
-	const expanded = rows.some(({ row }) => members.has(row.id));
-	// A live singleton can become the first or last row of a longer run.
-	if (rows.length === 1) return <div className="single-step"><StepRow single step={rows[0]} {...props}
-		onToggle={next => { if (!rows[0].separate && next !== expanded) toggle(); }} /></div>;
+	const start = first.sequence, end = rows[rows.length - 1].row.sequence;
+	const expanded = runs.some(([lo, hi]) => lo <= end && hi >= start);
+	if (rows.length === 1) {
+		const tool = toolKinds.includes(first.activityKind);
+		return <div className="single-step"><StepRow single step={rows[0]} {...props} restore={!tool || expanded}
+			onToggle={next => { if (tool && next !== expanded) save(setRun(runs, start, end, next)); }} /></div>;
+	}
 	const live = rows.find(({ row }) => stepInProgress(row));
 	const state = live?.row.status ?? first.status;
-	function toggle() {
-		// A revision or memory lookup can split this run at any member.
-		// Keep both segments readable until explicitly collapsed.
-		for (const { row } of rows) {
-			if (expanded) members.delete(row.id);
-			else members.add(row.id);
-		}
-		save(members.size ? [...members] : undefined);
-	}
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
-			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={toggle}>
+			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
 			<ActivityIcon /><span>{rows.length} steps · {states[state]}</span>{live && !expanded && <Working />}<ChevronDown />
 		</button>
-		{expanded && rows.map(step => <StepRow key={step.row.id} step={step} {...props} onToggle={next => {
-			// A newly appended or prepended step may not be in the original run.
-			if (next && !members.has(step.row.id)) save([...open, step.row.id]);
-		}} />)}
+		{expanded && rows.map(step => {
+			const seq = step.row.sequence;
+			const restore = runs.some(([lo, hi]) => lo <= seq && seq <= hi);
+			return <StepRow key={step.row.id} step={step} {...props} restore={restore} onToggle={next => {
+				// Newly appended or prepended steps can lie outside the saved run.
+				if (next && !restore) save(setRun(runs, seq, seq, true));
+			}} />;
+		})}
 	</div>;
 }

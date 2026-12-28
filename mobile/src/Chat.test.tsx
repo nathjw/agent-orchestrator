@@ -1448,3 +1448,52 @@ it("reclaims old disclosure choices for a send receipt after cycling through ste
 		name.includes("cmd-") && value === false)).toBe(false);
 	await act(async () => calls[0].respond(202, { state: "running" }));
 });
+
+it.each([true, false])("respects group collapse (%s) when a running command fails into a singleton", async collapse => {
+	const { state, view, connect } = fixture();
+	const client = connect();
+	state.chat.activities = commands(2);
+	const last = state.chat.activities[1];
+	last.status = "running";
+	state.chat.latestSequence = last.sequence;
+	render(view(client));
+	const group = await screen.findByText("2 steps · Running");
+	fireEvent.click(group);
+	fireEvent.click(button(/Reading file-1/));
+	fireEvent.click(button("Output"));
+	expect(screen.getByText("Result 1")).toBeVisible();
+	if (collapse) fireEvent.click(group);
+	state.chat.activities[1] = { ...last, status: "failed", revision: 2 };
+	act(() => client.invalidate());
+	await screen.findByText("Failed");
+	const failed = button(/file-1.*Failed/);
+	expect(failed).toHaveAttribute("aria-expanded", String(!collapse));
+	if (collapse) {
+		expect(document.querySelector("pre")).toBeNull();
+		fireEvent.click(failed);
+	}
+	expect(screen.getByText("Result 1")).toBeVisible();
+	fireEvent.click(failed);
+	expect(screen.queryByText("Result 1")).toBeNull();
+});
+
+it("opens a group of 900 UUIDs and remembers only the selected result on reopen", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = commands(900).map(item => ({ ...item, id: crypto.randomUUID() }));
+	state.chat.latestSequence = 901;
+	render(view(connect()));
+	const group = (await screen.findByText("900 steps · Completed")).closest("button")!;
+	fireEvent.click(group);
+	expect(group).toHaveAttribute("aria-expanded", "true");
+	expect(document.querySelectorAll(".step")).toHaveLength(900);
+	expect(document.querySelector("pre")).toBeNull();
+	fireEvent.click(document.querySelectorAll(".step > button")[899]);
+	fireEvent.click(within(document.querySelector<HTMLElement>(".step-body")!).getByRole("button", { name: "Output" }));
+	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+	expect(state.saved.length).toBeLessThan(2048);
+	fireEvent.click(group);
+	expect(document.querySelector(".step")).toBeNull();
+	fireEvent.click(group);
+	expect(document.querySelectorAll("pre")).toHaveLength(1);
+	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+}, 15000);

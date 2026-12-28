@@ -28,8 +28,15 @@ export function stepHost() {
 		if (done) test.status = thought.status = "completed";
 		window.burstEvents();
 	};
-	window.splitSteps = () => {
-		edit(13, { status: "failed", revision: 2 });
+	window.splitSteps = (n = 13) => {
+		edit(n, { status: "failed", revision: 10 });
+		window.burstEvents();
+	};
+	window.largeSteps = () => {
+		for (let i = 0; i < 900; i++) rows.push({
+			kind: "activity", id: crypto.randomUUID(), sequence: 25 + i, activityKind: "command",
+			turnId: "large", status: "completed", revision: 1, summary: "Waypoint " + i, detail: { output: "Crossing " + i },
+		});
 		window.burstEvents();
 	};
 	window.stepPage = args => {
@@ -37,7 +44,7 @@ export function stepHost() {
 		const page = earlier ? rows.slice(0, 12) : rows.slice(12);
 		return { sessionId: args.sessionId, conversationId: "steps", mode: "chat", controller: "busy",
 			turns: [{ id: "survey", state: "running" }], messages: page.filter(m => m.kind === "message"),
-			activities: page.filter(m => m.kind === "activity"), latestSequence: 24, oldestSequence: page[0].sequence, hasMoreBefore: !earlier };
+			activities: page.filter(m => m.kind === "activity"), latestSequence: rows.length, oldestSequence: page[0].sequence, hasMoreBefore: !earlier };
 	};
 }
 
@@ -175,5 +182,24 @@ export async function checkSteps({ page, button, before, capture, back }) {
 	await button("Jump to latest").tap();
 	await settle(page);
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
-	console.log("Steps passed across folds, Back, prepend, streaming, settlement, rotation and reduced motion");
+	// A second split after explicit collapse must leave the failed row folded.
+	await page.evaluate(() => window.splitSteps(15));
+	const failed = pane.locator('[data-anchor="s15"]');
+	await failed.getByText("Failed").waitFor();
+	assert.equal(await failed.locator("button").getAttribute("aria-expanded"), "false");
+	assert.equal(await result.count(), 0);
+	await page.evaluate(() => window.largeSteps());
+	const large = pane.locator('[data-start-sequence="25"]');
+	const toggle = large.locator(":scope > button");
+	await toggle.tap();
+	assert.equal(await large.locator(".step").count(), 900);
+	assert.equal(await large.locator("pre").count(), 0);
+	await large.locator(".step-title").last().tap();
+	await large.locator(".step-part").tap();
+	await large.getByText("Crossing 899").waitFor();
+	await settle(page);
+	await reach(toggle);
+	await toggle.tap();
+	assert.equal(await large.locator(".step").count(), 0);
+	console.log("Steps passed across folds, Back, prepend, streaming, open and closed splits, 900 UUIDs, rotation and reduced motion");
 }
