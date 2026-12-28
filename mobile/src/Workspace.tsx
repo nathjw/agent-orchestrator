@@ -501,12 +501,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let lastTop: number | undefined;
 		let width = 0;
 		let height = 0;
+		let viewportHeight = 0;
 		let target = messageId;
 		if (!store.get(id)) pane.scrollTop = 0;
 		function restore() {
 			if (!pane.clientHeight) return;
 			width = pane.clientWidth;
 			height = pane.clientHeight;
+			viewportHeight = window.innerHeight;
 			if (target && rows().some(row => row.dataset.anchor === target)) {
 				store.set(id, { item: target, offset: 0, top: 0 });
 				target = undefined;
@@ -527,11 +529,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		}
 		function save() {
 			if (!pane.clientHeight || pane.scrollTop === lastTop) return;
-			// Chromium can clamp scrollTop before ResizeObserver runs. Chat may
-			// already be away from that temporary bottom when the reply grows.
+			// A fold or keyboard resize can clamp Chat to a temporary bottom
+			// before ResizeObserver runs. When only the reply shrinks, scrolling
+			// past the new bottom into history is a deliberate reading action.
 			const resized = width !== pane.clientWidth || height !== pane.clientHeight;
-			if (resized && (follow || (lastTop !== undefined && pane.scrollTop < lastTop &&
-				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1))) {
+			const reflow = follow && (width !== pane.clientWidth || viewportHeight !== window.innerHeight);
+			const clamped = lastTop !== undefined && pane.scrollTop < lastTop &&
+				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+			if (resized && (reflow || clamped)) {
 				restore();
 				return;
 			}
