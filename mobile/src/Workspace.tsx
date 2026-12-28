@@ -336,6 +336,36 @@ export function useDraft(scope: Scope, original = "") {
 	return useView<Draft>(scope, "draft", { text: original, start: 0, end: 0, direction: "none", top: 0 });
 }
 
+// Measure wrapping without collapsing the live textarea. Even a temporary
+// height of zero lets Chromium clamp the neighboring transcript's scrollTop.
+function layoutReply(input: HTMLTextAreaElement, expanded: boolean, reveal: boolean) {
+	const focused = reveal && document.activeElement === input;
+	if (expanded && !focused) return;
+	const width = input.getBoundingClientRect().width;
+	if (!width) return;
+	const mirror = document.createElement("div");
+	mirror.className = "reply-measure";
+	mirror.style.width = width + "px";
+	// Give a final empty line a box, including after a trailing newline.
+	const text = document.createTextNode(input.value + "\u200b");
+	mirror.append(text);
+	input.after(mirror);
+	const box = mirror.getBoundingClientRect();
+	if (!expanded) input.style.height = box.height + "px";
+	if (focused && input.scrollHeight > input.clientHeight) {
+		const range = new Range();
+		const index = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+		range.setStart(text, index);
+		// A collapsed range between two newlines has no rectangle in Blink.
+		range.setEnd(text, index + 1);
+		const caret = range.getBoundingClientRect();
+		const y = caret.top - box.top - input.clientTop - input.scrollTop;
+		if (y < 0) input.scrollTop += Math.floor(y);
+		else if (y + caret.height > input.clientHeight) input.scrollTop += Math.ceil(y + caret.height - input.clientHeight);
+	}
+	mirror.remove();
+}
+
 export function DraftField({ scope, label, original = "", readOnly = false, editor, submit, placeholder, expanded }: {
 	editor?: RefObject<HTMLTextAreaElement | null>; submit?: () => void; placeholder?: string; expanded?: boolean;
 	scope: Scope; label: string; original?: string; readOnly?: boolean;
@@ -345,28 +375,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	const ref = editor ?? internal;
 	const composing = useRef(false);
 	useLayoutEffect(() => {
-		if (!editor || expanded) return;
-		const input = ref.current!;
-		const grow = () => {
-			const top = input.scrollTop;
-			input.style.height = "0";
-			input.style.height = input.scrollHeight + 2 + "px";
-			input.scrollTop = top;
-		};
-		grow();
-		let width = input.clientWidth;
-		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
-			if (entries[0].contentRect.width !== width) grow();
-			width = entries[0].contentRect.width;
-		}) : undefined;
-		observer?.observe(input);
-		window.addEventListener("resize", grow);
-		window.addEventListener("ao-window", grow);
-		return () => {
-			observer?.disconnect();
-			window.removeEventListener("resize", grow);
-			window.removeEventListener("ao-window", grow);
-		};
+		if (editor && !expanded) layoutReply(editor.current!, false, false);
 	}, [draft.text, editor, expanded]);
 	const id = key(scope, "draft");
 	const store = useStore();
@@ -387,17 +396,29 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 		// Hidden textareas cannot restore a scroll offset until then.
 		if (expanded || field.closest("dialog:not([open])")) queueMicrotask(restore);
 		else restore();
-		const reveal = () => requestAnimationFrame(() => {
-			if (document.activeElement === field && field.isConnected) field.scrollIntoView?.({ block: "nearest" });
-		});
+		let frame = 0;
+		const reveal = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				if (!field.isConnected) return;
+				if (editor) layoutReply(field, !!expanded, true);
+				if (document.activeElement === field) field.scrollIntoView?.({ block: "nearest" });
+			});
+		};
+		const observer = editor && typeof ResizeObserver === "function" ? new ResizeObserver(reveal) : undefined;
+		observer?.observe(field);
+		if (editor) document.fonts?.addEventListener("loadingdone", reveal);
 		window.addEventListener("resize", reveal);
 		window.addEventListener("ao-window", reveal);
 		return () => {
 			if (store.editors.get(id) === field) store.editors.delete(id);
+			observer?.disconnect();
+			cancelAnimationFrame(frame);
+			document.fonts?.removeEventListener("loadingdone", reveal);
 			window.removeEventListener("resize", reveal);
 			window.removeEventListener("ao-window", reveal);
 		};
-	}, [id, store]);
+	}, [id, store, editor, expanded]);
 	function capture() {
 		if (readOnly || !ref.current) return;
 		const input = ref.current;
@@ -480,12 +501,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let lastTop: number | undefined;
 		let width = 0;
 		let height = 0;
+		let viewportHeight = 0;
 		let target = messageId;
 		if (!store.get(id)) pane.scrollTop = 0;
 		function restore() {
 			if (!pane.clientHeight) return;
 			width = pane.clientWidth;
 			height = pane.clientHeight;
+			viewportHeight = window.innerHeight;
 			if (target && rows().some(row => row.dataset.anchor === target)) {
 				store.set(id, { item: target, offset: 0, top: 0 });
 				target = undefined;
@@ -506,11 +529,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		}
 		function save() {
 			if (!pane.clientHeight || pane.scrollTop === lastTop) return;
-			// Chromium can clamp scrollTop before ResizeObserver runs while
-			// the grid switches between one and two panes. Keep the old anchor.
-			if (lastTop !== undefined && pane.scrollTop < lastTop &&
-				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 &&
-				(width !== pane.clientWidth || height !== pane.clientHeight)) {
+			// A fold or keyboard resize can clamp Chat to a temporary bottom
+			// before ResizeObserver runs. When only the reply shrinks, scrolling
+			// past the new bottom into history is a deliberate reading action.
+			const resized = width !== pane.clientWidth || height !== pane.clientHeight;
+			const reflow = follow && (width !== pane.clientWidth || viewportHeight !== window.innerHeight);
+			const clamped = lastTop !== undefined && pane.scrollTop < lastTop &&
+				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+			if (resized && (reflow || clamped)) {
 				restore();
 				return;
 			}

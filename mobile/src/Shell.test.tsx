@@ -280,3 +280,23 @@ it("keeps the first manual scroll when a wider pane clamps it before resize obse
 	await act(async () => { pane.firstElementChild!.lastElementChild!.textContent = "Last"; });
 	expect(pane.scrollTop).toBe(650);
 });
+
+it("accepts an immediate history scroll when only the reply shrinks before resize observation", () => {
+	const { port } = device();
+	let height = 300;
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
+	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
+	render(<Workspace port={port} handle={lab.handle}>
+		<ReadingPane follow label="Conversation" scope={{ project: "atlas", instance: "one", form: "chat" }}>
+			<div data-anchor="first">First message</div>
+		</ReadingPane>
+	</Workspace>);
+	const pane = screen.getByRole("region", { name: "Conversation" });
+	// A shorter reply gives the transcript room. The reader scrolls farther
+	// than the new bottom before ResizeObserver delivers that size change.
+	height = 450;
+	pane.scrollTop = 0;
+	fireEvent.scroll(pane);
+	expect(pane.scrollTop).toBe(0);
+	expect(button(/Latest/)).toBeVisible();
+});
