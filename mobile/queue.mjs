@@ -653,12 +653,40 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 			await capture("after-" + (mirrored ? "16-1-2" : "1-16-2") + "-" + width);
 		}
 	}
+	const row = id => page.locator('.queue-row[data-anchor="' + id + '"]');
+	const focused = el => el.evaluate(node => node === document.activeElement);
+	// A horizontal hinge shortens the pane without changing the column widths.
+	const hinge = { vertical: false, start: 280, end: 300 };
+	const nearBottom = row("android-4");
+	await nearBottom.focus();
+	const initial = await nearBottom.boundingBox();
+	assert.ok(initial.y > 450 && initial.y + initial.height <= 716);
+	await resize(692, 716, 1, hinge);
+	const pane = await page.getByRole("region", { name: "Queue briefs" }).boundingBox();
+	const folded = await nearBottom.boundingBox();
+	console.log("Horizontal hinge", { initial, pane, folded });
+	assert.ok(await focused(nearBottom));
+	assert.ok(folded.y >= pane.y && folded.y + folded.height <= pane.y + pane.height, JSON.stringify({ initial, pane, folded }));
+	await resize(692, 716);
+	assert.equal((await nearBottom.boundingBox()).y, initial.y);
+	// Once the reader scrolls past focus, preserve the ordinary reading offset.
+	const reading = row("android-10");
+	await reading.evaluate(el => {
+		el.scrollIntoView({ block: "start" });
+		el.closest(".reading").scrollTop += 20;
+	});
+	await settle(page);
+	const offset = (await reading.boundingBox()).y - 52;
+	await resize(692, 716, 1, hinge);
+	assert.ok(await focused(nearBottom));
+	assert.equal((await reading.boundingBox()).y - pane.y, offset);
+	await resize(692, 716);
+	await page.locator(".reading:visible").evaluate(el => { el.scrollTop = 0; });
+	await settle(page);
 	await button("Focus Design").click();
 	assert.ok((await lanes.boundingBox()).width >= 650);
 	await back();
 	await button("Focus Android").waitFor();
-	const row = id => page.locator('.queue-row[data-anchor="' + id + '"]');
-	const focused = el => el.evaluate(node => node === document.activeElement);
 	// Tab follows the host even when the next lane starts higher up.
 	await row("android-15").focus();
 	for (const name of ["Focus Platform", "Platform lane options", /Verify the latest desktop build/, "Focus Design",
@@ -702,19 +730,32 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	assert.ok(await focused(lower));
 	assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2);
 	await laneBounds(lanes, 2);
-	await button("Search").click();
-	await page.getByLabel("Search lanes").fill("android-10");
-	await settle(page);
-	assert.equal(await lanes.count(), 1);
-	assert.ok((await lower.boundingBox()).width >= 650);
-	await button("Clear search").click();
-	await page.keyboard.press("Escape");
-	await settle(page);
-	assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2, "Restore the matching card after search");
+	async function checkSearchReturn(id) {
+		const card = row(id);
+		const start = (await card.boundingBox()).y;
+		await button("Search").click();
+		await page.getByLabel("Search lanes").fill(id);
+		await settle(page);
+		assert.equal(await lanes.count(), 1);
+		assert.ok((await card.boundingBox()).width >= 650);
+		await button("Clear search").click();
+		await page.keyboard.press("Escape");
+		await settle(page);
+		assert.ok(Math.abs((await card.boundingBox()).y - start) < 2, "Restore " + id + " after search");
+	}
+	await checkSearchReturn("android-10");
 	await button(/Show more/).click();
 	await row("later-31").waitFor();
 	await settle(page);
 	await laneBounds(lanes, 2);
+	// Clearing a search for row 31 must also reopen the second page.
+	const paged = row("later-29");
+	await paged.evaluate(el => el.scrollIntoView({ block: "center" }));
+	await settle(page);
+	await paged.focus();
+	assert.equal(await paged.locator(".queue-index").innerText(), "31");
+	await checkSearchReturn("later-29");
+	assert.equal(await paged.locator(".queue-index").innerText(), "31");
 	await resize(692, 716, 1.4);
 	await laneBounds(lanes, 1);
 	await resize(692, 716);

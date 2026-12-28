@@ -524,7 +524,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			if (!saved) return;
 			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
-			pane.scrollTop = row ? pane.scrollTop + row.getBoundingClientRect().top - top() - saved.offset : saved.top;
+			if (row) {
+				const box = row.getBoundingClientRect();
+				// A hinge can shorten the pane below a focused card. Keep its
+				// original offset for unfolding and respect partially scrolled rows.
+				const offset = ordered === "groups" && row.contains(document.activeElement)
+					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
+				pane.scrollTop += box.top - top() - offset;
+			} else pane.scrollTop = saved.top;
 			lastTop = pane.scrollTop;
 		}
 		function save() {
