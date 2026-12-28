@@ -553,7 +553,11 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (WorkflowRun, e
 const implementationOutstanding = `-- name: ImplementationOutstanding :one
 SELECT EXISTS(
  SELECT 1 FROM workflow_chat_openings WHERE workflow_chat_openings.root=?1 AND withdrawn=0
- UNION ALL SELECT 1 FROM workflow_runs WHERE workflow_runs.root=?1
+ -- An epoch change retires pending work, but claimed commands may still
+ -- need reconciliation even after the previous run becomes inactive.
+ UNION ALL SELECT 1 FROM workflow_runs r WHERE r.root=?1
+ AND (r.active=1 OR r.blocked=1 OR EXISTS (SELECT 1 FROM workflow_commands c
+     WHERE c.run_id=r.id AND c.status NOT IN ('settled','retired')))
  UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=?2
  UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=?2
  UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=?2

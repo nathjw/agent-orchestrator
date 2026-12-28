@@ -619,7 +619,11 @@ WHERE id=sqlc.arg(id) AND revision=sqlc.arg(revision) AND lead_session_id=sqlc.a
 -- name: ImplementationOutstanding :one
 SELECT EXISTS(
  SELECT 1 FROM workflow_chat_openings WHERE workflow_chat_openings.root=sqlc.arg(root) AND withdrawn=0
- UNION ALL SELECT 1 FROM workflow_runs WHERE workflow_runs.root=sqlc.arg(root)
+ -- An epoch change retires pending work, but claimed commands may still
+ -- need reconciliation even after the previous run becomes inactive.
+ UNION ALL SELECT 1 FROM workflow_runs r WHERE r.root=sqlc.arg(root)
+ AND (r.active=1 OR r.blocked=1 OR EXISTS (SELECT 1 FROM workflow_commands c
+     WHERE c.run_id=r.id AND c.status NOT IN ('settled','retired')))
  UNION ALL SELECT 1 FROM work_queue_followup_owners WHERE work_queue_followup_owners.item_id=sqlc.arg(item)
  UNION ALL SELECT 1 FROM work_queue_unretired_failed_inputs WHERE work_queue_unretired_failed_inputs.item_id=sqlc.arg(item)
  UNION ALL SELECT 1 FROM work_queue_pauses WHERE work_queue_pauses.item_id=sqlc.arg(item)

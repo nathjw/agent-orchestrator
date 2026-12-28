@@ -149,6 +149,11 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 		return c, rec, nil
 	}
 	if task.Lifecycle == string(domain.TaskArchived) || task.Lifecycle == string(domain.TaskCompleted) || rec.IsTerminated {
+		// Completion can precede the last queue callback and lane release.
+		if item.State == "in_progress" {
+			c.block("Reconcile the original queue callback and finish delivery before retiring this lane.")
+			return c, rec, nil
+		}
 		c.State = AdoptionHistory
 		return c, rec, nil
 	}

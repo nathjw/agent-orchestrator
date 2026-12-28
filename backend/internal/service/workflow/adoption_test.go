@@ -230,7 +230,7 @@ func resumeAdoption(t *testing.T, h *harness) domain.SessionRecord {
 }
 
 func TestImplementationAdoptionQueue(t *testing.T) {
-	for _, mode := range []string{"running", "released", "followup"} {
+	for _, mode := range []string{"running", "released", "followup", "delayed"} {
 		t.Run(mode, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
@@ -273,12 +273,33 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			i.DispatchAccepted = true
-			if mode != "running" {
+			if mode == "released" || mode == "followup" {
 				i.State, i.Phase, i.Outcome, i.CompletedAt = "completed", "completed", "completed", &h.now
 			}
 			must(t, h.Store.UpdateWorkQueueItem(ctx, i))
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
+			if mode == "delayed" {
+				w, _, err := h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: "follow-up", CallerSessionID: caller, TargetSessionID: rec.ID, Operation: "send", RequestHash: "hash", PayloadJSON: "{}", CreatedAt: h.now})
+				must(t, err)
+				must(t, h.Store.FinishCoordinationWork(ctx, w.ID, "completed", "", "", h.now))
+				runLiveTaskCommand(t, h, domain.TaskComplete, "accepted")
+				h.restart()
+				c := inventory(h, i.ID)
+				require.Equal(t, store.AdoptionBlocked, c.State, c)
+				require.Contains(t, c.Reason, "delivery")
+				require.ErrorIs(t, h.Store.AdoptImplementation(ctx, c), domain.ErrTaskUnsettled)
+				must(t, h.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", h.now))
+				require.Equal(t, store.AdoptionBlocked, inventory(h, i.ID).State)
+				i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
+				must(t, err)
+				i.State, i.Phase, i.Outcome, i.CompletedAt = "completed", "completed", "completed", &h.now
+				must(t, h.Store.UpdateWorkQueueItem(ctx, i))
+				c = inventory(h, i.ID)
+				require.Equal(t, store.AdoptionHistory, c.State, c)
+				require.Empty(t, c.Run)
+				return
+			}
 			c := inventory(h, "")
 			require.Equal(t, store.AdoptionReady, c.State, c)
 			if mode == "running" {
@@ -518,4 +539,60 @@ func TestImplementationInventoryScope(t *testing.T) {
 	must(t, err)
 	require.Equal(t, string(h.id.Root), owner.Root)
 	require.Equal(t, implementation, owner.WorkflowRef)
+}
+
+func TestImplementationAdoptionAfterPlanning(t *testing.T) {
+	h := fixture(t, implementation, false)
+	ctx := h.ctx
+	launch, err := h.Store.ResolveWorkflow(ctx, "project", flow.Selection{Ref: domain.PlanningWorkflow, Task: domain.TaskPlanning, Harness: "codex"})
+	must(t, err)
+	rec, err := h.Store.CreateSession(ctx, domain.SessionRecord{
+		Kind: domain.KindWorker, ProjectID: "project", Mode: domain.SessionModeTUI, Harness: domain.HarnessCodex,
+		TaskType: domain.TaskPlanning, WorkflowRef: domain.PlanningWorkflow, WorkflowLaunch: launch,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now}, CreatedAt: h.now, UpdatedAt: h.now,
+	})
+	must(t, err)
+	h.id.Root = rec.ID
+	must(t, h.Store.ProvisionWorkflow(ctx, rec.ID, "original brief", true))
+	sessions := &observedSessions{current: domain.Session{SessionRecord: rec}}
+	host := liveHost(h, sessions, &feedbackSink{}, &nativeLauncher{})
+	lead := &designLead{Sessions: host.Sessions}
+	host.Sessions = lead
+	advanceLive(h, host)
+	require.Len(t, lead.inputs, 1)
+	previous := h.id
+	journal, err := h.Replay(ctx, previous)
+	must(t, err)
+	require.NotEmpty(t, journal)
+	task, _, err := h.Store.GetTaskWorkflow(ctx, rec.ID)
+	must(t, err)
+	must(t, h.Store.SwitchWorkflow(ctx, rec.ID, task.Revision, ""))
+	h.restart()
+	c := inventory(h, "")
+	require.Equal(t, task.Epoch+1, c.Epoch)
+	require.Equal(t, store.AdoptionReady, c.State, c)
+
+	// Model a receipt from the previous epoch still awaiting inspection.
+	// Even an already inventoried candidate must be rechecked at handover.
+	db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
+	must(t, err)
+	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='inspection' WHERE run_id=? AND status='settled'", previous.ID)
+	must(t, err)
+	require.Equal(t, store.AdoptionBlocked, inventory(h, "").State)
+	require.ErrorIs(t, h.Store.AdoptImplementation(ctx, c), domain.ErrTaskChanged)
+	_, err = db.ExecContext(ctx, "UPDATE workflow_commands SET status='settled' WHERE run_id=? AND status='inspection'", previous.ID)
+	must(t, err)
+	must(t, db.Close())
+	must(t, h.Store.AdoptImplementation(ctx, c))
+	sessions.current.SessionRecord, _, err = h.Store.GetSession(ctx, rec.ID)
+	must(t, err)
+	host = liveHost(h, sessions, &feedbackSink{}, &nativeLauncher{})
+	lead.Sessions = host.Sessions
+	host.Sessions = lead
+	advanceLive(h, host)
+	require.NotEqual(t, previous.ID, h.id.ID)
+	require.Len(t, lead.inputs, 1)
+	replayed, err := h.Replay(ctx, previous)
+	must(t, err)
+	require.Equal(t, journal, replayed)
 }
