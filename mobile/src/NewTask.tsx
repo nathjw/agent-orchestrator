@@ -352,7 +352,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 				}
 				if (signal.aborted || client.signal.aborted) return;
 				try {
-					if (!saved) await commitAttempt({ id, hash, draft: original, version: 2, automation, approval: settings.approval, policy }, signal);
+					// Retries must retain the original wire version and omitted fields.
+					if (!saved) await commitAttempt(attempt ?? { id, hash, draft: original, version: 2, automation, approval: settings.approval, policy }, signal);
 					saved = true;
 				} catch {
 					confirm("");

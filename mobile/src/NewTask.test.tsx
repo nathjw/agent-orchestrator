@@ -1148,3 +1148,37 @@ it("keeps an older host's ordinary inherited launch unmodified", async () => {
 	expect(writes()[0].args.body).not.toHaveProperty("approvalMode");
 	expect(writes()[0].args.body).not.toHaveProperty("expectedApprovalMode");
 });
+
+it("replays a pre-policy version 2 attempt byte-for-byte through two empty-receipt retries", async () => {
+	const first = fixture();
+	first.state.modeStatus = 501;
+	first.state.timeout = first.state.noReceipt = true;
+	const original = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	const request = first.writes()[0].args;
+	expect(request.body).not.toHaveProperty("expectedApprovalMode");
+	original.unmount();
+	const workspace = JSON.parse(first.state.saved!);
+	const intent = workspace.entries.find(([key]: [string]) => key.includes("intentId"))[1];
+	expect(intent.version).toBe(2);
+	delete intent.policy;
+	let saved = JSON.stringify(workspace);
+	for (let retry = 0; retry < 2; retry++) {
+		const next = fixture(saved);
+		next.state.timeout = next.state.noReceipt = true;
+		const editor = render(next.view);
+		await screen.findByText(/No receipt yet/);
+		await waitFor(() => expect(button("Review retry")).toBeEnabled());
+		fireEvent.click(button("Review retry"));
+		await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
+		fireEvent.click(button("Retry identical request"));
+		await waitFor(() => expect(next.writes().map(r => r.args)).toEqual([request]));
+		await screen.findByText(/No receipt yet/);
+		await waitFor(() => expect(button("Review retry")).toBeEnabled());
+		editor.unmount();
+		saved = next.state.saved!;
+	}
+	expect(JSON.parse(saved).entries.find(([key]: [string]) => key.includes("intentId"))[1]).toEqual(intent);
+});
