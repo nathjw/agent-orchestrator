@@ -303,6 +303,7 @@ func (s *Service) EditMessage(
 	if err != nil {
 		return reject(EditMessageResult{}, err)
 	}
+	conversation := source.branchConversation(&cfg)
 	var providerConversationID string
 	var provider ports.ChatConversation
 	var replayContent ports.ChatContent
@@ -448,7 +449,6 @@ func (s *Service) EditMessage(
 		branch.ReplayCutoffSequence = anchor.ForkAfterSequence
 		branch.ReplayTruncated = replayTruncated
 	}
-	conversation := source.conversation
 	conversation.ActiveBranchID = branchID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	replacement.DispatchGate = s.DispatchGate
@@ -777,6 +777,8 @@ func replayEditRejection(delivery domain.ConversationEditDelivery) error {
 		cause = ErrEditTurnInvalid
 	case domain.ConversationEditRejectedUnsupported:
 		cause = ErrForkUnsupported
+	case domain.ConversationEditRejectedApprovalUnconfirmed:
+		cause = ErrApprovalUnconfirmed
 	case domain.ConversationEditRejectedBusy:
 		cause = ErrTurnRunning
 	case domain.ConversationEditRejectedInterfaceTransition:
@@ -808,6 +810,8 @@ func classifyEditRejection(
 		return domain.ConversationEditRejectedUnsupported, true, err
 	case errors.Is(err, ErrControllerHandoff):
 		return domain.ConversationEditRejectedInterfaceTransition, true, err
+	case errors.Is(err, ErrApprovalUnconfirmed):
+		return domain.ConversationEditRejectedApprovalUnconfirmed, true, err
 	case errors.Is(err, ErrTurnRunning):
 		return domain.ConversationEditRejectedBusy, true, err
 	case errors.Is(err, ErrProviderRefused):
@@ -926,10 +930,6 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		// conversation handle to a different adapter/configuration owner.
 		return "", ErrBranchProviderMismatch
 	}
-	policy, err := transferPolicyForBranch(branch, branch.ProviderConversationID, cfg.Model)
-	if err != nil {
-		return "", err
-	}
 	if err := source.BeginIdleBranchHandoff(ctx); err != nil {
 		return "", err
 	}
@@ -939,6 +939,11 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 			source.AbortHandoff()
 		}
 	}()
+	conversation := source.branchConversation(&cfg)
+	policy, err := transferPolicyForBranch(branch, branch.ProviderConversationID, cfg.Model)
+	if err != nil {
+		return "", err
+	}
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 	defer cancel()
 	if err := source.closeForBranchHandoff(operationCtx); err != nil {
@@ -984,7 +989,6 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		return "", resumeErr
 	}
 	generation := s.newID()
-	conversation := source.conversation
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	policy.initializeController(replacement)
@@ -1007,6 +1011,17 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	}
 	abortSource = false
 	return branch.ID, nil
+}
+
+// After BeginIdleBranchHandoff fences settings edits, use the same snapshot
+// for the provider launch and the replacement controller's first dispatch.
+func (c *Controller) branchConversation(cfg *StartConfig) domain.ConversationRecord {
+	conversation := c.conversation
+	conversation.Settings = c.Settings()
+	cfg.Model = conversation.Settings.Model
+	cfg.Effort = conversation.Settings.ReasoningEffort
+	cfg.Permissions = conversation.Settings.ApprovalMode
+	return conversation
 }
 
 func (s *Service) branchLaunchConfig(

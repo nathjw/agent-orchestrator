@@ -374,6 +374,39 @@ it("reconciles the original ID when a 400 follows a durable enqueue", async () =
 	expect(calls.map(call => call.op)).toEqual(["sendSessionConversationMessage"]);
 });
 
+it.each(["fresh", "retry", "edited"])("keeps the reopened draft after a permission refusal (%s)", async kind => {
+	const prior = kind !== "fresh";
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Check the crossing");
+	if (prior) {
+		fireEvent.click(button("Send message"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		await act(async () => calls[0].respond(504, {}));
+	}
+	app.unmount();
+	client.close();
+	render(view(connect()));
+	expect(await screen.findByLabelText(/^Message Codex/)).toHaveValue("Check the crossing");
+	const prompt = kind === "edited" ? "Check a different crossing" : "Check the crossing";
+	if (kind === "edited") text(prompt);
+	const send = button("Send message");
+	await waitFor(() => expect(send).toBeEnabled());
+	fireEvent.click(send);
+	await waitFor(() => expect(calls).toHaveLength(prior ? 2 : 1));
+	await act(async () => calls.at(-1)!.respond(409, { code: "CHAT_APPROVAL_UNCONFIRMED" }));
+	expect(screen.getByRole("alert")).toHaveTextContent("Confirm permissions in Desktop");
+	expect(screen.getByRole("alert")).not.toHaveTextContent("Delivery uncertain");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue(prompt);
+	if (prior) {
+		if (kind === "edited") expect(state.saved).not.toContain(calls[1].args.clientMessageId);
+		else expect(calls[1].args.clientMessageId).toBe(calls[0].args.clientMessageId);
+		expect(state.saved).toContain(calls[0].args.clientMessageId);
+	} else expect(state.saved).not.toContain("intentId");
+});
+
 it("reuses an ambiguous message ID on manual retry but clears a known intake refusal", async () => {
 	const { state, calls, view, connect } = fixture();
 	await act(async () => { render(view(connect())); });

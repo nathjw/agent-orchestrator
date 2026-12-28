@@ -3001,6 +3001,9 @@ func (s *Service) SetConfigOption(
 	}
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
+	if controller.handoffActive() {
+		return nil, ErrControllerHandoff
+	}
 	if controller.approvalBlocked {
 		if configID != "mode" || value.Boolean != nil {
 			return nil, ErrApprovalUnconfirmed
@@ -3059,6 +3062,11 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 	// must not clear the user's choice when a thread preference changes.
 	if !modelEffortOnly && (record.Harness != domain.HarnessCodex || configID != "daybreak") {
 		settings, _ = settingsFromConfigOptions(previous, options)
+		// A legacy ACP relay can replay the setup mode on reattachment.
+		// Only a mode selection may replace the explicit dispatch policy.
+		if configID != "mode" {
+			settings.ApprovalMode = previous.ApprovalMode
+		}
 	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// Provider-owned defaults stay implicit so future Claude defaults still apply.
@@ -3269,6 +3277,9 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
+	if controller.handoffActive() {
+		return domain.ConversationSettings{}, ErrControllerHandoff
+	}
 	if controller.approvalBlocked {
 		return domain.ConversationSettings{}, ErrApprovalUnconfirmed
 	}

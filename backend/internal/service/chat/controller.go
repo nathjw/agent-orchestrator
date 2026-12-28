@@ -2647,6 +2647,11 @@ func (c *Controller) BeginHandoff(
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if c.approvalBlocked {
+		return ErrApprovalUnconfirmed
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
