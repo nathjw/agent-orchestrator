@@ -46,11 +46,11 @@ export function chatSelection(settings: ChatSettings, options: Options) {
 }
 
 export function openingBody(id: string, prompt: string, settings: ChatSettings, options: Options): StandaloneBody {
-	const { login, issue } = chatSelection(settings, options);
+	const { selected, login, issue } = chatSelection(settings, options);
 	if (issue || !prompt.trim() || typeof settings.useMemories !== "boolean") throw new HostError("getStandaloneLaunch", 409);
 	return {
 		clientRequestId: id, prompt, displayName: prompt.trim().slice(0, 100).replace(/[\uD800-\uDBFF]$/, ""), harness: options.worker,
-		model: settings.model || undefined, effort: settings.effort || undefined,
+		model: selected?.id, effort: settings.effort || undefined,
 		...(login && (login.signedIn ? { accountId: login.id } : { expectedDefaultAccountId: login.id })),
 		useMemories: settings.useMemories, expectedMemoryKey: settings.useMemories ? options.memory.key : undefined,
 	};

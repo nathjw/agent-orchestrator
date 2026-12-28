@@ -167,10 +167,13 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 			}
 		} catch (cause) {
 			if (signal.aborted || client.signal.aborted) return;
-			if (submitted && cause instanceof HostError && cause.body?.code === "CLIENT_REQUEST_CONFLICT") {
+			const code = cause instanceof HostError ? cause.body?.code : undefined;
+			// A failed first turn can leave a terminated worker holding this request ID.
+			const reserved = code === "SPAWN_DELIVER_PROMPT_FAILED" || needsReceipt(cause);
+			if (submitted && code === "CLIENT_REQUEST_CONFLICT") {
 				const saved = currentAttempt();
 				if (saved) remember({ ...saved, conflict: true });
-			} else if (submitted && !attempt && !needsReceipt(cause)) {
+			} else if (submitted && !attempt && !reserved) {
 				remember(undefined);
 				config.refresh();
 			}

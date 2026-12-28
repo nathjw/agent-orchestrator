@@ -5,7 +5,7 @@ import type { NativePort } from "./bridge";
 import { PairedClient, type StandaloneBody } from "./client";
 import { ProjectHome } from "./ProjectHome";
 import { Workspace } from "./Workspace";
-import { header, menu } from "./test/navigation";
+import { header, menu, more } from "./test/navigation";
 import { full, phone } from "./test/setup";
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -19,7 +19,8 @@ function paired(handle = "north") {
 	const host = { handle, label: handle, status: "ONLINE" as const, address: "https://example.invalid" };
 	const scope = { handle, generation: "1" };
 	const state = { writes: [] as StandaloneBody[], operations: [] as string[], opened: false, legacy: false,
-		committed: "", hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
+		committed: "", reserved: "", failDelivery: false, defaultModel: "",
+		hold: false, incomplete: false, wrongId: false, ready: true, source: "host", session: { ...row },
 		release: () => {}, receiptSupport: true, login: false, saved: false };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
@@ -36,17 +37,22 @@ function paired(handle = "north") {
 			case "getAgentReadiness":
 			case "ensureAgentReadiness": return reply({ agents: [{ id: "codex", installation: { state: "installed" },
 				authentication: { state: "unknown" }, effectiveReadiness: state.ready ? "ready" : "not_ready" }] });
-			case "getAgentModels": return reply({ agentId: "codex", models: [] });
+			case "getAgentModels": return reply({ agentId: "codex", models: state.defaultModel ? [
+				{ id: state.defaultModel, label: state.defaultModel, isDefault: true, efforts: ["high"] }] : [] });
 			case "listAgentAccounts": return reply({ accounts: state.login ? [
 				{ id: "device", provider: "codex", device: true, default: true, loggedIn: true, signedIn: false }] : [] });
 			case "getStandaloneReceipt": {
 				if (!state.receiptSupport) return reply({}, 501);
-				if (state.incomplete) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
+				if (state.incomplete || state.reserved === args.clientRequestId) return reply({ code: "CLIENT_REQUEST_INCOMPLETE" }, 409);
 				return reply({ clientRequestId: state.wrongId ? "other" : args.clientRequestId, projectId: "",
 					sessionId: state.committed === args.clientRequestId ? row.id : "" });
 			}
 			case "spawnStandalone":
 				state.writes.push(args.body);
+				if (state.failDelivery) {
+					state.reserved = args.body.clientRequestId;
+					return reply({ code: "SPAWN_DELIVER_PROMPT_FAILED" }, 409);
+				}
 				state.saved = Object.values(phone.get(handle) ?? {}).some(value => JSON.parse(value)?.body?.clientRequestId === args.body.clientRequestId);
 				state.release = () => { state.committed = args.body.clientRequestId; reply({ session: row }, 201); };
 				if (state.hold) return;
@@ -93,6 +99,7 @@ it("checks exact receipts, retries only an identical upload and never creates a 
 	expect(state.saved).toBe(true);
 	expect(state.writes[0]).toMatchObject({ prompt: "Same title", expectedDefaultAccountId: "device", useMemories: true });
 	expect(state.writes[0]).not.toHaveProperty("projectId");
+	expect(state.writes[0]).not.toHaveProperty("model");
 	write("Changed");
 	expect(button("Retry first message")).toBeDisabled();
 	write("Same title");
@@ -105,6 +112,75 @@ it("checks exact receipts, retries only an identical upload and never creates a 
 	await waitFor(() => expect(state.opened).toBe(true));
 	expect(state.writes).toHaveLength(2);
 	expect(state.operations.filter(op => /^(send|create|spawnSession|stage|getTask|listTaskGroups)/.test(op))).toEqual([]);
+});
+
+it("recovers a reserved ID after a rejected first turn without resending on restoration or separation", async () => {
+	const { state, view } = paired();
+	state.failDelivery = true;
+	const first = render(view);
+	await compose("Keep this message");
+	await send();
+	await screen.findByText(/hasn’t finished/);
+	expect(button("Retry first message")).toBeDisabled();
+	first.unmount();
+	state.failDelivery = false;
+	render(view);
+	fireEvent.click(button("General Chat"));
+	header("New chat");
+	fireEvent.click(await screen.findByRole("button", { name: "Prepare separate draft" }));
+	fireEvent.click(button("Prepare draft"));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(field()).toHaveValue("Keep this message");
+	expect(state.writes).toHaveLength(1);
+	await send();
+	await waitFor(() => expect(state.writes).toHaveLength(2));
+	expect(state.writes[1].clientRequestId).not.toBe(state.reserved);
+	expect(state.writes[1].prompt).toBe("Keep this message");
+});
+
+it("sends the concrete default model without touching the picker", async () => {
+	const { state, view } = paired();
+	state.defaultModel = "atlas";
+	render(view);
+	await compose();
+	await send();
+	await waitFor(() => expect(state.writes).toHaveLength(1));
+	expect(state.writes[0].model).toBe("atlas");
+});
+
+it("stops before launch if the displayed default model changes, even with compatible effort", async () => {
+	const { state, view } = paired();
+	state.defaultModel = "atlas";
+	render(view);
+	await compose();
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	header("Chat settings");
+	expect(screen.getByLabelText("Model")).toHaveDisplayValue("Default · atlas");
+	fireEvent.change(screen.getByLabelText("Effort"), { target: { value: "high" } });
+	await back();
+	state.defaultModel = "stream";
+	await send();
+	await screen.findByText(/Launch settings changed/);
+	expect(state.writes).toHaveLength(0);
+	expect(field()).toHaveValue("Same title");
+	await send();
+	await waitFor(() => expect(state.writes).toHaveLength(1));
+	expect(state.writes[0]).toMatchObject({ model: "stream", effort: "high" });
+});
+
+it("exposes readiness feedback and the intact draft after sending from the expanded editor", async () => {
+	const { state, view } = paired();
+	state.ready = false;
+	render(view);
+	await compose("Keep writing");
+	more("Expand reply");
+	expect(screen.getByRole("dialog", { name: /^Write reply/ })).toBeVisible();
+	await send();
+	expect(await screen.findByText(/Check installation/)).toBeVisible();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(field()).toHaveValue("Keep writing");
+	expect(button("Refresh settings")).toBeVisible();
+	expect(state.writes).toHaveLength(0);
 });
 
 it("keeps two hosts and edited drafts apart across navigation and a late acknowledgement", async () => {

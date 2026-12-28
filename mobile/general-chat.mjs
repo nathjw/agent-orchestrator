@@ -9,6 +9,7 @@ export function generalHost() {
 		const ok = body => { reply({ status: 200, body }); return true; };
 		if (op === "listSessions" && args.project === "" && !sessionStorage.delayTasks)
 			return ok({ sessions: rows.map(r => r.session) });
+		if (op === "ensureAgentReadiness" && window.refuseReady) return ok({ agents: [] });
 		if (op === "listAgentAccounts") return ok({ accounts: [{ id: "test-1", provider: "codex", signedIn: true }] });
 		if (op === "getStandaloneLaunch") {
 			return ok({ worker: args.worker, chatHarnesses: ["codex", "claude-code"],
@@ -92,6 +93,19 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await target(button("Attach files"));
 	assert.equal(await first.evaluate(el => getComputedStyle(el).fontSize), "16px");
 	await capture("general-writing");
+	await page.evaluate(() => { window.refuseReady = true; });
+	await button("More").tap();
+	await button("Expand reply").tap();
+	await page.getByRole("dialog", { name: /^Write reply/ }).waitFor();
+	await send.tap();
+	const reason = page.getByRole("status").filter({ hasText: "Check installation" });
+	await reason.waitFor();
+	assert.equal(await page.getByRole("dialog").count(), 0);
+	assert.ok(await reason.evaluate(el => el.getBoundingClientRect().top >= 0 &&
+		el.getBoundingClientRect().bottom <= el.parentElement.getBoundingClientRect().bottom));
+	assert.equal(await first.inputValue(), "Compare the routes\nCheck access after heavy rain.");
+	assert.equal(await page.evaluate(() => window.openings.length), 0);
+	await page.evaluate(() => { window.refuseReady = false; });
 	await button("Chat settings").tap();
 	await page.getByLabel("Agent", { exact: true }).selectOption("claude-code");
 	await page.getByText("Claude Code uses its own memories.").waitFor();

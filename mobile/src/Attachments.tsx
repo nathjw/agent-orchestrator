@@ -255,7 +255,11 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		!prompt.trim() && (!!opening || !files.length);
 	async function send(checkReceipt = false) {
 		if (opening) {
-			if (!blocked) opening.send();
+			if (!blocked) {
+				// Launch status and receipt recovery are in the inline editor.
+				expand(false);
+				opening.send();
+			}
 			return;
 		}
 		const recovery = checkReceipt ? guidance : undefined;
