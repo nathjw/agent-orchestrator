@@ -80,7 +80,15 @@ type policyDriver struct {
 	changes             []string
 	missingConfirmation bool
 	rejectRestore       bool
+	mismatchRestore     bool
 	loseAck             bool
+	actualMode          string
+	compactions         int
+}
+
+func (d *policyDriver) Compact(context.Context) (ports.ChatCompactionResult, error) {
+	d.compactions++
+	return ports.ChatCompactionResult{}, nil
 }
 
 func (d *policyDriver) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
@@ -88,9 +96,17 @@ func (d *policyDriver) ListConfigOptions(context.Context) ([]ports.ChatConfigOpt
 }
 func (d *policyDriver) SetConfigOption(ctx context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
 	d.changes = append(d.changes, id+"="+value.Select)
+	if d.mismatchRestore && value.Select == "default" {
+		return d.ListConfigOptions(ctx)
+	}
 	if d.rejectRestore && value.Select == "default" {
 		return nil, errors.New("refused restore")
 	}
+	if id == "model" {
+		d.options[0].Current = value
+		return d.ListConfigOptions(ctx)
+	}
+	d.actualMode = value.Select
 	d.options[1].Current = value
 	if d.missingConfirmation && value.Select == "bypassPermissions" {
 		return d.options[:1], nil
@@ -309,22 +325,35 @@ type reconnectedPolicyDriver struct{ *policyDriver }
 
 func (*reconnectedPolicyDriver) ReconnectedLive() bool { return true }
 
-type failedPolicyStore struct{ chat.Store }
+type failedPolicyStore struct {
+	chat.Store
+	failed       bool
+	rejectMarker bool
+}
 
-func (s failedPolicyStore) SetConversationSettings(ctx context.Context, id string, next domain.ConversationSettings, now time.Time) error {
-	if next.ApprovalMode == "bypass-permissions" {
+func (s *failedPolicyStore) SetConversationPermissionPending(ctx context.Context, id string, harness domain.AgentHarness, pending bool) error {
+	if pending && s.rejectMarker {
+		return errors.New("pending permission not saved")
+	}
+	return s.Store.SetConversationPermissionPending(ctx, id, harness, pending)
+}
+
+func (s *failedPolicyStore) SetConversationSettings(ctx context.Context, id string, next domain.ConversationSettings, now time.Time) error {
+	if !s.failed && next.ApprovalMode == "bypass-permissions" {
+		s.failed = true
 		return errors.New("settings not saved")
 	}
 	return s.Store.SetConversationSettings(ctx, id, next, now)
 }
 
 func TestAndroidApprovalProviderFailure(t *testing.T) {
-	for _, reason := range []string{"persistence", "cancelled", "unconfirmed", "restore rejected"} {
+	for _, reason := range []string{"marker rejected", "persistence", "cancelled", "unconfirmed", "restore rejected", "restore mismatch"} {
 		t.Run(reason, func(t *testing.T) {
 			ctx := t.Context()
 			d := &policyDriver{
 				fakeConversation: newFakeConversation(), loseAck: reason == "cancelled",
-				rejectRestore: reason == "restore rejected", missingConfirmation: reason == "unconfirmed",
+				rejectRestore: reason == "restore rejected", mismatchRestore: reason == "restore mismatch",
+				missingConfirmation: reason == "unconfirmed",
 				options: []ports.ChatConfigOption{
 					{ID: "model", Type: "select"},
 					{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
@@ -333,8 +362,11 @@ func TestAndroidApprovalProviderFailure(t *testing.T) {
 			}
 			caps := productionCaps()
 			caps[ports.ChatCapabilityConfigOptions] = true
+			caps[ports.ChatCapabilityCompaction] = true
 			d.setCapabilities(caps)
-			h := newHarnessWithConversationAndStoreForHarness(t, d, func(st *sqlite.Store) chat.Store { return failedPolicyStore{st} }, domain.HarnessClaudeCode)
+			h := newHarnessWithConversationAndStoreForHarness(t, d, func(st *sqlite.Store) chat.Store {
+				return &failedPolicyStore{Store: st, rejectMarker: reason == "marker rejected"}
+			}, domain.HarnessClaudeCode)
 			if _, err := h.svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ApprovalMode: "default"}); err != nil {
 				t.Fatal(err)
 			}
@@ -342,21 +374,48 @@ func TestAndroidApprovalProviderFailure(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := h.svc.ApprovalPolicy(ctx, testSession, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "bypassPermissions"}); err == nil {
-				t.Fatal("acknowledged unsuccessful change")
+			_, changeErr := h.svc.ApprovalPolicy(ctx, testSession, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "bypassPermissions"})
+			blocked := d.rejectRestore || d.mismatchRestore
+			if changeErr == nil || errors.Is(changeErr, chat.ErrApprovalUnconfirmed) != blocked || d.mismatchRestore && !errors.Is(changeErr, chat.ErrApprovalChanged) {
+				t.Fatalf("unexpected change result: %v", changeErr)
 			}
 			if h.ctrl.Settings().ApprovalMode != "default" || len(d.sentMessages()) != 0 {
 				t.Fatal("unexpected policy or prompt")
 			}
+			if reason == "marker rejected" && len(d.changes) != 0 {
+				t.Fatalf("changed provider before recording pending permission: %+v", d.changes)
+			}
+			pending, err := h.st.ConversationPermissionPending(ctx, view.ConversationID, domain.HarnessClaudeCode)
+			if err != nil || pending != blocked {
+				t.Fatalf("pending after failure: %v %v", pending, err)
+			}
 			_, err = h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "next"})
-			if d.rejectRestore {
+			if blocked {
 				if !errors.Is(err, chat.ErrApprovalUnconfirmed) || len(d.sentMessages()) != 0 {
 					t.Fatalf("dispatched with unconfirmed mode %v", err)
 				}
-				// The persistent host can outlive this controller. It still
-				// advertises bypass even though the durable mode is Default.
+				if _, err := h.ctrl.Compact(ctx); !errors.Is(err, chat.ErrApprovalUnconfirmed) || d.compactions != 0 {
+					t.Errorf("compactions %d while blocked: %v", d.compactions, err)
+				}
+				if _, err := h.svc.ApprovalPolicy(ctx, testSession, nil); !errors.Is(err, chat.ErrApprovalUnconfirmed) {
+					t.Errorf("missing recovery instruction on readback: %v", err)
+				}
+				before := len(d.changes)
+				if _, err := h.svc.SetConfigOption(ctx, testSession, "model", ports.ChatConfigOptionValue{Select: "haiku"}); !errors.Is(err, chat.ErrApprovalUnconfirmed) || len(d.changes) != before {
+					t.Errorf("model edit reached blocked provider: %v %v", d.changes, err)
+				}
 				h.svc.StopAll(ctx)
-				rejoined := &reconnectedPolicyDriver{&policyDriver{fakeConversation: newFakeConversation(), options: d.options}}
+				snap, loadErr := h.st.LoadConversationSnapshot(ctx, view.ConversationID)
+				if loadErr != nil || snap.Conversation.Settings.ApprovalMode != "default" {
+					t.Errorf("model edit persisted grant: %+v %v", snap.Conversation.Settings, loadErr)
+				}
+				// A legacy ACP relay replays the original setup catalog, even
+				// though the surviving agent accepted session/set_mode.
+				cached := slices.Clone(d.options)
+				if d.rejectRestore {
+					cached[1].Current.Select = "default"
+				}
+				rejoined := &reconnectedPolicyDriver{&policyDriver{fakeConversation: newFakeConversation(), options: cached, actualMode: d.actualMode}}
 				rejoined.setCapabilities(caps)
 				next := chat.New(chat.Options{
 					Store: h.st, Sessions: h.st, Reader: fullSnapshotReader(h.st), Log: slog.New(slog.DiscardHandler),
@@ -368,12 +427,24 @@ func TestAndroidApprovalProviderFailure(t *testing.T) {
 				if startErr != nil {
 					t.Fatal(startErr)
 				}
+				if ctrl.Settings().ApprovalMode != "default" || rejoined.actualMode != "bypassPermissions" {
+					t.Errorf("reattached with saved %s, actual %s", ctrl.Settings().ApprovalMode, rejoined.actualMode)
+				}
 				if _, sendErr := ctrl.Send(ctx, ports.ChatUserMessage{Text: "reconnected"}); !errors.Is(sendErr, chat.ErrApprovalUnconfirmed) || len(rejoined.sentMessages()) != 0 {
 					t.Fatalf("live reattach dispatched with bypass: %v", sendErr)
 				}
 				d = rejoined.policyDriver
+				if _, err := next.SetConfigOption(ctx, testSession, "mode", ports.ChatConfigOptionValue{Select: "plan"}); !errors.Is(err, chat.ErrApprovalUnconfirmed) {
+					t.Fatalf("accepted execution mode for recovery: %v", err)
+				}
 				if _, err = next.SetConfigOption(ctx, testSession, "mode", ports.ChatConfigOptionValue{Select: "default"}); err != nil {
 					t.Fatal(err)
+				}
+				if d.actualMode != "default" || !slices.Equal(d.changes, []string{"mode=default"}) {
+					t.Fatalf("recovery trusted stale catalog: %+v", d.changes)
+				}
+				if pending, err := h.st.ConversationPermissionPending(ctx, view.ConversationID, domain.HarnessClaudeCode); err != nil || pending {
+					t.Fatalf("still pending after confirmation: %v %v", pending, err)
 				}
 				_, err = ctrl.Send(ctx, ports.ChatUserMessage{Text: "confirmed"})
 			}

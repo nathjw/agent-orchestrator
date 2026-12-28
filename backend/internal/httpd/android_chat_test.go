@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +34,9 @@ type androidChat struct {
 func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, change *chat.ApprovalChange) (chat.ApprovalPolicy, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if id == "blocked" {
+		return chat.ApprovalPolicy{}, errors.Join(chat.ErrApprovalChanged, chat.ErrApprovalUnconfirmed)
+	}
 	view := chat.ApprovalPolicy{ConversationID: "thread", Harness: domain.HarnessCodex, Revision: strings.Repeat("c", 64), Modes: []domain.PermissionMode{"default", "accept-edits", "auto", "bypass-permissions"}}
 	if a.policy == "" {
 		a.policy = "auto"
@@ -92,6 +96,17 @@ func TestAndroidApprovalContract(t *testing.T) {
 		}
 		if rec.Code == 200 && method == http.MethodPatch && (!strings.Contains(rec.Body.String(), `"model":"river"`) || !strings.Contains(rec.Body.String(), `"approvalMode":"accept-edits"`)) {
 			t.Fatal("lost model or policy")
+		}
+	}
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPatch, "/api/v1/sessions/blocked/conversation/config-options/mode", strings.NewReader(fmt.Sprintf(`{"approvalRevision":"%s","value":"bypassPermissions"}`, strings.Repeat("c", 64)))),
+		httptest.NewRequest(http.MethodGet, "/api/v1/sessions/blocked/conversation/config-options?approvalPolicy=true", nil),
+	} {
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"code":"CHAT_APPROVAL_UNCONFIRMED"`) {
+			t.Errorf("%s recovery: %d %s", req.Method, rec.Code, rec.Body.String())
 		}
 	}
 	if service.policy != "accept-edits" || len(service.messages) != 0 {

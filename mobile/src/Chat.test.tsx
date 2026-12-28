@@ -1981,6 +1981,29 @@ it.each([403, 409, 504])("reconciles policy status %i without a second write or 
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Preserve this draft");
 });
 
+it.each([409, 504])("directs a blocked provider change to Desktop through %i readback and refresh", async status => {
+	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
+	await act(async () => calls[0].respond(200, { approvalPolicy: { ...livePolicy, harness: "claude-code",
+		approvalMode: "default", approvalModes: ["default", "bypass-permissions"] },
+		options: [{ id: "mode", type: "select", currentValue: "default", choices: [
+			{ name: "Default", permissionMode: "default", value: "default" },
+			{ name: "Bypass permissions", permissionMode: "bypass-permissions", value: "bypassPermissions" },
+		] }] }));
+	fireEvent.click(screen.getByRole("radio", { name: /^Bypass permissions/ }));
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	const blocked = { code: "CHAT_APPROVAL_UNCONFIRMED" };
+	await act(async () => calls[1].respond(409, blocked));
+	await act(async () => calls[2].respond(status, status === 409 ? blocked : {}));
+	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	fireEvent.click(button("Refresh"));
+	await act(async () => calls[3].respond(409, blocked));
+	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
+	expect(calls.map(c => c.op)).toEqual(["listSessionConversationConfigOptions", "setSessionConversationConfigOption",
+		"listSessionConversationConfigOptions", "listSessionConversationConfigOptions"]);
+});
+
 it("only changes the mapped permission option and explains the provider model restriction", async () => {
 	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
 	const catalog = (applied: boolean) => ({ approvalPolicy: { ...livePolicy, harness: "claude-code",

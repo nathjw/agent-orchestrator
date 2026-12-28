@@ -44,6 +44,9 @@ func (s *Service) ModelEffort(ctx context.Context, id domain.SessionID, change *
 	}
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
+	if change != nil && c.approvalBlocked {
+		return ModelEffort{}, ErrApprovalUnconfirmed
+	}
 	view, err := c.modelEffort(ctx, record)
 	if err != nil || change == nil {
 		return view, err

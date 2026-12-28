@@ -43,6 +43,11 @@ export function ApprovalSelector({ harness, choices, selected, choose, disabled,
 	</>;
 }
 
+const desktopRecovery = "Confirm permissions in Desktop before sending. Then refresh this policy.";
+function needsDesktop(error: unknown) {
+	return error instanceof HostError && error.body?.code === "CHAT_APPROVAL_UNCONFIRMED";
+}
+
 function known(mode?: string): mode is ApprovalMode {
 	return approvalOrder.some(value => mode === value);
 }
@@ -137,6 +142,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 		void read(client, signal).then(current => {
 			if (signal.aborted || pending.current) return;
 			confirm(current);
+			report(previous => previous === desktopRecovery ? "" : previous);
 			if (uncertain.current) {
 				report("Previous change unconfirmed. Check the current policy before trying again.");
 				uncertain.current = false;
@@ -145,7 +151,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 		}).catch(error => {
 			if (signal.aborted || pending.current) return;
 			confirm(undefined);
-			report(error instanceof HostError && error.unsupported ? "Update this host to change approval policy." :
+			report(needsDesktop(error) ? desktopRecovery : error instanceof HostError && error.unsupported ? "Update this host to change approval policy." :
 				"Couldn’t confirm the policy. Refresh to check again.");
 		});
 		return () => controller.abort();
@@ -168,6 +174,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 		save(true);
 		report("");
 		let problem = "";
+		let blocked = false;
 		try {
 			await chatWrite(client, scope, lead, signal, guard, operation, async checked => {
 				const latest = await checkDestination(client, scope, signal, chat, lead, row);
@@ -179,7 +186,8 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 					body: { approvalRevision, approvalMode: draft.choice.mode } }, checked, signal, posted);
 			});
 		} catch (error) {
-			problem = !uncertain.current || error instanceof HostError && (error.status === 409 || error.failure === "STALE") ?
+			blocked = needsDesktop(error);
+			problem = blocked ? desktopRecovery : !uncertain.current || error instanceof HostError && (error.status === 409 || error.failure === "STALE") ?
 				"Settings or recipient changed. Review your choice." : error instanceof HostError && error.status >= 400 && error.status < 500 ?
 					"The host declined this change." : "Change unconfirmed.";
 		} finally {
@@ -199,10 +207,13 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			if (problem || current.current?.value !== draft.choice.value || current.provider !== view.provider)
 				report(problem || "The agent confirmed a different policy.");
 			else show(false);
-		} catch {
+		} catch (error) {
 			if (!signal.aborted) {
 				confirm(undefined);
-				report("Change unconfirmed. Refresh to check the current policy.");
+				if (blocked || needsDesktop(error)) {
+					uncertain.current = false;
+					report(desktopRecovery);
+				} else report("Change unconfirmed. Refresh to check the current policy.");
 			}
 		} finally {
 			if (!signal.aborted) {

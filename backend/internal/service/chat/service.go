@@ -1150,6 +1150,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
+		if cfg.Harness == domain.HarnessClaudeCode || isOpenCodeHarness(cfg.Harness) {
+			pending, err := s.store.ConversationPermissionPending(ctx, conversation.ID, cfg.Harness)
+			if err != nil {
+				_ = cleanupUnpublishedConversation(conv, false)
+				return nil, fmt.Errorf("check pending provider permission: %w", err)
+			}
+			controller.approvalBlocked = pending
+		}
 	}
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
@@ -1157,7 +1165,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, fmt.Errorf("settle uncertain queued batch: %w", err)
 		}
-		controller.approvalBlocked = controller.reconnectedApprovalUnconfirmed(ctx)
+		controller.approvalBlocked = controller.approvalBlocked || controller.reconnectedApprovalUnconfirmed(ctx)
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
@@ -2993,13 +3001,13 @@ func (s *Service) SetConfigOption(
 	}
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
-	options, err := s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
-	// Only an explicit, confirmed provider selection with a matching
-	// durable policy can release a failed permission restoration.
-	if configID == "mode" && err == nil && permissionConfirmed(options, value.Select, controller.Settings().ApprovalMode) {
-		controller.approvalBlocked = false
+	if controller.approvalBlocked {
+		if configID != "mode" || value.Boolean != nil {
+			return nil, ErrApprovalUnconfirmed
+		}
+		return s.confirmBlockedPermission(ctx, controller, record, value.Select)
 	}
-	return options, err
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
 }
 
 func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.SessionRecord, controller *Controller, configID string, value ports.ChatConfigOptionValue, modelEffortOnly bool) ([]ports.ChatConfigOption, error) {
@@ -3261,6 +3269,9 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
+	if controller.approvalBlocked {
+		return domain.ConversationSettings{}, ErrApprovalUnconfirmed
+	}
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if preserveApproval {

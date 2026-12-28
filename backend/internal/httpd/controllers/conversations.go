@@ -597,6 +597,10 @@ func (c *ConversationsController) approvalPolicy(w http.ResponseWriter, r *http.
 	}
 	id := chi.URLParam(r, "sessionId")
 	view, err := svc.ApprovalPolicy(r.Context(), domain.SessionID(id), change)
+	if errors.Is(err, chatsvc.ErrApprovalUnconfirmed) {
+		writeConversationError(w, r, err)
+		return
+	}
 	if errors.Is(err, chatsvc.ErrReviewerPermissionsFixed) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_REVIEW_PERMISSIONS_FIXED", err.Error(), nil)
 		return

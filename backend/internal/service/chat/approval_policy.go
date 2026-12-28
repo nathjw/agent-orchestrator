@@ -51,6 +51,9 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	}
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
+	if c.approvalBlocked {
+		return ApprovalPolicy{}, ErrApprovalUnconfirmed
+	}
 	view, err := s.approvalPolicy(ctx, c, rec)
 	if err != nil || change == nil {
 		return view, err
@@ -61,7 +64,6 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	if err := s.checkSettingsOwner(ctx, c, rec); err != nil {
 		return ApprovalPolicy{}, err
 	}
-	next := view.Settings
 	mode := domain.PermissionMode(change.Value)
 	if len(view.Options) != 0 {
 		option := view.Options[0]
@@ -75,51 +77,87 @@ func (s *Service) ApprovalPolicy(ctx context.Context, id domain.SessionID, chang
 	if !slices.Contains(view.Modes, mode) || mode == view.Mode {
 		return ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
 	}
-	next.ApprovalMode = mode
 	if change.ConfigID != "" {
-		// A provider setter is immediate. Do not mutate a running agent,
-		// or import model/effort defaults from the returned catalog.
-		option := view.Options[0]
-		config := c.conv.(ports.ChatConfigOptionController)
-		err := setProviderPermission(ctx, config, rec.Harness, change.Value, mode)
-		if err == nil {
-			if isOpenCodeHarness(rec.Harness) {
-				next.OpenCodeMode = change.Value
-			}
-			err = c.SetSettings(ctx, next)
-		}
-		if err != nil {
-			// Even a cancelled setter can have reached the agent. Retain both
-			// locks until the prior selection is verified or dispatch is fenced.
-			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if restoreErr := setProviderPermission(restore, config, rec.Harness, option.Current.Select, view.Mode); restoreErr != nil {
-				c.approvalBlocked = true
-				return ApprovalPolicy{}, errors.Join(ErrApprovalUnconfirmed, err, restoreErr)
-			}
+		if _, err := c.changeProviderPermission(ctx, view, change.Value, mode); err != nil {
 			return ApprovalPolicy{}, err
 		}
-	} else if err := c.SetSettings(ctx, next); err != nil {
-		return ApprovalPolicy{}, err
+	} else {
+		next := view.Settings
+		next.ApprovalMode = mode
+		if err := c.SetSettings(ctx, next); err != nil {
+			return ApprovalPolicy{}, err
+		}
 	}
 	return s.approvalPolicy(ctx, c, rec)
 }
 
-func setProviderPermission(ctx context.Context, config ports.ChatConfigOptionController, harness domain.AgentHarness, value string, mode domain.PermissionMode) error {
-	options, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: value})
-	if err != nil {
-		return err
+// Only an explicit Desktop selection can recover a blocked controller. Even
+// if the cached mode already matches, require a new provider acknowledgement.
+func (s *Service) confirmBlockedPermission(ctx context.Context, c *Controller, rec domain.SessionRecord, value string) ([]ports.ChatConfigOption, error) {
+	view, err := s.approvalPolicy(ctx, c, rec)
+	if err != nil || view.ProviderBusy || len(view.Options) != 1 {
+		return nil, errors.Join(ErrApprovalUnconfirmed, err)
 	}
-	if len(options) == 0 {
-		options, err = config.ListConfigOptions(ctx)
-		if err != nil {
-			return err
+	mode := selectedPermission(view.Options[0], value)
+	if mode == "" {
+		return nil, ErrApprovalUnconfirmed
+	}
+	if err := s.checkSettingsOwner(ctx, c, rec); err != nil {
+		return nil, err
+	}
+	return c.changeProviderPermission(ctx, view, value, mode)
+}
+
+// Both sendMu and configMu are held. The provider can outlive this process,
+// and a legacy ACP relay may replay setup modes instead of the last setter.
+func (c *Controller) changeProviderPermission(ctx context.Context, view ApprovalPolicy, value string, mode domain.PermissionMode) ([]ports.ChatConfigOption, error) {
+	recovering := c.approvalBlocked
+	if err := c.store.SetConversationPermissionPending(ctx, view.ConversationID, c.harness, true); err != nil {
+		return nil, err
+	}
+	c.approvalBlocked = true
+	config := c.conv.(ports.ChatConfigOptionController)
+	options, err := setProviderPermission(ctx, config, c.harness, value, mode)
+	if err == nil {
+		next := view.Settings
+		next.ApprovalMode = mode
+		if isOpenCodeHarness(c.harness) {
+			next.OpenCodeMode = value
+		}
+		err = c.SetSettings(ctx, next)
+	}
+	// Even a cancelled setter can have reached the agent. Restore only a
+	// previously confirmed policy, never the cache of a blocked controller.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err != nil {
+		if recovering {
+			return nil, errors.Join(ErrApprovalUnconfirmed, err)
+		}
+		if _, restoreErr := setProviderPermission(cleanup, config, c.harness, view.Options[0].Current.Select, view.Mode); restoreErr != nil {
+			return nil, errors.Join(ErrApprovalUnconfirmed, err, restoreErr)
 		}
 	}
-	if !permissionConfirmed(permissionConfigOptions(harness, options), value, mode) {
-		return ErrApprovalChanged
+	if clearErr := c.store.SetConversationPermissionPending(cleanup, view.ConversationID, c.harness, false); clearErr != nil {
+		return nil, errors.Join(ErrApprovalUnconfirmed, err, clearErr)
 	}
-	return nil
+	c.approvalBlocked = false
+	if err != nil {
+		return nil, err
+	}
+	return options, nil
+}
+
+func setProviderPermission(ctx context.Context, config ports.ChatConfigOptionController, harness domain.AgentHarness, value string, mode domain.PermissionMode) ([]ports.ChatConfigOption, error) {
+	options, err := config.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: value})
+	if err != nil {
+		return nil, err
+	}
+	options = permissionConfigOptions(harness, options)
+	if !permissionConfirmed(options, value, mode) {
+		return nil, ErrApprovalChanged
+	}
+	return options, nil
 }
 
 func permissionConfirmed(options []ports.ChatConfigOption, value string, mode domain.PermissionMode) bool {
@@ -245,9 +283,6 @@ func (s *Service) approvalPolicy(ctx context.Context, c *Controller, rec domain.
 	// previously selected mode without a confirmed provider selector.
 	if rec.Harness == domain.HarnessClaudeCode && len(view.Options) == 0 && view.Mode != domain.PermissionModeDefault {
 		view.Modes = slices.DeleteFunc(view.Modes, func(m domain.PermissionMode) bool { return m == domain.PermissionModeDefault })
-	}
-	if c.approvalBlocked {
-		view.Mode = ""
 	}
 	if !c.settingsReady(rec, account) {
 		return ApprovalPolicy{}, ErrNoController

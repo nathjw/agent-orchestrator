@@ -94,6 +94,8 @@ type Store interface {
 	AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
+	ConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness) (bool, error)
+	SetConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness, pending bool) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
 	// Usage and rate limits are current state, not timeline entries: each write
@@ -2792,6 +2794,9 @@ func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, e
 
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if c.approvalBlocked {
+		return ports.ChatCompactionResult{}, ErrApprovalUnconfirmed
+	}
 	if c.handoffActive() {
 		return ports.ChatCompactionResult{}, ErrControllerHandoff
 	}
