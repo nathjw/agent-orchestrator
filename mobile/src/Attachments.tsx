@@ -20,7 +20,7 @@ const chatLengthError = "Shorten the message to 100 KiB or less, including file 
 // prompt. Only retire the ID for failures known to precede recording.
 function messageRefused(error: unknown) {
 	return error instanceof HostError && ([401, 403, 413].includes(error.status) ||
-		["INVALID_BODY", "CHAT_MESSAGE_EMPTY", "TASK_AGENT_READ_ONLY", "UPDATE_IN_PROGRESS",
+		["INVALID_BODY", "CHAT_MESSAGE_EMPTY", "CHAT_APPROVAL_UNCONFIRMED", "TASK_AGENT_READ_ONLY", "UPDATE_IN_PROGRESS",
 			"ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"].includes(error.body?.code ?? ""));
 }
 
@@ -58,6 +58,8 @@ function failure(error: unknown, files: FileEntry[] = [], dispatched = false) {
 	if (error instanceof Error && error.message === "STALE_QUOTE" ||
 		error instanceof HostError && ["CHAT_EXCERPT_STALE", "CHAT_EXCERPT_INVALID"].includes(error.body?.code ?? ""))
 		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
+	if (error instanceof HostError && error.body?.code === "CHAT_APPROVAL_UNCONFIRMED")
+		return "Confirm permissions in Desktop before sending. Your draft is saved on this phone.";
 	if (error instanceof HostError && error.body?.code === "TASK_AGENT_READ_ONLY")
 		return "This agent is read-only. Check its status before trying again.";
 	if (error instanceof HostError && error.body?.code === "UPDATE_IN_PROGRESS")

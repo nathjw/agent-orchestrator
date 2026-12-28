@@ -311,6 +311,21 @@ def secondary(emulator):
             return api((Path(scratch) / name).read_text(), "remote-host/devices",
                        {"platform": platform, "name": platform})["token"]
 
+        def check_policy():
+            destination("Tasks")
+            tap(text("Survey creek crossings"))
+            find("reply editor", lambda n: n["class"] == "android.widget.EditText")
+            tap(control("More"))
+            tap(text("Approval policy"))
+            text("Approve for me")
+            tap(find("Ask for approval radio", lambda n: n["class"] == "android.widget.RadioButton" and
+                     "Ask for approval" in (n["text"] + n["content-desc"])))
+            tap(find("apply policy", lambda n: n["text"] == "Apply" and n["enabled"] == "true"))
+            find("reply after Apply", lambda n: n["class"] == "android.widget.EditText")
+            policy = api(desktop, "sessions/lab-1/conversation/config-options?approvalPolicy=true")
+            assert policy["approvalPolicy"]["approvalMode"] == "accept-edits"
+            print("Paired approval policy changed in place with one mutation")
+
         command("second")
         desktop = register("second", "windows")
         reverse = None
@@ -323,6 +338,10 @@ def secondary(emulator):
                 text("Pair a host")
                 pair(reverse, (Path(scratch) / "pairing").read_text())
                 tap(text("Lab 0"))
+                if sys.argv[1:] == ["--policy"]:
+                    check_policy()
+                    command("count", "1")
+                    return
                 destination("Inbox")
                 text("Needs you · 1")
                 text("Workflow decision")
@@ -375,6 +394,10 @@ def secondary(emulator):
                     raise RuntimeError("Queue did not converge")
                 command("count", str(count + 1))
             print("Authenticated two-device attention, start and stop converged with exactly three mutations")
+            if emulator:
+                adb("shell", "wm", "size", "reset")
+                check_policy()
+                command("count", "4")
             if not emulator:
                 child = "sessions/lab-3"
                 lead = "sessions/lab-2"
@@ -586,7 +609,7 @@ def check_upgrade():
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
-if sys.argv[1:] == ["--live"]:
+if sys.argv[1:] in (["--live"], ["--policy"]):
     secondary(True)
     sys.exit(0)
 if upgrade:

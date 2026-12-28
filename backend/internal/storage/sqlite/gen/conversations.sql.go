@@ -596,6 +596,21 @@ func (q *Queries) CancelRevokedWorkflowTurn(ctx context.Context, arg CancelRevok
 	return result.RowsAffected()
 }
 
+const clearConversationPermissionPending = `-- name: ClearConversationPermissionPending :exec
+DELETE FROM conversation_pending_permissions
+WHERE conversation_id = ? AND harness = ?
+`
+
+type ClearConversationPermissionPendingParams struct {
+	ConversationID string
+	Harness        string
+}
+
+func (q *Queries) ClearConversationPermissionPending(ctx context.Context, arg ClearConversationPermissionPendingParams) error {
+	_, err := q.db.ExecContext(ctx, clearConversationPermissionPending, arg.ConversationID, arg.Harness)
+	return err
+}
+
 const completeQueuedConversationBatchMember = `-- name: CompleteQueuedConversationBatchMember :execrows
 UPDATE conversation_turns
 SET state = 'completed',
@@ -725,6 +740,23 @@ func (q *Queries) ConversationActivityExistsForProviderItem(ctx context.Context,
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const conversationPermissionPending = `-- name: ConversationPermissionPending :one
+SELECT COUNT(*) FROM conversation_pending_permissions
+WHERE conversation_id = ? AND harness = ?
+`
+
+type ConversationPermissionPendingParams struct {
+	ConversationID string
+	Harness        string
+}
+
+func (q *Queries) ConversationPermissionPending(ctx context.Context, arg ConversationPermissionPendingParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, conversationPermissionPending, arg.ConversationID, arg.Harness)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const detachSessionConversation = `-- name: DetachSessionConversation :exec
@@ -1775,6 +1807,21 @@ type MarkConversationCompactedParams struct {
 // offset, so a multi-byte character here silently corrupts later queries.
 func (q *Queries) MarkConversationCompacted(ctx context.Context, arg MarkConversationCompactedParams) error {
 	_, err := q.db.ExecContext(ctx, markConversationCompacted, arg.CompactedAt, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const markConversationPermissionPending = `-- name: MarkConversationPermissionPending :exec
+INSERT INTO conversation_pending_permissions (conversation_id, harness)
+VALUES (?, ?) ON CONFLICT (conversation_id, harness) DO NOTHING
+`
+
+type MarkConversationPermissionPendingParams struct {
+	ConversationID string
+	Harness        string
+}
+
+func (q *Queries) MarkConversationPermissionPending(ctx context.Context, arg MarkConversationPermissionPendingParams) error {
+	_, err := q.db.ExecContext(ctx, markConversationPermissionPending, arg.ConversationID, arg.Harness)
 	return err
 }
 

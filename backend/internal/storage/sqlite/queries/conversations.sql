@@ -2332,3 +2332,15 @@ SELECT t.id AS turn_id, m.id AS message_id, m.revision, m.sequence
 FROM conversation_turns t
 JOIN conversation_messages m ON m.turn_id = t.id AND m.role = 'user'
 WHERE t.conversation_id = ? AND t.state = 'queued';
+
+-- name: ConversationPermissionPending :one
+SELECT COUNT(*) FROM conversation_pending_permissions
+WHERE conversation_id = ? AND harness = ?;
+
+-- name: MarkConversationPermissionPending :exec
+INSERT INTO conversation_pending_permissions (conversation_id, harness)
+VALUES (?, ?) ON CONFLICT (conversation_id, harness) DO NOTHING;
+
+-- name: ClearConversationPermissionPending :exec
+DELETE FROM conversation_pending_permissions
+WHERE conversation_id = ? AND harness = ?;

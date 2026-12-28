@@ -94,6 +94,8 @@ type Store interface {
 	AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
+	ConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness) (bool, error)
+	SetConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness, pending bool) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
 
 	// Usage and rate limits are current state, not timeline entries: each write
@@ -253,6 +255,8 @@ type Controller struct {
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
 	configMu sync.Mutex
+	// Written with sendMu and configMu held. Either lock suffices to read.
+	approvalBlocked bool
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
 	unconfirmedEfforts []ports.ChatConfigOption
@@ -1622,6 +1626,9 @@ func (c *Controller) sendLocked(
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if c.approvalBlocked {
+		return domain.ConversationTurn{}, ErrApprovalUnconfirmed
+	}
 	if !c.DispatchGate.Enter() {
 		return domain.ConversationTurn{}, dispatch.ErrPaused
 	}
@@ -1785,6 +1792,9 @@ func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.Conve
 }
 
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+	if c.approvalBlocked {
+		return domain.ConversationTurn{}, ErrApprovalUnconfirmed
+	}
 	if !c.DispatchGate.Enter() {
 		return domain.ConversationTurn{}, dispatch.ErrPaused
 	}
@@ -2441,6 +2451,9 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return nil
 	}
 
+	if c.approvalBlocked {
+		return ErrApprovalUnconfirmed
+	}
 	if pending, err := c.workflowOpeningPending(ctx); err != nil || pending {
 		return err
 	}
@@ -2634,6 +2647,11 @@ func (c *Controller) BeginHandoff(
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	if c.approvalBlocked {
+		return ErrApprovalUnconfirmed
+	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -2781,6 +2799,9 @@ func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, e
 
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if c.approvalBlocked {
+		return ports.ChatCompactionResult{}, ErrApprovalUnconfirmed
+	}
 	if c.handoffActive() {
 		return ports.ChatCompactionResult{}, ErrControllerHandoff
 	}

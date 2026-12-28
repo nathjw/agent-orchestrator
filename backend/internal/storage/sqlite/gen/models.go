@@ -321,6 +321,11 @@ type ConversationMessagesFt struct {
 	Text string
 }
 
+type ConversationPendingPermission struct {
+	ConversationID string
+	Harness        string
+}
+
 type ConversationProviderEvent struct {
 	ID              int64
 	ConversationID  string

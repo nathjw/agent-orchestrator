@@ -1150,6 +1150,14 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
+		if cfg.Harness == domain.HarnessClaudeCode || isOpenCodeHarness(cfg.Harness) {
+			pending, err := s.store.ConversationPermissionPending(ctx, conversation.ID, cfg.Harness)
+			if err != nil {
+				_ = cleanupUnpublishedConversation(conv, false)
+				return nil, fmt.Errorf("check pending provider permission: %w", err)
+			}
+			controller.approvalBlocked = pending
+		}
 	}
 	var commitProviderHistory func(context.Context) error
 	if liveReconnect {
@@ -1157,6 +1165,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, fmt.Errorf("settle uncertain queued batch: %w", err)
 		}
+		controller.approvalBlocked = controller.approvalBlocked || controller.reconnectedApprovalUnconfirmed(ctx)
 		providerTurnID := controller.restoreLiveTurnOwnership(liveRows.Turns)
 		if activator, ok := conv.(ports.ChatLiveReconnectActivator); ok {
 			if err := activator.ActivateLiveReconnect(ctx, providerTurnID); err != nil {
@@ -2964,8 +2973,10 @@ func (s *Service) ConfigOptions(ctx context.Context, id domain.SessionID) ([]por
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
 	}
+	controller.configMu.Lock()
+	defer controller.configMu.Unlock()
 	options, err := configurer.ListConfigOptions(ctx)
-	return permissionConfigOptions(record.Harness, options), err
+	return controller.displayConfigOptions(permissionConfigOptions(record.Harness, options)), err
 }
 
 // SetConfigOption applies one provider-advertised value and returns the complete
@@ -2986,8 +2997,21 @@ func (s *Service) SetConfigOption(
 		return nil, err
 	}
 	defer release()
+	if configID == "mode" {
+		controller.sendMu.Lock()
+		defer controller.sendMu.Unlock()
+	}
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
+	if controller.handoffActive() {
+		return nil, ErrControllerHandoff
+	}
+	if controller.approvalBlocked {
+		if configID != "mode" || value.Boolean != nil {
+			return nil, ErrApprovalUnconfirmed
+		}
+		return s.confirmBlockedPermission(ctx, controller, record, value.Select)
+	}
 	return s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
 }
 
@@ -3040,6 +3064,11 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 	// must not clear the user's choice when a thread preference changes.
 	if !modelEffortOnly && (record.Harness != domain.HarnessCodex || configID != "daybreak") {
 		settings, _ = settingsFromConfigOptions(previous, options)
+		// A legacy ACP relay can replay the setup mode on reattachment.
+		// Only a mode selection may replace the explicit dispatch policy.
+		if configID != "mode" {
+			settings.ApprovalMode = previous.ApprovalMode
+		}
 	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// Provider-owned defaults stay implicit so future Claude defaults still apply.
@@ -3070,7 +3099,7 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 		// The provider accepted the model but did not confirm its new effort list.
 		return nil, ErrModelEffortChanged
 	}
-	return options, nil
+	return controller.displayConfigOptions(options), nil
 }
 
 func isOpenCodeHarness(harness domain.AgentHarness) bool {
@@ -3214,6 +3243,16 @@ func (s *Service) SetTurnSettings(
 	id domain.SessionID,
 	settings domain.ConversationSettings,
 ) (domain.ConversationSettings, error) {
+	return s.updateTurnSettings(ctx, id, settings, false)
+}
+
+// SetTurnSettingsPreservingApproval accepts Desktop edits based on an older
+// snapshot without reapplying the snapshot's policy over a later phone choice.
+func (s *Service) SetTurnSettingsPreservingApproval(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	return s.updateTurnSettings(ctx, id, settings, true)
+}
+
+func (s *Service) updateTurnSettings(ctx context.Context, id domain.SessionID, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return domain.ConversationSettings{}, err
 	}
@@ -3222,7 +3261,7 @@ func (s *Service) SetTurnSettings(
 		return domain.ConversationSettings{}, err
 	}
 	defer release()
-	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings)
+	return s.setTurnSettings(ctx, controller, domain.SessionConversationOwner(id), settings, preserveApproval)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -3234,14 +3273,23 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	return s.setTurnSettings(ctx, controller, owner, settings)
+	return s.setTurnSettings(ctx, controller, owner, settings, false)
 }
 
-func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
+	if controller.handoffActive() {
+		return domain.ConversationSettings{}, ErrControllerHandoff
+	}
+	if controller.approvalBlocked {
+		return domain.ConversationSettings{}, ErrApprovalUnconfirmed
+	}
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
+	if preserveApproval {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode != previous.ApprovalMode {
 		return domain.ConversationSettings{}, ErrReviewerPermissionsFixed
 	}

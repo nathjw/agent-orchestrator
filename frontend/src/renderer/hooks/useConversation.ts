@@ -1081,20 +1081,23 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 				pages: current.pages.map((page, index) => index === 0 ? { ...page, settings } : page),
 			} : current,
 		);
+	type SettingsPick = { targetSessionId: string; settings: TurnSettings; picked?: keyof TurnSettings };
 	const chooseSettings = useMutation({
 		// Shown at once, so the next pick builds on this one rather than on the saved settings.
-		onMutate: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
+		onMutate: async ({ targetSessionId, settings }: SettingsPick) => {
 			await queryClient.cancelQueries({ queryKey: conversationQueryKey(targetSessionId, hostId) });
 			setSnapshotSettings(targetSessionId, settings);
 			return { write: ++settingsWrites.current.latest };
 		},
-		mutationFn: async ({ targetSessionId, settings }: { targetSessionId: string; settings: TurnSettings }) => {
+		mutationFn: async ({ targetSessionId, settings, picked }: SettingsPick) => {
 			const write = settingsWrites.current.queue.then(async () => {
 				const { data, error } = await clientForSessionHost(hostId).PATCH(
 					"/api/v1/sessions/{sessionId}/conversation/settings",
 					{
 						params: { path: { sessionId: targetSessionId } },
-						body: settings,
+						// Only a pick in the permission menu owns the policy. Other picks
+						// may have been queued before a phone changed the same chat.
+						body: picked === "approvalMode" ? settings : { ...settings, preserveApprovalMode: true },
 						// Later picks wait behind this one, so it must not hang forever.
 						signal: AbortSignal.timeout(CONFIG_OPTION_WRITE_TIMEOUT_MS),
 					},
@@ -1440,7 +1443,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 		resumeOpenElsewhere: resumeOpenElsewhere(resume.error),
 		compact: () => compact.mutateAsync(),
 		choosingSettings: chooseSettings.isPending && chooseSettings.variables?.targetSessionId === sessionId,
-		chooseSettings: (settings: TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings }),
+		chooseSettings: (settings: TurnSettings, picked?: keyof TurnSettings) => chooseSettings.mutate({ targetSessionId: sessionId as string, settings, picked }),
 		/** Saves settings the agent only reads when it starts, then restarts it. The conversation is resumed, not replaced. */
 		chooseStartSettings: async (settings: TurnSettings) => {
 			await chooseSettings.mutateAsync({ targetSessionId: sessionId as string, settings });

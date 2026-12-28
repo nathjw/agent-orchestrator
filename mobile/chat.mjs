@@ -64,9 +64,19 @@ export function chatHost(screens) {
 		}
 		last.streaming = true;
 	};
-	const settings = { model: "atlas", reasoningEffort: "high" };
+	const settings = { model: "atlas", reasoningEffort: "high", approvalMode: "auto" };
+	window.policyWrites = [];
 	window.modelWrites = [];
 	window.chatReply = (op, args) => {
+		if (op === "listSessionConversationConfigOptions") return { options: [], approvalPolicy: {
+			sessionId: args.sessionId, harness: "codex", conversationId: "field", providerBusy: false,
+			revision: "d".repeat(64), approvalMode: settings.approvalMode, approvalModes: ["default", "accept-edits", "auto", "bypass-permissions"],
+		} };
+		if (op === "setSessionConversationTurnSettings") {
+			window.policyWrites.push(args);
+			settings.approvalMode = args.body.approvalMode;
+			return settings;
+		}
 		if (op === "getSessionConversationModelEffort" || op === "changeSessionConversationModelEffort") {
 			if (args.body) {
 				window.modelWrites.push(args);
@@ -170,8 +180,50 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	const top = await pane.evaluate(el => el.scrollTop);
 	await button("More").tap();
 	if (!before) await button(/Model & effort.*Atlas.*High/).waitFor();
+	if (!before) await button(/Approval policy.*Approve for me/).waitFor();
 	await capture("model-menu-" + (before ? "before" : "after"));
 	if (before) { await back(); await jump.tap(); return; }
+	const policy = page.getByRole("dialog", { name: "Approval policy" });
+	await button(/Approval policy.*Approve for me/).tap();
+	const radio = name => policy.getByRole("radio", { name });
+	assert.ok(await radio(/^Approve for me/).isChecked());
+	assert.ok(await button("Apply").isDisabled());
+	await capture("policy-cover");
+	await radio(/^Full access/).tap();
+	await radio(/^Ask for approval/).tap();
+	await page.evaluate(() => window.burstEvents());
+	await resize(692, 716);
+	assert.ok(await radio(/^Ask for approval/).isChecked());
+	await policy.getByText(/Applied.*Approve for me/).waitFor();
+	await capture("policy-inner");
+	for (const width of [692, 351]) {
+		await resize(width, 420, 1.4);
+		await radio(/^Ask for approval/).scrollIntoViewIfNeeded();
+		await settle(page);
+		const box = await button("Apply").boundingBox();
+		assert.ok(box.height >= 48 && box.y + box.height <= 420);
+		assert.ok(await policy.evaluate(el => el.scrollWidth <= el.clientWidth &&
+			[...el.querySelectorAll("label")].every(row => row.offsetHeight >= 48)));
+		await capture("policy-keyboard-" + width);
+	}
+	await resize(351, 758);
+	await back();
+	assert.ok(await editor.evaluate(el => document.activeElement === el));
+	assert.deepEqual(await selection(), saved);
+	assert.deepEqual(await page.evaluate(() => window.policyWrites), []);
+	await button("More").tap();
+	await button(/Approval policy.*Approve for me/).tap();
+	await radio(/^Ask for approval/).tap();
+	await button("Apply").tap();
+	await policy.waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.policyWrites), [
+		{ sessionId: "river-200", body: { approvalRevision: "d".repeat(64), approvalMode: "accept-edits" } },
+	]);
+	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);
+	assert.deepEqual(await selection(), saved);
+	await button("More").tap();
+	await button(/Approval policy.*Ask for approval/).waitFor();
+	await capture("policy-applied");
 	await menu.tap();
 	await dialog.getByText(/Linux lab.*river-200/).waitFor();
 	await reach(model, effort, button("Cancel"), button("Apply"));
@@ -493,6 +545,11 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await back();
 	await button("Attach files").click();
 	await button(/2 files/).waitFor();
+	await button("More").tap();
+	await button(/Approval policy.*Approve for me/).tap();
+	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+	await button("Apply").tap();
+	await page.getByRole("dialog", { name: "Approval policy" }).waitFor({ state: "hidden" });
 	await button("More").tap();
 	await button(/Model & effort.*Atlas.*High/).tap();
 	await page.getByRole("combobox", { name: "Effort" }).selectOption("low");

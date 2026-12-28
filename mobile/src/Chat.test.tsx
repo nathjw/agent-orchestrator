@@ -27,7 +27,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
-	const state = { chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+	const state = { policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
@@ -39,7 +39,9 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			const data = JSON.stringify({ ...request, status, body, failure });
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
-		if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
+		if (state.policy && request.op === "getSessionConversationModelEffort") respond(501, {});
+		else if (!state.policy && request.op === "listSessionConversationConfigOptions") respond(501, {});
+		else if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
 		else if (request.op === "getSession") respond(state.sessionStatus, { session: state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
@@ -370,6 +372,39 @@ it("reconciles the original ID when a 400 follows a durable enqueue", async () =
 	expect(screen.getAllByText("Check the crossing")).toHaveLength(1);
 	expect(state.saved).not.toContain("intentId");
 	expect(calls.map(call => call.op)).toEqual(["sendSessionConversationMessage"]);
+});
+
+it.each(["fresh", "retry", "edited"])("keeps the reopened draft after a permission refusal (%s)", async kind => {
+	const prior = kind !== "fresh";
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Check the crossing");
+	if (prior) {
+		fireEvent.click(button("Send message"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		await act(async () => calls[0].respond(504, {}));
+	}
+	app.unmount();
+	client.close();
+	render(view(connect()));
+	expect(await screen.findByLabelText(/^Message Codex/)).toHaveValue("Check the crossing");
+	const prompt = kind === "edited" ? "Check a different crossing" : "Check the crossing";
+	if (kind === "edited") text(prompt);
+	const send = button("Send message");
+	await waitFor(() => expect(send).toBeEnabled());
+	fireEvent.click(send);
+	await waitFor(() => expect(calls).toHaveLength(prior ? 2 : 1));
+	await act(async () => calls.at(-1)!.respond(409, { code: "CHAT_APPROVAL_UNCONFIRMED" }));
+	expect(screen.getByRole("alert")).toHaveTextContent("Confirm permissions in Desktop");
+	expect(screen.getByRole("alert")).not.toHaveTextContent("Delivery uncertain");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue(prompt);
+	if (prior) {
+		if (kind === "edited") expect(state.saved).not.toContain(calls[1].args.clientMessageId);
+		else expect(calls[1].args.clientMessageId).toBe(calls[0].args.clientMessageId);
+		expect(state.saved).toContain(calls[0].args.clientMessageId);
+	} else expect(state.saved).not.toContain("intentId");
 });
 
 it("reuses an ambiguous message ID on manual retry but clears a known intake refusal", async () => {
@@ -1348,7 +1383,7 @@ it("keeps the live thread usable when an off-page prompt exceeds every page size
 	await screen.findByText("Live answer");
 	expect(sizes).toEqual([12, 4, 1]);
 	text("Independent draft");
-	expect(button("Queue message")).toBeEnabled();
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: /^Show 2 queued/ }));
 	expect(screen.getByText(/Queue details unverified/)).toBeVisible();
 	expect(screen.queryByRole("button", { name: /^Steer/ })).toBeNull();
@@ -1935,4 +1970,153 @@ it("coalesces link taps and refuses a child whose lead is missing", async () => 
 		.toEqual([{ sessionId: "child" }, { sessionId: "missing" }]);
 	expect(screen.queryByRole("dialog")).toBeNull();
 	client.close();
+});
+
+const livePolicy = {
+	sessionId: "one", conversationId: "main", harness: "codex", approvalMode: "auto",
+	approvalModes: ["default", "accept-edits", "auto", "bypass-permissions"], revision: "c".repeat(64), providerBusy: false,
+};
+async function policyFixture(recipient = row) {
+	const f = fixture(undefined, recipient);
+	f.state.policy = true;
+	f.state.chat.harness = recipient.harness;
+	const client = f.connect();
+	const app = render(f.view(client));
+	await screen.findByText("First reply");
+	fireEvent.change(screen.getByLabelText(/^Message /), { target: { value: "Preserve this draft" } });
+	fireEvent.click(button("More"));
+	fireEvent.click(button(/^Approval policy/));
+	return { ...f, app, client };
+}
+
+it.each([403, 409, 504])("reconciles policy status %i without a second write or message", async status => {
+	const { calls } = await policyFixture();
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: livePolicy }));
+	const ask = screen.getByRole("radio", { name: /^Ask for approval/ });
+	fireEvent.click(ask);
+	fireEvent.click(button("Apply"));
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1]).toMatchObject({ op: "setSessionConversationTurnSettings",
+		args: { sessionId: "one", body: { approvalRevision: livePolicy.revision, approvalMode: "accept-edits" } } });
+	expect(screen.getByText("Approve for me", { selector: "bdi" })).toBeVisible();
+	expect(ask).toBeDisabled();
+	await act(async () => calls[1].respond(status, {}));
+	await act(async () => calls[2].respond(200, { options: [], approvalPolicy: {
+		...livePolicy, approvalMode: status === 504 ? "accept-edits" : "auto",
+	} }));
+	expect(screen.getByText(status === 504 ? /Change unconfirmed/ : status === 409 ? /recipient changed/ : /declined/)).toBeVisible();
+	expect(ask.matches(":checked")).toBe(status === 504);
+	expect(button("Apply")).toBeDisabled();
+	expect(calls.map(c => c.op)).toEqual(["listSessionConversationConfigOptions", "setSessionConversationTurnSettings",
+		"listSessionConversationConfigOptions"]);
+	fireEvent.click(button("Cancel"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Preserve this draft");
+});
+
+it.each([409, 504])("directs a blocked provider change to Desktop through %i readback and refresh", async status => {
+	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
+	await act(async () => calls[0].respond(200, { approvalPolicy: { ...livePolicy, harness: "claude-code",
+		approvalMode: "default", approvalModes: ["default", "bypass-permissions"] },
+		options: [{ id: "mode", type: "select", currentValue: "default", choices: [
+			{ name: "Default", permissionMode: "default", value: "default" },
+			{ name: "Bypass permissions", permissionMode: "bypass-permissions", value: "bypassPermissions" },
+		] }] }));
+	fireEvent.click(screen.getByRole("radio", { name: /^Bypass permissions/ }));
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	const blocked = { code: "CHAT_APPROVAL_UNCONFIRMED" };
+	await act(async () => calls[1].respond(409, blocked));
+	await act(async () => calls[2].respond(status, status === 409 ? blocked : {}));
+	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	fireEvent.click(button("Refresh"));
+	await act(async () => calls[3].respond(409, blocked));
+	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
+	expect(calls.map(c => c.op)).toEqual(["listSessionConversationConfigOptions", "setSessionConversationConfigOption",
+		"listSessionConversationConfigOptions", "listSessionConversationConfigOptions"]);
+});
+
+it("only changes the mapped permission option and explains the provider model restriction", async () => {
+	const { calls } = await policyFixture({ ...row, harness: "claude-code" });
+	const catalog = (applied: boolean) => ({ approvalPolicy: { ...livePolicy, harness: "claude-code",
+		approvalMode: applied ? "accept-edits" : "default", approvalModes: ["default", "accept-edits"],
+		approvalModeLimits: { requested: "auto", model: "Haiku", unavailable: ["auto"] } },
+		options: [{ id: "mode", type: "select", currentValue: applied ? "acceptEdits" : "manual", choices: [
+			{ name: "Manual", permissionMode: "default", value: "manual" },
+			{ name: "Accept edits", permissionMode: "accept-edits", value: "acceptEdits" },
+		] }] });
+	await act(async () => calls[0].respond(200, catalog(false)));
+	expect(screen.getByRole("radio", { name: /^Auto-approve.*Unavailable for Haiku/ })).toBeDisabled();
+	expect(screen.getByRole("radio", { name: /^Manual/ })).toBeChecked();
+	fireEvent.click(screen.getByRole("radio", { name: /^Accept edits/ }));
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1]).toMatchObject({ op: "setSessionConversationConfigOption",
+		args: { sessionId: "one", configId: "mode", body: { approvalRevision: livePolicy.revision, value: "acceptEdits" } } });
+	await act(async () => calls[1].respond(200, catalog(true)));
+	await act(async () => calls[2].respond(200, catalog(true)));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(calls).toHaveLength(3);
+});
+
+it("ignores a late policy response on reconnect and never replays an interrupted write", async () => {
+	const { client, app, calls, view, connect } = await policyFixture();
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: livePolicy }));
+	fireEvent.click(screen.getByRole("radio", { name: /^Ask for approval/ }));
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	act(() => client.close());
+	app.rerender(view(connect()));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	await act(async () => calls[2].respond(200, { options: [], approvalPolicy: { ...livePolicy, approvalMode: "accept-edits" } }));
+	await act(async () => calls[1].respond(200, { approvalMode: "auto" }));
+	expect(screen.getByText(/Previous change unconfirmed/)).toBeVisible();
+	expect(screen.getByRole("radio", { name: /^Ask for approval/ })).toBeChecked();
+	expect(button("Apply")).toBeDisabled();
+	expect(calls.filter(c => c.op.startsWith("set"))).toHaveLength(1);
+});
+
+it("keeps reviewer policy fixed", async () => {
+	const { calls } = await policyFixture({ ...row, taskType: "pr_review" });
+	expect(screen.getByText(/Reviewer permissions are fixed/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	expect(calls).toHaveLength(0);
+});
+
+it("keeps a pending choice through progress and requires review after Desktop changes policy", async () => {
+	const { client, calls, state } = await policyFixture();
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: livePolicy }));
+	const ask = screen.getByRole("radio", { name: /^Ask for approval/ });
+	fireEvent.click(ask);
+	await act(async () => client.invalidate(progress));
+	expect(ask).toBeChecked();
+	expect(button("Apply")).toBeEnabled();
+	state.chat = { ...state.chat, settings: { approvalMode: "default" } };
+	act(() => client.invalidate(progress));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(200, { options: [], approvalPolicy: {
+		...livePolicy, revision: "b".repeat(64), approvalMode: "default", approvalModes: ["default", "auto"],
+	} }));
+	expect(screen.getByText(/Settings changed.*Ask for approval/)).toBeVisible();
+	expect(screen.getByText("Full access", { selector: "bdi" })).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
+});
+
+it("explains OpenCode Auto and keeps the native policy fixed while a request can replay", async () => {
+	const { calls, client, state } = await policyFixture({ ...row, harness: "opencode-v2" });
+	const policy = { ...livePolicy, harness: "opencode-v2", approvalMode: "default" };
+	await act(async () => calls[0].respond(200, { options: [], approvalPolicy: { ...policy, providerBusy: true } }));
+	const auto = screen.getByRole("radio", { name: /Auto-approve.*every request.*Allow once.*commands/ });
+	expect(auto).toBeDisabled();
+	expect(screen.getByText(/Wait for the current turn to finish/)).toBeVisible();
+	state.chat = { ...state.chat, settings: { approvalMode: "default" } };
+	act(() => client.invalidate(progress));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(200, { options: [], approvalPolicy: policy }));
+	expect(auto).toBeEnabled();
+	fireEvent.click(auto);
+	expect(button("Apply")).toBeEnabled();
+	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
 });

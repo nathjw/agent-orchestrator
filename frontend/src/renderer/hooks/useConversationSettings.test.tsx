@@ -12,6 +12,24 @@ vi.mock("../lib/api-client", () => ({
 import { conversationQueryKey, useConversationCommands } from "./useConversation";
 
 describe("confirmed conversation permissions", () => {
+	it("preserves a newer phone policy when toggling Fast from a stale snapshot", async () => {
+		const client = new QueryClient();
+		const settings = { approvalMode: "default" as const };
+		const key = conversationQueryKey("session-a");
+		client.setQueryData(key, { pages: [{ ...chatFixtureEmpty, settings }], pageParams: [undefined] });
+		patch.mockResolvedValueOnce({ data: { approvalMode: "accept-edits", fastMode: true } });
+		const wrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
+		const { result } = renderHook(() => useConversationCommands("session-a"), { wrapper });
+		act(() => result.current.chooseSettings({ ...settings, fastMode: true }));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+			body: { approvalMode: "default", fastMode: true, preserveApprovalMode: true },
+		})));
+		await waitFor(() => expect(client.getQueryData(key)).toMatchObject({
+			pages: [{ settings: { approvalMode: "accept-edits", fastMode: true } }],
+		}));
+	});
+
 	it("updates the confirmed policy before enabling controls, without waiting on a slow snapshot refresh", async () => {
 		let finish!: (value: unknown) => void;
 		patch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
@@ -22,7 +40,8 @@ describe("confirmed conversation permissions", () => {
 		const wrapper = ({ children }: { children: ReactNode }) =>
 			<QueryClientProvider client={client}>{children}</QueryClientProvider>;
 		const { result, rerender } = renderHook(({ id }) => useConversationCommands(id), { wrapper, initialProps: { id: "session-a" } });
-		act(() => result.current.chooseSettings({ approvalMode: "auto" }));
+		act(() => result.current.chooseSettings({ approvalMode: "auto" }, "approvalMode"));
+		await waitFor(() => expect(patch).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ body: { approvalMode: "auto" } })));
 		await waitFor(() => expect(result.current.choosingSettings).toBe(true));
 		// Navigation during the write must not update the newly opened session.
 		rerender({ id: "session-b" });

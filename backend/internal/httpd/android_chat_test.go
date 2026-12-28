@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -24,9 +25,93 @@ type androidChat struct {
 	controllers.ConversationService
 	mu         sync.Mutex
 	model      string
+	policy     domain.PermissionMode
 	turns      []domain.ConversationTurn
 	messages   []domain.ConversationMessage
 	activities []domain.ConversationActivity
+}
+
+func (a *androidChat) ApprovalPolicy(_ context.Context, id domain.SessionID, change *chat.ApprovalChange) (chat.ApprovalPolicy, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if id == "blocked" {
+		return chat.ApprovalPolicy{}, errors.Join(chat.ErrApprovalChanged, chat.ErrApprovalUnconfirmed)
+	}
+	view := chat.ApprovalPolicy{ConversationID: "thread", Harness: domain.HarnessCodex, Revision: strings.Repeat("c", 64), Modes: []domain.PermissionMode{"default", "accept-edits", "auto", "bypass-permissions"}}
+	if a.policy == "" {
+		a.policy = "auto"
+	}
+	if change != nil {
+		if id != "lab-1" || a.policy != "auto" || change.Revision != view.Revision {
+			return chat.ApprovalPolicy{}, chat.ErrApprovalChanged
+		}
+		if change.ConfigID != "" || change.Value != "accept-edits" {
+			return chat.ApprovalPolicy{}, ports.ErrChatConfigOptionInvalid
+		}
+		a.policy = "accept-edits"
+	}
+	if a.policy != "auto" {
+		view.Revision = strings.Repeat("d", 64)
+	}
+	view.Mode = a.policy
+	view.Settings = domain.ConversationSettings{Model: a.model, ApprovalMode: a.policy, ReasoningEffort: "high", PlanMode: true}
+	return view, nil
+}
+
+func (a *androidChat) SetTurnSettingsPreservingApproval(_ context.Context, _ domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	settings.ApprovalMode = a.policy
+	return settings, nil
+}
+
+func TestAndroidApprovalContract(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	service := &androidChat{model: "river"}
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: service}, ControlDeps{})
+	for _, test := range []struct {
+		path, body string
+		status     int
+	}{
+		{"config-options?approvalPolicy=true", "", 200},
+		{"settings", `{"approvalRevision":"","approvalMode":"accept-edits"}`, 400},
+		{"settings", `{"approvalRevision":"%s","model":"new","approvalMode":"accept-edits"}`, 400},
+		{"config-options/model", `{"approvalRevision":"%s","value":"auto"}`, 400},
+		{"config-options/mode", `{"approvalRevision":"%s","value":"build"}`, 400},
+		{"settings", `{"approvalRevision":"%s","approvalMode":"accept-edits"}`, 200},
+		{"settings", `{"approvalRevision":"%s","preserveApprovalMode":true,"approvalMode":"accept-edits"}`, 400},
+		{"settings", `{"approvalRevision":"%s","approvalMode":"accept-edits"}`, 409},
+		{"settings", `{"model":"river","fastMode":true,"approvalMode":"default","preserveApprovalMode":true}`, 200},
+	} {
+		method := http.MethodPatch
+		if test.body == "" {
+			method = http.MethodGet
+		}
+		req := httptest.NewRequest(method, "/api/v1/sessions/lab-1/conversation/"+test.path, strings.NewReader(strings.ReplaceAll(test.body, "%s", strings.Repeat("c", 64))))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != test.status {
+			t.Errorf("%s: %d %s", test.path, rec.Code, rec.Body.String())
+		}
+		if rec.Code == 200 && method == http.MethodPatch && (!strings.Contains(rec.Body.String(), `"model":"river"`) || !strings.Contains(rec.Body.String(), `"approvalMode":"accept-edits"`)) {
+			t.Fatal("lost model or policy")
+		}
+	}
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodPatch, "/api/v1/sessions/blocked/conversation/config-options/mode", strings.NewReader(fmt.Sprintf(`{"approvalRevision":"%s","value":"bypassPermissions"}`, strings.Repeat("c", 64)))),
+		httptest.NewRequest(http.MethodGet, "/api/v1/sessions/blocked/conversation/config-options?approvalPolicy=true", nil),
+	} {
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), `"code":"CHAT_APPROVAL_UNCONFIRMED"`) {
+			t.Errorf("%s recovery: %d %s", req.Method, rec.Code, rec.Body.String())
+		}
+	}
+	if service.policy != "accept-edits" || len(service.messages) != 0 {
+		t.Fatal("unexpected write")
+	}
 }
 
 func (a *androidChat) ModelEffort(_ context.Context, id domain.SessionID, change *chat.ModelEffortChange) (chat.ModelEffort, error) {

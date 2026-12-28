@@ -7518,6 +7518,23 @@ export interface components {
             summary: string;
             turnId?: string;
         };
+        ConversationApprovalLimits: {
+            model: string;
+            requested?: string;
+            unavailable: string[];
+        };
+        ConversationApprovalPolicy: {
+            activeBranchId?: string;
+            /** @enum {string} */
+            approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            approvalModeLimits?: components["schemas"]["ConversationApprovalLimits"];
+            approvalModes: string[];
+            conversationId: string;
+            harness: string;
+            providerBusy: boolean;
+            revision: string;
+            sessionId: string;
+        };
         ConversationBranchMaterializationResponse: {
             replayTruncated: boolean;
             /** @enum {string} */
@@ -7551,6 +7568,7 @@ export interface components {
             type: "select" | "boolean";
         };
         ConversationConfigOptionsResponse: {
+            approvalPolicy?: components["schemas"]["ConversationApprovalPolicy"];
             options: components["schemas"]["ConversationConfigOptionResponse"][];
         };
         ConversationContentSummaryResponse: {
@@ -7839,11 +7857,13 @@ export interface components {
         ConversationTurnSettingsPayload: {
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
+            approvalRevision?: null | string;
             /** @enum {string} */
             autoCompactWindow?: "200k" | "1m";
             fastMode?: boolean;
             model?: string;
             planMode?: boolean;
+            preserveApprovalMode?: boolean;
             reasoningEffort?: string;
         };
         ConversationUsageLimitResponse: {
@@ -10159,6 +10179,7 @@ export interface components {
             viewId: string;
         };
         SetConversationConfigOptionRequest: {
+            approvalRevision?: null | string;
             enabled?: null | boolean;
             value?: string;
         };
@@ -25559,7 +25580,10 @@ export interface operations {
     };
     listSessionConversationConfigOptions: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Return only the effective approval policy, its revision and mapped permission choices. */
+                approvalPolicy?: null | boolean;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */

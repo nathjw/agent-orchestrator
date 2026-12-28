@@ -68,6 +68,39 @@ class OperationTest {
         }
     }
 
+    @Test fun policyOnlyPatchesMappedReviewedChoices() {
+        val revision = "e".repeat(64)
+        val read = operation("listSessionConversationConfigOptions", """{"sessionId":"task"}""")
+        assertEquals("true", read.url.queryParameter("approvalPolicy"))
+        val settings = "setSessionConversationTurnSettings"
+        val name = "setSessionConversationConfigOption"
+        val args = """{"sessionId":"task","configId":"mode","body":{"approvalRevision":"$revision","value":"acceptEdits"}}"""
+        val native = """{"sessionId":"task","body":{"approvalRevision":"$revision","approvalMode":"accept-edits"}}"""
+        assertEquals("/api/v1/sessions/task/conversation/settings", operation(settings, native).url.encodedPath)
+        val pick = operation(name, args)
+        assertTrue(pick.patchSettings)
+        assertEquals("/api/v1/sessions/task/conversation/config-options/mode", pick.url.encodedPath)
+        for (bad in listOf(args.replace("task", "../task"), args.replace(revision, "old"),
+            args.replace("mode", "model"), args.replace("acceptEdits", "build"), args.replace("acceptEdits", "plan"),
+            args.replace("acceptEdits", "dontAsk"), args.replace("\"acceptEdits\"", "true"), native))
+            assertThrows(Exception::class.java) { operation(name, bad) }
+        for (bad in listOf(args, native.replace("accept-edits", "acceptEdits"), native.replace("\"accept-edits\"", "null"),
+            native.replace("\"approvalMode\"", "\"model\":\"x\",\"approvalMode\"")))
+            assertThrows(Exception::class.java) { operation(settings, bad) }
+        val policy = mapOf("sessionId" to "task", "conversationId" to "thread", "harness" to "claude-code",
+            "revision" to revision, "approvalMode" to "auto", "approvalModes" to listOf("auto", "accept-edits"), "providerBusy" to false)
+        val option = mapOf("id" to "mode", "type" to "select", "currentValue" to "auto", "choices" to listOf(
+            mapOf("value" to "auto", "permissionMode" to "auto"), mapOf("value" to "acceptEdits", "permissionMode" to "accept-edits")))
+        val response = mapOf("approvalPolicy" to policy, "options" to listOf(option))
+        pick.approval!!.check(response)
+        for (bad in listOf(response + ("options" to emptyList<Any>()), response + ("approvalPolicy" to policy + ("sessionId" to "other")),
+            response + ("options" to listOf(option + ("currentValue" to "plan"))),
+            response + ("options" to listOf(option + ("currentValue" to "acceptEdits"))),
+            response + ("options" to listOf(option + ("category" to "model"))),
+            response + ("approvalPolicy" to policy + ("harness" to "opencode-v2")), response + ("options" to listOf(option + ("id" to "other")))))
+            assertThrows(Failure::class.java) { pick.approval.check(bad) }
+    }
+
     @Test fun modelEffortOnlyPatchesReviewedSelections() {
         val revision = "b".repeat(64)
         val name = "changeSessionConversationModelEffort"
@@ -77,7 +110,7 @@ class OperationTest {
         assertNull(read.post)
         val change = operation(name, args)
         assertEquals(read.url, change.url)
-        assertTrue(change.patchModelEffort)
+        assertTrue(change.patchSettings)
         assertEquals("", (json.fromJson(change.post!!) as Map<*, *>)["reasoningEffort"])
         for (bad in listOf(args.replace("task", "../task"), args.replace(revision, "stale"),
             args.replace("model", "approvalMode"), args.replace("model", "configId"),

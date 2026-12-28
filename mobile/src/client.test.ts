@@ -439,3 +439,35 @@ it("binds a single Implementation POST to the current pairing and workflow revis
 	guard.dispose();
 	client.close();
 });
+
+it("isolates policy reads on hosts with colliding session ids and never replays a timed-out or revoked change", async () => {
+	vi.useFakeTimers();
+	const f = fixture();
+	const first = new PairedClient(f.port, a, vi.fn());
+	const args = { sessionId: "same" };
+	const old = first.read("listSessionConversationConfigOptions", args);
+	const request = f.sent[0];
+	first.close();
+	await expect(old).rejects.toMatchObject({ name: "AbortError" });
+	const lost = vi.fn();
+	const other = new PairedClient(f.port, b, lost);
+	other.reconciled(0);
+	const read = other.read("listSessionConversationConfigOptions", args);
+	f.deliver({ status: 200, body: { approvalPolicy: { approvalMode: "default" } } }, request);
+	f.deliver({ ...a, status: 200, body: { approvalPolicy: { approvalMode: "default" } } });
+	f.reply({ approvalPolicy: { approvalMode: "auto" } });
+	expect((await read).body.approvalPolicy?.approvalMode).toBe("auto");
+	const guard = other.guard("", ["same"]);
+	const write = other.write("setSessionConversationTurnSettings", { ...args,
+		body: { approvalRevision: "e".repeat(64), approvalMode: "accept-edits" } }, guard);
+	const failed = expect(write).rejects.toMatchObject({ name: "AbortError" });
+	await vi.advanceTimersByTimeAsync(31000);
+	await failed;
+	const verify = other.read("listSessionConversationConfigOptions", args);
+	f.reply({ code: "DEVICE_REVOKED" }, 401);
+	await expect(verify).rejects.toMatchObject({ status: 401 });
+	expect(lost).toHaveBeenCalledTimes(2);
+	expect(f.sent.filter(r => r.op.startsWith("set"))).toEqual([expect.objectContaining({ ...b, op: "setSessionConversationTurnSettings" })]);
+	guard.dispose();
+	other.close();
+});

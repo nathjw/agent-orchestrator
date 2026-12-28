@@ -48,45 +48,7 @@ import type {
 	ModelReroute,
 	TurnSettings,
 } from "../../types/conversation";
-
-/** AO's generic approval modes, used by harnesses without a native vocabulary. */
-const APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	default: { label: "Use agent permissions", description: "Follows the agent's own permission settings" },
-	"accept-edits": { label: "Accept edits", description: "File edits apply without asking" },
-	auto: { label: "Auto-approve", description: "Approves routine actions and asks about risky ones" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
-};
-
-const DSH_APPROVAL_COPY: typeof APPROVAL_COPY = {
-	default: { label: "Use agent permissions", description: "Preserves DSH's native sandbox and approval settings" },
-	"accept-edits": { label: "Accept edits", description: "Allows workspace writes; approves file edits and asks about other approval requests" },
-	auto: { label: "Auto-approve", description: "Allows workspace writes and automatically approves native permission requests" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Disables DSH filesystem confinement and automatically approves native permission requests" },
-};
-
-const APPROVAL_ORDER: ApprovalMode[] = [
-	"default",
-	"accept-edits",
-	"auto",
-	"bypass-permissions",
-];
-
-// Codex has three distinct permission profiles. Its default is already full
-// access in AO's isolated worktree posture, so expose it as that rather than a
-// fourth, ambiguous "default" option.
-const CODEX_APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }> = {
-	default: { label: "Full access", description: "Edits files and runs commands without asking" },
-	"accept-edits": { label: "Ask for approval", description: "Asks before edits and commands that need it" },
-	auto: { label: "Approve for me", description: "Only asks about actions detected as potentially unsafe" },
-	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
-};
-
-const CODEX_APPROVAL_ORDER: ApprovalMode[] = [
-	"default",
-	"accept-edits",
-	"auto",
-	"bypass-permissions",
-];
+import { approvalCopyFor, approvalOrder, permissionLook } from "../../../../../packages/product-ui/src/approval";
 
 /** Approval modes the session allows that the selected model cannot run. */
 export interface ApprovalModeLimits {
@@ -228,11 +190,7 @@ export function TurnSettingsBar({
 			? settings.reasoningEffort
 			: (selected ?? fallback)?.defaultEffort;
 	const effortLabel = selectedEffort === "default" ? undefined : selectedEffort;
-	const approvalCopy =
-		harness === "codex" ? CODEX_APPROVAL_COPY
-		: harness === "deepseek-harness" ? DSH_APPROVAL_COPY
-		: APPROVAL_COPY;
-	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : APPROVAL_ORDER;
+	const approvalCopy = approvalCopyFor(harness);
 	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
 	const approvalUnavailable = (mode: ApprovalMode) =>
 		approvalModeLimits?.unavailable.includes(mode) ? `Not available for ${modelIdLabel(approvalModeLimits.model)}` : undefined;
@@ -334,7 +292,7 @@ export function TurnSettingsBar({
 		?? settings.approvalMode ?? "default";
 	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
-	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [pending?.harness === "deepseek-harness" ? DSH_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const pendingCopy = approvalCopyFor(pending?.harness);
 	const startsInNote = pendingMode !== pendingWanted
 		? `${pendingAgent} can't run in ${pendingCopy[pendingWanted].label}. It will start in ${pendingCopy[pendingMode].label}.`
 		: undefined;
@@ -575,7 +533,7 @@ export function TurnSettingsBar({
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
-								{pendingOrder.map((mode) => (
+								{approvalOrder.map((mode) => (
 									<PermissionRow
 										key={mode}
 										mode={permissionLook(pending.harness, mode)}
@@ -1358,12 +1316,6 @@ async function toggleConfigOption(
 	let pending: Promise<void> | undefined;
 	setConfigToggle(option, enabled, (optionId, value) => { pending = write(optionId, value); });
 	await pending;
-}
-
-/** Codex names its modes differently: its default has a free hand and its accept-edits asks first. */
-function permissionLook(harness: string | undefined, mode: ApprovalMode): ApprovalMode {
-	if (harness !== "codex") return mode;
-	return mode === "default" ? "bypass-permissions" : mode === "accept-edits" ? "default" : mode;
 }
 
 function permissionIcon(mode: ApprovalMode | undefined): AppIcon {

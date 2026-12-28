@@ -37,6 +37,14 @@ export function generalHost() {
 			sessionId: rows.find(r => r.clientRequestId === args.clientRequestId)?.session.id ?? "" });
 		const row = rows.find(r => r.session.id === args.sessionId);
 		if (!row) return false;
+		if (op === "listSessionConversationConfigOptions") return ok({ options: [], approvalPolicy: {
+			sessionId: args.sessionId, harness: row.session.harness, conversationId: "first", providerBusy: false,
+			revision: "c".repeat(64), approvalMode: row.policy ?? "auto", approvalModes: ["accept-edits", "auto"],
+		} });
+		if (op === "setSessionConversationTurnSettings") {
+			row.policy = args.body.approvalMode;
+			return ok({ approvalMode: row.policy });
+		}
 		if (op === "getSession") return ok({ session: row.session });
 		if (op === "getSessionConversation") return ok({ sessionId: args.sessionId, conversationId: "first",
 			turns: [], activities: [], controller: "ready", mode: "chat", latestSequence: row.texts.length,
@@ -139,6 +147,17 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 		expectedMemoryKey: "c".repeat(64), accountId: "test-1", model: "stream", effort: "medium" });
 	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => /^(spawn|send|stage|create)/.test(op))), ["spawnStandalone"]);
 	await page.locator(".reply textarea").fill("And on Sunday?");
+	await button("More").tap();
+	await button(/Approval policy.*Approve for me/).tap();
+	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+	await capture("policy-general");
+	await button("Apply").tap();
+	await page.getByRole("dialog").waitFor({ state: "hidden" });
+	await button("More").tap();
+	await button(/Approval policy.*Ask for approval/).waitFor();
+	await back();
+	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => /^(set|spawn|send|stage|create)/.test(op))),
+		["spawnStandalone", "setSessionConversationTurnSettings"]);
 	await observeControl(send);
 	await page.evaluate(() => window.holdNext("getSessionConversation"));
 	await coordinateTap(page, () => page.evaluate(() => window.unrelated()));

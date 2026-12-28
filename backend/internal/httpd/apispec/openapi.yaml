@@ -10563,6 +10563,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Return only the effective approval policy, its revision and mapped
+          permission choices.
+        in: query
+        name: approvalPolicy
+        schema:
+          description: Return only the effective approval policy, its revision and
+            mapped permission choices.
+          type:
+          - "null"
+          - boolean
       responses:
         "200":
           content:
@@ -22727,6 +22737,55 @@ components:
       - summary
       - createdAt
       type: object
+    ConversationApprovalLimits:
+      properties:
+        model:
+          type: string
+        requested:
+          type: string
+        unavailable:
+          items:
+            type: string
+          type: array
+      required:
+      - model
+      - unavailable
+      type: object
+    ConversationApprovalPolicy:
+      properties:
+        activeBranchId:
+          type: string
+        approvalMode:
+          enum:
+          - default
+          - accept-edits
+          - auto
+          - bypass-permissions
+          type: string
+        approvalModeLimits:
+          $ref: '#/components/schemas/ConversationApprovalLimits'
+        approvalModes:
+          items:
+            type: string
+          type: array
+        conversationId:
+          type: string
+        harness:
+          type: string
+        providerBusy:
+          type: boolean
+        revision:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - sessionId
+      - conversationId
+      - harness
+      - revision
+      - approvalModes
+      - providerBusy
+      type: object
     ConversationBranchMaterializationResponse:
       properties:
         replayTruncated:
@@ -22813,6 +22872,8 @@ components:
       type: object
     ConversationConfigOptionsResponse:
       properties:
+        approvalPolicy:
+          $ref: '#/components/schemas/ConversationApprovalPolicy'
         options:
           items:
             $ref: '#/components/schemas/ConversationConfigOptionResponse'
@@ -23565,6 +23626,10 @@ components:
           - auto
           - bypass-permissions
           type: string
+        approvalRevision:
+          type:
+          - "null"
+          - string
         autoCompactWindow:
           enum:
           - 200k
@@ -23575,6 +23640,8 @@ components:
         model:
           type: string
         planMode:
+          type: boolean
+        preserveApprovalMode:
           type: boolean
         reasoningEffort:
           type: string
@@ -29534,6 +29601,10 @@ components:
       type: object
     SetConversationConfigOptionRequest:
       properties:
+        approvalRevision:
+          type:
+          - "null"
+          - string
         enabled:
           type:
           - "null"

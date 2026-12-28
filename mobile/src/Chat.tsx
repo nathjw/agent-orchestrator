@@ -15,6 +15,7 @@ import { acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestin
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
+import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
 import { HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
@@ -325,6 +326,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	return <>
 		<ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
+		<ApprovalMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>

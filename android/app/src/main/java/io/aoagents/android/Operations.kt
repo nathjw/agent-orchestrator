@@ -26,6 +26,44 @@ private fun Map<*, *>.laneSettings(): Map<*, *> {
     return this + ("maxConcurrency" to limit)
 }
 
+private val approvalModes = setOf("default", "accept-edits", "auto", "bypass-permissions")
+private val providerPermissions = mapOf(
+    "claude-code" to mapOf("manual" to "default", "default" to "default", "acceptEdits" to "accept-edits",
+        "auto" to "auto", "bypassPermissions" to "bypass-permissions"),
+    "opencode-v2" to mapOf("ao-default" to "default", "ao-accept-edits" to "accept-edits",
+        "ao-auto" to "auto", "ao-bypass" to "bypass-permissions")
+)
+
+internal data class ApprovalScope(val session: String, val change: Map<*, *>? = null) {
+    // The original settings route on older daemons ignores unknown fields
+    // and clears omitted ones. Require a fresh scoped catalog before PATCH.
+    fun check(body: Map<*, *>) {
+        val policy = body["approvalPolicy"] as? Map<*, *> ?: fail(Status.INCOMPATIBLE)
+        val options = body["options"] as? List<*> ?: fail(Status.INCOMPATIBLE)
+        val modes = policy["approvalModes"] as? List<*> ?: fail(Status.INCOMPATIBLE)
+        if (policy["sessionId"] != session || (policy["conversationId"] as? String).isNullOrBlank() ||
+            policy["harness"] !in chatAgents || modes.any { it !in approvalModes } ||
+            !Regex("[a-f0-9]{64}").matches(policy["revision"] as? String ?: "") || options.size > 1) fail(Status.INCOMPATIBLE)
+        val choices = if (options.isEmpty()) emptyList() else {
+            val option = options.single() as? Map<*, *> ?: fail(Status.INCOMPATIBLE)
+            val allowed = providerPermissions[policy["harness"]] ?: fail(Status.INCOMPATIBLE)
+            val rows = option["choices"] as? List<*> ?: fail(Status.INCOMPATIBLE)
+            if (option["id"] != "mode" || option["type"] != "select" || option["category"] == "model" || rows.isEmpty() ||
+                rows.any { it !is Map<*, *> || it["permissionMode"] !in modes ||
+                    allowed[it["value"]] != it["permissionMode"] }) fail(Status.INCOMPATIBLE)
+            val offered = rows.map { (it as Map<*, *>)["value"] }
+            if (offered.distinct().size != offered.size) fail(Status.INCOMPATIBLE)
+            val current = option["currentValue"]
+            if (change != null && (current !in offered || allowed[current] != policy["approvalMode"])) fail(Status.STALE)
+            offered
+        }
+        if (change == null) return
+        if (policy["revision"] != change["approvalRevision"] || policy["providerBusy"] != false ||
+            policy["approvalMode"] !in modes || (if (choices.isEmpty()) change["approvalMode"] !in modes
+                else change["value"] !in choices)) fail(Status.STALE)
+    }
+}
+
 private val taskKinds = setOf("implementation", "planning")
 private val chatAgents = setOf("codex", "claude-code", "opencode-v2", "deepseek-harness")
 
@@ -178,7 +216,8 @@ private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*
 internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
-    val patchModelEffort: Boolean = false,
+    val patchSettings: Boolean = false,
+    val approval: ApprovalScope? = null,
     val put: Boolean = false,
     val delete: Boolean = false,
     val largeRead: Boolean = false,
@@ -436,6 +475,28 @@ internal class Operation private constructor(
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/memory-context"))
                 }
+                "listSessionConversationConfigOptions" -> {
+                    fields("sessionId")
+                    val id = args.identifier("sessionId")
+                    Operation(route("sessions/$id/conversation/config-options").newBuilder()
+                        .addQueryParameter("approvalPolicy", "true").build(), approval = ApprovalScope(id))
+                }
+                "setSessionConversationTurnSettings", "setSessionConversationConfigOption" -> {
+                    val provider = name == "setSessionConversationConfigOption"
+                    if (provider) {
+                        fields("sessionId", "configId", "body")
+                        require(args["configId"] == "mode")
+                    } else fields("sessionId", "body")
+                    val id = args.identifier("sessionId")
+                    val body = args["body"] as Map<*, *>
+                    require(body.keys == setOf("approvalRevision", if (provider) "value" else "approvalMode"))
+                    require(body.text("approvalRevision").matches(Regex("[a-f0-9]{64}")))
+                    if (provider) require(providerPermissions.values.any { body.text("value") in it })
+                    else require(body.text("approvalMode") in approvalModes)
+                    val suffix = if (provider) "config-options/mode" else "settings"
+                    Operation(route("sessions/$id/conversation/$suffix"), post = json.toJson(body),
+                        patchSettings = true, approval = ApprovalScope(id, body))
+                }
                 "getSessionConversationModelEffort" -> {
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"))
@@ -452,7 +513,7 @@ internal class Operation private constructor(
                         require(value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
                     }
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"),
-                        post = json.toJson(body), patchModelEffort = true)
+                        post = json.toJson(body), patchSettings = true)
                 }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })

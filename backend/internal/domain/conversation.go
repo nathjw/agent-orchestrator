@@ -912,6 +912,7 @@ const (
 	ConversationEditRejectedMissingTurn         ConversationEditRejectionKind = "missing_turn"
 	ConversationEditRejectedUnsupported         ConversationEditRejectionKind = "unsupported"
 	ConversationEditRejectedBusy                ConversationEditRejectionKind = "busy"
+	ConversationEditRejectedApprovalUnconfirmed ConversationEditRejectionKind = "approval_unconfirmed"
 	ConversationEditRejectedInterfaceTransition ConversationEditRejectionKind = "interface_transition"
 	ConversationEditRejectedByProvider          ConversationEditRejectionKind = "provider_refused"
 	// ConversationEditRejectedProviderFailure records a generic local preparation

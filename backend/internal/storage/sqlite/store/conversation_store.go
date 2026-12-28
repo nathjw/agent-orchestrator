@@ -2191,6 +2191,40 @@ func (s *Store) ListVisibleRunningTurnProviderIDs(
 	return providerTurnIDs, nil
 }
 
+func (s *Store) ConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness) (bool, error) {
+	count, err := s.qr.ConversationPermissionPending(ctx, gen.ConversationPermissionPendingParams{
+		ConversationID: conversationID, Harness: string(harness),
+	})
+	return count != 0, err
+}
+
+// SetConversationPermissionPending fences a provider mutation independently
+// of the settings write. A crash between commits must leave dispatch blocked.
+func (s *Store) SetConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness, pending bool) error {
+	ctx, release, err := s.acquireConversationPhysical(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "record pending conversation permission", func(q *gen.Queries) error {
+		if err := requireConversationMutation(ctx, q, conversationID); err != nil {
+			return err
+		}
+		if pending {
+			return q.MarkConversationPermissionPending(ctx, gen.MarkConversationPermissionPendingParams{
+				ConversationID: conversationID, Harness: string(harness),
+			})
+		}
+		return q.ClearConversationPermissionPending(ctx, gen.ClearConversationPermissionPendingParams{
+			ConversationID: conversationID, Harness: string(harness),
+		})
+	})
+}
+
 // SetConversationSettings records the provider choices for the next turn.
 //
 // An empty field is stored as NULL rather than as an empty string, so "the user
