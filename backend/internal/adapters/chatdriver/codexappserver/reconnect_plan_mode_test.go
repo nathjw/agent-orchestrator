@@ -110,7 +110,8 @@ func TestCodexColdResumeStatesPlanModeOnTheNextTurn(t *testing.T) {
 	request := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
 	var params struct {
 		CollaborationMode *struct {
-			Mode string `json:"mode"`
+			Mode     string         `json:"mode"`
+			Settings map[string]any `json:"settings"`
 		} `json:"collaborationMode"`
 	}
 	if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -118,6 +119,53 @@ func TestCodexColdResumeStatesPlanModeOnTheNextTurn(t *testing.T) {
 	}
 	if params.CollaborationMode == nil || params.CollaborationMode.Mode != "default" {
 		t.Fatalf("Plan=false after a cold resume did not clear a persisted plan mode: %s", request.Params)
+	}
+	if params.CollaborationMode.Settings["reasoning_effort"] != "low" || srv.sentMethod("model/list") {
+		t.Fatalf("cold resume lost the thread effort before any catalog read: %s", request.Params)
+	}
+}
+
+func TestAndroidFreshPlanModelEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		catalog     bool
+		want        any
+	}{
+		{"original before read", "", false, "high"},
+		{"other before read", "plain", false, nil},
+		{"original without effort", "atlas", true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			srv.reply("thread/start", `{"thread":{"id":"thread-1"},"model":"atlas","reasoningEffort":"high"}`)
+			srv.reply("model/list", `{"data":[{"id":"atlas","defaultReasoningEffort":"low","supportedReasoningEfforts":[]}]}`)
+			conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conv.Close() }()
+			if tc.catalog {
+				if _, err := conv.(ports.ChatModelLister).ListModels(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "plan", Settings: ports.ChatTurnSettings{Model: tc.model, Plan: true}}); err != nil {
+				t.Fatal(err)
+			}
+			request := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+			var params struct {
+				CollaborationMode struct {
+					Mode     string
+					Settings map[string]any
+				}
+			}
+			if err := json.Unmarshal(request.Params, &params); err != nil {
+				t.Fatal(err)
+			}
+			if params.CollaborationMode.Mode != "plan" || params.CollaborationMode.Settings["reasoning_effort"] != tc.want || srv.sentMethod("model/list") != tc.catalog {
+				t.Fatalf("unexpected mode settings: %s", request.Params)
+			}
+		})
 	}
 }
 

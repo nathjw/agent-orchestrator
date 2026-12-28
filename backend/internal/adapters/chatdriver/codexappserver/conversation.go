@@ -362,6 +362,15 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 // codexFastServiceTier is the fast tier's id before a model list is read.
 const codexFastServiceTier = "priority"
 
+// The opened thread supplies its own effort until model/list tells us
+// which defaults are supported. A loaded catalog can explicitly offer none.
+func (c *conversation) defaultEffortLocked(model string) string {
+	if c.defaultEfforts == nil && model != "" && model == c.threadModel {
+		return c.threadEffort
+	}
+	return c.defaultEfforts[model]
+}
+
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
 	if strings.TrimSpace(msg.Text) == "" {
@@ -396,7 +405,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.turnOverrides || c.planUnknown || msg.Settings.Model != "" || msg.Settings.Effort != "" {
 		msg.Settings.Model = cmp.Or(msg.Settings.Model, c.threadModel, c.defaultModel)
 		if msg.Settings.Effort == "" {
-			msg.Settings.Effort = c.defaultEfforts[msg.Settings.Model]
+			msg.Settings.Effort = c.defaultEffortLocked(msg.Settings.Model)
 		}
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
@@ -426,7 +435,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 			mode = "plan"
 		}
 		settings := map[string]any{"model": model, "developer_instructions": nil}
-		if effort := cmp.Or(msg.Settings.Effort, c.defaultEfforts[model]); effort != "" {
+		if effort := cmp.Or(msg.Settings.Effort, c.defaultEffortLocked(model)); effort != "" {
 			settings["reasoning_effort"] = effort
 		}
 		params["collaborationMode"] = map[string]any{"mode": mode, "settings": settings}
