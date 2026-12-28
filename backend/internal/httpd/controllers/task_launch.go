@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -21,6 +22,12 @@ type TaskLaunchResponse struct {
 	Defaults      sessionmanager.TaskLaunchDefaults `json:"defaults"`
 	Outputs       []domain.RequestedOutput          `json:"outputs"`
 }
+type StandaloneLaunchResponse struct {
+	ChatHarnesses []domain.AgentHarness         `json:"chatHarnesses"`
+	Worker        domain.AgentHarness           `json:"worker"`
+	Memories      sessionmanager.LaunchMemories `json:"memories"`
+}
+
 type TaskReceiptParam struct {
 	ClientRequestID string `path:"clientRequestId"`
 }
@@ -34,12 +41,77 @@ type taskLaunchService interface {
 	TaskReceipt(context.Context, domain.ProjectID, string) (domain.SessionID, error)
 }
 
-func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) {
+type standaloneLaunchService interface {
+	StandaloneLaunch(context.Context, domain.AgentHarness) sessionmanager.LaunchMemories
+	StandaloneReceipt(context.Context, string) (domain.SessionID, error)
+}
+
+func allowLaunchControl(w http.ResponseWriter, r *http.Request) bool {
 	ctx := r.Context()
 	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
 		envelope.WriteAPIError(w, r, 403, "forbidden", "TASK_LAUNCH_CONTROL", "Use an operator connection", nil)
+		return false
+	}
+	return true
+}
+
+func (c *SessionsController) chatHarnesses() []domain.AgentHarness {
+	chat := []domain.AgentHarness{}
+	if c.MemorySettings != nil {
+		chat = append(chat, c.MemorySettings.ChatHarnesses(domain.AllHarnesses)...)
+	}
+	return chat
+}
+
+func (c *SessionsController) standaloneLaunch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !allowLaunchControl(w, r) {
 		return
 	}
+	svc, ok := c.Svc.(standaloneLaunchService)
+	if !ok {
+		apispec.NotImplemented(w, r, "GET", r.URL.Path)
+		return
+	}
+	id := chi.URLParam(r, "clientRequestId")
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(query) > 0 && (id != "" || len(query) != 1 || len(query["worker"]) != 1) {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_STANDALONE_SCOPE", "Only the standalone preview accepts a worker selection", nil))
+		return
+	}
+	if id != "" {
+		writeLaunchReceipt(w, r, "", id, svc.StandaloneReceipt)
+		return
+	}
+	worker := domain.AgentHarness(query.Get("worker"))
+	envelope.WriteJSON(w, 200, StandaloneLaunchResponse{ChatHarnesses: c.chatHarnesses(), Worker: worker, Memories: svc.StandaloneLaunch(r.Context(), worker)})
+}
+
+func writeLaunchReceipt(w http.ResponseWriter, r *http.Request, project domain.ProjectID, id string, lookup func(context.Context, string) (domain.SessionID, error)) {
+	// chi uses RawPath for non-default escapes. Decode once so "a/b"
+	// and the literal "a%2Fb" can never resolve each other's receipts.
+	var err error
+	if r.URL.RawPath != "" {
+		id, err = url.PathUnescape(id)
+	}
+	if err != nil || id == "" || !validClientRequestID(id) {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_CLIENT_REQUEST_ID", "Invalid creation ID", nil))
+		return
+	}
+	session, err := lookup(r.Context(), id)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, 200, TaskReceiptResponse{ProjectID: project, ClientRequestID: id, SessionID: session})
+}
+
+func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !allowLaunchControl(w, r) {
+		return
+	}
+	ctx := r.Context()
 	svc, ok := c.Svc.(taskLaunchService)
 	if !ok {
 		apispec.NotImplemented(w, r, "GET", r.URL.Path)
@@ -47,16 +119,9 @@ func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) 
 	}
 	project := queueProject(r)
 	if id := chi.URLParam(r, "clientRequestId"); id != "" {
-		if !validClientRequestID(id) {
-			envelope.WriteError(w, r, apierr.Invalid("INVALID_CLIENT_REQUEST_ID", "Invalid creation ID", nil))
-			return
-		}
-		session, err := svc.TaskReceipt(ctx, project, id)
-		if err != nil {
-			envelope.WriteError(w, r, err)
-			return
-		}
-		envelope.WriteJSON(w, 200, TaskReceiptResponse{ProjectID: project, ClientRequestID: id, SessionID: session})
+		writeLaunchReceipt(w, r, project, id, func(ctx context.Context, request string) (domain.SessionID, error) {
+			return svc.TaskReceipt(ctx, project, request)
+		})
 		return
 	}
 	defaults, err := svc.TaskLaunchDefaults(ctx, project, domain.AgentHarness(r.URL.Query().Get("worker")))
@@ -64,9 +129,5 @@ func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
-	chat := []domain.AgentHarness{}
-	if c.MemorySettings != nil {
-		chat = append(chat, c.MemorySettings.ChatHarnesses(domain.AllHarnesses)...)
-	}
-	envelope.WriteJSON(w, 200, TaskLaunchResponse{ChatHarnesses: chat, Defaults: defaults, Outputs: []domain.RequestedOutput{"plan", "exploration", domain.RequestedOutputArtifact, "work_proposals"}})
+	envelope.WriteJSON(w, 200, TaskLaunchResponse{ChatHarnesses: c.chatHarnesses(), Defaults: defaults, Outputs: []domain.RequestedOutput{"plan", "exploration", domain.RequestedOutputArtifact, "work_proposals"}})
 }

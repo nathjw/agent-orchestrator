@@ -2721,6 +2721,10 @@ type backgroundTaskCall struct {
 	prompt       string
 }
 
+func (*fakeCommander) LaunchMemories(context.Context, domain.ProjectRecord, domain.AgentHarness) sessionmanager.LaunchMemories {
+	return sessionmanager.LaunchMemories{Status: "unconfigured"}
+}
+
 func (f *fakeCommander) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.SessionRecord, int, int, error) {
 	f.spawnCtx = ctx
 	if f.spawnHook != nil {

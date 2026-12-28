@@ -906,6 +906,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, coordinationOperations()...)
+	ops = append(ops, launchOperations()...)
 	ops = append(ops, taskGroupOperations()...)
 	ops = append(ops, workQueueOperations()...)
 	ops = append(ops, usageOperations()...)
@@ -3169,6 +3170,8 @@ func sessionOperations() []operation {
 			reqBody: controllers.SpawnSessionRequest{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.SpawnSessionResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -4247,6 +4250,28 @@ func awakeOperations() []operation {
 	}
 }
 
+func launchOperations() []operation {
+	project := []any{controllers.WorkQueueProjectIDParam{}}
+	launchOp := func(tag, path, id, summary string, params []any, response any) operation {
+		return operation{method: http.MethodGet, path: path, id: id, tag: tag, summary: summary, pathParams: params,
+			resps: []respUnit{
+				{http.StatusOK, response},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			}}
+	}
+	return []operation{
+		launchOp("sessions", "/api/v1/standalone/launch", "getStandaloneLaunch", "List Chat harnesses and preview host memories for a standalone worker", []any{controllers.TaskLaunchQuery{}}, controllers.StandaloneLaunchResponse{}),
+		launchOp("sessions", "/api/v1/standalone/receipts/{clientRequestId}", "getStandaloneReceipt", "Look up a standalone Chat creation without starting work", []any{controllers.TaskReceiptParam{}}, controllers.TaskReceiptResponse{}),
+		launchOp("projects", "/api/v1/projects/{projectId}/task-launch", "getTaskLaunch", "Preview project worker and ordered reviewer defaults", append(project, controllers.TaskLaunchQuery{}), controllers.TaskLaunchResponse{}),
+		launchOp("projects", "/api/v1/projects/{projectId}/task-receipts/{clientRequestId}", "getTaskReceipt", "Look up a task creation without starting work", append(project, controllers.TaskReceiptParam{}), controllers.TaskReceiptResponse{}),
+	}
+}
+
 func taskGroupOperations() []operation {
 	project := []any{controllers.WorkQueueProjectIDParam{}}
 	group := []any{controllers.WorkQueueProjectIDParam{}, controllers.TaskGroupIDParam{}}
@@ -4257,8 +4282,6 @@ func taskGroupOperations() []operation {
 
 	base := "/api/v1/projects/{projectId}/task-groups"
 	return []operation{
-		makeOp("GET", "/api/v1/projects/{projectId}/task-launch", "getTaskLaunch", "Preview project worker and ordered reviewer defaults", append(project, controllers.TaskLaunchQuery{}), nil, controllers.TaskLaunchResponse{}, 200),
-		makeOp("GET", "/api/v1/projects/{projectId}/task-receipts/{clientRequestId}", "getTaskReceipt", "Look up a task creation without starting work", append(project, controllers.TaskReceiptParam{}), nil, controllers.TaskReceiptResponse{}, 200),
 		makeOp("GET", base, "listTaskGroups", "List project task groups", project, nil, controllers.TaskGroupsResponse{}, 200),
 		makeOp("GET", base+"/costs", "listTaskGroupCosts", "Reported lifetime USD by project task group", project, nil, controllers.TaskGroupCostsResponse{}, 200),
 		makeOp("GET", base+"/{groupId}/costs", "getTaskGroupCosts", "Reported lifetime USD by member task", group, nil, controllers.TaskGroupCostsResponse{}, 200),

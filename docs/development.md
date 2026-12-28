@@ -147,8 +147,8 @@ timeout 90 node mobile/workday.mjs
 android/gradlew -p android assembleFixtureAndroidTest
 node mobile/discovery.mjs --run
 node mobile/discovery.mjs --inbox
-(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
-(cd backend && go test ./internal/httpd -run '^TestAndroid(ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
+(cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/session_manager -run '^Test(Android(ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
+(cd backend && go test ./internal/httpd -run '^TestAndroid(StandaloneLaunch|LaunchControl|LaunchMemories|ChatTwoClients|GuardedResume|QueueLifecycle|QueueLaneUpdate|QueueAttachment|QueueEditor|QueueManagement|QueueReaderBindings)$')
 (cd backend && go test ./internal/service/workqueue ./internal/storage/sqlite/store -run '^Test(QueueAttachmentsPersistEditReplayAndScope|QueueAttachmentSnapshot|AgentDraftDependenciesReplayAndRevisionedEdits|AndroidQueuePausedLaneRestart|GuardedLaneWake|GuardedLaneUpdate|AndroidQueueApprovalAndShutdown|RaisedDraftKeepsDefaultsProvenanceAndHumanPromotion|PlanningAcceptedDeliveryReleasesQueueWithoutPR|PlanningDeliveryAndAcceptanceRespectHolds|PlanningArtifactDeliveryRestartAndNewCycle|WorkQueuePendingEditsReplaysOrderingAndScope|PauseWaitsForStartupWithoutAttentionOrRepeatedWrites|QueueStopHoldStartReleaseDiscardsInterruptedSnapshot|LanePauseAllowsActiveWorkAndOtherLanesToAdvance|DependenciesCreateEditSummaryAndAdmission|SchedulerRunsParallelItemsUpToLaneConcurrency|WorkQueueDependenciesCancelledDoesNotComplete)$')
 ```
 
@@ -535,6 +535,57 @@ Run `node mobile/discovery.mjs --launch` after building the mobile app to exerci
 the two research modes, withdrawn versions, reviewer and publisher changes,
 lost replies and the visible Brief height with one file. Use the same base
 bundle and `--baseline` procedure as the Queue editor to compare sizes.
+
+#### Paired launch contract for New task and General Chat
+
+Use the authenticated operator connection and verify the selected host on
+every request. Paths below are relative to `/api/v1`. Scoped agents receive
+403 `TASK_LAUNCH_CONTROL` on the launch reads. Keep previews, uploads and
+pending requests separate by host and project or standalone scope.
+
+| Operation | Request | Result |
+| --- | --- | --- |
+| `getTaskLaunch` | `GET /projects/{projectId}/task-launch?worker=codex` | `defaults.worker` resolves the selected or project worker. Read `defaults.memories` alongside the existing `defaults.key`. |
+| `getStandaloneLaunch` | `GET /standalone/launch` then `GET /standalone/launch?worker=codex` | `chatHarnesses`, selected `worker` and host-only `memories`. An omitted worker has no default and reports `unsupported`. |
+| `spawnSession` | `POST /sessions` | Send the reviewed launch once, including the prompt and any inline attachments. |
+| `getTaskReceipt` | `GET /projects/{projectId}/task-receipts/{clientRequestId}` | Project worker receipt. |
+| `getStandaloneReceipt` | `GET /standalone/receipts/{clientRequestId}` | Standalone top-level Chat worker receipt with `projectId: ""`. No query parameters. |
+
+Both previews list Chat drivers. Intersect `chatHarnesses` with
+`getAgentReadiness`, use `getAgentModels` and `listAgentAccounts` where
+supported, and recheck `ensureAgentReadiness` before launch. A missing project
+returns 404 and an archived project returns 409 on preview. Neither falls back
+to standalone. A missing memory field or an unimplemented route (404 or 501)
+means the capability is unknown. Keep the draft and never infer consent.
+
+The memory status is `available`, `unconfigured` (no folder), `unavailable`
+(settings, folder or index could not be read or validated) or `unsupported`
+(including Claude Code). A configured project override takes precedence even
+when inaccessible. Otherwise the host folder applies. Only `available` gives
+a review key and an eligible fresh draft can default on. Display `source`
+(`project` or `host`) when present. Send explicit `useMemories` and, when
+true, copy `memories.key` to `expectedMemoryKey`. This optional guard covers
+the daemon instance, scope, worker and resolved folder. Index contents are
+read at launch. The separate project `expectedLaunchKey` still covers worker
+and reviewer defaults. Refresh and review on 409 `MEMORIES_CHANGED`,
+`MEMORIES_UNAVAILABLE` or `TASK_CHANGED`. A 400 `MEMORIES_UNSUPPORTED`,
+`MEMORY_DIRECTORY_REQUIRED`, `MEMORY_INDEX_INVALID`, `MEMORY_PROMPT_TRANSPORT`
+or `INVALID_MEMORY_CHOICE` requires correcting the choice or host setup.
+Omission retains the existing spawn defaults, including task-agent inheritance.
+
+For General Chat use `kind: "worker"`, explicit `mode: "chat"`, a harness and
+the first message. Omit `projectId`, project keys and parent IDs.
+`__standalone__` is a display identifier. Never send a second opening turn.
+Save a fresh URL-safe `clientRequestId` and the exact request before upload.
+The ID is unique across creations on that daemon. After response loss, read
+the appropriate receipt and verify its scope, ID and returned session before
+opening. A 200 with empty `sessionId` means no matching row in this scope.
+The upload may still be in flight. A 409 `CLIENT_REQUEST_INCOMPLETE` means
+the row exists without a committed launch. Check again or inspect the host.
+A committed receipt returns the session ID. Retrying the identical body
+replays the committed result even after settings change. Reusing that ID with
+different settings, account, scope, prompt or files returns 409
+`CLIENT_REQUEST_CONFLICT`. Never infer success from a list or title.
 
 #### Android chat
 

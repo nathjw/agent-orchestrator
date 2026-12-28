@@ -746,6 +746,7 @@ type SessionArchiveSummary struct {
 type SpawnSessionRequest struct {
 	ExpectedDefaultAccountID string                    `json:"expectedDefaultAccountId,omitempty" description:"Require this new-session default account, including a CLI login. Exclusive with accountId."`
 	WorkflowReaderKey        string                    `json:"workflowReaderKey,omitempty" description:"Require the workflow reader settings shown in this launch preview."`
+	ExpectedMemoryKey        string                    `json:"expectedMemoryKey,omitempty" description:"With useMemories true, require the reviewed memory configuration for this worker and scope."`
 	ExpectedLaunchKey        string                    `json:"expectedLaunchKey,omitempty" description:"Require the reviewed project worker and review defaults at launch."`
 	WorkflowPanelKey         string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher        *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`

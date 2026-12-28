@@ -1,0 +1,357 @@
+package httpd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/scratch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+// The real session manager, Chat service and SQLite store run behind the paired
+// listener with synthetic settings and provider. Record every provider send.
+type launchProvider struct {
+	ports.ChatDriver
+	ports.ChatConversation
+	events chan ports.ChatEvent
+	starts chan ports.ChatStartConfig
+	sends  chan string
+}
+
+func (*launchProvider) Agent(h domain.AgentHarness) (ports.Agent, bool) {
+	return codex.New(), h == domain.HarnessCodex
+}
+func (*launchProvider) SupportsChat(h domain.AgentHarness) bool { return h == domain.HarnessCodex }
+func (p *launchProvider) Driver(h domain.AgentHarness) (ports.ChatDriver, error) {
+	if !p.SupportsChat(h) {
+		return nil, ports.ErrChatUnsupported
+	}
+	return p, nil
+}
+func (*launchProvider) Harness() domain.AgentHarness { return domain.HarnessCodex }
+func (p *launchProvider) Probe(context.Context) (ports.ChatCapabilities, error) {
+	return p.Capabilities(), nil
+}
+func (*launchProvider) Capabilities() ports.ChatCapabilities {
+	return ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}
+}
+func (p *launchProvider) Start(_ context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	p.starts <- cfg
+	return p, nil
+}
+func (*launchProvider) ProviderConversationID() string   { return "thread" }
+func (p *launchProvider) Events() <-chan ports.ChatEvent { return p.events }
+func (p *launchProvider) Close() error                   { close(p.events); return nil }
+func (p *launchProvider) SendTurn(_ context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	p.sends <- msg.Text
+	return ports.ChatTurnRef{ProviderTurnID: "first"}, nil
+}
+
+type launchChat struct{ *chat.Service }
+
+func (c launchChat) DrainChatQueue(ctx context.Context, id domain.SessionID) error {
+	return c.DrainQueued(ctx, id)
+}
+func (c launchChat) QueueChatPrompt(context.Context, domain.SessionID, string) (string, error) {
+	panic("unexpected async launch")
+}
+
+type launchSettings struct {
+	settings.Store
+	directory string
+}
+
+func (s *launchSettings) GetAppSettings(context.Context) (settings.Snapshot, error) {
+	return settings.Snapshot{MemoryDirectory: s.directory}, nil
+}
+
+type launchHost struct {
+	id, token string
+	lan       http.Handler
+	store     *sqlite.Store
+	provider  *launchProvider
+	settings  *launchSettings
+}
+
+func newLaunchHost(t *testing.T, id string) *launchHost {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("AO_DATA_DIR", dir)
+	st := sqlitetest.MustOpen(t)
+	ws, err := scratch.New(scratch.Options{ManagedRoot: filepath.Join(dir, "worktrees")})
+	require.NoError(t, err)
+	provider := &launchProvider{events: make(chan ports.ChatEvent), starts: make(chan ports.ChatStartConfig, 8), sends: make(chan string, 8)}
+	chatSvc := chat.New(chat.Options{Store: st, Sessions: st, Drivers: provider, NewID: uuid.NewString, DataDir: dir, Log: discardLogger()})
+	t.Cleanup(func() { chatSvc.StopAll(context.Background()) })
+	prefs := &launchSettings{}
+	defaults := settings.New(prefs, chatSvc, settings.Offering{}, nil)
+	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lifecycle.New(st, nil), DataDir: dir, Logger: discardLogger()})
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: session.New(manager, st), Settings: defaults}, ControlDeps{})
+	lan := NewMobileLAN(router, id, 0, discardLogger())
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
+	require.NoError(t, err)
+	lan.UseDeviceCredentials(devices, nil)
+	_, token, err := devices.Issue("android", "phone", time.Now())
+	require.NoError(t, err)
+	return &launchHost{id, token, lan.handler, st, provider, prefs}
+}
+
+func (h *launchHost) request(path, body string, change func(*http.Request)) *httptest.ResponseRecorder {
+	method := "GET"
+	if body != "" {
+		method = "POST"
+	}
+	r := httptest.NewRequest(method, "/api/v1/"+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+h.token)
+	r.Header.Set("X-AO-Expected-Host-ID", h.id)
+	r.Header.Set("Content-Type", "application/json")
+	if strings.Contains(body, "attachments") {
+		r.Header.Set("X-AO-Attachment-Upload", "1")
+	}
+	if change != nil {
+		change(r)
+	}
+	w := httptest.NewRecorder()
+	h.lan.ServeHTTP(w, r)
+	return w
+}
+
+func (h *launchHost) check(t *testing.T, path, body string, code int) string {
+	t.Helper()
+	w := h.request(path, body, nil)
+	require.Equal(t, code, w.Code, "%s %s", path, w.Body.String())
+	return w.Body.String()
+}
+
+const standalonePreview = "standalone/launch?worker=codex"
+const standaloneReceipt = "standalone/receipts/first"
+const standaloneBody = `{"clientRequestId":"first","kind":"worker","mode":"chat","harness":"codex","prompt":"Compare","useMemories":false}`
+
+func TestAndroidStandaloneLaunch(t *testing.T) {
+	ctx := t.Context()
+	a, b := newLaunchHost(t, "alpha"), newLaunchHost(t, "beta")
+	a.settings.directory = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(a.settings.directory, "MEMORY.md"), []byte("PRIVATE INDEX"), 0600))
+	var preview controllers.StandaloneLaunchResponse
+	result := a.check(t, standalonePreview, "", 200)
+	require.NotContains(t, result, "PRIVATE")
+	require.NotContains(t, result, a.settings.directory)
+	require.NoError(t, json.Unmarshal([]byte(result), &preview))
+	require.Equal(t, []domain.AgentHarness{domain.HarnessCodex}, preview.ChatHarnesses)
+	require.Equal(t, "host", preview.Memories.Source)
+	require.Equal(t, "available", preview.Memories.Status)
+	require.NotEmpty(t, preview.Memories.Key)
+	require.Contains(t, b.check(t, standalonePreview, "", 200), "unconfigured")
+	require.Contains(t, a.check(t, "standalone/launch?worker=claude-code", "", 200), "unsupported")
+	require.Contains(t, a.check(t, standaloneReceipt, "", 200), `"sessionId":""`)
+	body := fmt.Sprintf(`{"clientRequestId":"first","kind":"worker","mode":"chat","harness":"codex","prompt":"Compare","useMemories":true,"expectedMemoryKey":%q,"attachments":[{"mimeType":"text/plain","data":"bm90ZXM="}]}`, preview.Memories.Key)
+	// Concurrent duplicate uploads may observe the pending reservation. Drop
+	// the successful response and reconcile solely from the saved request ID.
+	var replies [4]*httptest.ResponseRecorder
+	var wg sync.WaitGroup
+	for i := range replies {
+		wg.Go(func() { replies[i] = a.request("sessions", body, nil) })
+	}
+	wg.Wait()
+	created := false
+	for _, w := range replies {
+		if w.Code == 201 {
+			created = true
+			continue
+		}
+		require.Equal(t, 409, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), "CLIENT_REQUEST_INCOMPLETE")
+	}
+	require.True(t, created)
+	var receipt controllers.TaskReceiptResponse
+	require.NoError(t, json.Unmarshal([]byte(a.check(t, standaloneReceipt, "", 200)), &receipt))
+	require.Empty(t, receipt.ProjectID)
+	require.Equal(t, "first", receipt.ClientRequestID)
+	require.NotEmpty(t, receipt.SessionID)
+	require.Contains(t, b.check(t, standaloneReceipt, "", 200), `"sessionId":""`)
+	require.Contains(t, a.check(t, "projects/lab/task-receipts/first", "", 200), `"sessionId":""`)
+	b.settings.directory = a.settings.directory
+	// The same directory on a different host cannot satisfy the reviewed key.
+	require.Contains(t, b.check(t, "sessions", body, 409), "MEMORIES_CHANGED")
+	a.settings.directory = ""
+	require.Contains(t, a.check(t, "sessions", body, 201), string(receipt.SessionID))
+	for _, change := range []string{
+		strings.Replace(body, "Compare", "Changed", 1),
+		strings.Replace(body, "bm90ZXM=", "YQ==", 1),
+		strings.Replace(body, `"kind"`, `"accountId":"other","kind"`, 1),
+		strings.Replace(body, `"kind"`, `"projectId":"lab","kind"`, 1),
+		standaloneBody,
+	} {
+		require.Contains(t, a.check(t, "sessions", change, 409), "CLIENT_REQUEST_CONFLICT")
+	}
+	// Explicit opt-out still wins when the directory is configured.
+	b.check(t, "sessions", standaloneBody, 201)
+	for _, host := range []*launchHost{a, b} {
+		rows, err := host.store.ListAllSessions(ctx)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		row := rows[0]
+		require.True(t, row.IsStandalone())
+		require.Empty(t, row.TaskParentID)
+		require.Equal(t, domain.KindWorker, row.Kind)
+		require.Equal(t, domain.SessionModeChat, row.Mode)
+		require.Equal(t, host == a, row.UseMemories)
+		require.Len(t, host.provider.starts, 1)
+		start := <-host.provider.starts
+		require.Equal(t, row.ID, start.SessionID)
+		require.Equal(t, host == a, strings.Contains(start.SystemPrompt, "PRIVATE INDEX"))
+		require.Len(t, host.provider.sends, 1)
+		message := <-host.provider.sends
+		require.Equal(t, 1, strings.Count(message, "Compare"))
+		if host == a {
+			require.Equal(t, receipt.SessionID, row.ID)
+			files, err := filepath.Glob(filepath.Join(start.WorkspacePath, attachmentstore.WorkspaceDir, "*.txt"))
+			require.NoError(t, err)
+			require.Len(t, files, 1, message)
+			require.Contains(t, message, filepath.Base(files[0]))
+			content, err := os.ReadFile(files[0])
+			require.NoError(t, err)
+			require.Equal(t, "notes", string(content))
+		}
+		conv, err := host.store.ConversationForSession(ctx, row.ID)
+		require.NoError(t, err)
+		snapshot, err := host.store.LoadConversationSnapshot(ctx, conv.ID)
+		require.NoError(t, err)
+		require.Len(t, snapshot.Turns, 1)
+		projects, err := host.store.ListProjects(ctx)
+		require.NoError(t, err)
+		require.Empty(t, projects)
+	}
+}
+
+func TestAndroidLaunchControl(t *testing.T) {
+	h := newLaunchHost(t, "alpha")
+	for path, body := range map[string]string{standalonePreview: "", standaloneReceipt: "", "projects/lab/task-launch": "", "projects/lab/task-receipts/first": "", "sessions": standaloneBody} {
+		for code, change := range map[int]func(*http.Request){
+			401: func(r *http.Request) { r.Header.Del("Authorization") },
+			421: func(r *http.Request) { r.Header.Set("X-AO-Expected-Host-ID", "beta") },
+			403: func(r *http.Request) { r.Header.Set(caller.Header, "lab-1") },
+		} {
+			require.Equal(t, code, h.request(path, body, change).Code, path)
+		}
+		require.Equal(t, 403, h.request(path, body, func(r *http.Request) { *r = *r.WithContext(caller.WithAgentScope(r.Context(), "lab-1", "lab")) }).Code, path)
+	}
+	h.check(t, "standalone/launch?projectId=lab", "", 400)
+	h.check(t, standaloneReceipt+"?accountId=other", "", 400)
+	h.check(t, "standalone/receipts/"+strings.Repeat("x", 129), "", 400)
+	require.Contains(t, h.check(t, "standalone/receipts/a%2Fb", "", 200), `"clientRequestId":"a/b"`)
+	require.Contains(t, h.check(t, "standalone/receipts/a%252Fb", "", 200), `"clientRequestId":"a%2Fb"`)
+	h.check(t, "projects/__standalone__/task-launch", "", 400)
+	h.check(t, "projects/%20/task-receipts/first", "", 400)
+	h.check(t, "projects/missing/task-launch", "", 404)
+	require.Contains(t, h.check(t, "sessions", strings.Replace(standaloneBody, "false", "true", 1), 400), "MEMORY_DIRECTORY_REQUIRED")
+	require.Contains(t, h.check(t, "sessions", strings.Replace(standaloneBody, `"kind"`, `"expectedMemoryKey":"stale","kind"`, 1), 400), "INVALID_MEMORY_CHOICE")
+	h.check(t, "sessions", strings.Replace(standaloneBody, `"kind"`, `"projectId":"missing","kind"`, 1), 404)
+	h.check(t, "sessions", strings.Replace(standaloneBody, `"kind"`, `"attachments":[{"data":"!"}],"kind"`, 1), 400)
+	require.Contains(t, h.check(t, "sessions", strings.Replace(standaloneBody, `"kind"`, `"accountId":"unknown","kind"`, 1), 404), "AGENT_ACCOUNT_NOT_FOUND")
+	require.Contains(t, h.check(t, "sessions", strings.Replace(standaloneBody, "Compare", strings.Repeat("a", 102401), 1), 400), "PROMPT_TOO_LONG")
+	require.Empty(t, h.provider.starts)
+	now := time.Now()
+	_, fresh, err := h.store.CreateClientRequestSession(t.Context(), domain.SessionRecord{
+		ClientRequestID: "first", ClientRequestHash: "pending", Kind: domain.KindWorker,
+		Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	require.True(t, fresh)
+	require.Contains(t, h.check(t, standaloneReceipt, "", 409), "CLIENT_REQUEST_INCOMPLETE")
+	require.Contains(t, h.check(t, "projects/lab/task-receipts/first", "", 200), `"sessionId":""`)
+}
+
+func TestAndroidLaunchMemories(t *testing.T) {
+	ctx := t.Context()
+	h := newLaunchHost(t, "lab")
+	host, project := t.TempDir(), t.TempDir()
+	for dir, index := range map[string]string{host: "PRIVATE HOST INDEX", project: "PRIVATE PROJECT INDEX"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(index), 0600))
+	}
+	h.settings.directory = host
+	p := domain.ProjectRecord{ID: "lab", Kind: domain.ProjectKindScratch, Path: t.TempDir(), RegisteredAt: time.Now(), Config: domain.ProjectConfig{
+		Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, Env: map[string]string{"EXAMPLE": "PRIVATE ENV"}, AgentRules: "PRIVATE RULES",
+	}}
+	preview := func(dir string) sessionmanager.TaskLaunchDefaults {
+		t.Helper()
+		p.Config.MemoryDirectory = dir
+		require.NoError(t, h.store.UpsertProject(ctx, p))
+		result := h.check(t, "projects/lab/task-launch", "", 200)
+		for _, private := range []string{host, project, "PRIVATE", "memoryDirectory", "agentRules"} {
+			require.NotContains(t, result, private)
+		}
+		var response controllers.TaskLaunchResponse
+		require.NoError(t, json.Unmarshal([]byte(result), &response))
+		require.NotNil(t, response.Defaults.Memories)
+		require.Equal(t, domain.HarnessCodex, response.Defaults.Worker)
+		return response.Defaults
+	}
+	inherited := preview("")
+	require.Equal(t, "host", inherited.Memories.Source)
+	require.Equal(t, "available", inherited.Memories.Status)
+	body := func(choice sessionmanager.TaskLaunchDefaults) string {
+		return fmt.Sprintf(`{"projectId":"lab","clientRequestId":"first","mode":"chat","harness":"codex","prompt":"Compare","taskType":"planning","useMemories":true,"expectedLaunchKey":%q,"expectedMemoryKey":%q}`, choice.Key, choice.Memories.Key)
+	}
+	stale := preview(filepath.Join(project, "missing"))
+	require.Equal(t, "unavailable", stale.Memories.Status)
+	require.Empty(t, stale.Memories.Key)
+	result := h.check(t, "sessions", body(stale), 400)
+	require.Contains(t, result, "MEMORY_INDEX_INVALID")
+	require.NotContains(t, result, project)
+	override := preview(project)
+	require.Equal(t, "project", override.Memories.Source)
+	require.NotEmpty(t, override.Memories.Key)
+	require.Equal(t, inherited.Key, override.Key)
+	require.NotEqual(t, inherited.Memories.Key, override.Memories.Key)
+	require.Contains(t, h.check(t, "sessions", body(inherited), 409), "MEMORIES_CHANGED")
+	require.Contains(t, h.check(t, "projects/lab/task-launch?worker=claude-code", "", 200), "unsupported")
+	require.Contains(t, h.check(t, "sessions", strings.NewReplacer("codex", "claude-code", "false", "true").Replace(standaloneBody), 400), "MEMORIES_UNSUPPORTED")
+	var standalone controllers.StandaloneLaunchResponse
+	require.NoError(t, json.Unmarshal([]byte(h.check(t, standalonePreview, "", 200)), &standalone))
+	require.Equal(t, "host", standalone.Memories.Source)
+	require.NotEqual(t, inherited.Memories.Key, standalone.Memories.Key)
+	require.Contains(t, h.check(t, "sessions", strings.Replace(body(inherited), `"projectId":"lab",`, "", 1), 409), "TASK_CHANGED")
+	require.Empty(t, h.provider.starts)
+	h.check(t, "sessions", body(override), 201)
+	require.Len(t, h.provider.starts, 1)
+	start := <-h.provider.starts
+	require.Contains(t, start.SystemPrompt, "PRIVATE PROJECT INDEX")
+	require.NotContains(t, start.SystemPrompt, "PRIVATE HOST INDEX")
+	row, ok, err := h.store.GetSession(ctx, start.SessionID)
+	require.NoError(t, err)
+	require.True(t, ok && row.UseMemories)
+	require.Equal(t, domain.TaskPlanning, row.TaskType)
+	require.Contains(t, h.check(t, standaloneReceipt, "", 200), `"sessionId":""`)
+	require.Contains(t, h.check(t, "projects/lab/task-receipts/first", "", 200), string(start.SessionID))
+	require.Contains(t, h.check(t, "sessions", standaloneBody, 409), "CLIENT_REQUEST_CONFLICT")
+	_, err = h.store.ArchiveProject(ctx, p.ID, time.Now())
+	require.NoError(t, err)
+	require.Contains(t, h.check(t, "projects/lab/task-launch", "", 409), "PROJECT_ARCHIVED")
+	h.check(t, "sessions", strings.Replace(body(override), "first", "second", 1), 409)
+}
