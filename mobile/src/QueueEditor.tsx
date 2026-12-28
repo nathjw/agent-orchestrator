@@ -372,6 +372,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			checking={access === "checking"} expired={expired} pending={picking} status={pick} />}
 		sections={queueSections({ form, view, scope, item, change, options, client, switchTask })}
 		more={hide => <>
+			<button className="ghost danger" disabled={busy || picking} onClick={() => { hide(); ask("discard"); }}>Discard</button>
 			<strong>{host.label} · {project}</strong>
 			<small>{host.address}</small>
 			{title && <small>{title}</small>}
@@ -380,7 +381,6 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			<small>{pending ? "Saving keeps this work eligible. " + consequence(view, form, item) :
 				"Drafts can’t start until a person approves them."}</small>
 			<small>Back keeps unsaved edits on this phone.</small>
-			<button className="ghost danger" disabled={busy || picking} onClick={() => { hide(); ask("discard"); }}>Discard</button>
 		</>}>
 		{!review && viewer}
 		{taskType && <Confirmation title="Change task type?" confirmLabel="Change type" cancel={() => switchTask(undefined)}

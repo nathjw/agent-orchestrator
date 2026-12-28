@@ -39,29 +39,41 @@ interface SheetProps {
 	discard?: () => void;
 	small?: boolean;
 	panel?: "drawer" | "options" | "editor";
+	pending?: boolean;
 	done?: boolean;
 	guardEdits?: boolean;
 }
 
-export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, done, guardEdits }: SheetProps) {
+function panelFocus(dialog: HTMLDialogElement) {
+	// Close precedes the commands in tab order. Keep focus there for a
+	// selection title or an unavailable or destructive first command.
+	const first = dialog.querySelector<HTMLElement>(".panel-list :is(button, strong)");
+	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
+}
+
+export function Sheet({ title, subtitle, returnAnchor, tools, children, actions, close, dirty, discard, small, panel, pending = false, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
+	const navigation = panel === "drawer" || panel === "options";
 	const [confirm, setConfirm] = useState(false);
 	const { safe } = useWindow();
 	const guard = useLeaveGuard();
 	const dismiss = () => dirty ? setConfirm(true) : guard && guardEdits ? guard(close) : close();
 	useLayoutEffect(() => {
+		// Header portals populate their target on the second layout pass.
+		if (pending) return;
 		const dialog = ref.current!;
 		// A restored sheet has no focused opener. Only look in its invoking
 		// surface, since the same file can appear in several nested sheets.
 		const opener = returnAnchor && Array.from(dialog.parentElement!.querySelectorAll<HTMLElement>("[data-anchor]"))
 			.find(row => row.dataset.anchor === returnAnchor)?.querySelector("button");
 		const previous = opener || document.activeElement;
-		const focused = dialog.querySelector<HTMLElement>("[data-restore-focus]");
+		const focused = navigation ? panelFocus(dialog) :
+			dialog.querySelector<HTMLElement>("[data-restore-focus]") ?? dialog.querySelector<HTMLElement>("h2");
 		const release = portal?.();
 		dialog.showModal();
-		(focused ?? dialog.querySelector<HTMLElement>("h2"))?.focus({ preventScroll: true });
+		focused?.focus({ preventScroll: true });
 		return () => {
 			// Nested dialogs are removed outside-in. Release the inner modal
 			// first so the original opener is no longer inert when focused.
@@ -73,20 +85,21 @@ export function Sheet({ title, subtitle, returnAnchor, tools, children, actions,
 				if (opener) opener.scrollIntoView?.({ block: "nearest" });
 			}
 		};
-	}, []);
+	}, [pending]);
 	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
-	const dialog = <dialog ref={ref} style={safe} aria-labelledby={titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
+	const dialog = <dialog ref={ref} style={safe} aria-label={navigation ? title : undefined}
+		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
-			<div className={subtitle ? "bar file-heading" : "bar"}>
+			{!navigation && <div className={subtitle ? "bar file-heading" : "bar"}>
 				{panel === "editor" && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
 				{panel !== "editor" && exit}
-			</div>
-			<div className="sheet-body">{children}</div>
+			</div>}
+			<div className="sheet-body">{navigation && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}
 			{confirm && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setConfirm(false)}
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
