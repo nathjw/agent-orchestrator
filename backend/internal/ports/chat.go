@@ -623,6 +623,9 @@ type ChatConfigOptionChoice struct {
 // render: that is how a newly released agent feature reaches AO without an AO
 // release adding a new hardcoded setting.
 type ChatConfigOption struct {
+	// EffortModel identifies the model whose authoritative provider catalog
+	// supplied this effort selector. An unbound cache cannot confirm a switch.
+	EffortModel string `json:"-"`
 	ID          string
 	Name        string
 	Description string

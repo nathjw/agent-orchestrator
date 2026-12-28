@@ -230,12 +230,26 @@ func TestAndroidTeamModelEffort(t *testing.T) {
 	}
 }
 
-type omittedCatalog struct{ providerSelectors }
+type omittedCatalog struct {
+	providerSelectors
+	early bool
+}
+
+func (c omittedCatalog) ListConfigOptions(ctx context.Context) ([]ports.ChatConfigOption, error) {
+	options, err := c.providerSelectors.ListConfigOptions(ctx)
+	if c.early && err == nil {
+		options[1].EffortModel = c.model
+	}
+	return options, err
+}
 
 func (c omittedCatalog) SetConfigOption(_ context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
 	c.calls = append(c.calls, id)
 	if id == "model" {
 		c.model = value.Select
+		if c.early {
+			c.effort = "medium"
+		}
 	} else {
 		c.effort = value.Select
 	}
@@ -243,14 +257,14 @@ func (c omittedCatalog) SetConfigOption(_ context.Context, id string, value port
 }
 
 func TestAndroidProviderSelection(t *testing.T) {
-	for _, scenario := range []string{"missing catalog", "desktop model", "desktop effort", "same displayed effort", "ordinary completion"} {
+	for _, scenario := range []string{"missing catalog", "early catalog", "desktop model", "desktop effort", "same displayed effort", "ordinary completion"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			driver := providerSelectors{&claudeDefaultsConversation{fakeConversation: newFakeConversation(), model: "default", effort: "high"}}
 			driver.setCapabilities(ports.ChatCapabilities{ports.ChatCapabilityConfigOptions: true})
 			var conv ports.ChatConversation = driver
-			if scenario == "missing catalog" {
-				conv = omittedCatalog{driver}
+			if scenario == "missing catalog" || scenario == "early catalog" {
+				conv = omittedCatalog{driver, scenario == "early catalog"}
 			}
 			h := newHarnessWithConversationAndStoreForHarness(t, conv, func(st *sqlite.Store) chat.Store { return st }, domain.HarnessClaudeCode)
 			read := func() chat.ModelEffort {
@@ -266,6 +280,20 @@ func TestAndroidProviderSelection(t *testing.T) {
 				return err
 			}
 			switch scenario {
+			case "early catalog":
+				_, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: read().Revision, Model: &model})
+				if err != nil {
+					t.Fatalf("authoritative update ignored: %v", err)
+				}
+				for range 2 {
+					view := read()
+					if view.Model != model || view.ReasoningEffort != "medium" || len(view.Options) != 2 {
+						t.Fatalf("early authoritative catalog hidden: %s/%s, %d options", view.Model, view.ReasoningEffort, len(view.Options))
+					}
+				}
+				if err := patch(read()); err != nil {
+					t.Fatal(err)
+				}
 			case "missing catalog":
 				_, err := h.svc.ModelEffort(ctx, testSession, &chat.ModelEffortChange{Revision: read().Revision, Model: &model})
 				if !errors.Is(err, chat.ErrModelEffortChanged) {

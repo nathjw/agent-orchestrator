@@ -3016,7 +3016,15 @@ func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.Sessi
 	if configID == "model" {
 		controller.unconfirmedEfforts = nil
 		if !rebuilt {
-			controller.unconfirmedEfforts = effortSelectors(options)
+			efforts := effortSelectors(options)
+			// ACP may already have received the authoritative replacement
+			// over session/update before the setter returned.
+			if len(efforts) > 0 && value.Select != "" {
+				rebuilt = !slices.ContainsFunc(efforts, func(o ports.ChatConfigOption) bool { return o.EffortModel != value.Select })
+				if !rebuilt {
+					controller.unconfirmedEfforts = efforts
+				}
+			}
 		}
 	}
 	settings := previous

@@ -27,6 +27,14 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	options := cloneConfigOptions(c.configOptions)
 	if c.effortPending {
 		options = slices.DeleteFunc(options, func(o ports.ChatConfigOption) bool { return effortOption(o.ID) })
+	} else if model := slices.IndexFunc(options, func(o ports.ChatConfigOption) bool { return o.ID == "model" }); model >= 0 {
+		// Bind the effort choices to this snapshot while still under mu. A
+		// config_option_update can precede an empty setter response.
+		for i := range options {
+			if effortOption(options[i].ID) {
+				options[i].EffortModel = options[model].Current.Select
+			}
+		}
 	}
 	return options, nil
 }

@@ -176,7 +176,27 @@ func TestAndroidPendingEffort(t *testing.T) {
 	catalog[0].Select.CurrentValue = "river"
 	c.replaceConfigOptions(catalog)
 	options, err = c.ListConfigOptions(t.Context())
-	if err != nil || len(options) != 3 || options[1].Current.Select != "high" {
+	if err != nil || len(options) != 3 || options[1].Current.Select != "high" || options[1].EffortModel != "river" {
 		t.Fatalf("authoritative selectors: %+v, %v", options, err)
+	}
+}
+
+func TestAndroidEarlyEffort(t *testing.T) {
+	c := &conversation{sessionID: "test", capabilities: make(ports.ChatCapabilities)}
+	catalog := []acpsdk.SessionConfigOption{
+		selectOption("model", "Model", "atlas", "atlas", "river"),
+		selectOption("effort", "Effort", "high", "high", "low"),
+	}
+	c.replaceConfigOptions(catalog)
+	catalog[0].Select.CurrentValue = "river"
+	// The notification arrives before the empty setter acknowledgement.
+	c.replaceConfigOptions(catalog)
+	c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: "river"})
+	for range 2 {
+		options, err := c.ListConfigOptions(t.Context())
+		if err != nil || len(options) != 2 || options[1].EffortModel != "river" || options[1].Current.Select != "high" {
+			t.Fatalf("confirmed efforts hidden: %+v, %v", options, err)
+		}
+		c.replaceConfigOptions(catalog)
 	}
 }
