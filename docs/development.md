@@ -127,6 +127,7 @@ node mobile/discovery.mjs --navigation
 node mobile/discovery.mjs --menus
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files
+node mobile/discovery.mjs --html
 node mobile/discovery.mjs --saved
 node mobile/discovery.mjs --chat
 node mobile/discovery.mjs --times
@@ -722,6 +723,15 @@ The secondary fixture sends scratch bytes to the real staging controller and
 checks a versioned download, bad fingerprint and pruned version. The emulator
 also exercises the picker contract, one disposable MediaStore URI and the
 isolated PNG/PDF renderer.
+
+Run `node mobile/discovery.mjs --html` for task-file focus return, cancellation,
+unsupported viewers and expiry on cover and inner displays. The adaptive
+AVD suite opens a 400,000-sample HTML report via the paired fixture, checks
+that blocked resources stay inaccessible, taps the chart, rotates, scrolls,
+returns with both Back controls, types in task search and terminates the document
+renderer. Repeated opens must use distinct origins in one report profile.
+A fresh fixture process verifies cold-start cleanup of the previous profile.
+The fixture captures only the synthetic report layer.
 
 Use `FileComposer` with a stable draft scope and `useEvidence` with the
 originating host handle. A saved result carries its artifact ID, version and

@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -120,7 +121,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         ) fail(Status.IDENTITY)
     }
 
-    fun execute(host: Host, operation: Operation, previews: Previews? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
+    fun execute(host: Host, operation: Operation, previews: Previews? = null,
+        html: RandomAccessFile? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
         if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
         verify(host.identity)
         val requestId = java.util.UUID.randomUUID().toString()
@@ -129,7 +131,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             .header("X-AO-Expected-Host-ID", host.identity)
             .header("X-Request-Id", requestId)
             .header("Accept", if (operation.stream) "text/event-stream" else "application/json")
-        if (operation.preview?.queue != null) {
+        if (operation.preview?.queue != null || operation.preview?.html != null) {
             request.header("Accept", "application/octet-stream").header("Accept-Encoding", "identity")
         }
         if (operation.delete) request.delete()
@@ -172,7 +174,12 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             }
             if (operation.preview != null && response.isSuccessful) {
                 if (status != 200) fail(Status.STALE)
-                val body = requireNotNull(previews).download(operation.preview, source, work, response.headers)
+                val body = if (operation.preview.html != null) {
+                    if (response.headers.values("ETag").singleOrNull() != "\"${operation.preview.fingerprint}\"" ||
+                        response.header("Content-Encoding") != null || response.header("Content-Range") != null) fail(Status.STALE)
+                    requireNotNull(previews).verify(requireNotNull(html), operation.preview, source, work, response.headers)
+                    emptyMap()
+                } else requireNotNull(previews).download(operation.preview, source, work, response.headers)
                 return mapOf("status" to status, "body" to body, "requestId" to requestId)
             }
             // Bound decompressed bytes, including chunked responses without Content-Length.

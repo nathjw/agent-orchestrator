@@ -173,9 +173,28 @@ Kotlin streams the endpoint-specific JSON body to the verified connection.
 
 Saved previews verify the exact version, size and SHA-256. Downloads stop at
 16 MiB. UTF-8 text is limited to 96 KiB with explicit truncation. React renders
-a text-only Markdown subset. HTML stays source. Raster and PDF decoders run
-in an isolated service with no app permissions. Only a bounded rasterized PNG
-is served once to an image element from a random same-origin path. No document
-can supply a WebView URL or run script. Document previews cannot open externally or export files.
+a text-only Markdown subset. Raster and PDF decoders run in an isolated
+service with no app permissions. Only a bounded rasterized PNG is served once
+to an image element from a random same-origin path.
+
+Task files can open the current registered HTML artifact on explicit request.
+Kotlin checks the paired generation, session creation time, project, registration,
+artifact ID and path. It downloads the pinned revision into an unlinked file,
+checks the ETag, length, digest and complete UTF-8, then rechecks the latest
+version and owner. Only the close result or a failure crosses back to React.
+Each report uses a new WebView and a one-use main-frame response on a
+fresh random .invalid host. The CSP sandbox gives inline scripts an opaque
+origin and DOM storage is disabled. Reports share one dedicated profile
+per process, separate from the shell. On cold start Android deletes the
+previous report profiles before loading any. If cleanup fails, previews
+stay unavailable. There are no app listeners, asset routes or external navigation.
+The view blocks network, file and content loads and disables WebRTC before
+page scripts. Providers without multiple profiles or document-start scripts
+cannot open a report. The native header stays outside page control.
+Back, cancellation, loss of the foreground binding, renderer failure and a
+15-minute expiry dispose of the page. Resizing preserves it. Activity
+replacement returns to the task and requires an explicit verified reopen.
+
+Document previews cannot open externally or export files.
 No filesystem path on the device, arbitrary host path, token or request
 header is accepted. The daemon enforces queue policy and revision checks.

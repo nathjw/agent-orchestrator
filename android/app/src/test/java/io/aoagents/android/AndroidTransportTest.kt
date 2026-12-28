@@ -40,7 +40,17 @@ class AndroidTransportTest {
             val replies = mutableListOf<Map<*, *>>()
             val documents = Documents(temp.root)
             val previews = Previews(documents) { _, _, _, _ -> error("Unexpected media") }
-            DataChannel({ ui.add(it) }, registry::revoke, documents, previews).use { channel ->
+            val viewer = object : HtmlViewer {
+                var page: HtmlDocument? = null
+                lateinit var done: (String?) -> Unit
+                override fun show(document: HtmlDocument, done: (String?) -> Unit) {
+                    check(page == null)
+                    page = document
+                    this.done = done
+                }
+                override fun close() { page?.close(); page = null }
+            }
+            DataChannel({ ui.add(it) }, registry::revoke, documents, previews, viewer).use { channel ->
                 fun send(id: String, op: String, args: Map<String, Any> = emptyMap()) {
                     val msg = mapOf("v" to 1, "handle" to host.handle, "generation" to channel.generation,
                         "id" to id, "op" to op, "args" to args)
@@ -227,6 +237,33 @@ class AndroidTransportTest {
                 assertEquals(404.0, next("16")["status"])
                 send("17", "previewVersion", preview + ("fingerprint" to "0".repeat(64)))
                 assertEquals("STALE", next("17")["failure"])
+                val report = (session["artifactFiles"] as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == "creek" }
+                val html = mapOf("projectId" to "lab", "sessionId" to selected, "createdAt" to session["createdAt"]!!,
+                    "artifactId" to "creek", "path" to "creek #1.HTM", "size" to report["size"]!!,
+                    "fingerprint" to report["sha256"]!!, "version" to 7, "light" to false)
+                for ((key, value) in mapOf("projectId" to "other", "createdAt" to "2025-11-01T00:00:00Z",
+                    "artifactId" to "other", "path" to "other.html", "size" to 2, "fingerprint" to "f".repeat(64))) {
+                    send("801", "openHtmlArtifact", html + (key to value))
+                    assertEquals("STALE", next("801")["failure"])
+                }
+                send("802", "openHtmlArtifact", html + ("version" to 6))
+                assertEquals(404.0, next("802")["status"])
+                fun openReport(id: String, owner: Map<String, Any> = html): HtmlDocument {
+                    send(id, "openHtmlArtifact", owner)
+                    requireNotNull(ui.poll(4, TimeUnit.SECONDS)).invoke()
+                    assertTrue(replies.isEmpty())
+                    return requireNotNull(viewer.page)
+                }
+                val page = openReport("803")
+                assertEquals(7L, page.artifact.version)
+                assertTrue(page.stream.readBytes().decodeToString().endsWith("First</button>"))
+                viewer.close()
+                viewer.done(null)
+                assertEquals(mapOf("closed" to true), next("803")["body"])
+                val interrupted = openReport("804")
+                send("804", "cancel")
+                assertThrows(java.io.IOException::class.java) { interrupted.stream.read() }
+                assertNull(viewer.page)
                 val scope = mapOf("project" to "lab", "owner" to selected, "instance" to "one",
                     "kind" to "chat", "draft" to "one", "version" to "1")
                 val note = documents.import(FileScope.parse(host.handle, scope), "field.txt", "text/plain",
@@ -279,6 +316,18 @@ class AndroidTransportTest {
                 assertEquals("chat", general["mode"])
                 assertEquals("codex", general["harness"])
                 assertNull(general["projectId"])
+                val generalReport = html + ("sessionId" to "general-1")
+                send("806", "openHtmlArtifact", generalReport)
+                assertEquals("STALE", next("806")["failure"])
+                send("807", "openHtmlArtifact", html + ("projectId" to ""))
+                assertEquals("STALE", next("807")["failure"])
+                val standalonePage = openReport("808", generalReport + ("projectId" to ""))
+                assertEquals("", standalonePage.artifact.project)
+                assertEquals("general-1", standalonePage.artifact.session)
+                assertEquals(7L, standalonePage.artifact.version)
+                viewer.close()
+                viewer.done(null)
+                assertEquals(mapOf("closed" to true), next("808")["body"])
                 documents.close()
                 send("13", "stageSessionAttachments", upload)
                 assertEquals("STALE", next("13")["failure"])
@@ -391,6 +440,7 @@ class AndroidTransportTest {
                 send("4", "events")
                 assertEquals("2", (next("4")["event"] as Map<*, *>)["seq"])
                 projects("5", "Lab 2")
+                val revoked = openReport("805")
                 command("revoked")
                 assertEquals("OFFLINE", next("4")["failure"])
                 command("closed")
@@ -398,6 +448,7 @@ class AndroidTransportTest {
                 assertEquals(401.0, next("6")["status"])
                 assertEquals(Status.REVOKED, registry.selected()?.status)
                 assertTrue(channel.generation.isEmpty())
+                assertThrows(java.io.IOException::class.java) { revoked.stream.read() }
             }
             output.close()
             assertTrue(daemon.waitFor(3, TimeUnit.SECONDS))

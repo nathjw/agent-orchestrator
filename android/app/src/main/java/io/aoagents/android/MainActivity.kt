@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private var dialog: AlertDialog? = null
     private lateinit var root: FrameLayout
     private lateinit var geometry: WindowGeometry
+    private var viewer: IsolatedHtmlViewer? = null
     private var browser: WebView? = null
     private var bridge: Bootstrap? = null
     private var picker: DocumentPicker? = null
@@ -92,6 +93,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() = back()
 
     private fun back() {
+        if (viewer?.back() == true) return
         val view = browser ?: return finish()
         view.evaluateJavascript("window.aoBack?.()") {
             if (browser === view && it != "true") moveTaskToBack(true)
@@ -247,10 +249,12 @@ class MainActivity : Activity() {
                     documents.receive(message.data.orEmpty()) { proxy.postMessage(it) }
                 }
             }
-            val operations = DataChannel({ root.post(it) }, {
+            val html = IsolatedHtmlViewer(root, view, geometry)
+            viewer = html
+            val operations = DataChannel({ runOnUiThread(it) }, {
                 docs.retain(null)
                 registry(applicationContext).revoke(it)
-            }, docs, previews) { url ->
+            }, docs, previews, html) { url ->
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
                     true
@@ -349,6 +353,7 @@ class MainActivity : Activity() {
         dialog = null
         data?.close()
         data = null
+        viewer = null
         picker?.detach()
         picker = null
         files?.close()

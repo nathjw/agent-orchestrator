@@ -24,10 +24,12 @@ internal class DataChannel(
     private val revoke: (Host) -> Unit,
     private val files: Documents? = null,
     private val previews: Previews? = null,
+    private val viewer: HtmlViewer? = null,
     private val browse: (String) -> Boolean = { false },
 ) : AutoCloseable {
     private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
     private val jobs = mutableMapOf<String, Work>()
+    private var html: Work? = null
     private var stream: Work? = null
     private var bound: Host? = null
     var generation = ""
@@ -36,6 +38,8 @@ internal class DataChannel(
     fun bind(host: Host?) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
+        html = null
+        viewer?.close()
         previews?.clear()
         stream = null
         bound = host?.takeIf { it.status == Status.ONLINE && it.token.isNotEmpty() }
@@ -57,6 +61,10 @@ internal class DataChannel(
             val old = jobs.remove(id)
             old?.cancel()
             previews?.clear(id)
+            if (html != null && html === old) {
+                html = null
+                viewer?.close()
+            }
             if (stream === old) stream = null
             return
         }
@@ -71,6 +79,10 @@ internal class DataChannel(
         val activeRequests = jobs.size - if (stream == null) 0 else 1
         if (events && stream != null || !events && activeRequests >= 4) return reject()
         val work = Work(id)
+        if (name == "openHtmlArtifact") {
+            if (html != null || viewer == null) return reject()
+            html = work
+        }
         jobs[id] = work
         if (events) stream = work
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
@@ -87,6 +99,7 @@ internal class DataChannel(
                 if (jobs[id] !== work) return@enqueue
                 if (terminal) {
                     jobs.remove(id)
+                    if (html === work) html = null
                     if (stream === work) stream = null
                 }
                 if (revoked) bind(null)
@@ -113,7 +126,22 @@ internal class DataChannel(
                     }
                     val operation = try { Operation.from(url, name, args, host.handle, files) }
                         catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.CANCELLED) }
-                    val response = Daemon(url, work).use { daemon ->
+                    val response = if (operation.preview?.html != null) {
+                        val result = HtmlDocument.load(requireNotNull(files).dir, url, host, work, operation,
+                            requireNotNull(previews)) { page ->
+                            enqueue {
+                                if (html !== work || work.cancelled) page.close()
+                                else requireNotNull(viewer).show(page) { failure ->
+                                    val message = if (failure == null) mapOf("status" to 200, "body" to mapOf("closed" to true))
+                                        else mapOf("failure" to failure)
+                                    deliver(message, true)
+                                }
+                            }
+                        }
+                        // The outstanding call owns both the download and the displayed page.
+                        if (result["status"] == 200) return@execute
+                        result
+                    } else Daemon(url, work).use { daemon ->
                         daemon.execute(host, operation, previews) { frame ->
                             if (!slots.tryAcquire(1, TimeUnit.SECONDS)) fail(Status.OFFLINE)
                             work.check()
@@ -130,6 +158,7 @@ internal class DataChannel(
             }
         } catch (_: RejectedExecutionException) {
             jobs.remove(id)
+            if (html === work) html = null
             if (stream === work) stream = null
             reject()
         }

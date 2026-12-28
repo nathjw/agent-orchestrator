@@ -23,7 +23,7 @@ internal const val PREVIEW_LIMIT = 16 * 1024 * 1024
 private const val TEXT_LIMIT = 96 * 1024
 
 internal data class Preview(val name: String, val page: Int, val fingerprint: String?, val size: Int,
-    val queue: QueueFile? = null)
+    val queue: QueueFile? = null, val html: HtmlArtifact? = null)
 
 internal data class QueueFile(val id: String, val mime: String) {
     // Mirror WorkQueueAttachment.VerifiedFingerprint. The strong ETag pins
@@ -84,26 +84,32 @@ internal class Previews(private val files: Documents,
     }
 
     fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers): Map<String, Any> {
+        require(spec.html == null)
+        scratch(files.dir).use { file ->
+            verify(file, spec, source, work, headers)
+            return preview(file, spec.name, spec.page, work, disposable = true, declared = spec.queue?.mime)
+        }
+    }
+
+    fun verify(file: RandomAccessFile, spec: Preview, source: BufferedSource, work: Work, headers: Headers) {
         work.check()
         if (spec.size !in 0..PREVIEW_LIMIT) fail(Status.LIMIT)
         val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: spec.fingerprint
-        scratch(files.dir).use { file ->
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(32768)
-            var size = 0
-            while (true) {
-                work.check()
-                val n = source.read(buffer, 0, minOf(buffer.size, spec.size - size + 1))
-                if (n < 0) break
-                if (n == 0 || n > spec.size - size) fail(Status.LIMIT)
-                size += n
-                digest.update(buffer, 0, n)
-                file.write(buffer, 0, n)
-            }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (size != spec.size || hash != expected) fail(Status.STALE)
-            return preview(file, spec.name, spec.page, work, disposable = true, declared = spec.queue?.mime)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(32768)
+        var size = 0
+        while (true) {
+            work.check()
+            val n = source.read(buffer, 0, minOf(buffer.size, spec.size - size + 1))
+            if (n < 0) break
+            if (n == 0 || n > spec.size - size) fail(Status.LIMIT)
+            size += n
+            digest.update(buffer, 0, n)
+            file.write(buffer, 0, n)
         }
+        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (size != spec.size || hash != expected) fail(Status.STALE)
+        work.check()
     }
 
     fun render(file: RandomAccessFile, name: String, page: Int, work: Work) =

@@ -19,6 +19,7 @@ class ReleaseIdentityTest {
         for (path in references) {
             val local = assetPath(ORIGIN + path, false, "GET")!!
             assertTrue(assets.resolve(local).length() > 0)
+            if (local.endsWith(".js")) assertFalse(assets.resolve(local).readText().contains("fixture-report"))
         }
     }
 }

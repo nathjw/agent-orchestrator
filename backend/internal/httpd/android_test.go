@@ -49,9 +49,16 @@ type androidVersions struct {
 }
 
 const androidPath = "field notes #100%.md"
+const androidReport = "creek #1.HTM"
+const androidPage = "<!doctype html><button onclick='this.textContent=2'>First</button>"
+
 const androidText = "# Survey\nNorth track"
 
 func (*androidVersions) List(_ context.Context, id domain.SessionID, path string) ([]domain.SessionArtifactVersion, error) {
+	if (id == "lab-1" || id == "general-1") && path == androidReport {
+		return []domain.SessionArtifactVersion{{SessionID: id, Path: path, Version: 7, Source: "agent",
+			Size: int64(len(androidPage)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidPage)))}}, nil
+	}
 	if id != "lab-1" || path != androidPath {
 		return nil, nil
 	}
@@ -59,7 +66,10 @@ func (*androidVersions) List(_ context.Context, id domain.SessionID, path string
 		Size: int64(len(androidText)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidText)))}}, nil
 }
 
-func (*androidVersions) ReadVersion(_ domain.SessionRecord, _ domain.SessionArtifactVersion) ([]byte, error) {
+func (*androidVersions) ReadVersion(_ domain.SessionRecord, version domain.SessionArtifactVersion) ([]byte, error) {
+	if version.Path == androidReport {
+		return []byte(androidPage), nil
+	}
 	return []byte(androidText), nil
 }
 
@@ -172,7 +182,10 @@ func (s *androidSessions) Get(ctx context.Context, id domain.SessionID) (domain.
 		ID: id, ProjectID: "lab", Kind: domain.KindWorker, Mode: domain.SessionModeChat,
 		DisplayName: "Survey creek crossings", Harness: domain.HarnessCodex, TaskGroupID: "park",
 		CreatedAt: at, UpdatedAt: at, TaskType: "planning",
-	}, ArtifactFiles: []domain.SessionArtifactFile{{Path: androidPath, Name: androidPath, Kind: "markdown", Size: int64(len(androidText))}},
+	}, ArtifactFiles: []domain.SessionArtifactFile{
+		{Path: androidPath, Name: androidPath, Kind: "markdown", Size: int64(len(androidText))},
+		{ID: "creek", Registered: true, Path: androidReport, Name: androidReport, Kind: "html", Size: int64(len(androidPage)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(androidPage)))},
+	},
 		InteractionState: "available", Status: domain.StatusIdle, StatusReadiness: "ready", DisplayStatus: "Idle", KanbanColumn: "building"}, nil
 }
 
