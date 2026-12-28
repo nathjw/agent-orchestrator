@@ -4122,3 +4122,20 @@ func TestSessionsAPIExposesTaskAgentActivitySummary(t *testing.T) {
 		t.Fatalf("missing summary: %s", body)
 	}
 }
+
+func TestSpawnSessionLegacyAutomationFingerprint(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	const body = `{"clientRequestId":"desktop","projectId":"ao","autoMerge":true,"harness":"codex","prompt":"fix"}`
+	reply, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", body)
+	// v1 hash of this request before SpawnSessionRequest gained autoReview.
+	if status != 201 || svc.lastSpawn.ClientRequestHash != "v1:865a52bc8c3c5458e23e6606272f9025db720992daacef0a76907e9aafe18afe" || svc.lastSpawn.AutoReviewOverride != nil || !svc.lastSpawn.AutoMergeEnabled {
+		t.Fatalf("legacy launch changed: %d %s %s", status, reply, svc.lastSpawn.ClientRequestHash)
+	}
+	for _, choice := range []string{"true", "false"} {
+		reply, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/sessions", strings.Replace(body, "{", `{"autoReview":`+choice+",", 1))
+		if status != 403 || !strings.Contains(string(reply), "DEVICE_REQUIRED") {
+			t.Fatalf("unpaired override: %d %s", status, reply)
+		}
+	}
+}

@@ -40,9 +40,11 @@ import (
 type launchProvider struct {
 	ports.ChatDriver
 	ports.ChatConversation
-	events chan ports.ChatEvent
-	starts chan ports.ChatStartConfig
-	sends  chan string
+	preflight   func() error
+	beforeStart func(domain.SessionID) error
+	events      chan ports.ChatEvent
+	starts      chan ports.ChatStartConfig
+	sends       chan string
 }
 
 func (*launchProvider) Agent(h domain.AgentHarness) (ports.Agent, bool) {
@@ -62,7 +64,18 @@ func (p *launchProvider) Probe(context.Context) (ports.ChatCapabilities, error) 
 func (*launchProvider) Capabilities() ports.ChatCapabilities {
 	return ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityApprovals: true, ports.ChatCapabilityInterrupt: true, ports.ChatCapabilityResume: true}
 }
+func (p *launchProvider) ValidateEnvironment(context.Context, map[string]string) error {
+	if p.preflight != nil {
+		return p.preflight()
+	}
+	return nil
+}
 func (p *launchProvider) Start(_ context.Context, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if p.beforeStart != nil {
+		if err := p.beforeStart(cfg.SessionID); err != nil {
+			return nil, err
+		}
+	}
 	p.starts <- cfg
 	return p, nil
 }
@@ -116,7 +129,7 @@ func newLaunchHost(t *testing.T, id string) *launchHost {
 	lc := lifecycle.New(st, nil)
 	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Workspace: ws, Agents: provider, Defaults: defaults, Chat: launchChat{chatSvc}, Lifecycle: lc, DataDir: dir, Logger: discardLogger()})
 	sessions := session.New(manager, st)
-	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: sessions, Settings: defaults, Conversations: chatSvc}, ControlDeps{})
+	router := NewRouterWithControl(config.Config{DataDir: dir}, discardLogger(), nil, APIDeps{HostID: id, Sessions: sessions, Settings: defaults, Conversations: chatSvc, TaskAutoMerge: st, Workflows: &workflow.Coordinator{Store: st}}, ControlDeps{})
 	lan := NewMobileLAN(router, id, 0, discardLogger())
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(dir))
 	require.NoError(t, err)

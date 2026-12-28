@@ -114,6 +114,38 @@ func TestClientRequestSessionBindsOneWorkerAndPreparedPromotionCannotStealKey(t 
 	}
 }
 
+func TestClientRequestReplayPrecedesLaunchDefaultsCheck(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	project, found, err := s.GetProject(ctx, "mer")
+	if err != nil || !found {
+		t.Fatal("missing project", err)
+	}
+	rec := sampleRecord("mer")
+	rec.ExpectedLaunchDefaultsKey = project.WorkerLaunchDefaults(rec.Harness).Key
+	rec.ClientRequestID, rec.ClientRequestHash = "reviewed", "v1:payload"
+	created, fresh, err := s.CreateClientRequestSession(ctx, rec)
+	if err != nil || !fresh {
+		t.Fatal("initial launch", err)
+	}
+	if err := s.CommitClientRequestSession(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	project.Config.AdditionalReviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}
+	if err := s.UpsertProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	replay, fresh, err := s.CreateClientRequestSession(ctx, rec)
+	if err != nil || fresh || replay.ID != created.ID || !replay.ClientRequestCommitted {
+		t.Fatal("lost original receipt after reviewer change", err)
+	}
+	rec.ClientRequestID, rec.ClientRequestHash = "", ""
+	if _, err := s.CreateSession(ctx, rec); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatal("stale defaults without a request ID", err)
+	}
+}
+
 func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

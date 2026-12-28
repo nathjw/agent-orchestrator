@@ -367,8 +367,23 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	standaloneRequest := in.ProjectID == "" && in.TaskParentID == "" && in.ClientRequestID != ""
-	if (in.ExpectedMemoryKey != "" || standaloneRequest) && !allowLaunchControl(w, r) {
+	if (in.AutoReview != nil || in.ExpectedMemoryKey != "" || standaloneRequest) && !allowLaunchControl(w, r) {
 		return
+	}
+	pairedTask := pairedDevice(r.Context()) && launchOperator(r) &&
+		strings.TrimSpace(string(in.ProjectID)) != "" && in.ProjectID != "__standalone__" &&
+		in.TaskParentID == "" && in.ParentSessionID == "" && (in.Kind == "" || in.Kind == domain.KindWorker) &&
+		in.TaskType.WithDefault() == domain.TaskImplementation && in.Review == nil && in.Harness.IsKnown() &&
+		in.ExpectedLaunchKey != "" && in.WorkflowReaderKey != ""
+	if in.AutoReview != nil {
+		if !pairedDevice(r.Context()) {
+			envelope.WriteAPIError(w, r, 403, "forbidden", "DEVICE_REQUIRED", "A paired device is required", nil)
+			return
+		}
+		if !pairedTask {
+			envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_AUTOMATION", "Review the worker, workflow and PR settings for a direct project Implementation task", nil))
+			return
+		}
 	}
 	if (in.WorkflowPublisher != nil || in.WorkflowPanelKey != "") && !allowWorkflowPublisher(w, r) {
 		return
@@ -385,7 +400,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil))
 		return
 	}
-	if err := in.TaskType.ValidateAutomation(false, in.AutoMerge, false, false); err != nil {
+	if err := in.TaskType.ValidateAutomation(in.AutoReview != nil && *in.AutoReview, in.AutoMerge, false, false); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
 		return
 	}
@@ -463,6 +478,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	async := in.Async && in.ProjectID != ""
 	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{
 		ExpectedMemoryKey:    in.ExpectedMemoryKey,
+		PairedTaskLaunch:     pairedTask,
 		ExpectedLaunchKey:    in.ExpectedLaunchKey,
 		WorkflowReaderKey:    in.WorkflowReaderKey,
 		UseMemoriesOverride:  in.UseMemories,
@@ -471,6 +487,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		WorkflowPublisher:    in.WorkflowPublisher,
 		WorkflowRef:          in.WorkflowRef,
 		TaskType:             in.TaskType,
+		AutoReviewOverride:   in.AutoReview,
 		AutoMergeEnabled:     in.AutoMerge,
 		TaskGroup:            in.TaskGroup,
 		MaxCostUSD:           in.MaxCostUSD,

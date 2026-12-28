@@ -414,6 +414,9 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
+	// ExpectedLaunchDefaultsKey is checked only during creation, after receipt lookup.
+	ExpectedLaunchDefaultsKey string `json:"-"`
+
 	WorkflowLaunch    WorkflowLaunch   `json:"-"`
 	WorkflowRef       string           `json:"workflowRef,omitempty"`
 	TaskGroupID       string           `json:"taskGroupId,omitempty"`

@@ -160,6 +160,25 @@ func (s *Store) createSession(ctx context.Context, rec domain.SessionRecord) (do
 	return result.record, result.fresh, err
 }
 
+// Re-read through the write transaction. Chat preflight and workflow
+// resolution may have outlived the defaults checked by the session manager.
+func checkLaunchDefaults(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
+	if rec.ExpectedLaunchDefaultsKey == "" {
+		return nil
+	}
+	row, err := q.GetProject(ctx, rec.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrTaskChanged
+	}
+	if err != nil {
+		return err
+	}
+	if row.ArchivedAt.Valid || projectRowFromGen(row).WorkerLaunchDefaults(rec.Harness).Key != rec.ExpectedLaunchDefaultsKey {
+		return domain.ErrTaskChanged
+	}
+	return nil
+}
+
 func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if rec.ClientRequestID != "" {
 		existing, found, err := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
@@ -175,6 +194,10 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		if !errors.Is(err, sql.ErrNoRows) {
 			return domain.SessionRecord{}, false, fmt.Errorf("find session for automation run %s: %w", *rec.AutomationRunID, err)
 		}
+	}
+
+	if err := checkLaunchDefaults(ctx, q, rec); err != nil {
+		return domain.SessionRecord{}, false, err
 	}
 
 	var num int64
@@ -445,6 +468,9 @@ func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, 
 // touching workspace facts that may be published by the preparation goroutine.
 func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error) {
 	return taskExecutionWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		if err := checkLaunchDefaults(ctx, q, rec); err != nil {
+			return false, err
+		}
 		if err := domain.ValidateMaxCost(rec.MaxCostUSD); err != nil {
 			return false, err
 		}

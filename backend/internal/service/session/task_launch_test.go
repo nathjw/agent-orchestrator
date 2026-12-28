@@ -5,6 +5,8 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,4 +53,40 @@ func TestAndroidStandaloneReceipt(t *testing.T) {
 	id, err = svc.StandaloneReceipt(ctx, "exact")
 	require.NoError(t, err)
 	require.Equal(t, row.ID, id)
+}
+
+func TestReviewedAutomationBeforeDispatch(t *testing.T) {
+	project := domain.ProjectRecord{ID: "lab", Config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}}
+	cmd := &fakeCommander{}
+	readiness := &fakeAgentReadiness{snapshot: domain.AgentReadinessSnapshot{EffectiveReadiness: domain.AgentReadinessNotReady}}
+	svc := &Service{manager: cmd, agentReadiness: readiness}
+	cfg := ports.SpawnConfig{PairedTaskLaunch: true, ProjectID: "lab", Kind: domain.KindWorker, Harness: domain.HarnessCodex, WorkflowRef: "team.build@1", WorkflowReaderKey: "checked", AutoReviewOverride: new(true)}
+	cfg.ExpectedLaunchKey = sessionmanager.LaunchDefaults(project, cfg.Harness).AutomationKey(cfg.AutoReviewOverride, false)
+	spawn := func() error {
+		_, _, _, err := svc.spawnWithPolicy(t.Context(), cfg, project)
+		return err
+	}
+	require.Error(t, spawn())
+	require.Equal(t, "claude-code", readiness.agentID)
+	require.Zero(t, cmd.spawnCalls)
+	cfg.WorkflowPanelKey = "panel"
+	require.Error(t, spawn())
+	cfg.WorkflowPublisher = &domain.WorkflowPublisher{ID: 1, Login: "operator"}
+	require.NoError(t, spawn())
+	require.True(t, *cmd.spawnedCfg.AutoReviewOverride)
+	require.Nil(t, cmd.spawnedCfg.ReviewerOverride)
+	require.False(t, cmd.spawnedCfg.AutoMergeEnabled)
+	cfg.PairedTaskLaunch = false
+	require.Error(t, spawn())
+	cfg.PairedTaskLaunch = true
+	project.Config.AutoReview = true
+	cfg.AutoReviewOverride = new(false)
+	cfg.ExpectedLaunchKey = sessionmanager.LaunchDefaults(project, cfg.Harness).AutomationKey(cfg.AutoReviewOverride, false)
+	require.Error(t, spawn())
+	cfg.WorkflowPanelKey = ""
+	cfg.WorkflowPublisher = nil
+	require.NoError(t, spawn())
+	require.False(t, *cmd.spawnedCfg.AutoReviewOverride)
+	require.Equal(t, 2, cmd.spawnCalls)
+	require.Equal(t, 1, readiness.calls)
 }

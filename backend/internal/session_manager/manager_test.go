@@ -11932,6 +11932,10 @@ func TestAndroidTaskLaunchDefaultsChanged(t *testing.T) {
 	st := newFakeStore()
 	p := domain.ProjectRecord{ID: "lab", Config: domain.ProjectConfig{AutoReview: true, Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}}
 	settings := LaunchDefaults(p, "")
+	// The transactional check must accept keys from before the projection moved to domain.
+	if settings.Key != "061b78e62591b72b4a628ba823c11c50c85c307bcf08c2c653b0808c4b1697c2" {
+		t.Fatalf("legacy launch key changed: %s", settings.Key)
+	}
 	p.Config.AutoReview = false
 	st.projects["lab"] = p
 	m := New(Deps{Store: st, Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}})

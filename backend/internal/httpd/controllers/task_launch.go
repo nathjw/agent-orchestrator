@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/go-chi/chi/v5"
 )
@@ -17,7 +18,15 @@ import (
 type TaskLaunchQuery struct {
 	Worker domain.AgentHarness `query:"worker,omitempty"`
 }
+
+type TaskLaunchAutomation struct {
+	AutoReview *bool  `json:"autoReview,omitempty" description:"Absent for inheritance, otherwise the explicit task choice."`
+	AutoMerge  bool   `json:"autoMerge"`
+	Key        string `json:"key" description:"Send as expectedLaunchKey only for this exact pair of choices."`
+}
+
 type TaskLaunchResponse struct {
+	Automation    []TaskLaunchAutomation            `json:"automation,omitempty" description:"Reviewed direct Implementation policies for a paired operator. Without a matching entry do not submit an Auto Review override."`
 	ChatHarnesses []domain.AgentHarness             `json:"chatHarnesses"`
 	Defaults      sessionmanager.TaskLaunchDefaults `json:"defaults"`
 	Outputs       []domain.RequestedOutput          `json:"outputs"`
@@ -46,9 +55,18 @@ type standaloneLaunchService interface {
 	StandaloneReceipt(context.Context, string) (domain.SessionID, error)
 }
 
-func allowLaunchControl(w http.ResponseWriter, r *http.Request) bool {
+func pairedDevice(ctx context.Context) bool {
+	cred := requestscope.CredentialFrom(ctx)
+	return requestscope.IsLAN(ctx) && cred.Kind == requestscope.CredentialDevice && cred.DeviceID != ""
+}
+
+func launchOperator(r *http.Request) bool {
 	ctx := r.Context()
-	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" || r.Header.Get(caller.Header) != "" {
+	return !caller.HasAgentScope(ctx) && caller.From(ctx) == "" && r.Header.Get(caller.Header) == ""
+}
+
+func allowLaunchControl(w http.ResponseWriter, r *http.Request) bool {
+	if !launchOperator(r) {
 		envelope.WriteAPIError(w, r, 403, "forbidden", "TASK_LAUNCH_CONTROL", "Use an operator connection", nil)
 		return false
 	}
@@ -129,5 +147,13 @@ func (c *SessionsController) taskLaunch(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, 200, TaskLaunchResponse{ChatHarnesses: c.chatHarnesses(), Defaults: defaults, Outputs: []domain.RequestedOutput{"plan", "exploration", domain.RequestedOutputArtifact, "work_proposals"}})
+	response := TaskLaunchResponse{ChatHarnesses: c.chatHarnesses(), Defaults: defaults, Outputs: []domain.RequestedOutput{"plan", "exploration", domain.RequestedOutputArtifact, "work_proposals"}}
+	if pairedDevice(ctx) && defaults.Worker.IsKnown() {
+		for _, review := range []*bool{nil, new(false), new(true)} {
+			for _, merge := range []bool{false, true} {
+				response.Automation = append(response.Automation, TaskLaunchAutomation{AutoReview: review, AutoMerge: merge, Key: defaults.AutomationKey(review, merge)})
+			}
+		}
+	}
+	envelope.WriteJSON(w, 200, response)
 }

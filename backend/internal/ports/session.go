@@ -18,6 +18,9 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
+	// PairedTaskLaunch marks a direct operator launch eligible to use a
+	// choice-specific expected key. Never inferred from client-supplied keys.
+	PairedTaskLaunch  bool
 	ExpectedLaunchKey string
 	ExpectedMemoryKey string
 	WorkflowReaderKey string

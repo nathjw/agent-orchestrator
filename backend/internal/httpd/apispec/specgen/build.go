@@ -4267,7 +4267,7 @@ func launchOperations() []operation {
 	return []operation{
 		launchOp("sessions", "/api/v1/standalone/launch", "getStandaloneLaunch", "List Chat harnesses and preview host memories for a standalone worker", []any{controllers.TaskLaunchQuery{}}, controllers.StandaloneLaunchResponse{}),
 		launchOp("sessions", "/api/v1/standalone/receipts/{clientRequestId}", "getStandaloneReceipt", "Look up a standalone Chat creation without starting work", []any{controllers.TaskReceiptParam{}}, controllers.TaskReceiptResponse{}),
-		launchOp("projects", "/api/v1/projects/{projectId}/task-launch", "getTaskLaunch", "Preview project worker and ordered reviewer defaults", append(project, controllers.TaskLaunchQuery{}), controllers.TaskLaunchResponse{}),
+		launchOp("projects", "/api/v1/projects/{projectId}/task-launch", "getTaskLaunch", "Preview worker and reviewer defaults and paired Implementation automation choices", append(project, controllers.TaskLaunchQuery{}), controllers.TaskLaunchResponse{}),
 		launchOp("projects", "/api/v1/projects/{projectId}/task-receipts/{clientRequestId}", "getTaskReceipt", "Look up a task creation without starting work", append(project, controllers.TaskReceiptParam{}), controllers.TaskReceiptResponse{}),
 	}
 }

@@ -2101,7 +2101,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Preview project worker and ordered reviewer defaults */
+        /** Preview worker and reviewer defaults and paired Implementation automation choices */
         get: operations["getTaskLaunch"];
         put?: never;
         post?: never;
@@ -7402,7 +7402,16 @@ export interface components {
             reason?: "accepted" | "prs_settled";
             requestId: string;
         };
+        ControllersTaskLaunchAutomation: {
+            autoMerge: boolean;
+            /** @description Absent for inheritance, otherwise the explicit task choice. */
+            autoReview?: null | boolean;
+            /** @description Send as expectedLaunchKey only for this exact pair of choices. */
+            key: string;
+        };
         ControllersTaskLaunchResponse: {
+            /** @description Reviewed direct Implementation policies for a paired operator. Without a matching entry do not submit an Auto Review override. */
+            automation?: components["schemas"]["ControllersTaskLaunchAutomation"][];
             chatHarnesses: string[];
             defaults: components["schemas"]["SessionManagerTaskLaunchDefaults"];
             outputs: string[];
@@ -10460,7 +10469,10 @@ export interface components {
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
             attachments?: components["schemas"]["AttachmentInput"][];
+            /** @description Opt in to daemon Auto Merge for tracked PRs. Defaults to false independently of Auto Review. */
             autoMerge?: boolean;
+            /** @description Paired direct project Implementation workers only. Omit to inherit. Send the matching task-launch automation key as expectedLaunchKey and the preview workflowReaderKey. */
+            autoReview?: null | boolean;
             baseBranch?: string;
             branch?: string;
             clientRequestId?: string;
