@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { ChatArrow } from "./ChatArrow";
 import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
 import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
@@ -339,8 +340,9 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 				disabled={sending || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
 			<DraftField scope={view} editor={controls?.editor} submit={() => send()} label={"Message " + target}
 				placeholder={"Message " + recipient} expanded={expanded} />
-			<button aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
-				disabled={blocked || attempt?.steer} onClick={() => send()}>{busy ? "Queue" : "Send"}</button>
+			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
+				aria-busy={sending || pending} aria-description={status || undefined}
+				disabled={blocked || attempt?.steer} onClick={() => send()}><ChatArrow /></button>
 		</div>
 	</section>;
 	return <>

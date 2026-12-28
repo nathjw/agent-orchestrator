@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { ChatArrow } from "./ChatArrow";
 import { checkpoint, request, type NativePort } from "./bridge";
 import { connectDrafts, type DraftSession } from "./draftBridge";
 import { DraftStore, draftField } from "./draftStore";
@@ -504,6 +505,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let viewportHeight = 0;
 		let target = messageId;
 		if (!store.get(id)) pane.scrollTop = 0;
+		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 		function restore() {
 			if (!pane.clientHeight) return;
 			width = pane.clientWidth;
@@ -514,13 +516,11 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				target = undefined;
 			}
 			const saved = store.get(id) as Anchor | undefined;
-			if (follow) {
-				setAway(!!saved && pane.scrollHeight > pane.clientHeight + 1);
-				if (!saved) {
-					pane.scrollTop = pane.scrollHeight;
-					lastTop = pane.scrollTop;
-					return;
-				}
+			if (follow && !saved) {
+				pane.scrollTop = pane.scrollHeight;
+				lastTop = pane.scrollTop;
+				setAway(false);
+				return;
 			}
 			if (!saved) return;
 			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
@@ -532,6 +532,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
 			} else pane.scrollTop = saved.top;
+			// Keep the anchor through a temporary clamp, but only offer a
+			// jump when there is content below the restored position.
+			if (follow) setAway(!atBottom());
 			lastTop = pane.scrollTop;
 		}
 		function save() {
@@ -549,7 +552,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			lastTop = pane.scrollTop;
 			if (follow) {
-				const bottom = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
+				const bottom = atBottom();
 				setAway(!bottom);
 				if (bottom) { store.set(id, undefined); return; }
 			}
@@ -606,7 +609,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	}, [store, id, follow, messageId, ordered]);
 	return <>
 		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0}><div>{children}</div></div>
-		{follow && away && <button className="latest secondary" onClick={jump}>↓ Latest</button>}
+		{follow && away && <button className="chat-arrow latest" aria-label="Jump to latest" onClick={jump}><ChatArrow down /></button>}
 	</>;
 }
 

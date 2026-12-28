@@ -281,7 +281,7 @@ it("keeps the first manual scroll when a wider pane clamps it before resize obse
 	expect(pane.scrollTop).toBe(650);
 });
 
-it("accepts an immediate history scroll when only the reply shrinks before resize observation", () => {
+it("accepts an immediate history scroll when only the reply shrinks before resize observation", async () => {
 	const { port } = device();
 	let height = 300;
 	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
@@ -298,5 +298,16 @@ it("accepts an immediate history scroll when only the reply shrinks before resiz
 	pane.scrollTop = 0;
 	fireEvent.scroll(pane);
 	expect(pane.scrollTop).toBe(0);
-	expect(button(/Latest/)).toBeVisible();
+	expect(button("Jump to latest")).toBeVisible();
+
+	// An enlarged pane can temporarily reach the saved anchor at the
+	// live edge. Hide the arrow there without forgetting the anchor.
+	pane.scrollTop = 150;
+	fireEvent.scroll(pane);
+	height = 1050;
+	await act(async () => { pane.firstElementChild!.firstElementChild!.textContent = "Updated"; });
+	expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+	height = 300;
+	await act(async () => { pane.firstElementChild!.firstElementChild!.textContent = "Updated again"; });
+	expect(button("Jump to latest")).toBeVisible();
 });

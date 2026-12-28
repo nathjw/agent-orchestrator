@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkJump, reach, settle } from "./screen-space.mjs";
 
 // Installed in an isolated browser frame, with no real native or network calls.
 export function chatHost(screens) {
@@ -113,6 +114,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await unfold();
 	await button("Read the field report").click();
 	await page.locator(".companion").getByText(/Revision 3/).waitFor();
+	await checkJump(page, pane, button);
 	await editor.focus();
 	await capture("chat-evidence");
 	await page.setViewportSize({ width: 692, height: 716 });
@@ -174,11 +176,16 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await back();
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd)]), [true, "x"]);
 	await editor.fill("Use the bridge and keep the ford marked closed.");
-	await pane.evaluate(el => { el.scrollTop = 0; });
-	await button(/Latest/).waitFor();
-	const latest = await button(/Latest/).boundingBox();
+	await settle(page);
 	const reading = await pane.boundingBox();
-	assert.ok(reading.y + reading.height <= latest.y && latest.y + latest.height <= (await editor.boundingBox()).y);
+	await pane.evaluate(el => { el.scrollTop = 0; });
+	const jump = button("Jump to latest");
+	await jump.waitFor();
+	await reach(jump);
+	const latest = await jump.boundingBox();
+	assert.deepEqual(await pane.boundingBox(), reading);
+	assert.ok(latest.y >= reading.y && latest.y + latest.height <= reading.y + reading.height &&
+		reading.y + reading.height <= (await editor.boundingBox()).y);
 	const initial = await anchor();
 	await button("Earlier messages").click();
 	await pane.locator('[data-anchor="m156"]').waitFor();
@@ -211,7 +218,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await pane.locator('[data-anchor="m48"]').waitFor();
 	assert.deepEqual(await anchor(), position);
 	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
-	await button(/Latest/).click();
+	await button("Jump to latest").click();
 	const quote = pane.locator('[data-anchor="m177"]').getByText("Quote");
 	await page.evaluate(() => window.getSelection().removeAllRanges());
 	await quote.click();
@@ -248,6 +255,29 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
+	// The same controls stay anchored to the bottom corners through a host
+	// state change, including in the expanded editor with attachments.
+	const arrow = async name => {
+		const action = button(name);
+		await settle(page);
+		await reach(button("Attach files"), action, editor);
+		assert.ok(await action.isEnabled());
+		assert.equal(await action.innerText(), "");
+		const icon = action.locator("svg");
+		const box = await action.boundingBox();
+		const disc = await icon.boundingBox();
+		assert.equal(box.width, 48);
+		assert.equal(box.height, 48);
+		assert.ok(disc.width >= 34 && disc.width <= 36 && disc.height === disc.width);
+		assert.equal(disc.x + disc.width / 2, box.x + 24);
+		assert.equal(disc.y + disc.height / 2, box.y + 24);
+		return { box, path: await icon.locator("path").getAttribute("d") };
+	};
+	const queued = await arrow("Queue message");
+	await button("More").click();
+	await button("Expand reply").click();
+	assert.deepEqual(await arrow("Queue message"), queued);
+	await back();
 	await button("More").click();
 	await button("Interrupt").click();
 	await back();
@@ -257,7 +287,12 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await page.getByRole("dialog").getByRole("button", { name: "Interrupt", exact: true }).click();
 	await button("Send message").waitFor();
 	assert.equal(await activeQuote.count(), 0);
-	await button("Send message").click();
+	assert.deepEqual(await arrow("Send message"), queued);
+	await button("More").click();
+	await button("Expand reply").click();
+	assert.deepEqual(await arrow("Send message"), queued);
+	await back();
+	await button("Send message").tap();
 	await pane.locator('[data-anchor="accepted"]').waitFor();
 	const writes = await page.evaluate(() => window.chatWrites);
 	assert.deepEqual(writes.map(x => x.op), ["interruptSessionConversationTurn", "sendSessionConversationMessage"]);
@@ -271,7 +306,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		[...el.querySelectorAll("td")].every(td => td.offsetHeight < 48)));
 	await table.evaluate(el => { el.scrollLeft = el.scrollWidth; });
 	assert.ok(await table.evaluate(el => el.scrollLeft > 0));
-	if (await button(/Latest/).isVisible()) await button(/Latest/).click();
+	if (await button("Jump to latest").isVisible()) await button("Jump to latest").click();
 	await page.waitForFunction(() => {
 		const pane = document.querySelector(".thread .reading");
 		return pane.scrollHeight - pane.scrollTop - pane.clientHeight < 2;
@@ -288,7 +323,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(await anchor(), selected);
 	assert.equal(await page.evaluate(() => window.getSelection().toString()), "All checks accounted for.");
 	await page.evaluate(() => window.getSelection().removeAllRanges());
-	await button(/Latest/).click();
+	await button("Jump to latest").click();
 	await table.scrollIntoViewIfNeeded();
 	await capture("chat-table");
 	const steps = pane.getByText("64 steps · completed");
