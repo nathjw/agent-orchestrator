@@ -2,8 +2,15 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { sessionUiKey } from "./hosts";
 
 export type ArtifactEditDraft = { content: string; fileFingerprint?: string };
+export type ArtifactSelection = {
+	path: string;
+	artifactId?: string;
+	projectId?: string;
+	savedVersion?: number;
+	savedFingerprint?: string;
+};
 type OwnerState = {
-	selectedPath: string | null;
+	selection: ArtifactSelection | null;
 	requestKey?: number;
 	drafts: Map<string, ArtifactEditDraft>;
 };
@@ -21,7 +28,7 @@ export function useArtifactInspectorState(sessionId: string, hostId?: string) {
 	const key = sessionUiKey(sessionId, hostId);
 	let state = owners.get(key);
 	if (!state) {
-		state = { selectedPath: null, drafts: new Map() };
+		state = { selection: null, drafts: new Map() };
 		owners.set(key, state);
 	}
 	return state;

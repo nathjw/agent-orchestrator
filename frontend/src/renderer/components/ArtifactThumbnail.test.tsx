@@ -17,6 +17,16 @@ function renderThumbnails(rows: ArtifactRow[]) {
 	return { ...view, client, rerender: (current: ArtifactRow[]) => view.rerender(wrap(current)) };
 }
 
+it("uses a static tile without fetching an HTML excerpt or mounting a frame", () => {
+	const { client, container } = renderThumbnails([{
+		kind: "file", path: "nested/page.HtM", name: "page.HtM", updatedAt: VERSION, rawUrl: "http://example.test/page.HtM",
+		sessionId: "owner", sessionTitle: "Report",
+	}]);
+	expect(screen.getByTitle("HTML page")).toBeVisible();
+	expect(container.querySelector("iframe, pre, code")).toBeNull();
+	expect(client.getQueryCache().getAll()).toHaveLength(0);
+});
+
 describe("local video artifact thumbnails", () => {
 	const RAW = "http://127.0.0.1:3001/api/v1/sessions/session-1/preview/files/renders/clip.mp4?source=artifact&raw=true";
 	const local = (path: string, rawUrl: string): ArtifactRow => ({ path, name: path, kind: "file", updatedAt: VERSION, sessionId: "session-1", sessionTitle: "Local output", rawUrl });

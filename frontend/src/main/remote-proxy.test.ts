@@ -1786,6 +1786,26 @@ describe("remote mobile control browser boundary", () => {
 });
 
 describe("render-only origins", () => {
+	it("binds the authenticated HTML route to the selected version and refuses a replacement after preflight", async () => {
+		let tag = "saved";
+		const { port, seen } = await startUpstream(() => ({ status: 200, body: `<h1>${tag}</h1>`, headers: { etag: `"${tag}"` } }));
+		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
+		const target = { artifactPath: "nested path/report #?.HtM", savedVersion: 1, savedFingerprint: "saved" };
+		const url = new URL(proxy.renderUrl!("owner", target));
+		const read = () => new Promise<string>((resolve, reject) => {
+			httpRequest({ hostname: "127.0.0.1", port: Number(url.port), path: "/", headers: { Host: url.host } }, res => {
+				let body = "";
+				res.on("data", chunk => { body += chunk; });
+				res.on("end", () => resolve(body));
+			}).on("error", reject).end();
+		});
+		expect(await read()).toBe("<h1>saved</h1>");
+		expect(seen.at(-1)).toMatchObject({ auth: "Bearer pw", url: "/api/v1/sessions/owner/preview/files/nested%20path/report%20%23%3F.HtM?source=artifact&raw=true&artifactVersion=1" });
+		tag = "replacement";
+		expect(await read()).toMatch(/^Page unavailable/);
+		expect(proxy.renderUrl!("owner", { ...target, savedFingerprint: tag })).not.toBe(url.href);
+	});
+
  it("serves only one document without exposing the API capability or accepting writes", async () => {
   const {port,seen}=await startUpstream(()=>({status:200,body:"<h1>Safe render</h1>",headers:{"content-type":"text/html","set-cookie":"secret=x","content-security-policy":"sandbox allow-scripts allow-forms"}}));
   proxy=await startRemoteProxy({label:"box",url:`http://127.0.0.1:${port}`,password:"pw"});

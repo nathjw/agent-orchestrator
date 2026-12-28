@@ -1,11 +1,11 @@
 import { noDragStyle, PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
 import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
-import { clientForSessionHost } from "../../renderer/lib/host-clients";
+import { clientForSessionHost, connectionRevisionForHost, subscribeConnectedHosts } from "../../renderer/lib/host-clients";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
@@ -63,7 +63,11 @@ export function artifactSessionGroups(
 }
 
 /** Retained files are read from their owning host; browsing never resumes agents. */
-export function ArtifactLibrary({
+export function ArtifactLibrary(props: Parameters<typeof HostLibrary>[0]) {
+	return <HostLibrary key={JSON.stringify([props.hostId, props.projectId, props.owner, props.path])} {...props} />;
+}
+
+function HostLibrary({
 	hostId,
 	projectId = STANDALONE_WORKSPACE_ID,
 	owner,
@@ -75,26 +79,26 @@ export function ArtifactLibrary({
 	path?: string;
 }) {
 	const connection = useHostConnection(hostId);
+	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const router = useRouter();
-	const [selection, setSelection] = useState<{ sessionId: string; path?: string; key: number } | null>(null);
+	const [selection, setSelection] = useState<{ sessionId: string; path?: string; artifactId?: string; key: number } | null>(() =>
+		owner ? { sessionId: owner, path, key: Date.now() } : null,
+	);
 	useBackNavigation(selection !== null, () => setSelection(null), -1);
-	useEffect(() => {
-		setSelection(owner ? { sessionId: owner, path, key: Date.now() } : null);
-	}, [owner, path]);
 	const [search, setSearch] = useState("");
 	const [showArchived, setShowArchived] = useState(false);
 	const query = useQuery({
-		queryKey: ["thin-artifact-library", hostId, projectId],
+		queryKey: ["thin-artifact-library", hostId, projectId, connection.baseUrl, revision],
 		enabled: Boolean(connection.baseUrl),
 		retry: 1,
 		refetchInterval: 15000,
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			const client = clientForSessionHost(hostId);
 			const sessions: Session[] = [];
 			const pageSize = 200;
 			let cursor: string | undefined;
 			do {
-				const { data, error } = await client.GET("/api/v1/sessions", {
+				const { data, error } = await client.GET("/api/v1/sessions", { signal,
 					params: {
 						query: {
 							...(projectId === STANDALONE_WORKSPACE_ID ? {} : { project: projectId }),
@@ -117,7 +121,7 @@ export function ArtifactLibrary({
 				sessions
 					.filter((session) => session.kind === "worker" && !session.taskParentId)
 					.map(async (parent) => {
-						const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/task-agents", {
+						const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/task-agents", { signal,
 							params: { path: { sessionId: parent.id } },
 						});
 						if (error) throw new Error(error.message ?? "Unable to load task-agent artifacts.");
@@ -232,7 +236,7 @@ export function ArtifactLibrary({
 				key={`${selected.id}:${selection.key}`}
 				hostId={hostId}
 				session={session}
-				request={selection.path ? { key: selection.key, path: selection.path } : undefined}
+				request={selection.path ? { key: selection.key, path: selection.path, artifactId: selection.artifactId, projectId } : undefined}
 				renderBreadcrumb={breadcrumb}
 			/>
 		);
@@ -244,7 +248,7 @@ export function ArtifactLibrary({
 				<button
 					type="button"
 					className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-raised"
-					onClick={() => setSelection({ sessionId: session.id, path: file.path, key: Date.now() })}
+					onClick={() => setSelection({ sessionId: session.id, path: file.path, artifactId: file.id, key: Date.now() })}
 				>
 					<Package aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 					<span className="truncate" title={file.path}>

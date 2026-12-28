@@ -1,3 +1,4 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import { harnessDisplayName } from "../lib/agent-options";
 import { createSessionTabState } from "../lib/session-tab-state";
 import { TaskTypeBadge } from "./TaskTypeBadge";
@@ -1882,7 +1883,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	}, [hostId, queryClient, sessionId]);
 
 	const openArtifactForOwner = useCallback(
-		(target: { feedback?: boolean; path: string }, ownerId: string) => {
+		(target: Omit<ArtifactOpenRequest, "key">, ownerId: string) => {
 			if (ownerId === sessionId) {
 				if (!creatingTaskAgent) clearTaskAgent();
 			} else selectTaskAgent(ownerId);
@@ -1892,14 +1893,14 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			setInspectorOpen(true);
 			setArtifactRequestsBySession((current) => ({
 				...current,
-				[ownerKey]: { feedback: target.feedback, path: target.path, key: (current[ownerKey]?.key ?? 0) + 1 },
+				[ownerKey]: { ...target, key: (current[ownerKey]?.key ?? 0) + 1 },
 			}));
 		},
 		[clearTaskAgent, creatingTaskAgent, hostId, selectTaskAgent, sessionId, setInspectorOpen, transitionInspectorView],
 	);
 	const artifactOwnerId = artifactSession?.id ?? sessionId;
 	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => openArtifactForOwner(target, artifactOwnerId),
+		(target: Omit<ArtifactOpenRequest, "key">) => openArtifactForOwner(target, artifactOwnerId),
 		[artifactOwnerId, openArtifactForOwner],
 	);
 
@@ -2085,7 +2086,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			}
 		} else if (requestKey !== uiSessionId) return;
 		if (source === "artifact") {
-			handleOpenArtifact({ path });
+			handleOpenArtifact(workspaceFileOpenRequest.artifact ?? { path });
 		} else {
 			void revealResolvedWorkspaceFile(path, { line, mode: "file" }, sourceSessionId);
 		}
@@ -2346,6 +2347,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
          onOpenFileAnnotation={(reference,resolution)=>{
           if(reference.sessionId!==sessionId || resolution.state==="unavailable")return;
           const path=resolution.path??reference.path;
+          if (reference.source.kind === "artifact" && isHtmlArtifact({ path })) {
+           openArtifactForOwner({ path }, reference.sessionId);
+           return;
+          }
           const source: NonNullable<FileOpenOptions["source"]> = reference.source.kind==="pull_request"
            ? {kind:"pull_request",number:reference.source.number!,url:reference.source.url??"",label:`PR #${reference.source.number}`,snapshot:reference.source.snapshot}
            : reference.source.kind==="artifact"

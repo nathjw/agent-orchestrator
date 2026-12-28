@@ -16,8 +16,8 @@ export function ArtifactLinkMedia({ resource, artifact, contentUrl, label, child
 	const [preview, setPreview] = useState(false);
 	const [failed, setFailed] = useState<string>();
 	const frame = <RemoteRenderFrame key={presentationIdentity(resource)} hostId={resource.hostId} sessionId={resource.sessionId}
-		resource={{ artifactPath: resource.path, ...(resource.version.kind === "saved" ? { savedVersion: resource.version.number } : {}) }}
-		height={previewHeight} title={label} onOpenArtifact={onOpen} availabilityUrl={contentUrl} />;
+		resource={{ artifactPath: resource.path, ...(resource.version.kind === "saved" ? { savedVersion: resource.version.number, savedFingerprint: resource.version.fingerprint } : {}) }}
+		height={previewHeight} title={label} onOpenArtifact={onOpen} identity={presentationIdentity(resource)} />;
 	if (resource.mediaType === "html") return <>
 		{children}
 		{standalone ? <div className="w-full basis-full" data-excerpt-exclude="" data-chat-find-exclude="">{frame}</div> : <>

@@ -1,3 +1,4 @@
+import { MAX_HTML_ARTIFACT_BYTES } from "../shared/html-artifact";
 import { remoteRenderPath, REMOTE_RENDER_CSP, type RemoteRenderResource } from "./render-resource";
 import {
 	createServer,
@@ -48,7 +49,7 @@ export type ActiveProxy = {
 	close: () => Promise<void>;
 };
 
-type PreviewTarget = { sessionId: string; kind: "static" | "artifact" | "render"; entry: string };
+type PreviewTarget = { sessionId: string; kind: "static" | "artifact" | "render"; entry: string; entityTag?: string };
 
 // What both loopback servers hand the shared handler: HTTP/1.1 requests from
 // the plain server, and HTTP/1.1 or HTTP/2 ones from the TLS server.
@@ -518,12 +519,26 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		status: number,
 		upstreamHeaders: IncomingHttpHeaders,
 		body: Readable,
-		method: string | undefined,
+		req: ProxyRequest,
 		path: string,
 		kind?: PreviewTarget["kind"],
 		// For an HTTP/2 body: whether its stream was cut off rather than finished.
 		cutOff?: () => boolean,
 	): void => {
+		const method = req.method;
+		if (kind === "render") {
+			// A file may have been replaced or pruned since the availability check.
+			// Never promote an error body or redirect to an executable document.
+			const host = req.headers.host ?? (req as Http2ServerRequest).authority;
+			const expected = previewHosts.get(host.toLowerCase().replace(/:\d+$/, ""))?.entityTag;
+			if (status !== 200 || (expected && upstreamHeaders.etag !== expected)
+				|| Number(upstreamHeaders["content-length"]) > MAX_HTML_ARTIFACT_BYTES) {
+				body.resume();
+				res.writeHead(409, { "content-type": "text/plain", "cache-control": "no-store", "content-security-policy": REMOTE_RENDER_CSP });
+				res.end("Page unavailable. Reopen the artifact to try again.");
+				return;
+			}
+		}
 		// HTTP/2 carries only 200-599 as a final status: writeHead would throw on
 		// the rest (a dev server's 999, say), so those are the host's failure.
 		if (!(status >= 200 && status <= 599)) {
@@ -611,7 +626,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				path,
 				headers: forwardHeaders(req.headers, kind),
 			},
-			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req.method, path, kind),
+			(upstreamRes) => relayResponse(res, upstreamRes.statusCode ?? 502, upstreamRes.headers, upstreamRes, req, path, kind),
 		);
 		proxied.setTimeout(0);
 		proxied.on("error", (error: Error) => answerUpstreamFailure(res, error, req.method, path, kind));
@@ -690,7 +705,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			// The stream's own destroyed flag can't tell: when a small answer's
 			// close lands in the same read as its headers (as through the
 			// tunnel), Node destroys the finished stream before "end".
-			relayResponse(res, Number(responseHeaders[":status"]), responseHeaders as IncomingHttpHeaders, upstreamStream, req.method, path, kind,
+			relayResponse(res, Number(responseHeaders[":status"]), responseHeaders as IncomingHttpHeaders, upstreamStream, req, path, kind,
 				() => session.destroyed || upstreamStream.rstCode !== http2Constants.NGHTTP2_NO_ERROR);
 		});
 		upstreamStream.on("error", (error: Error) => {
@@ -849,11 +864,15 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		base: `http://127.0.0.1:${port}/${token}`,
 		renderUrl: (sessionId, resource) => {
 			const entry = remoteRenderPath(sessionId, resource);
-			let host = renderHosts.get(entry);
+			const entityTag = "artifactPath" in resource
+				? resource.savedFingerprint ? `"${resource.savedFingerprint}"` : resource.entityTag
+				: undefined;
+			const key = JSON.stringify([entry, entityTag]);
+			let host = renderHosts.get(key);
 			if (!host) {
 				host = `ao-render-${randomBytes(16).toString("hex")}.localhost`;
-				renderHosts.set(entry, host);
-				previewHosts.set(host, { sessionId, kind: "render", entry });
+				renderHosts.set(key, host);
+				previewHosts.set(host, { sessionId, kind: "render", entry, entityTag });
 			}
 			return `http://${host}:${port}/`;
 		},

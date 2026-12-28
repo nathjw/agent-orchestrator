@@ -1,7 +1,8 @@
 import { fileReferenceSource } from "../lib/file-reference-source";
 import { useArtifactInspectorState, type ArtifactEditDraft } from "../lib/artifact-inspector-state";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
-import { HtmlSourcePreview } from "../../thin-client/renderer/HtmlSourcePreview";
+import { isHtmlArtifact } from "../../shared/html-artifact";
+import { ArtifactPage } from "./ArtifactPageFrame";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -83,7 +84,16 @@ function canRenderMermaid(path: string, detail: WorkspaceFileDetail): boolean {
 	return !detail.deleted && !detail.binary && !detail.contentTruncated && isMermaidPath(path);
 }
 
-export function FileContentPane({
+export function FileContentPane(props: Parameters<typeof FilePane>[0]) {
+	const { path, source, active, sessionId, hostId } = props;
+	if (path && source?.kind === "artifact" && isHtmlArtifact({ path })) {
+		return active === false ? null : <ArtifactPage hostId={hostId} sessionId={sessionId} title={path.split("/").at(-1)!}
+			path={path} savedVersion={source.savedVersion} identity={source.rawUrl} />;
+	}
+	return <FilePane {...props} />;
+}
+
+function FilePane({
 	onOpenInCenter,
 	active = true,
 	annotation,
@@ -447,7 +457,7 @@ export function FileContentPane({
 				source={source}
 				markdownEditing={editing && markdownAvailable}
 				mediaKind={mediaKind}
-				version={detail.mediaVersion ?? (mediaKind === "image" || (source.kind === "artifact" && /\.html?$/i.test(path) && detail.contentTruncated) ? query.dataUpdatedAt : detail.fileFingerprint || detail.size)}
+				version={detail.mediaVersion ?? (mediaKind === "image" ? query.dataUpdatedAt : detail.fileFingerprint || detail.size)}
 			/>
 		</>
 	);
@@ -688,9 +698,6 @@ function CompleteFileView({ annotationReady = true, annotationRange, annotation,
 		enabled: needsRevision,
 	});
 	if (mediaKind && !editing) return <FileMediaPreview hostId={hostId} kind={mediaKind} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
-	if (source.kind === "artifact" && /\.html?$/i.test(detail.path) && detail.contentTruncated && !detail.binary && !editing) {
-		return <HtmlSourcePreview key={JSON.stringify([sessionId, detail.path, source.rawUrl, source.savedVersion])} path={detail.path} rawUrl={source.rawUrl} savedVersion={source.savedVersion} sessionId={sessionId} version={version} />;
-	}
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>Loading files...</PanelMessage>;
 	const retryRevision = <span data-file-annotation-retry={annotationRange?.requestKey}><RetryButton onClick={() => void revision.refetch({ cancelRefetch: false })} /></span>;
 	if (needsRevision && revision.error) return <PanelMessage action={retryRevision}>{revision.error.message}</PanelMessage>;

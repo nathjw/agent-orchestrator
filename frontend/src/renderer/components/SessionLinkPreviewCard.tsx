@@ -1,3 +1,4 @@
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import { artifactReference } from "../lib/artifact-reference";
 import { useArtifactReference } from "../lib/use-artifact-reference";
 import { BrowserIcon } from "./icons";
@@ -9,7 +10,6 @@ import remarkGfm from "remark-gfm";
 import { FileText, LoaderCircle, Play, Sheet } from "@/components/app-icons";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
-import { ARTIFACT_EXCERPT_BYTES } from "../lib/artifact-text";
 import { csvPreviewRows, tabularDelimiter } from "../lib/csv-preview";
 import { formatTimeCompact } from "../lib/format-time";
 import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
@@ -19,7 +19,6 @@ import { parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
-import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { LOCAL_HOST } from "../lib/hosts";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
@@ -225,23 +224,13 @@ const ARTIFACT_EXCERPT_CHARS = 480;
 const MARKDOWN_PREVIEW_CHARS = 1500;
 const TABLE_PREVIEW_ROWS = 6;
 const TABLE_PREVIEW_COLUMNS = 4;
-// The page renders at PAGE_PREVIEW_WIDTH and is scaled to the card's 296px content width.
-const PAGE_PREVIEW_WIDTH = 1000;
-const PAGE_PREVIEW_HEIGHT = 625;
-const PAGE_PREVIEW_SCALE = 296 / PAGE_PREVIEW_WIDTH;
 const MARKDOWN_FRONTMATTER = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
 
 /** The leading readable text of an artifact, for a hover preview. */
 export function artifactExcerpt(kind: SessionArtifact["kind"], content: string): string {
 	let text = content;
-	if (kind === "html") {
-		const source = content.slice(0, ARTIFACT_EXCERPT_BYTES);
-		const document = new DOMParser().parseFromString(source, "text/html");
-		for (const node of document.querySelectorAll("script, style, noscript, template")) node.remove();
-		const title = document.title.trim();
-		const body = (document.body?.textContent ?? "").replace(/\s+/g, " ").trim();
-		text = title && !body.startsWith(title) ? `${title}\n${body}` : body;
-	} else if (kind === "markdown") {
+	if (kind === "html") return "";
+	if (kind === "markdown") {
 		text = content.replace(MARKDOWN_FRONTMATTER, "");
 	}
 	text = text.trim();
@@ -287,26 +276,6 @@ function ArtifactMarkdownPreview({ source, clamp }: { source: string; clamp: "sh
 	);
 }
 
-/** A scaled, non-interactive render of an HTML artifact on its own inline origin. */
-function ArtifactPagePreview({ url, title }: { url: string; title: string }) {
-	return (
-		<div
-			className="relative overflow-hidden rounded-sm border border-border bg-background"
-			style={{ height: PAGE_PREVIEW_HEIGHT * PAGE_PREVIEW_SCALE }}
-		>
-			<iframe
-				src={url}
-				title={title}
-				sandbox="allow-scripts allow-same-origin"
-				tabIndex={-1}
-				aria-hidden="true"
-				className="pointer-events-none absolute left-0 top-0 origin-top-left border-0"
-				style={{ width: PAGE_PREVIEW_WIDTH, height: PAGE_PREVIEW_HEIGHT, transform: `scale(${PAGE_PREVIEW_SCALE})` }}
-			/>
-		</div>
-	);
-}
-
 /** An image artifact, fit inside the card. Its update time keys the URL so a rewrite refetches. */
 function ArtifactImagePreview({ rawUrl, name, updatedAt }: { rawUrl: string; name: string; updatedAt: string }) {
 	const src = useMemo(() => {
@@ -347,15 +316,12 @@ function ArtifactTablePreview({ rows }: { rows: string[][] }) {
 	);
 }
 
-function ArtifactContentPreview({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
-	// The frame allows same-origin, which is only safe on the dedicated inline artifact
-	// origin. A remote host's page URL carries a proxy capability token the page could
-	// read, so a remote or Cloud session shows the text excerpt instead.
-	const page = artifact.kind === "html" && !remote && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
+function ArtifactContentPreview({ artifact, session }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind"> }) {
+	const page = isHtmlArtifact(artifact);
 	// The raw route serves an SVG as image/svg+xml, and an <img> runs none of its scripts.
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
-	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, undefined, artifact.kind === "html" ? "excerpt" : "full"), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
-	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
+	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
+	if (page) return <p className="text-xs text-muted-foreground">Open to view the interactive page.</p>;
 	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;
 	const content = file.data && !file.data.binary ? file.data.content : "";
@@ -384,8 +350,8 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	);
 }
 
-function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
-	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
+function ArtifactCardBody({ artifact, session }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind"> }) {
+	const Icon = isHtmlArtifact(artifact) ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
 	const author = session.kind === "orchestrator" ? "Orchestrator" : session.title;
 	return (
 		<div className="space-y-2" role="status" aria-label={artifact.name}>
@@ -399,7 +365,7 @@ function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArti
 				</p>
 			</div>
 			<div className="border-t border-border pt-2">
-				<ArtifactContentPreview artifact={artifact} session={session} remote={remote} />
+				<ArtifactContentPreview artifact={artifact} session={session} />
 			</div>
 		</div>
 	);
@@ -411,7 +377,7 @@ export function ArtifactPreviewCard({ artifact, session }: { artifact: SessionAr
 		// React bubbles portal clicks through the component tree, so stop them
 		// before they reach a clickable parent such as the board card.
 		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3" onClick={(event) => event.stopPropagation()}>
-			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(session.hostId && session.hostId !== LOCAL_HOST)} />
+			<ArtifactCardBody artifact={artifact} session={session} />
 		</HoverCardContent>
 	);
 }
@@ -428,7 +394,7 @@ export function ArtifactLinkPreviewCard({
 		const resource = resolution.resource;
 
 		return <HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
-			<ArtifactCardBody artifact={artifact} session={{ id: resource.sessionId, title: ownerTitle ?? resource.sessionId, kind: ownerKind === "orchestrator" ? "orchestrator" : "worker" }} remote={Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
+			<ArtifactCardBody artifact={artifact} session={{ id: resource.sessionId, title: ownerTitle ?? resource.sessionId, kind: ownerKind === "orchestrator" ? "orchestrator" : "worker" }} />
 		</HoverCardContent>;
 	}
 	if (resolution.status === "loading") return <LoadingCard />;

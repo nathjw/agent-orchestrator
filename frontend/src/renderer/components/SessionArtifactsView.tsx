@@ -1,12 +1,12 @@
 import { PageTopbar } from "./PageTopbar";
 import { InspectorTaskResults, useResultWorkflow } from "./TaskResults";
-import { useArtifactInspectorState } from "../lib/artifact-inspector-state";
+import { useArtifactInspectorState, type ArtifactSelection } from "../lib/artifact-inspector-state";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
-import { isInlineArtifactUrl } from "../../shared/agent-page-url";
+import { ChevronLeft, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { isHtmlArtifact } from "../../shared/html-artifact";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { useRestoreArtifactVersion } from "../hooks/useArtifactVersions";
@@ -32,14 +32,14 @@ import { artifactAtPath, deliverableArtifacts } from "../../../../packages/share
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { ArtifactHistoryMenu, ArtifactVersionPreview } from "./ArtifactHistory";
-import { ArtifactPageFrame } from "./ArtifactPageFrame";
+import { ArtifactPage } from "./ArtifactPageFrame";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { FileAnnotationComposer, PanelMessage } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 
-export type ArtifactOpenRequest = { feedback?: boolean; key: number; path: string };
+export type ArtifactOpenRequest = ArtifactSelection & { feedback?: boolean; key: number };
 
 // How long a failed open or copy stays in the header.
 const ERROR_CLEAR_MS = 5_000;
@@ -196,28 +196,19 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 
 /**
  * The open file's view actions, in its name menu ahead of the file actions:
- * an HTML artifact's page or source, the file view's display modes and
+ * the file view's display modes and
  * actions (Edit, Add feedback) and History. The menu
  * mounts this each time it opens, so it reads the file view's current actions.
  * The file actions always follow, so every group ends with a separator.
  */
-function ArtifactViewMenuItems({ fileActions, history, page }: {
+function ArtifactViewMenuItems({ fileActions, history }: {
 	fileActions: ArtifactMenuActions;
 	history: ReactNode;
-	page?: { showingSource: boolean; onShowSource: (source: boolean) => void };
 }) {
 	const actions = fileActions.current;
 	const modes = actions.filter((action) => action.mode);
 	const others = actions.filter((action) => !action.mode);
 	const groups: { key: string; node: ReactNode }[] = [];
-	if (page) {
-		groups.push({ key: "page", node: (
-			<DropdownMenuRadioGroup onValueChange={(value) => page.onShowSource(value === "source")} value={page.showingSource ? "source" : "page"}>
-				<DropdownMenuRadioItem value="page"><Eye aria-hidden="true" />Rich preview</DropdownMenuRadioItem>
-				<DropdownMenuRadioItem value="source"><Code2 aria-hidden="true" />View source</DropdownMenuRadioItem>
-			</DropdownMenuRadioGroup>
-		) });
-	}
 	if (modes.length > 1) {
 		groups.push({ key: "modes", node: (
 			<DropdownMenuRadioGroup
@@ -337,10 +328,12 @@ function ArtifactViewerFrame({
 			frame.setAttribute("aria-modal", "true");
 			frame.setAttribute("aria-label", label);
 			frame.dataset.state = "open";
-			document.body.append(frame);
+			if (document.body.moveBefore && frame.isConnected) document.body.moveBefore(frame, null);
+			else document.body.append(frame);
 		} else {
 			for (const name of ["role", "aria-modal", "aria-label", "data-state"]) frame.removeAttribute(name);
-			slotRef.current?.append(frame);
+			if (slotRef.current?.moveBefore && frame.isConnected) slotRef.current.moveBefore(frame, null);
+			else slotRef.current?.append(frame);
 		}
 		// Moving the node drops focus; after a switch it lands on the frame.
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
@@ -373,7 +366,8 @@ function ArtifactViewerBody({
 	artifact,
 	feedbackRequestKey,
 	initialEditing,
-	htmlSource,
+	projectId,
+	savedFingerprint,
 	hostId,
 	onFeedbackRequestConsumed,
 	onPreviewVersion,
@@ -387,7 +381,8 @@ function ArtifactViewerBody({
 	artifact: SessionArtifact;
 	feedbackRequestKey?: number;
 	initialEditing?: boolean;
-	htmlSource: boolean;
+	projectId?: string;
+	savedFingerprint?: string;
 	hostId?: string;
 	onFeedbackRequestConsumed?: (key: number) => void;
 	onPreviewVersion: (version: number | null) => void;
@@ -403,8 +398,7 @@ function ArtifactViewerBody({
 	const restore = useRestoreArtifactVersion({ hostId, path: artifact.path, rawUrl: artifact.rawUrl, sessionId });
 	const previewing = previewVersion !== null;
 	const media = fileMediaKind(artifact.path);
-	const page = artifact.kind === "html" && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
-	const showingPage = Boolean(page) && !htmlSource && !previewing;
+	const html = isHtmlArtifact(artifact);
 	// An error from one version's restore does not belong to the next one looked at.
 	const resetRestore = restore.reset;
 	useEffect(() => resetRestore(), [previewVersion, resetRestore]);
@@ -413,25 +407,25 @@ function ArtifactViewerBody({
 		<div className="flex h-full min-h-0">
 			<div className="relative min-h-0 min-w-0 flex-1">
 				{/* A hidden video or audio file would go on playing under the version shown. */}
-				{previewing && media ? null : <div className={cn("h-full", (previewing || showingPage) && "hidden")}>
-					<ArtifactZoomContext.Provider value={previewing || showingPage ? null : zoomController}>
+				{html || (previewing && media) ? null : <div className={cn("h-full", previewing && "hidden")}>
+					<ArtifactZoomContext.Provider value={previewing ? null : zoomController}>
 					<ArtifactFileView
 						artifactName={artifact.name}
 						initialEditing={initialEditing}
-						feedbackRequestKey={showingPage ? undefined : feedbackRequestKey}
+						feedbackRequestKey={feedbackRequestKey}
 						hostId={hostId}
 						onFeedbackRequestConsumed={onFeedbackRequestConsumed}
 						path={artifact.path}
 						rawUrl={artifact.rawUrl}
 						readOnly={false}
 						sessionId={sessionId}
-						toolbarHost={previewing || showingPage ? null : toolbarHost}
-						menuActions={previewing || showingPage ? undefined : menuActions}
+						toolbarHost={previewing ? null : toolbarHost}
+						menuActions={previewing ? undefined : menuActions}
 						onEditingChange={onEditingChange}
 					/>
 					</ArtifactZoomContext.Provider>
 				</div>}
-				{showingPage && page ? (
+				{html && !previewing ? (
 					<ArtifactZoomContext.Provider value={zoomController}>
 						<ArtifactPageFeedback
 							feedbackRequestKey={feedbackRequestKey}
@@ -442,12 +436,18 @@ function ArtifactViewerBody({
 							path={artifact.path}
 							sessionId={sessionId}
 						>
-							<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />
+							<ArtifactPage hostId={hostId} sessionId={sessionId} path={artifact.path} title={artifact.name}
+								inlineUrl={artifact.inlineUrl} identity={JSON.stringify([projectId, artifact.id, artifact.path, artifact.sha256 ?? artifact.updatedAt])} />
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
 				) : null}
 				{previewing ? (
+					<ArtifactZoomContext.Provider value={zoomController}>
 					<ArtifactVersionPreview
+						kind={artifact.kind}
+						artifactId={artifact.id}
+						projectId={projectId}
+						savedFingerprint={savedFingerprint}
 						artifactOrigin={artifactOrigin}
 						hostId={hostId}
 						onBack={() => onPreviewVersion(null)}
@@ -461,6 +461,7 @@ function ArtifactViewerBody({
 						sessionId={sessionId}
 						version={previewVersion}
 					/>
+					</ArtifactZoomContext.Provider>
 				) : null}
 			</div>
 		</div>
@@ -519,7 +520,12 @@ function ArtifactPageFeedback({
  * the session's artifact directory. Files open in place of the gallery,
  * with isolated inline HTML previews and an optional full-screen view.
  */
-export function SessionArtifactsView({
+export function SessionArtifactsView(props: Parameters<typeof OwnerArtifacts>[0]) {
+	const hostId = props.hostId ?? props.session.hostId;
+	return <OwnerArtifacts key={JSON.stringify([hostId, props.session.workspaceId, props.session.id])} {...props} hostId={hostId} />;
+}
+
+function OwnerArtifacts({
 	active = true,
 	hostId,
 	onGalleryOpen,
@@ -551,8 +557,7 @@ export function SessionArtifactsView({
  const listedArtifacts = useMemo(() => deliverableArtifacts(artifacts), [artifacts]);
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
-			(artifact.kind === "html" && (artifact.inlineUrl && artifact.rawUrl))
-			|| (/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
+			(/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts]);
 	const [imageSelection, setImageSelection] = useState<{ images: { url: string; artifact: SessionArtifact }[]; index: number; uiKey: string } | null>(null);
@@ -563,36 +568,35 @@ export function SessionArtifactsView({
 	// Embedded libraries have no inspector provider, but query refreshes must
 	// still leave a consumed request (and its gallery position) alone.
 	const consumedRequestKeys = useRef(new Map<string, number>());
-	const [selectedPath, setSelectedPath] = useState<string | null>(retainedState?.selectedPath ?? null);
+	const [selection, setSelection] = useState<ArtifactSelection | null>(retainedState?.selection ?? null);
+	const selectedPath = selection?.path ?? null;
+	const previewVersion = selection?.savedVersion ?? null;
+	const setPreviewVersion = (version: number | null, fingerprint?: string) => {
+		setSelection(current => current && { ...current, savedVersion: version ?? undefined, savedFingerprint: fingerprint });
+	};
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
 	// later (deleted here or by the agent) is gone, not on its way.
 	const [awaitedPath, setAwaitedPath] = useState<string | null>(null);
 	const [editingPath, setEditingPath] = useState<string | null>(null);
-	// Share hides while the open file is being edited.
-	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [markdownFullWidth, setMarkdownFullWidth] = useState(false);
 	const backToArtifacts = () => {
-		setSelectedPath(null);
+		setSelection(null);
 		setAwaitedPath(null);
 	};
 	useBackNavigation(selectedPath !== null && (active || fullscreen), backToArtifacts);
 	useBackNavigation(fullscreen, () => setFullscreen(false), 10);
-	const [previewVersion, setPreviewVersion] = useState<number | null>(null);
+	useBackNavigation(previewVersion !== null && active, () => setPreviewVersion(null), 5);
 	const [zoomController] = useState(() => new ArtifactZoomController());
 	// The shown file view's actions, which its name menu lists.
 	const fileMenuActions = useRef<ArtifactMenuAction[]>([]);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
 
-	useEffect(() => { setImageSelection(null); setSelectedPath(retainedState?.selectedPath ?? null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey, retainedState]);
-	useEffect(() => { if (retainedState) retainedState.selectedPath = selectedPath; }, [retainedState, selectedPath]);
-	// History is per file: opening another one starts on its live content.
-	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
-	// Every file, and each look at its page or source, opens at fit.
-	useEffect(() => zoomController.reset(), [htmlSourcePath, previewVersion, selectedPath, uiKey, zoomController]);
+	useLayoutEffect(() => { if (retainedState) retainedState.selection = selection; }, [retainedState, selection]);
+	useEffect(() => zoomController.reset(), [previewVersion, selectedPath, uiKey, zoomController]);
 	const onViewerKeyDown = useCallback((event: KeyboardEvent) => {
 		const action = zoomShortcut(event, isMacPlatform());
 		if (!action || event.defaultPrevented || !zoomController.hasTarget()) return;
@@ -631,37 +635,35 @@ export function SessionArtifactsView({
 		return () => onViewerEngagedChange(false);
 	}, [imageContent, onViewerEngagedChange]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const consumedKey = retainedState ? retainedState.requestKey : consumedRequestKeys.current.get(uiKey);
 		if (request && request.key !== consumedKey) {
 			if (retainedState) retainedState.requestKey = request.key;
 			else consumedRequestKeys.current.set(uiKey, request.key);
 			setImageSelection(null);
 			setEditingPath(null);
-			setHtmlSourcePath(null);
-			setSelectedPath(request.path);
+			setSelection({ ...request, projectId: request.projectId ?? session.workspaceId });
 			setAwaitedPath(request.path);
 		}
-	}, [request, retainedState, uiKey]);
+	}, [request, retainedState, session.workspaceId, uiKey]);
 
 	useEffect(() => {
 		if (overviewRequest === undefined) return;
 		// Navigation leaves the retained per-owner edit drafts intact. Consume
 		// after clearing the selection so tab remounts do not reopen the file.
-		if (retainedState) retainedState.selectedPath = null;
-		setSelectedPath(null);
+		if (retainedState) retainedState.selection = null;
+		setSelection(null);
 		setAwaitedPath(null);
 		setImageSelection(null);
 		setEditingPath(null);
-		setHtmlSourcePath(null);
 		setFullscreen(false);
-		setPreviewVersion(null);
 		onOverviewRequestConsumed?.(overviewRequest);
 	}, [overviewRequest, onOverviewRequestConsumed, retainedState]);
 
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.
-	const listed = selectedPath === null ? undefined : artifactAtPath(artifacts, selectedPath);
+	const listed = !selection || (selection.projectId && selection.projectId !== session.workspaceId) ? undefined
+		: selection.artifactId ? artifacts.find(file => file.id === selection.artifactId) : artifactAtPath(artifacts, selection.path);
 	const selected = listed;
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => ({
 		...artifact,
@@ -682,7 +684,7 @@ export function SessionArtifactsView({
 		imageOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		// A direct link may target a supporting image absent from the grid.
 		setImageSelection({ images: index < 0 ? [{ url, artifact }] : images, index: Math.max(0, index), uiKey });
-		setSelectedPath(null);
+		setSelection(null);
 		return true;
 	}, [listedArtifacts, session.id, uiKey]);
 	// Resolve requested files (including renamed and newly registered ones)
@@ -691,22 +693,23 @@ export function SessionArtifactsView({
 		if (!listed) return;
 		if (awaitedPath !== null) {
 			setAwaitedPath(null);
-			if (!request?.feedback && openImage(listed)) return;
+			if (!request?.feedback && previewVersion === null && openImage(listed)) return;
 		}
-		if (listed.path !== selectedPath) setSelectedPath(listed.path);
-	}, [awaitedPath, listed, openImage, request?.feedback, selectedPath]);
+		if (listed.path !== selectedPath || listed.id !== selection?.artifactId) {
+			setSelection(current => current && { ...current, path: listed.path, artifactId: listed.id });
+		}
+	}, [awaitedPath, listed, openImage, request?.feedback, selectedPath, selection?.artifactId, previewVersion]);
 	const openArtifact = (artifact: SessionArtifact, mode: "preview" | "edit" = "preview") => {
 		// A card selection supersedes any file we were waiting to receive.
 		onGalleryOpen?.();
 		setAwaitedPath(null);
 		if (mode === "preview" && openImage(artifact)) return;
 		setEditingPath(mode === "edit" ? artifact.path : null);
-		setHtmlSourcePath(mode === "edit" ? artifact.path : null);
-		setSelectedPath(artifact.path);
+		setSelection({ projectId: session.workspaceId, path: artifact.path, artifactId: artifact.id });
 	};
 	const selectedFile = useQuery({
 		...sessionArtifactFileQueryOptions(session.id, selected?.path ?? "", selected?.rawUrl, "Unable to load artifact file"),
-		enabled: Boolean(selected),
+		enabled: Boolean(selected && !isHtmlArtifact(selected)),
 	});
 	const hasSelection = Boolean(selected);
 	useEffect(() => {
@@ -725,16 +728,13 @@ export function SessionArtifactsView({
 	if (selected) {
 		const fullscreenLabel = fullscreen ? "Return to panel" : "Maximize";
 		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
-		const hasHtmlPreview = selected.kind === "html" && (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl));
-		const showingHtmlSource = htmlSourcePath === selected.path;
 		const artifactNameMenu = (
 			<ArtifactActionsMenu downloadVersion={previewVersion ?? undefined} artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
-					history={!fileMediaKind(selected.path) && selectedFile.data?.binary ? null : (
+					history={!isHtmlArtifact(selected) && !fileMediaKind(selected.path) && selectedFile.data?.binary ? null : (
 						<ArtifactHistoryMenu fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 					)}
-					page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
 				/>
 			</ArtifactActionsMenu>
 		);
@@ -792,9 +792,11 @@ export function SessionArtifactsView({
 					</div>
 				</div>
 				<div className="relative min-h-0 flex-1 outline-none" data-markdown-full-width={fullscreen && markdownFullWidth && isMarkdownPreviewPath(selected.path) || undefined} ref={contentRef} tabIndex={-1}>
-						<ArtifactViewerBody
+						{active || fullscreen || !isHtmlArtifact(selected) ? <ArtifactViewerBody
+							key={JSON.stringify([selected.id, selected.path])}
 							artifact={selected}
-							htmlSource={showingHtmlSource}
+							projectId={session.workspaceId}
+							savedFingerprint={selection?.savedFingerprint}
 							initialEditing={editingPath === selected.path && Boolean(selectedFile.data?.editable && selectedFile.data?.fileFingerprint) && !selectedFile.data?.binary && !selectedFile.data?.contentTruncated}
 							feedbackRequestKey={request?.feedback && request.path === selected.path ? request.key : undefined}
 							hostId={hostId}
@@ -805,7 +807,7 @@ export function SessionArtifactsView({
 							toolbarHost={toolbarHost}
 							zoomController={zoomController}
 							menuActions={fileMenuActions}
-						/>
+						/> : null}
 					<ArtifactZoomControls controller={zoomController} />
 				</div>
 			</ArtifactViewerFrame>
@@ -826,9 +828,8 @@ export function SessionArtifactsView({
 						<Button variant="ghost" size="icon-sm" aria-label="Return to panel" onClick={() => {
 							setImageSelection(null);
 							setEditingPath(null);
-							setHtmlSourcePath(null);
 							setFullscreen(false);
-							setSelectedPath(image.artifact.path);
+							setSelection({ projectId: session.workspaceId, path: image.artifact.path, artifactId: image.artifact.id });
 						}}><Minimize2 aria-hidden="true" className="size-icon-sm" /></Button>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">Return to panel</TooltipContent>
@@ -857,7 +858,9 @@ export function SessionArtifactsView({
 			{/* A file opened by its path (a chat link to one the agent just wrote)
 			    shows once the session lists it; until then, say so rather than
 			    leave the gallery as if nothing was asked. */}
-			{selectedPath !== null && selectedPath === awaitedPath ? (
+			{selectedPath !== null && selection?.artifactId ? (
+				<PanelMessage action={<Button onClick={backToArtifacts} size="sm" type="button" variant="secondary">Back to artifacts</Button>}>Artifact unavailable.</PanelMessage>
+			) : selectedPath !== null && selectedPath === awaitedPath ? (
 				<PanelMessage action={<Button onClick={backToArtifacts} size="sm" type="button" variant="secondary">Back to artifacts</Button>}>
 					{`${selectedPath} isn't in this session's artifacts yet. It opens here once the session lists it.`}
 				</PanelMessage>

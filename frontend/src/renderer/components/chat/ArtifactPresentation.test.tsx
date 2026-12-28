@@ -1,3 +1,4 @@
+import { useUiStore } from "../../stores/ui-store";
 import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
 import type { components } from "../../../api/schema";
 import * as taskResults from "../TaskResults";
@@ -41,8 +42,8 @@ beforeEach(async () => {
 	vi.stubGlobal("IntersectionObserver", class { constructor(private cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); } disconnect() {} unobserve() {} });
 });
 afterEach(async () => { cleanup(); client.clear(); await hosts.disconnectHost("host"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-function view(items: ConversationItem[], tiles = false, safeOrigin = false) {
-	return <QueryClientProvider client={client}><ChatLinkProvider sessionLinkHostId="host" onSessionLinkOpen={vi.fn()}>
+function view(items: ConversationItem[], tiles = false, safeOrigin = false, onOpen = vi.fn()) {
+	return <QueryClientProvider client={client}><ChatLinkProvider sessionLinkHostId="host" onSessionLinkOpen={onOpen}>
 		<ChatImageSourceProvider hostId="host" projectId="project" sessionId="owner" remoteHost artifacts={files}>
 		<TurnArtifactPresentations items={safeOrigin ? [] : items}>
 			{items.map(item => item.kind === "message" ? <ArtifactMessage.Provider key={item.id} value={item.id}><ChatMarkdown text={item.text} streaming={item.streaming} safeOrigin={safeOrigin} /></ArtifactMessage.Provider> : item.kind === "activity" ? <ActivityRow key={item.id} activity={item} /> : null)}
@@ -191,7 +192,7 @@ it.each(["completed", "interrupted"] as const)("keeps repeated final image and p
 
 it("shows pinned image evidence once beside its repeated live link and offers View latest", async () => {
  files = [{ ...file("before.png"), sha256: "sha" }];
- get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { versions: [{ version: 1 }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
+ get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
  const event = { kind: "activity", id: "explicit", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof", detail: { event: "artifact", artifact: { artifactId: "before.png", savedVersion: 1, fingerprint: "sha", name: "Proof", path: "before.png", url: "/api/v1/sessions/owner/artifact-files/before.png" } } } as ConversationItem;
  render(view([event, message(`[Again](${href("before.png")})`)]));
  await screen.findByRole("button", { name: "Open image: Proof" });
@@ -215,4 +216,35 @@ it("curated results suppress matching previews without requiring an active prese
  await waitFor(()=>expect(screen.queryByTestId("thumbnail")).toBeNull());
  expect(screen.getByRole("link",{name:"Before"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"Open image: Before"})).toBeNull();
+});
+
+it.each(["bare", "markdown"])("resolves a %s AO link to the nested mixed-case HTML page", async style => {
+	const path = "nested/Bridge report.HTM";
+	files = [file(path)];
+	const url = href("nested/Bridge%20report.HTM");
+	const open = vi.fn();
+	render(view([message(style === "bare" ? url : `[Report](${url})`)], false, false, open));
+	const link = await screen.findByRole("link");
+	expect(link).toHaveAttribute("href", url);
+	fireEvent.click(link);
+	expect(open).toHaveBeenCalledWith(url);
+	if (style === "bare") return;
+	await waitFor(() => expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", { artifactPath: path }));
+	expect(document.querySelectorAll("iframe")).toHaveLength(1);
+});
+
+it("opens a retained render at its pinned version and fingerprint", async () => {
+	get.mockImplementation(async route => route.endsWith("/artifact-versions")
+		? { data: { versions: [{ version: 1, fileFingerprint: "sha" }] } }
+		: { data: { session: { id: "owner", projectId: "project", artifactFiles: files } } });
+	vi.mocked(fetch).mockImplementation(async () => new Response("", { headers: { etag: '"sha"' } }));
+	const artifact = { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 1, fingerprint: "sha" };
+	const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept",
+		detail: { event: "render", render: { id: "r1", title: "Kept page", height: 400, path: "/api/v1/sessions/owner/renders/r1", artifact } } } as ConversationItem;
+	render(view([event]));
+	await screen.findByTitle("Kept page");
+	expect(bridge.renderUrl).toHaveBeenCalledWith("host", "owner", expect.objectContaining({ artifactPath: artifact.path, savedVersion: 1, savedFingerprint: "sha" }));
+	fireEvent.click(screen.getByRole("button", { name: "Open in Artifacts" }));
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "owner", hostId: "host",
+		artifact: { artifactId: artifact.artifactId, projectId: "project", path: artifact.path, savedVersion: 1, savedFingerprint: "sha" } });
 });

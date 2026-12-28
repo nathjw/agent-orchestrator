@@ -6,14 +6,14 @@ import { useSwitchToImplementation } from "../hooks/useSwitchToImplementation";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
 import { taskProgress } from "../lib/task-presentation";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { resolveResourceReference } from "../lib/artifact-reference";
+import { artifactSelection, resolveResourceReference } from "../lib/artifact-reference";
 import { referenceOwnerQuery, useReferenceConnection } from "../lib/use-artifact-reference";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 
-function PlanningArtifactLink({ sessionId, projectId, hostId, artifactId, path }: {
-	sessionId: string; projectId: string; hostId?: string; artifactId?: string; path: string;
+function PlanningArtifactLink({ sessionId, projectId, hostId, artifactId, path, savedVersion, savedFingerprint }: {
+	sessionId: string; projectId: string; hostId?: string; artifactId?: string; path: string; savedVersion?: number; savedFingerprint?: string;
 }) {
 	const owner = { sessionId, projectId, hostId: hostId ?? LOCAL_HOST };
 	const connection = useReferenceConnection(owner.hostId);
@@ -25,14 +25,14 @@ function PlanningArtifactLink({ sessionId, projectId, hostId, artifactId, path }
 	// A saved delivery names an identity. Never resolve a missing ID by its old
 	// path: that path may now belong to a different registered artifact.
 	const result = artifactId && connection && !metadata.isError
-		? resolveResourceReference({ ...owner, kind: "artifact", path, artifactId }, metadata.data?.artifactFiles)
+		? resolveResourceReference({ ...owner, kind: "artifact", path, artifactId, savedVersion, savedFingerprint }, metadata.data?.artifactFiles)
 		: undefined;
 	if (result?.status !== "resolved") return <span role="status" className="text-muted-foreground">
 		{path} · {artifactId && connection && metadata.isPending ? "Checking…" : "Artifact unavailable"}
 	</span>;
 	return <Link {...sessionNavigateTarget(projectId, sessionId, hostId)} className="break-all text-primary underline" onClick={event => {
 		event.stopPropagation();
-		useUiStore.getState().requestWorkspaceFileOpen(sessionId, result.resource.path, hostId, "artifact");
+		useUiStore.getState().requestWorkspaceFileOpen(sessionId, result.resource.path, hostId, artifactSelection(result.resource));
 	}}>{path}</Link>;
 }
 
@@ -58,7 +58,7 @@ export function PlanningResults({ session, compact = false }: { session: Workspa
 				const projectId = reference.projectId ?? session.workspaceId;
 				const label = reference.kind === "artifact" ? reference.reference : reference.kind === "proposal" ? `Proposal ${reference.reference}` : "Conversation result";
 				return <li key={index}>{reference.kind === "artifact" ? (
-					<PlanningArtifactLink sessionId={sessionId} projectId={projectId} hostId={session.hostId} artifactId={reference.artifactId} path={reference.reference}/>
+					<PlanningArtifactLink sessionId={sessionId} projectId={projectId} hostId={session.hostId} artifactId={reference.artifactId} path={reference.reference} savedVersion={reference.version || undefined} savedFingerprint={reference.fingerprint} />
 				) : reference.kind === "proposal" && session.hostId ? (
 					<Link to="/host/$hostId/project/$projectId/queue" params={{ hostId: session.hostId, projectId }} search={{item:reference.reference}} className="text-primary underline" onClick={event => event.stopPropagation()}>{label}</Link>
 				) : <Link {...sessionNavigateTarget(projectId, sessionId, session.hostId)} className="break-all text-primary underline" onClick={event => {

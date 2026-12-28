@@ -67,7 +67,7 @@ describe("ArtifactHistoryMenu", () => {
 		expect(await within(items[3]!).findByTitle("octocat")).toBeTruthy();
 
 		await userEvent.click(items[2]!);
-		expect(onSelect).toHaveBeenCalledWith(2);
+		expect(onSelect).toHaveBeenCalledWith(2, "2");
 	});
 
 	it("records any unnoticed edit each time it opens", async () => {

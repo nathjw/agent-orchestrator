@@ -173,7 +173,7 @@ export function serveHierarchy(path, res, html) {
 		return json({ content: "# Verification report\n\nSynthetic saved report.", version: 1, createdAt: at });
 	if (path.includes(`/sessions/${owner}/preview/files/`)) {
 		if (path.endsWith(".png")) return serveReferenceFixture("/api/v1/sessions/smoke-library-child/preview/files/plot.png", res);
-		res.writeHead(200, { "content-type": path.endsWith("html") ? "text/html" : "text/plain" });
+		res.writeHead(200, { "access-control-expose-headers": "ETag", etag: `"${fingerprint}"`, "content-type": path.endsWith("html") ? "text/html" : "text/plain" });
 		res.end(path.endsWith("html") ? html : "# Verification report\n\nSynthetic result and evidence.");
 		return true;
 	}

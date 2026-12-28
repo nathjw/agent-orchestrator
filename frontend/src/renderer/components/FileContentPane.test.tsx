@@ -57,6 +57,16 @@ describe("FileContentPane", () => {
 		useUiStore.setState({ inspectorSessions: {} });
 	});
 
+	it("keeps ordinary workspace HTML as editable source", async () => {
+		const content = "<h1>Workspace code</h1>";
+		getMock.mockResolvedValue({ data: { sessionId: "sess-1", path: "report.html", status: "modified", content,
+			size: content.length, binary: false, deleted: false, contentTruncated: false, diff: "", diffTruncated: false,
+			editable: true, fileFingerprint: "revision" } });
+		renderWithQuery(<FileContentPane annotation={noopAnnotation()} initialEditing initialMode="file" path="report.html" sessionId="sess-1" split={false} />);
+		expect(await screen.findByRole("textbox", { name: "Edit report.html" })).toHaveValue(content);
+		expect(document.querySelector("iframe")).toBeNull();
+	});
+
 	it("keeps inactive editor drafts without letting them handle the active tab's save shortcut", async () => {
 		const detail = {
 			sessionId: "sess-1",

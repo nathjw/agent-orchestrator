@@ -1,3 +1,5 @@
+import { IsolatedPage } from "./IsolatedPage";
+import { useHtmlFrameAdmission } from "../lib/html-frame-budget";
 import { useEffect, useRef } from "react";
 import { useArtifactZoomTarget, wheelZoomFactor, ZOOM_CONTROLS_REVEAL_PX } from "../lib/artifact-zoom";
 
@@ -10,6 +12,25 @@ function readZoomRequest(data: unknown): ZoomRequest | undefined {
 	return typeof message.params === "object" && message.params !== null ? message.params as ZoomRequest : undefined;
 }
 
+export function ArtifactPage({ hostId, sessionId, path, title, savedVersion, savedFingerprint, identity, inlineUrl }: {
+	hostId?: string;
+	sessionId: string;
+	path: string;
+	title: string;
+	savedVersion?: number;
+	savedFingerprint?: string;
+	identity?: string;
+	inlineUrl?: string;
+}) {
+	const { admitted } = useHtmlFrameAdmission(true);
+	if (!admitted) return <p role="status" className="p-3 text-sm">Preview limit reached. Close another page to view this one.</p>;
+	return <div className="relative h-full min-h-0 flex-1 overflow-hidden">
+		<IsolatedPage hostId={hostId} sessionId={sessionId} resource={{ artifactPath: path, savedVersion, savedFingerprint }} identity={identity} inlineUrl={inlineUrl}>
+			{src => <ArtifactPageFrame key={JSON.stringify([src, identity, savedVersion, savedFingerprint])} src={src} title={title} />}
+		</IsolatedPage>
+	</div>;
+}
+
 /**
  * An HTML artifact on its isolated inline origin. The page is cross-origin, so
  * its pinch and zoom keys reach the viewer through the render bootstrap
@@ -19,11 +40,13 @@ function readZoomRequest(data: unknown): ZoomRequest | undefined {
  */
 export function ArtifactPageFrame({ src, title }: { src: string; title: string }) {
 	const frameRef = useRef<HTMLIFrameElement>(null);
-	const { controller } = useArtifactZoomTarget();
+	const { controller, zoom } = useArtifactZoomTarget();
+	// Raw render-only documents have no zoom bootstrap. Scale their viewport here.
+	const scaleViewport = new URL(src).hostname.startsWith("ao-render-");
 
 	useEffect(() => {
 		const frame = frameRef.current;
-		if (!frame || !controller) return;
+		if (!frame || !controller || scaleViewport) return;
 		const send = (anchor?: { clientX: number; clientY: number }) => {
 			const rect = frame.getBoundingClientRect();
 			frame.contentWindow?.postMessage({
@@ -63,13 +86,15 @@ export function ArtifactPageFrame({ src, title }: { src: string; title: string }
 			frame.removeEventListener("load", onLoad);
 			window.removeEventListener("message", onMessage);
 		};
-	}, [controller]);
+	}, [controller, scaleViewport]);
 
 	return (
 		<iframe
 			className="absolute inset-0 h-full w-full border-0 bg-background"
 			ref={frameRef}
-			sandbox="allow-scripts allow-same-origin"
+			sandbox="allow-scripts"
+			referrerPolicy="no-referrer"
+			style={scaleViewport ? { transformOrigin: "top left", transform: `scale(${zoom})`, width: `${100 / zoom}%`, height: `${100 / zoom}%` } : undefined}
 			src={src}
 			title={title}
 		/>

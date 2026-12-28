@@ -1,3 +1,4 @@
+import { remoteRenderPath } from "../../main/render-resource";
 import { useSyncExternalStore } from "react";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
@@ -73,15 +74,18 @@ export function useArtifactReference(reference: ResourceReference | undefined): 
 		queryFn: async ({ signal }) => {
 			if (!resource || !connection) return null;
 			if (resource.kind === "attachment") return attachmentURL(connection, resource.sessionId, resource.path);
-			if (!artifact?.rawUrl) return null;
+			if (!artifact) return null;
 			const savedVersion = resource.version.kind === "saved" ? resource.version.number : undefined;
 			if (savedVersion !== undefined) {
 				const { data, error } = await clientForSessionHost(owner.hostId).GET("/api/v1/sessions/{sessionId}/artifact-versions", {
 					params: { path: { sessionId: owner.sessionId }, query: { path: resource.path } }, signal,
 				});
 				if (error) throw new Error("Unable to resolve saved version");
-				if (!data?.versions.some(version => version.version === savedVersion)) return null;
+				const saved = data?.versions.find(version => version.version === savedVersion);
+				if (!saved || (resource.version.kind === "saved" && resource.version.fingerprint && resource.version.fingerprint !== saved.fileFingerprint)) return null;
 			}
+			if (resource.mediaType === "html" && !artifact.rawUrl) return connection + remoteRenderPath(owner.sessionId, { artifactPath: resource.path, savedVersion });
+			if (!artifact.rawUrl) return null;
 			const raw = owner.hostId === LOCAL_HOST ? artifact.rawUrl : await aoBridge.remotes.previewUrl(owner.hostId, owner.sessionId, artifact.rawUrl);
 			signal.throwIfAborted();
 			const url = artifactContentUrl(owner.sessionId, resource.path, raw, savedVersion);
