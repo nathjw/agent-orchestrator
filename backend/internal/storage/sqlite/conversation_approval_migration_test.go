@@ -10,6 +10,7 @@ func TestConversationApprovalUpgrade(t *testing.T) {
 	if err := migrate(db); err != nil {
 		t.Fatal(err)
 	}
+	forkCount(t, db, `SELECT COUNT(*) FROM pending_launch_approvals`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM conversation_pending_permissions`, 0)
 	forkExec(t, db, `INSERT INTO conversation_pending_permissions VALUES ('c','claude-code')`)
 	forkCount(t, db, `SELECT COUNT(*) FROM conversations WHERE id='c' AND approval_mode='default'`, 1)

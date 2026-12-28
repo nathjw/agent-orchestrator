@@ -266,6 +266,9 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 	if err := selectWorkflow(ctx, q, rec, false); err != nil {
 		return domain.SessionRecord{}, false, err
 	}
+	if err := markLaunchApproval(ctx, q, rec.ID, rec); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
 	if err := initialTaskGroup(ctx, q, rec.ID, rec); err != nil {
 		return domain.SessionRecord{}, false, err
 	}
@@ -301,6 +304,36 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		return domain.SessionRecord{}, false, err
 	}
 	return rowToRecord(row), true, nil
+}
+
+// Record the guard in the same transaction as the session, before Setup
+// or any queued opening can outlive the original spawn request.
+func markLaunchApproval(ctx context.Context, q *gen.Queries, id domain.SessionID, rec domain.SessionRecord) error {
+	if !rec.CheckLaunchApproval {
+		return nil
+	}
+	return q.MarkLaunchApprovalPending(ctx, gen.MarkLaunchApprovalPendingParams{SessionID: string(id), Harness: string(rec.Harness)})
+}
+
+func (s *Store) LaunchApprovalPending(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (bool, error) {
+	n, err := s.qr.LaunchApprovalPending(ctx, gen.LaunchApprovalPendingParams{SessionID: string(id), Harness: string(harness)})
+	return n != 0, err
+}
+
+func (s *Store) ClearLaunchApproval(ctx context.Context, id domain.SessionID, generation string) error {
+	// Dispatch holds a controller lease. Settle only that generation without
+	// waiting on a task operation which may itself be draining the controller.
+	_, err := taskAcknowledgementWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		row, err := q.GetSession(ctx, id)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if generation == "" || row.ControllerGeneration != generation {
+			return struct{}{}, domain.ErrSessionChanged
+		}
+		return struct{}{}, q.ClearLaunchApproval(ctx, string(id))
+	})
+	return err
 }
 
 // SetSessionProvisionedWorkspace records the worktree as soon as it exists,
@@ -509,6 +542,9 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		}
 		if rows > 0 {
 			if err := selectWorkflow(ctx, q, rec, false); err != nil {
+				return false, err
+			}
+			if err := markLaunchApproval(ctx, q, id, rec); err != nil {
 				return false, err
 			}
 			if err := initialTaskGroup(ctx, q, id, rec); err != nil {

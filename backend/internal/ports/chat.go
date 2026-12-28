@@ -366,6 +366,8 @@ type ChatStartConfig struct {
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
 type ChatResumeConfig struct {
+	// As on ChatStartConfig, a pending opening must not fall back on reconnect.
+	CheckLaunchApproval bool
 	// FullTransfer requires the verified manifest and forbids empty-session fallback.
 	FullTransfer   bool
 	TransferDigest string

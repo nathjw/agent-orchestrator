@@ -6553,6 +6553,7 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		AutomationRunID:      cfg.AutomationRunID,
 		ClientRequestID:      cfg.ClientRequestID,
 		ClientRequestHash:    cfg.ClientRequestHash,
+		CheckLaunchApproval:  cfg.ExpectedApprovalMode != "" && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2),
 		Kind:                 cfg.Kind,
 		CreatedAt:            now,
 		UpdatedAt:            now,

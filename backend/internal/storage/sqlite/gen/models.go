@@ -680,6 +680,11 @@ type PRURLAlias struct {
 	CanonicalURL string
 }
 
+type PendingLaunchApproval struct {
+	SessionID string
+	Harness   string
+}
+
 type PendingSessionInterfaceTransitionMessage struct {
 	ID                  int64
 	TransitionID        string

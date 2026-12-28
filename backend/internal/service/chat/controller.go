@@ -94,6 +94,8 @@ type Store interface {
 	AbandonOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
 	ListVisibleRunningTurnProviderIDs(ctx context.Context, conversationID string) ([]string, error)
 
+	LaunchApprovalPending(ctx context.Context, id domain.SessionID, harness domain.AgentHarness) (bool, error)
+	ClearLaunchApproval(ctx context.Context, id domain.SessionID, generation string) error
 	ConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness) (bool, error)
 	SetConversationPermissionPending(ctx context.Context, conversationID string, harness domain.AgentHarness, pending bool) error
 	SetConversationSettings(ctx context.Context, conversationID string, settings domain.ConversationSettings, now time.Time) error
@@ -257,6 +259,8 @@ type Controller struct {
 	configMu sync.Mutex
 	// Written with sendMu and configMu held. Either lock suffices to read.
 	approvalBlocked bool
+	// Under sendMu. Failed or discarded openings keep the durable guard.
+	launchApprovalPending bool
 	// Under configMu, a model change acknowledged without a replacement
 	// catalog must not authorize an effort from the cached selector.
 	unconfirmedEfforts []ports.ChatConfigOption
@@ -2247,6 +2251,15 @@ func (c *Controller) dispatch(
 				c.log.Error("failed to settle turn after deferred start error", "error", settleErr)
 			}
 			return domain.ConversationTurn{}, fmt.Errorf("start turn: %w", err)
+		}
+	}
+	if c.launchApprovalPending {
+		// The provider already has this prompt. A failed cleanup may leave a
+		// stricter reconnect, but must never report a failed send or replay it.
+		if err := c.store.ClearLaunchApproval(context.WithoutCancel(ctx), c.sessionID, c.generation); err != nil {
+			c.log.Error("clear dispatched launch approval", "error", err)
+		} else {
+			c.launchApprovalPending = false
 		}
 	}
 	if len(followers) > 0 {

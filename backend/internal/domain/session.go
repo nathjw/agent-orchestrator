@@ -414,6 +414,8 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
+	// Creation input only. The pending check is consumed separately from immutable permissions.
+	CheckLaunchApproval bool `json:"-"`
 	// ExpectedLaunchDefaultsKey is checked only during creation, after receipt lookup.
 	ExpectedLaunchDefaultsKey string `json:"-"`
 

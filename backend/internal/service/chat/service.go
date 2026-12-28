@@ -614,6 +614,17 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if sessionFound && sessionRecord.ExecutionBlocked() {
 		return nil, domain.ErrTaskAgentReadOnly
 	}
+	// A failed background start is retried from the session, without its
+	// original SpawnConfig. Restore the check on fresh starts and reconnects.
+	var pendingLaunch bool
+	if owner.Kind == domain.ConversationOwnerSession && cfg.ProviderSwitch == nil && cfg.ProviderHandoff == nil &&
+		(cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessOpenCodeV2) {
+		pendingLaunch, err = s.store.LaunchApprovalPending(ctx, cfg.SessionID, cfg.Harness)
+		if err != nil {
+			return nil, fmt.Errorf("read pending launch approval: %w", err)
+		}
+		cfg.CheckLaunchApproval = cfg.CheckLaunchApproval || pendingLaunch
+	}
 	firstController := sessionFound && sessionRecord.ProvisionState.IsProvisioning() &&
 		sessionRecord.Metadata.ControllerGeneration == "" && sessionRecord.Metadata.ProviderConversationID == ""
 
@@ -928,6 +939,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		unanswered := cfg.ProviderSwitch != nil || s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
 		freshIfMissing = (freshIfMissing || unanswered) && !policy.full
 		conv, err = resume(ctx, ports.ChatResumeConfig{
+			CheckLaunchApproval:    cfg.CheckLaunchApproval,
 			FullTransfer:           policy.full,
 			TransferDigest:         policy.digest,
 			SessionID:              hostID,
@@ -970,7 +982,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if err != nil {
 		return nil, err
 	}
-	if cfg.CheckLaunchApproval && !launchApprovalMatches(ctx, cfg.Harness, conv, cfg.Permissions) {
+	// A reattached provider may report only its original setup catalog.
+	// Keep the live controller available to confirm a replacement policy.
+	// Its pending check still gates the first dispatch.
+	if cfg.CheckLaunchApproval && cfg.ProviderConversationID == "" && !launchApprovalMatches(ctx, cfg.Harness, conv, cfg.Permissions) {
 		_ = cleanupUnpublishedConversation(conv, true)
 		return nil, ports.ErrChatPermissionModeUnsupported
 	}
@@ -1152,6 +1167,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	controller.DispatchGate = s.DispatchGate
+	controller.launchApprovalPending = pendingLaunch
 	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)

@@ -613,6 +613,9 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit provider switch", func(q *gen.Queries) error {
+		if err := q.ClearLaunchApproval(ctx, string(rec.ID)); err != nil {
+			return err
+		}
 		if err := updateSessionRow(ctx, q, rec); err != nil {
 			return fmt.Errorf("update switched session: %w", err)
 		}

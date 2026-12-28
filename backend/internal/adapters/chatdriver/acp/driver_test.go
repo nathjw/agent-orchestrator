@@ -5604,8 +5604,13 @@ func TestAndroidACPParkedInteraction(t *testing.T) {
 }
 
 func TestAndroidLaunchACP(t *testing.T) {
-	for _, policy := range []ports.PermissionMode{"accept-edits", "auto"} {
-		t.Run(string(policy), func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		policy ports.PermissionMode
+		resume bool
+	}{{"accept-edits", "accept-edits", false}, {"auto", "auto", false}, {"resume", "auto", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := tc.policy
 			ctx := t.Context()
 			agent := &fakeAgent{promptNoPermission: true, newConfig: []acpsdk.SessionConfigOption{
 				selectConfigOption("mode", "Mode", "mode", "default", "default", "auto", "acceptEdits"),
@@ -5622,9 +5627,16 @@ func TestAndroidLaunchACP(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeSpawn(agent))
-			opened, err := driver.Start(ctx, ports.ChatStartConfig{
-				WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true,
-			})
+			var opened ports.ChatConversation
+			var err error
+			if tc.resume {
+				opened, err = driver.Resume(ctx, ports.ChatResumeConfig{ProviderConversationID: "claude-session-1",
+					WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true})
+			} else {
+				opened, err = driver.Start(ctx, ports.ChatStartConfig{
+					WorkspacePath: t.TempDir(), Permissions: policy, CheckLaunchApproval: true,
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5674,9 +5686,35 @@ func TestAndroidLaunchACP(t *testing.T) {
 				t.Fatalf("withdrew Auto before delivery, got ref %+v, err %v", ref, err)
 			}
 			agent.mu.Lock()
-			defer agent.mu.Unlock()
-			if agent.mode != "auto" || len(agent.promptParams.Prompt) != 0 {
+			unexpected := agent.mode != "auto" || len(agent.promptParams.Prompt) != 0
+			agent.mu.Unlock()
+			if unexpected {
 				t.Fatal("provider received a fallback or a prompt")
+			}
+			// A confirmed policy change alters the controller's saved next-turn
+			// settings. The refused opening must not pin Auto forever.
+			agent.mu.Lock()
+			agent.setConfig = []acpsdk.SessionConfigOption{selectConfigOption("mode", "Mode", "mode", "acceptEdits", "default", "acceptEdits")}
+			agent.mu.Unlock()
+			options, err := conv.SetConfigOption(ctx, "mode", ports.ChatConfigOptionValue{Select: "acceptEdits"})
+			if err != nil || len(options) != 1 || options[0].Current.Select != "acceptEdits" {
+				t.Fatalf("confirm replacement: %+v %v", options, err)
+			}
+			msg.Text = "new turn"
+			msg.Settings.Approval = ports.PermissionModeAcceptEdits
+			ref, err = conv.SendTurn(ctx, msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := conv.StartDeferredTurn(ref.ProviderTurnID); err != nil {
+				t.Fatal(err)
+			}
+			for nextEvent(t, opened.Events()).Kind != ports.ChatEventTurnCompleted {
+			}
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			if agent.mode != "acceptEdits" || len(agent.promptParams.Prompt) != 1 || agent.promptParams.Prompt[0].Text == nil || agent.promptParams.Prompt[0].Text.Text != msg.Text {
+				t.Fatalf("wrong replacement turn: %s %+v", agent.mode, agent.promptParams)
 			}
 		})
 	}

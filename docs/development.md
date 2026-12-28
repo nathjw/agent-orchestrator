@@ -653,7 +653,9 @@ bypass-only offer require an explicit choice. When the catalog advertises
 policy after upload. The phone can receive the task receipt while project
 Setup and provider startup run in the background. The queued opening stays
 blocked if the provider cannot apply the reviewed policy at startup or first
-dispatch. No choice changes a project or an existing Chat.
+dispatch. The session keeps this check across Retry start and reconnect until
+the first successful dispatch. A confirmed replacement policy can unblock a
+refused opening without sending it. No choice changes project defaults.
 
 Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
 `TestAndroidLaunchPolicy` checks the first driver send and receipt replay.
@@ -661,6 +663,8 @@ Run `--launch`, `--drafts`, `--general` and the workday journey. The paired
 `TestAndroidLaunchACP` covers an acknowledged mode change and withdrawal before
 dispatch. `TestAndroidLaunchProviderSwitch` and `TestAndroidLaunchSlowSetup`
 cover later Desktop switches and Setup outliving the phone connection.
+`TestAndroidLaunchRetry` and `TestAndroidLaunchReconnect` exercise recovery
+with a pending opening in SQLite.
 
 ##### Direct Implementation review and merge
 

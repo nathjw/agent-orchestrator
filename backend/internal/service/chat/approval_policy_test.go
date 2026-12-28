@@ -676,3 +676,81 @@ func TestAndroidLaunchProviderSwitch(t *testing.T) {
 		}
 	}
 }
+
+type openingPolicyDriver struct{ *policyDriver }
+
+func (d *openingPolicyDriver) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	if msg.Settings.Approval == ports.PermissionModeAuto {
+		return ports.ChatTurnRef{}, ports.ErrChatPermissionModeUnsupported
+	}
+	return d.fakeConversation.SendTurn(ctx, msg)
+}
+
+func TestAndroidLaunchReconnect(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	path := t.TempDir()
+	rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindWorker,
+		Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		CheckLaunchApproval: true, Metadata: domain.SessionMetadata{Permissions: "auto", WorkspacePath: path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := chat.StartConfig{SessionID: rec.ID, ProjectID: testProject, Kind: rec.Kind, Harness: rec.Harness, WorkspacePath: path, Permissions: "auto"}
+	first := newFakeConversation()
+	svc := chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		NewID: uuid.NewString, Drivers: fakeRegistry{driver: fakeDriver{conv: first}}})
+	if _, err := svc.Start(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	svc.StopAll(ctx)
+
+	var resumed ports.ChatResumeConfig
+	driver := &openingPolicyDriver{&policyDriver{fakeConversation: newFakeConversation(), options: []ports.ChatConfigOption{
+		{ID: "model", Type: "select"},
+		{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "default"},
+			Choices: []ports.ChatConfigOptionChoice{{Value: "default"}, {Value: "acceptEdits"}}},
+	}}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityConfigOptions] = true
+	driver.setCapabilities(caps)
+	svc = chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		NewID: uuid.NewString, Drivers: fakeRegistry{driver: fakeDriver{conv: driver, resumeCfg: &resumed}}})
+	defer svc.StopAll(ctx)
+	cfg.ProviderConversationID = first.ProviderConversationID()
+	if _, err := svc.Start(ctx, cfg); err != nil || !resumed.CheckLaunchApproval || resumed.Permissions != "auto" {
+		t.Fatalf("reconnect lost the reviewed opening: guard=%v mode=%s err=%v", resumed.CheckLaunchApproval, resumed.Permissions, err)
+	}
+	if err := st.ClearLaunchApproval(ctx, rec.ID, "old-generation"); !errors.Is(err, domain.ErrSessionChanged) {
+		t.Fatalf("stale dispatch cleared the opening check: %v", err)
+	}
+	send := func(text string) error {
+		_, err := svc.Send(ctx, rec.ID, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
+		return err
+	}
+	for i := 0; i < 2; i++ {
+		if err := send("opening"); !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
+			t.Fatalf("refusal: %v", err)
+		}
+	}
+	view, err := svc.ApprovalPolicy(ctx, rec.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err = svc.ApprovalPolicy(ctx, rec.ID, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "acceptEdits"})
+	if err != nil || view.Settings.ApprovalMode != "accept-edits" || len(driver.sentMessages()) != 0 {
+		t.Fatalf("replacement policy: %s, err=%v", view.Settings.ApprovalMode, err)
+	}
+	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || !pending {
+		t.Fatalf("guard consumed before dispatch: %v", err)
+	}
+	if err := send("replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if sent := driver.sentMessages(); len(sent) != 1 || sent[0].Text != "replacement" || sent[0].Settings.Approval != "accept-edits" {
+		t.Fatalf("unexpected sends: %+v", sent)
+	}
+	if pending, err := st.LaunchApprovalPending(ctx, rec.ID, rec.Harness); err != nil || pending {
+		t.Fatalf("guard survived successful dispatch: %v", err)
+	}
+}
