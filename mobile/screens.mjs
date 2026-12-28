@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { measure, settle } from "./screen-space.mjs";
+import { measure, settle, reach, checkJump } from "./screen-space.mjs";
 
 export async function checkScreens({ page, button, capture, back, before }) {
 	const sizes = [[351, 758], [692, 716]];
@@ -12,7 +12,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		await page.evaluate(metrics => {
 			window.aoWindow = metrics;
 			window.dispatchEvent(new Event("ao-window"));
-		}, { scale, ime: height === 425 || height === 457 || height === 275, hinge });
+		}, { scale, ime: height === 471 || height === 425 || height === 457 || height === 275, hinge });
 		await settle(page);
 	};
 	const field = page.getByRole("textbox", { name: /^Message/ });
@@ -66,6 +66,17 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	await field.fill(draft);
 	await pane.getByText("Checking the signs…").waitFor();
 	await record("Chat", pane, '[data-anchor="m179"] p', [...sizes, [692, 457], [390, 810], [920, 780]]);
+	if (!legacy) {
+		await growReply({ page, button, field, send, pane, before, resize, capture, prefix });
+		await field.fill(draft);
+		await settle(page);
+		await checkJump(page, pane, button, before, () => capture(prefix + "-catch-up"));
+		await button("More").click();
+		await button("Expand reply").click();
+		await settle(page);
+		await capture(prefix + "-expanded-reply");
+		await back();
+	}
 	await resize(...sizes[0]);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
 	await page.getByText(/Last known data/).waitFor();
@@ -98,6 +109,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	await open(rows.filter({ hasText: "Fix route export" }));
 	await pane.getByText("Is the detour marked?").waitFor();
 	await record("Completed", pane, '[data-anchor="m178"] p');
+	if (!legacy) await checkJump(page, pane, button, before, () => capture(prefix + "-read-only"));
 	assert.equal(await field.count(), 0);
 	if (!before) {
 		await go("Inbox · 1 open in River Atlas");
@@ -158,22 +170,6 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	if (process.env.AO_CAPTURE) await writeFile(join(process.env.AO_CAPTURE, prefix + "-screens.json"), JSON.stringify(report, null, 2));
 }
 
-// Check before tapping. Playwright would otherwise scroll a hidden action into view.
-async function reach(...targets) {
-	for (const target of targets) {
-		assert.ok(await target.evaluate(el => {
-			const r = el.getBoundingClientRect();
-			const x = r.left + r.width / 2, y = r.top + r.height / 2;
-			const hinge = window.aoWindow.hinge;
-			if (hinge && (hinge.vertical ? r.left < hinge.end && r.right > hinge.start :
-				r.top < hinge.end && r.bottom > hinge.start)) return false;
-			return el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
-				r.width >= 48 && r.height >= 48 && [[x, y], [r.left + 2, y], [r.right - 2, y], [x, r.top + 2], [x, r.bottom - 2]]
-					.every(([left, top]) => el.contains(document.elementFromPoint(left, top)));
-		}), String(target));
-	}
-}
-
 async function stress({ page, button, back, field, send, pane, draft, resize, capture }) {
 	await reach(field, send, button("Attach files"));
 	await field.press("End");
@@ -220,7 +216,7 @@ async function stress({ page, button, back, field, send, pane, draft, resize, ca
 		assert.equal(await field.inputValue(), draft + "x");
 		await field.press("Backspace");
 		await pane.evaluate(el => el.scrollTop = 0);
-		await button(/Latest/).click();
+		await button("Jump to latest").click();
 		await pane.getByText("Checking the signs…").waitFor();
 		assert.ok(await pane.evaluate(el => el.scrollTop > 0 && el.scrollWidth <= el.clientWidth));
 	}
@@ -267,7 +263,7 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 // Read it before any key, selection change or Playwright action can reveal it.
 async function replyReflow({ page, button, field, pane, resize }) {
 	const text = "Leave the old route open until Parks confirms the detour.\nPlease send a photo before you reopen it.";
-	const latest = button(/Latest/);
+	const latest = button("Jump to latest");
 	const gap = () => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
 	const anchor = () => pane.evaluate(el => {
 		const top = el.getBoundingClientRect().top;
@@ -305,6 +301,9 @@ async function replyReflow({ page, button, field, pane, resize }) {
 				assert.deepEqual(state.selection, [true, text, start, end, direction]);
 				assert.ok(state.bottom > state.y && state.y >= -1 && state.bottom <= state.height + 1,
 					JSON.stringify({ size, ...state }));
+				await reach(field, button("Attach files"), button("Queue message"));
+				if (size[0] === 320) assert.ok((await pane.boundingBox()).height >= 100);
+				if (history) await reach(latest);
 				await checkReading();
 			}
 			await page.keyboard.type("!");
@@ -329,4 +328,73 @@ async function replyReflow({ page, button, field, pane, resize }) {
 	await settle(page);
 	assert.ok(await gap() < 2 && !await latest.isVisible());
 	assert.deepEqual(await page.evaluate(() => window.chatWrites), []);
+}
+
+// Read the native line boxes before any action can scroll the caret into view.
+async function growReply({ page, button, field, send, pane, before, resize, capture, prefix }) {
+	const check = async (lines, height) => {
+		await settle(page);
+		const state = await field.evaluate(el => {
+			const box = el.getBoundingClientRect();
+			const rects = el.createValueRange(0, el.value.length).getClientRects();
+			const caret = el.createValueRange(el.selectionEnd, el.selectionEnd).getBoundingClientRect();
+			const visible = r => r.top >= box.top && r.bottom <= box.bottom && r.height > 0;
+			return { height: box.height, width: box.width, scroll: el.scrollTop, overflow: el.scrollHeight - el.clientHeight,
+				lines: new Set([...rects].filter(visible).map(r => r.top)).size,
+				caret: document.activeElement === el && el.selectionEnd === el.value.length && visible(caret) };
+		});
+		console.log("Reply", JSON.stringify({ window: page.viewportSize(), ...state }));
+		if (before) return;
+		await reach(field, button("Attach files"), send);
+		assert.ok(state.caret);
+		assert.equal(state.height, height);
+		assert.equal(state.lines, lines);
+		assert.equal(state.scroll, 0);
+		assert.equal(state.overflow, 0);
+		assert.ok(state.width >= 230);
+		assert.ok(await pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
+	};
+	await resize(351, 471);
+	await field.tap();
+	await page.keyboard.press("Control+a");
+	await page.keyboard.press("Backspace");
+	await settle(page);
+	if (!before) {
+		assert.ok(await send.isDisabled());
+		await reach(field, button("Attach files"), send);
+		assert.equal((await page.locator(".reply").boundingBox()).height, 60);
+		assert.ok(await field.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "none" &&
+			getComputedStyle(el.closest(".reply-line")).boxShadow.endsWith("0px 0px 0px 1px inset")));
+	}
+	await capture(prefix + "-empty");
+	await page.keyboard.type("Check the crossing.");
+	await check(1, 48);
+	await page.keyboard.type(" Keep the ford closed until the water level drops.");
+	await check(3, 96);
+	await resize(351, 425);
+	await check(3, 96);
+	await page.keyboard.press("Enter");
+	await page.keyboard.type("Send a photo.");
+	await check(4, 120);
+	await capture(prefix + "-reply");
+	await resize(351, 758);
+	await check(4, 120);
+	await resize(351, 425);
+	await check(4, 120);
+	// Copy and paste through Chromium's clipboard in this isolated context.
+	const draft = await field.inputValue();
+	await page.keyboard.press("Control+a");
+	await page.keyboard.press("Control+c");
+	await page.keyboard.press("Control+End");
+	await page.keyboard.press("Control+v");
+	await settle(page);
+	assert.equal(await field.inputValue(), draft + draft);
+	if (!before) {
+		assert.ok(await field.evaluate(el => el.offsetHeight === 120 && el.scrollTop > 0 &&
+			el.createValueRange(el.selectionEnd, el.selectionEnd).getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom));
+	}
+	await page.keyboard.press("Control+a");
+	await page.keyboard.press("Backspace");
+	await page.keyboard.type("Check the ford.");
+	await check(1, 48);
 }

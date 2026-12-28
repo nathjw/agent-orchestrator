@@ -122,3 +122,51 @@ export async function measure(label, locator, before = false, marker) {
 	return { header: m.header, y: m.y, width: m.width, visible: m.visible, font: m.font,
 		obstructions: m.overlaps, minHeight: min && Math.ceil(min * height), maxY: max };
 }
+
+// Check before tapping. Playwright would otherwise scroll a hidden action into view.
+export async function reach(...targets) {
+	for (const target of targets) {
+		assert.ok(await target.evaluate(el => {
+			const r = el.getBoundingClientRect();
+			const x = r.left + r.width / 2, y = r.top + r.height / 2;
+			const hinge = window.aoWindow?.hinge;
+			if (hinge && (hinge.vertical ? r.left < hinge.end && r.right > hinge.start :
+				r.top < hinge.end && r.bottom > hinge.start)) return false;
+			return el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+				r.width >= 48 && r.height >= 48 && [[x, y], [r.left + 2, y], [r.right - 2, y], [x, r.top + 2], [x, r.bottom - 2]]
+					.every(([left, top]) => el.contains(document.elementFromPoint(left, top)));
+		}), String(target));
+	}
+}
+
+// An intentional overlay in history only. Keep measure() strict at the live edge.
+export async function checkJump(page, pane, button, before = false, capture) {
+	await settle(page);
+	const jump = button(before ? /Latest/ : "Jump to latest");
+	const reading = await pane.boundingBox();
+	const gap = () => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+	assert.ok(await gap() < 2 && !await jump.isVisible());
+	await page.mouse.move(reading.x + reading.width / 2, reading.y + reading.height / 2);
+	await page.mouse.wheel(0, -360);
+	await jump.waitFor();
+	await settle(page);
+	const box = await jump.boundingBox();
+	const away = await pane.boundingBox();
+	console.log("Catch up", JSON.stringify({ reading, away, box }));
+	if (!before) {
+		assert.ok(await gap() > 100);
+		assert.deepEqual(away, reading);
+		assert.equal(await jump.innerText(), "");
+		await reach(jump);
+		assert.equal(box.width, 48);
+		assert.equal(box.height, 48);
+		assert.ok(Math.abs(box.x + 24 - reading.x - reading.width / 2) < 1);
+		const inset = reading.y + reading.height - box.y - box.height;
+		assert.ok(box.y >= reading.y && inset >= 0 && inset <= 8);
+	}
+	await capture?.();
+	await jump.tap();
+	await settle(page);
+	assert.ok(await gap() < 2 && !await jump.isVisible());
+	assert.deepEqual(await pane.boundingBox(), reading);
+}

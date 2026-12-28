@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkJump, reach } from "./screen-space.mjs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -56,6 +57,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		const send = await button("Queue message").boundingBox();
 		report[name] = { fieldBottom: Math.round(field.y + field.height), actionBottom: Math.round(send.y + send.height), height };
 		if (!before) {
+			await reach(editor, button("Attach files"), button("Queue message"));
 			assert.ok(field.y >= 0 && send.y + send.height <= height && send.height >= 48);
 			assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 0, 1]);
 		}
@@ -65,6 +67,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		async function checkFocus(name) {
 			const action = button(name);
 			assert.ok(await action.evaluate(el => el === document.activeElement), name);
+			assert.ok(await action.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"));
 			const box = await action.boundingBox();
 			assert.ok(box.width >= 48 && box.height >= 48, name);
 		}
@@ -89,6 +92,7 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		await page.locator('[data-anchor="m' + i + '"]').waitFor();
 	}
 	await measure("chat", "Conversation");
+	if (!before) await checkJump(page, page.getByRole("region", { name: "Conversation" }), button);
 	if (!before) await button("Menu").click();
 	await button("Queue").click();
 	if (!before) await button("More").click();

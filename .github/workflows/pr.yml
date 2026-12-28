@@ -80,19 +80,19 @@ jobs:
       - run: npm --prefix mobile test
       - &chromium
         run: npx playwright install --with-deps --only-shell chromium
-      - name: Check production and fixture layouts in Chromium
+      - name: Check Android reply controls, layouts and journeys in Chromium
         timeout-minutes: 12
         run: |
           npm --prefix mobile run build
           npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture
           timeout 60 node mobile/discovery.mjs --budget
           node mobile/discovery.mjs --screens
+          node mobile/discovery.mjs --chat
           node mobile/adaptive.mjs
           node mobile/discovery.mjs --navigation
           node mobile/discovery.mjs
           node mobile/discovery.mjs --files
           node mobile/discovery.mjs --saved
-          node mobile/discovery.mjs --chat
           node mobile/discovery.mjs --changes
           node mobile/discovery.mjs --team
           node mobile/discovery.mjs --launch

@@ -113,6 +113,7 @@ it("keeps an unconfirmed receipt visible through picker and validation errors af
 	render(view(saved));
 	const receipt = /Previous attempt unconfirmed. Check the host/;
 	expect(await screen.findByText(receipt)).toBeVisible();
+	expect(send()).toHaveAttribute("aria-description", expect.stringMatching(receipt));
 	expect(screen.getByRole("textbox")).toHaveValue("Check this route");
 	picker("DENIED");
 	await waitFor(() => expect(send()).toBeEnabled());
@@ -167,7 +168,11 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	async function submit() {
 		await waitFor(() => expect(send()).toBeEnabled());
 		fireEvent.click(send());
+		expect(send()).toBeDisabled();
+		expect(send()).toHaveAttribute("aria-busy", "true");
 		await screen.findByText(/Delivery uncertain/);
+		expect(send()).toHaveAccessibleName("Retry · Send message");
+		expect(send()).toHaveAttribute("aria-busy", "false");
 		act(() => client.reconciled(client.version));
 	}
 	await submit();

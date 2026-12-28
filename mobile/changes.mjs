@@ -1,3 +1,4 @@
+import { checkJump } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -82,7 +83,8 @@ export function changesHost(sessionId = "river-199") {
 		else if (op === "getSessionConversation") body = { sessionId, controller: window.busy ? "busy" : "ready", mode: "chat", conversationId: "field",
 			activities: [], capabilities: ["steer"], turns: window.busy ? [{ id: "live", state: "running", requestedAt: at }] : [],
 			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
-				text: "Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
+				text: (window.busy ? "The search matches the selected trail and season. ".repeat(50) + "\n\n" : "") +
+					"Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
 		else if (op === "openPullRequest") { window.pageArgs = args; body = {}; }
 		else return false;
 		reply({ status: 200, body });
@@ -173,6 +175,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.setViewportSize({ width: 692, height: 716 });
 	await metrics(false);
 	await capture((before ? "before" : "after") + "-pair");
+	if (!before) {
+		const conversation = page.locator(".companion").getByRole("region", { name: "Conversation" });
+		await checkJump(page, conversation, button);
+	}
 	await unfold();
 	await button("Field report").click();
 	await page.getByText(/Revision 3/).waitFor();
