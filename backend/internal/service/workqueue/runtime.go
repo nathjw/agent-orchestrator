@@ -351,6 +351,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
+	if i.Settings.UnboundImplementation() || found && current.Settings.UnboundImplementation() {
+		return errRecoveryPending
+	}
 	if found {
 		if i.State == "completed" && strings.HasPrefix(current.Error, manualInterventionPrefix) {
 			return domain.ErrWorkQueueConflict
@@ -368,6 +371,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 				}
 			}
 		}()
+		i.Settings = current.Settings
 		i.LastTaskHoldAt, i.RootHoldOperationID = current.LastTaskHoldAt, current.RootHoldOperationID
 	}
 	guarded := found
@@ -520,7 +524,9 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			}
 		}
 	}
-	if snapshot.Reviewer && r.Reviews != nil {
+	// A saved reviewer bit has no head or request identity. Only the
+	// workflow can authorize an automatic Implementation pass after resume.
+	if snapshot.Reviewer && i.Settings.TaskType.WithDefault() != domain.TaskImplementation && r.Reviews != nil {
 		if _, err = r.Reviews.TriggerRequested(ctx, i.LeadSessionID, reviewsvc.TriggerRequest{Source: domain.ReviewTriggerManual}); err != nil {
 			return err
 		}

@@ -35,7 +35,9 @@ func (s *Service) Recover(ctx context.Context) error {
 			return err
 		}
 		for _, i := range items {
-			if i.Phase == "running" {
+			// Adoption needs the original running phase and terminal receipts.
+			// Pausing an unbound item would both hide receipts and arm Resume.
+			if i.Phase == "running" && !i.Settings.UnboundImplementation() {
 				i.Phase = "paused"
 				if _, err := s.saveRestoration(ctx, i); err != nil {
 					return err
@@ -81,7 +83,7 @@ func (s *Service) PrepareShutdown(ctx context.Context) error {
 			return err
 		}
 		for _, i := range items {
-			if i.Phase != "running" {
+			if i.Phase != "running" || i.Settings.UnboundImplementation() {
 				continue
 			}
 			i.Phase = "paused"

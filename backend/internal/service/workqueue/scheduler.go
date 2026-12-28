@@ -111,6 +111,9 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 		s.WakeProject(project)
 		return changed(err)
 	}
+	if i.Settings.UnboundImplementation() {
+		return apierr.Conflict("WORK_QUEUE_APPROVAL_REQUIRED", "Inspect the original task and reconcile its workflow before retrying.", nil)
+	}
 	if i.ObsoleteAgents || i.Phase != "blocked" {
 		return changed(domain.ErrWorkQueueConflict)
 	}
@@ -223,6 +226,11 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	}
 	if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil || held {
 		return true, err
+	}
+	// Previously reserved recovery inputs lack an authorized workflow
+	// owner. Still allow observation of accepted turns and their receipts.
+	if i.Settings.UnboundImplementation() && (w.Phase == "pending" || w.Phase == "dispatching") && (strings.HasPrefix(w.ID, "queue-resume-") || strings.HasPrefix(w.ID, "queue-retry-")) {
+		return true, nil
 	}
 	if historicalRootFailure(i, w) {
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
@@ -472,7 +480,7 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		if i.ObsoleteAgents && q.Running && !i.CancelRequested && i.Phase != "stopping" {
 			continue
 		}
-		if !i.ObsoleteAgents && i.DispatchAccepted && i.LeadSessionID != "" && i.OrchestratorID != "" {
+		if !i.ObsoleteAgents && !i.Settings.UnboundImplementation() && i.DispatchAccepted && i.LeadSessionID != "" && i.OrchestratorID != "" {
 			// FYI delivery never spends the task's retry budget or gates progress.
 			if err := s.d.Runtime.NotifyStarted(ctx, i); err != nil && ctx.Err() == nil {
 				slog.WarnContext(ctx, "work queue: started notice", "item", i.ID, "error", err)
@@ -747,6 +755,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, nil
 	}
 	if i.Phase == "paused" {
+		if i.Settings.UnboundImplementation() {
+			return false, nil
+		}
 		if !found {
 			active, err := s.d.Store.ListActiveWorkQueueItems(ctx, i.ProjectID)
 			if err != nil {
@@ -864,6 +875,9 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Phase = "running"
 			i.DispatchAccepted = true
 			return s.save(ctx, i)
+		}
+		if i.Settings.UnboundImplementation() {
+			return false, nil
 		}
 		if i.OrchestratorID == "" {
 			id, err := s.d.Runtime.Orchestrator(ctx, i.ProjectID)

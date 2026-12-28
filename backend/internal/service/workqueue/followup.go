@@ -88,6 +88,9 @@ func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueIt
 		cleared, err := s.clearFollowupError(ctx, current, "delivery", "stop")
 		return changed || cleared, err
 	}
+	if paused && current.Settings.UnboundImplementation() {
+		return false, nil
+	}
 	if paused {
 		if err := s.d.Runtime.Resume(ctx, current, q.Generation); err != nil {
 			return s.followupRuntimeError(ctx, current, "resume", err)
@@ -146,7 +149,7 @@ func (s *Service) captureFollowups(ctx context.Context, project domain.ProjectID
 		if err != nil {
 			return err
 		}
-		if !paused {
+		if !paused && !item.Settings.UnboundImplementation() {
 			if err := s.d.Runtime.Capture(ctx, item, generation); err != nil {
 				return err
 			}

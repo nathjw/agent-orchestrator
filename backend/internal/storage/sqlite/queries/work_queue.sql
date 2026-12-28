@@ -236,10 +236,6 @@ WHERE (
  AND w.phase = 'finished' AND w.outcome = 'delivery_unknown'
 LIMIT 1;
 
--- name: ObsoleteQueueSelection :one
--- Informational notices can have queue metadata without an admitted item.
-SELECT EXISTS(SELECT 1 FROM work_queue_items WHERE id=? AND obsolete_agents);
-
 -- name: GetWorkQueueContinuation :one
 SELECT replacement_request_id FROM work_queue_continuations WHERE original_request_id = ?;
 

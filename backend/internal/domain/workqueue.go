@@ -43,6 +43,12 @@ type WorkQueueSettings struct {
 	Mode                SessionMode      `json:"mode" enum:"chat,tui"`
 }
 
+// UnboundImplementation identifies saved work missing the approved execution
+// binding. Such items may reconcile receipts but must not create new inputs.
+func (s WorkQueueSettings) UnboundImplementation() bool {
+	return s.TaskType.WithDefault() == TaskImplementation && (s.WorkflowRef == "" || s.WorkflowSnapshot == "")
+}
+
 // PrimaryReviewer uses the same persisted preference as Auto Review. Queue
 // launch seeds the owned lead with the admission choice, and saving the task
 // roster updates that preference in the same transaction. An unbound session

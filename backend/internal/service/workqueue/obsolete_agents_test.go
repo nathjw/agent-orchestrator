@@ -152,3 +152,39 @@ func TestWorkflowObsoleteQueueClaim(t *testing.T) {
 	require.Equal(t, "cancelled", read(t, s, first.ID).Outcome)
 	require.Equal(t, "running", read(t, s, same.ID).Phase)
 }
+
+func TestUnboundImplementationRecoveryCannotContinue(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, st, rt, co, d, item, root := ownedInputFixtureAt(t, dir, settingsFixture())
+	rt.Sessions = &followupSessions{store: st, caller: item.OrchestratorID, lead: root.TargetSessionID}
+	sweep(t, s, 2)
+	item = read(t, s, item.ID)
+	require.Equal(t, "running", item.Phase)
+	turn := d.turns[domain.CoordinationWorkDeliveryID(root.ID)]
+	require.NoError(t, st.SettleTurn(ctx, turn.conversation, turn.provider, domain.TurnStateInterrupted, "", time.Now()))
+	db, err := sql.Open("sqlite", filepath.Join(dir, "ao.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	_, err = db.Exec("UPDATE work_queue_items SET settings_json=json_remove(settings_json,'$.workflowRef','$.workflowSnapshot') WHERE id=?", item.ID)
+	require.NoError(t, err)
+	sent := d.submits
+	s = New(s.d)
+	require.NoError(t, s.Recover(ctx))
+	sweep(t, s, 3)
+	require.NoError(t, co.RunOnce(ctx))
+	_, linked, err := st.WorkQueueContinuation(ctx, root.ID)
+	require.NoError(t, err)
+	require.False(t, linked)
+	require.Equal(t, sent, d.submits)
+	receipt, err := co.Get(ctx, root.ID)
+	require.NoError(t, err)
+	require.Equal(t, "interrupted", receipt.Outcome)
+	current := read(t, s, item.ID)
+	generation := view(t, s).Queue.Generation
+	require.ErrorIs(t, rt.Resume(ctx, current, generation), errRecoveryPending)
+	_, err = co.TrackQueueInput(ctx, "queue-retry-unbound", current.LeadSessionID, "continue", queueFollowupMetadata(current, "queue-retry-unbound", "continue"))
+	require.ErrorIs(t, err, domain.ErrWorkQueueConflict)
+	require.Zero(t, current.ResumeGeneration)
+	require.Equal(t, root.TargetSessionID, current.LeadSessionID)
+}

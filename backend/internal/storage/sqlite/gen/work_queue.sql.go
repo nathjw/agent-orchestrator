@@ -1458,18 +1458,6 @@ func (q *Queries) NextWorkQueueItemPosition(ctx context.Context, laneID string) 
 	return column_1, err
 }
 
-const obsoleteQueueSelection = `-- name: ObsoleteQueueSelection :one
-SELECT EXISTS(SELECT 1 FROM work_queue_items WHERE id=? AND obsolete_agents)
-`
-
-// Informational notices can have queue metadata without an admitted item.
-func (q *Queries) ObsoleteQueueSelection(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, obsoleteQueueSelection, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const recordWorkQueueDraftMutation = `-- name: RecordWorkQueueDraftMutation :exec
 INSERT INTO work_queue_draft_mutations(item_id,project_id,revision,action,actor_session_id,created_at)
 VALUES (?,?,?,?,?,?)

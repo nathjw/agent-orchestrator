@@ -119,11 +119,19 @@ func (s *Store) WorkQueueContinuation(ctx context.Context, id string) (string, b
 }
 
 func checkQueueContinuation(ctx context.Context, q *gen.Queries, item string) error {
-	obsolete, err := q.ObsoleteQueueSelection(ctx, item)
+	row, err := q.GetWorkQueueItem(ctx, item)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Informational notifications may reference a non-admitted item.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if obsolete {
+	current, err := itemFromGen(row)
+	if err != nil {
+		return err
+	}
+	if current.ObsoleteAgents || current.Settings.UnboundImplementation() {
 		return domain.ErrWorkQueueConflict
 	}
 	return nil
