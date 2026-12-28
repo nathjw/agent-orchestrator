@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/codexops"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -24,6 +26,8 @@ import (
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workflow"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -311,52 +315,65 @@ func TestDelegateEndpointDoesNotDependOnCodexDeviceReconciliation(t *testing.T) 
 	}
 }
 
-func TestMergedPRUsesSessionManagerOnlyWhenOptedIn(t *testing.T) {
-	ctx := context.Background()
-	st := newStack(t)
-	sess, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "b", Prompt: "do it"})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestMergedPRWorkflowArchivesOnlyWhenOptedIn(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		archive           bool
+		want              domain.TaskLifecycle
+		workspaceDestroys int
+	}{
+		{"retain", false, domain.TaskCompleted, 0},
+		{"archive", true, domain.TaskArchived, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := newStack(t)
+			sess, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.archive {
+				if ok, err := st.store.SetSessionTerminateOnPRMerge(ctx, sess.ID, true, time.Now().UTC()); err != nil || !ok {
+					t.Fatalf("enable terminate-on-merge: ok=%v err=%v", ok, err)
+				}
+			}
+			if err := st.lcm.ApplyActivitySignal(ctx, sess.ID, ports.ActivitySignal{
+				Valid: true, State: domain.ActivityIdle, Event: "stop", LaunchID: sess.Metadata.RuntimeLaunchID, Timestamp: time.Now().UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "https://github.com/org/mer/pull/1", Number: 1, Closed: true, Merged: true}); err != nil {
+				t.Fatal(err)
+			}
+			task, ok, err := st.store.GetTaskWorkflow(ctx, sess.ID)
+			if err != nil || !ok || task.Lifecycle != domain.TaskOpen || st.rt.destroyed != 0 || st.ws.destroyed != 0 {
+				t.Fatalf("observation tore down task before workflow dispatch: %+v %v", task, err)
+			}
 
-	if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, Merged: true}); err != nil {
-		t.Fatal(err)
-	}
-	if st.rt.destroyed != 0 || st.ws.destroyed != 0 {
-		t.Fatalf("default policy tore down resources: runtime=%d workspace=%d", st.rt.destroyed, st.ws.destroyed)
-	}
-	rec, _, _ := st.store.GetSession(ctx, sess.ID)
-	if rec.IsTerminated {
-		t.Fatalf("default policy terminated merged session: %+v", rec)
-	}
-
-	sess2, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "c", Prompt: "do more"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := st.store.SetSessionTerminateOnPRMerge(ctx, sess2.ID, true, time.Now().UTC()); err != nil || !ok {
-		t.Fatalf("enable terminate-on-merge: ok=%v err=%v", ok, err)
-	}
-	// The merge policy must observe real quiescence rather than treating the
-	// initial idle projection of a just-spawned terminal as completion.
-	if err := st.lcm.ApplyActivitySignal(ctx, sess2.ID, ports.ActivitySignal{
-		Valid: true, State: domain.ActivityIdle, Event: "stop",
-		LaunchID: sess2.Metadata.RuntimeLaunchID, Timestamp: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.prm.ApplyObservation(ctx, sess2.ID, ports.PRObservation{Fetched: true, URL: "pr2", Number: 2, Merged: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.mgr.WaitBackgroundWorkers(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
-		t.Fatalf("opted-in merge teardown: runtime=%d workspace=%d, want 1/1", st.rt.destroyed, st.ws.destroyed)
-	}
-	rec, _, _ = st.store.GetSession(ctx, sess2.ID)
-	if !rec.IsTerminated {
-		t.Fatalf("opted-in merged session remained live: %+v", rec)
+			host := workflow.Host{Coordinator: &workflow.Coordinator{Store: st.store}, Sessions: st.mgr, Lifecycle: st.lcm,
+				Merge: &workqueue.TaskMergeService{Store: st.store, Runtime: workqueue.SessionRuntime{Store: st.store, Sessions: st.sm}}}
+			run, cancel := context.WithCancel(ctx)
+			done := host.Start(run, slog.Default())
+			defer func() { cancel(); <-done }()
+			require.Eventually(t, func() bool {
+				current, found, err := st.store.GetTaskWorkflow(ctx, sess.ID)
+				if err != nil || !found || current.Lifecycle != tc.want || current.Operation != nil || current.CompletionReason != "prs_settled" {
+					return false
+				}
+				// Archiving commits before the manager schedules workspace cleanup.
+				if !tc.archive {
+					return true
+				}
+				cleanup, ok, err := st.store.GetSessionCleanupFacts(ctx, sess.ID)
+				return err == nil && ok && cleanup.WorkspaceDisposition == domain.DispositionRemoved
+			}, 15*time.Second, 25*time.Millisecond, "workflow should complete merged task and apply the archive preference")
+			if err := st.mgr.WaitBackgroundWorkers(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if st.rt.destroyed != 1 || st.ws.destroyed != tc.workspaceDestroys {
+				t.Fatalf("unexpected teardown: runtime=%d workspace=%d", st.rt.destroyed, st.ws.destroyed)
+			}
+		})
 	}
 }
 

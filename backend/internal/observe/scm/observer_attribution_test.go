@@ -248,10 +248,22 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 	}
 }
 
-// Exercise the serial observer and real automatic completion wiring while
-// an already-admitted root input write remains stalled. The observer has no
-// per-reaction deadline; the automatic workflow entry point must supply one.
+// A paused input must not block refresh of another PR. Planning retains
+// bounded archive admission. An unbound Implementation waits for adoption.
 func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.T) {
+	t.Run("Planning", func(t *testing.T) { checkArchiveAdmission(t, domain.TaskPlanning) })
+	t.Run("unbound Implementation", func(t *testing.T) { checkArchiveAdmission(t, "") })
+}
+
+type unexpectedArchive struct{ t *testing.T }
+
+func (a unexpectedArchive) ArchiveCompletedDelivery(_ context.Context, id domain.SessionID) (bool, error) {
+	a.t.Errorf("SCM attempted to archive unbound Implementation %s", id)
+	return false, nil
+}
+
+func checkArchiveAdmission(t *testing.T, taskType domain.TaskType) {
+	t.Helper()
 	store := sqlitetest.MustOpen(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
 	defer cancel()
@@ -259,7 +271,7 @@ func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	root, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, TerminateOnPRMerge: true, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "feat"}, CreatedAt: now, UpdatedAt: now})
+	root, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, TaskType: taskType, TerminateOnPRMerge: true, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "feat"}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,7 +296,11 @@ func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.
 	}
 	life := lifecycle.New(store, nil)
 	manager := sessionmanager.New(sessionmanager.Deps{Store: store, Lifecycle: life, DataDir: t.TempDir()})
-	life.SetCompletionTerminator(manager)
+	if taskType == domain.TaskPlanning {
+		life.SetCompletionTerminator(manager)
+	} else {
+		life.SetCompletionTerminator(unexpectedArchive{t})
+	}
 	release, ok := manager.AcquireSessionInput(root.ID)
 	if !ok {
 		t.Fatal("could not admit initial input")
@@ -295,7 +311,7 @@ func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.
 	if err := observer.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if time.Since(started) < 29*time.Second {
+	if taskType == domain.TaskPlanning && time.Since(started) < 29*time.Second {
 		t.Fatal("test did not reach the blocked root admission")
 	}
 	if err := ctx.Err(); err != nil {
@@ -305,8 +321,12 @@ func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.
 	if err != nil || len(prs) != 1 || prs[0].Title != "refreshed" {
 		t.Fatalf("unrelated PR not refreshed: %+v %v", prs, err)
 	}
+	observed, err := store.ListPRsBySession(ctx, root.ID)
+	if err != nil || len(observed) != 1 || !observed[0].Merged {
+		t.Fatalf("missing merge: %+v %v", observed, err)
+	}
 	task, _, err := store.GetTaskWorkflow(ctx, root.ID)
 	if err != nil || task.Operation != nil || task.Lifecycle != domain.TaskOpen {
-		t.Fatalf("timed-out admission changed task: %+v %v", task, err)
+		t.Fatalf("observer changed task: %+v %v", task, err)
 	}
 }
