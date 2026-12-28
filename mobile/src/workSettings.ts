@@ -1,6 +1,7 @@
 import { missingFiles, supportsLaunch, taskInputSummary, taskRequirements } from "../../packages/product-ui/src/workflow-inputs";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type Group, type LaunchBody, type PairedClient } from "./client";
+import { memoryChoice } from "./LaunchMemories";
 import { tooLong, type FileEntry } from "./files";
 
 type Schema = components["schemas"];
@@ -15,6 +16,8 @@ export const outputs: Record<Output, string> = {
 };
 
 export interface WorkSettings {
+	// Only newly seeded direct drafts can request the initial host default.
+	useMemories?: boolean | "fresh";
 	taskType: TaskType;
 	workflowRef: string;
 	output: Output | "";
@@ -122,6 +125,13 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 	return options;
 }
 
+export function taskMemories(options: WorkOptions) {
+	const { worker, memories } = options.defaults;
+	if (!options.agents.some(a => a.id === worker && a.installation.state === "installed"))
+		return { note: "Choose an installed Chat lead." };
+	return memoryChoice(worker, memories);
+}
+
 export function selection(s: WorkSettings, options: WorkOptions) {
 	const { defaults, models, accounts } = options;
 	const workflow = options.workflows.find(d => d.ref === s.workflowRef && d.taskType === s.taskType);
@@ -168,6 +178,10 @@ export function workIssue(brief: Brief, options: WorkOptions, mode: "direct" | "
 	if (s.group && !group) return { section: "Task", field: "Task group", message: "Choose an available group." };
 	if (mode === "draft") return !prompt.trim() && !workflow ? { message: "Enter a brief." } : undefined;
 	if (!agent || agent.installation.state === "not_installed") return { section: "Agent", field: "Lead agent", message: "Choose an installed Chat lead or configure one in Desktop → Host settings → Harnesses." };
+	if (mode === "direct" && s.useMemories === true) {
+		const memory = taskMemories(options);
+		if (!memory.key) return { section: "Agent", field: "Use memories", message: memory.note + " Turn off Use memories or change the lead." };
+	}
 	if (options.agentError) return { section: "Agent", field: "Lead agent", message: options.agentError };
 	const cliDefault = !s.account && account?.default && account.device && account.loggedIn;
 	if ((s.account && !account) || (account && !account.signedIn && !cliDefault)) return { section: "Agent", field: mode === "direct" ? "Account" : "Lead agent", message: "Select a signed-in account or sign in on Desktop under Host settings → Harnesses." };

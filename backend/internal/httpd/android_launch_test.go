@@ -400,3 +400,47 @@ func TestAndroidStandaloneReceiptAfterSwitch(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the project worker path through the paired listener, including a
+// lost response and an attempted change to the same creation request.
+func TestAndroidTaskMemoryChoice(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			h := newLaunchHost(t, "lab")
+			h.settings.directory = t.TempDir()
+			const marker = "SYNTHETIC HOST MEMORY"
+			require.NoError(t, os.WriteFile(filepath.Join(h.settings.directory, "MEMORY.md"), []byte(marker), 0600))
+			require.NoError(t, h.store.UpsertProject(t.Context(), domain.ProjectRecord{
+				ID: "lab", Kind: domain.ProjectKindScratch, Path: t.TempDir(), RegisteredAt: time.Now(),
+				Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}},
+			}))
+			var preview controllers.TaskLaunchResponse
+			data := h.check(t, "projects/lab/task-launch?worker=codex", "", 200)
+			require.NotContains(t, data, marker)
+			require.NoError(t, json.Unmarshal([]byte(data), &preview))
+			require.Equal(t, "host", preview.Defaults.Memories.Source)
+			body := func(on bool) string {
+				key := ""
+				if on {
+					key = fmt.Sprintf(`,"expectedMemoryKey":%q`, preview.Defaults.Memories.Key)
+				}
+				return fmt.Sprintf(`{"projectId":"lab","clientRequestId":"first","kind":"worker","mode":"chat","harness":"codex","prompt":"Compare","taskType":"implementation","expectedLaunchKey":%q,"useMemories":%t%s}`, preview.Defaults.Key, on, key)
+			}
+			require.NotContains(t, h.check(t, "sessions", body(enabled), 201), marker)
+			require.Len(t, h.provider.starts, 1)
+			start := <-h.provider.starts
+			require.Equal(t, enabled, strings.Contains(start.SystemPrompt, marker))
+			row, ok, err := h.store.GetSession(t.Context(), start.SessionID)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, enabled, row.UseMemories)
+			require.Equal(t, domain.TaskImplementation, row.TaskType)
+			require.Empty(t, row.TaskParentID)
+			require.Contains(t, h.check(t, "projects/lab/task-receipts/first", "", 200), string(row.ID))
+			require.Contains(t, h.check(t, "sessions", body(enabled), 201), string(row.ID))
+			require.Contains(t, h.check(t, "sessions", body(!enabled), 409), "CLIENT_REQUEST_CONFLICT")
+			require.Empty(t, h.provider.starts)
+			require.Len(t, h.provider.sends, 1)
+		})
+	}
+}

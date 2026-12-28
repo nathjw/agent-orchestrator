@@ -10,6 +10,7 @@ export interface SettingSection {
 	summary: string;
 	detail: string;
 	fields: ReactNode;
+	inline?: ReactNode;
 }
 
 interface Props {
@@ -72,7 +73,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		requested.current = undefined;
 		const target = settings === problem?.section && problem?.field ?
 			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
-		const input = target?.querySelector<HTMLElement>("input, select") ?? section.querySelector<HTMLElement>("select, input, button, [tabindex]");
+		const input = target?.querySelector<HTMLElement>("input, select, button") ?? section.querySelector<HTMLElement>("select, input, button, [tabindex]");
 		input?.focus({ preventScroll: true });
 		(target ?? section).scrollIntoView?.({ block: "start" });
 	}, [settings]);
@@ -81,7 +82,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		if (active && (fields.current?.contains(active) || pane.current?.contains(active)))
 			active.scrollIntoView?.({ block: "nearest" });
 	}, [size, focused]);
-	const summaries = (sheet: boolean) => sections.map(({ name, summary, detail, fields: controls }) => {
+	const summaries = (sheet: boolean) => sections.map(({ name, summary, detail, inline, fields: controls }) => {
 		const open = sheet && settings === name;
 		return <div key={name}>
 			<button className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
@@ -90,6 +91,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 					{(sheet || !settingsSummary) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
+			{!sheet && inline}
 			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
 		</div>;
 	});

@@ -12,8 +12,8 @@ import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
 import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
-import { catalogue, initialSettings, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
-import { DraftField, ReadingPane, useCommitView, useDraft, useView } from "./Workspace";
+import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
+import { DraftField, ReadingPane, useClearView, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
 
 interface Props { project: string; projectLabel?: string; host: Host; client?: PairedClient; nav: Navigation }
@@ -21,8 +21,10 @@ export const launchEditor = (project: string, draft = "new") => ({ project, inst
 
 function useSettings(project: string, draft?: string) {
 	const scope = launchEditor(project, draft);
-	const [previous] = useView(scope, "type", initialSettings.taskType);
-	return useView<WorkSettings>(scope, "settings", { ...initialSettings, taskType: previous });
+	const [previous] = useView<WorkSettings["taskType"] | undefined>(scope, "type", undefined);
+	const [saved, save] = useView<WorkSettings | undefined>(scope, "settings", undefined);
+	const settings = saved ?? { ...initialSettings, taskType: previous ?? initialSettings.taskType };
+	return [settings, save, !saved && !previous] as const;
 }
 
 // Keep version-specific drafts reachable even after a publication disappears.
@@ -44,7 +46,7 @@ function PublishedEntry({ project, nav, definition, disabled }: Pick<Props, "pro
 		aria-description={[workflowName(definition), types[taskType], ...detail].join(" · ")}
 		disabled={disabled && !existing} onClick={event => {
 			if (!existing) {
-				save({ ...initialSettings, taskType, workflowRef: ref });
+				save({ ...initialSettings, useMemories: "fresh", taskType, workflowRef: ref });
 				list([...drafts, ref]);
 			}
 			nav.open({ kind: "brief", origin }, event.currentTarget);
@@ -75,7 +77,9 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 	</ReadingPane>;
 }
 
-interface Attempt { id: string; hash: string; draft?: string }
+// Version 2 uploads always include useMemories. The native bridge cannot
+// reproduce the omitted field of an unversioned request, even for Off.
+interface Attempt { id: string; hash: string; draft?: string; version?: 2 }
 
 function needsReceipt(cause: unknown) {
 	// Native decoding can fail after the host committed a successful response.
@@ -89,7 +93,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const scope = launchEditor(project, origin);
 	const address: Address = { handle: host.handle,
 		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
-	const [settings, change] = useSettings(project, origin);
+	const [settings, change, empty] = useSettings(project, origin);
+	const clear = useClearView();
 	const [, list, published] = usePublishedDrafts(project);
 	const [discarding, discard] = useState(false);
 	const [title, rename] = useView(scope, "title", "");
@@ -120,8 +125,25 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	const config = useLive(client, project, "settings/" + settings.worker,
 		(api, signal) => workOptions(api, project, settings.worker, signal));
 	const options = config.value;
+	const verified = writable && config.verifiedOn === client?.signal && !config.loading && !config.error;
+	const memory = verified && options ? taskMemories(options) :
+		{ note: config.error ? "Can’t verify memories on this host." : !client ? "Reconnect to check memories." : "Checking memories…" };
+	// Decide once, even if typing starts before the first response. An old
+	// draft may contain only text, with no saved settings at all.
+	const initialChoice = useRef<"default" | "off" | undefined>(!attempt && (settings.useMemories === "fresh" ||
+		(empty && !draft.text && !title && !files.length && !origin)) ? "default" : "off");
+	useLayoutEffect(() => {
+		// Preserve pending draft hashes. Once editable for a new submission,
+		// persist explicit Off on older drafts before computing the first hash.
+		if (attempt || sending || !initialChoice.current) return;
+		const fresh = initialChoice.current === "default";
+		if (fresh && !verified && client && !config.error) return;
+		const useMemories = fresh && !!memory.key;
+		initialChoice.current = undefined;
+		if (typeof settings.useMemories !== "boolean") change({ ...settings, useMemories });
+	}, [attempt, sending, verified, client, config.error, settings, memory.key]);
 	const invalid = options && workIssue(brief, options, "direct");
-	const blocked = !writable || config.verifiedOn !== client?.signal || !options || !!invalid || config.loading || !!config.error || picking || access !== "ready";
+	const blocked = !verified || !options || !!invalid || picking || access !== "ready";
 	const previewKey = JSON.stringify([client?.scope, draftKey, options && reviewSettings(settings, options), reviewing]);
 	const check = useLive(reviewing ? client : undefined, project, previewKey, async (api, signal) => {
 		const result = await reviewLaunch(api, address, brief, signal);
@@ -158,11 +180,13 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 	}, [consentIdentity]);
 
 	function clearDraft() {
+		initialChoice.current = undefined;
 		dispose(address, files);
 		setFiles(undefined);
 		setDraft(undefined);
 		rename(undefined);
 		change(undefined);
+		clear(scope, "type");
 		if (origin?.startsWith("published-")) list(published().filter(ref => "published-" + ref !== origin));
 	}
 
@@ -188,9 +212,13 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		return () => { live = false; };
 	}, [attempt, lookup.value, lookup.loading, lookup.error, client, sending, draftKey]);
 	const missing = lookup.value === null && !lookup.error && !lookup.loading;
-	const waiting = !!attempt && !missing;
+	const receiptOnly = !!attempt && attempt.version !== 2;
+	const waiting = !!attempt && (!missing || receiptOnly);
 
 	const incomplete = lookup.error?.body?.code === "CLIENT_REQUEST_INCOMPLETE";
+	const missingMessage = receiptOnly
+		? "No receipt yet. For launches from an older app, this version can only check the original receipt."
+		: "No receipt yet. Retry only the identical request or prepare a separate draft.";
 
 	async function separate() {
 		if (!(incomplete || missing) || !attempt || active.current || !writable) return;
@@ -257,7 +285,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			const id = attempt?.id ?? crypto.randomUUID();
 			if (signal.aborted || client.signal.aborted) return;
 			try {
-				await commitAttempt({ id, hash, draft: original }, signal);
+				await commitAttempt({ id, hash, draft: original, version: 2 }, signal);
 			} catch {
 				confirm("");
 				review(false);
@@ -273,7 +301,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			if (signal.aborted) return;
 			const uncertain = submitted && needsReceipt(cause);
 			// Rejecting a retry cannot settle the original launch with a missing receipt.
-			if (submitted && !uncertain && !attempt) remember(undefined);
+			if (submitted && !uncertain && !attempt) {
+				remember(undefined);
+				config.refresh();
+			}
 			confirm("");
 			review(false);
 			report(uncertain ? "Launch unconfirmed. Check the original receipt before retrying." : problem(cause));
@@ -288,7 +319,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{origin?.startsWith("research-") && <small>Unsent research draft. Select supporting files again if needed.</small>}
 		{!writable && <p role="status">{client ? "Checking connection…" : "Reconnect to review and start."}</p>}
 		{attempt && !sending && <>
-			<p role="status">{missing ? "No receipt yet. Retry only the identical request or prepare a separate draft." :
+			<p role="status">{missing ? missingMessage :
 				lookup.error ? problem(lookup.error) : "Checking the original launch…"}</p>
 			<button className="secondary" disabled={!writable || lookup.loading} onClick={lookup.refresh}>Check original receipt</button>
 			{(incomplete || missing) && <button className="secondary" disabled={!writable} onClick={() => setAside(true)}>
@@ -308,8 +339,8 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
-		settingsSummary={types[settings.taskType] + " · " + workflow}
-		sections={launchSections({ mode: "direct", scope, settings, options, change: next => { change(next); report(""); } })}
+		settingsSummary={types[settings.taskType] + " · " + workflow + " · Memories " + (settings.useMemories === true ? "On" : "Off")}
+		sections={launchSections({ mode: "direct", scope, settings, options, memory, change: next => { change(next); report(""); } })}
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
@@ -320,7 +351,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			<small>Close keeps this draft on your phone.</small>
 			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 		</>}
-		actions={<button disabled={blocked || sending || waiting} onClick={event => {
+		actions={!receiptOnly && <button disabled={blocked || sending || waiting} onClick={event => {
 			protect(event.detail > 0);
 			report("");
 			confirm("");
@@ -352,7 +383,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 						fix(problemField);
 						config.refresh();
 					}}>Fix {problemField.field} · {problemField.message}</button>}
-					<WorkSummary brief={brief} options={result.options} host={host.label + " · " + host.address}
+					<WorkSummary memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
 						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
 							local(file) && open({ ...address, file: file.id, name: file.name })} />}
 						preview={result.preview} groupCost={result.groupCost}

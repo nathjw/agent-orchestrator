@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { expect, it, vi } from "vitest";
+import { digest } from "./Attachments";
+import { phone } from "./test/setup";
 import { NewTask } from "./NewTask";
 import { checkTask, receipt, reviewLaunch } from "./taskLaunch";
 import { AgentFields, TaskFields, WorkTitle } from "./WorkFields";
@@ -60,7 +62,7 @@ function fixture(initial?: string) {
 	const client = new PairedClient(port, { handle: "home", generation: "1" }, vi.fn());
 	client.reconciled(0);
 	const replace = vi.fn();
-	const nav = { replace } as unknown as Navigation;
+	const nav = { replace, back: vi.fn() } as unknown as Navigation;
 	const storage: NativePort = { onmessage: null, postMessage(raw) {
 		const { id, op, workspace } = JSON.parse(raw);
 		if (op === "checkpoint" && !state.storageFailure) state.saved = workspace;
@@ -264,7 +266,7 @@ it("waits for acknowledgement before sending the recorded request", async () => 
 	expect(writes()).toHaveLength(0);
 	state.acknowledge!();
 	const saved = JSON.parse(state.saved!).entries.find(([key]: [string]) => key.includes("intentId"))[1];
-	expect(saved).toEqual({ id: expect.any(String), hash: expect.any(String), draft: expect.any(String) });
+	expect(saved).toEqual({ id: expect.any(String), hash: expect.any(String), draft: expect.any(String), version: 2 });
 	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
 	expect(writes()[0].args.body).toMatchObject({ clientRequestId: saved.id });
 });
@@ -475,4 +477,182 @@ it("checks a workflow draft with explicit empty inputs on the paired connection"
 		projectId:"lab", queue: {draft:true, autoReview:true, autoMerge:true, reviewers:[{harness:"codex"}]},
 	});
 	expect(writes()).toHaveLength(0);
+});
+
+const available = { status: "available", source: "host", key: "c".repeat(64) };
+const sheet = () => within(screen.getByRole("dialog", { name: "Settings" }));
+const memorySwitch = () => sheet().getByRole<HTMLButtonElement>("switch", { name: "Use memories" });
+
+it.each([
+	[undefined, "Update AO on the host"],
+	[{ status: "unconfigured" }, "No memories configured"],
+	[{ status: "unsupported" }, "This agent doesn’t support AO memories"],
+	[{ status: "unavailable", source: "project" }, "Project memories are unavailable"],
+	[{ ...available, key: "invalid" }, "Update AO on the host"],
+] as const)("keeps memories off without verified eligibility (%j)", async (memories, reason) => {
+	const { state, view, writes, replace } = fixture();
+	Object.assign(state.defaults, { memories });
+	render(view);
+	await openReview(false);
+	await screen.findByText(new RegExp("Off · " + reason));
+	fireEvent.click(button("Edit"));
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	expect(memorySwitch().disabled).toBe(true);
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	await waitFor(() => expect(button("Start task").disabled).toBe(false));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ useMemories: false });
+	expect(writes()[0].args.body).not.toHaveProperty("expectedMemoryKey");
+});
+
+it.each([false, true])("does not opt an older brief into memories (saved settings %s)", async saved => {
+	const key = (name: string) => JSON.stringify(["lab", "lab", "lab", "launch/new", "1", name]);
+	const entries = [[key("draft"), { text: "Old brief", top: 0, start: 0, end: 0 }]];
+	const { view, state } = fixture(JSON.stringify({ v: 1, handle: "home",
+		entries: saved ? [...entries, [key("settings"), initialSettings]] : entries }));
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
+	expect(brief().value).toBe("Old brief");
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	expect(memorySwitch().disabled).toBe(false);
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+});
+
+it("rechecks the memory key and publisher consent for a published lead", async () => {
+	const { view, state, writes, replace } = fixture();
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await prepare(true);
+	await screen.findByText("On · Host memories");
+	const changed = { ...available, source: "project", key: "d".repeat(64) };
+	Object.assign(state.defaults, { memories: changed });
+	fireEvent.click(button("Start task"));
+	await screen.findByText("On · Project memories");
+	expect(writes()).toHaveLength(0);
+	expect(button("Start task").disabled).toBe(true);
+	fireEvent.click(screen.getByRole("checkbox"));
+	fireEvent.click(button("Start task"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(writes()[0].args.body).toMatchObject({ useMemories: true, expectedMemoryKey: changed.key });
+});
+
+it("does not retry an uncertain request under a new memory key", async () => {
+	const { view, state, writes } = fixture();
+	Object.assign(state.defaults, { memories: available });
+	state.incompatible = state.noReceipt = true;
+	render(view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	Object.assign(state.defaults, { memories: { ...available, key: "d".repeat(64) } });
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	fireEvent.click(button("Retry identical request"));
+	await screen.findByText(/This request changed/);
+	expect(writes()).toHaveLength(1);
+	expect(brief().value).toBe("Compare routes");
+});
+
+it("never applies fresh defaults while an earlier launch awaits a receipt", async () => {
+	const key = JSON.stringify(["lab", "lab", "lab", "launch/new", "1", "intentId"]);
+	const { view, state, writes } = fixture(JSON.stringify({ v: 1, handle: "home", entries: [[key, { id: "old", hash: "old" }]] }));
+	state.noReceipt = true;
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	await waitFor(() => expect(memorySwitch().disabled).toBe(false));
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+	expect(writes()).toHaveLength(0);
+});
+
+const legacyKey = (field: string) => JSON.stringify(["lab", "lab", "lab", "launch/new", "1", field]);
+const oldBrief = { text: "Compare routes", top: 0, start: 0, end: 0 };
+
+it("only checks the original receipt for a pre-memory launch after upgrade", async () => {
+	// Pre-upgrade property order matters for both SHA-256 comparisons.
+	const upload = { scope: { project: "lab", owner: "lab", instance: "lab", draft: "new", version: "1", kind: "launch" },
+		ids: [], retained: [] };
+	const body = { prompt: oldBrief.text, taskType: "implementation", expectedLaunchKey: "1".repeat(64), harness: "codex", accountId: "a" };
+	const hash = await digest(JSON.stringify([upload, body]));
+	const draft = await digest(JSON.stringify({ settings: initialSettings, files: [], title: "", prompt: oldBrief.text }));
+	phone.set("home", { [legacyKey("draft")]: JSON.stringify(oldBrief) });
+	const { view, state, writes, replace } = fixture(JSON.stringify({ v: 1, handle: "home",
+		entries: [[legacyKey("intentId"), { id: "previous", hash, draft }]] }));
+	state.noReceipt = true;
+	Object.assign(state.defaults, { memories: available });
+	render(view);
+	await screen.findByText(/No receipt yet/);
+	expect(screen.queryByRole("button", { name: "Review retry" })).toBeNull();
+	expect(screen.getByText(/only check the original receipt/i)).toBeTruthy();
+	expect(brief().value).toBe(oldBrief.text);
+	expect(button("Prepare separate draft").disabled).toBe(false);
+	state.noReceipt = false;
+	fireEvent.click(button("Check original receipt"));
+	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
+	expect(state.requests.filter(r => r.op === "getTaskReceipt").map(r => r.args.clientRequestId)).toEqual(["previous", "previous"]);
+	expect(writes()).toEqual([]);
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("draft")]).toBeUndefined());
+});
+
+it("retries a restored brief after switching On and back Off with an empty receipt", async () => {
+	phone.set("home", { [legacyKey("draft")]: JSON.stringify(oldBrief), [legacyKey("settings")]: JSON.stringify(initialSettings) });
+	const first = fixture();
+	Object.assign(first.state.defaults, { memories: available });
+	first.state.incompatible = first.state.noReceipt = true;
+	const { unmount } = render(first.view);
+	await prepare();
+	fireEvent.click(button("Start task"));
+	await screen.findByText(/No receipt yet/);
+	expect(first.writes()[0].args.body).toMatchObject({ useMemories: false });
+	unmount();
+	const second = fixture(first.state.saved);
+	Object.assign(second.state.defaults, { memories: available });
+	second.state.noReceipt = true;
+	render(second.view);
+	await screen.findByText(/No receipt yet/);
+	fireEvent.click(button("Settings"));
+	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
+	fireEvent.click(memorySwitch());
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("true");
+	fireEvent.click(memorySwitch());
+	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review retry"));
+	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	fireEvent.click(button("Retry identical request"));
+	await waitFor(() => expect(second.replace).toHaveBeenCalledOnce());
+	expect(second.writes().map(r => r.args)).toEqual([first.writes()[0].args]);
+});
+
+it.each(["discard", "launch"])("clears the old type on %s so the next eligible draft starts On", async action => {
+	phone.set("home", { [legacyKey("draft")]: JSON.stringify(oldBrief) });
+	const first = fixture(JSON.stringify({ v: 1, handle: "home", entries: [[legacyKey("type"), "planning"]] }));
+	Object.assign(first.state.defaults, { memories: available });
+	const { unmount } = render(first.view);
+	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
+	expect(button("Settings").getAttribute("aria-description")).toContain("Planning · Default workflow · Memories Off");
+	if (action === "discard") {
+		fireEvent.click(button("More"));
+		fireEvent.click(button("Discard"));
+		fireEvent.click(button("Discard"));
+	} else {
+		await prepare();
+		fireEvent.click(button("Start task"));
+		await waitFor(() => expect(first.replace).toHaveBeenCalledOnce());
+	}
+	await waitFor(() => expect(phone.get("home")?.[legacyKey("draft")]).toBeUndefined());
+	unmount();
+	const second = fixture(first.state.saved);
+	Object.assign(second.state.defaults, { memories: available });
+	render(second.view);
+	await waitFor(() => expect(button("Settings").getAttribute("aria-description")).toContain("Implementation · Default workflow · Memories On"));
+	expect(brief().value).toBe("");
 });

@@ -140,7 +140,9 @@ async function journey(ref) {
 	await fill(editor, "Use the survey");
 	await click("Attach files");
 	await content("Survey.md");
-	if (window.launchLab.writes[0].body.workflowRef !== ref) throw new Error("Wrong version");
+	const launch = window.launchLab.writes[0].body;
+	if (launch.workflowRef !== ref) throw new Error("Wrong version");
+	if (!launch.useMemories || launch.expectedMemoryKey !== window.launchLab.memories.key) throw new Error("Wrong lead memory choice");
 	await click("Send message");
 	await wait("receipt", () => visible(editor).some(e => !e.value) && document.querySelector('[data-anchor="accepted"]'));
 	await click("Footbridge", "label");

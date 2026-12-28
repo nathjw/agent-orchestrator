@@ -52,7 +52,8 @@ export type QueueBody = Required<Pick<Schema["WorkQueueItemRequest"],
 		taskGroup?: Schema["TaskGroupRef"]; draft: boolean;
 	};
 export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" | "clientRequestId" | "expectedLaunchKey" | "harness">> &
-	Pick<Schema["SpawnSessionRequest"], "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
+	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]> } &
+	Pick<Schema["SpawnSessionRequest"], "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
 interface FileWrites {
 	changeSessionConversationModelEffort: Path<"changeSessionConversationModelEffort"> & { body: Schema["ChangeConversationModelEffortRequest"] };

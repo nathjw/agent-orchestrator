@@ -35,10 +35,14 @@ private fun Map<*, *>.workflowRef() = text("workflowRef").also {
 private fun launchFields(body: Map<*, *>): Map<*, *> {
     val strings = mapOf("displayName" to 100, "accountId" to 128, "expectedDefaultAccountId" to 128, "model" to 256, "effort" to 32)
     require(body.keys.all { it in strings.keys || it in setOf("prompt", "taskType", "clientRequestId",
-        "expectedLaunchKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
+        "expectedLaunchKey", "useMemories", "expectedMemoryKey", "harness", "taskGroup", "requestedOutput", "maxCostUsd",
         "workflowRef", "workflowPublisher", "workflowPanelKey", "workflowReaderKey") })
     require(body.text("taskType") in taskKinds && body.text("harness") in chatAgents)
     require(body.text("expectedLaunchKey").matches(Regex("[0-9a-f]{64}")))
+    require(body["useMemories"] is Boolean)
+    if (body["useMemories"] == true) {
+        require(body["harness"] != "claude-code" && body.text("expectedMemoryKey").matches(Regex("[0-9a-f]{64}")))
+    } else require("expectedMemoryKey" !in body)
     for ((key, max) in strings) if (key in body) require(body.text(key).length in 1..max)
     val fields = body.toMutableMap()
     if ("displayName" in body) fields["displayNameExplicit"] = true

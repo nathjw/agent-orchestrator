@@ -71,7 +71,9 @@ type androidSessions struct {
 }
 
 func (*androidSessions) TaskLaunchDefaults(_ context.Context, p domain.ProjectID, worker domain.AgentHarness) (sessionmanager.TaskLaunchDefaults, error) {
-	return sessionmanager.LaunchDefaults(domain.ProjectRecord{ID: string(p)}, worker), nil
+	defaults := sessionmanager.LaunchDefaults(domain.ProjectRecord{ID: string(p)}, worker)
+	defaults.Memories = &sessionmanager.LaunchMemories{Status: "available", Source: "project", Key: strings.Repeat("c", 64)}
+	return defaults, nil
 }
 
 func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id string) (domain.SessionID, error) {
@@ -82,12 +84,15 @@ func (s *androidSessions) TaskReceipt(_ context.Context, p domain.ProjectID, id 
 }
 
 func (s *androidSessions) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Session, int, int, error) {
-	if cfg.ProjectID != "lab" || cfg.ClientRequestID != "first-launch" || cfg.ClientRequestHash == "" || cfg.Kind != domain.KindWorker ||
+	enabled := cfg.ClientRequestID == "first-launch"
+	if cfg.ProjectID != "lab" || (!enabled && cfg.ClientRequestID != "opt-out") ||
+		cfg.UseMemoriesOverride == nil || *cfg.UseMemoriesOverride != enabled ||
+		(enabled && cfg.ExpectedMemoryKey != strings.Repeat("c", 64)) || (!enabled && cfg.ExpectedMemoryKey != "") || cfg.ClientRequestHash == "" || cfg.Kind != domain.KindWorker ||
 		cfg.RequestedMode != domain.SessionModeChat || cfg.Harness != "codex" || !cfg.Async || cfg.DisplayName != "Report" || !cfg.DisplayNameExplicit ||
 		!cfg.PinNewSessionAccount || cfg.AgentAccountID != "device" || cfg.WorkflowRef != "team.research@1" || cfg.WorkflowReaderKey != strings.Repeat("b", 64) ||
 		cfg.Prompt != "Compare" || cfg.ExpectedLaunchKey == "" || cfg.RequestedOutput != "artifact" || cfg.TaskType != domain.TaskPlanning ||
 		cfg.TaskGroup == nil || cfg.TaskGroup.Group.ID != "park" || cfg.TaskGroup.Group.Revision != 1 || cfg.MaxCostUSD == nil || *cfg.MaxCostUSD != 12 ||
-		len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" || !s.created.CompareAndSwap(false, true) {
+		len(cfg.Attachments) != 1 || string(cfg.Attachments[0].Data) != "survey notes" || (enabled && !s.created.CompareAndSwap(false, true)) {
 		return domain.Session{}, 0, 0, apierr.Invalid("UNEXPECTED_LAUNCH", "Incorrect task", nil)
 	}
 	row, err := s.Get(ctx, "lab-1")
