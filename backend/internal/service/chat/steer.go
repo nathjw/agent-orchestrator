@@ -198,6 +198,30 @@ func (s *Service) PromoteQueuedTurn(
 	id domain.SessionID,
 	turnID string,
 ) (PromoteQueuedTurnResult, error) {
+	return s.promoteQueuedTurn(ctx, id, turnID, nil)
+}
+
+// PromotionReview binds a mobile action to exactly the target and ordered prompts seen by the user.
+type PromotionReview struct {
+	ConversationID string           `json:"conversationId"`
+	ActiveTurnID   string           `json:"activeTurnId"`
+	ProviderTurnID string           `json:"providerTurnId"`
+	Prefix         []ReviewedPrompt `json:"prefix"`
+}
+
+type ReviewedPrompt struct {
+	TurnID    string `json:"turnId"`
+	MessageID string `json:"messageId"`
+	Revision  int64  `json:"revision"`
+}
+
+var ErrPromotionChanged = errors.New("queued prompts or active turn changed")
+
+func (s *Service) PromoteReviewedTurn(ctx context.Context, id domain.SessionID, turnID string, review PromotionReview) (PromoteQueuedTurnResult, error) {
+	return s.promoteQueuedTurn(ctx, id, turnID, &review)
+}
+
+func (s *Service) promoteQueuedTurn(ctx context.Context, id domain.SessionID, turnID string, review *PromotionReview) (PromoteQueuedTurnResult, error) {
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return PromoteQueuedTurnResult{}, err
 	}
@@ -208,7 +232,7 @@ func (s *Service) PromoteQueuedTurn(
 	if _, ok := controller.steerer(); !ok {
 		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
 	}
-	return controller.PromoteQueuedTurn(ctx, turnID)
+	return controller.promoteQueuedTurn(ctx, turnID, review)
 }
 
 // steerer returns the provider's steering port only when the conversation
@@ -225,6 +249,10 @@ func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
 ) (PromoteQueuedTurnResult, error) {
+	return c.promoteQueuedTurn(ctx, turnID, nil)
+}
+
+func (c *Controller) promoteQueuedTurn(ctx context.Context, turnID string, review *PromotionReview) (PromoteQueuedTurnResult, error) {
 	steerer, ok := c.steerer()
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
@@ -250,6 +278,16 @@ func (c *Controller) PromoteQueuedTurn(
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
 	}
+	if review != nil {
+		if review.ConversationID != c.conversation.ID || review.ProviderTurnID != target || review.ActiveTurnID == "" {
+			return PromoteQueuedTurnResult{}, ErrPromotionChanged
+		}
+		active, err := c.store.TurnByID(ctx, review.ActiveTurnID)
+		if err != nil || active.ConversationID != c.conversation.ID || active.ProviderTurnID != target ||
+			active.State != domain.TurnStateRunning || active.RolledBackAt != nil {
+			return PromoteQueuedTurnResult{}, ErrPromotionChanged
+		}
+	}
 	batch, err := c.store.ReserveQueuedTurnsForPromotion(ctx, c.conversation.ID, turnID, c.now())
 	if err != nil {
 		return PromoteQueuedTurnResult{}, fmt.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
@@ -258,6 +296,19 @@ func (c *Controller) PromoteQueuedTurn(
 		if releaseErr := c.store.ReleaseQueuedBatch(
 			context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
 			c.log.Error("failed to release queued turn promotion", "turn", turnID, "error", releaseErr)
+		}
+	}
+	// Compare the reserved rows, not a read before acquiring the reservation.
+	if review != nil {
+		if len(batch) != len(review.Prefix) {
+			release()
+			return PromoteQueuedTurnResult{}, ErrPromotionChanged
+		}
+		for i, item := range batch {
+			if review.Prefix[i] != (ReviewedPrompt{TurnID: item.TurnID, MessageID: item.MessageID, Revision: item.Revision}) {
+				release()
+				return PromoteQueuedTurnResult{}, ErrPromotionChanged
+			}
 		}
 	}
 	// Only the user's own queued words can be promoted: typed messages, and
@@ -305,6 +356,17 @@ func (c *Controller) PromoteQueuedTurn(
 	// Use the selected row's handle for the one provider operation.
 	providerMessage.ClientMessageID = msg.ClientMessageID
 	providerMessage.Origin = msg.Origin
+	if review != nil {
+		// A completion can arrive during attachment and excerpt hydration.
+		// Never follow it onto the next provider turn.
+		c.mu.Lock()
+		current := c.pendingTurnID
+		c.mu.Unlock()
+		if current != target {
+			release()
+			return PromoteQueuedTurnResult{}, ErrPromotionChanged
+		}
+	}
 	ref, err := steerer.Steer(ctx, target, providerMessage)
 	if err != nil {
 		classified := classify(err)
@@ -329,6 +391,8 @@ func (c *Controller) PromoteQueuedTurn(
 	landed := ref.ProviderTurnID
 	if landed == "" {
 		landed = target
+	} else if review != nil && landed != target {
+		return PromoteQueuedTurnResult{}, settleUncertain(errors.New("provider acknowledged a different turn"))
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{

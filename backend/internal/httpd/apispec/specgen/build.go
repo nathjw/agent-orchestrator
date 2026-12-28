@@ -1879,7 +1879,8 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/steer", id: "promoteQueuedSessionConversationTurn", tag: "conversations",
-			summary:    "Promote a queued message into the in-flight turn",
+			summary: "Promote a queued message into the in-flight turn",
+			reqBody: controllers.PromoteQueuedTurnRequest{}, optionalReqBody: true,
 			pathParams: []any{controllers.SessionIDParam{}, controllers.ConversationTurnIDParam{}},
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.PromoteQueuedTurnResponse{}},

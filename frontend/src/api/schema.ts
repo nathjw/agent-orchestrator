@@ -6702,6 +6702,12 @@ export interface components {
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
         };
+        ChatReviewedPrompt: {
+            messageId: string;
+            /** Format: int64 */
+            revision: number;
+            turnId: string;
+        };
         ChatTurnCost: {
             /** Format: double */
             amount: number;
@@ -7134,6 +7140,12 @@ export interface components {
             kind: "session" | "terminal" | "reviewer" | "file";
             /** @description The tab's label. */
             title: string;
+        };
+        ControllersPromoteQueuedTurnRequest: {
+            activeTurnId: string;
+            conversationId: string;
+            prefix: components["schemas"]["ChatReviewedPrompt"][];
+            providerTurnId: string;
         };
         ControllersRecoverTaskOperationRequest: {
             operationId: string;
@@ -7740,6 +7752,7 @@ export interface components {
             id: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
+            queuedPrompt?: components["schemas"]["DomainQueuedPromptReference"];
             requestedAt: string;
             retryOfTurnId?: string;
             rolledBack?: boolean;
@@ -8203,6 +8216,13 @@ export interface components {
             summary: string;
             taskId: string;
             turnId?: string;
+        };
+        DomainQueuedPromptReference: {
+            messageId: string;
+            /** Format: int64 */
+            revision: number;
+            /** Format: int64 */
+            sequence: number;
         };
         DomainReviewLaunch: {
             autoArchiveOnMerge?: null | boolean;
@@ -27475,7 +27495,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ControllersPromoteQueuedTurnRequest"];
+            };
+        };
         responses: {
             /** @description Accepted */
             202: {

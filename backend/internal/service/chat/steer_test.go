@@ -1329,3 +1329,81 @@ func TestSteerOrSendRefusalAndUncertaintyRemainBlockedAfterTurnEnds(t *testing.T
 		})
 	}
 }
+
+func TestAndroidReviewedPromotion(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := t.Context()
+	var ids []string
+	for i, text := range []string{"same", "same", "later"} {
+		h.advance(time.Millisecond)
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, ClientMessageID: fmt.Sprintf("queued-%d", i), Origin: domain.MessageOriginHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, turn.ID)
+	}
+	read := func() chatsvc.PromotionReview {
+		snap, err := h.st.LoadConversationSnapshotPage(ctx, h.ctrl.ConversationID(), 0, 1)
+		if err != nil || !snap.HasMoreBefore {
+			t.Fatalf("page: %v, %v", snap.HasMoreBefore, err)
+		}
+		review := chatsvc.PromotionReview{ConversationID: h.ctrl.ConversationID()}
+		for _, turn := range snap.Turns {
+			if turn.State == domain.TurnStateRunning {
+				review.ActiveTurnID, review.ProviderTurnID = turn.ID, turn.ProviderTurnID
+			}
+			if turn.State == domain.TurnStateQueued {
+				ref := turn.QueuedPrompt
+				if ref == nil || ref.Sequence == 0 {
+					t.Fatal("missing off-page reference")
+				}
+				review.Prefix = append(review.Prefix, chatsvc.ReviewedPrompt{TurnID: turn.ID, MessageID: ref.MessageID, Revision: ref.Revision})
+				if turn.ID == ids[1] {
+					break
+				}
+			}
+		}
+		return review
+	}
+	reject := func(review chatsvc.PromotionReview) {
+		t.Helper()
+		if _, err := h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review); !errors.Is(err, chatsvc.ErrPromotionChanged) || len(provider.steers()) != 0 {
+			t.Fatalf("changed review: %v", err)
+		}
+	}
+	review := read()
+	wrong := review
+	wrong.ProviderTurnID = "other"
+	reject(wrong)
+	wrong = review
+	wrong.ActiveTurnID = ids[0]
+	reject(wrong)
+	if err := h.svc.ReorderQueuedTurns(ctx, testSession, []string{ids[2], ids[1], ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	reject(review)
+	review = read()
+	if err := h.svc.EditQueuedTurn(ctx, testSession, ids[2], chatsvc.QueuedMessageEdit{Text: "edited"}); err != nil {
+		t.Fatal(err)
+	}
+	reject(review)
+	review = read()
+	if len(review.Prefix) != 2 || review.Prefix[0].TurnID != ids[2] {
+		t.Fatal("incorrect delivery order")
+	}
+	result, err := h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review)
+	if err != nil || result.SourceTurnID != ids[1] || result.ProviderTurnID != review.ProviderTurnID || result.ActivityID == "" {
+		t.Fatalf("result %+v: %v", result, err)
+	}
+	if _, err = h.svc.PromoteReviewedTurn(ctx, testSession, ids[1], review); !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 {
+		t.Fatalf("provider calls %d", len(calls))
+	}
+	items := parseDeliveredBatch(t, calls[0].msg.Text)
+	if len(items) != 2 || items[0].Text != "edited" || items[1].Text != "same" {
+		t.Fatal("wrong batch")
+	}
+}
