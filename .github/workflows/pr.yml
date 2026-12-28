@@ -31,11 +31,22 @@ jobs:
       - run: npm --prefix frontend run typecheck
       - run: npm --prefix frontend run thin:package
       - run: npm --prefix frontend run thin:audit
+
+  desktop-html:
+    name: Desktop HTML artifacts (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *node
+      - run: npm ci
+      - run: npm --prefix packages/product-ui run build
+      - run: npm --prefix frontend run thin:package
       - name: Interact with current and saved HTML artifacts in sandboxed Electron
         timeout-minutes: 5
         env:
           AO_THIN_SMOKE_LARGE_HTML_ONLY: '1'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" npm --prefix frontend run thin:smoke
+        run: npm --prefix frontend run thin:smoke
 
   frontend-tests:
     name: Vitest ${{ matrix.shard }}
@@ -232,13 +243,14 @@ jobs:
 
   frontend:
     name: Frontend
-    needs: [frontend-build, frontend-tests, journeys, android-browser, android-pairing, android-adaptive, android-upgrade]
+    needs: [frontend-build, desktop-html, frontend-tests, journeys, android-browser, android-pairing, android-adaptive, android-upgrade]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: Require all frontend checks
         run: |
           test "${{ needs.frontend-build.result }}" = success
+          test "${{ needs.desktop-html.result }}" = success
           test "${{ needs.frontend-tests.result }}" = success
           test "${{ needs.journeys.result }}" = success
           test "${{ needs.android-browser.result }}" = success
