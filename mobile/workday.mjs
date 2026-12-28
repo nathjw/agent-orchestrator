@@ -53,6 +53,7 @@ function install(run) {
 	const definition = window.launchLab.workflows.find(w => w.taskType === "implementation");
 	definition.ref = run.workflowRef;
 	const sent = [];
+	const general = new Map();
 	window.aoData = { postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
@@ -63,6 +64,25 @@ function install(run) {
 		if (!/^(list|get|preview|ensure)/.test(op)) writes.push(op);
 		if (op === "listProjects") return ok({ projects: [{ id: "lab-1", name: "Hills" }, { id: "lab-0", name: "River Atlas" }] });
 		if (op === "listTaskGroups") return ok({ groups: [] });
+		const chat = general.get(request.handle);
+		if (op === "listSessions" && args.project === "") return ok({ sessions: chat ? [chat.session] : [] });
+		if (op === "getStandaloneReceipt") return ok({ ...args, projectId: "",
+			sessionId: chat?.id === args.clientRequestId ? chat.session.id : "" });
+		if (op === "spawnStandalone") {
+			if (chat || request.handle !== hosts[0].handle || args.body.prompt !== "Linux idea" || args.scope.project ||
+				!args.body.useMemories || args.body.expectedMemoryKey !== window.launchLab.memories.key) throw new Error("Wrong chat");
+			general.set(request.handle, { id: args.body.clientRequestId, session: { id: "general-1", kind: "worker", mode: "chat",
+				harness: args.body.harness, displayName: args.body.prompt, createdAt: "2026-11-01T08:00:00Z",
+				updatedAt: "2026-11-01T08:00:00Z", prs: [], status: "idle", statusReadiness: "ready" } });
+			return reply({ status: 504, body: {} });
+		}
+		if (chat && args.sessionId === chat.session.id) {
+			if (op === "getSession") return ok({ session: chat.session });
+			if (op === "listTaskAgents") return ok({ agents: [] });
+			if (op === "getSessionConversation") return ok({ sessionId: chat.session.id, conversationId: "general", controller: "ready",
+				mode: "chat", messages: [{ id: "idea", kind: "message", role: "user", text: "Linux idea", sequence: 1 }],
+				turns: [], activities: [], latestSequence: 1 });
+		}
 		if (op === "listSessions") return ok({ sessions: args.project === "lab-0" && args.kind === "worker" ? tasks : [] });
 		if (window.queueReply(op, args, reply)) return;
 		if (window.launchReply(op, args, tasks, reply)) return;
@@ -198,6 +218,16 @@ async function journey(ref) {
 	await click("Stop queue");
 	await click("Stop queue", "dialog button");
 	await content("Stopping");
+	async function idea() {
+		await click("Menu");
+		await click("General Chat");
+		await click("New chat", "header button");
+		return wait("first message", () => visible(".new-chat textarea")[0]);
+	}
+	await idea();
+	await fill(editor, "Linux idea");
+	await click("Back");
+	window.aoBack();
 	await click("Menu");
 	await click("Switch project or host");
 	await click("More");
@@ -207,6 +237,10 @@ async function journey(ref) {
 	await click("Trail search filters", '.task-row[data-anchor*="lab-task"]');
 	await wait("Lab Inbox", () => document.querySelector('header button[aria-description^="Inbox · 1 open"]'));
 	await wait("isolated draft", () => visible(editor).some(e => !e.value));
+	if ((await idea()).value) throw new Error("Wrong host draft");
+	await fill(editor, "Lab idea");
+	await click("Back");
+	window.aoBack();
 	await click("Menu");
 	await click("Switch project or host");
 	await click("More");
@@ -228,9 +262,16 @@ async function journey(ref) {
 	await content("Couldn’t open phone drafts for Lab");
 	await click("Linux", ".host");
 	await wait("intact draft after failed switch", () => visible(editor).some(e => e.value.includes("4a7cd623")));
+	if ((await idea()).value !== "Linux idea") throw new Error("Missing first message");
+	await click("Send message");
+	await wait("standalone receipt", () => visible('[data-anchor="idea"]').length === 1);
+	await click("Back");
+	await wait("updated list", () => visible('.task-row[data-anchor*="general-1"]').length === 1);
+	window.aoBack();
+	await wait("restore original", () => visible(editor).some(e => e.value.includes("4a7cd623")));
 	const expected = ["spawnSession", "stageSessionAttachments", "sendSessionConversationMessage",
 		"resolveSessionConversationInput", "decideWorkflowGate", "moveWorkQueueItem", "editWorkQueueItem",
-		"createWorkQueueLane", "updateWorkQueueLane", "setProjectWorkQueueRunning"];
+		"createWorkQueueLane", "updateWorkQueueLane", "setProjectWorkQueueRunning", "spawnStandalone"];
 	if (String(window.writes) !== String(expected)) throw new Error("Unexpected commands");
 	window.phase = "passed";
 }

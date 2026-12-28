@@ -24,6 +24,7 @@ export function launchHost() {
 		if (op === "listTaskGroupCosts") return finish({ projectId: "lab-0", groups: [{ groupId: "map", maxCostUsd: 60 }] });
 		if (op === "getTaskTypes") return finish({ types: ["planning", "implementation", "pr_review"].map(type => ({ type })) });
 		if (op === "getAgentReadiness" || op === "ensureAgentReadiness") return finish({ agents });
+		if (op === "getStandaloneLaunch") return finish({ worker: args.worker, chatHarnesses: ["codex"], memories: lab.memories });
 		if (op === "getTaskLaunch") return finish({ chatHarnesses: agents.map(a => a.id), outputs: ["plan", "artifact"],
 			defaults: { worker: args.worker || lab.worker, defaultWorker: lab.worker, projectId: args.projectId, key: lab.worker.repeat(8),
 				memories: (args.worker || lab.worker) === "claude-code" ? { status: "unsupported" } : lab.memories,
@@ -85,6 +86,14 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	const agent = page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /USD|Unlimited/ });
 	const writes = () => page.evaluate(() => window.launchLab.writes);
 	const question = "Compare the two creek crossings and recommend a route for the field team.";
+	if (!before) {
+		await button("General Chat").click();
+		await page.locator("header [aria-label='New chat']").click();
+		await page.getByLabel("First message").fill("Keep this separate");
+		await back();
+		await back();
+		assert.equal((await writes()).length, 0);
+	}
 	await button(/River Atlas/).click();
 	if (!before) {
 		// Desktop changes the committed worker's interface while the phone is offline.

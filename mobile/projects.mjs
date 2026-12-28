@@ -120,6 +120,12 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		assert.ok((await request.boundingBox()).y < 180);
 		await request.click();
 
+		await choose();
+		await button("General Chat").click();
+		await button(/^Choose view · General Chat · Linux lab/).waitFor();
+		await page.locator('header [aria-label="New chat"]').waitFor();
+		await back();
+		await button(/^Choose view · Tasks/).waitFor();
 		await open("Settings");
 		const manage = button(/^Manage hosts/);
 		await manage.click();

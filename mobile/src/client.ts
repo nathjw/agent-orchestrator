@@ -35,7 +35,7 @@ type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "p
 	{ draft: true; attachments?: [Attachment] };
 type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"]>;
 export interface FileScope {
-	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "launch" | "queue";
+	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "launch" | "queue" | "standalone";
 }
 export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
 	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
@@ -55,7 +55,11 @@ export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" |
 	{ useMemories: NonNullable<Schema["SpawnSessionRequest"]["useMemories"]> } &
 	Pick<Schema["SpawnSessionRequest"], "expectedMemoryKey" | "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
+export type StandaloneBody = Pick<LaunchBody, "prompt" | "clientRequestId" | "harness" | "useMemories" |
+	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
+export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
 interface FileWrites {
+	spawnStandalone: Upload & { scope: StandaloneScope; retained: []; body: StandaloneBody };
 	changeSessionConversationModelEffort: Path<"changeSessionConversationModelEffort"> & { body: Schema["ChangeConversationModelEffortRequest"] };
 	stageSessionAttachments: Upload & { body: Record<string, never> };
 	spawnSession: Upload & { body: LaunchBody };
@@ -97,6 +101,8 @@ interface Reads {
 	getSessionWorkspaceCommitSelection: Path<"getSessionWorkspaceCommitSelection"> & PullRequest;
 	getSessionWorkspaceFile: Path<"getSessionWorkspaceFile"> & { path: string } &
 		({ prNumber?: never } | PullRequest & Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "expectedTipSha" | "expectedBaseSha">>);
+	getStandaloneLaunch: { worker: string };
+	getStandaloneReceipt: Path<"getStandaloneReceipt">;
 	getTaskLaunch: Path<"getTaskLaunch"> & { worker: string };
 	getTaskReceipt: Path<"getTaskReceipt">;
 	getTaskTypes: Record<string, never>;
@@ -139,6 +145,7 @@ export interface Writes {
 }
 type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
+	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
@@ -282,7 +289,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
-					["previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					["previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {

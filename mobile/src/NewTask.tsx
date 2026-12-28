@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { BriefEditor } from "./BriefEditor";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
-import { HostError, type PairedClient, type Session } from "./client";
+import type { PairedClient, Session } from "./client";
 import { taskRoute, types, useLive, useWriteState } from "./discovery";
 import { useEvidence } from "./Evidence";
 import { local, validateSelection, type Address, type FileEntry } from "./files";
@@ -10,7 +10,7 @@ import { ScreenHeader, connection } from "./Header";
 import type { Host } from "./hosts";
 import type { Navigation } from "./Shell";
 import { Confirmation, Sheet } from "./Surface";
-import { checkTask, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
+import { checkTask, needsReceipt, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
 import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
 import { catalogue, initialSettings, taskMemories, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
 import { DraftField, ReadingPane, useClearView, useCommitView, useDraft, useView } from "./Workspace";
@@ -80,14 +80,6 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 // Version 2 uploads always include useMemories. The native bridge cannot
 // reproduce the omitted field of an unversioned request, even for Off.
 interface Attempt { id: string; hash: string; draft?: string; version?: 2 }
-
-function needsReceipt(cause: unknown) {
-	// Native decoding can fail after the host committed a successful response.
-	if (!(cause instanceof HostError) || cause.failure === "INCOMPATIBLE") return true;
-	if (cause.unsupported || cause.failure === "STALE" || cause.failure === "CANCELLED") return false;
-	return !cause.status || cause.status >= 500 || cause.status === 408 ||
-		/CLIENT_REQUEST|SPAWN_TIMEOUT|SPAWN_CANCELLED/.test(cause.body?.code ?? "");
-}
 
 export function NewTask({ project, projectLabel = project, host, client, nav, origin }: Props & { origin?: string }) {
 	const scope = launchEditor(project, origin);

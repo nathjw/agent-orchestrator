@@ -100,14 +100,22 @@ export async function workOptions(api: PairedClient, projectId: string, worker: 
 		throw new HostError("getTaskLaunch", 501);
 	const agents = ready.agents.filter(a => known(a.id) && body.chatHarnesses.includes(a.id));
 	const agent = defaults.worker;
-	const provider = agent === "codex" ? "codex" : agent === "claude-code" ? "claude" : undefined;
 	const options: WorkOptions = {
 		...library, project: projectId, defaults, agents,
 		outputs: body.outputs.filter((o): o is Output => Object.hasOwn(outputs, o)),
 		groups: groups.groups.filter(g => g.projectId === projectId),
 		accounts: [], models: [], customModelEntry: "none",
 	};
-	if (!agents.some(a => a.id === agent && a.installation.state !== "not_installed")) return options;
+	if (agents.some(a => a.id === agent && a.installation.state !== "not_installed"))
+		Object.assign(options, await providerOptions(api, agent, signal));
+	return options;
+}
+
+export async function providerOptions(api: PairedClient, agent: string, signal: AbortSignal) {
+	const provider = agent === "codex" ? "codex" : agent === "claude-code" ? "claude" : undefined;
+	const options: Pick<WorkOptions, "accounts" | "models" | "customModelEntry" | "agentError"> = {
+		accounts: [], models: [], customModelEntry: "none",
+	};
 	try {
 		const [models, accounts] = await Promise.all([
 			api.read("getAgentModels", { agent }, signal),

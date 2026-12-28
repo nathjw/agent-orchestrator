@@ -136,6 +136,7 @@ node mobile/discovery.mjs --queued
 node mobile/discovery.mjs --changes
 node mobile/discovery.mjs --team
 node mobile/discovery.mjs --launch
+node mobile/discovery.mjs --general
 node mobile/discovery.mjs --memories
 node mobile/discovery.mjs --queue
 node mobile/discovery.mjs --editor
@@ -550,6 +551,27 @@ Run `node mobile/discovery.mjs --launch` after building the mobile app to exerci
 the two research modes, withdrawn versions, reviewer and publisher changes,
 lost replies and the visible Brief height with one file. Use the same base
 bundle and `--baseline` procedure as the Queue editor to compare sizes.
+
+#### Android General Chat
+
+Open **General Chat** in the drawer or **Projects & hosts**, including on a host
+with no projects. Choose **New chat** and type a first message. **Chat settings**
+lists installed Chat agents, account and model choices, effort and host memories.
+The first ready agent in the host list is selected initially. Back saves the
+draft without starting a worker.
+
+The phone saves the exact request and local file references under the pairing
+and creation ID before uploading. The native `spawnStandalone` operation maps
+only to a standalone Chat worker on `POST /sessions`. The initial message goes
+in that request. Recovery checks the standalone receipt and session, even if
+the file descriptors have expired. A missing receipt permits a deliberate
+identical retry. If the original may still start, **Prepare separate draft**
+keeps the text and requires selecting the files again. Edits made during a
+successful upload remain available in the next **New chat**.
+
+Run `node mobile/discovery.mjs --general` with the production build for a
+project-free launch, attachment upload, offline recovery and follow-up. Add
+`--baseline` with the base bundle for matching empty-list captures.
 
 #### Paired launch contract for New task and General Chat
 

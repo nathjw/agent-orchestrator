@@ -203,3 +203,9 @@
 .model-actions { display: flex; gap: .5rem; width: 100%; }
 .actions .model-actions button { flex: 1; padding-inline: .25rem; }
 .sheet:has(.model-actions) :is(label, p) { font-size: 1rem; }
+
+.empty-chats, .chat-start { display: flex; flex-direction: column; gap: .75rem; padding: var(--pad); }
+.empty-chats p, .chat-start p { font-size: 1rem; }
+.empty-chats p { color: var(--muted-foreground); }
+.chat-start { flex: 1; min-height: 0; overflow-y: auto; }
+.chat-start:empty { padding: 0; }

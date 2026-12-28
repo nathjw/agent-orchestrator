@@ -13,6 +13,7 @@ import { useEvidence, type Artifact } from "./Evidence";
 import { Team } from "./Team";
 import { TaskControls, Usage } from "./TaskControls";
 import { Changes } from "./Changes";
+import { NewChat } from "./NewChat";
 import { Chat } from "./Chat";
 import { WorkflowRun } from "./WorkflowRun";
 import { ResultReader, Results, useQueueEdits } from "./FileScreens";
@@ -291,6 +292,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 export function Destination({ target, nav, manage, requests, ...context }: Context & {
 	target: Detail; nav: Navigation; manage: () => void; requests?: Entry[];
 }) {
+	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
 	if (target.kind === "task") return <TaskDetail {...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;

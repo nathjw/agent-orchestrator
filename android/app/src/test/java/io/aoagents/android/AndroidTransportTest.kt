@@ -257,6 +257,28 @@ class AndroidTransportTest {
                 assertEquals("lab-1", (next("42")["body"] as Map<*, *>)["sessionId"])
                 send("43", "spawnSession", launch + ("body" to body + mapOf("useMemories" to false, "clientRequestId" to "opt-out")))
                 assertEquals(201.0, next("43")["status"])
+                send("44", "getStandaloneLaunch", mapOf("worker" to "codex"))
+                val standalone = (next("44")["body"] as Map<*, *>)["memories"] as Map<*, *>
+                assertEquals("host", standalone["source"])
+                val chatScope = scope + mapOf("project" to "", "owner" to "standalone", "instance" to "first-chat",
+                    "kind" to "standalone", "draft" to "first")
+                val chatFile = documents.import(FileScope.parse(host.handle, chatScope), "field.txt", "text/plain",
+                    "survey notes".byteInputStream(), Work())
+                val request = mapOf("clientRequestId" to "first-chat")
+                val opening = upload + mapOf("scope" to chatScope, "ids" to listOf(chatFile.id), "body" to request +
+                    mapOf("prompt" to "Compare", "harness" to "codex", "accountId" to "chosen", "model" to "atlas",
+                        "effort" to "high", "useMemories" to true, "expectedMemoryKey" to standalone["key"]!!))
+                send("45", "spawnStandalone", opening + ("ids" to listOf(source.id)))
+                assertEquals("STALE", next("45")["failure"])
+                send("46", "spawnStandalone", opening)
+                assertEquals(201.0, next("46")["status"])
+                send("47", "getStandaloneReceipt", request)
+                assertEquals(request + mapOf("projectId" to "", "sessionId" to "general-1"), next("47")["body"])
+                send("48", "getSession", mapOf("sessionId" to "general-1"))
+                val general = (next("48")["body"] as Map<*, *>)["session"] as Map<*, *>
+                assertEquals("chat", general["mode"])
+                assertEquals("codex", general["harness"])
+                assertNull(general["projectId"])
                 documents.close()
                 send("13", "stageSessionAttachments", upload)
                 assertEquals("STALE", next("13")["failure"])

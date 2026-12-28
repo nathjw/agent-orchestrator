@@ -109,30 +109,41 @@ function memorySwitch({ settings, memory, change }: Controls) {
 		change={useMemories => change({ ...settings, useMemories })} />;
 }
 
+type ProviderSettings = Pick<WorkSettings, "model" | "effort" | "account">;
+export function ProviderFields({ settings: s, options, showAccount, model, patch, defaultModel }: {
+	settings: ProviderSettings; options?: Pick<WorkOptions, "accounts" | "models">; showAccount: boolean;
+	model?: WorkOptions["models"][number]; defaultModel?: string; patch: (next: Partial<ProviderSettings>) => void;
+}) {
+	const account = options?.accounts.find(a => a.default);
+	return <>
+		{showAccount && <Choice label="Account" wide value={s.account}
+			rows={[["", account ? "Default · " + (account.email || account.id) : "Host default"],
+				...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName,
+					!a.signedIn && (a.device && a.loggedIn ? "Default only" : "Sign in on Desktop")]
+					.filter(Boolean).join(" · "), !a.signedIn] as [string, string, boolean])]}
+			change={account => patch({ account })} />}
+		<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaultModel ||
+			options?.models.find(m => m.isDefault)?.label || "Provider")],
+			...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
+			change={model => patch({ model, effort: "" })} />
+		<Choice label="Effort" value={s.effort} rows={[["", "Default"],
+			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
+	</>;
+}
+
 export function AgentFields(props: Controls) {
 	const { mode, scope, settings: s, change, options } = props;
 	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
 	const selected = options && selection(s, options);
 	const { defaults } = options ?? {};
-	const account = options?.accounts.find(a => a.default);
 	return <div className="work-grid">
 		<Choice label="Lead agent" value={s.worker}
 			rows={[["", "Project · " + label(defaults?.defaultWorker ?? "")], ...(options?.agents ?? []).map(a =>
 				[a.id, label(a.id) + (a.installation.state === "not_installed" ? " · Install on Desktop" : ""),
 					a.installation.state === "not_installed"] as [string, string, boolean])]}
 			change={worker => patch({ worker: worker as WorkSettings["worker"], model: "", effort: "", account: "" })} />
-		{mode === "direct" && <Choice label="Account" wide value={s.account}
-			rows={[["", account ? "Default · " + (account.email || account.id) : "Host default"],
-				...(options?.accounts ?? []).map(a => [a.id, [a.email || a.id, a.orgName,
-					!a.signedIn && (a.device && a.loggedIn ? "Default only" : "Sign in on Desktop")]
-					.filter(Boolean).join(" · "), !a.signedIn] as [string, string, boolean])]}
-			change={account => patch({ account })} />}
-		<Choice label="Model" value={s.model} rows={[["", "Default · " + (defaults?.config.model ||
-			options?.models.find(m => m.isDefault)?.label || "Provider")],
-			...(options?.models ?? []).map(m => [m.id, m.label || m.id, !!(m.unavailableReason || m.requiresVersion)] as [string, string, boolean])]}
-			change={model => patch({ model, effort: "" })} />
-		<Choice label="Effort" value={s.effort} rows={[["", "Default"],
-			...(selected?.model?.efforts ?? []).map(e => [e, e] as [string, string])]} change={effort => patch({ effort })} />
+		<ProviderFields settings={s} patch={patch} options={options} showAccount={mode === "direct"}
+			defaultModel={defaults?.config.model} model={selected?.model} />
 		{memorySwitch(props)}
 		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
 	</div>;
