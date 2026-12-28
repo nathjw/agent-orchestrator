@@ -10,8 +10,8 @@ import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTi
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
-import { HostError, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
-import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, identity, recorded, restriction, useConversation, type Activity, type Message, type Turn } from "./conversation";
+import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
+import { acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -116,7 +116,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const origin = "orchestrator";
 	const [work, seed] = useDraft(queueScope(scope.project, origin));
 	const [creations, list] = useCreations(scope.project);
-	const [quote, setQuote] = useView<Excerpt | undefined>(view, "quote", undefined);
+	const [quote, setQuote] = useView<DraftQuote | undefined>(view, "quote", undefined);
 	const [echoes, setEchoes] = useState<Echo[]>([]);
 	function show(value?: Echo) {
 		setEchoes(previous => value ? [...previous.filter(e => e.id !== value.id), value] :
@@ -125,7 +125,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
 	const [problem, report] = useState("");
-	const [confirm, ask] = useState<{ turn: string; client: PairedClient }>();
+	const [confirm, ask] = useState<{ turn: string; provider?: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const { open: preview, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
@@ -143,8 +143,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const [acknowledged, acknowledge] = useState<string>();
 	const locked = !!stopping && turn?.id === stopping;
 	useEffect(() => {
-		if (confirm && (!eligible || confirm.client !== client || confirm.turn !== turn?.id)) ask(undefined);
-	}, [confirm, client, eligible, turn?.id]);
+		if (confirm && (!eligible || confirm.client !== client || confirm.turn !== turn?.id || confirm.provider !== turn.providerTurnId)) ask(undefined);
+	}, [confirm, client, eligible, turn?.id, turn?.providerTurnId]);
 	const waiting = posting || locked && acknowledged === stopping;
 	const retry = locked && !waiting;
 	const unconfirmed = echoes.filter(e => !recorded(chat, e.id) &&
@@ -186,7 +186,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		} catch { if (!controller.signal.aborted) report("This conversation isn’t available here."); }
 	}
 	const interrupting = useRef<AbortController | undefined>(undefined);
-	useEffect(() => () => interrupting.current?.abort(), []);
+	useLayoutEffect(() => () => interrupting.current?.abort(), [client, eligible, turn?.id, turn?.providerTurnId]);
 	async function interrupt() {
 		if (!client || confirm?.client !== client || !enabled || interrupting.current || waiting) return;
 		const controller = new AbortController();
@@ -195,20 +195,29 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		const guard = client.guard(scope.project, [row.id, lead.id]);
 		ask(undefined);
 		report("");
+		let dispatched = false;
 		try {
-			const latest = await checkDestination(client, scope, controller.signal, chat);
-			if (activeTurn(latest)?.id !== confirm.turn || !acceptsMessages(latest)) {
-				report("The active turn changed. Review the latest reply.");
-				return;
-			}
-			stop(confirm.turn);
-			await client.write("interruptSessionConversationTurn", { sessionId: row.id }, guard, controller.signal);
-			acknowledge(confirm.turn);
+			// Android interrupt carries only sessionId. Never retarget a confirmation
+			// to whichever turn happens to be running when a bridge slot opens.
+			await chatWrite(client, scope, lead, controller.signal, guard, "interruptSessionConversationTurn", async checked => {
+				const latest = await checkDestination(client, scope, controller.signal, chat, lead, row);
+				const active = activeTurn(latest);
+				if (active?.id !== confirm.turn || active.providerTurnId !== confirm.provider || !acceptsMessages(latest)) {
+					report("The active turn changed. Review the latest reply.");
+					return;
+				}
+				await client.write("interruptSessionConversationTurn", { sessionId: row.id }, checked, controller.signal, () => {
+					dispatched = true;
+					stop(confirm.turn);
+				});
+				acknowledge(confirm.turn);
+			});
 		} catch (error) {
 			if (controller.signal.aborted) return;
-			if (error instanceof HostError && (error.status >= 400 && error.status < 500 || error.failure === "STALE" || error.unsupported))
+			if (!dispatched || error instanceof HostError && (error.status >= 400 && error.status < 500 || error.unsupported)) {
 				stop(undefined);
-			report("Interrupt unconfirmed. Check the latest turn before trying again.");
+				report("Interrupt not applied. Check the current turn and access.");
+			}
 		} finally {
 			guard.dispose();
 			interrupting.current = undefined;
@@ -265,7 +274,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			quote={closed ? undefined : text => {
 				if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
 				report("");
-				setQuote({ text, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
+				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
 				editor.current?.focus({ preventScroll: true });
 			}} />;
 		const time = stamp && <TimeButton stamp={stamp} clock={clock} />;
@@ -350,7 +359,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			controls={{ snapshot: chat, lead, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
 				interrupt: canInterrupt && <button className="danger"
-					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, client })}>
+					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>
 					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
 		{viewer}
 		{confirm && <Confirmation title="Interrupt this turn?" disabled={!enabled || waiting} cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
@@ -392,7 +401,7 @@ export function Chat(props: Props) {
 				{!changed && chat.hasMoreBefore && <button disabled={!client || query.loading} onClick={query.earlier}>Earlier messages</button>}
 				{props.recovery}
 			</section> : <Thread earlier={chat.hasMoreBefore && <button className="ghost earlier" disabled={!client || query.loading}
-				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={identity(chat)} chat={chat} stale={props.stale || !query.verified}
+				onClick={query.earlier}>Earlier messages</button>} {...props} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

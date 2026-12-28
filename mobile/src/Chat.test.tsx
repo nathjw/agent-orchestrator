@@ -27,7 +27,8 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
-	const state = { chat: snapshot(), session: recipient, checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
+	const state = { chat: snapshot(), session: recipient, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -44,7 +45,10 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
 			if (range === "LIMIT") respond(0, {}, range);
-			else respond(200, range ?? state.chat);
+			else if (state.holdPage) {
+				const saved = structuredClone(range ?? state.chat);
+				state.holdPage(() => respond(200, saved));
+			} else respond(200, range ?? state.chat);
 		}
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
@@ -169,7 +173,8 @@ it.each(["other project", "streaming", "branch", "gap"])("checks the original Se
 	};
 	fireEvent.click(button("Send message"));
 	if (change === "branch" || change === "gap") {
-		await screen.findByText(/destination changed/i);
+		await screen.findByText(change === "gap" ? /verify this chat/ : /branch changed/);
+		expect(state.saved).not.toContain("intentId");
 		expect(calls).toHaveLength(0);
 		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep this draft");
 	} else {
@@ -180,6 +185,106 @@ it.each(["other project", "streaming", "branch", "gap"])("checks the original Se
 		expect(calls).toHaveLength(1);
 	}
 });
+
+const progress = { type: "session_updated", seq: "1", projectId: "park", sessionId: row.id };
+
+it.each([false, true])("keeps the quoted send across a live page and turn transition (initially busy %s)", async busy => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	function working(on: boolean) {
+		state.chat.turns = on ? [running] : [];
+		state.chat.controller = on ? "busy" : "ready";
+	}
+	working(busy);
+	await act(async () => { render(view(client)); });
+	fireEvent.click(await screen.findByText("Quote"));
+	text("Check the crossing");
+	const send = button(busy ? "Queue message" : "Send message");
+	let release: (() => void) | undefined;
+	state.holdPage = done => { release = done; };
+	fireEvent.click(send);
+	await waitFor(() => expect(release).toBeDefined());
+	state.holdPage = undefined;
+	working(!busy);
+	state.chat.messages.push(message(++state.chat.latestSequence, "From Desktop", "desk"));
+	act(() => { client.invalidate(progress); release!(); });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const { clientMessageId } = calls[0].args;
+	expect(state.saved).toContain(clientMessageId);
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: {
+		sessionId: row.id, text: "Check the crossing", excerpts: [{ messageId: "1", revision: 1, text: "First reply" }],
+	} });
+	text("Newer input");
+	const field = screen.getByLabelText<HTMLTextAreaElement>(/^Message Codex/);
+	field.setSelectionRange(2, 4);
+	await act(async () => calls[0].respond(202, { duplicate: false, state: busy ? "running" : "queued", turnId: "new" }));
+	expect(field).toHaveValue("Newer input");
+	expect([field.selectionStart, field.selectionEnd]).toEqual([2, 4]);
+	expect(button(/^Quote · First reply/)).toBeVisible();
+	expect(screen.getByRole("status")).toHaveTextContent(busy ? "Message accepted" : "Queued");
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(calls).toHaveLength(1);
+});
+
+it.each(["progress", "branch", "recipient", "access", "quote", "cancel", "interrupt", "approval", "steer"])(
+	"rechecks the intended action behind four occupied slots (%s)", async change => {
+		const { state, calls, view, connect } = pending(true);
+		addQueue(state.chat);
+		const client = connect();
+		await act(async () => { render(view(client)); });
+		fireEvent.click(await screen.findByText("Quote"));
+		text("Stay here");
+		let release: (() => void) | undefined;
+		state.holdPage = done => { release = done; };
+		if (change === "interrupt") {
+			fireEvent.click(button("More"));
+			fireEvent.click(button("Interrupt"));
+			fireEvent.click(button("Interrupt"));
+		} else if (change === "approval") {
+			fireEvent.click(button("Allow once"));
+			fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
+		} else if (change === "steer") fireEvent.click(button("Steer"));
+		else fireEvent.click(button("Queue message"));
+		await waitFor(() => expect(release).toBeDefined());
+		state.holdPage = undefined;
+		// The fourth read takes the preflight's slot before its continuation
+		// can post the write. The real PairedClient owns the wait queue.
+		const reads = Array.from({ length: 4 }, () => client.read("listProjects", {}));
+		expect(calls).toHaveLength(3);
+		await act(async () => release!());
+		expect(calls.map(c => c.op)).toEqual(Array(4).fill("listProjects"));
+		const slots = calls.splice(0);
+		if (change === "branch") state.chat.activeBranchId = "new";
+		if (change === "recipient") state.session = { ...row, createdAt: "replacement" };
+		if (change === "access") state.session = { ...row, interactionState: "blocked" };
+		if (change === "quote") state.chat.messages[0].revision++;
+		if (change === "interrupt") state.chat.turns[0].id = "replacement";
+		if (change === "approval") state.chat.activities[0].status = "resolved";
+		if (change === "steer") state.chat.turns[1].queuedPrompt!.revision++;
+		if (change === "cancel") fireEvent.click(button("Cancel submission"));
+		await act(async () => {
+			client.invalidate(progress);
+			for (const slot of slots) slot.respond(200, { projects: [] });
+			await Promise.all(reads);
+		});
+		if (change === "progress") {
+			expect(calls).toHaveLength(1);
+			expect(calls[0].op).toBe("sendSessionConversationMessage");
+			expect(state.saved).toContain(calls[0].args.clientMessageId);
+			await act(async () => calls[0].respond(202, { duplicate: false, state: "queued" }));
+			expect(screen.getByRole("status")).toHaveTextContent("3 queued");
+			expect(screen.queryByRole("alert")).toBeNull();
+			return;
+		}
+		const reasons: Record<string, RegExp> = { branch: /branch changed/, recipient: /recipient changed/, access: /your access/,
+			quote: /quoted reply changed/, interrupt: /active turn changed/, approval: /Request changed or refused/,
+			steer: /queue or running turn changed/ };
+		if (change !== "cancel") expect(screen.getByText(reasons[change])).toBeVisible();
+		expect(calls).toHaveLength(0);
+		expect(state.saved).not.toMatch(/intentId|interruptPending|Receipt unconfirmed|promotion/);
+		expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Stay here");
+		expect(button(/^Quote · First reply/)).toBeVisible();
+	});
 
 it("coalesces taps and IME submit, preserves edits through a late acknowledgement and reconciles the desktop copy", async () => {
 	const { state, calls, view, connect } = fixture();
@@ -211,7 +316,7 @@ it("coalesces taps and IME submit, preserves edits through a late acknowledgemen
 	text("Keep this draft");
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "queued", turnId: "queued" }));
 	expect(field).toHaveValue("Keep this draft");
-	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getByRole("status")).toHaveTextContent("Queued");
 	expect(screen.getByText("Queued")).toBeVisible();
 	expect(screen.queryByText("Steer")).toBeNull();
 	state.chat.messages.push(message(2, "From Desktop", "desktop"), message(3, sent, clientMessageId));
@@ -234,7 +339,7 @@ it("keeps a lost acknowledgement visible after a rejected oversized quote", asyn
 	fireEvent.click(button("Send message"));
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(503, {}));
-	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the destination before retrying/);
+	expect(screen.getByRole("alert")).toHaveTextContent(/Delivery uncertain. Check the conversation before retrying/);
 	act(() => client.close());
 	app.unmount();
 	render(view(connect()));
@@ -457,6 +562,27 @@ it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", 
 	fireEvent.click(screen.getByRole("button", { name: /^Quote · First reply/ }));
 	fireEvent.click(button("Remove quote"));
 	expect(button("Retry · Send message")).toBeEnabled();
+});
+
+it("verifies a restored quote at its original sequence when newer messages have filled the page", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const app = await act(async () => render(view(client)));
+	fireEvent.click(button("Quote"));
+	text("My answer");
+	app.unmount();
+	state.page = state.chat;
+	state.page.messages[0].revision++;
+	state.chat = { ...snapshot(), oldestSequence: 13, latestSequence: 13, hasMoreBefore: true,
+		messages: [message(13, "New reply")] };
+	state.earlier = vi.fn(() => state.page!);
+	await act(async () => { render(view(client)); });
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/quoted reply changed/);
+	expect(state.earlier).toHaveBeenCalledWith(2, 12);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("My answer");
+	expect(calls).toHaveLength(0);
+	expect(state.saved).not.toContain("intentId");
 });
 
 it("retains the edited draft after recovering a pre-upgrade guidance receipt", async () => {
@@ -1001,7 +1127,7 @@ it("reconciles identical phone echoes by client and source ID, keeping the Deskt
 	state.chat.messages[2].clientMessageId = calls[0].args.clientMessageId;
 	await screen.findByRole("button", { name: /^Show 3 queued/ }, { timeout: 2000 });
 	expect(button("Steer")).toBeEnabled();
-	expect(screen.getByRole("status")).toHaveTextContent("Pending");
+	expect(screen.getByRole("status")).toHaveTextContent("3 queued");
 	expect(screen.getAllByRole("article")).toHaveLength(1);
 	expect(calls).toHaveLength(2);
 });
@@ -1381,8 +1507,8 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 			sequence: 3, status: "pending", detail: { arguments: { day: "Tue" }, result: { state: "open" }, progress: "Busy" } },
 	];
 	const client = connect();
-	const app = render(view(client));
-	fireEvent.click(await screen.findByText("2 steps · Pending"));
+	const app = await act(async () => render(view(client)));
+	fireEvent.click(button(/2 steps · Pending/));
 	fireEvent.click(button(/Ran tests/));
 	fireEvent.click(button(/report.*Pending/));
 	expect(document.querySelector("pre")).toBeNull();
@@ -1402,8 +1528,8 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	app.unmount();
 	client.close();
 	state.chat.conversationId = "different";
-	render(view(connect()));
-	expect(await screen.findByText("2 steps · Pending")).toBeVisible();
+	await act(async () => { render(view(connect())); });
+	expect(screen.getByText("2 steps · Pending")).toBeVisible();
 	fireEvent.click(button(/2 steps/));
 	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelector("pre")).toBeNull();

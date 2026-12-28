@@ -1,8 +1,8 @@
 import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import type { NativePort } from "./bridge";
-import { HostError, StaleWrite, type WriteGuard, type Session, type FileScope, type PairedClient, type Conversation, type Excerpt } from "./client";
-import { acceptsMessages, checkDestination, checkQuote, recorded } from "./conversation";
+import { HostError, type WriteGuard, type Session, type FileScope, type PairedClient, type Conversation } from "./client";
+import { acceptsMessages, chatWrite, ChatChanged, checkDestination, checkQuote, recorded, type DraftQuote } from "./conversation";
 
 declare global {
 	interface Window { aoDocuments?: NativePort }
@@ -81,7 +81,7 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
-	chat?: Conversation; lead?: Session; quote?: Excerpt; beforeDelivery?: () => Promise<void>;
+	chat?: Conversation; lead?: Session; quote?: DraftQuote; beforeDelivery?: () => Promise<void>; dispatched?: () => void;
 	files: FileEntry[]; prompt: string; requestId: string;
 }
 
@@ -94,58 +94,48 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	const stale = new HostError("files", 409);
 	if (!api.writable || checked.signal !== api.signal || handle !== api.scope.handle) throw stale;
 	if (tooLong(prompt, scope.kind === "chat", files)) throw new Error("LENGTH");
-	await validateSelection({ handle, scope }, files);
 	const selected = files.filter(local);
-	const retained = files.flatMap(f => "path" in f ? [{ path: f.path, bytes: f.bytes }] : []);
-	// Work items and direct launches require their own review and receipt paths.
-	if (retained.length || scope.kind !== "chat") throw stale;
-	const current = await checkDestination(api, scope, signal, input.chat, input.lead);
-	if (recorded(current, requestId)) return { notice: "Message recorded" };
-	if (!acceptsMessages(current)) throw stale;
-	checkQuote(current, input.quote);
-
-	async function recheck() {
-		const latest = await checkDestination(api, scope, signal, input.chat ?? current, input.lead);
-		checkQuote(latest, input.quote);
-		if (!acceptsMessages(latest)) throw stale;
+	if (selected.length !== files.length || scope.kind !== "chat") throw stale;
+	if (selected.some(file => file.staged && !isStagedAttachmentPath(file.staged))) throw new Error("STALE");
+	let expected = input.chat;
+	const quote = input.quote;
+	const sequence = quote && (quote.sequence ?? expected?.messages.find(m => m.id === quote.messageId)?.sequence);
+	async function verify() {
+		await validateSelection({ handle, scope }, selected);
+		const current = await checkDestination(api, scope, signal, expected, input.lead);
+		expected ??= current;
+		if (recorded(current, requestId)) return false;
+		if (!acceptsMessages(current)) throw new ChatChanged("closed");
+		if (quote) await checkQuote(api, current, signal, { ...quote, sequence });
+		return true;
 	}
-	// Only a local refusal proves nothing was dispatched. Share one recheck
-	// across staging and delivery, retaining the original connection and gap boundary.
-	let guard = checked;
-	async function dispatch<T>(write: (guard: WriteGuard) => Promise<T>) {
-		try { return await write(guard); }
-		catch (error) {
-			if (!(error instanceof StaleWrite) || guard !== checked || signal.aborted ||
-				!api.writable || api.continuity !== checked.continuity) throw error;
-		}
-		guard = api.guard(scope.project, [sessionId, input.lead?.id ?? sessionId]);
-		await recheck();
-		return write(guard);
+	const confirmed = { notice: "Message recorded" };
+	const fresh = selected.filter(f => !f.staged);
+	if (fresh.length) {
+		const result = await chatWrite(api, scope, input.lead, signal, checked, "stageSessionAttachments", async guard => {
+			if (!await verify()) return;
+			return api.write("stageSessionAttachments", { scope, retained: [], ids: fresh.map(f => f.id), body: {} }, guard, signal);
+		});
+		if (!result) return confirmed;
+		const { body } = result;
+		if (body.sessionId !== sessionId || body.paths.length !== fresh.length ||
+			!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length)
+			throw new HostError("stageSessionAttachments", 409);
+		let index = 0;
+		for (const file of fresh) file.staged = body.paths[index++];
+		staged(selected);
 	}
-	try {
-		const fresh = selected.filter(f => !f.staged);
-		if (fresh.length) {
-			const { body } = await dispatch(token => api.write("stageSessionAttachments",
-				{ scope, retained, ids: fresh.map(f => f.id), body: {} }, token, signal));
-			if (body.sessionId !== sessionId || body.paths.length !== fresh.length ||
-				!body.paths.every(p => typeof p === "string" && isStagedAttachmentPath(p)) || new Set(body.paths).size !== body.paths.length) throw stale;
-			let index = 0;
-			for (const file of fresh) file.staged = body.paths[index++];
-			staged(selected);
-		}
-		const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
-		if (overLimit(text)) throw new Error("LENGTH");
-		// Staging can take minutes. Recheck the target after the transfer.
-		if (fresh.length) await recheck();
-		const args = { sessionId, text, clientMessageId: requestId };
-		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		await input.beforeDelivery?.();
-		if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-		const { body } = await dispatch(token => api.write("sendSessionConversationMessage",
-			{ ...args, excerpts: input.quote ? [input.quote] : undefined }, token, signal));
+	const text = withAttachmentReferences(prompt, selected.map(f => f.staged!));
+	if (overLimit(text)) throw new Error("LENGTH");
+	if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
+	await input.beforeDelivery?.();
+	return chatWrite(api, scope, input.lead, signal, checked, "sendSessionConversationMessage", async guard => {
+		if (!await verify()) return confirmed;
+		const { body } = await api.write("sendSessionConversationMessage", {
+			sessionId, text, clientMessageId: requestId,
+			excerpts: quote ? [{ messageId: quote.messageId, conversationId: quote.conversationId, revision: quote.revision, text: quote.text }] : undefined,
+		}, guard, signal, input.dispatched);
 		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
 		return { turnId: body.turnId, queued: body.state === "queued", notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
-	} finally {
-		if (guard !== checked) guard.dispose();
-	}
+	});
 }

@@ -1,3 +1,4 @@
+import { coordinateTap, observeControl } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
 // Synthetic secondary. Retain a committed request across recreation, independently
@@ -138,8 +139,16 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 		expectedMemoryKey: "c".repeat(64), accountId: "test-1", model: "stream", effort: "medium" });
 	assert.deepEqual(await page.evaluate(() => window.calls.filter(op => /^(spawn|send|stage|create)/.test(op))), ["spawnStandalone"]);
 	await page.locator(".reply textarea").fill("And on Sunday?");
-	await send.tap();
+	await observeControl(send);
+	await page.evaluate(() => window.holdNext("getSessionConversation"));
+	await coordinateTap(page, () => page.evaluate(() => window.unrelated()));
+	await page.waitForFunction(() => window.held.has("getSessionConversation"));
+	await page.evaluate(() => {
+		window.ordered("", "chat-0");
+		window.held.get("getSessionConversation")();
+	});
 	await page.locator('[data-anchor="sent-1"]').waitFor();
+	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "sendSessionConversationMessage").length), 1);
 	await back();
 	await button(/^Compare the routes/).waitFor();
 	await resize(351, 758);

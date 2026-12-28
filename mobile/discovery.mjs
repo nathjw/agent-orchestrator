@@ -115,7 +115,7 @@ try {
 			if (op === "commitCheckpoint") {
 				sessionStorage.setItem("view", workspace);
 				const data = JSON.stringify({ v: 1, id, result: { error: "" } });
-				return queueMicrotask(() => this.onmessage?.({ data }));
+				return deliver(op, () => this.onmessage?.({ data }));
 			}
 			if (op === "remember") return;
 			if (op === "reconnect") host.status = sessionStorage.offline || window.runLab?.offline ? "OFFLINE" : "ONLINE";
@@ -180,6 +180,10 @@ try {
 		const holds = new Set();
 		window.held = new Map();
 		window.holdNext = op => holds.add(op);
+		function deliver(op, send) {
+			if (!holds.delete(op)) return queueMicrotask(send);
+			window.held.set(op, () => { window.held.delete(op); queueMicrotask(send); });
+		}
 		window.requests = [];
 		window.aoData = { postMessage(raw) {
 			const request = JSON.parse(raw);
@@ -188,9 +192,7 @@ try {
 			window.requests.push({ op, handle: request.handle, generation: request.generation });
 			const reply = payload => {
 				const data = JSON.stringify({ ...request, ...payload });
-				const deliver = () => queueMicrotask(() => this.onmessage?.({ data }));
-				if (!holds.delete(op)) return deliver();
-				window.held.set(op, () => { window.held.delete(op); deliver(); });
+				deliver(op, () => this.onmessage?.({ data }));
 			};
 			if (op === "openHtmlArtifact") {
 				window.report = request;

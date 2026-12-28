@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type RefObject, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { ChatArrow } from "./ChatArrow";
-import { HostError, type Session, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
+import { HostError, StaleWrite, type Session, type Conversation, type Excerpt, type FileScope, type PairedClient } from "./client";
 import { checkLimits, documents, local, submitFiles, tooLong, validateSelection, type Address, type FileEntry, type Saved } from "./files";
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
-import { activeTurn, recorded } from "./conversation";
+import { activeTurn, ChatChanged, recorded, type DraftQuote } from "./conversation";
 import { useWriteState } from "./discovery";
 import { HeaderOptions } from "./Header";
 import { Confirmation, Sheet } from "./Surface";
@@ -30,14 +30,25 @@ class PhoneSaveError extends Error {
 	}
 }
 
-function failure(error: unknown, files: FileEntry[] = []) {
+function failure(error: unknown, files: FileEntry[] = [], dispatched = false) {
+	if (error instanceof ChatChanged) {
+		switch (error.reason) {
+			case "branch": return "The conversation or branch changed. Review the current chat before sending.";
+			case "recipient": return "The recipient changed. Reopen the intended chat before sending.";
+			case "access": return "This agent can’t accept messages. Check its status and your access.";
+			case "closed": return "This chat isn’t accepting messages. Check the conversation on the host.";
+		}
+	}
+	if (error instanceof StaleWrite) return "Couldn’t verify this chat. Check the connection and try again.";
+	if (error instanceof HostError && [401, 403].includes(error.status))
+		return "Permission denied. Check your access on the host before sending.";
 	if (error instanceof PhoneSaveError) {
 		const staged = files.filter(local).filter(file => file.staged).map(file => file.name);
 		return error.message + " Your message was not sent." +
 			(staged.length ? " Already staged on the host · " + staged.join(", ") : "");
 	}
 	if (error instanceof Error && error.message === "STALE_QUOTE" ||
-		error instanceof HostError && error.body?.code === "CHAT_EXCERPT_STALE")
+		error instanceof HostError && ["CHAT_EXCERPT_STALE", "CHAT_EXCERPT_INVALID"].includes(error.body?.code ?? ""))
 		return "The quoted reply changed or is unavailable. Remove the quote or select it again.";
 	if (error instanceof HostError && error.body?.code === "TASK_AGENT_READ_ONLY")
 		return "This agent is read-only. Check its status before trying again.";
@@ -49,20 +60,23 @@ function failure(error: unknown, files: FileEntry[] = []) {
 		return "Delivery uncertain. Check the guidance receipt before sending again.";
 	if (error instanceof HostError && ["CHAT_NO_ACTIVE_TURN", "CHAT_STEER_UNSUPPORTED", "CHAT_TURN_NOT_STEERABLE"].includes(error.body?.code ?? ""))
 		return "This turn can’t accept guidance. Review your draft before sending a new message.";
+	if (error instanceof HostError && error.operation === "stageSessionAttachments" && error.failure === "STALE")
+		return "File access expired. Remove the unavailable files and select them again.";
 	if (error instanceof HostError && error.operation === "stageSessionAttachments" && error.status !== 413)
 		return "File upload failed. Your message was not sent. Check access and try again.";
 	if (error instanceof Error && error.message === "LENGTH" ||
 		error instanceof HostError && error.operation === "sendSessionConversationMessage" && error.status === 413)
 		return chatLengthError;
-	if (error instanceof HostError && error.unsupported) return "Update AO on the host to use this operation.";
-	if (error instanceof HostError && (error.status === 409 || error.failure === "STALE")) return "The destination changed. Refresh and review the draft before sending.";
+	if (error instanceof HostError && error.unsupported && !(dispatched && error.failure === "INCOMPATIBLE"))
+		return "Update AO on the host to use this operation.";
 	if (error instanceof HostError && error.status === 413 || error instanceof Error && error.message === "LIMIT")
 		return "Choose up to 8 files, 50 MiB each and 100 MiB total, including saved files.";
 	if (error instanceof Error && error.message === "STALE")
 		return "File access expired. Remove the unavailable files and select them again.";
 	if (error instanceof HostError && error.status >= 400 && error.status < 500)
-		return "The host rejected this request. Check the brief, files and access.";
-	return "Delivery uncertain. Check the destination before retrying. Staged files may already be on the host.";
+		return "The host refused this request. Check the conversation and your access.";
+	if (!dispatched) return "Message not sent. Check the connection and try again.";
+	return "Delivery uncertain. Check the conversation before retrying.";
 }
 
 export function AttachmentRows<T extends FileEntry>({ files, preview, remove, disabled, checking, expired }: {
@@ -142,7 +156,7 @@ export interface Echo { id: string; activityId?: string; turnId?: string; text: 
 interface ChatControls {
 	snapshot: Conversation;
 	lead: Session;
-	quote?: Excerpt;
+	quote?: DraftQuote;
 	removeQuote: () => void;
 	editor: RefObject<HTMLTextAreaElement | null>;
 	echo: (value?: Echo) => void;
@@ -184,12 +198,12 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const view = composerView(scope);
 	const [draft, setDraft] = useDraft(view);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
-	const [attempt, save] = useView<Intent | undefined>(view, "intentId", undefined);
+	const [attempt, save, currentAttempt] = useView<Intent | undefined>(view, "intentId", undefined);
 	const [savedGuidance, saveGuidance] = useView<Intent | undefined>(view, "guidanceReceipt", undefined);
 	const guidance = attempt?.steer ? attempt : savedGuidance;
 	const durable = useSaveDrafts();
 	const commit = useCommitView<Intent>(view, "intentId");
-	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
+	const [state, update] = useState<"checking" | "expired" | "ready">(files.length ? "checking" : "ready");
 	const [pending, picking] = useState(false);
 	const [delivering, lock] = useState(false);
 	const sending = delivering || !!opening?.sending;
@@ -207,12 +221,13 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const { open, viewer } = useEvidence(view, client);
 	const signature = JSON.stringify(files);
 	useEffect(() => {
+		if (!files.length) { update("ready"); return; }
 		let live = true;
 		update("checking");
 		validateSelection(address, files).then(() => { if (live) update("ready"); }, () => { if (live) update("expired"); });
 		return () => { live = false; };
 	}, [signature, client]);
-	useEffect(() => () => active.current?.abort(), []);
+	useLayoutEffect(() => () => active.current?.abort(new StaleWrite("chat")), [client, disabled, closed]);
 	const prompt = draft.text;
 	const quote = controls?.quote;
 	const running = controls && activeTurn(controls.snapshot);
@@ -272,6 +287,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		report("");
 		lock(true);
 		const guard = client.guard(scope.project, [scope.owner, controls?.lead.id ?? scope.owner]);
+		let committed: Intent | undefined;
+		let dispatched = false;
 		try {
 			try { await durable(); }
 			catch {
@@ -280,7 +297,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				return;
 			}
 			const hash = await digest(payload);
-			if (controller.signal.aborted || current.current !== payload) return;
+			if (controller.signal.aborted) return;
 			const retry = attempt?.hash === hash;
 			if (recovery) {
 				const { body } = await client.write("steerSessionConversationTurn",
@@ -298,32 +315,40 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			const requestId = retry ? attempt.id : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, files: files.map(f => f.name), queued: !!busy };
 			const remember = async () => {
-				try { await commit({ hash, id: requestId }, controller.signal); }
+				committed = { hash, id: requestId };
+				try { await commit(committed, controller.signal); }
 				catch { throw new PhoneSaveError("request ID"); }
 			};
 			controls?.echo({ ...echo, status: "Sending…" });
-			const result = await submitFiles(client, { ...address, files: structuredClone(files), prompt,
-				chat: controls?.snapshot, lead: controls?.lead, quote, beforeDelivery: remember, requestId }, entries => {
-					if (!controller.signal.aborted) change(entries);
-				}, controller.signal, guard);
+			const result = await submitFiles(client, {
+				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, quote,
+				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId,
+			}, entries => {
+				if (!controller.signal.aborted) change(entries);
+			}, controller.signal, guard);
 			if (controller.signal.aborted) return;
 			if (current.current === payload) {
 				clearDraft();
 				expand(false);
 			}
-			save(undefined);
+			if (currentAttempt() === (committed ?? attempt)) save(undefined);
 			controls?.echo({ ...echo, status: result.notice, queued: result.queued, turnId: result.turnId });
 		} catch (error) {
-			if (!controller.signal.aborted && error instanceof HostError) {
-				if (recovery && steerRefused(error)) {
-					if (recovery === savedGuidance) saveGuidance(undefined);
-					else save(undefined);
-				} else if (!recovery && error.body?.code === "CHAT_EXCERPT_STALE") save(undefined);
+			// Only retire this attempt. A refused retry cannot settle an earlier
+			// ambiguous dispatch, even when both used the same clientMessageId.
+			const refused = error instanceof HostError && (error.status >= 400 && error.status < 500 ||
+				error.status === 501 || error.body?.code === "UPDATE_IN_PROGRESS");
+			if (committed && currentAttempt() === committed && (!dispatched || refused)) save(attempt);
+			if (recovery && error instanceof HostError && steerRefused(error)) {
+				if (recovery === savedGuidance) saveGuidance(undefined);
+				else save(undefined);
 			}
 			controls?.echo();
-			report(recovery && recovery === savedGuidance && error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN"
-				? "Earlier guidance is still unconfirmed. You can send a separate reply."
-				: failure(error, currentFiles()));
+			if (recovery && recovery === savedGuidance && error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN")
+				report("Earlier guidance is still unconfirmed. You can send a separate reply.");
+			else if (controller.signal.aborted && !dispatched)
+				report(controller.signal.reason instanceof StaleWrite ? failure(controller.signal.reason) : "");
+			else report(failure(error, currentFiles(), dispatched || !!recovery));
 		} finally {
 			guard.dispose();
 			if (!client.signal.aborted) client.invalidate();
@@ -335,8 +360,8 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const target = controls?.target ?? recipient;
 	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
 	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
-	const delivery = error || (attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "");
-	const status = [controls?.interruptStatus, delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
+	const delivery = attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "";
+	const status = controls?.interruptStatus || error || [delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = guidance && !sending &&
 		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
 	const extras = <>

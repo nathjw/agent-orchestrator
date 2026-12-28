@@ -232,7 +232,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
-			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!!query.error} refreshTask={query.refresh} />
+			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refresh} />
 		</> : fullView && target.tab === "Run" ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
@@ -288,7 +288,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			</section>
 		</ReadingPane>}
 		{fullView && target.tab === "Results" && selected &&
-			<ResultReader {...{ row, lead, host, client, nav }} stale={!!query.error} file={selected}
+			<ResultReader {...{ row, lead, host, client, nav }} stale={!query.verified} file={selected}
 				select={file ? selectFile : selectDelivery} />}
 	</>;
 }

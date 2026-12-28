@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { FileComposer } from "./Attachments";
 import type { NativePort } from "./bridge";
-import { PairedClient, type FileScope } from "./client";
+import { PairedClient, type FileScope, type Session } from "./client";
 import { artifactLink } from "../../packages/shared/artifacts/links";
 import { ArtifactLinks, Evidence, artifactReference, type Artifact, useEvidence } from "./Evidence";
 import { checkLimits, documents, submitFiles, type Selected, type Submission } from "./files";
@@ -109,6 +109,58 @@ it("does not reauthorize an attachment across a recovered stream gap", async () 
 	guard.dispose();
 	expect(calls.some(call => /stageSessionAttachments|sendSessionConversationMessage/.test(call.op))).toBe(false);
 });
+
+it.each(["progress", "replacement lead", "other project", "locked", "closed", "file", "branch"])(
+	"checks the child and its lead after upload and phone save (%s)", async change => {
+		picker([file("one")]);
+		const lead = { id: "lead", projectId: "lab", createdAt: "1", mode: "chat", status: "idle",
+			activity: { state: "idle" }, prs: [], interactionState: "available", statusReadiness: "ready" } as unknown as Session;
+		const child = { ...lead, id: scope.owner, taskParentId: lead.id };
+		const chat = { sessionId: child.id, controller: "ready", messages: [], mode: "chat", conversationId: "one",
+			activeBranchId: "first", turns: [], activities: [] };
+		let parent = lead;
+		let uploaded = false;
+		let seq = 0;
+		const event = () => client.invalidate({ type: "session_updated", projectId: "lab", sessionId: child.id, seq: String(++seq) });
+		const path = ".ao/attachments/attachment-aa.md";
+		const { client, calls } = paired((op, args) => {
+			if (op === "getSession") {
+				if (!seq) event();
+				return { body: { session: args.sessionId === lead.id ? parent : child } };
+			}
+			if (op === "getSessionConversation") return { body: chat };
+			if (op === "stageSessionAttachments") {
+				uploaded = true;
+				event();
+				chat.controller = "busy";
+				return { body: { sessionId: child.id, paths: [path] } };
+			}
+			return { body: { duplicate: false, state: "queued", turnId: "next" } };
+		});
+		const saved = vi.fn(async () => {
+			expect(uploaded).toBe(true);
+			event();
+			if (change === "replacement lead") parent = { ...lead, createdAt: "2" };
+			if (change === "other project") parent = { ...lead, projectId: "away" };
+			if (change === "locked") parent = { ...lead, taskAgentLocked: true };
+			if (change === "closed") Object.assign(chat, { threadState: { status: "closed" } });
+			if (change === "file") delete window.aoDocuments;
+			if (change === "branch") chat.activeBranchId = "replacement";
+		});
+		const staged = vi.fn();
+		const guard = client.guard("lab", [child.id, lead.id]);
+		const attempt = submitFiles(client, { ...address, lead, files: [file("one")], prompt: "Read", requestId: "unique",
+			beforeDelivery: saved }, staged, new AbortController().signal, guard);
+		if (change === "progress") await expect(attempt).resolves.toMatchObject({ queued: true, turnId: "next" });
+		else await expect(attempt).rejects.toThrow();
+		guard.dispose();
+		expect(saved).toHaveBeenCalledTimes(1);
+		expect(staged).toHaveBeenCalledWith([{ ...file("one"), staged: path }]);
+		expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(1);
+		const writes = calls.filter(c => c.op === "sendSessionConversationMessage");
+		expect(writes).toHaveLength(change === "progress" ? 1 : 0);
+		if (writes.length) expect(writes[0].args).toMatchObject({ sessionId: child.id, clientMessageId: "unique", text: expect.stringContaining(path) });
+	});
 
 it("keeps an unconfirmed receipt visible through picker and validation errors after recreation", async () => {
 	const { client, calls } = attachmentHost([]);

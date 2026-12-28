@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coordinateTap, observeControl } from "./refresh.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
 
 // Installed in an isolated browser frame, with no real native or network calls.
@@ -96,7 +97,7 @@ export function chatHost(screens) {
 			};
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
-			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn, ...waiting],
+			return { sessionId: args.sessionId, conversationId: "field", activeBranchId: window.testBranch, mode: "chat", turns: [settled, turn, ...waiting],
 				settings, capabilities: ["steer", "models"], controller: turn.state === "running" ? "busy" : "ready",
 				messages: page.filter(m => m.kind === "message"), activities: page.filter(m => m.kind === "activity"),
 				oldestSequence: page[0].sequence, latestSequence: messages.length,
@@ -106,7 +107,7 @@ export function chatHost(screens) {
 			return { sessionId: args.scope.owner, paths: args.ids.map(id => ".ao/attachments/attachment-" + id + ".md") };
 		writes.push({ op, args });
 		if (op === "sendSessionConversationMessage") {
-			if (screens || window.queueLab) {
+			if (screens || window.queueLab || window.testBranch) {
 				if (turn.state === "completed") return { duplicate: false, state: "running", turnId: "new" };
 				sessionStorage.sent = Number(sessionStorage.sent ?? 0) + 1;
 				enqueue("queued", args.text, { clientMessageId: args.clientMessageId });
@@ -250,7 +251,71 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
 }
 
+async function checkDelivery({ page, button, before, capture }) {
+	await page.setViewportSize({ width: 351, height: 758 });
+	await page.evaluate(() => { window.testBranch = "delivery"; });
+	await button(/River Atlas/).tap();
+	await button(/Survey creek/).tap();
+	const field = page.getByRole("textbox", { name: /^Message / });
+	await field.fill("Use the bridge.");
+	await button("Attach files").tap();
+	await page.locator(".reply .chat-arrow:enabled").waitFor();
+	await settle(page);
+	await observeControl(button("Queue message"));
+	await page.evaluate(() => {
+		window.holdNext("getSession");
+		window.holdNext("stageSessionAttachments");
+		window.holdNext("commitCheckpoint");
+	});
+	await coordinateTap(page, () => page.evaluate(() => window.unrelated()));
+	for (const op of ["getSession", "stageSessionAttachments", "commitCheckpoint"]) {
+		await page.waitForFunction(key => window.held.has(key), op);
+		if (op === "getSession") {
+			await page.setViewportSize({ width: 692, height: 716 });
+			await settle(page);
+			await page.setViewportSize({ width: 351, height: 758 });
+			await settle(page);
+		}
+		await page.evaluate(key => {
+			if (key === "stageSessionAttachments") window.finishTurn();
+			window.ordered("lab-0", "river-200");
+			window.held.get(key)();
+		}, op);
+	}
+	await page.getByText(before ? /destination changed/i : /Message accepted/).waitFor();
+	await capture((before ? "before" : "after") + "-delivery");
+	const writes = await page.evaluate(() => window.chatWrites);
+	assert.equal(await page.evaluate(() => window.calls.filter(op => op === "stageSessionAttachments").length), 1);
+	assert.equal(writes.length, before ? 0 : 1);
+	assert.equal(await field.inputValue(), before ? "Use the bridge." : "");
+	if (!before) {
+		assert.equal(writes[0].op, "sendSessionConversationMessage");
+		assert.equal(writes[0].args.sessionId, "river-200");
+		assert.ok(writes[0].args.clientMessageId);
+		assert.match(writes[0].args.text, /^Use the bridge\.[\s\S]*attachment-one.md[\s\S]*attachment-two.md/);
+		assert.equal(await page.getByText(/Use the bridge\./).count(), 1);
+		assert.equal(await page.locator(".reply [role=alert]").count(), 0);
+		await field.fill("Keep this draft.");
+		await page.evaluate(() => window.holdNext("getSessionConversation"));
+		await field.press("Control+Enter");
+		await page.waitForFunction(() => window.held.has("getSessionConversation"));
+		await page.evaluate(() => {
+			window.testBranch = "replacement";
+			window.ordered("lab-0", "river-200");
+			window.held.get("getSessionConversation")();
+		});
+		await page.getByText(/branch changed/).waitFor();
+		assert.equal(await field.inputValue(), "Keep this draft.");
+		assert.equal(await page.evaluate(() => window.chatWrites.length), 1);
+	}
+	console.log("Busy → idle, river-200", await page.evaluate(() => window.tapTrace), "1 upload,", writes.length, "message writes");
+	await page.evaluate(() => sessionStorage.clear());
+	await page.setViewportSize({ width: 390, height: 810 });
+	await page.reload();
+}
+
 export async function checkChat({ page, button, before, capture, back, cover, unfold }) {
+	await checkDelivery({ page, button, before, capture });
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();
