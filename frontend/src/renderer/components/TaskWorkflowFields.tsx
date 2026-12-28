@@ -87,6 +87,7 @@ function standaloneImplementation(value: WorkflowDraft, refs: string[]) {
 }
 
 type Reviewer = components["schemas"]["DomainReviewerConfig"];
+export type WorkflowValidityChange = (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean, readerKey?: string) => void;
 export type PanelUndo = {
 	scope: string;
 	previous: Reviewer[];
@@ -134,7 +135,7 @@ export function TaskWorkflowFields({
 	readOnly?: boolean;
 	lead?: string;
 	undo?: PanelUndo;
-	onValidityChange?: (valid: boolean, panel?: components["schemas"]["WorkflowPanelPreview"], active?: boolean) => void;
+	onValidityChange?: WorkflowValidityChange;
 	hostId?: string;
 	projectId?: string;
 	review?: components["schemas"]["WorkflowReviewerSelection"];
@@ -266,7 +267,9 @@ export function TaskWorkflowFields({
 			!setupBlocked && !files?.pending && (draft || (!!preview.readerKey && !inputBlocked)) &&
 			(!active || (ready && (draft || !!samePublisher))))));
 	const panelActive = preview ? active : undefined;
-	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive), [onValidityChange, valid, panel, panelActive]);
+	// A reader key is a project write precondition, never a saved draft setting.
+	const readerKey = valid && projectId && !draft ? preview?.readerKey : undefined;
+	useLayoutEffect(() => onValidityChange?.(valid, panel, panelActive, readerKey), [onValidityChange, valid, panel, panelActive, readerKey]);
 
 	// A refetch may finish after a different project, item or manual roster has replaced this one.
 	const attempt = useRef(0);

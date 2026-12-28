@@ -86,15 +86,17 @@ export function workflowSupported(value: WorkflowDraft, types?: (components["sch
 		)
 	);
 }
-export function workflowFields(value: WorkflowDraft): WorkflowDraft {
+export type WorkflowLaunchFields = WorkflowDraft & Pick<components["schemas"]["SpawnSessionRequest"], "workflowReaderKey">;
+export function workflowFields(value: WorkflowLaunchFields): WorkflowLaunchFields {
+	const pin = value.workflowRef ? { workflowRef: value.workflowRef, workflowReaderKey: value.workflowReaderKey } : {};
 	const taskType = value.taskType ?? "implementation";
 	if (taskType === "implementation") return value.workflowRef
-		? { workflowRef: value.workflowRef, workflowPublisher: value.workflowPublisher, workflowPanelKey: value.workflowPanelKey }
+		? { ...pin, workflowPublisher: value.workflowPublisher, workflowPanelKey: value.workflowPanelKey }
 		: {};
 	if (taskType === "planning")
 		return {
 			taskType,
-			...(value.workflowRef ? { workflowRef: value.workflowRef } : {}),
+			...pin,
 			...(value.requestedOutput ? { requestedOutput: value.requestedOutput } : {}),
 		};
 	return { taskType, review: value.review };

@@ -1,6 +1,6 @@
 import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { TaskWorkflowFields } from "./TaskWorkflowFields";
-import { useTaskTypes, workflowFields, workflowSupported, workflowValid, type WorkflowDraft } from "../hooks/useTaskTypes";
+import { TaskWorkflowFields, type WorkflowValidityChange } from "./TaskWorkflowFields";
+import { useTaskTypes, workflowFields, workflowSupported, workflowValid, type WorkflowDraft, type WorkflowLaunchFields } from "../hooks/useTaskTypes";
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
@@ -68,7 +68,7 @@ type AgentDraft = { model: string; mode: string; effort?: string };
 type Project = components["schemas"]["Project"];
 type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
-type CreateTaskInput = WorkflowDraft & {
+type CreateTaskInput = WorkflowLaunchFields & {
  useMemories?: boolean;
 	taskGroup?: GroupLaunch;
 	maxCostUsd?: number;
@@ -151,7 +151,7 @@ export type TaskLaunchOptions = {
 };
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
-export type LaunchReplay = WorkflowDraft & {
+export type LaunchReplay = WorkflowLaunchFields & {
  useMemories?: boolean;
 	taskGroup?: GroupLaunch;
 	maxCostUsd?: number;
@@ -180,8 +180,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
-	const [panelValid, setPanelValid] = useState(!initialWorkflow?.workflowRef);
-	const validatePanel = useCallback((valid: boolean) => setPanelValid(valid), []);
+	const [previewValid, setPreviewValid] = useState(!initialWorkflow?.workflowRef);
+	const [readerKey, setReaderKey] = useState<string>();
+	const validatePanel = useCallback<WorkflowValidityChange>((valid, _panel, _active, key) => {
+		setPreviewValid(valid);
+		setReaderKey(key);
+	}, []);
 	const [workflow, setWorkflow] = useState<WorkflowDraft>(initialWorkflow ?? {});
  const types = useTaskTypes(hostId, hostConnected && !taskParentId, projectId===STANDALONE_WORKSPACE_ID?undefined:projectId);
  const type = workflow.taskType ?? "implementation";
@@ -261,6 +265,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		toSettledPayload,
 	} = useFileAttachments();
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
+	const panelValid = previewValid && (!workflow.workflowRef || isStandalone || !!readerKey);
 	const sessionDefaults = useSessionDefaults(isStandalone ? hostId : undefined);
 	// Choices belong to this draft only; new tasks always start from configured defaults.
 	const agentDrafts = useMemo<Record<string, AgentDraft>>(() => ({}), [hostId, projectId, taskParentId]);
@@ -443,10 +448,10 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
   harness: WORKER_DEFAULT_REVIEWERS[selectedAgent as keyof typeof WORKER_DEFAULT_REVIEWERS] ?? "claude-code",
  };
  const requestedReviewer = workflow.review?.reviewer ?? defaultReviewer;
- const requestedWorkflow: WorkflowDraft = type === "pr_review" ? {
+ const requestedWorkflow: WorkflowLaunchFields = type === "pr_review" ? {
   ...workflow,
   review: {pr:"", publish:true, autoArchiveOnMerge:true, ...workflow.review, reviewer:requestedReviewer},
- } : workflow;
+ } : { ...workflow, workflowReaderKey: readerKey };
 
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider ? accountPicks[accountProvider] : undefined;
@@ -740,6 +745,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
 			const launchWorkflow = workflowFields(replay ?? requestedWorkflow);
+			if (!taskParentId && !isStandalone && launchWorkflow.workflowRef && !launchWorkflow.workflowReaderKey) {
+				throw new Error("Check the workflow readers before starting this task.");
+			}
    if (!taskParentId && !workflowSupported(launchWorkflow, types.data)) throw new Error("This host does not support the selected workflow revision.");
    if (!taskParentId && launchWorkflow.taskType && (!types.data?.some(option=>option.type===launchWorkflow.taskType) || !workflowValid(launchWorkflow))) throw new Error("Choose a supported task type and enter a target PR for review.");
    if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
@@ -827,9 +835,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : "Unable to start task";
 			if (err instanceof TaskCreateError) {
-				if (err.code === "WORKFLOW_PANEL_CHANGED" || err.code === "INVALID_WORKFLOW_PANEL" || err.code === "WORKFLOW_AGENT_UNAVAILABLE") {
-     void queryClient.invalidateQueries({queryKey:["workflow-preview",hostId,projectId]});
-    } else if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
+				const workflowChanged = err.code === "TASK_CHANGED" && (replay ?? requestedWorkflow).workflowRef;
+				if (workflowChanged || err.code === "WORKFLOW_PANEL_CHANGED" || err.code === "INVALID_WORKFLOW_PANEL" || err.code === "WORKFLOW_AGENT_UNAVAILABLE") {
+					if (workflowChanged) message = "Task settings changed. Review the workflow readers before starting again.";
+					void queryClient.invalidateQueries({ queryKey: ["workflow-preview", hostId, projectId] });
+				} else if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
 					// Only a definitive refusal may replace the route snapshot. An
 					// uncertain send still owns its original request ID and selection.
 					message = "This group changed. Review your selection.";

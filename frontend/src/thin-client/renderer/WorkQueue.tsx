@@ -3,7 +3,7 @@ import { WorkflowEnding } from "../../renderer/components/WorkflowEnding";
 import { useWorkflowRun } from "../../renderer/hooks/useTaskWorkflow";
 import { projectRun } from "../../renderer/lib/workflow-run";
 import { PageTopbar, PageTopbarTitle } from "../../renderer/components/PageTopbar";
-import { TaskGroupPicker, type GroupRef } from "../../renderer/components/TaskGroups";
+import { TaskGroupPicker } from "../../renderer/components/TaskGroups";
 import { InheritReviewerDefaults } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
@@ -134,12 +134,12 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
   const result = await client().GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}}});
   if(result.error)return result;
   const saved=result.data!.item;
-  const updated = await client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}},body:{title:saved.title,prompt:saved.prompt,laneId:saved.laneId,...(saved.parallelisable?{parallelisable:true}:{}),settings:saved.settings,draft:!item.draft,revision:item.revision}});
-  if(item.draft && updated.error?.code==="WORKFLOW_PUBLISHER_REQUIRED"){
+  // Workflow approval needs the current readers and any publisher consent.
+  if(item.draft && saved.settings.workflowRef){
    setEditor({item:{...saved,draft:false},laneId:saved.laneId});
    return;
   }
-  return updated;
+  return client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:item.id}},body:{title:saved.title,prompt:saved.prompt,laneId:saved.laneId,...(saved.parallelisable?{parallelisable:true}:{}),settings:saved.settings,draft:!item.draft,revision:item.revision}});
  });
  const move = (item: Summary,laneId: string,beforeId?: string) => run(()=>client().POST("/api/v1/projects/{projectId}/work-queue/items/{itemId}/move",{params:{path:{...path,itemId:item.id}},body:{revision:item.revision,laneId,beforeId}}));
  const queueTitle = <PageTopbarTitle as="h1" icon={<Columns2 className="size-4 shrink-0"/>}>Work queue</PageTopbarTitle>;
@@ -220,8 +220,13 @@ export function WorkQueue({hostId, projectId, initialItemId, onOpenSession, embe
   </CommandDialog>
   {laneEditor&&<div role="dialog" aria-modal="true" aria-label={laneEditor.id?"Edit lane":"New lane"} className="absolute inset-0 z-20 flex items-center justify-center bg-background/90 p-6"><form className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg" onSubmit={event=>{event.preventDefault();if(!busy)void saveLane(laneEditor);}}><h2 className="mb-4 font-medium">{laneEditor.id?"Edit lane":"New lane"}</h2><div className="space-y-3"><label className="block space-y-1 text-sm"><span>Lane name</span><Input aria-label="Lane name" autoFocus maxLength={60} value={laneEditor.name} onChange={e=>setLaneEditor({...laneEditor,name:e.target.value})}/></label><label className="block space-y-1 text-sm"><span>Max concurrency</span><Input aria-label="Max concurrency" type="number" min={1} max={100} value={laneEditor.maxConcurrency} onChange={e=>setLaneEditor({...laneEditor,maxConcurrency:e.target.value})}/></label><p className="text-xs text-muted-foreground">Up to {definedConcurrency(laneEditor.maxConcurrency)} items can run at once in this lane. Parallelisable items may overlap other work up to this limit.</p></div><div className="mt-4 flex justify-end gap-2"><Button type="button" variant="quiet" onClick={()=>setLaneEditor(null)}>Cancel</Button><Button disabled={busy||!laneEditor.name.trim()||!laneConcurrencyValid(laneEditor.maxConcurrency)}>Save</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</form></div>}
   {confirmation&&<div className="absolute inset-0 z-30 flex items-center justify-center bg-background/90 p-6" role="alertdialog" aria-modal="true" aria-label={confirmation.title}><div className="max-w-md rounded-xl border border-border bg-surface p-5 shadow-lg"><h2 className="font-medium">{confirmation.title}</h2><p className="mt-2 text-sm text-muted-foreground">{confirmation.description}</p><div className="mt-5 flex justify-end gap-2"><Button variant="quiet" disabled={busy} onClick={()=>setConfirmation(null)}>Keep working</Button><Button disabled={busy} onClick={()=>void run(confirmation.action,()=>setConfirmation(null))}>Confirm</Button></div>{error&&<p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}</div></div>}
-  {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} items={data.items} hasMore={data.hasMore} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(title,prompt,laneId,settings,clientRequestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files)=>void run(async()=>{
-   return editor.item?client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title:title||undefined,prompt,laneId,parallelisable,settings,draft:isDraft,revision:editor.item.revision}}):client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers:files?.length?{"X-AO-Attachment-Upload":"1"}:undefined,body:{taskGroup,dependencyIds,category,attachments:files,title,prompt,laneId,parallelisable,settings,clientRequestId,draft:isDraft}});
+  {editor&&<WorkQueueEditor key={editor.item?.id??draft?.requestId} items={data.items} hasMore={data.hasMore} draft={draft} onDraftChange={updateEditorDraft} initial={editor.item} laneId={editor.laneId} lanes={data.lanes} defaults={data.defaults} hostId={hostId} projectId={projectId} busy={busy} error={error} onClose={closeEditor} onSave={(clientRequestId,body)=>void run(async()=>{
+   const headers=body.attachments?.length?{"X-AO-Attachment-Upload":"1"}:undefined;
+   const result=editor.item
+    ? await client().PUT("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{...path,itemId:editor.item.id}},headers,body:{...body,title:body.title||undefined,revision:editor.item.revision}})
+    : await client().POST("/api/v1/projects/{projectId}/work-queue/items",{params:{path},headers,body:{...body,clientRequestId}});
+   if(result.error?.code==="WORKFLOW_READERS_CHANGED")void cache.invalidateQueries({queryKey:["workflow-preview",hostId,projectId]});
+   return result;
   },()=>{purgeFileAttachments(attachmentKey(hostId,projectId,clientRequestId));if(!editor.item)clearDraft(draftKey,clientRequestId);setEditor(null);},editor.item?undefined:clientRequestId)}/>}
  </section></QueueNavigation.Provider>;
 }
@@ -288,7 +293,7 @@ function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];h
  return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <QueueSessionLink hostId={hostId} projectId={projectId} sessionId={agent.sessionId} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</QueueSessionLink></p>;
 }
 
-function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,parallelisable:boolean,category:Category,dependencyIds:string[],taskGroup?:GroupRef,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {
+function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(requestId:string,body:components["schemas"]["WorkQueueCreateItemRequest"])=>void}) {
  const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),dependencyIds:initial?.dependencyIds??[],title:initial?.title??"",category:initial?.category??"other",isDraft:Boolean(initial?.draft),prompt:initial?.prompt??"",parallelisable:initial?.parallelisable??false,attachments:initial?.attachments?.map(a=>({id:a.path,stagedPath:a.path,name:a.name,mimeType:a.mimeType,bytes:a.bytes})),laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
  const {requestId,panelUndo,taskGroup,title="",category="other",dependencyIds=[],isDraft=false,prompt,parallelisable=false,laneId,settings}=initial?itemDraft:draft!;
  // Edits to an existing item live only in this editor. Use the same
@@ -306,8 +311,8 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  const [editingGroup,setEditingGroup]=useState(false);
  const readOnly=Boolean(initial&&initial.state!=="pending");
  type Panel = components["schemas"]["WorkflowPanelPreview"];
- const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean}>({valid:!settings.workflowRef});
- const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean)=>setPanel({valid,preview,active}),[]);
+ const [panel,setPanel]=useState<{valid:boolean;preview?:Panel;active?:boolean;readerKey?:string}>({valid:!settings.workflowRef});
+ const validatePanel=useCallback((valid:boolean,preview?:Panel,active?:boolean,readerKey?:string)=>setPanel({valid,preview,active,readerKey}),[]);
  // A saved panel keeps inherited models but loses its preview key. Protect
  // those fields even while the first preview and model catalogues race.
  const savedWorkflow=initial?.settings?.workflowRef;
@@ -332,7 +337,12 @@ function WorkQueueEditor({items,hasMore,draft,onDraftChange,initial,laneId:initi
  useBackNavigation(true,()=>{if(!busy)close();},50);
  const attachmentDisabled=readOnly||busy;
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
- const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings({...settings,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),requestId,isDraft,parallelisable,category,dependencyIds,taskGroup,files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}));
+ const save=()=>onSave(requestId,{
+  title:title.trim(),prompt,laneId,draft:isDraft,parallelisable,category,dependencyIds,taskGroup,
+  ...(!isDraft && settings.workflowRef && panel.readerKey ? {workflowReaderKey:panel.readerKey} : {}),
+  settings:normalizeWorkItemSettings({...settings,workflowPanelKey:panel.preview?.key,workflowPublisher:isDraft?undefined:settings.workflowPublisher}),
+  attachments:files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}),
+ });
  const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container flex min-h-0 min-w-0 flex-1 flex-col">
   <PageTopbar

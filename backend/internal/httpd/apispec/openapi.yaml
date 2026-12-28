@@ -24174,6 +24174,9 @@ components:
           type: string
         workflowPublisher:
           $ref: '#/components/schemas/WorkflowPublisher'
+        workflowReaderKey:
+          description: Require the workflow reader settings shown in this launch preview.
+          type: string
         workflowRef:
           type: string
       required:

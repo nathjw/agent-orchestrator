@@ -1139,6 +1139,37 @@ it("checks retained and new files when a person approves a planning draft", asyn
 	await waitFor(() => expect(save).toBeEnabled());
 	await user.click(save);
 	expect(mocks.put.mock.calls[0][1].body).toMatchObject({
-		prompt: item.prompt, draft: false, settings: { workflowRef: ref }, attachments: [{ name: "actual.txt", data: "c3BlYw==" }, { name:"second.txt", data:"ZGF0YQ==" }],
+		prompt: item.prompt, draft: false, workflowReaderKey: "checked", settings: { workflowRef: ref }, attachments: [{ name: "actual.txt", data: "c3BlYw==" }, { name:"second.txt", data:"ZGF0YQ==" }],
 	});
+});
+
+it("checks the current readers before marking a workflow pending from the card and after a conflict", async () => {
+	const ref = "team.study@1";
+	const item = { ...make("first", { draft: true, workflowRef: ref }), prompt: "Keep this question",
+		settings: { ...settings, taskType: "planning", workflowRef: ref, autoReview: false, autoMerge: false } };
+	data.items = [item];
+	const definition = { ref, published: true, taskType: "planning" };
+	mocks.get.mockImplementation(async (path: string) => {
+		if (path.endsWith("/task-types")) return { data: { types: [{ type: "planning", eligibility: {} }] } };
+		if (path.endsWith("/workflows")) return { data: { launchChecks: true, launchInputs: true, definitions: [definition] } };
+		return { data: path.includes("/items/") ? { item } : data };
+	});
+	let readerKey = "original";
+	mocks.post.mockImplementation(async () => ({ data: { definition, readerKey, width: 1, maxTurns: 1 } }));
+	mocks.put.mockResolvedValueOnce({ error: { code: "WORKFLOW_READERS_CHANGED", message: "Review the new readers" } });
+	const user = await setup();
+	await user.click(screen.getByRole("button", { name: "Work item options: Implement first" }));
+	await user.click(screen.getByRole("menuitem", { name: "Mark as pending" }));
+	const editor = within(await screen.findByRole("dialog", { name: "Work item" }));
+	const save = editor.getByRole("button", { name: "Save changes" });
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(mocks.put).not.toHaveBeenCalled();
+	readerKey = "replacement";
+	await user.click(save);
+	await editor.findByText("Review the new readers");
+	expect(mocks.put.mock.calls[0][1].body).toMatchObject({ workflowReaderKey: "original", draft: false });
+	await waitFor(() => expect(save).toBeEnabled());
+	expect(mocks.put).toHaveBeenCalledTimes(1);
+	await user.click(save);
+	expect(mocks.put.mock.calls[1][1].body).toMatchObject({ workflowReaderKey: "replacement", prompt: item.prompt, revision: item.revision });
 });

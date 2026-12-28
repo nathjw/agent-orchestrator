@@ -8121,6 +8121,8 @@ export interface components {
             /** @description Revalidate this panel preview against the host before binding the review team. */
             workflowPanelKey?: string;
             workflowPublisher?: components["schemas"]["WorkflowPublisher"];
+            /** @description Require the workflow reader settings shown in this launch preview. */
+            workflowReaderKey?: string;
             workflowRef?: string;
         };
         DelegateTaskResponse: {

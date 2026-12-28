@@ -176,6 +176,7 @@ it("opts one approved queue item into the advertised Implementation revision",as
  const add=dialog.getByRole("button",{name:"Add to queue"});
  await waitFor(()=>expect(add).toBeEnabled());
  await user.click(add);
+ expect(api.post.mock.calls.at(-1)![1].body.workflowReaderKey).toBe("checked");
  const saved=api.post.mock.calls.at(-1)![1].body.settings;
  expect(saved).toMatchObject({workflowRef:"ao.implementation@1",autoMerge:consent});
  expect(saved.workflowSnapshot).toBeUndefined();
@@ -287,6 +288,7 @@ it("applies and undoes the panel in Review & merge, then saves a draft without c
 	await user.click(save);
 	const body = api.post.mock.calls.at(-1)![1].body;
 	expect(body.draft).toBe(true);
+	expect(body).not.toHaveProperty("workflowReaderKey");
 	expect(body.settings).toMatchObject({
 		reviewer,
 		additionalReviewers: reviewers.slice(1),

@@ -1486,6 +1486,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	WorkflowReaderKey string                    `json:"workflowReaderKey,omitempty" description:"Require the workflow reader settings shown in this launch preview."`
 	WorkflowPanelKey  string                    `json:"workflowPanelKey,omitempty" description:"Revalidate this panel preview against the host before binding the review team."`
 	WorkflowPublisher *domain.WorkflowPublisher `json:"workflowPublisher,omitempty"`
 
