@@ -26,7 +26,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
-	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined };
+	const state = { chat: snapshot(), saved: "", full: false, page: undefined as Conversation | undefined, earlier: undefined as ((before: number) => Conversation) | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -37,7 +37,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data })));
 		};
 		if (request.op === "getSession") respond(200, { session: row });
-		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence && state.page ? state.page : state.chat);
+		else if (request.op === "getSessionConversation") respond(200, request.args.beforeSequence ? state.earlier?.(request.args.beforeSequence) ?? state.page ?? state.chat : state.chat);
 		else if (request.op !== "cancel") calls.push({ ...request, respond });
 	} };
 	let generation = 0;
@@ -250,16 +250,18 @@ it("sends the rendered excerpt when tapping Quote without selecting text", async
 	await act(async () => calls[0].respond(202, { duplicate: false, state: "running" }));
 });
 
-async function upgraded() {
+async function upgraded(migrated = false) {
 	const f = fixture();
 	const version = JSON.stringify(["main", null]);
 	const instance = JSON.stringify(["one", "now"]);
 	const scope = { project: "park", owner: "one", instance, kind: "chat", draft: "reply", version };
 	const key = (name: string) => JSON.stringify(["park", instance, "one", "chat/reply", version, name]);
 	const hash = await digest(JSON.stringify([scope, "Go north", "", "planning", "", []]));
+	const draft = { text: "Go north", start: 0, end: 0, top: 0, direction: "none" };
+	if (migrated) phone.set("test", { [key("draft")]: JSON.stringify(draft) });
 	f.state.saved = JSON.stringify({ v: 1, handle: "test", entries: [
 		[key("intentId"), { id: "old", hash, steer: true }],
-		[key("draft"), { text: "Go north", start: 0, end: 0, top: 0, direction: "none" }],
+		...(migrated ? [] : [[key("draft"), draft]]),
 	] });
 	f.state.chat.turns = [running];
 	f.state.chat.capabilities = ["steer"];
@@ -352,10 +354,11 @@ it("shows queued sources and their guidance once each after a steer batch", asyn
 	const queued = { ...message(2, "Queued A\n\nAttached files (read these files in the workspace):\n- .ao/attachments/attachment-a.md", "desk"), turnId: "a" };
 	state.chat.messages.push(queued, queued);
 	state.chat.activities = [{ id: "b", kind: "activity", activityKind: "command", status: "completed",
-		sequence: 3, revision: 1, createdAt: "", summary: "Steered", detail: { event: "steer", text: "Guidance B" } }];
+		sequence: 3, revision: 1, createdAt: "", summary: "Steered", content: [{ type: "image", name: "north.png" }], detail: { event: "steer", text: "Guidance B" } }];
 	state.chat.batchedDeliveries = [{ turnId: "a", deliveredWithTurnId: "live", steerActivityId: "b" }];
 	render(view(connect()));
 	await screen.findByText("Guidance B");
+	expect(screen.getByText("north.png · Saved on host")).toBeVisible();
 	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
 	expect(screen.getByText("Queued A")).toBeVisible();
 	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
@@ -912,4 +915,94 @@ it("reconciles identical phone echoes by client and source ID, keeping the Deskt
 	expect(screen.getByRole("status")).toHaveTextContent("Pending");
 	expect(screen.getAllByRole("article")).toHaveLength(1);
 	expect(calls).toHaveLength(2);
+});
+
+it("starts a separate reply after repeated missing guidance receipts across remounts", async () => {
+	const { calls, view, connect } = await upgraded(true);
+	for (let i = 0; i < 2; i++) {
+		const client = connect();
+		const app = render(view(client));
+		await screen.findByText("First reply");
+		fireEvent.click(button("Check guidance receipt"));
+		await waitFor(() => expect(calls).toHaveLength(i + 1));
+		expect(calls[i].args).toEqual({ sessionId: "one", text: "", clientMessageId: "old", recoverOnly: true });
+		await act(async () => calls[i].respond(409, { code: "CHAT_STEER_UNCERTAIN" }));
+		act(() => client.reconciled(client.version));
+		if (i === 1) {
+			text("New direction");
+			fireEvent.click(button("Start separate reply"));
+			expect(button("Queue message")).toBeEnabled();
+			fireEvent.click(button("Queue message"));
+			await waitFor(() => expect(calls).toHaveLength(3));
+			expect(calls[2]).toMatchObject({ op: "sendSessionConversationMessage", args: { text: "New direction", clientMessageId: expect.any(String) } });
+			expect(calls[2].args.clientMessageId).not.toBe("old");
+			await act(async () => calls[2].respond(202, { state: "queued", turnId: "fresh" }));
+		}
+		app.unmount();
+		client.close();
+	}
+	render(view(connect()));
+	await screen.findByText("First reply");
+	text("Another draft");
+	fireEvent.click(button("More"));
+	fireEvent.click(button("Check guidance receipt"));
+	await waitFor(() => expect(calls).toHaveLength(4));
+	expect(calls[3].args).toEqual(calls[0].args);
+	await act(async () => calls[3].respond(202, { providerTurnId: "live" }));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Another draft");
+});
+
+it("never resends unchanged guidance as a separate reply", async () => {
+	const { calls, view, connect } = await upgraded();
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: "Start separate reply" }));
+	fireEvent.click(button("Queue message"));
+	expect(await screen.findByText(/Edit the message to send a separate reply/)).toBeVisible();
+	expect(calls).toHaveLength(0);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go north");
+});
+
+it("leaves a Desktop image-only edit queued for normal delivery", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	state.chat.messages[1].text = "";
+	state.chat.messages[1].content = [{ type: "image", name: "map.png" }];
+	render(view(connect()));
+	const queue = await screen.findByRole("button", { name: /^Show 2 queued.*map.png/ });
+	expect(screen.queryByText("Steer")).toBeNull();
+	fireEvent.click(queue);
+	expect(screen.getByText(/requires text/)).toBeVisible();
+	expect(button("Steer through message 2")).toBeEnabled();
+});
+
+it.each(["delivered", "cancelled"])("verifies a %s prompt after a burst exhausts all eight page reads", async outcome => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	let client = connect();
+	const app = render(view(client));
+	await screen.findByRole("button", { name: /^Show 2 queued/ });
+	const initial = state.chat;
+	const reads: number[] = [];
+	const range = (before: number) => ({ ...snapshot(), latestSequence: 111, oldestSequence: before - 12,
+		hasMoreBefore: true, messages: Array.from({ length: 12 }, (_, i) => message(before - 12 + i, "Burst " + (before - 12 + i))) });
+	state.chat = range(112);
+	state.earlier = before => {
+		reads.push(before);
+		if (before > 4) return range(before);
+		return { ...snapshot(), messages: outcome === "delivered" ?
+			[message(1, "First reply"), { ...initial.messages[1], text: "Delivered prompt", revision: 2 }] : [message(1, "First reply")] };
+	};
+	act(() => client.close());
+	client = connect();
+	app.rerender(view(client));
+	await screen.findByText("Burst 4");
+	expect(reads).toHaveLength(8);
+	expect(screen.queryByText("Same text")).toBeNull();
+	act(() => client.close());
+	client = connect();
+	app.rerender(view(client));
+	await waitFor(() => expect(reads.at(-1)).toBe(4));
+	if (outcome === "delivered") expect(await screen.findByText("Delivered prompt")).toBeVisible();
+	expect(screen.queryByText("Same text")).toBeNull();
+	expect(screen.getByText("First reply")).toBeVisible();
 });

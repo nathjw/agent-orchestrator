@@ -78,16 +78,20 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // read fills a page of missing or edited prompts, cached by exact revision.
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
-export type ThreadSnapshot = Conversation & { offPage?: Message[] };
+export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepartures?: number[] };
 async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | undefined,
 	page: (before: number) => Promise<Conversation>, budget: number, headStart: number) {
 	const queued = waitingTurns(next);
 	const prior = previous ? waitingTurns(previous) : [];
-	if (!queued.length && !prior.length) return;
+	const floor = next.oldestSequence ?? 0;
+	// A burst can consume the entire read budget before we verify a departure.
+	// Keep its sequence until a fresh page covers it or it leaves the retained range.
+	const departures = new Set(previous?.pendingDepartures?.filter(n => n >= floor && n < headStart));
+	if (!queued.length && !prior.length && !departures.size) return;
 	const live = new Set(queued.map(t => t.id));
 	const messages = new Map(next.messages.map(m => [m.id, m]));
 	const cached = new Map(previous?.offPage?.map(m => [m.id, m]));
-	const needed = new Set<number>();
+	const needed = new Set(departures);
 	for (const turn of queued) {
 		const ref = turn.queuedPrompt;
 		if (!ref || matchesPrompt(turn, messages.get(ref.messageId))) continue;
@@ -99,6 +103,7 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 		const ref = turn.queuedPrompt;
 		if (ref && ref.sequence < headStart && !live.has(turn.id) && messages.has(ref.messageId)) {
 			messages.delete(ref.messageId);
+			departures.add(ref.sequence);
 			needed.add(ref.sequence);
 		}
 	}
@@ -111,7 +116,7 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 		// Sequences absent inside this authoritative range were removed.
 		for (const n of needed) if (n <= seq && n >= (range.oldestSequence ?? 0)) needed.delete(n);
 	}
-	const floor = next.oldestSequence ?? 0;
+	next.pendingDepartures = [...departures].filter(n => needed.has(n));
 	next.messages = [...messages.values()].filter(m => m.sequence >= floor).sort((a, b) => a.sequence - b.sequence);
 	next.offPage = [...messages.values()].filter(m => m.sequence < floor && live.has(m.turnId ?? ""));
 }
@@ -123,7 +128,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 	const query = useLive(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
 		const page = (before?: number) => readPage(client, scope.owner, signal, before);
 		let next: ThreadSnapshot = await page();
-		const headStart = next.oldestSequence ?? 0;
+		let headStart = next.oldestSequence ?? 0;
 		const same = previous && identity(previous) === identity(next);
 		if (same && next.latestSequence < previous.latestSequence) return previous;
 		const requested = earlier.current;
@@ -142,6 +147,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 				await prepend();
 			if (next.oldestSequence! <= previous.latestSequence + 1) {
 				const boundary = next.oldestSequence;
+				headStart = boundary ?? 0;
 				next = mergeHistory(previous, next);
 				// A resolution updates the old sequence in place. Refresh retained
 				// gates even when newer queued messages own the entire live page.

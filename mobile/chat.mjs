@@ -97,7 +97,7 @@ export function chatHost(screens) {
 			const activityId = "guide-" + source.id;
 			messages[messages.indexOf(source)] = { kind: "activity", id: activityId, turnId: "active",
 				activityKind: "system", status: "completed", sequence: source.sequence, revision: 1,
-				summary: "Guidance", detail: { event: "steer", text: source.text, origin: "human", sourceTurnId: args.turnId } };
+				summary: "Guidance", content: source.content, detail: { event: "steer", text: source.text, origin: "human", sourceTurnId: args.turnId } };
 			return { sourceTurnId: args.turnId, activityId, providerTurnId: turn.providerTurnId };
 		}
 		if (op === "interruptSessionConversationTurn") {
@@ -457,6 +457,8 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await button("Steer 2 messages").tap();
 	await button("Show 1 queued message · Check the map legend.").waitFor();
 	await pane.getByText("Include a photo of the sign.").waitFor();
+	await pane.getByText("sign.jpg · Saved on host").waitFor();
+	await pane.getByText("The ford is closed.").waitFor();
 	await button("Steer").tap();
 	await pane.getByText("Check the map legend.").waitFor();
 	assert.equal(await page.locator(".queued-replies").count(), 0);

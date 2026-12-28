@@ -120,10 +120,14 @@ export function QueuedReplies({ client, scope, view, row, lead, target, chat, en
 	const unavailable = !client || client.signal.aborted ? "Offline · Reconnect to steer." :
 		!chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
 		!activeTurn(chat)?.providerTurnId ? "No confirmed running turn." : !eligible ? "Steer unavailable. Check the task status." : "";
+	// A single native image supplies no steer text. File references, excerpts
+	// and a reviewed multi-message batch are formatted by the host.
+	const first = entries[0] && matchesPrompt(entries[0].turn, entries[0].message) ? entries[0].message : undefined;
+	const needsText = first && !first.text.trim() && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
 	const blocked = !enabled || posting || !!attempt;
 	function allowed(i: number) {
 		const message = entries[i]?.message;
-		return !unavailable && (unknown < 0 || i < unknown) && !!message && owned(message);
+		return !(i === 0 && needsText) && !unavailable && (unknown < 0 || i < unknown) && !!message && owned(message);
 	}
 	async function promote(body: Promotion) {
 		if (!client || blocked || current() || request.current || !allowed(body.prefix.length - 1)) return;
@@ -169,7 +173,6 @@ export function QueuedReplies({ client, scope, view, row, lead, target, chat, en
 		else select({ body, client, target });
 	}
 	if (!count || !pending.length && entries.every(e => e.message && !owned(e.message))) return null;
-	const first = entries[0] && matchesPrompt(entries[0].turn, entries[0].message) ? entries[0].message : undefined;
 	const parts = first && stagedAttachmentParts(first.text);
 	const preview = (first ? parts?.body || parts?.attachments.map(attachmentName).join(", ") || first.content?.[0]?.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
@@ -192,6 +195,7 @@ export function QueuedReplies({ client, scope, view, row, lead, target, chat, en
 				<section key={turn.id} className="queued-entry">
 					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
 					{message && matchesPrompt(turn, message) ? <Content message={message} /> : "Waiting for message details…"}
+					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}
 					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>
 						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}
 				</section>)}

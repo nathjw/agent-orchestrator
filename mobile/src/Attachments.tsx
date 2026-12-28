@@ -157,6 +157,8 @@ export async function digest(payload: string) {
 	return Array.from(new Uint8Array(bytes)).join("-");
 }
 
+type Intent = { id: string; hash: string; steer?: boolean };
+
 interface Props {
 	controls?: ChatControls;
 	client?: PairedClient; handle: string; scope: FileScope;
@@ -174,9 +176,11 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 		version: scope.version, form: scope.kind + "/" + scope.draft };
 	const [draft, setDraft] = useDraft(view);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
-	const [attempt, save] = useView<{ id: string; hash: string; steer?: boolean } | undefined>(view, "intentId", undefined);
+	const [attempt, save] = useView<Intent | undefined>(view, "intentId", undefined);
+	const [savedGuidance, saveGuidance] = useView<Intent | undefined>(view, "guidanceReceipt", undefined);
+	const guidance = attempt?.steer ? attempt : savedGuidance;
 	const durable = useSaveDrafts();
-	const commit = useCommitView<NonNullable<typeof attempt>>(view, "intentId");
+	const commit = useCommitView<Intent>(view, "intentId");
 	const [state, update] = useState<"checking" | "expired" | "ready">("checking");
 	const [pending, picking] = useState(false);
 	const [sending, lock] = useState(false);
@@ -231,14 +235,19 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 		});
 		return () => { live = false; };
 	}, [controls?.snapshot, sending, attempt, payload]);
-	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt) return null;
+	// An older receipt can settle independently of a new reply, even when
+	// the new submission is itself awaiting confirmation.
+	useEffect(() => {
+		if (controls && savedGuidance && recorded(controls.snapshot, savedGuidance.id)) saveGuidance(undefined);
+	}, [controls?.snapshot, savedGuidance]);
+	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt && !savedGuidance) return null;
 	const readOnly = !!closed;
 	const oversized = tooLong(prompt, true, files);
 	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && !files.length;
 	async function send(checkReceipt = false) {
-		const recovery = !!attempt?.steer;
-		if (!client || active.current || checkReceipt !== recovery) return;
+		const recovery = checkReceipt ? guidance : undefined;
+		if (!client || active.current || (checkReceipt ? !recovery : attempt?.steer)) return;
 		if (recovery ? !writable || disabled : blocked) return;
 		const controller = new AbortController();
 		active.current = controller;
@@ -257,12 +266,17 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			const retry = attempt?.hash === hash;
 			if (recovery) {
 				const { body } = await client.write("steerSessionConversationTurn",
-					{ sessionId: scope.owner, clientMessageId: attempt.id, text: "", recoverOnly: true }, client.version, controller.signal);
+					{ sessionId: scope.owner, clientMessageId: recovery.id, text: "", recoverOnly: true }, client.version, controller.signal);
 				if (!body.providerTurnId) throw new Error("UNCERTAIN");
 				if (controller.signal.aborted) return;
-				if (retry && current.current === payload) clear();
+				if (recovery === savedGuidance) saveGuidance(undefined);
+				else if (retry && current.current === payload) clear();
 				else save(undefined);
-				controls?.echo({ id: attempt.id, text: "", status: "Guidance accepted", activityId: body.activityId });
+				controls?.echo({ id: recovery.id, text: "", status: "Guidance accepted", activityId: body.activityId });
+				return;
+			}
+			if (savedGuidance?.hash === hash) {
+				report("Edit the message to send a separate reply. Earlier guidance is still unconfirmed.");
 				return;
 			}
 			const requestId = retry ? attempt.id : crypto.randomUUID();
@@ -283,10 +297,16 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			} else save(undefined);
 			controls?.echo({ ...echo, status: result.notice, queued: result.queued, turnId: result.turnId });
 		} catch (error) {
-			if (!controller.signal.aborted && error instanceof HostError && (recovery ? steerRefused(error) :
-				error.body?.code === "CHAT_EXCERPT_STALE")) save(undefined);
+			if (!controller.signal.aborted && error instanceof HostError) {
+				if (recovery && steerRefused(error)) {
+					if (recovery === savedGuidance) saveGuidance(undefined);
+					else save(undefined);
+				} else if (!recovery && error.body?.code === "CHAT_EXCERPT_STALE") save(undefined);
+			}
 			controls?.echo();
-			report(failure(error, currentFiles()));
+			report(recovery && recovery === savedGuidance && error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN"
+				? "Earlier guidance is still unconfirmed. You can send a separate reply."
+				: failure(error, currentFiles()));
 		} finally {
 			if (!client.signal.aborted) client.invalidate();
 			active.current = null;
@@ -299,7 +319,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
 	const delivery = error || (attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "");
 	const status = [controls?.interruptStatus, delivery, validation].filter(Boolean).join(" ") || controls?.feedback;
-	const guidanceReceipt = attempt?.steer && !sending &&
+	const guidanceReceipt = guidance && !sending &&
 		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
 	const extras = <>
 		{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
@@ -319,7 +339,16 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 			{count && <button className="ghost included" aria-label={count + " · " + (files[0]?.name ?? quote?.text)} onClick={() => review(true)}>
 				<strong>{count}</strong><span>{files[0]?.name ?? quote?.text}</span><ChevronIcon direction="right" />
 			</button>}
-			{guidanceReceipt}
+			{attempt?.steer && !sending && <>
+				{guidanceReceipt}
+				<button className="secondary" disabled={pending} onClick={() => {
+					// Save the receipt before freeing the ordinary request slot.
+					saveGuidance(attempt);
+					save(undefined);
+					report("");
+					controls?.editor.current?.focus();
+				}}>Start separate reply</button>
+			</>}
 			{sending && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
 			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
 		</div>
@@ -335,10 +364,11 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 	</section>;
 	return <>
 		{readOnly ? <button className="ghost" onClick={() => review(true)}>
-			{attempt ? "Unconfirmed delivery" : "Unsent draft"} · View phone copy
+			{attempt || savedGuidance ? "Unconfirmed delivery" : "Unsent draft"} · View phone copy
 		</button> : <>
 			<HeaderOptions more>
 				<button className="ghost" onClick={() => expand(true)}>Expand reply</button>
+				{savedGuidance && guidanceReceipt}
 				{controls?.interrupt}
 			</HeaderOptions>
 			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}>{composer}</Sheet> : composer}
@@ -350,7 +380,7 @@ function Composer({ controls, client, handle, scope, disabled, closed }: Props) 
 				{prompt && <label>Select to copy<textarea readOnly value={prompt} /></label>}
 			</>}
 			{extras}
-			{readOnly && <>{guidanceReceipt}{!attempt?.steer && discard}</>}
+			{readOnly && <>{guidanceReceipt}{!attempt?.steer && (prompt || count) && discard}</>}
 		</Sheet>}
 		{viewer}
 		{discarding && <Confirmation title="Discard phone copy?" confirmLabel="Discard" cancel={() => confirmDiscard(false)}

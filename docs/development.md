@@ -549,7 +549,10 @@ reply, **Steer through message N** shows the recipient and the whole prefix
 for confirmation, including any earlier messages from Desktop. An older
 host without checked promotion can still display queued messages. Unconfirmed
 guidance is never retried automatically. **Check guidance receipt** only
-looks up an outstanding direct steer from an earlier phone version.
+looks up an outstanding direct steer from an earlier phone version. If the
+host has no receipt, choose **Start separate reply** and edit the draft to
+send a new message. The old receipt stays available in **More**. A native
+image without text stays queued for normal delivery when sent on its own.
 
 **More → Interrupt** asks before stopping the turn and cancelling messages
 queued behind it, including those from other devices. Agent questions use a separate

@@ -35,6 +35,11 @@ interface Props {
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
+function ContentSummary({ content }: { content: Message["content"] }) {
+	return content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
+		<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>);
+}
+
 function Diagnostics({ rows, scope }: { rows: Activity[]; scope: Scope }) {
 	// A page prepend can extend the same group at its leading edge.
 	const [open, save] = useView<string[]>(scope, "expandedSteps", []);
@@ -105,8 +110,7 @@ function Bubble({ message, turn, name, receipt, quote, open, handle, preview, ca
 			{capture && assistant && !message.streaming && !!body.trim() &&
 				<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
 		</div>
-		{message.content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
-			<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>)}
+		<ContentSummary content={message.content} />
 		<div ref={content}><Markdown text={body} open={open} /></div>
 		{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
 		{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
@@ -280,6 +284,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 								item.activityKind.replace("_", " ") + " · " + item.status}</small>}
 						{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 							client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
+							{steer && <ContentSummary content={item.content} />}
 							<Markdown text={text} open={visit} />
 						</>}
 					</article>;
