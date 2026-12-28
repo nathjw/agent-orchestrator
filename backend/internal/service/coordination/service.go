@@ -703,6 +703,14 @@ func (s *Service) process(ctx context.Context, id string, assignment *domain.Coo
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
 		if err != nil || held {
+			// A crash can leave an already committed recovery turn behind
+			// the queue fence. Observe its exact receipt only. A miss must
+			// never fall through to another submission.
+			if err == nil && domain.WorkQueueRecoveryInput(w) && w.TargetMode == domain.SessionModeChat && w.TargetSessionID != "" &&
+				(w.Phase == "dispatching" || w.Phase == "running") && !workflowAgent(w) {
+				_, err = s.observeChat(ctx, w)
+				return err
+			}
 			// A hold fences delivery and paused lead continuations. It need
 			// not prevent recording an orchestrator notice's exact result.
 			if _, notice := domain.WorkQueueAttentionItem(w); err == nil && notice && w.Phase != "finished" {

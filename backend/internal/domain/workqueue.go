@@ -392,6 +392,11 @@ func ValidateWorkQueueLaneConcurrency(maxConcurrency int) error {
 	return nil
 }
 
+// WorkQueueRecoveryInput identifies daemon-generated continuation requests.
+func WorkQueueRecoveryInput(w CoordinationWork) bool {
+	return w.Operation == "send" && (strings.HasPrefix(w.ID, "queue-resume-") || strings.HasPrefix(w.ID, "queue-retry-"))
+}
+
 // WorkQueueLeadRequestID gives retries one immutable lead creation identity.
 func WorkQueueLeadRequestID(id string) string { return "queue-lead-" + id }
 

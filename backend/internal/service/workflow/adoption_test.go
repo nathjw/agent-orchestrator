@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 	flow "github.com/aoagents/agent-orchestrator/backend/internal/workflow"
 	"github.com/stretchr/testify/require"
@@ -243,7 +244,7 @@ func resumeAdoption(t *testing.T, h *harness) domain.SessionRecord {
 }
 
 func TestImplementationAdoptionQueue(t *testing.T) {
-	for _, mode := range []string{"running", "released", "followup", "delayed"} {
+	for _, mode := range []string{"running", "released", "followup", "delayed", "shutdown", "stop", "active pause"} {
 		t.Run(mode, func(t *testing.T) {
 			h := fixture(t, implementation, false)
 			caller := h.id.Root
@@ -293,6 +294,39 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			must(t, h.Store.UpdateWorkQueueItem(ctx, i))
 			i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
+			if mode == "shutdown" || mode == "stop" || mode == "active pause" {
+				// The previous daemon advanced the intent generation and paused even idle leads.
+				queue, err = h.Store.AdvanceWorkQueueEpoch(ctx, i.ProjectID, h.now)
+				must(t, err)
+				i.Phase = "paused"
+				must(t, h.Store.UpdateWorkQueueItem(ctx, i))
+				i, _, err = h.Store.GetWorkQueueItem(ctx, i.ID)
+				must(t, err)
+				if mode == "active pause" {
+					must(t, h.Store.SaveWorkQueuePause(ctx, i.ID, queue.Generation, domain.WorkQueuePause{Generation: queue.Generation, CapturedAt: h.now, Agents: []domain.SessionID{rec.ID}, Active: []domain.SessionID{rec.ID}}))
+				} else {
+					must(t, (workqueue.SessionRuntime{Store: h.Store}).Capture(ctx, i, queue.Generation))
+				}
+				if mode == "stop" {
+					stale := inventory(h, "")
+					require.Equal(t, store.AdoptionReady, stale.State)
+					_, err = h.Store.SetWorkQueueRunning(ctx, i.ProjectID, queue.Revision, false, "ready", h.now)
+					must(t, err)
+					require.ErrorIs(t, h.Store.AdoptImplementation(ctx, stale), domain.ErrTaskChanged)
+				}
+				if mode != "shutdown" {
+					h.restart()
+					must(t, h.Store.ReconcileImplementationOwners(ctx, true))
+					after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
+					must(t, err)
+					_, paused, err := h.Store.GetWorkQueuePause(ctx, i.ID)
+					must(t, err)
+					require.True(t, paused)
+					require.Equal(t, "paused", after.Phase)
+					require.Empty(t, after.Settings.WorkflowRef)
+					return
+				}
+			}
 			if mode == "delayed" {
 				w, _, err := h.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: "follow-up", CallerSessionID: caller, TargetSessionID: rec.ID, Operation: "send", RequestHash: "hash", PayloadJSON: "{}", CreatedAt: h.now})
 				must(t, err)
@@ -316,7 +350,7 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 			}
 			c := inventory(h, "")
 			require.Equal(t, store.AdoptionReady, c.State, c)
-			if mode == "running" {
+			if mode == "running" || mode == "shutdown" {
 				// Abort the last write, after saving the queue binding and graph.
 				db, err := sql.Open("sqlite", filepath.Join(h.dir, "ao.db"))
 				must(t, err)
@@ -329,12 +363,36 @@ func TestImplementationAdoptionQueue(t *testing.T) {
 				must(t, db.Close())
 				h.restart()
 			}
-			must(t, h.Store.AdoptImplementation(ctx, c))
-			h.restart()
-			must(t, h.Store.AdoptImplementation(ctx, c))
+			if mode == "shutdown" {
+				// The failed write must leave both the owner and the capture intact.
+				_, paused, err := h.Store.GetWorkQueuePause(ctx, i.ID)
+				must(t, err)
+				require.True(t, paused)
+				for range 2 {
+					must(t, h.Store.ReconcileImplementationOwners(ctx, true))
+					h.restart()
+				}
+				_, paused, err = h.Store.GetWorkQueuePause(ctx, i.ID)
+				must(t, err)
+				require.False(t, paused)
+				works, err := h.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+				must(t, err)
+				require.Len(t, works, 1)
+				require.Equal(t, key, works[0].ID)
+				require.Equal(t, "turn", works[0].TargetTurnID)
+				require.Equal(t, "completed", works[0].Outcome)
+			} else {
+				must(t, h.Store.AdoptImplementation(ctx, c))
+				h.restart()
+				must(t, h.Store.AdoptImplementation(ctx, c))
+			}
 			after, _, err := h.Store.GetWorkQueueItem(ctx, i.ID)
 			must(t, err)
 			require.Equal(t, i.Revision+1, after.Revision)
+			if mode == "shutdown" {
+				require.Equal(t, "running", after.Phase)
+				require.Equal(t, implementation, after.Settings.WorkflowRef)
+			}
 			require.Equal(t, i.PRCycle, after.PRCycle)
 			require.Equal(t, i.LaneID, after.LaneID)
 			require.Equal(t, i.State, after.State)

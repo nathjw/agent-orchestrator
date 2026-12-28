@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type ImplementationCandidate struct {
 	State                                AdoptionState
 	Reason                               string
 	token                                string
+	shutdownGeneration                   int64
 }
 
 func (c *ImplementationCandidate) block(reason string) {
@@ -203,7 +205,22 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 	if err != nil {
 		return c, rec, err
 	}
-	outstanding, err := q.ImplementationOutstanding(ctx, gen.ImplementationOutstandingParams{Root: string(id), Item: c.Item})
+	// A pre-cutover shutdown captured even idle queue controllers. Only a
+	// quiescent capture for the current running intent can be consumed,
+	// together with the ownership write. All other pauses remain fences.
+	var capture string
+	if item.Phase == "paused" && !c.Held {
+		capture, err = q.ImplementationShutdownPause(ctx, item.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return c, rec, err
+		}
+		var pause domain.WorkQueuePause
+		if err == nil && json.Unmarshal([]byte(capture), &pause) == nil && !pause.CapturedAt.IsZero() &&
+			!pause.Cancelled && !pause.Stopped && !pause.Reviewer && len(pause.Active) == 0 && slices.Contains(pause.Agents, id) {
+			c.shutdownGeneration = pause.Generation
+		}
+	}
+	outstanding, err := q.ImplementationOutstanding(ctx, gen.ImplementationOutstandingParams{Root: string(id), Item: c.Item, ShutdownGeneration: c.shutdownGeneration})
 	if err != nil {
 		return c, rec, err
 	}
@@ -228,7 +245,8 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 		}
 		if w.Operation != "spawn" || w.TargetSessionID != string(id) || row.ClientRequestHash != w.RequestHash ||
 			!w.AcceptedAt.Valid || w.Phase != "finished" || !domain.ValidCoordinationOutcome(w.Outcome) || w.Outcome == "delivery_unknown" ||
-			c.Item != "" && w.CallerSessionID != item.OrchestratorID {
+			c.Item != "" && w.CallerSessionID != item.OrchestratorID ||
+			c.shutdownGeneration > 0 && w.Outcome != "completed" {
 			c.block("Verify the lead receipt. Recover only the original assignment if proven unsent.")
 			return c, rec, nil
 		}
@@ -236,9 +254,11 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 	automatic := merge.Enabled
 	if c.Item != "" {
 		i, err := itemFromGen(item)
+		active := i.State == "in_progress" && (i.Phase == "running" || c.shutdownGeneration > 0)
+		released := i.State == "completed" && i.Outcome == "completed"
 		if err != nil || i.ObsoleteAgents || i.Draft || i.CancelRequested || i.LeadSessionID != id || i.ProjectID != rec.ProjectID ||
 			i.Settings.TaskType.WithDefault() != domain.TaskImplementation || i.Settings.WorkflowRef != "" || i.Settings.WorkflowSnapshot != "" ||
-			!(i.State == "in_progress" && i.Phase == "running" || i.State == "completed" && i.Outcome == "completed") {
+			!active && !released {
 			c.block("Check the original queue binding, lane, cancellation and delivery cycle.")
 			return c, rec, nil
 		}
@@ -278,7 +298,7 @@ func implementationCandidate(ctx context.Context, q *gen.Queries, id domain.Sess
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return c, rec, err
 	}
-	c.token = flow.Identity(row.Revision, task, merge, item, prs, reviews, roster)
+	c.token = flow.Identity(row.Revision, task, merge, item, prs, reviews, roster, capture)
 	c.State = AdoptionReady
 	return c, rec, nil
 }
@@ -366,9 +386,17 @@ func (s *Store) AdoptImplementation(ctx context.Context, candidate Implementatio
 			}
 		}
 		if candidate.Item != "" {
-			n, err := q.AdoptImplementationItem(ctx, gen.AdoptImplementationItemParams{ID: candidate.Item, Revision: candidate.ItemRevision, Root: string(id), Cycle: candidate.Cycle, Ref: ref, Snapshot: launch.Snapshot, Now: time.Now().UTC()})
+			n, err := q.AdoptImplementationItem(ctx, gen.AdoptImplementationItemParams{
+				ID: candidate.Item, Revision: candidate.ItemRevision, Root: string(id), Cycle: candidate.Cycle,
+				Ref: ref, Snapshot: launch.Snapshot, Now: time.Now().UTC(), ShutdownGeneration: next.shutdownGeneration,
+			})
 			if err := queueChanged(n, err); err != nil {
 				return err
+			}
+			if next.shutdownGeneration > 0 {
+				if err := q.ClearWorkQueuePause(ctx, candidate.Item); err != nil {
+					return err
+				}
 			}
 			launch.Item = candidate.Item
 			launch.RequestID = domain.WorkQueueLeadRequestID(candidate.Item)

@@ -229,7 +229,7 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	}
 	// Previously reserved recovery inputs lack an authorized workflow
 	// owner. Still allow observation of accepted turns and their receipts.
-	if i.Settings.UnboundImplementation() && (w.Phase == "pending" || w.Phase == "dispatching") && (strings.HasPrefix(w.ID, "queue-resume-") || strings.HasPrefix(w.ID, "queue-retry-")) {
+	if i.Settings.UnboundImplementation() && (w.Phase == "pending" || w.Phase == "dispatching") && domain.WorkQueueRecoveryInput(w) {
 		return true, nil
 	}
 	if historicalRootFailure(i, w) {
@@ -877,6 +877,13 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return s.save(ctx, i)
 		}
 		if i.Settings.UnboundImplementation() {
+			// A pre-upgrade claim without a request or lead has nothing to
+			// reconcile. Keep its lane and attempt, but free the project startup slot.
+			if !rootFound && !found && i.LeadSessionID == "" && !i.DispatchAccepted {
+				i.Phase = "blocked"
+				i.Error = manualInterventionPrefix + "This item was claimed before the workflow upgrade and has no lead. Cancel it and create a new item with the intended workflow."
+				return s.save(ctx, i)
+			}
 			return false, nil
 		}
 		if i.OrchestratorID == "" {
