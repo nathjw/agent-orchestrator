@@ -10,6 +10,7 @@ export function teamHost() {
 	window.teamMessages = [];
 	const selections = { field: { model: "river", reasoningEffort: "low" }, "river-200": { model: "atlas", reasoningEffort: "default" } };
 	window.teamSelections = [];
+	window.teamPolicies = [];
 	window.finishStop = () => { lifecycle = "on_hold"; stopping = false; revision++; };
 	let answered = false, permitted = false;
 	window.teamReply = (op, args, row) => {
@@ -44,6 +45,14 @@ export function teamHost() {
 					{ kind: "artifact", label: "Survey log", reference: "survey.md" },
 					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
 				] }] };
+			case "listSessionConversationConfigOptions": return { options: [], approvalPolicy: {
+				sessionId: args.sessionId, harness: lead.harness, conversationId: args.sessionId + "-chat", providerBusy: false,
+				revision: "d".repeat(64), approvalMode: selections[args.sessionId]?.approvalMode || "auto", approvalModes: ["accept-edits", "auto"],
+			} };
+			case "setSessionConversationTurnSettings":
+				window.teamPolicies.push(args);
+				selections[args.sessionId].approvalMode = args.body.approvalMode;
+				return selections[args.sessionId];
 			case "getSessionConversationModelEffort":
 			case "changeSessionConversationModelEffort": {
 				const current = selections[args.sessionId];
@@ -139,6 +148,13 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await record("long-title", [[320, 680]]);
 	assert.equal(await chooser.evaluate(el => el.scrollWidth <= el.clientWidth), true);
 	await back();
+	if (!before) {
+		await button("More").tap();
+		await button(/Approval policy.*Approve for me/).tap();
+		await page.getByRole("dialog").getByText(/autumn field trip/).waitFor();
+		await capture("policy-long-name");
+		await back();
+	}
 	await message.fill("");
 	await views.tap();
 	await button("Summary").tap();
@@ -226,6 +242,18 @@ export async function checkTeam(context) {
 	await button(/Review permission · Check trail markers/).click();
 	await message.fill("Agent draft");
 	await button("More").tap();
+	await button(/Approval policy.*Approve for me/).tap();
+	await page.getByText(/Linux lab.*Child.*field/).waitFor();
+	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
+	await capture("policy-child");
+	await button("Apply").tap();
+	await page.getByRole("dialog").waitFor({ state: "hidden" });
+	assert.deepEqual(await page.evaluate(() => window.teamPolicies), [
+		{ sessionId: "field", body: { approvalRevision: "d".repeat(64), approvalMode: "accept-edits" } },
+	]);
+	assert.deepEqual(await page.evaluate(() => window.teamMessages), []);
+	await button("More").tap();
+	await button(/Approval policy.*Ask for approval/).waitFor();
 	await button(/Model & effort.*River.*Quick/).tap();
 	const sheet = page.getByRole("dialog", { name: "Model & effort" });
 	await sheet.getByText(/Linux lab.*Child.*field/).waitFor();
@@ -264,6 +292,7 @@ export async function checkTeam(context) {
 	assert.equal(await message.inputValue(), "Keep this lead draft");
 	await button("More").tap();
 	await button(/Model & effort.*Atlas.*Automatic/).waitFor();
+	await button(/Approval policy.*Approve for me/).waitFor();
 	await back();
 	await button(/^Choose view/).click();
 	await button("Team").click();

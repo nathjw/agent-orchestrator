@@ -22,6 +22,7 @@ type Output<K extends keyof operations> = operations[K]["responses"] extends
 	operations[K]["responses"] extends { 202: { content: { "application/json": infer T } } } ? T : never;
 
 export type Promotion = Schema["ControllersPromoteQueuedTurnRequest"];
+export type PolicyCatalog = Output<"listSessionConversationConfigOptions">;
 export type ModelEffort = Schema["ConversationModelEffortResponse"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
@@ -61,6 +62,12 @@ export type StandaloneBody = Pick<LaunchBody, "prompt" | "clientRequestId" | "ha
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
 interface FileWrites {
+	setSessionConversationTurnSettings: Path<"setSessionConversationTurnSettings"> & {
+		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "approvalMode" | "approvalRevision">>;
+	};
+	setSessionConversationConfigOption: Path<"setSessionConversationConfigOption"> & {
+		configId: "mode"; body: Required<Pick<Schema["SetConversationConfigOptionRequest"], "value" | "approvalRevision">>;
+	};
 	spawnStandalone: Upload & { scope: StandaloneScope; retained: []; body: StandaloneBody };
 	changeSessionConversationModelEffort: Path<"changeSessionConversationModelEffort"> & { body: Schema["ChangeConversationModelEffortRequest"] };
 	stageSessionAttachments: Upload & { body: Record<string, never> };
@@ -129,6 +136,7 @@ interface Reads {
 	getTaskWorkflow: Path<"getTaskWorkflow">;
 	getWorkflowRun: Path<"getWorkflowRun"> & Pick<NonNullable<operations["getWorkflowRun"]["parameters"]["query"]>, "beforeRevision" | "draftFor">;
 	getSessionMemoryContext: Path<"getSessionMemoryContext">;
+	listSessionConversationConfigOptions: Path<"listSessionConversationConfigOptions">;
 	getSessionConversationModelEffort: Path<"getSessionConversationModelEffort">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;

@@ -1,0 +1,211 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+func TestAndroidApprovalPolicy(t *testing.T) {
+	ctx := t.Context()
+	driver := newFakeConversation()
+	h := newHarnessWithConversation(t, driver)
+	desktop := domain.ConversationSettings{ApprovalMode: "auto", Model: "atlas", ReasoningEffort: "high", FastMode: true, PlanMode: true, AutoCompactWindow: "200k"}
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, desktop); err != nil {
+		t.Fatal(err)
+	}
+	read := func() chat.ApprovalPolicy {
+		view, err := h.svc.ApprovalPolicy(ctx, testSession, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	send := func(text string) domain.ConversationTurn {
+		turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn
+	}
+	first, queued := send("active"), send("queued")
+	view := read()
+	if view.Mode != "auto" || len(view.Modes) != 4 || len(view.Options) != 0 {
+		t.Fatalf("policy %+v", view)
+	}
+	change := chat.ApprovalChange{Revision: view.Revision, Value: "accept-edits"}
+	desktop.Model = "river"
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, desktop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.ApprovalPolicy(ctx, testSession, &change); !errors.Is(err, chat.ErrApprovalChanged) || h.ctrl.Settings() != desktop {
+		t.Fatalf("lost concurrent model change %+v %v", h.ctrl.Settings(), err)
+	}
+	change.Revision = read().Revision
+	if _, err := h.svc.ApprovalPolicy(ctx, testSession, &change); err != nil {
+		t.Fatal(err)
+	}
+	desktop.ApprovalMode = "accept-edits"
+	if len(driver.sentMessages()) != 1 || driver.sentMessages()[0].Settings.Approval != "auto" || read().Settings != desktop {
+		t.Fatal("changed running turn or unrelated preferences")
+	}
+	snap, err := h.st.LoadConversationSnapshot(ctx, view.ConversationID)
+	// Fast and Plan are live-only. Verify them on the actual dispatch below.
+	desktop.FastMode, desktop.PlanMode = false, false
+	if err != nil || snap.Conversation.Settings != desktop {
+		t.Fatalf("stored %+v %v", snap.Conversation.Settings, err)
+	}
+	driver.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	h.awaitTurnDispatch(t, queued.ID)
+	sent := driver.sentMessages()
+	if len(sent) != 2 || sent[1].Text != "queued" || sent[1].Settings != (ports.ChatTurnSettings{Model: "river", Effort: "high", Fast: true, Plan: true, Approval: "accept-edits"}) {
+		t.Fatalf("wrong queued dispatch %+v", sent)
+	}
+}
+
+type policyDriver struct {
+	*fakeConversation
+	options []ports.ChatConfigOption
+	changes []string
+}
+
+func (d *policyDriver) ListConfigOptions(context.Context) ([]ports.ChatConfigOption, error) {
+	return d.options, nil
+}
+func (d *policyDriver) SetConfigOption(ctx context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
+	d.changes = append(d.changes, id+"="+value.Select)
+	d.options[1].Current = value
+	return d.ListConfigOptions(ctx)
+}
+
+func TestAndroidProviderApproval(t *testing.T) {
+	ctx := t.Context()
+	driver := &policyDriver{fakeConversation: newFakeConversation(), options: []ports.ChatConfigOption{
+		{ID: "model", Type: "select", Current: ports.ChatConfigOptionValue{Select: "other"}, Choices: []ports.ChatConfigOptionChoice{{Value: "auto", PermissionMode: "auto"}}},
+	}}
+	caps := productionCaps()
+	caps[ports.ChatCapabilityConfigOptions] = true
+	driver.setCapabilities(caps)
+	h := newHarnessWithConversationAndStoreForHarness(t, driver, func(st *sqlite.Store) chat.Store { return st }, domain.HarnessClaudeCode)
+	want := domain.ConversationSettings{ApprovalMode: "auto", Model: "haiku", ReasoningEffort: "high", FastMode: true, PlanMode: true, AutoCompactWindow: "1m"}
+	if _, err := h.svc.SetTurnSettings(ctx, testSession, want); err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.svc.ApprovalPolicy(ctx, testSession, nil)
+	if err != nil || len(view.Options) != 0 || len(view.Modes) != 4 {
+		t.Fatalf("model replaced approvals %+v %v", view, err)
+	}
+	option := ports.ChatConfigOption{ID: "mode", Type: "select", Current: ports.ChatConfigOptionValue{Select: "build"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "plan"}, {Value: "build"}}}
+	driver.options = append(driver.options, option)
+	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
+	if err != nil || len(view.Options) != 0 {
+		t.Fatalf("execution mode %+v %v", view, err)
+	}
+	driver.options[1].Choices = append(option.Choices, ports.ChatConfigOptionChoice{Value: "default"}, ports.ChatConfigOptionChoice{Value: "acceptEdits"})
+	driver.options[1].Current.Select = "default"
+	caps[ports.ChatCapabilityApprovals] = false
+	driver.setCapabilities(caps)
+	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
+	if err != nil || view.Mode != "" || len(view.Modes) != 0 {
+		t.Fatalf("missing approval capability exposed a native grant %+v %v", view, err)
+	}
+	caps[ports.ChatCapabilityApprovals] = true
+	driver.setCapabilities(caps)
+	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
+	if err != nil || view.Mode != "default" || len(view.Options) != 1 || len(view.Options[0].Choices) != 2 || !slices.Contains(view.Unavailable, "auto") {
+		t.Fatalf("model restriction %+v %v", view, err)
+	}
+	for _, change := range []chat.ApprovalChange{
+		{ConfigID: "model", Value: "auto"}, {ConfigID: "mode", Value: "plan"}, {ConfigID: "mode", Value: "auto"}, {Value: "accept-edits"},
+	} {
+		change.Revision = view.Revision
+		if _, err := h.svc.ApprovalPolicy(ctx, testSession, &change); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+			t.Fatalf("accepted %+v %v", change, err)
+		}
+	}
+	change := chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "acceptEdits"}
+	if _, err := h.svc.ApprovalPolicy(ctx, testSession, &change); err != nil {
+		t.Fatal(err)
+	}
+	want.ApprovalMode = "accept-edits"
+	if !slices.Equal(driver.changes, []string{"mode=acceptEdits"}) || len(driver.sentMessages()) != 0 || h.ctrl.Settings() != want {
+		t.Fatalf("unexpected provider state %+v %+v", driver.changes, h.ctrl.Settings())
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if driver.sentMessages()[0].Settings.Approval != "accept-edits" {
+		t.Fatal("dispatch ignored provider choice")
+	}
+	view, err = h.svc.ApprovalPolicy(ctx, testSession, nil)
+	if err != nil || !view.ProviderBusy {
+		t.Fatalf("provider turn %+v %v", view, err)
+	}
+	if _, err := h.svc.ApprovalPolicy(ctx, testSession, &chat.ApprovalChange{Revision: view.Revision, ConfigID: "mode", Value: "default"}); !errors.Is(err, chat.ErrApprovalChanged) || len(driver.changes) != 1 {
+		t.Fatal("changed in-flight provider mode")
+	}
+}
+
+func TestAndroidApprovalRecipients(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	path := t.TempDir()
+	drivers := []*fakeConversation{newFakeConversation(), newFakeConversation(), newFakeConversation(), newFakeConversation()}
+	seq := &sequenceDriver{}
+	for _, d := range drivers {
+		d.providerConversationID = uuid.NewString()
+		seq.conversations = append(seq.conversations, d)
+	}
+	svc := chat.New(chat.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler), NewID: uuid.NewString, Drivers: fakeRegistry{driver: seq}})
+	defer svc.StopAll(ctx)
+	start := func(project domain.ProjectID, kind domain.SessionKind, parent domain.SessionID) domain.SessionID {
+		record, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: project, Kind: kind, TaskParentID: parent, Harness: domain.HarnessCodex,
+			Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(), Metadata: domain.SessionMetadata{WorkspacePath: path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Start(ctx, chat.StartConfig{SessionID: record.ID, Kind: kind, ProjectID: project, Harness: record.Harness, WorkspacePath: path, Permissions: "auto"}); err != nil {
+			t.Fatal(err)
+		}
+		return record.ID
+	}
+	lead := start(testProject, domain.KindWorker, "")
+	child := start(testProject, domain.KindTaskAgent, lead)
+	project := start(testProject, domain.KindOrchestrator, "")
+	standalone := start("", domain.KindWorker, "")
+	for id, value := range map[domain.SessionID]string{child: "accept-edits", standalone: "default"} {
+		view, err := svc.ApprovalPolicy(ctx, id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change := chat.ApprovalChange{Revision: view.Revision, Value: value}
+		if _, err := svc.ApprovalPolicy(ctx, lead, &change); !errors.Is(err, chat.ErrApprovalChanged) {
+			t.Fatalf("cross-recipient %v", err)
+		}
+		if _, err := svc.ApprovalPolicy(ctx, id, &change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, id := range []domain.SessionID{lead, child, project, standalone} {
+		if len(drivers[i].sentMessages()) != 0 {
+			t.Fatal("apply sent a message")
+		}
+		if _, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "next", Origin: domain.MessageOriginHuman}); err != nil {
+			t.Fatal(err)
+		}
+		if got := drivers[i].sentMessages()[0].Settings.Approval; got != []domain.PermissionMode{"auto", "accept-edits", "auto", "default"}[i] {
+			t.Fatalf("recipient %s: %s", id, got)
+		}
+	}
+}

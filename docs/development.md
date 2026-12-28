@@ -732,6 +732,26 @@ delivery, and `--team` for independent lead and child choices. The
 `TestAndroidPlanModelEffort` tests check provider dispatch without a live
 account.
 
+**More → Approval policy** shows the confirmed policy for the selected
+conversation. Apply changes native settings from the next dispatch, including
+an already queued reply. Provider permission selectors change the session
+immediately and require an idle turn. Reviewers have fixed permissions.
+Pending one-off decisions stay on their own cards.
+
+Android reads `conversation/config-options?approvalPolicy=true`. The guarded
+response includes a revision and only mapped permission choices. Kotlin
+rechecks the offer before sending one PATCH to `conversation/config-options/mode`
+or `conversation/settings`. Both require `approvalRevision` for this flow.
+Under the dispatch and settings locks the daemon checks the current recipient,
+model, settings and provider options. The client reads back the result even
+when an acknowledgement was lost. Older hosts without a scoped response
+remain read-only for this action.
+
+Use `--chat`, `--team` and `--general` for the browser journeys. With the
+debug APK and `AO_ANDROID_FIXTURE` prepared as for pairing, run
+`bash android/emulator-smoke.sh policy` for the focused WebView test. The
+pairing suite also checks the selection through the second authenticated device.
+
 While messages wait above the reply field, tap the count for the full queue.
 **Steer** promotes the first queued reply into the running turn. For a later
 reply, **Steer through message N** shows the recipient and the whole prefix

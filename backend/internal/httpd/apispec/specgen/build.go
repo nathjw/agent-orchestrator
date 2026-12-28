@@ -346,6 +346,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersChangeConversationModelEffortRequest":      "ChangeConversationModelEffortRequest",
 	"ControllersConversationModelsResponse":                "ConversationModelsResponse",
 	"ControllersConversationModelResponse":                 "ConversationModelResponse",
+	"ControllersConversationApprovalPolicy":                "ConversationApprovalPolicy",
+	"ControllersConversationApprovalLimits":                "ConversationApprovalLimits",
 	"ControllersConversationConfigOptionsResponse":         "ConversationConfigOptionsResponse",
 	"ControllersConversationConfigOptionResponse":          "ConversationConfigOptionResponse",
 	"ControllersConversationConfigChoiceResponse":          "ConversationConfigChoiceResponse",
@@ -1226,6 +1228,10 @@ type renderSourceQuery struct {
 	Source *string `query:"source,omitempty" enum:"1" description:"Set to 1 to read the page as the agent wrote it: the stored bytes as text/plain, without the theme bootstrap."`
 }
 
+type approvalPolicyQuery struct {
+	ApprovalPolicy *bool `query:"approvalPolicy,omitempty" description:"Return only the effective approval policy, its revision and mapped permission choices."`
+}
+
 type conversationSnapshotQuery struct {
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
@@ -1717,7 +1723,7 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/config-options", id: "listSessionConversationConfigOptions", tag: "conversations",
 			summary:    "List the live session controls the provider advertises",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, approvalPolicyQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ConversationConfigOptionsResponse{}},
 				{http.StatusNotFound, envelope.APIError{}},

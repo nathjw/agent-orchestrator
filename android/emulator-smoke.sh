@@ -6,9 +6,9 @@ workspace=$PWD
 cd "$(dirname "$0")"
 suite=${1-all}
 case "$suite" in
-  all|pairing|adaptive) ;;
+  all|pairing|adaptive|policy) ;;
   upgrade) : "${AO_ANDROID_CANDIDATES:?Set AO_ANDROID_CANDIDATES for the upgrade suite}" ;;
-  *) echo "Usage: $0 [all|pairing|upgrade|adaptive] [build-command ...]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [all|pairing|upgrade|adaptive|policy] [build-command ...]" >&2; exit 2 ;;
 esac
 # sdkmanager installs adb here, but the runner may omit it from PATH.
 export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
@@ -59,6 +59,11 @@ phase() {
   fi
   return "$result"
 }
+if [[ $suite == policy ]]; then
+  phase install 120 bash smoke.sh
+  phase policy 180 python3 -u pairing-smoke.py --policy
+  exit 0
+fi
 if [[ $suite == all || $suite == pairing ]]; then
   phase install 120 bash smoke.sh
   phase pairing 240 python3 pairing-smoke.py

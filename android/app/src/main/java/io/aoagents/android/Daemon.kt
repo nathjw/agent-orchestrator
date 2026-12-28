@@ -124,6 +124,13 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
     fun execute(host: Host, operation: Operation, previews: Previews? = null,
         html: RandomAccessFile? = null, emit: (Map<String, Any>) -> Unit): Map<String, Any> {
         if (operation.url.newBuilder().encodedPath("/").query(null).build() != url) fail(Status.IDENTITY)
+        val approval = operation.approval
+        if (approval?.change != null) {
+            val read = Operation.from(url, "listSessionConversationConfigOptions", mapOf("sessionId" to approval.session))
+            val current = Daemon(url, work).use { it.execute(host, read, emit = emit) }
+            if (current["status"] != 200) return current
+            approval.check(current["body"] as Map<*, *>)
+        }
         verify(host.identity)
         val requestId = java.util.UUID.randomUUID().toString()
         val request = Request.Builder().url(operation.url)
@@ -139,7 +146,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
             val body = it.toRequestBody("application/json".toMediaType())
             when {
-                operation.patchModelEffort -> request.patch(body)
+                operation.patchSettings -> request.patch(body)
                 operation.put -> request.put(body)
                 else -> request.post(body)
             }
@@ -194,6 +201,8 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
                 null
             }
             if (body == null && response.isSuccessful) fail(Status.INCOMPATIBLE)
+            if (response.isSuccessful && approval != null && approval.change?.containsKey("approvalMode") != true)
+                ApprovalScope(approval.session).check(requireNotNull(body))
             return mapOf("status" to status, "body" to (body ?: emptyMap<String, Any>()),
                 "requestId" to (body?.get("requestId") as? String ?: requestId))
         }

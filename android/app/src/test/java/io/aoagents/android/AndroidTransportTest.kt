@@ -399,6 +399,16 @@ class AndroidTransportTest {
                 assertEquals("river", (next("602")["body"] as Map<*, *>)["model"])
                 send("603", "changeSessionConversationModelEffort", pick)
                 assertEquals(409.0, next("603")["status"])
+                send("604", "listSessionConversationConfigOptions", thread)
+                val policy = (next("604")["body"] as Map<*, *>)["approvalPolicy"] as Map<*, *>
+                assertEquals("auto", policy["approvalMode"])
+                val changePolicy = thread + ("body" to mapOf("approvalRevision" to policy["revision"], "approvalMode" to "accept-edits"))
+                send("605", "setSessionConversationTurnSettings", changePolicy)
+                val settings = next("605")["body"] as Map<*, *>
+                assertEquals("river", settings["model"])
+                assertEquals("accept-edits", settings["approvalMode"])
+                send("606", "setSessionConversationTurnSettings", changePolicy)
+                assertEquals("STALE", next("606")["failure"])
                 val message = thread + mapOf("text" to "Check the north route", "clientMessageId" to "phone")
                 send("20", "sendSessionConversationMessage", message)
                 assertEquals(202.0, next("20")["status"])

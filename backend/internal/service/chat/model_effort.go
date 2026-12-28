@@ -48,16 +48,10 @@ func (s *Service) ModelEffort(ctx context.Context, id domain.SessionID, change *
 	if err != nil || change == nil {
 		return view, err
 	}
-	latest, err := s.requireChatSession(ctx, id)
-	if err != nil {
-		return ModelEffort{}, err
-	}
-	if change.Revision != view.Revision || s.archiveIntakeFenced(id) || latest.HibernatedAt != nil ||
-		latest.IsTerminated || latest.Harness != record.Harness || !latest.CreatedAt.Equal(record.CreatedAt) ||
-		latest.Metadata.ControllerGeneration != c.Generation() {
+	if change.Revision != view.Revision {
 		return ModelEffort{}, ErrModelEffortChanged
 	}
-	if err := c.taskAgentExecutionAllowed(ctx); err != nil {
+	if err := s.checkSettingsOwner(ctx, c, record); err != nil {
 		return ModelEffort{}, err
 	}
 	if err := s.applyModelEffort(ctx, c, record, view, *change); err != nil {
@@ -147,13 +141,7 @@ func (c *Controller) modelEffort(ctx context.Context, rec domain.SessionRecord) 
 		}
 		view.Models = models
 	}
-	c.mu.Lock()
-	unavailable := c.accountRevision != account || c.handoff != controllerHandoffNone || rec.IsTerminated ||
-		rec.ProvisionState.IsProvisioning() || rec.Harness != c.harness ||
-		(c.state != ports.ChatControllerReady && c.state != ports.ChatControllerBusy) ||
-		c.threadState.Status == domain.ThreadStatusClosed || c.threadState.ArchivedAt != nil || c.threadState.ClosedAt != nil
-	c.mu.Unlock()
-	if unavailable {
+	if !c.settingsReady(rec, account) {
 		return ModelEffort{}, ErrNoController
 	}
 	// Bind the reviewed choices, without including unrelated Desktop
@@ -248,4 +236,30 @@ func (s *Service) applyModelEffort(ctx context.Context, c *Controller, rec domai
 	}
 	s.persistPickedModel(rec.ID, previous, next)
 	return nil
+}
+
+// Both live pickers hold sendMu and configMu through this check and commit.
+func (s *Service) checkSettingsOwner(ctx context.Context, c *Controller, record domain.SessionRecord) error {
+	id := record.ID
+	latest, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if s.archiveIntakeFenced(id) || latest.HibernatedAt != nil ||
+		latest.IsTerminated || latest.TaskParentID != record.TaskParentID || latest.ProjectID != record.ProjectID ||
+		latest.TaskType != record.TaskType || latest.Harness != record.Harness || !latest.CreatedAt.Equal(record.CreatedAt) ||
+		latest.Metadata.ControllerGeneration != c.Generation() {
+		return ErrModelEffortChanged
+	}
+	return c.taskAgentExecutionAllowed(ctx)
+}
+
+func (c *Controller) settingsReady(rec domain.SessionRecord, account uint64) bool {
+	c.mu.Lock()
+	unavailable := c.accountRevision != account || c.handoff != controllerHandoffNone || rec.IsTerminated ||
+		rec.ProvisionState.IsProvisioning() || rec.Harness != c.harness ||
+		(c.state != ports.ChatControllerReady && c.state != ports.ChatControllerBusy) ||
+		c.threadState.Status == domain.ThreadStatusClosed || c.threadState.ArchivedAt != nil || c.threadState.ClosedAt != nil
+	c.mu.Unlock()
+	return !unavailable
 }

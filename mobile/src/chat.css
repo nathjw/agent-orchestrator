@@ -209,3 +209,21 @@
 .empty-chats p { color: var(--muted-foreground); }
 .chat-start { flex: 1; min-height: 0; overflow-y: auto; }
 .chat-start:empty { padding: 0; }
+
+.policy-options label {
+	position: relative; display: flex; gap: .625rem; align-items: center; min-height: 48px;
+	padding: .625rem; border-radius: var(--radius); cursor: pointer; overflow-wrap: anywhere;
+}
+.policy-options span { flex: 1; }
+.policy-options input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.policy-options small { display: block; margin-top: .125rem; font-size: .875rem; }
+.policy-options .warning, .policy-options .warning small { color: var(--red); }
+.policy-options label:has(:focus-visible) { outline: 2px solid var(--blue); }
+.policy-options label:has(:checked) { background: var(--selected); }
+.policy-options label:has(:disabled) { cursor: default; }
+.policy-recipient { overflow-wrap: anywhere; }
+.policy-project { border-top: 1px solid var(--border); padding-top: var(--pad); }
+@media (max-width: 540px) {
+	.sheet.small:has(.policy-recipient) { align-items: end; padding: 0; }
+	.sheet.small:has(.policy-recipient) .sheet-content { width: 100%; border-radius: var(--radius) var(--radius) 0 0; }
+}

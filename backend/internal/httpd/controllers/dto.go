@@ -3406,7 +3406,27 @@ type ConversationModelsResponse struct {
 // configuration catalog. Clients replace their cached list after a mutation:
 // model changes can add or remove dependent controls.
 type ConversationConfigOptionsResponse struct {
-	Options []ConversationConfigOptionResponse `json:"options"`
+	ApprovalPolicy *ConversationApprovalPolicy        `json:"approvalPolicy,omitempty"`
+	Options        []ConversationConfigOptionResponse `json:"options"`
+}
+
+// ConversationApprovalPolicy is available only on a scoped config-options read.
+type ConversationApprovalPolicy struct {
+	SessionID          string                      `json:"sessionId"`
+	ConversationID     string                      `json:"conversationId"`
+	ActiveBranchID     string                      `json:"activeBranchId,omitempty"`
+	Harness            string                      `json:"harness"`
+	Revision           string                      `json:"revision"`
+	ApprovalMode       domain.PermissionMode       `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	ApprovalModes      []domain.PermissionMode     `json:"approvalModes"`
+	ApprovalModeLimits *ConversationApprovalLimits `json:"approvalModeLimits,omitempty"`
+	ProviderBusy       bool                        `json:"providerBusy"`
+}
+
+type ConversationApprovalLimits struct {
+	Model       string                  `json:"model"`
+	Requested   domain.PermissionMode   `json:"requested,omitempty"`
+	Unavailable []domain.PermissionMode `json:"unavailable"`
 }
 
 // ConversationConfigOptionResponse is one provider-advertised session control.
@@ -3434,8 +3454,10 @@ type ConversationConfigChoiceResponse struct {
 // SetConversationConfigOptionRequest selects one provider-advertised value.
 // Selects use Value; booleans use Enabled. Exactly one must be present.
 type SetConversationConfigOptionRequest struct {
-	Value   string `json:"value,omitempty"`
-	Enabled *bool  `json:"enabled,omitempty"`
+	// Only for a guarded approval change. Omit for ordinary settings.
+	ApprovalRevision *string `json:"approvalRevision,omitempty"`
+	Value            string  `json:"value,omitempty"`
+	Enabled          *bool   `json:"enabled,omitempty"`
 }
 
 // ConversationModelResponse is one model the provider offers.
@@ -3503,9 +3525,11 @@ type ChangeConversationModelEffortRequest struct {
 // Every field is optional and an empty value means "use the provider's default",
 // so clearing a choice and never making one are the same thing.
 type ConversationTurnSettingsPayload struct {
-	Model           string `json:"model,omitempty"`
-	ReasoningEffort string `json:"reasoningEffort,omitempty"`
-	ApprovalMode    string `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
+	// Only for a guarded approval change. Omit for ordinary settings.
+	ApprovalRevision *string `json:"approvalRevision,omitempty"`
+	Model            string  `json:"model,omitempty"`
+	ReasoningEffort  string  `json:"reasoningEffort,omitempty"`
+	ApprovalMode     string  `json:"approvalMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
 	// The rest are described on domain.ConversationSettings.
 	FastMode          bool   `json:"fastMode,omitempty"`
 	PlanMode          bool   `json:"planMode,omitempty"`

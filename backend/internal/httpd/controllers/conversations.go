@@ -565,6 +565,10 @@ func (c *ConversationsController) configOptions(w http.ResponseWriter, r *http.R
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/config-options")
 		return
 	}
+	if r.URL.Query().Get("approvalPolicy") == "true" {
+		c.approvalPolicy(w, r, nil)
+		return
+	}
 	options, err := c.Svc.ConfigOptions(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
 	if err != nil {
 		if errors.Is(err, chatsvc.ErrConfigOptionsUnsupported) {
@@ -577,6 +581,48 @@ func (c *ConversationsController) configOptions(w http.ResponseWriter, r *http.R
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, configOptionsPayload(options))
+}
+
+func (c *ConversationsController) approvalPolicy(w http.ResponseWriter, r *http.Request, change *chatsvc.ApprovalChange) {
+	svc, ok := c.Svc.(interface {
+		ApprovalPolicy(context.Context, domain.SessionID, *chatsvc.ApprovalChange) (chatsvc.ApprovalPolicy, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	if change != nil && (len(change.Revision) != 64 || change.Value == "" || change.ConfigID != "" && change.ConfigID != "mode") {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_INVALID", "provide a reviewed approval choice", nil)
+		return
+	}
+	id := chi.URLParam(r, "sessionId")
+	view, err := svc.ApprovalPolicy(r.Context(), domain.SessionID(id), change)
+	if errors.Is(err, chatsvc.ErrReviewerPermissionsFixed) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_REVIEW_PERMISSIONS_FIXED", err.Error(), nil)
+		return
+	}
+	if errors.Is(err, chatsvc.ErrApprovalChanged) || errors.Is(err, chatsvc.ErrModelEffortChanged) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_APPROVAL_CHANGED", chatsvc.ErrApprovalChanged.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	if change != nil && change.ConfigID == "" {
+		envelope.WriteJSON(w, http.StatusOK, turnSettingsPayload(view.Settings))
+		return
+	}
+	payload := configOptionsPayload(view.Options)
+	payload.ApprovalPolicy = &ConversationApprovalPolicy{
+		SessionID: id, ConversationID: view.ConversationID, ActiveBranchID: view.ActiveBranchID,
+		Revision: view.Revision, Harness: string(view.Harness), ApprovalMode: view.Mode,
+		ApprovalModes: append([]domain.PermissionMode{}, view.Modes...), ProviderBusy: view.ProviderBusy,
+	}
+	if len(view.Unavailable) != 0 {
+		payload.ApprovalPolicy.ApprovalModeLimits = &ConversationApprovalLimits{Model: view.Model, Requested: view.Settings.ApprovalMode, Unavailable: view.Unavailable}
+	}
+	envelope.WriteJSON(w, http.StatusOK, payload)
 }
 
 // setConfigOption applies one advertised provider value and returns the complete
@@ -595,6 +641,10 @@ func (c *ConversationsController) setConfigOption(w http.ResponseWriter, r *http
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
 			"CHAT_CONFIG_OPTION_VALUE_REQUIRED",
 			"provide exactly one of value or enabled", nil)
+		return
+	}
+	if req.ApprovalRevision != nil {
+		c.approvalPolicy(w, r, &chatsvc.ApprovalChange{Revision: *req.ApprovalRevision, ConfigID: chi.URLParam(r, "configId"), Value: req.Value})
 		return
 	}
 	options, err := c.Svc.SetConfigOption(
@@ -910,6 +960,14 @@ func (c *ConversationsController) setSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	if req.ApprovalRevision != nil {
+		if req.Model != "" || req.ReasoningEffort != "" || req.PlanMode || req.FastMode || req.AutoCompactWindow != "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_INVALID", "choose only the approval policy", nil)
+			return
+		}
+		c.approvalPolicy(w, r, &chatsvc.ApprovalChange{Revision: *req.ApprovalRevision, Value: req.ApprovalMode})
+		return
+	}
 	settings, err := c.Svc.SetTurnSettings(r.Context(),
 		domain.SessionID(chi.URLParam(r, "sessionId")), domain.ConversationSettings{
 			Model:           req.Model,
