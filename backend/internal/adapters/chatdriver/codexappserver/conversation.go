@@ -403,7 +403,13 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 			mode = "plan"
 		}
 		settings := map[string]any{"model": model, "developer_instructions": nil}
-		if effort := cmp.Or(msg.Settings.Effort, c.threadEffort); effort != "" {
+		// The thread's effort belongs to its original model. A different
+		// model may not offer that level, or may have no reasoning control.
+		effort := msg.Settings.Effort
+		if effort == "" && model == c.threadModel {
+			effort = c.threadEffort
+		}
+		if effort != "" {
 			settings["reasoning_effort"] = effort
 		}
 		params["collaborationMode"] = map[string]any{"mode": mode, "settings": settings}

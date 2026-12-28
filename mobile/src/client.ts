@@ -22,6 +22,7 @@ type Output<K extends keyof operations> = operations[K]["responses"] extends
 	operations[K]["responses"] extends { 202: { content: { "application/json": infer T } } } ? T : never;
 
 export type Promotion = Schema["ControllersPromoteQueuedTurnRequest"];
+export type ModelEffort = Schema["ConversationModelEffortResponse"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type Session = Schema["ControllersSessionView"];
@@ -54,6 +55,7 @@ export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" |
 	Pick<Schema["SpawnSessionRequest"], "displayName" | "taskGroup" | "accountId" | "model" | "effort" | "maxCostUsd" |
 		"requestedOutput" | "expectedDefaultAccountId" | "workflowReaderKey" | "workflowRef" | "workflowPublisher" | "workflowPanelKey"> & { taskType: "implementation" | "planning" };
 interface FileWrites {
+	changeSessionConversationModelEffort: Path<"changeSessionConversationModelEffort"> & { body: Schema["ChangeConversationModelEffortRequest"] };
 	stageSessionAttachments: Upload & { body: Record<string, never> };
 	spawnSession: Upload & { body: LaunchBody };
 	sendSessionConversationMessage: Path<"sendSessionConversationMessage"> &
@@ -113,6 +115,7 @@ interface Reads {
 	getTaskWorkflow: Path<"getTaskWorkflow">;
 	getWorkflowRun: Path<"getWorkflowRun"> & Pick<NonNullable<operations["getWorkflowRun"]["parameters"]["query"]>, "beforeRevision" | "draftFor">;
 	getSessionMemoryContext: Path<"getSessionMemoryContext">;
+	getSessionConversationModelEffort: Path<"getSessionConversationModelEffort">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };

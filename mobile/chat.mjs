@@ -59,7 +59,21 @@ export function chatHost(screens) {
 		}
 		last.streaming = true;
 	};
+	const settings = { model: "atlas", reasoningEffort: "high" };
+	window.modelWrites = [];
 	window.chatReply = (op, args) => {
+		if (op === "getSessionConversationModelEffort" || op === "changeSessionConversationModelEffort") {
+			if (args.body) {
+				window.modelWrites.push(args);
+				Object.assign(settings, args.body);
+				if (window.dropAcknowledgement) return {};
+			}
+			return { conversationId: "field", revision: "a".repeat(64), ...settings, options: [], models: [
+				{ id: "atlas", displayName: "Atlas", default: true, efforts: ["low", "high"] },
+				{ id: "nimbus", displayName: "Nimbus", efforts: ["medium", "deep"] },
+				{ id: "river", displayName: "River " + "long ".repeat(24) },
+			] };
+		}
 		if (op === "getSessionConversation") {
 			if (window.timePage) return window.timePage(args);
 			if (window.stepPage) return window.stepPage(args);
@@ -79,7 +93,7 @@ export function chatHost(screens) {
 			const before = args.beforeSequence ? args.beforeSequence - 1 : messages.length;
 			const page = messages.slice(Math.max(0, before - 12), before);
 			return { sessionId: args.sessionId, conversationId: "field", mode: "chat", turns: [settled, turn, ...waiting],
-				capabilities: ["steer"], controller: turn.state === "running" ? "busy" : "ready",
+				settings, capabilities: ["steer", "models"], controller: turn.state === "running" ? "busy" : "ready",
 				messages: page.filter(m => m.kind === "message"), activities: page.filter(m => m.kind === "activity"),
 				oldestSequence: page[0].sequence, latestSequence: messages.length,
 				hasMoreBefore: page[0].sequence > 1 };
@@ -123,12 +137,106 @@ export function chatHost(screens) {
 	};
 }
 
+async function checkModelEffort({ page, button, before, capture, back, editor }) {
+	const resize = async (width, height, scale = 1) => {
+		await page.setViewportSize({ width, height });
+		await page.evaluate(metrics => {
+			window.aoWindow = metrics;
+			window.dispatchEvent(new Event("ao-window"));
+		}, { scale, ime: height < 500 });
+		await settle(page);
+	};
+	const dialog = page.getByRole("dialog", { name: "Model & effort" });
+	const model = dialog.getByRole("combobox", { name: "Model" });
+	const effort = dialog.getByRole("combobox", { name: "Effort" });
+	const menu = button(/^Model & effort/);
+	const pane = page.getByRole("region", { name: "Conversation" });
+	await resize(351, 758);
+	await editor.press("End");
+	await editor.press("Shift+ArrowLeft");
+	const selection = () => editor.evaluate(el => [el.value, el.selectionStart, el.selectionEnd]);
+	const saved = await selection();
+	await pane.hover();
+	await page.mouse.wheel(0, -185);
+	await settle(page);
+	const top = await pane.evaluate(el => el.scrollTop);
+	await button("More").tap();
+	if (!before) await button(/Model & effort.*Atlas.*High/).waitFor();
+	await capture("model-menu-" + (before ? "before" : "after"));
+	if (before) { await back(); return; }
+	await menu.tap();
+	await dialog.getByText(/Linux lab.*river-200/).waitFor();
+	await reach(model, effort, button("Cancel"), button("Apply"));
+	await capture("model-cover");
+	await model.press("End");
+	assert.ok(await effort.isDisabled());
+	await model.press("ArrowUp");
+	assert.equal(await effort.inputValue(), "");
+	assert.equal(await effort.getByText("High").count(), 0);
+	await effort.press("End");
+	await resize(692, 716);
+	await capture("model-inner");
+	assert.equal(await model.inputValue(), "nimbus");
+	assert.equal(await effort.inputValue(), "deep");
+	await button("Cancel").tap();
+	assert.deepEqual(await page.evaluate(() => window.modelWrites), []);
+	await resize(351, 758);
+	await settle(page);
+	assert.deepEqual(await selection(), saved);
+	assert.ok(Math.abs(await pane.evaluate(el => el.scrollTop) - top) <= 2);
+	await button("More").tap();
+	await menu.tap();
+	await model.selectOption("nimbus");
+	await effort.selectOption("deep");
+	await button("Apply").tap();
+	await dialog.waitFor({ state: "hidden" });
+	assert.deepEqual(await selection(), saved);
+	assert.deepEqual(await page.evaluate(() => window.modelWrites), [
+		{ sessionId: "river-200", body: { revision: "a".repeat(64), model: "nimbus", reasoningEffort: "deep" } },
+	]);
+	await button("More").tap();
+	await button(/Model & effort.*Nimbus.*Deep/).tap();
+	await page.evaluate(() => { window.dropAcknowledgement = true; });
+	await effort.selectOption("medium");
+	await button("Apply").tap();
+	await dialog.getByText(/unconfirmed.*Nimbus.*Medium/).waitFor();
+	await capture("model-reconciled");
+	await back();
+	await button("More").tap();
+	await button("Appearance").tap();
+	await page.getByLabel("Light").check();
+	await back();
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await button("More").tap();
+	await menu.tap();
+	for (const [width, height] of [[351, 425], [692, 457]]) {
+		await resize(width, height, 1.4);
+		const apply = await button("Apply").boundingBox(), cancel = await button("Cancel").boundingBox();
+		assert.equal(apply.y, cancel.y);
+		assert.ok(apply.y + apply.height <= height);
+		await model.focus();
+		await effort.press("Tab");
+		await dialog.locator(".sheet-body").hover();
+		await page.mouse.wheel(0, 280);
+		await settle(page);
+		assert.ok(await dialog.evaluate(el => [...el.querySelectorAll("select,button")].every(b =>
+			b.offsetHeight >= 48 && b.offsetWidth >= 48) && el.scrollWidth <= el.clientWidth));
+		await capture("model-large-" + width);
+	}
+	await back();
+	await resize(351, 758);
+	assert.deepEqual(await selection(), saved);
+	assert.equal(await page.evaluate(() => window.modelWrites.length), 2);
+}
+
 export async function checkChat({ page, button, before, capture, back, cover, unfold }) {
 	await button(/River Atlas/).click();
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();
 	const editor = page.getByRole("textbox", { name: /^Message / });
 	await editor.fill("Use the bridge and keep the ford marked closed.");
+	await checkModelEffort({ page, button, before, capture, back, editor });
+	await cover();
 	if (before) {
 		await capture("before-compact");
 		await unfold();
@@ -286,7 +394,18 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.equal(await page.locator(".quoted blockquote").textContent(), "northern footbridge");
 	await back();
 	await button("Attach files").click();
+	await button(/2 files/).waitFor();
+	await button("More").tap();
+	await button(/Model & effort.*Atlas.*High/).tap();
+	await page.getByRole("combobox", { name: "Effort" }).selectOption("low");
+	await button("Apply").tap();
+	await page.getByRole("dialog", { name: "Model & effort" }).waitFor({ state: "hidden" });
+	// The paired host reconciles before the draft can be queued with new settings.
+	await page.locator(".reply .chat-arrow:enabled").waitFor();
+	assert.deepEqual(await page.evaluate(() => window.modelWrites.map(w => w.body)), [{ revision: "a".repeat(64), reasoningEffort: "low" }]);
+	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
 	await button(/2 files/).click();
+	assert.equal(await page.locator(".quoted blockquote").textContent(), "northern footbridge");
 	await button(/Preview Field report/).waitFor();
 	await capture("chat-included");
 	await back();

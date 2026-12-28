@@ -3475,6 +3475,26 @@ type ConversationSkillResponse struct {
 	Source string `json:"source,omitempty"`
 }
 
+// ConversationModelEffortResponse binds the current selectors to one live conversation.
+type ConversationModelEffortResponse struct {
+	ConversationID  string                             `json:"conversationId"`
+	ActiveBranchID  string                             `json:"activeBranchId,omitempty"`
+	Revision        string                             `json:"revision"`
+	Model           string                             `json:"model"`
+	ReasoningEffort string                             `json:"reasoningEffort"`
+	Models          []ConversationModelResponse        `json:"models"`
+	Options         []ConversationConfigOptionResponse `json:"options"`
+	FixedModel      bool                               `json:"fixedModel"`
+}
+
+// ChangeConversationModelEffortRequest leaves omitted selections alone.
+// Empty strings explicitly restore native defaults where available.
+type ChangeConversationModelEffortRequest struct {
+	Revision        string  `json:"revision"`
+	Model           *string `json:"model,omitempty"`
+	ReasoningEffort *string `json:"reasoningEffort,omitempty"`
+}
+
 // ConversationTurnSettingsPayload is the provider choices for the next turn. It is
 // both the request body for changing them and the echo of what is now stored.
 //

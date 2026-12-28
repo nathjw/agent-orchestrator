@@ -546,6 +546,22 @@ reply**. Enter inserts a newline. Ctrl+Enter or Command+Enter submits an ordinar
 message, which can queue behind a running turn. While offline you can keep
 editing. Reconnecting never submits a draft.
 
+**More → Model & effort** reads the active conversation’s live choices.
+The paired GET and PATCH use `conversation/model-effort`. Older hosts can
+still send messages. Never fall back to PATCH `conversation/settings` for a
+partial edit because it replaces omitted fields. The daemon checks the
+reviewed revision under the controller’s settings lock and applies only
+supported selections. A provider-owned model may rebuild its effort menu,
+so apply that model first and review the new effort choices. The current
+reply keeps its settings. The next dispatch can be a message already in
+the queue. Reconnecting only reads the current selections.
+
+Use `--chat` for model changes, fold, draft selection and unconfirmed
+delivery, and `--team` for independent lead and child choices. The
+`TestAndroidModelEffort`, `TestAndroidProviderModelEffort` and
+`TestAndroidPlanModelEffort` tests check provider dispatch without a live
+account.
+
 While messages wait above the reply field, tap the count for the full queue.
 **Steer** promotes the first queued reply into the running turn. For a later
 reply, **Steer through message N** shows the recipient and the whole prefix

@@ -14,6 +14,7 @@ import { acceptsMessages, activeTurn, canQuote, canReply, checkDestination, iden
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
+import { ModelEffortMenu } from "./ModelEffort";
 import { HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
 import { Confirmation, PortalSheets, Sheet } from "./Surface";
@@ -277,6 +278,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		</article>;
 	}
 	return <>
+		<ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>

@@ -116,3 +116,32 @@ func TestCodexColdResumeStatesPlanModeOnTheNextTurn(t *testing.T) {
 		t.Fatalf("Plan=false after a cold resume did not clear a persisted plan mode: %s", request.Params)
 	}
 }
+
+func TestAndroidPlanModelEffort(t *testing.T) {
+	d, srv := newTestDriver(t)
+	srv.reply("thread/start", `{"thread":{"id":"thread-1"},"model":"atlas","reasoningEffort":"high","cwd":"/tmp/ws"}`)
+	conv, err := d.Start(t.Context(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.Close() }()
+	_, err = conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "plan", Settings: ports.ChatTurnSettings{Model: "plain", Plan: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := srv.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+	var params struct {
+		Model, Effort     string
+		CollaborationMode struct {
+			Mode     string
+			Settings map[string]any
+		}
+	}
+	if err := json.Unmarshal(frame.Params, &params); err != nil {
+		t.Fatal(err)
+	}
+	mode := params.CollaborationMode
+	if params.Model != "plain" || params.Effort != "" || mode.Mode != "plan" || mode.Settings["model"] != "plain" || mode.Settings["reasoning_effort"] != nil {
+		t.Fatalf("unexpected next turn: %+v", params)
+	}
+}

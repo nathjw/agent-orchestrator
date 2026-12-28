@@ -10887,6 +10887,113 @@ paths:
         session's agent
       tags:
       - conversations
+  /api/v1/sessions/{sessionId}/conversation/model-effort:
+    get:
+      operationId: getSessionConversationModelEffort
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationModelEffortResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read live chat model and effort choices
+      tags:
+      - conversations
+    patch:
+      operationId: changeSessionConversationModelEffort
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeConversationModelEffortRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationModelEffortResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Change a reviewed model or effort for the next chat dispatch
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/conversation/models:
     get:
       operationId: listSessionConversationModels
@@ -20193,6 +20300,21 @@ components:
       - ok
       - sessionId
       type: object
+    ChangeConversationModelEffortRequest:
+      properties:
+        model:
+          type:
+          - "null"
+          - string
+        reasoningEffort:
+          type:
+          - "null"
+          - string
+        revision:
+          type: string
+      required:
+      - revision
+      type: object
     ChangePRStateRequest:
       properties:
         action:
@@ -22856,6 +22978,37 @@ components:
       - editAvailable
       - streaming
       - createdAt
+      type: object
+    ConversationModelEffortResponse:
+      properties:
+        activeBranchId:
+          type: string
+        conversationId:
+          type: string
+        fixedModel:
+          type: boolean
+        model:
+          type: string
+        models:
+          items:
+            $ref: '#/components/schemas/ConversationModelResponse'
+          type: array
+        options:
+          items:
+            $ref: '#/components/schemas/ConversationConfigOptionResponse'
+          type: array
+        reasoningEffort:
+          type: string
+        revision:
+          type: string
+      required:
+      - conversationId
+      - revision
+      - model
+      - reasoningEffort
+      - models
+      - options
+      - fixedModel
       type: object
     ConversationModelReroutePayload:
       properties:

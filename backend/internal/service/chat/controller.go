@@ -328,7 +328,8 @@ type Controller struct {
 	// auth mode and plan but never a credential demand, a thread-status report says
 	// nothing about archiving, and MCP servers are announced one at a time. Writing
 	// each report straight through would make every field blank the one before it.
-	threadState domain.ConversationThreadState
+	threadState     domain.ConversationThreadState
+	accountRevision uint64
 	// usage is merged in memory because providers may split context occupancy and
 	// cumulative accounting across separate events. Writing either half as a full
 	// replacement erases the other half and turns a percentage meter into a bare
@@ -3795,6 +3796,9 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			}, now)
 
 	case ports.ChatEventAccountChanged:
+		c.mu.Lock()
+		c.accountRevision++
+		c.mu.Unlock()
 		if event.Account == nil {
 			return nil
 		}
