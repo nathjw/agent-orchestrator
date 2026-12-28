@@ -34,6 +34,13 @@ export function HeaderScope({ active, children }: { active: boolean; children: R
 	return <SlotsContext.Provider value={active ? slots : null}>{children}</SlotsContext.Provider>;
 }
 
+// The conversation contributes the first action even when its parent
+// screen also contributes task actions. Read choices only while visible.
+export function useChatMenu() {
+	const slots = useContext(SlotsContext);
+	return { target: slots?.more?.firstElementChild, host: slots?.host, close: slots?.choose };
+}
+
 export function HeaderOptions({ children, more = false }: { children: ReactNode; more?: boolean }) {
 	const slots = useContext(SlotsContext);
 	const target = more ? slots?.more : slots?.views;
@@ -162,7 +169,7 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 				if ((event.target as Element).closest("button:enabled")) choose(undefined);
 			}}>
 				{panel === "Menu" ? drawer : <>
-					<div ref={setOptions} className="panel-options" />
+					<div ref={setOptions} className="panel-options"><div /></div>
 					{panel === "Views" && host && <small>{project} · {host.label} · {connection(host)}<br />{host.address}</small>}
 					{panel === "More" && <>{more}<button className="ghost" onClick={() => showAppearance(true)}>Appearance</button></>}
 				</>}

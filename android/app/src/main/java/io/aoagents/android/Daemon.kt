@@ -136,7 +136,11 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         operation.post?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
             val body = it.toRequestBody("application/json".toMediaType())
-            if (operation.put) request.put(body) else request.post(body)
+            when {
+                operation.patchModelEffort -> request.patch(body)
+                operation.put -> request.put(body)
+                else -> request.post(body)
+            }
         }
         operation.upload?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)

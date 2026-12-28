@@ -2986,12 +2986,17 @@ func (s *Service) SetConfigOption(
 		return nil, err
 	}
 	defer release()
+	controller.configMu.Lock()
+	defer controller.configMu.Unlock()
+	return s.setConfigOptionLocked(ctx, record, controller, configID, value, false)
+}
+
+func (s *Service) setConfigOptionLocked(ctx context.Context, record domain.SessionRecord, controller *Controller, configID string, value ports.ChatConfigOptionValue, modelEffortOnly bool) ([]ports.ChatConfigOption, error) {
+	id := record.ID
 	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
 	if !ok {
 		return nil, ErrConfigOptionsUnsupported
 	}
-	controller.configMu.Lock()
-	defer controller.configMu.Unlock()
 	previous := controller.Settings()
 	// DSH's validated native contract names its route option "model". Refuse
 	// before mutating the provider as well as before saving AO settings.
@@ -3002,17 +3007,38 @@ func (s *Service) SetConfigOption(
 	if err != nil {
 		return nil, err
 	}
-	if len(options) == 0 {
+	rebuilt := len(options) != 0
+	if !rebuilt {
 		if listed, listErr := configurer.ListConfigOptions(ctx); listErr == nil {
 			options = listed
 		}
 	}
-	options = permissionConfigOptions(record.Harness, options)
+	if configID == "model" {
+		controller.unconfirmedEfforts = nil
+		if !rebuilt {
+			efforts := effortSelectors(options)
+			// ACP may already have received the authoritative replacement
+			// over session/update before the setter returned.
+			if len(efforts) > 0 && value.Select != "" {
+				rebuilt = !slices.ContainsFunc(efforts, func(o ports.ChatConfigOption) bool { return o.EffortModel != value.Select })
+				if !rebuilt {
+					controller.unconfirmedEfforts = efforts
+				}
+			}
+		}
+	}
 	settings := previous
+	if modelEffortOnly {
+		settings, err = confirmedSelection(previous, options, configID, value.Select, rebuilt)
+		if err != nil {
+			return nil, err
+		}
+	}
+	options = permissionConfigOptions(record.Harness, options)
 	// Codex's provider options own only thread preferences such as Daybreak.
 	// Its model and effort remain AO turn settings; an absent effort control
 	// must not clear the user's choice when a thread preference changes.
-	if record.Harness != domain.HarnessCodex || configID != "daybreak" {
+	if !modelEffortOnly && (record.Harness != domain.HarnessCodex || configID != "daybreak") {
 		settings, _ = settingsFromConfigOptions(previous, options)
 	}
 	if record.Harness == domain.HarnessClaudeCode {
@@ -3039,6 +3065,10 @@ func (s *Service) SetConfigOption(
 		// Code's model menu) change the model; it must persist the pick the same
 		// way the turn-settings route does.
 		s.persistPickedModel(id, previous, settings)
+	}
+	if modelEffortOnly && configID == "model" && !rebuilt {
+		// The provider accepted the model but did not confirm its new effort list.
+		return nil, ErrModelEffortChanged
 	}
 	return options, nil
 }

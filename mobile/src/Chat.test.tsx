@@ -26,8 +26,8 @@ function snapshot(id = "main"): Conversation {
 		settings: {}, branchedFromEarlierMessage: false, nativeForkAvailableAfterSequence: 0, continueTurnId: "" };
 }
 
-function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }) {
-	const state = { chat: snapshot(), session: row, saved: "", full: false, page: undefined as Conversation | undefined,
+function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
+	const state = { chat: snapshot(), session: recipient, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
 		respond: (status: number, body: object) => void }[] = [];
@@ -63,7 +63,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 	} };
 	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
-			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={row} lead={row} stale={false} />
+			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={recipient} stale={false} />
 		</Frame>
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -1549,3 +1549,112 @@ it("opens a group of 900 UUIDs and remembers only the selected result on reopen"
 	expect(document.querySelectorAll("pre")).toHaveLength(1);
 	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
 }, 15000);
+
+const liveChoices = {
+	conversationId: "main", model: "river", reasoningEffort: "high", revision: "a".repeat(64), fixedModel: false,
+	models: [{ id: "river", displayName: "River", default: true, defaultEffort: "low", efforts: ["low", "high"] }], options: [],
+};
+
+it.each(["recipient", "capability", "generation", "conversation"])("refuses a reviewed effort after a %s change", async change => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.capabilities = ["models"];
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	fireEvent.click(button("More"));
+	fireEvent.click(button(/^Model & effort/));
+	await act(async () => calls[0].respond(200, liveChoices));
+	fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "low" } });
+	if (change === "generation") {
+		act(() => client.close());
+		app.rerender(view(connect()));
+		expect(button("Apply")).toBeDisabled();
+	} else {
+		if (change === "recipient") state.session = { ...row, createdAt: "replacement" };
+		if (change === "capability") state.chat = { ...state.chat, capabilities: [] };
+		if (change === "conversation") state.chat = { ...state.chat, conversationId: "replacement" };
+		fireEvent.click(button("Apply"));
+		await waitFor(() => expect(calls).toHaveLength(2));
+	}
+	expect(calls.map(call => call.op)).toEqual(["getSessionConversationModelEffort", "getSessionConversationModelEffort"]);
+});
+
+it("applies only the offered effort once and reconciles a lost acknowledgement on a new connection", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.capabilities = ["config_options"];
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Leave my draft here");
+	fireEvent.click(button("More"));
+	fireEvent.click(button(/^Model & effort/));
+	const options = { ...liveChoices, models: [], options: [{ id: "reasoning_effort", type: "select",
+		choices: [{ value: "high", name: "Detailed" }, { value: "default", name: "Use automatic" }] }] };
+	await act(async () => calls[0].respond(200, options));
+	expect(screen.getByRole("combobox", { name: "Model" })).toBeDisabled();
+	fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "default" } });
+	const apply = button("Apply");
+	fireEvent.click(apply);
+	fireEvent.click(apply);
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1].args).toEqual({ sessionId: "one", body: { revision: options.revision, reasoningEffort: "default" } });
+	act(() => client.close());
+	app.rerender(view(connect()));
+	await waitFor(() => expect(calls).toHaveLength(3));
+	await act(async () => calls[2].respond(200, { ...options, reasoningEffort: "default" }));
+	expect(await screen.findByText(/Previous change unconfirmed.*Use automatic/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+	fireEvent.click(button("Cancel"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Leave my draft here");
+	expect(calls.filter(call => call.op === "changeSessionConversationModelEffort")).toHaveLength(1);
+});
+
+it.each([400, 409, 200])("rechecks the standalone conversation after a rejected or partial change (%i)", async status => {
+	const { state, calls, view, connect } = fixture(undefined, { ...row, projectId: undefined });
+	state.chat.capabilities = ["models"];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("More"));
+	fireEvent.click(button(/^Model & effort/));
+	await act(async () => calls[0].respond(200, liveChoices));
+	fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "" } });
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls[1]?.op).toBe("changeSessionConversationModelEffort"));
+	expect(calls[1].args).toEqual({ sessionId: "one", body: { revision: liveChoices.revision, reasoningEffort: "" } });
+	await act(async () => calls[1].respond(status, status === 200 ? liveChoices : {}));
+	expect(calls[2].op).toBe("getSessionConversationModelEffort");
+	await act(async () => calls[2].respond(200, { ...liveChoices, reasoningEffort: "low" }));
+	expect(screen.getByText(/Current settings · River · Low/)).toBeVisible();
+	expect(button("Apply")).toBeDisabled();
+});
+
+it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submits the original %s ID", async team => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.capabilities = ["config_options"];
+	render(view(connect()));
+	await screen.findByText("First reply");
+	fireEvent.click(button("More"));
+	const route = (namespace: string) => JSON.stringify(["litellm", namespace + "/flash"]);
+	const choices = [
+		{ value: route("team-a"), name: "Flash" }, { value: route("team-b"), name: "Flash" },
+		{ value: "one", name: "Other" }, { value: "two", name: "Other" },
+		...Array.from({ length: 6 }, (_, i) => ({ value: "m" + i, name: "Model " + i })),
+	];
+	const catalog = { ...liveChoices, model: "m0", reasoningEffort: "", models: [], options: [{ id: "model", type: "select", choices }] };
+	await act(async () => calls[0].respond(200, catalog));
+	fireEvent.click(button(/^Model & effort/));
+	const model = screen.getByRole("combobox", { name: "Model" });
+	for (const id of ["one", "two"]) expect(within(model).getByRole("option", { name: "Other (" + id + ")" })).toHaveValue(id);
+	fireEvent.change(screen.getByRole("searchbox"), { target: { value: team } });
+	const label = "Flash (LiteLLM · " + team + ")";
+	expect(within(model).getByRole("option", { name: label })).toHaveValue(route(team));
+	expect(within(model).getAllByRole("option")).toHaveLength(2);
+	fireEvent.change(model, { target: { value: route(team) } });
+	fireEvent.click(button("Apply"));
+	await waitFor(() => expect(calls[1]?.op).toBe("changeSessionConversationModelEffort"));
+	expect(calls[1].args).toEqual({ sessionId: "one", body: { revision: catalog.revision, model: route(team) } });
+	await act(async () => calls[1].respond(200, { ...catalog, model: route(team) }));
+	fireEvent.click(button("More"));
+	await act(async () => calls[2].respond(200, { ...catalog, model: route(team) }));
+	expect(button(/^Model & effort/)).toHaveTextContent(label);
+});

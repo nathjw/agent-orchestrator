@@ -146,6 +146,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/conversation/config-options", c.configOptions)
 	r.Patch("/sessions/{sessionId}/conversation/config-options/{configId}", c.setConfigOption)
 	r.Get("/sessions/{sessionId}/conversation/skills", c.skills)
+	r.Get("/sessions/{sessionId}/conversation/model-effort", c.modelEffort)
+	r.Patch("/sessions/{sessionId}/conversation/model-effort", c.modelEffort)
 	r.Patch("/sessions/{sessionId}/conversation/settings", c.setSettings)
 	r.Get("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollbackPreview)
 	r.Post("/sessions/{sessionId}/conversation/turns/{turnId}/rollback", c.rollback)
@@ -846,6 +848,45 @@ func (c *ConversationsController) models(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, conversationModelsResponse(models, selected))
+}
+
+// A separate guarded route fails closed on hosts where PATCH settings is a
+// full replacement and omitted fields would reset other preferences.
+func (c *ConversationsController) modelEffort(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.Svc.(interface {
+		ModelEffort(context.Context, domain.SessionID, *chatsvc.ModelEffortChange) (chatsvc.ModelEffort, error)
+	})
+	if !ok {
+		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/conversation/model-effort")
+		return
+	}
+	var change *chatsvc.ModelEffortChange
+	if r.Method == http.MethodPatch {
+		var req ChangeConversationModelEffortRequest
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF || len(req.Revision) != 64 ||
+			(req.Model == nil && req.ReasoningEffort == nil) {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_SELECTION_INVALID", "provide a reviewed model or effort", nil)
+			return
+		}
+		change = &chatsvc.ModelEffortChange{Revision: req.Revision, Model: req.Model, ReasoningEffort: req.ReasoningEffort}
+	}
+	view, err := svc.ModelEffort(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), change)
+	if errors.Is(err, chatsvc.ErrModelEffortChanged) {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "CHAT_SELECTION_CHANGED", err.Error(), nil)
+		return
+	}
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ConversationModelEffortResponse{
+		ConversationID: view.ConversationID, ActiveBranchID: view.ActiveBranchID, Revision: view.Revision,
+		Model: view.Model, ReasoningEffort: view.ReasoningEffort, FixedModel: view.FixedModel,
+		Models:  conversationModelsResponse(view.Models, domain.ConversationSettings{}).Models,
+		Options: configOptionsPayload(view.Options).Options,
+	})
 }
 
 // setSettings records the provider choices for the next turn.

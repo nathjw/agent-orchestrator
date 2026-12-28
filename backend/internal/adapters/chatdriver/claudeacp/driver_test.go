@@ -698,3 +698,24 @@ func TestClaudeServedModelOnlyReportsAliases(t *testing.T) {
 		t.Fatalf("concrete model reported as rerouted to %q", served)
 	}
 }
+
+func TestAndroidClaudeModelOption(t *testing.T) {
+	const pinned = "claude-opus-5-5"
+	option := claudeSessionOptions(ports.ChatTurnSettings{Model: pinned})[0]
+	selector := ports.ChatConfigOption{
+		ID: "model", Type: ports.ChatConfigOptionSelect,
+		Choices: []ports.ChatConfigOptionChoice{{Value: "opus", Name: "Opus 5.5"}},
+	}
+	if got := option.ResolveValue(selector); got != "opus" {
+		t.Fatalf("matching alias: %q", got)
+	}
+	selector.Choices[0].Name = "Opus 5.6"
+	if got := option.ResolveValue(selector); got != pinned {
+		t.Fatalf("another version matched: %q", got)
+	}
+	selector.Choices[0].Name = "Opus 5.5"
+	selector.Choices = append(selector.Choices, ports.ChatConfigOptionChoice{Value: pinned, Name: "Opus 5.5"})
+	if got := option.ResolveValue(selector); got != pinned {
+		t.Fatalf("exact ID lost to alias: %q", got)
+	}
+}

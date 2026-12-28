@@ -23,9 +23,30 @@ import (
 type androidChat struct {
 	controllers.ConversationService
 	mu         sync.Mutex
+	model      string
 	turns      []domain.ConversationTurn
 	messages   []domain.ConversationMessage
 	activities []domain.ConversationActivity
+}
+
+func (a *androidChat) ModelEffort(_ context.Context, id domain.SessionID, change *chat.ModelEffortChange) (chat.ModelEffort, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	revision := strings.Repeat("a", 64)
+	if a.model != "" {
+		revision = strings.Repeat("b", 64)
+	}
+	if change != nil {
+		if change.Revision != revision {
+			return chat.ModelEffort{}, chat.ErrModelEffortChanged
+		}
+		if change.Model == nil || *change.Model != "river" {
+			return chat.ModelEffort{}, ports.ErrChatConfigOptionInvalid
+		}
+		a.model = *change.Model
+		revision = strings.Repeat("b", 64)
+	}
+	return chat.ModelEffort{ConversationID: "thread", Model: a.model, Revision: revision, Models: []ports.ChatModel{{ID: "river"}}}, nil
 }
 
 func (a *androidChat) Snapshot(_ context.Context, id domain.SessionID) (chat.Snapshot, error) {
@@ -130,6 +151,31 @@ func (a *androidChat) Interrupt(context.Context, domain.SessionID) error {
 	}
 	active.State = domain.TurnStateInterrupted
 	return nil
+}
+
+func TestAndroidModelEffortContract(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: &androidChat{}}, ControlDeps{})
+	for _, test := range []struct {
+		body   string
+		status int
+	}{
+		{`{"model":"river"}`, 400},
+		{`{"revision":"%s","model":"river","approvalMode":"auto"}`, 400},
+		{`{"revision":"%s","model":"river","configId":"mode"}`, 400},
+		{`{"revision":"%s","model":"denied"}`, 400},
+		{`{"revision":"%s","model":"river"}`, 200},
+		{`{"revision":"%s","model":"river"}`, 409},
+	} {
+		body := strings.Replace(test.body, "%s", strings.Repeat("a", 64), 1)
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/sessions/lab-1/conversation/model-effort", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != test.status {
+			t.Errorf("patch %s: got %d, want %d", test.body, rec.Code, test.status)
+		}
+	}
 }
 
 func TestAndroidChatTwoClients(t *testing.T) {

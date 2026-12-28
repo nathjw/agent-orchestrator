@@ -24,7 +24,23 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 	if c.closed {
 		return nil, errConversationClosed
 	}
-	return cloneConfigOptions(c.configOptions), nil
+	options := cloneConfigOptions(c.configOptions)
+	if c.effortPending {
+		options = slices.DeleteFunc(options, func(o ports.ChatConfigOption) bool { return effortOption(o.ID) })
+	} else if model := slices.IndexFunc(options, func(o ports.ChatConfigOption) bool { return o.ID == "model" }); model >= 0 {
+		// Bind the effort choices to this snapshot while still under mu. A
+		// config_option_update can precede an empty setter response.
+		for i := range options {
+			if effortOption(options[i].ID) {
+				options[i].EffortModel = options[model].Current.Select
+			}
+		}
+	}
+	return options, nil
+}
+
+func effortOption(id string) bool {
+	return id == "effort" || id == "reasoning_effort" || id == "thought_level"
 }
 
 // SetConfigOption applies exactly the type the provider advertised and replaces
@@ -48,7 +64,7 @@ func (c *conversation) SetConfigOption(
 	legacyMode := c.legacyMode
 	var option *ports.ChatConfigOption
 	for i := range c.configOptions {
-		if c.configOptions[i].ID == id {
+		if c.configOptions[i].ID == id && !(c.effortPending && effortOption(id)) {
 			snapshot := c.configOptions[i]
 			option = &snapshot
 			break
@@ -151,6 +167,7 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.configOptions = normalized
+	c.effortPending = false
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
@@ -169,6 +186,11 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 		}
 		switch c.configOptions[i].Type {
 		case ports.ChatConfigOptionSelect:
+			if id == "model" && c.configOptions[i].Current.Select != value.Select {
+				// A later authoritative replacement can offer even the same
+				// effort levels again. Until then these belong to the old model.
+				c.effortPending = true
+			}
 			c.configOptions[i].Current = ports.ChatConfigOptionValue{Select: value.Select}
 		case ports.ChatConfigOptionBoolean:
 			if value.Boolean != nil {
@@ -196,21 +218,32 @@ func (c *conversation) configOptionOffers(id, value string) (offered, known bool
 	return false, false
 }
 
-// configOptionValueNamed is the value of the choice shown under name, or "".
-func (c *conversation) configOptionValueNamed(id, name string) string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i := range c.configOptions {
-		if c.configOptions[i].ID != id {
-			continue
-		}
-		for _, choice := range c.configOptions[i].Choices {
-			if strings.EqualFold(strings.TrimSpace(choice.Name), name) {
+// ResolveValue prefers the exact ID. Only a binding-supplied name can
+// resolve a pinned version to an alias in the provider's current catalog.
+func (o SessionOption) ResolveValue(selector ports.ChatConfigOption) string {
+	if selector.ID == o.ID && selector.Type == ports.ChatConfigOptionSelect && o.Name != "" && !choiceOffered(selector.Choices, o.Value) {
+		for _, choice := range selector.Choices {
+			if choice.Value != "" && strings.EqualFold(strings.TrimSpace(choice.Name), o.Name) {
 				return choice.Value
 			}
 		}
 	}
-	return ""
+	return o.Value
+}
+
+func (c *conversation) ResolveModelOption(model string, selector ports.ChatConfigOption) string {
+	c.mu.Lock()
+	optionsFor := c.optionsFor
+	legacy := c.legacyModel && !c.modelConfigOption
+	c.mu.Unlock()
+	if optionsFor != nil && !legacy {
+		for _, option := range optionsFor(ports.ChatTurnSettings{Model: model}) {
+			if option.ID == "model" && option.Value != "" {
+				return option.ResolveValue(selector)
+			}
+		}
+	}
+	return model
 }
 
 // configOptionCurrent is a select option's current value, or "" when the

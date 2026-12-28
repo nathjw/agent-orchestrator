@@ -14,6 +14,26 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun modelEffortOnlyPatchesReviewedSelections() {
+        val revision = "b".repeat(64)
+        val name = "changeSessionConversationModelEffort"
+        val args = """{"sessionId":"task","body":{"revision":"$revision","model":"provider/new","reasoningEffort":""}}"""
+        val read = operation("getSessionConversationModelEffort", """{"sessionId":"task"}""")
+        assertEquals("/api/v1/sessions/task/conversation/model-effort", read.url.encodedPath)
+        assertNull(read.post)
+        val change = operation(name, args)
+        assertEquals(read.url, change.url)
+        assertTrue(change.patchModelEffort)
+        assertEquals("", (json.fromJson(change.post!!) as Map<*, *>)["reasoningEffort"])
+        for (bad in listOf(args.replace("task", "../task"), args.replace(revision, "stale"),
+            args.replace("model", "approvalMode"), args.replace("model", "configId"),
+            args.replace("reasoningEffort", "mode"), args.replace("provider/new", "a".repeat(513)),
+            args.replace("provider/new", "bad\\nmodel"), args.replace("\"\"", "true"))) {
+            assertThrows(Exception::class.java) { operation(name, bad) }
+        }
+        assertThrows(Exception::class.java) { operation("setSessionConversationConfigOption", args) }
+    }
+
     @Test fun queueFilePinsExactItemAndOnlySendsReviewParameters() {
         val op = "downloadWorkQueueAttachment"
         val created = "2026-01-01T01:02:03.123456789+10:00"

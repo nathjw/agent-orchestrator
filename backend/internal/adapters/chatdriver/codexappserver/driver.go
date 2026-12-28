@@ -52,9 +52,10 @@ type codexPlugin interface {
 // process is a running app-server, abstracted so tests can substitute pipes for
 // a child process.
 type process struct {
-	hostIdentity string
-	stdin        io.WriteCloser
-	stdout       io.Reader
+	hostIdentity   string
+	threadDefaults *persistenthost.CodexDefaults
+	stdin          io.WriteCloser
+	stdout         io.Reader
 	// reconnected means the provider process and initialized protocol connection
 	// survived a prior daemon. The replacement must not initialize/resume it a
 	// second time.
@@ -403,7 +404,13 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		// Neither the tier nor the collaboration mode the thread was left on is
 		// known; the next turn states both.
 		conv.tierUnknown, conv.planUnknown = true, true
-		conv.start(cfg.ProviderConversationID, cfg.Model, cfg.Effort)
+		// The stored next-turn overrides can be empty after a reset. They
+		// are independent of the defaults of this loaded provider thread.
+		model, effort := cfg.Model, cfg.Effort
+		if defaults := conv.proc.threadDefaults; defaults != nil && defaults.ThreadID == cfg.ProviderConversationID {
+			model, effort = defaults.Model, defaults.Effort
+		}
+		conv.start(cfg.ProviderConversationID, model, effort)
 		return conv, nil
 	}
 
@@ -656,12 +663,13 @@ func (d *Driver) connectSession(
 		return nil, false, fmt.Errorf("%w: persistent host: %w", ports.ErrChatDriverUnavailable, err)
 	}
 	proc := &process{
-		hostIdentity:  transport.HostIdentity,
-		stdin:         transport.Stdin,
-		stdout:        transport.Stdout,
-		reconnected:   transport.Reconnected,
-		nextRequestID: transport.NextRequestID,
-		stop:          transport.Stdin.Close,
+		hostIdentity:   transport.HostIdentity,
+		threadDefaults: transport.CodexDefaults,
+		stdin:          transport.Stdin,
+		stdout:         transport.Stdout,
+		reconnected:    transport.Reconnected,
+		nextRequestID:  transport.NextRequestID,
+		stop:           transport.Stdin.Close,
 		terminate: func() error {
 			_ = transport.Stdin.Close()
 			// As for ACP hosts: the host's own shutdown can take about 6 s.

@@ -6,6 +6,7 @@ package persistenthost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -140,6 +141,14 @@ type ACPState struct {
 	ConfigOptions json.RawMessage `json:"configOptions,omitempty"`
 }
 
+// CodexDefaults belongs to one loaded thread on the surviving app-server.
+// Per-turn overrides never change these thread-open values.
+type CodexDefaults struct {
+	ThreadID string `json:"threadId"`
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
+}
+
 // Transport is one authenticated attachment to a persistent provider host.
 type Transport struct {
 	HostIdentity  string
@@ -148,6 +157,7 @@ type Transport struct {
 	Reconnected   bool
 	NextRequestID int64
 	ACPState      *ACPState
+	CodexDefaults *CodexDefaults
 }
 
 type hello struct {
@@ -159,10 +169,11 @@ type hello struct {
 }
 
 type helloResponse struct {
-	OK            bool      `json:"ok"`
-	Error         string    `json:"error,omitempty"`
-	NextRequestID int64     `json:"nextRequestId,omitempty"`
-	ACPState      *ACPState `json:"acpState,omitempty"`
+	OK            bool           `json:"ok"`
+	Error         string         `json:"error,omitempty"`
+	NextRequestID int64          `json:"nextRequestId,omitempty"`
+	ACPState      *ACPState      `json:"acpState,omitempty"`
+	CodexDefaults *CodexDefaults `json:"codexDefaults,omitempty"`
 }
 
 func hostDir(dataDir, sessionID string) (string, error) {
@@ -498,7 +509,7 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	return &Transport{
 		HostIdentity: HostIdentity(d),
 		Stdin:        conn, Stdout: reader, Reconnected: reconnected,
-		NextRequestID: response.NextRequestID, ACPState: response.ACPState,
+		NextRequestID: response.NextRequestID, ACPState: response.ACPState, CodexDefaults: response.CodexDefaults,
 	}, nil
 }
 
@@ -707,7 +718,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer func() { _ = os.Remove(path) }()
 
 	h := &host{
-		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token,
+		ctx: ctx, listener: listener, child: child, stdin: stdin, token: token, raw: cfg.Protocol == ProtocolRaw,
 		detached: make([][]byte, 0, 64), pendingRequests: make(map[string]*pendingRequest),
 		shutdown: make(chan struct{}),
 	}
@@ -812,6 +823,7 @@ type host struct {
 	stdin    io.WriteCloser
 	token    string
 	acp      *acpRelay
+	raw      bool
 
 	mu               sync.Mutex
 	cond             *sync.Cond
@@ -825,6 +837,10 @@ type host struct {
 	shutdown         chan struct{}
 	shutdownOnce     sync.Once
 	quickStop        atomic.Bool // set before shutdown closes; see ShutdownQuick
+
+	// Protected by mu. Only one thread opens on a Codex host at a time.
+	threadOpenRequest string
+	codexDefaults     *CodexDefaults
 }
 
 type pendingRequest struct {
@@ -884,7 +900,7 @@ func (h *host) handle(conn net.Conn) {
 	h.client = conn
 	h.clientGeneration++
 	generation := h.clientGeneration
-	response := helloResponse{OK: true, NextRequestID: h.maxRequestID}
+	response := helloResponse{OK: true, NextRequestID: h.maxRequestID, CodexDefaults: h.codexDefaults}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
 	}
@@ -919,6 +935,20 @@ func (h *host) handle(conn net.Conn) {
 			providerFrame := frame
 			var clientFrame []byte
 			h.mu.Lock()
+			// Record the request before writing. The provider may reply as
+			// soon as it reads the frame, before observeClientFrame runs.
+			if h.raw && bytes.Contains(frame, []byte("thread/")) {
+				var req struct {
+					ID     json.RawMessage
+					Method string
+				}
+				if json.Unmarshal(frame, &req) == nil {
+					switch req.Method {
+					case "thread/start", "thread/resume", "thread/fork":
+						h.threadOpenRequest = string(req.ID)
+					}
+				}
+			}
 			if h.acp != nil {
 				var relayErr error
 				var relayed acpClientFrames
@@ -1060,6 +1090,9 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 		frame, err := reader.ReadBytes('\n')
 		if len(frame) > 0 {
 			h.mu.Lock()
+			if h.threadOpenRequest != "" {
+				h.observeThreadOpenLocked(frame)
+			}
 			retainedByACP := false
 			if h.acp != nil {
 				var relayErr error
@@ -1084,6 +1117,24 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 		if err != nil {
 			return err
 		}
+	}
+}
+
+func (h *host) observeThreadOpenLocked(frame []byte) {
+	var reply struct {
+		ID     json.RawMessage
+		Method string
+		Result struct {
+			Thread                 struct{ ID string }
+			Model, ReasoningEffort string
+		}
+	}
+	if json.Unmarshal(frame, &reply) != nil || reply.Method != "" || string(reply.ID) != h.threadOpenRequest {
+		return
+	}
+	h.threadOpenRequest = ""
+	if result := reply.Result; result.Thread.ID != "" {
+		h.codexDefaults = &CodexDefaults{ThreadID: result.Thread.ID, Model: result.Model, Effort: result.ReasoningEffort}
 	}
 }
 

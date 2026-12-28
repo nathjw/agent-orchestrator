@@ -7,6 +7,8 @@ export function teamHost() {
 	const writes = [];
 	window.teamWrites = writes;
 	window.teamMessages = [];
+	const selections = { field: { model: "river", reasoningEffort: "low" }, "river-200": { model: "atlas", reasoningEffort: "default" } };
+	window.teamSelections = [];
 	window.finishStop = () => { lifecycle = "on_hold"; stopping = false; revision++; };
 	let answered = false, permitted = false;
 	window.teamReply = (op, args, row) => {
@@ -41,7 +43,20 @@ export function teamHost() {
 					{ kind: "artifact", label: "Survey log", reference: "survey.md" },
 					{ kind: "pr_created", label: "Crossings", reference: "https://example.invalid/pull/8" },
 				] }] };
-			case "getSessionConversation": return { sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
+			case "getSessionConversationModelEffort":
+			case "changeSessionConversationModelEffort": {
+				const current = selections[args.sessionId];
+				if (args.body) {
+					window.teamSelections.push(args);
+					Object.assign(current, args.body);
+					if (args.body.model) current.reasoningEffort = "default";
+				}
+				return { ...current, conversationId: args.sessionId + "-chat", revision: "b".repeat(64), models: [],
+					options: [{ id: "model", type: "select", choices: [{ value: "atlas", name: "Atlas" }, { value: "river", name: "River" }] },
+						{ id: "reasoning_effort", type: "select", choices: [{ value: "default", name: "Automatic" },
+							current.model === "river" ? { value: "low", name: "Quick" } : { value: "high", name: "Thorough" }] }] };
+			}
+			case "getSessionConversation": return { settings: selections[args.sessionId], capabilities: ["config_options"], sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
 				mode: "chat", controller: window.finished ? "ready" : "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
 				activities: window.finished ? [] : args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
 					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
@@ -209,6 +224,22 @@ export async function checkTeam(context) {
 	await button("Team").click();
 	await button(/Review permission · Check trail markers/).click();
 	await message.fill("Agent draft");
+	await button("More").tap();
+	await button(/Model & effort.*River.*Quick/).tap();
+	const sheet = page.getByRole("dialog", { name: "Model & effort" });
+	await sheet.getByText(/Linux lab.*Child.*field/).waitFor();
+	await sheet.getByRole("combobox", { name: "Model" }).selectOption("atlas");
+	assert.ok(await sheet.getByRole("combobox", { name: "Effort" }).isDisabled());
+	await button("Apply").tap();
+	await sheet.getByText(/Model applied/).waitFor();
+	await sheet.getByRole("combobox", { name: "Effort" }).selectOption("high");
+	await button("Apply").tap();
+	await sheet.waitFor({ state: "hidden" });
+	assert.equal(await message.inputValue(), "Agent draft");
+	assert.deepEqual(await page.evaluate(() => window.teamSelections), [
+		{ sessionId: "field", body: { revision: "b".repeat(64), model: "atlas" } },
+		{ sessionId: "field", body: { revision: "b".repeat(64), reasoningEffort: "high" } },
+	]);
 	await cover();
 	const directory = "/work/river  atlas";
 	assert.equal(await page.locator(".request.pending code").innerText(), directory);
@@ -230,6 +261,9 @@ export async function checkTeam(context) {
 	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await button("More").tap();
+	await button(/Model & effort.*Atlas.*Automatic/).waitFor();
+	await back();
 	await button(/^Choose view/).click();
 	await button("Team").click();
 	await page.locator(".team-member").filter({ hasText: "Survey log" }).getByRole("button", { name: /Open conversation/ }).tap();

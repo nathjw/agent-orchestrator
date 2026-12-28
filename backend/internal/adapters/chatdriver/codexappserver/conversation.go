@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -68,6 +69,11 @@ type conversation struct {
 	// A reconnected thread may be on any tier and in either collaboration mode.
 	tierUnknown, planUnknown bool
 	fastTiers                map[string]string
+	// turn/start overrides persist on the thread. Keep the effective defaults
+	// from the same catalog the picker showed, under sendMu.
+	turnOverrides  bool
+	defaultModel   string
+	defaultEfforts map[string]string
 
 	mu            sync.Mutex
 	pending       map[string]*parkedRequest
@@ -356,6 +362,15 @@ func (c *conversation) configuredServiceTier(ctx context.Context) string {
 // codexFastServiceTier is the fast tier's id before a model list is read.
 const codexFastServiceTier = "priority"
 
+// The opened thread supplies its own effort until model/list tells us
+// which defaults are supported. A loaded catalog can explicitly offer none.
+func (c *conversation) defaultEffortLocked(model string) string {
+	if c.defaultEfforts == nil && model != "" && model == c.threadModel {
+		return c.threadEffort
+	}
+	return c.defaultEfforts[model]
+}
+
 // SendTurn delivers one message to the provider.
 func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
 	if strings.TrimSpace(msg.Text) == "" {
@@ -375,6 +390,23 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		// The provider's own idempotency handle: a retry carrying the same id
 		// must not produce a second turn.
 		params["clientUserMessageId"] = msg.ClientMessageID
+	}
+	// A queued message can be the first operation after live reconnect.
+	// Restore the picker defaults once without waiting for a UI read.
+	if c.proc.reconnected && c.defaultEfforts == nil && (msg.Settings.Model == "" || msg.Settings.Effort == "") {
+		models, err := listModels(ctx, c.conn)
+		if err != nil {
+			return ports.ChatTurnRef{}, err
+		}
+		c.cacheModelsLocked(models)
+	}
+	// Omission preserves an earlier override. Once we have sent one, make
+	// resets explicit, including when the collaboration mode stays the same.
+	if c.turnOverrides || c.planUnknown || msg.Settings.Model != "" || msg.Settings.Effort != "" {
+		msg.Settings.Model = cmp.Or(msg.Settings.Model, c.threadModel, c.defaultModel)
+		if msg.Settings.Effort == "" {
+			msg.Settings.Effort = c.defaultEffortLocked(msg.Settings.Model)
+		}
 	}
 	applyTurnSettings(params, msg.Settings, c.readOnly, c.disableNetwork)
 	if c.cliMailbox != "" {
@@ -403,7 +435,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 			mode = "plan"
 		}
 		settings := map[string]any{"model": model, "developer_instructions": nil}
-		if effort := cmp.Or(msg.Settings.Effort, c.threadEffort); effort != "" {
+		if effort := cmp.Or(msg.Settings.Effort, c.defaultEffortLocked(model)); effort != "" {
 			settings["reasoning_effort"] = effort
 		}
 		params["collaborationMode"] = map[string]any{"mode": mode, "settings": settings}
@@ -422,6 +454,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.conn.request(ctx, "turn/start", params, &resp); err != nil {
 		return ports.ChatTurnRef{}, fmt.Errorf("turn/start: %w", err)
 	}
+	c.turnOverrides = msg.Settings.Model != "" || msg.Settings.Effort != "" || planKnown
 	c.fastTier = msg.Settings.Fast
 	c.planMode = planMode
 	c.tierUnknown, c.planUnknown = false, c.planUnknown && !planKnown
@@ -435,9 +468,8 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 
 // applyTurnSettings folds the caller's per-turn choices into a turn/start payload.
 //
-// Only fields the caller actually chose are sent. An omitted field lets the
-// provider fall back to what the thread was started with, which is why a caller
-// that chooses nothing behaves exactly as it did before per-turn settings existed.
+// Unset fields leave the current provider state alone. SendTurn resolves
+// sticky overrides before building this payload.
 func applyTurnSettings(params map[string]any, settings ports.ChatTurnSettings, readOnly, disableNetwork bool) {
 	if settings.Model != "" {
 		params["model"] = settings.Model
@@ -489,15 +521,16 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 	if err != nil {
 		return nil, err
 	}
-	fastTiers := make(map[string]string, len(models))
-	for _, model := range models {
-		if model.FastTier != "" {
-			fastTiers[model.ID] = model.FastTier
-		}
-	}
 	c.sendMu.Lock()
-	c.fastTiers = fastTiers
+	c.cacheModelsLocked(models)
 	c.sendMu.Unlock()
+	return models, nil
+}
+
+func (c *conversation) cacheModelsLocked(models []ports.ChatModel) {
+	fastTiers := make(map[string]string, len(models))
+	var defaultModel string
+	defaultEfforts := make(map[string]string, len(models))
 	// Thread settings include the user's config; model/list only has generic defaults.
 	for i := range models {
 		// An omitted turn model inherits thread/start (including config.toml),
@@ -506,11 +539,22 @@ func (c *conversation) ListModels(ctx context.Context) ([]ports.ChatModel, error
 		if c.threadModel != "" {
 			models[i].Default = models[i].ID == c.threadModel
 		}
-		if models[i].ID == c.threadModel && c.threadEffort != "" {
-			models[i].DefaultEffort = c.threadEffort
+		if models[i].FastTier != "" {
+			fastTiers[models[i].ID] = models[i].FastTier
 		}
+		// Some catalog entries carry a generic effort even though the
+		// model accepts none. Validate both sources against its own list.
+		if models[i].ID == c.threadModel && slices.Contains(models[i].Efforts, c.threadEffort) {
+			models[i].DefaultEffort = c.threadEffort
+		} else if !slices.Contains(models[i].Efforts, models[i].DefaultEffort) {
+			models[i].DefaultEffort = ""
+		}
+		if models[i].Default {
+			defaultModel = models[i].ID
+		}
+		defaultEfforts[models[i].ID] = models[i].DefaultEffort
 	}
-	return models, nil
+	c.fastTiers, c.defaultModel, c.defaultEfforts = fastTiers, defaultModel, defaultEfforts
 }
 
 func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error) {

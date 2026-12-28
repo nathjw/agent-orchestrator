@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"errors"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -153,5 +154,75 @@ func TestNormalizeSessionOptionsSkipsModesThatRepeatAnOption(t *testing.T) {
 	modes.AvailableModes = []acpsdk.SessionMode{{Id: "ask", Name: "Ask"}, {Id: "code", Name: "Code"}}
 	if got := normalizeSessionOptions([]acpsdk.SessionConfigOption{thinking}, nil, modes); len(got) != 2 {
 		t.Fatalf("options = %+v, want the thinking option and the mode", got)
+	}
+}
+
+func TestAndroidPendingEffort(t *testing.T) {
+	c := &conversation{sessionID: "test", capabilities: make(ports.ChatCapabilities)}
+	catalog := []acpsdk.SessionConfigOption{
+		selectOption("model", "Model", "atlas", "atlas", "river"),
+		selectOption("reasoning_effort", "Effort", "high", "high", "low"),
+		boolOption("fast", "Fast", true),
+	}
+	c.replaceConfigOptions(catalog)
+	c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: "river"})
+	options, err := c.ListConfigOptions(t.Context())
+	if err != nil || len(options) != 2 || options[0].Current.Select != "river" || options[1].ID != "fast" {
+		t.Fatalf("unconfirmed selectors: %+v, %v", options, err)
+	}
+	if _, err := c.SetConfigOption(t.Context(), "reasoning_effort", ports.ChatConfigOptionValue{Select: "low"}); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {
+		t.Fatalf("unconfirmed effort sent: %v", err)
+	}
+	catalog[0].Select.CurrentValue = "river"
+	c.replaceConfigOptions(catalog)
+	options, err = c.ListConfigOptions(t.Context())
+	if err != nil || len(options) != 3 || options[1].Current.Select != "high" || options[1].EffortModel != "river" {
+		t.Fatalf("authoritative selectors: %+v, %v", options, err)
+	}
+}
+
+func TestAndroidEarlyEffort(t *testing.T) {
+	c := &conversation{sessionID: "test", capabilities: make(ports.ChatCapabilities)}
+	catalog := []acpsdk.SessionConfigOption{
+		selectOption("model", "Model", "atlas", "atlas", "river"),
+		selectOption("effort", "Effort", "high", "high", "low"),
+	}
+	c.replaceConfigOptions(catalog)
+	catalog[0].Select.CurrentValue = "river"
+	// The notification arrives before the empty setter acknowledgement.
+	c.replaceConfigOptions(catalog)
+	c.applyAcceptedConfigOption("model", ports.ChatConfigOptionValue{Select: "river"})
+	for range 2 {
+		options, err := c.ListConfigOptions(t.Context())
+		if err != nil || len(options) != 2 || options[1].EffortModel != "river" || options[1].Current.Select != "high" {
+			t.Fatalf("confirmed efforts hidden: %+v, %v", options, err)
+		}
+		c.replaceConfigOptions(catalog)
+	}
+}
+
+func TestAndroidModelOptionDispatch(t *testing.T) {
+	const pinned = "claude-opus-5-5"
+	selector := ports.ChatConfigOption{
+		ID: "model", Type: ports.ChatConfigOptionSelect, Current: ports.ChatConfigOptionValue{Select: "opus"},
+		Choices: []ports.ChatConfigOptionChoice{{Value: "opus", Name: " Opus 5.5 "}},
+	}
+	c := &conversation{
+		sessionID: "test", configOptions: []ports.ChatConfigOption{selector},
+		optionsFor: func(settings ports.ChatTurnSettings) []SessionOption {
+			return []SessionOption{{ID: "model", Value: settings.Model, Name: "Opus 5.5"}}
+		},
+	}
+	var resolver ports.ChatModelOptionResolver = c
+	if got := resolver.ResolveModelOption(pinned, selector); got != selector.Current.Select {
+		t.Fatalf("picker resolved %q", got)
+	}
+	// Dispatch must recognize the already-selected alias without a setter.
+	if err := c.applyTurnSettings(t.Context(), ports.ChatTurnSettings{Model: pinned}); err != nil {
+		t.Fatal(err)
+	}
+	c.legacyModel = true
+	if got := resolver.ResolveModelOption(pinned, selector); got != pinned {
+		t.Fatalf("legacy selector incorrectly resolved %q", got)
 	}
 }

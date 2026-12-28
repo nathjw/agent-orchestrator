@@ -60,6 +60,10 @@ func TestProviderHelper(t *testing.T) {
 		if json.Unmarshal(scanner.Bytes(), &frame) != nil {
 			continue
 		}
+		if frame.Method == "thread/start" {
+			_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"pid":%d,"thread":{"id":"live"},"model":"atlas","reasoningEffort":"medium"}}`+"\n", frame.ID, os.Getpid())
+			continue
+		}
 		if frame.Method == "emit-later" {
 			time.Sleep(50 * time.Millisecond)
 			_, _ = fmt.Fprintln(os.Stdout, `{"method":"turn/completed","params":{"turn":{"id":"survived"}}}`)
@@ -326,7 +330,10 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 	if _, err := attach(context.Background(), d, true); !errors.Is(err, ErrAttached) {
 		t.Fatalf("concurrent attach error = %v, want ErrAttached", err)
 	}
-	pid := requestProviderPID(t, first, 7, "pid")
+	pid := requestProviderPID(t, first, 6, "pid")
+	if requestProviderPID(t, first, 7, "thread/start") != pid {
+		t.Fatal("opened thread in a different provider")
+	}
 	if _, err := fmt.Fprintln(first.Stdin, `{"id":8,"method":"emit-later"}`); err != nil {
 		t.Fatalf("send delayed frame: %v", err)
 	}
@@ -349,6 +356,9 @@ func TestHostReconnectsSameProviderAndReplaysDetachedOutput(t *testing.T) {
 	if second == nil {
 		t.Fatal("host never released first controller")
 		return
+	}
+	if second.CodexDefaults == nil || *second.CodexDefaults != (CodexDefaults{ThreadID: "live", Model: "atlas", Effort: "medium"}) {
+		t.Fatalf("missing loaded thread defaults: %+v", second.CodexDefaults)
 	}
 	if !second.Reconnected || second.NextRequestID != 8 {
 		t.Fatalf("reattach metadata = reconnected:%v next:%d", second.Reconnected, second.NextRequestID)

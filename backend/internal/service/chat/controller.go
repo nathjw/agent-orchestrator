@@ -253,6 +253,9 @@ type Controller struct {
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
 	configMu sync.Mutex
+	// Under configMu, a model change acknowledged without a replacement
+	// catalog must not authorize an effort from the cached selector.
+	unconfirmedEfforts []ports.ChatConfigOption
 
 	mu sync.Mutex
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
@@ -328,7 +331,8 @@ type Controller struct {
 	// auth mode and plan but never a credential demand, a thread-status report says
 	// nothing about archiving, and MCP servers are announced one at a time. Writing
 	// each report straight through would make every field blank the one before it.
-	threadState domain.ConversationThreadState
+	threadState     domain.ConversationThreadState
+	accountRevision uint64
 	// usage is merged in memory because providers may split context occupancy and
 	// cumulative accounting across separate events. Writing either half as a full
 	// replacement erases the other half and turns a percentage meter into a bare
@@ -4180,6 +4184,9 @@ func (c *Controller) applyAccount(
 	if update.ReauthRecovered && !update.ReauthRequired && update.AuthMode == "" && update.PlanLabel == "" {
 		return nil
 	}
+	c.mu.Lock()
+	c.accountRevision++
+	c.mu.Unlock()
 	if err := c.recordAccount(ctx, update, now); err != nil {
 		return err
 	}

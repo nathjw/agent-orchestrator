@@ -159,6 +159,7 @@ private fun queueFields(body: Map<*, *>, scope: FileScope, edit: Boolean): Map<*
 internal class Operation private constructor(
     val url: HttpUrl,
     val post: String? = null,
+    val patchModelEffort: Boolean = false,
     val put: Boolean = false,
     val delete: Boolean = false,
     val largeRead: Boolean = false,
@@ -374,6 +375,24 @@ internal class Operation private constructor(
                 "getSessionMemoryContext" -> {
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/memory-context"))
+                }
+                "getSessionConversationModelEffort" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"))
+                }
+                "changeSessionConversationModelEffort" -> {
+                    fields("sessionId", "body")
+                    val body = args["body"] as Map<*, *>
+                    require(body.text("revision").matches(Regex("[0-9a-f]{64}")))
+                    require(body.size >= 2 && body.keys.all { it in setOf("revision", "model", "reasoningEffort") })
+                    // Empty explicitly restores a native default. Live membership
+                    // is checked under the controller's settings lock on the host.
+                    for (key in listOf("model", "reasoningEffort")) if (key in body) {
+                        val value = body.text(key)
+                        require(value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
+                    }
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"),
+                        post = json.toJson(body), patchModelEffort = true)
                 }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })

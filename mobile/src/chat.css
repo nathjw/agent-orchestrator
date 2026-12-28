@@ -197,3 +197,9 @@
 @keyframes step-reveal { from { opacity: 0; transform: translateY(-3px); } }
 .working { flex: none; color: var(--blue); }
 .working:not(.in-view) .chat-lattice-dot { animation: none; }
+
+.panel-list .model-action { font-size: 1rem; }
+.panel-list .model-action small { padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-actions { display: flex; gap: .5rem; width: 100%; }
+.actions .model-actions button { flex: 1; padding-inline: .25rem; }
+.sheet:has(.model-actions) :is(label, p) { font-size: 1rem; }
