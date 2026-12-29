@@ -138,10 +138,11 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 			const start = !i || proposal !== (refs[i - 1].kind === "proposal");
 			const pin = JSON.stringify([scope.version, i, ref.kind, ref.projectId, ref.sessionId, ref.reference,
 				ref.conversationId, ref.turnId, ref.version, ref.fingerprint, check?.responseRevision,
-				owner && instance(owner), item?.createdAt, item?.revision]);
+				owner && instance(owner), item?.id, item?.createdAt]);
 			const source = owner && owner.id !== lead.id && (owner.displayName ? title(owner) : agent(owner));
 			const caption = ref.caption?.trim();
-			const destination = { "data-anchor": pin, "data-destination": pin };
+			// An edit keeps the proposal's return anchor but invalidates a tap in progress.
+			const destination = { "data-anchor": pin, "data-destination": item ? JSON.stringify([pin, item.revision]) : pin };
 			const returnTo = focus === pin ? trigger : undefined;
 			let row;
 			if (ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project) {

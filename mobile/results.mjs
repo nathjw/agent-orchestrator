@@ -341,15 +341,22 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await proposal.focus();
 	await capture("results-proposal");
 	const top = await detail.evaluate(e => e.scrollTop);
+	const anchor = await proposal.getAttribute("data-anchor");
+	const destination = await proposal.getAttribute("data-destination");
 	await proposal.press("Enter");
 	await page.getByRole("heading", { name: "Tune map contrast" }).waitFor();
 	await button("More").click();
 	await button("Edit work item").waitFor();
 	await back();
+	// Refresh the same draft after an edit while its brief is open.
+	await page.evaluate(() => { window.resultLab.proposal.revision++; window.ordered("lab-0"); });
+	await button(/^Choose view · Work item .*Revision 3/).waitFor();
 	await back();
 	await page.getByText("Review acceptance in the task menu.").waitFor();
 	await page.waitForFunction(top => Math.abs(document.querySelector('[aria-label="Task details"]').scrollTop - top) < 2, top);
 	assert.ok(await proposal.evaluate(b => b === document.activeElement));
+	assert.equal(await proposal.getAttribute("data-anchor"), anchor);
+	assert.notEqual(await proposal.getAttribute("data-destination"), destination);
 	await menuAction(button("Request changes in Chat"));
 	const input = page.getByRole("textbox", { name: /^Message / });
 	assert.match(await input.inputValue(), /report-2[\s\S]+Please revise/);
