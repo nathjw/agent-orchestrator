@@ -365,14 +365,16 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await input.press("ArrowRight");
 	await input.press("ArrowRight");
 	for (let i = 0; i < 4; i++) await input.press("Shift+ArrowRight");
+	const draft = () => input.evaluate(e => [e.value, e.selectionStart, e.selectionEnd, e === document.activeElement]);
 	await unfold();
+	assert.deepEqual(await draft(), ["Keep this phone draft", 2, 6, true]);
 	await page.reload();
 	await input.waitFor();
-	assert.deepEqual(await input.evaluate(e => [e.value, e.selectionStart, e.selectionEnd, e === document.activeElement]),
-		["Keep this phone draft", 2, 6, true]);
+	assert.deepEqual(await draft(), ["Keep this phone draft", 2, 6, false]);
 	await back();
 	await menuAction(button("Quote in Chat"));
 	assert.match(await input.inputValue(), /Keep this phone draft[\s\S]+Trial regional/);
+	assert.ok(await input.evaluate(e => e === document.activeElement));
 	await back();
 	await menuAction(accept);
 	await page.getByText(/Validate trail licence terms/).waitFor();
