@@ -194,7 +194,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 		(!target.version || [c.step?.candidate, c.step?.previous, c.step?.plan].some(d => d?.version === target.version));
 	const linkedRun = !target.runId || target.runId === run.run;
 	const linked = linkedRun && (target.stepId || target.version) && view.steps.find(match);
-	if (pinned) return <ReadingPane scope={{ ...scope, form: "pinned", version: JSON.stringify(target) }} label="Workflow reference">
+	if (pinned) return <ReadingPane scope={{ ...scope, form: "pinned", version: JSON.stringify(target) }} label="Workflow reference" refresh={refresh} refreshLabel="run">
 		<section className="run-view">{linkedRun && !target.stepId && !target.version ? heading : linked ? <><strong>{linked.title} · {linked.text}</strong><RecordDetails card={linked} {...props} /></> :
 			<Reference host={host} project={project} target={target} reason="Check this reference in Activity or on Desktop." />}
 			<button onClick={() => { follow(); nav.replace(taskRoute(lead, { tab: "Run" })); }}>Follow current work</button>
@@ -206,7 +206,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 			<button className="ghost" onClick={() => show(chat ? "auto" : "chat")}>
 				<MessageSquareIcon />{chat ? "Close chat" : "Beside chat"}</button>
 		</HeaderOptions>}
-		<ReadingPane scope={tab === "Current" ? currentScope : { ...scope, form: "run/" + tab }} label="Workflow run">
+		<ReadingPane scope={tab === "Current" ? currentScope : { ...scope, form: "run/" + tab }} label="Workflow run" refresh={refresh} refreshLabel="run">
 			<section className="run-view">
 				{tab !== "Current" ? <button className="ghost" onClick={follow}>Follow current work · {headline.title}</button> :
 					!deciding && heading}
@@ -268,7 +268,6 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 						<WorkflowFiles row={lead} run={history.run} />
 					</details>
 				</>}
-				<button className="secondary" disabled={!client || loading} onClick={refresh}>Refresh run</button>
 			</section>
 		</ReadingPane>
 		{chat && !pinned && tab === "Current" && <CompanionChat pane={pane || null} lead={lead} client={client}
@@ -276,7 +275,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	</>;
 }
 
-export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: () => void }) {
+export function WorkflowRun({ refreshTask, readTask, ...props }: Props & { refreshTask: () => void; readTask: () => unknown }) {
 	const { lead, client } = props;
 	const query = useTaskRead(client, lead.projectId ?? "", instance(lead), (api, signal) => inspect(api, lead, signal));
 	const task = query.value?.task;
@@ -284,8 +283,7 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 	const checking = query.loading && !query.verified;
 	const { open, viewer } = useEvidence({ project: lead.projectId ?? "", form: "workflow-files", instance: instance(lead) }, client);
 	function refresh() {
-		refreshTask();
-		query.refreshIfIdle();
+		return Promise.all([readTask(), query.refreshIfIdle()]);
 	}
 	useEffect(() => {
 		if (!client || query.loading || query.error || run?.active === false) return;
@@ -302,12 +300,13 @@ export function WorkflowRun({ refreshTask, ...props }: Props & { refreshTask: ()
 				refresh={refresh} afterAttempt={() => { refreshTask(); query.afterAttempt(); }} decisionStale={!props.taskVerified || !query.verified} />
 			{viewer}
 		</RunArtifacts.Provider> :
+			<ReadingPane scope={{ project: lead.projectId ?? "", instance: instance(lead), form: "no-run" }} label="Workflow run" refresh={refresh} refreshLabel="run">
 			<section><strong>{lead.workflowRef === implementationRef ? implementationLabel : lead.workflowRef}</strong>
 				{!checking && (task ? <WorkflowSummary task={task} /> :
 					<p>{query.error ? "Inspect this run on Desktop." : "No run available yet."}</p>)}
 				{!checking && (props.target.runId || props.target.stepId || props.target.version) &&
 					<Reference host={props.host} project={lead.projectId ?? ""} target={props.target} />}
-				<button disabled={!client || checking} onClick={refresh}>Refresh run</button>
-			</section>}
+				{query.error && <button disabled={!client || checking} onClick={refresh}>Retry run</button>}
+			</section></ReadingPane>}
 	</>;
 }

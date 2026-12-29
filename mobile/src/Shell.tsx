@@ -1,4 +1,4 @@
-import { createContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { hasChatPin } from "./discovery";
@@ -41,7 +41,7 @@ const icons = { Inbox: MessageSquareIcon, Tasks: FileTextIcon,
 		<path d="M3 5h3m3 0h12M3 12h3m3 0h12M3 19h3m3 0h12" /></svg> };
 
 export const Companion = createContext<{
-	pane: HTMLDivElement | null; show: (close?: () => () => void) => void;
+	pane: HTMLDivElement | null; show: (close?: () => () => void, image?: boolean) => void;
 	split: boolean;
 	reply: (active: boolean) => void;
 	reveal?: () => void;
@@ -83,6 +83,12 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const trigger = useRef<HTMLElement | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
+	const [image, showImage] = useState(false);
+	// Run and file readers register with this callback in a layout effect.
+	const show = useCallback((close?: () => () => void, media = false) => {
+		showPreview(close);
+		showImage(media);
+	}, []);
 	// Keep both snapshots mounted offline. On recreation the saved route
 	// must enable the portal before its child can register a preview.
 	const compactReply = !size.split && route.reply;
@@ -175,10 +181,14 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		},
 		compare: () => save([...before, { ...route, compare: !compare }]),
 	};
-	const showSide = foldedReply || !!preview && dual || compare && (dual || editing);
+	const showSide = foldedReply || !!preview && (dual || primaryChat && !compactReply) || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
+	// A split-view list can remain mounted through a navigation.
+	useLayoutEffect(() => {
+		window.dispatchEvent(new Event("ao-navigate"));
+	}, [route.page, detail, compare, searching, !!chooser, !!preview]);
 	const choosing = useRef(false);
 	useLayoutEffect(() => {
 		if (chooser && !chooser.searching || !chooser && choosing.current) {
@@ -260,7 +270,8 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			leave(() => navigation.open(next, menu ?? undefined));
 		} }, chooser ? undefined : tool)}
 	</>;
-	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor}
+	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor} preview={!chooser && primaryChat && image && showSide}
+		hideMore={!chooser && !detail && (route.page === "Inbox" || route.page === "Tasks" && size.width / size.scale >= 310)}
 		searching={chooser?.searching ?? searching} search={chooser?.search ?? search} count={"Inbox · " + announcement}
 		badge={shortBadge ? <b aria-hidden="true">{shortBadge}</b> : null}
 		back={chooser ? { label: "Back", run: back } : detail && { label: backLabel, run: back }}
@@ -271,7 +282,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}
 			{chooser?.content}
-			<div ref={content} hidden={!!chooser} className={"panes" + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
+			<div ref={content} hidden={!!chooser} className={"panes" + (primaryChat && image ? " with-preview" : "") + (dual ? " dual" : "") + (size.horizontal ? " vertical" : "")}
 				style={dual ? size.grid : undefined}
 				onFocusCapture={event => {
 					if (size.split && content.current?.contains(event.target)) {
@@ -290,8 +301,9 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
-					{detail && !(chooser && detail.kind === "newChat") && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || reader ? {
-						pane, split: size.split, reply: setReply, show: showPreview, reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
+					{detail && !(chooser && detail.kind === "newChat") && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || primaryChat || reader ? {
+						pane, split: size.split, reply: setReply, show,
+						reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
 					} : undefined}>
 						{screen.detail?.(detail, navigation)}
 					</Companion.Provider></HeaderScope>}

@@ -1,3 +1,6 @@
+import { useState } from "react";
+import logo from "../../../frontend/assets/ao-logo.svg";
+import { ImageViewer } from "../ImageViewer";
 import { GitMergeIcon, FileTextIcon, ChevronIcon } from "../../../packages/product-ui/src/icons";
 import { Shell, type Detail, type Navigation } from "../Shell";
 import { ScreenHeader, Views } from "../Header";
@@ -22,7 +25,9 @@ type Task = Extract<Detail, { kind: "task" }>;
 
 function Tasks({ nav }: { nav: Navigation }) {
 	const [filter, set] = useView(scope, "filter", "");
-	return <ReadingPane label="Task list" scope={{ ...scope, form: "tasks" }}>
+	const [refreshes, count] = useState(0);
+	const [image, show] = useState<HTMLImageElement>();
+	return <ReadingPane label="Task list" refresh={() => count(n => n + 1)} scope={{ ...scope, form: "tasks" }}>
 		<ScreenHeader title="Tasks" search={{ scope, label: "Search tasks", value: filter, change: set }} />
 		{tasks.map((title, i) => title.toLowerCase().includes(filter.toLowerCase()) &&
 			<button className="fixture-row" data-anchor={i} key={title} aria-pressed={nav.route.detail?.kind === "task" && nav.route.detail.instance === String(i)}
@@ -31,6 +36,13 @@ function Tasks({ nav }: { nav: Navigation }) {
 				<ChevronIcon direction="right" />
 			</button>)}
 		{!tasks.some(t => t.toLowerCase().includes(filter.toLowerCase())) && <Feedback state="empty">No matches</Feedback>}
+		<button className="ghost" data-refreshes={refreshes} onClick={() => {
+			const preview = new Image();
+			preview.className = "page-image";
+			preview.src = logo;
+			show(preview);
+		}}>Open fixture image</button>
+		{image && <ImageViewer image={image} name="Fixture image" close={() => show(undefined)} />}
 	</ReadingPane>;
 }
 

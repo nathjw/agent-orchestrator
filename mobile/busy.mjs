@@ -202,7 +202,6 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	await page.locator(".inbox-row").nth(2).waitFor();
 	assert.deepEqual(await reads(), [...priorReads, 1, 2]);
 	assert.deepEqual(await details(), priorDetails);
-	await touch(button("More"));
 	const refresh = button("Refresh Inbox");
 	await refresh.focus();
 	await observeControl(refresh);

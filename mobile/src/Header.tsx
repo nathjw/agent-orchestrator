@@ -4,6 +4,7 @@ import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-u
 import { Appearance, Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 import type { Host } from "./hosts";
+import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useWindow } from "./window";
 
 export function connection(host: Host) {
@@ -124,9 +125,9 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	</>;
 }
 
-export function Frame({ host, project, children, dual, drawer, badge, count, back, editor, more, searching, search }: {
+export function Frame({ host, project, children, dual, drawer, hideMore, preview, badge, count, back, editor, more, searching, search }: {
 	host?: Host; project?: string; children: ReactNode; dual?: boolean; drawer?: ReactNode; badge?: ReactNode;
-	count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
+	preview?: boolean; hideMore?: boolean; count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
 	searching?: boolean; search?: (value: boolean) => void;
 }) {
 	const [appearance, showAppearance] = useView({ project: "" }, "appearance", false);
@@ -150,19 +151,19 @@ export function Frame({ host, project, children, dual, drawer, badge, count, bac
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
-		<header style={bar}>
-			{drawer && !editor && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
+		<header style={bar} className={preview ? "preview-bar" : undefined}>
+			{drawer && !editor && !preview && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
 				<span className="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 					<path d="M3 6h18M3 12h18M3 18h18" /></svg>{badge}</span>
 			</button>}
 			{back && <button className="ghost" aria-label={back.label} onClick={back.run}>
-				{editor ? <XIcon /> : <ChevronIcon direction="right" style={{ transform: "rotate(180deg)" }} />}
+				{editor ? <XIcon /> : preview ? <WorkspaceIcon name="back" /> : <ChevronIcon direction="right" style={{ transform: "rotate(180deg)" }} />}
 			</button>}
 			<div className="header-slot" ref={setTitle}>
 				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
-			{!editor && <button className="ghost" aria-label="More"
+			{!editor && !hideMore && <button className="ghost" aria-label="More"
 				onPointerDown={() => {
 					// A task sheet can return to the reply that had focus before More.
 					const field = document.activeElement;

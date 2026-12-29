@@ -105,7 +105,7 @@ function arrangeLanes(container: HTMLElement) {
 }
 
 export function QueueList({ nav }: { nav: Navigation }) {
-	const { project, client, query, state, view, refresh, busy, incompatible, epoch } = useQueue(true)!;
+	const { project, client, query, state, view, busy, incompatible, epoch } = useQueue(true)!;
 	const { edit, show } = useLaneEditor();
 	const [tab, select] = useView({ project, form: "queue" }, "tab", "Lanes");
 	const [focus, focusLane] = useQueueFocus(project);
@@ -265,11 +265,10 @@ export function QueueList({ nav }: { nav: Navigation }) {
 			</div></HeaderOptions>
 			<HeaderOptions more>
 				<button className="ghost" disabled={!view} onClick={() => show(true)}>Manage lanes</button>
-				<button className="ghost" disabled={!client || busy} onClick={refresh}>Refresh queue</button>
 			</HeaderOptions>
 		</ScreenHeader>
 		{search && <button className="ghost clear" onClick={() => filter("")}><span>Clear search · {search}</span></button>}
-		<ReadingPane scope={scope} ordered={browsing ? "groups" : true} label="Queue briefs">
+		<ReadingPane scope={scope} ordered={browsing ? "groups" : true} label="Queue briefs" refreshLabel="queue" refresh={() => !busy && query.refreshIfIdle()}>
 			<section className="queue-list">
 				<QueryState query={query} name="the work queue" />
 				{!client && !view && <p>Reconnect to load the work queue.</p>}

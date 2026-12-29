@@ -1,3 +1,4 @@
+import { Pull } from "./Pull";
 import { useLayoutEffect, useRef, useState } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { composerView, dispose, FileComposer } from "./Attachments";
@@ -221,18 +222,20 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 		if (changed) return "Your draft changed. The first message is still unconfirmed.";
 		return error || issue || "No receipt yet. Retry the same first message.";
 	}
+	const read = () => Promise.all([catalogue.refreshIfIdle(), config.refreshIfIdle(), modes.refreshIfIdle()]);
 	const status = message();
 	return <div className="chat new-chat">
 		<ScreenHeader title="New chat" compact state={label(worker) + " · " + host.label}
 			action={{ label: "Chat settings", icon: <WorkspaceIcon name="settings" />, disabled: sending || !!attempt, run: () => edit(true) }} />
 		<div className="chat-start">
+			{!editing && <Pull name="settings" read={read} />}
 			{status && <p role="status">{status}</p>}
 			{client && !sending && <>
 				{attempt && <button className="secondary" disabled={lookup.loading} onClick={lookup.refresh}>Check original receipt</button>}
 				{(occupied || attempt && (missing || lookup.error?.status === 409)) &&
 					<button className="ghost" onClick={() => separate(true)}>Prepare separate draft</button>}
 				{!attempt && !occupied && (error || issue && !catalogue.loading && !config.loading) &&
-					<button className="secondary" onClick={refresh}>Refresh settings</button>}
+					<button className="secondary" onClick={refresh}>Retry settings</button>}
 			</>}
 		</div>
 		<FileComposer client={client} handle={host.handle} scope={scope} disabled={blocked}
@@ -249,7 +252,7 @@ function FirstMessage({ host, client, nav, id, select }: Props & { id: string; s
 					change={useMemories => { report(""); change({ ...settings, useMemories }); }} />
 			</div>
 			{issue && <p role="status">{issue}</p>}
-			<button className="secondary" disabled={!client} onClick={refresh}>Refresh settings</button>
+			<Pull name="settings" read={read} />
 		</Sheet>}
 		{separating && <Confirmation title="Prepare separate draft?" cancel={() => separate(false)} confirmLabel="Prepare draft" confirm={() => finish()}>
 			The original chat may still start. This stops checking its receipt and keeps your text. Select files again for the new chat.

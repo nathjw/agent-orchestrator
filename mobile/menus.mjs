@@ -83,10 +83,11 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await task.waitFor();
 	await panel("Menu", "tasks", "Close");
 	await panel("Views", "tasks", "Back");
-	await panel("More", "tasks", "Close");
+	assert.equal(await button("More").count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
 	await page.getByText(/Last known data/).waitFor();
-	await panel("More", "offline", "Back");
+	assert.equal(await button("More").count(), 0);
+	await button("Reconnect").waitFor();
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-network")));
 	await page.getByText(/Last known data/).waitFor({ state: "hidden" });
 	await button("New task").tap();

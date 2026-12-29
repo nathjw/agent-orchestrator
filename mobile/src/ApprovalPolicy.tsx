@@ -336,7 +336,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			<p role="status">{reason || (saving ? "Checking policy…" : notice || view?.reason ||
 				(changed ? "Settings changed. Review your choice of " + draft.choice.label + " and select again." :
 					!view ? "Checking policy…" : readiness !== "ready" ? "Checking connection…" : ""))}</p>
-			{!reason && ((!view && notice) || (view && !view.current)) && <button className="secondary" onClick={() => { report(""); refresh(retry + 1); }}>Refresh</button>}
+			{!reason && ((!view && notice) || (view && !view.current)) && <button className="secondary" onClick={() => { report(""); refresh(retry + 1); }}>Retry</button>}
 		</Sheet>}
 	</>;
 }

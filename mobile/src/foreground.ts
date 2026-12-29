@@ -8,11 +8,15 @@ export interface SnapshotData extends Projects, Scope { synced: number }
 export function foreground(port: NativePort, scope: Scope, update: (data: SnapshotData) => void,
 	lost: (error: HostError) => void) {
 	let cursor: bigint | undefined;
-	let reading = false;
+	let reading: Promise<void> | undefined;
 	let queued = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let idle: ReturnType<typeof setInterval> | undefined;
-	const client = new PairedClient(port, scope, stop);
+	const client = new PairedClient(port, scope, stop, start);
+	function start() {
+		clearTimeout(timer);
+		return reading ??= refresh();
+	}
 	function stop(error: unknown) {
 		if (client.signal.aborted) return;
 		client.close();
@@ -23,7 +27,6 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 	async function refresh() {
 		timer = undefined;
 		queued = false;
-		reading = true;
 		const epoch = client.continuity;
 		try {
 			const { body } = await client.read("listProjects", {});
@@ -36,13 +39,13 @@ export function foreground(port: NativePort, scope: Scope, update: (data: Snapsh
 			update({ projects: body.projects, ...scope, synced: Date.now() });
 		} catch (error) { stop(error); }
 		finally {
-			reading = false;
+			reading = undefined;
 			if (queued && !client.signal.aborted) schedule();
 		}
 	}
 	function schedule() {
 		if (reading) queued = true;
-		else timer ??= setTimeout(refresh, 500);
+		else timer ??= setTimeout(start, 500);
 	}
 	client.subscribe(schedule);
 	void client.stream(frame => {

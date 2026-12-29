@@ -1,3 +1,4 @@
+import { useRefreshRead } from "./Pull";
 import { useMemo } from "react";
 import { CheckStateIcon } from "../../packages/product-ui/src/icons";
 import { projectRun } from "../../frontend/src/renderer/lib/workflow-run";
@@ -47,6 +48,7 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 		(await api.read("listReviews", { sessionId: lead.id }, signal)).body, { epoch });
 	const workflow = useLive(lead.workflowRef ? client : undefined, project, key,
 		(api, signal) => inspect(api, lead, signal), { epoch });
+	useRefreshRead(() => Promise.all([query.refreshIfIdle(), workflow.refreshIfIdle()]));
 	const run = workflow.value?.run;
 	const stale = !client || !!workflow.error;
 	const view = useMemo(() => run && projectRun(run, stale), [run, stale]);

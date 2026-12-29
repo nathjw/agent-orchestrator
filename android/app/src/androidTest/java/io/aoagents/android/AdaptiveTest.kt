@@ -9,6 +9,9 @@ import java.util.concurrent.TimeUnit
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
 import java.io.ByteArrayOutputStream
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.KeyEvent
 import android.view.WindowInsets
 import android.os.Build
@@ -23,6 +26,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import okhttp3.Headers
 import okio.Buffer
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Test
@@ -122,6 +126,98 @@ class AdaptiveTest {
         check(stage == 5) { "Missing cursor" }
     }
 
+    @Test fun imageGestures() {
+        resize("reset")
+        val context = test.targetContext
+        val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        button("Menu").click()
+        button("Tasks").click()
+        text("Compare tile providers")
+        lateinit var web: WebView
+        test.runOnMainSync { web = activity.currentFocus as WebView }
+
+        fun await(script: String) {
+            check(device.wait(Condition<UiDevice, Boolean> {
+                val result = LinkedBlockingQueue<String>()
+                test.runOnMainSync { web.evaluateJavascript("Boolean($script)") { result.offer(it) } }
+                result.poll(2, TimeUnit.SECONDS) == "true"
+            }, 5_000))
+        }
+        // Exercise Chromium's native gesture recognizer, including the second
+        // pointer transition. Coordinates are local to the packaged WebView.
+        fun drag(pinch: Boolean) {
+            val start = SystemClock.uptimeMillis()
+            fun send(action: Int, x: Float, second: Float? = null) {
+                val count = if (second == null) 1 else 2
+                val ids = Array(count) { MotionEvent.PointerProperties().apply {
+                    id = it
+                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                } }
+                val points = Array(count) { index -> MotionEvent.PointerCoords().also {
+                    it.x = web.width * (if (index == 0) x else requireNotNull(second))
+                    it.y = web.height * .46f
+                    it.pressure = 1f
+                    it.size = 1f
+                } }
+                test.runOnMainSync {
+                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, count, ids, points,
+                        0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                    web.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                SystemClock.sleep(20)
+            }
+            val index = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+            send(MotionEvent.ACTION_DOWN, .44f)
+            if (pinch) send(MotionEvent.ACTION_POINTER_DOWN or index, .44f, .56f)
+            for (i in 1..12) {
+                val step = i * .02f
+                if (pinch) send(MotionEvent.ACTION_MOVE, .44f - step, .56f + step)
+                else send(MotionEvent.ACTION_MOVE, .44f + step)
+            }
+            if (pinch) send(MotionEvent.ACTION_POINTER_UP or index, .2f, .8f)
+            send(MotionEvent.ACTION_UP, if (pinch) .2f else .68f)
+            device.waitForIdle()
+        }
+        fun activate(label: String) {
+            // WebView exposes virtual descendants. Walk them directly as for
+            // the editor above and activate the action without coordinates.
+            fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.isClickable && (node.text?.toString() == label || node.contentDescription?.toString() == label))
+                    return node
+                for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
+                return null
+            }
+            val action = device.wait(Condition<UiDevice, AccessibilityNodeInfo?> {
+                find(test.uiAutomation.rootInActiveWindow)
+            }, 5_000)
+            checkNotNull(action)
+            check(action.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        }
+        val stable = "Math.abs(visualViewport.scale - 1) < .01 && document.querySelector('[data-refreshes]').dataset.refreshes === '0'"
+        val matrix = "new DOMMatrix(getComputedStyle(document.querySelector('.image-stage img')).transform)"
+        fun tasks() = await("$stable && !document.querySelector('.image-stage') && document.querySelector('.fixture-row').offsetWidth")
+        drag(true)
+        tasks()
+        button("Open fixture image").click()
+        await("document.querySelector('.image-stage img')?.naturalWidth > 0")
+        drag(true)
+        await("$stable && $matrix.a > 2 && Math.abs($matrix.e) < 5")
+        drag(false)
+        await("$stable && $matrix.a > 2 && $matrix.e > 20")
+        button("Fit image").click()
+        await("$stable && $matrix.isIdentity")
+        activate("Zoom image")
+        await("$stable && $matrix.a == 2")
+        device.pressBack()
+        tasks()
+        drag(true)
+        tasks()
+        activate("Refresh Task list")
+        await("document.querySelector('[data-refreshes]').dataset.refreshes === '1'")
+    }
+
     @Test fun isolatedFilePreviews() {
         val context = test.targetContext
         val files = Documents(context.cacheDir)
@@ -184,7 +280,7 @@ class AdaptiveTest {
                 Triple("photo.jpg", "image/jpg", jpg.toByteArray()),
             )) {
                 val result = render(name, bytes)
-                check(result["pages"] == 1)
+                check(result["pages"] == 1 && result["frameOnly"] == false)
                 val src = result["src"] as String
                 check(previews.take(src + "?wrong") == null)
                 requireNotNull(previews.take(src)).data.use { check(it.read() == 137) }
@@ -201,6 +297,12 @@ class AdaptiveTest {
                 previews.clear("previous")
                 requireNotNull(previews.take(saved["src"] as String)).data.use { check(it.read() == 137) }
             }
+            // Two one-pixel frames played once, without an application loop extension.
+            val gif = ("47494638396101000100800000000000ffffff" +
+                "2c00000000010001000002024401002c00000000010001000002024c01003b").decodeHex()
+            val still = render("once.gif", gif.toByteArray())
+            check(still["frameOnly"] == true)
+            requireNotNull(previews.take(still["src"] as String)).data.use { check(it.read() == 137) }
             check(runCatching { render("bad.pdf", "%PDF-invalid".toByteArray()) }.exceptionOrNull() is Failure)
         } finally {
             previews.clear()

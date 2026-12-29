@@ -1,3 +1,4 @@
+import { Pull, useRefreshRead } from "./Pull";
 import { HeaderOptions, Views } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ArrowUpRightIcon, ChevronIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
@@ -67,6 +68,7 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 	const [held, hold] = useState<FileDetail>();
 	const query = useLive(client, scope.project, JSON.stringify([scope, path]),
 		(api, signal) => readFile(api, signal, lead.id, source, revision, path), { epoch, watch: !source.url });
+	useRefreshRead(query.refreshIfIdle);
 	const latest = query.value;
 	const changed = !!latest && !!fingerprint && fingerprint !== latest.fileFingerprint;
 	const workspaceMoved = !source.url && !!notice;
@@ -91,6 +93,7 @@ function FileView({ lead, source, client, nav, scope, revision, path, epoch, not
 	const subtitle = (source.url ? "PR #" + source.number : "Workspace") + " · " + short(revision.head || file?.fileFingerprint);
 	return full ? <Sheet title={path} subtitle={subtitle} close={close}>
 		{content}
+		<Pull name="patch" read={query.refreshIfIdle} />
 	</Sheet> : content;
 }
 
@@ -110,6 +113,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 		(api, signal) => manifest(api, signal, sessionId, source, head), { epoch });
 	const stack = useLive(source.url && pr?.provider === "github" ? client : undefined, scope.project, source.url,
 		async (api, signal) => (await api.read("getPRStack", { id: String(source.number), prUrl: source.url }, signal)).body, { epoch, watch: false });
+	useRefreshRead(() => Promise.all([query.refreshIfIdle(), stack.refreshIfIdle()]));
 	const latest = query.value;
 	const mismatch = !!pr?.headSha && !!latest && pr.headSha !== latest.head;
 	const headOnly = !!source.url && !!pin && !pin.base;
@@ -156,7 +160,6 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			<HeaderOptions more>
 				<button className="ghost" onClick={() => show("source")}>Comparisons and PR stack</button>
 				{hasPatch && <button className="ghost" onClick={() => show("full")}>Full screen</button>}
-				<button className="ghost" disabled={!client} onClick={refresh}>Refresh comparison</button>
 			</HeaderOptions>
 		</>}
 		<div className="change-context">
@@ -295,18 +298,20 @@ export function Changes(props: Props) {
 	function refresh() { refreshTask(); advance(n => n + 1); }
 	const task = presentation(lead);
 	return <div className="changes">
-		<QueryState query={query} name="pull requests" />
-		{!client && <small>Offline · Last checked {query.synced && new Date(query.synced).toLocaleString()}</small>}
-		{task.needs && <small className="partial">Needs you · {task.label} · Check {lead.mode === "chat" ? "Chat" : "Desktop"}</small>}
-		{lead.prs.filter(p => !prs.some(row => row.url === p.url)).map(p =>
-			<small key={p.url || p.number} className={p.state === "merged" ? "merged" : ""}>PR #{p.number} · {p.state} · CI {p.ci}</small>)}
-		{!!query.value?.linkedPrs?.length && <details className="reported">
-			<summary>Reported links · {query.value.linkedPrs.length} untracked</summary>
-			{query.value.linkedPrs.map(ref => <ProviderLink key={ref.url} pr={ref} client={client} />)}
-		</details>}
-		{linked && query.value && source?.url === linked.url && !pr && props.recovery}
-		{source && <Comparison {...props} key={source.url} stale={stale || !!query.error || !client} source={source} pr={pr} prs={prs} choose={choose}
-			scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
+		<Pull name="comparison" scope={source?.url} read={() => Promise.all([refreshTask(), query.refreshIfIdle()])}>
+			<QueryState query={query} name="pull requests" />
+			{!client && <small>Offline · Last checked {query.synced && new Date(query.synced).toLocaleString()}</small>}
+			{task.needs && <small className="partial">Needs you · {task.label} · Check {lead.mode === "chat" ? "Chat" : "Desktop"}</small>}
+			{lead.prs.filter(p => !prs.some(row => row.url === p.url)).map(p =>
+				<small key={p.url || p.number} className={p.state === "merged" ? "merged" : ""}>PR #{p.number} · {p.state} · CI {p.ci}</small>)}
+			{!!query.value?.linkedPrs?.length && <details className="reported">
+				<summary>Reported links · {query.value.linkedPrs.length} untracked</summary>
+				{query.value.linkedPrs.map(ref => <ProviderLink key={ref.url} pr={ref} client={client} />)}
+			</details>}
+			{linked && query.value && source?.url === linked.url && !pr && props.recovery}
+			{source && <Comparison {...props} key={source.url} stale={stale || !!query.error || !client} source={source} pr={pr} prs={prs} choose={choose}
+				scope={{ ...scope, form: "changes/" + source.url }} epoch={epoch} refresh={refresh} />}
+		</Pull>
 		{slot && lead.mode === "chat" && !nav.foldedReply && <HeaderOptions more>
 			<button className="ghost" onClick={() => {
 				slot.reply(!slot.split);

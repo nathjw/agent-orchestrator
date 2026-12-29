@@ -1,3 +1,4 @@
+import { pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -372,9 +373,8 @@ it("keeps the lead picker and draft available when a provider lookup fails", asy
 	expect(document.activeElement).toBe(screen.getByLabelText("Lead agent"));
 	expect(screen.getByLabelText<HTMLSelectElement>("Lead agent").disabled).toBe(false);
 	fireEvent.click(button("Close Settings"));
-	fireEvent.click(button("More"));
 	state.modelError = false;
-	fireEvent.click(button("Refresh settings"));
+	pull("settings");
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
 	expect(brief().value).toBe("Compare routes");
 	expect(writes()).toHaveLength(0);

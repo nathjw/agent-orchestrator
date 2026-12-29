@@ -2,6 +2,7 @@ package io.aoagents.android
 
 import okhttp3.Headers
 import okio.Buffer
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
@@ -9,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.Base64
 
 class DocumentsTest {
@@ -25,6 +27,44 @@ class DocumentsTest {
             remaining -= n
             return n
         }
+    }
+
+    private fun frameOnly(name: String, bytes: ByteArray): Boolean {
+        val previews = Previews(Documents(temp.root)) { _, output, _, _ -> output.write(1); 1 }
+        try {
+            return RandomAccessFile(temp.newFile(), "rw").use { file ->
+                file.write(bytes)
+                previews.render(file, name, 0, Work()).getValue("frameOnly") as Boolean
+            }
+        } finally { previews.clear() }
+    }
+
+    @Test fun gifFramesDoNotRequireALoopExtension() {
+        val header = "47494638396101000100800000000000ffffff"
+        val black = "2c0000000001000100000202440100"
+        val white = "2c00000000010001000002024c0100"
+        fun gif(blocks: String) = frameOnly("dots.gif", (header + blocks + "3b").decodeHex().toByteArray())
+        assertFalse(gif(black))
+        assertFalse(gif("21fe032c3b2100" + black)) // A comment containing block markers
+        assertTrue(gif(black + white))
+        assertTrue(gif(black.dropLast(4)))
+    }
+
+    @Test fun webpUsesTheExtendedHeaderAnimationFlagWhenAvailable() {
+        fun webp(chunk: String) = frameOnly("map.webp", "RIFF0000WEBP$chunk".toByteArray())
+        assertFalse(webp("VP8L"))
+        assertTrue(webp("VP8X"))
+        assertTrue(webp("VP8X0000\u0002"))
+        assertFalse(webp("VP8X0000\u0000"))
+    }
+
+    @Test fun pngRequiresImageDataBeforeRulingOutAnimation() {
+        val prefix = "89504e470d0a1a0a".decodeHex().toByteArray()
+        fun png(chunk: String) = frameOnly("map.png", Buffer().write(prefix).writeInt(96 * 1024)
+            .writeUtf8(chunk).write(ByteArray(96 * 1024)).readByteArray())
+        assertTrue(png("tEXt"))
+        assertTrue(png("acTL"))
+        assertFalse(png("IDAT"))
     }
 
     @Test fun verifyQueueIdentityAndEntireBodyBeforePreview() {

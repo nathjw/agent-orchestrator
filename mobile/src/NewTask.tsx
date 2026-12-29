@@ -64,7 +64,7 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 	const [drafts] = usePublishedDrafts(project);
 	const query = useLive(client, project, "published", (api, signal) => catalogue(api, project, signal));
 	const workflows = query.value?.workflows;
-	return <ReadingPane scope={{ project, form: "published" }} label="Published workflows">
+	return <ReadingPane scope={{ project, form: "published" }} label="Published workflows" refresh={query.refreshIfIdle}>
 		<section className="published-list">
 			<ScreenHeader title="Published workflows" info="Select a version for New task. Edit definitions on Desktop." />
 			{query.error && <p role="alert">{problem(query.error)}</p>}
@@ -75,7 +75,6 @@ export function PublishedWorkflows({ project, client, nav }: Props) {
 			{drafts.filter(ref => !workflows?.some(d => d.ref === ref)).map(ref =>
 				<button key={ref} data-anchor={ref} className="secondary" onClick={event =>
 					nav.open({ kind: "brief", origin: "published-" + ref }, event.currentTarget)}>Continue phone draft · {ref}</button>)}
-			<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refresh}>Refresh workflows</button>
 		</section>
 	</ReadingPane>;
 }
@@ -408,7 +407,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{options && !options.agents.length && <p role="alert">No Chat agents available. Configure one on Desktop.</p>}
 		{error && !reviewing && <p role="alert">{error}</p>}
 	</>;
-	return <BriefEditor title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
+	return <BriefEditor refresh={() => Promise.all([config.refreshIfIdle(), modes.refreshIfIdle()])} title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
 		subtitle={[!client && connection(host), projectLabel, host.label].filter(Boolean).join(" · ")}
 		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
 		brief={<DraftField scope={scope} label="Brief" />}
@@ -420,12 +419,11 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
-			<button className="ghost" disabled={!client || config.loading && !config.verified} onClick={() => { hide(); refresh(); }}>Refresh settings</button>
+			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 			<strong>{projectLabel} · {project}</strong>
 			<small>{host.label} · {host.address} · {connection(host)}</small>
 			<small>{taskSummary} · Chat</small>
 			<small>Close keeps this draft on your phone.</small>
-			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
 		</>}
 		actions={!receiptOnly && <button disabled={blocked || sending || waiting} onClick={event => {
 			protect(event.detail > 0);

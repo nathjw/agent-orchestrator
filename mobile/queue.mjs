@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { settle } from "./screen-space.mjs";
 
@@ -253,8 +254,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await anchor.evaluate(el => el.scrollIntoView({ block: "center" }));
 	await page.waitForFunction(() => sessionStorage.view?.includes("old-"));
 	const top = (await anchor.boundingBox()).y;
-	await button("More").click();
-	await button("Refresh queue").click();
+	await page.keyboard.press("Control+r");
 	await unfold();
 	await cover();
 	await page.waitForFunction(y => Math.abs(document.querySelector('[data-anchor="old-14"]').getBoundingClientRect().y - y) < 3, top);
@@ -300,8 +300,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	assert(await button("Start queue").isDisabled());
 	await back();
 	await page.evaluate(() => window.finishStop());
-	await button("More").click();
-	await button("Refresh queue").click();
+	await pull(page, "queue");
 	await page.getByText("Stop unconfirmed", { exact: true }).waitFor();
 	await button("More").click();
 	await button("Start queue").click();
@@ -310,8 +309,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button("Stop queue").waitFor();
 	await back();
 	await page.evaluate(() => window.fillHistory());
-	await button("More").click();
-	await button("Refresh queue").click();
+	await pull(page, "queue");
 	await button("Retry queue").click();
 	const retry = page.getByRole("dialog");
 	await retry.getByText(/Unlisted follow-up teams may be affected/).waitFor();
@@ -446,8 +444,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 		}, { scale, ime: height <= 457, hinge });
 	}
 	async function refresh() {
-		await button("More").click();
-		await button("Refresh queue").click();
+		await pull(page, "queue");
 	}
 	if (!before) {
 		await checkUneven({ page, button, back, capture, refresh, resize });
@@ -542,6 +539,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 		for (let i = 0; i < 160; i++) items.unshift({ ...draft, id: "extra-" + i, laneId: "lane-" + (i % 16),
 			title: "Check survey " + i, position: i + 10 });
 	});
+	await resize(692, 716);
 	await refresh();
 	await button("Team 15 lane options").waitFor();
 	await resize(320, 680, 1.4);

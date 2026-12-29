@@ -100,7 +100,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	const matches = snapshot.project === project && snapshot.key === key && (!client || snapshot.handle === handle);
 	const [attempt, retry] = useState(0);
 	const latest = useRef(read);
-	const request = useRef<() => void>(undefined);
+	const request = useRef<(fromHead?: boolean) => Promise<void>>(undefined);
 	type Prepend = (current: T) => T;
 	type PageRead = {
 		matches: (current: T) => boolean;
@@ -114,7 +114,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		if (!client) return;
 		const controller = new AbortController();
 		const signal = controller.signal;
-		let running = false;
+		let running: Promise<void> | undefined;
 		let pending = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		// Keep reading anchors and history for the same pairing. Reuse of a
@@ -163,13 +163,12 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 				}
 			}
 		};
-		async function update() {
+		async function update(fromHead = false) {
 			if (!client || signal.aborted || client.signal.aborted) return;
-			running = true;
 			pending = false;
 			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
-				const head = await latest.current(client, signal, previous);
+				const head = await latest.current(client, signal, fromHead ? undefined : previous);
 				if (!active()) return;
 				if (readingPage && !readingPage.matches(head)) cancelPage();
 				const value = prefixes.reduce<T>((current, prepend) => prepend(current), head);
@@ -186,27 +185,27 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 				const retained = previous;
 				set(old => ({ handle, project, key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
 			} finally {
-				running = false;
+				running = undefined;
 				prefixes.length = 0;
 				if (pending && !signal.aborted) schedule();
 			}
 		}
 		function schedule() {
 			if (running) pending = true;
-			else timer ??= setTimeout(() => { timer = undefined; void update(); }, 600);
+			else timer ??= setTimeout(() => { timer = undefined; running = update(); }, 600);
 		}
 		// A manual refresh can share the current read. Mutation recovery still
 		// uses refresh() below to invalidate an older in-flight response.
-		request.current = () => {
-			if (running) return;
+		request.current = fromHead => {
+			if (running) return running;
 			clearTimeout(timer);
 			timer = undefined;
-			void update();
+			return running = update(fromHead);
 		};
 		const unsubscribe = watch && client.subscribe(change => {
 			if (hostWide || !change?.projectId || change.projectId === project && (!projectEventsOnly || !change.sessionId)) schedule();
 		});
-		void update();
+		running = update();
 		return () => {
 			request.current = page.current = undefined;
 			controller.abort();
@@ -222,7 +221,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	return { ...(matches ? snapshot : {}), verified, refreshing: verified && !!snapshot.loading,
 		pageError: verified ? failedPage?.error : undefined, prepending,
 		prepend: (readPage: PageRead) => { if (verified) page.current?.(readPage); },
-		refreshIfIdle: () => request.current?.(), refresh: () => retry(n => n + 1) };
+		refreshIfIdle: () => request.current?.(), refreshFromHead: () => request.current?.(true),
+		refresh: () => retry(n => n + 1) };
 }
 
 export function valid(row: Session) {

@@ -1,3 +1,4 @@
+import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { useEffect, useRef, useState } from "react";
 import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
@@ -102,6 +103,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 	const history = useLive(expanded && !checks ? client : undefined, scope.project,
 		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
+	useRefreshRead(history.refreshIfIdle);
 	const values = checks ?? history.value;
 	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
@@ -179,17 +181,15 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 	const checks = useLive(actual.length ? client : undefined, project,
 		JSON.stringify([task?.epoch, task?.revision, actual, proposals]),
 		(api, signal) => inspectResults(api, lead, actual, queue?.view, signal), { epoch: queue?.epoch });
-	function refresh(afterAttempt = false) {
+	useRefreshRead(() => Promise.all([run.refreshIfIdle(), checks.refreshIfIdle()]));
+	function refresh() {
 		refreshTask();
-		if (afterAttempt) query.afterAttempt();
-		else query.refresh();
+		query.afterAttempt();
 		queue?.refresh();
 		run.refresh();
 		checks.refresh();
 	}
 	const blocked = task?.workflowRun && runBlocked(run.value);
-	const waiting = checks.loading && !checks.verified || query.loading && !query.verified ||
-		run.loading && !run.verified || queue?.query.loading && !queue.query.verified;
 	const status = accepted ? "Accepted" : task?.operation ? "Task change pending" :
 		task?.lifecycle === "on_hold" ? "On hold" : task?.lifecycle === "archived" ? "Archived" :
 		task?.lifecycle === "completed" ? "Completed" : task && ready(task) ? "Output ready" : "No current delivery";
@@ -230,11 +230,10 @@ export function PlanningResults({ open, lead, nav, client, host, refreshTask, st
 				<p role="status">Check Team before accepting. Agents are locked, stopping or unavailable.</p>}
 			{checks.loading && !checks.verified && <p role="status">Checking delivery evidence…</p>}
 			{actual.length > 0 && !accepted && !changed && (blocked && (run.verified || !run.loading) ? <p>Check the current workflow run on Desktop before accepting.</p> :
-				<AcceptPlanning agents={agents} teamBlocked={teamBlocked} host={host} lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={() => refresh(true)}
+				<AcceptPlanning agents={agents} teamBlocked={teamBlocked} host={host} lead={lead} task={task} client={client} checks={checks.value ?? []} refresh={refresh}
 					stale={stale || !query.verified || !checks.verified || !!task.workflowRun && (!run.verified || !!blocked)} />)}
 			<small>Lead · {agent(lead)} · {lead.id} · Revision {task.revision}</small>
 			{earlier.map(result => <DeliveryCard key={result.id} {...{ result, lead, client, open, nav }} />)}
 		</>}
-		<button className="secondary" disabled={!client || waiting} onClick={() => refresh()}>Refresh results</button>
 	</>;
 }

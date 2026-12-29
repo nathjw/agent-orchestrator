@@ -6,6 +6,7 @@ import { ChevronIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import { AttachmentRows } from "./Attachments";
 import { HostError } from "./client";
+import { useRefreshRead } from "./Pull";
 import { presentation, taskRoute, types, useLive, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, type Artifact } from "./Evidence";
 import type { Saved } from "./files";
@@ -49,6 +50,7 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 			throw new HostError("getSession", 404);
 		return session;
 	}, { epoch: queue.epoch });
+	useRefreshRead(lead.refreshIfIdle);
 	const row = lead.value;
 	const action = item.draft && eligibility(item).editable ? { label: "Review", run: review, disabled: stale || !queue.ready } :
 		id ? { label: "Lead", run: () => row && nav.open(taskRoute(row)), disabled: !row || !!lead.error } : undefined;
@@ -116,7 +118,7 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 		</div>
 		{issue && <p className="queue-alert">{issue}</p>}
 		{row && !lead.error && presentation(row).needs && <small>Lead · <TaskStatus row={row} /></small>}
-		{lead.error && <p role="alert">Lead unavailable · {id}. Use More to refresh this item.</p>}
+		{lead.error && <p role="alert">Lead unavailable · {id}. Pull down to try again.</p>}
 		{queue.query.error && <QueryState query={queue.query} name="queue actions" />}
 		{queue.view && <ItemActions key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} />}
 		{queue.busy ? <QueueFeedback /> : queue.result?.item?.id === item.id && queue.result.item.createdAt === item.createdAt &&

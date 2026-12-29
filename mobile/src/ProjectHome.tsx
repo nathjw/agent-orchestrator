@@ -53,7 +53,7 @@ function Orchestrator({ project, client, nav }: { project: string; client?: Pair
 		sessions(api, signal, project, false, 1, undefined, true));
 	const row = lead.value?.rows[0];
 	useLayoutEffect(() => { if (row) nav.replace(taskRoute(row)); }, [row]);
-	return <ReadingPane scope={{ project, form: "orchestrator" }} label="Project orchestrator">
+	return <ReadingPane scope={{ project, form: "orchestrator" }} label="Project orchestrator" refresh={lead.refreshIfIdle}>
 		<ScreenHeader title="Project orchestrator" />
 		<QueryState query={lead} name="the project orchestrator" />
 		{!client && <p>Reconnect to check the project orchestrator.</p>}
@@ -124,7 +124,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	}, [launch, live, inbox.value, inbox.error]);
 	const landing = id === undefined || !label;
 	useBack(() => { if (!search.open) return false; search.show(false); return true; }, landing);
-	const refresh = () => live ? live.invalidate() : reconnect();
+	const refresh = () => live ? Promise.all([live.refreshProjects?.(), inbox.refreshIfIdle()]) : reconnect();
 	if (launch) return <Frame host={host}><main className="startup"><p role="status">Checking Inbox…</p></main></Frame>;
 	function closeProjects() {
 		search.show(false);

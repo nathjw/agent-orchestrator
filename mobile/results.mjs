@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
@@ -60,6 +61,7 @@ export function resultsHost(direct) {
 			case "listProjects": lab.syncs++; return false;
 			case "listSessions": body = { sessions: [lead] }; break;
 			case "getSession":
+				if (args.sessionId === "reader" && lab.failEarlier) { reply({ status: 503, body: {} }); return true; }
 				if (args.sessionId === "reader" && lab.missing) { reply({ status: 404, body: { code: "MISSING" } }); return true; }
 				body = { session: args.sessionId === id ? lead : reader }; break;
 			case "listTaskAgents": body = { agents: [reader] }; break;
@@ -143,7 +145,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 			task.revision++;
 			task.planningResults.push({ ...task.planningResults[1], id: "replacement" });
 		});
-		await button("Refresh results").click();
+		await pull(page, "results");
 		await changed.waitFor();
 		assert.equal(await evidence.count(), 0);
 		await back();
@@ -269,11 +271,11 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.getByText(/Agents are locked/).waitFor();
 	assert.ok(await accept.isDisabled());
 	await page.evaluate(() => { window.resultLab.locked = false; window.resultLab.missing = true; });
-	await button("Refresh results").click();
+	await pull(page, "results");
 	await page.getByText(/Original evidence unavailable/).waitFor();
 	assert.ok(await accept.isDisabled());
 	await page.evaluate(() => { window.resultLab.missing = false; });
-	await button("Refresh results").click();
+	await pull(page, "results");
 	await accept.click();
 	await page.evaluate(() => { window.resultLab.task.revision++; window.resultLab.task.lifecycle = "on_hold"; });
 	await confirm.click();
@@ -285,7 +287,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		lab.task.revision++;
 		lab.dropBefore = true;
 	});
-	await button("Refresh results").click();
+	await pull(page, "results");
 	await accept.click();
 	await confirm.click();
 	await button("Review acceptance again").waitFor();
@@ -311,7 +313,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		Object.assign(lab.task, { lifecycle: "open", completionReason: "", revision: 13, epoch: 3, outputReady: false });
 		lab.task.planningResults[1].current = false;
 	});
-	await button("Refresh results").click();
+	await pull(page, "results");
 	await page.getByText("No current delivery").waitFor();
 	await page.getByText(/Gap · No rural data/).waitFor();
 	await button("Inspect evidence").first().click();
@@ -324,7 +326,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		Object.assign(lab.task, { revision: 14, outputReady: true });
 		lab.task.planningResults.push({ ...lab.task.planningResults[1], id: "new", epoch: 3, current: true });
 	});
-	await button("Refresh results").click();
+	await pull(page, "results");
 	await accept.click();
 	await page.evaluate(() => {
 		const lab = window.resultLab;
@@ -371,12 +373,21 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		} else await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), changed ? 0 : 1);
 	}
-	// Restore an expanded earlier card before the queue is available.
+	// An expanded earlier delivery can recover without a new task or queue revision.
 	const previous = page.getByRole("region", { name: "Previous delivery" });
+	const oldFile = previous.getByRole("button", { name: /coverage.csv/ });
+	await page.evaluate(() => { window.resultLab.failEarlier = true; });
 	await previous.getByRole("button", { name: "Inspect evidence" }).click();
+	await previous.getByText(/Original evidence unavailable/).waitFor();
+	await page.evaluate(() => { window.resultLab.failEarlier = false; });
+	await pull(page, "results");
+	await oldFile.waitFor();
+	await previous.getByRole("button", { name: "Hide evidence" }).waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+
+	// Restore an expanded earlier card before the queue is available.
 	await page.evaluate(() => sessionStorage.setItem("cancelled", "true"));
 	await page.reload();
-	const oldFile = previous.getByRole("button", { name: /coverage.csv/ });
 	await oldFile.waitFor();
 	assert.equal(await previous.getByRole("alert").count(), 0);
 	await page.evaluate(() => window.releaseQueue());

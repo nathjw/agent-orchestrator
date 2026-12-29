@@ -214,7 +214,7 @@ it("exposes readiness feedback and the intact draft after sending from the expan
 	expect(await screen.findByText(/Check installation/)).toBeVisible();
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(field()).toHaveValue("Keep writing");
-	expect(button("Refresh settings")).toBeVisible();
+	expect(button("Retry settings")).toBeVisible();
 	expect(state.writes).toHaveLength(0);
 });
 

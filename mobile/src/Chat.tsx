@@ -1,3 +1,4 @@
+import { Pull } from "./Pull";
 import { createPortal } from "react-dom";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
@@ -39,6 +40,7 @@ interface Props {
 	stale: boolean;
 	recovery?: ReactNode;
 	readOnlyHeader?: boolean;
+	refreshTask?: () => unknown;
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
@@ -329,7 +331,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		<ApprovalMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
-			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" follow messageId={messageId}>
+			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map(item => {
@@ -405,10 +407,12 @@ export function Chat(props: Props) {
 			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>
 		{query.pageError && <small role="alert">This page is too large for the phone. Tap Earlier messages to retry.</small>}
 	</>;
+	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
 	return <div className="chat">
 		<QueryState query={query} name="conversation" />
-		{query.error && <button disabled={!client} onClick={query.refresh}>Refresh conversation</button>}
+		{query.error && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
 		{query.error && !chat && props.recovery}
+		{(!chat || changed || missing) && <Pull name="conversation" read={read} />}
 		{chat && <>
 			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
 			{changed || missing ? <section className="missing-target">
@@ -416,7 +420,7 @@ export function Chat(props: Props) {
 					(messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <Thread earlier={earlier} {...props} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <Thread earlier={earlier} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;
@@ -438,7 +442,7 @@ export function CompanionChat({ pane, hidden, row, ...props }: Omit<Props, "row"
 	const target = pane ?? (sheets ? retained.current : null);
 	return target && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
-			<PortalSheets.Provider value={present}>
+			<PortalSheets.Provider value={{ present }}>
 				<HeaderScope active={!!pane && !hidden}>
 					<Chat row={row ?? props.lead} {...props} client={hidden && !sheets ? undefined : props.client} />
 				</HeaderScope>

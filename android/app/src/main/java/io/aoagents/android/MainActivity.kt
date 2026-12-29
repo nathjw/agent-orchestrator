@@ -224,6 +224,9 @@ class MainActivity : Activity() {
             geometry.attach(view)
             view.setBackgroundColor(Color.rgb(21, 22, 24))
             view.settings.apply {
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
                 allowFileAccess = false
                 allowContentAccess = false
                 blockNetworkLoads = true

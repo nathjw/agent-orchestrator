@@ -104,6 +104,7 @@ jobs:
           timeout 60 node mobile/discovery.mjs --budget
           node mobile/discovery.mjs --screens
           node mobile/discovery.mjs --refresh
+          node mobile/discovery.mjs --gestures
           node mobile/discovery.mjs --busy
           node mobile/discovery.mjs --chat
           node mobile/discovery.mjs --times
@@ -157,9 +158,10 @@ jobs:
     name: Android lint, unit tests and authenticated pairing
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # Gradle 8.13 retries Maven 429s. Allow 2+4+8+16+32 seconds on a cold cache.
+    # Maven 429s can outlast the first minute even on a partial cache hit.
+    # Give Gradle 8.13 one further attempt after a 64-second backoff.
     env: &android-gradle
-      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=2000
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=2000
     steps:
       - *checkout
       - *node

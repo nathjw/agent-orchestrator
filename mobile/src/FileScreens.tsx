@@ -47,7 +47,7 @@ export function Results({ row, host, client, nav, refreshTask, stale, recovery, 
 		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, switchAction, query }} />}
 		{history && <>
 			<QueryState query={query} name="plan history" />
-			{query.error && <button className="secondary" onClick={query.refresh}>Refresh plan history</button>}
+			{query.error && <button className="secondary" onClick={query.refresh}>Retry plan history</button>}
 			{!!previous.length && <strong>Plan history</strong>}
 			{previous.map(result => <DeliveryCard key={result.id} lead={row} {...{ result, open, client, nav }} />)}
 			{pin && task && !previous.length && <>

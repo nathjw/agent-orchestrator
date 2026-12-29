@@ -181,7 +181,7 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	await record("task-retry");
 	await writes([post(9)]);
 	await page.evaluate(() => { window.resultLab.failedRead = undefined; });
-	await button("Refresh task").tap();
+	await button("Check task receipt").tap();
 	await both(false, false);
 	await writes([post(9)]);
 

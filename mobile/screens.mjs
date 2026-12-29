@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -157,8 +158,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 		assert.equal(await page.locator(".dual").count(), 0);
 	}
 	await page.evaluate(() => window.editorLab.items.shift());
-	if (!legacy) await button("More").click();
-	await button("Refresh queue").click();
+	await pull(page, "queue");
 	await item.waitFor({ state: "detached" });
 	const proposal = page.locator('.queue-row[data-anchor="contrast"]');
 	await record("Single", proposal, "strong");

@@ -30,7 +30,7 @@ export function LaunchApproval({ policy, recipient, change, refresh }: {
 			{issue && <p role="status">{issue}</p>}
 			{legacy ? <p>Update the host to choose an override.</p> : native ? <p>This agent only uses its own permissions.</p> :
 				!!modes.length && <p>Applies to this launch only.</p>}
-			{issue && <button className="secondary" onClick={refresh}>Refresh settings</button>}
+			{issue && <button className="secondary" onClick={refresh}>Retry</button>}
 		</Sheet>}
 	</div>;
 }

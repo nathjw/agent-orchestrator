@@ -1,3 +1,4 @@
+import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { destination, entryKey, type Entry } from "./inboxModel";
 import { ScreenHeader } from "./Header";
@@ -161,6 +162,7 @@ export function TaskControls({ client, lead, stale, configure }: { configure?: (
 	const readiness = useWriteState(client);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
+	useRefreshRead(() => !pending && state.refreshIfIdle());
 	const data = state.value;
 	const action = data?.action;
 	const refreshing = data?.task.operation || data?.budget.stopPending || data?.lead.taskOperationId;
@@ -255,16 +257,16 @@ export function TaskControls({ client, lead, stale, configure }: { configure?: (
 				ask({ key: data.key, client })}>{labels[action]}</button>}
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
 			{pending && <p role="status">Waiting for the host…</p>}
-			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Refresh and review the task before acting.</p>}
+			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Check task state before acting.</p>}
 			{error && <p role="alert">{error}</p>}
 			{confirm && confirm.client === client && action && confirm.key === data.key &&
 				<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
 					{title(lead)} · {lead.id}. {effects[action]}
 				</Confirmation>}
 		</>}
-		<button disabled={!client || pending || state.loading && !state.verified} className="secondary" onClick={() => {
-			if (uncertain) { state.afterAttempt(); setUncertain(undefined); }
-			else state.refresh();
-		}}>Check task state</button>
+		{uncertain && <button disabled={!client || pending || state.loading && !state.verified} className="secondary"
+			onClick={() => { state.afterAttempt(); setUncertain(undefined); }}>Check task state</button>}
+		{!uncertain && (state.error || error) && <button className="secondary" disabled={!client || pending}
+			onClick={state.refreshIfIdle}>Retry task state</button>}
 	</>;
 }

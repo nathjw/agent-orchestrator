@@ -147,6 +147,9 @@ internal class IsolatedHtmlViewer(
             view.isSaveEnabled = false
             view.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             view.settings.apply {
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
                 allowFileAccess = false
                 allowContentAccess = false
                 blockNetworkLoads = true
@@ -156,8 +159,6 @@ internal class IsolatedHtmlViewer(
                 setGeolocationEnabled(false)
                 javaScriptCanOpenWindowsAutomatically = false
                 setSupportMultipleWindows(true)
-                builtInZoomControls = true
-                displayZoomControls = false
                 javaScriptEnabled = true
             }
             view.setDownloadListener { _, _, _, _, _ -> }
