@@ -1602,6 +1602,28 @@ it.each(["unchanged", "epoch", "budget", "authority", "replacement", "lock"])(
 	}
 });
 
+it.each(["pull", "retry"])("restarts Tasks from the head on %s after Load more fails", async method => {
+	const { view, respond, calls, client } = paired("Home", true);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task], nextCursor: "old" });
+	const cursors = () => calls.filter(c => c.op === "listSessions").map(c => c.args.cursor);
+	fireEvent.click(button("Load more"));
+	expect(cursors()).toEqual(["", "old"]);
+	await respond("listSessions", {}, 503);
+	expect(button(/Site plan/)).toBeVisible();
+	if (method === "pull") pull("tasks");
+	else fireEvent.click(button("Retry"));
+	expect(cursors()).toEqual(["", "old", ""]);
+	await respond("listSessions", { sessions: [{ ...task, displayName: "Changed title" }], nextCursor: "fresh" });
+	expect(cursors()).toEqual(["", "old", "", "fresh"]);
+	await respond("listSessions", { sessions: [{ ...task, id: "other", displayName: "Second page" }] });
+	expect(button(/Changed title/)).toBeVisible();
+	expect(button(/Second page/)).toBeVisible();
+	expect(screen.queryByText("Site plan")).toBeNull();
+	client.close();
+});
+
 it("extends the held task read once and abandons its cursor when switching to Archived", async () => {
 	vi.useFakeTimers();
 	const { view, client, respond, calls } = paired("Home", true);

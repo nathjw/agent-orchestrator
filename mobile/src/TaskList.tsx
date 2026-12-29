@@ -174,7 +174,8 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		save({ ...filters, ...patch });
 	}
 	function refresh() {
-		return Promise.all([query.refreshIfIdle(), groups.refreshIfIdle(), attention.refreshIfIdle(),
+		// A failed Load more leaves a larger window but an obsolete cursor.
+		return Promise.all([query.refreshFromHead(), groups.refreshIfIdle(), attention.refreshIfIdle(),
 			needsQueue && queue?.query.refreshIfIdle()]);
 	}
 	function open(row: Session, entry: Entry | undefined, trigger: HTMLButtonElement) {
