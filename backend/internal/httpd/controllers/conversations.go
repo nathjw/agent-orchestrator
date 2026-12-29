@@ -1912,7 +1912,22 @@ func steerSummaryPayload(raw []byte) (map[string]any, []ConversationContentSumma
 		MessageMetadata    json.RawMessage     `json:"messageMetadata"`
 		Content            []ports.ChatContent `json:"content"`
 	}
-	if json.Unmarshal(raw, &steer) != nil || steer.Event != "steer" {
+	if err := json.Unmarshal(raw, &steer); err != nil {
+		// A malformed optional field must not send a steer through the
+		// generic detail path, which includes provider replay data.
+		var display struct {
+			Event  string `json:"event"`
+			Text   any    `json:"text"`
+			Origin any    `json:"origin"`
+		}
+		if json.Unmarshal(raw, &display) != nil || display.Event != "steer" {
+			return nil, nil, false
+		}
+		text, _ := display.Text.(string)
+		origin, _ := display.Origin.(string)
+		return map[string]any{"event": display.Event, "text": text, "origin": origin}, nil, true
+	}
+	if steer.Event != "steer" {
 		return nil, nil, false
 	}
 	detail := map[string]any{"event": steer.Event, "text": steer.Text, "origin": steer.Origin}

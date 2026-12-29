@@ -108,7 +108,10 @@ func (p *ConversationSnapshotResponse) projectActivity(a *ConversationActivityRe
 		if text == output {
 			a.Detail["text"] = a.Detail["output"]
 		}
-	} else if len(text) > mobileRowBytes || wireSize(text) > mobileRowBytes {
+	} else if len(text) > mobileRowBytes || wireSize(text) > mobileRowBytes ||
+		(a.ActivityKind == "system" && full["event"] == "steer" && len(text) > 320 && wireSize(a) > mobileRowBytes) {
+		// A steer can fit alone but overflow once wrapped in its activity.
+		// Try a text prefix before falling back to the full details object.
 		format, body = "markdown", text
 		a.Detail = maps.Clone(full)
 		a.Detail["text"] = prefix(text, 320)
