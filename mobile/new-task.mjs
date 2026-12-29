@@ -53,7 +53,7 @@ export function launchHost() {
 			lab.checks.push(args);
 			const active = args.direct?.autoReview ?? args.queue?.autoReview ?? lab.autoReview;
 			const definition = workflows.find(w => w.ref === args.workflowRef);
-			return finish({ definition, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
+			return finish({ definition, actions: lab.workflowActions, readerKey: lab.readerKey ?? "b".repeat(64), digest: definition.ref, readers: [{ role: "Reader", harness: "codex", model: "Atlas" }],
 				maxTurns: 4, ...(definition === design && { panel: { active, matches: true, key: lab.panelKey ?? "panel", reviewers },
 					workflowPublisher: active ? { id: 14, login: lab.login } : undefined, humanSteps: ["approve-design"] }) });
 		}
@@ -208,6 +208,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		assert.match(await page.locator(".workflow-info").innerText(), /Files optional/);
 		await back();
 		await submit.click();
+		if (!before) await button("Execution details").click();
 		await page.getByText(/Up to 4 initial/).waitFor();
 		await back();
 		await settings.click();
@@ -224,6 +225,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		assert.ok(await submit.isDisabled());
 		await brief.fill(question);
 		await submit.click();
+		if (!before) await button("Execution details").click();
 		await page.getByText(/Up to 4 initial/).waitFor();
 		const checked = await page.evaluate(() => window.launchLab.checks.at(-1));
 		assert.equal(checked.workflowRef, "lab.research-brief@3");
@@ -360,6 +362,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await field("Effort").selectOption("medium");
 	if (!before) await back();
 	await submit.click();
+	if (!before) await button("Execution details").click();
 	await page.getByText(/Up to 4 initial/).waitFor();
 	await page.getByText("$60 USD · Shared").waitFor();
 	await capture(before ? "task-before-review" : "review-cover");
@@ -451,7 +454,9 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await consent.check();
 	await page.evaluate(() => window.launchLab.reviewers.reverse());
 	await start.click();
-	await page.getByText(/Primary reviewer · Claude/).waitFor();
+	await button("Execution details").click();
+	await page.locator(".execution-details").getByText("Claude Code", { exact: false }).first().waitFor();
+	assert.match(await page.locator(".execution-details").innerText(), /Primary reviewer\s*Claude/);
 	assert.ok(!await consent.isChecked() && await start.isDisabled());
 	assert.equal((await writes()).length, 2);
 	await consent.check();
@@ -743,7 +748,7 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			await resize(351, 758);
 		}
 		await button("Review & start").tap();
-		const summary = page.locator(".launch-summary strong").filter({ hasText: "Auto Review" });
+		const summary = before ? page.locator(".launch-summary strong").filter({ hasText: "Auto Review" }) : page.locator(".review-automation");
 		await summary.waitFor();
 		await button("Start task").tap({ trial: true });
 		if (!r && m) {
@@ -751,7 +756,7 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 			await captureBoth("policy", page.locator(".launch-summary dt").filter({ hasText: before ? "Permissions" : "Approval policy" }));
 		}
 		if (before) return;
-		assert.equal(await summary.innerText(), "Auto Review " + (r ? "On" : "Off") + " · Auto Merge PRs " + (m ? "On" : "Off"));
+		assert.deepEqual(await summary.locator("dt, dd").allTextContents(), ["Auto Review", r ? "On" : "Off", "Auto Merge", m ? "On" : "Off"]);
 		await button("Start task").tap();
 		await page.getByRole("textbox", { name: /^Message / }).waitFor();
 		const { sent, preview, choice } = await page.evaluate(() => {

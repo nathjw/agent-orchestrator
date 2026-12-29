@@ -144,6 +144,15 @@ it("checks and starts one default task and opens its exact conversation once", a
 	render(view);
 	await prepare();
 	const start = button("Start task");
+	const details = button("Execution details");
+	expect(details).toHaveAttribute("aria-expanded", "false");
+	expect(screen.getByText(/https:\/\/lab.invalid/)).not.toBeVisible();
+	fireEvent.click(details);
+	expect(screen.getByText(/https:\/\/lab.invalid/)).toBeVisible();
+	expect(screen.getByText(/ao.implementation@1/)).toBeVisible();
+	fireEvent.click(details);
+	expect(screen.getByText(/ao.implementation@1/)).not.toBeVisible();
+	expect(writes()).toEqual([]);
 	act(() => { start.click(); start.click(); });
 	await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
 	expect(replace.mock.calls[0][0]).toMatchObject({ sessionId: "lab-9", agent: "lab-9", tab: "Chat" });
@@ -241,6 +250,8 @@ it("requires a new receipt after dispatching a retry with the same launch ID", a
 	await screen.findByText(/No receipt yet/);
 	fireEvent.click(button("Review retry"));
 	await waitFor(() => expect(button("Retry identical request").disabled).toBe(false));
+	expect(screen.getByText("Retry the original request")).toBeVisible();
+	expect(screen.queryByText("Start when you confirm")).toBeNull();
 	// The retry preflight still finds no receipt. The retry creates the task
 	// and loses its reply, so only the next receipt can resolve the launch.
 	state.holdSave = true;
@@ -468,7 +479,7 @@ it("reviews and launches the inherited project model ID with an empty direct-ent
 	state.catalog.models = [];
 	render(view);
 	await prepare();
-	expect(screen.getByText("gateway/field · Default effort")).toBeTruthy();
+	expect(screen.getByText(/gateway\/field · Default effort/)).toBeTruthy();
 	fireEvent.click(button("Start task"));
 	await waitFor(() => expect(replace).toHaveBeenCalledOnce());
 	expect(writes()).toHaveLength(1);
@@ -829,7 +840,11 @@ it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...p
 		expect(!!sheet().queryByText(/Primary reviewer/)).toBe(effective);
 		fireEvent.click(button("Close Settings"));
 		fireEvent.click(button("Review & start"));
-		await screen.findByText(summary);
+		const review = await screen.findByRole("dialog", { name: "Start this task?" });
+		await waitFor(() => expect(review).toHaveTextContent("Auto Review" + (effective ? "On" : "Off") + "Auto Merge" + (autoMerge ? "On" : "Off")));
+		expect(review).toHaveTextContent("need your request or a project rule");
+		expect(review).toHaveTextContent(autoMerge ? "The host can merge" : "Auto Merge is off.");
+		expect(review).not.toHaveTextContent(/eligible|Prerequisites|Mark pending/);
 		const start = button("Start task");
 		act(() => { start.click(); start.click(); });
 		await waitFor(() => expect(replace).toHaveBeenCalledOnce());

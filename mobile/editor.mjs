@@ -690,7 +690,7 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 	}
 	await page.getByRole("dialog", { name: "Edit work item" }).getByRole("button", { name: "Review", exact: true }).click();
 	const review = page.getByRole("dialog", { name: "Approve this work?" });
-	await review.locator(".launch-summary dl").evaluate(el => el.scrollIntoView({ block: "start" }));
+	await review.locator(".launch-summary dl").first().evaluate(el => el.scrollIntoView({ block: "start" }));
 	await metrics(false);
 	await shot("review");
 	if (before) {
@@ -699,7 +699,7 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 		await page.getByRole("dialog", { name: "Edit work item" }).waitFor({ state: "detached" });
 		return;
 	}
-	assert.match(await review.innerText(), /Approval policy[\s\S]*Accept edits[\s\S]*Primary reviewer · Codex · Auto[\s\S]*Supporting reviewer 1 · Codex · Accept edits[\s\S]*Use Claude permissions/);
+	assert.match(await review.innerText(), /Approval policy[\s\S]*Accept edits[\s\S]*Use Claude permissions[\s\S]*Primary reviewer\s*Codex · Auto[\s\S]*Supporting reviewer 1\s*Codex · Accept edits/);
 	assert.equal((await writes()).length, 2);
 	await button("Mark pending").click();
 	await button(/^Choose view · Work item .*Revision 3/).waitFor();
@@ -728,7 +728,10 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 	const planning = page.getByRole("dialog", { name: "Keep work pending?" });
 	await planning.getByText(/Planning results require acceptance/).evaluate(el => el.scrollIntoView({ block: "center" }));
 	await shot("planning");
-	assert.match(await planning.innerText(), /PR automation stays off[\s\S]*Primary reviewer · Codex · Auto · Inactive[\s\S]*Supporting reviewer 1 · Codex · Read-only \(default\) · Inactive/);
+	assert.match(await planning.innerText(), /Save pending authorizes your update to revision 3.*Planning results require acceptance/);
+	assert.doesNotMatch(await planning.innerText(), /push changes|host can merge/);
+	await button("Execution details").click();
+	assert.match(await planning.innerText(), /PR automation stays off[\s\S]*Primary reviewer\s*Codex · Inactive\s*Auto[\s\S]*Supporting reviewer 1\s*Codex · Inactive\s*Read-only \(default\)/);
 	assert.equal((await writes()).length, 3);
 	await button("Save pending").click();
 	await button(/^Choose view · Work item .*Revision 4/).waitFor();

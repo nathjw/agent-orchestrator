@@ -1,3 +1,4 @@
+import { CircleCheck } from "lucide-react";
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachmentList, AttachmentRows, digest, dispose } from "./Attachments";
@@ -12,10 +13,11 @@ import { eligibility, readItem, type Item, type Queue } from "./queue";
 import { itemContent, withQueueGuard } from "./queueActions";
 import { approvalIssue, consequence, formFor, queueFieldIssue, queueProblem, reviewDifference, reviewedBody, reviewerSources, reviewQueue, updateFields, workFields,
 	writeQueueItem, type QueueForm, type QueueReview } from "./queueItemForm";
-import { queueSections, QueueReviewSummary } from "./QueueFields";
+import { queueSections } from "./QueueFields";
 import { Confirmation, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
 import { useQueue } from "./useQueue";
+import { useReviewOpening, WorkSummary } from "./WorkReview";
 import { WorkTitle, WorkReadiness } from "./WorkFields";
 import { draftGuidance, workIssue, workOptions, type FieldIssue, type WorkSettings } from "./workSettings";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView, type Scope } from "./Workspace";
@@ -140,6 +142,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const [dirty, mark] = useView(scope, "changed", false);
 	const [confirm, ask] = useState<"discard" | "reload" | "copy" | "recorded">();
 	const [review, show] = useState<QueueReview>();
+	const [protecting, protect] = useReviewOpening();
 	// A host check can reject promotion while the same settings are valid for a draft.
 	const [reviewIssue, setReviewIssue] = useState<FieldIssue>();
 	const [consent, approve] = useState("");
@@ -338,6 +341,11 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			}
 		}
 	}
+	function cancelReview() {
+		if (busy) return;
+		if (review?.fieldIssue?.section) setReviewIssue(review.fieldIssue);
+		dismiss();
+	}
 	const pending = !form.draft;
 	const guidance = !pending && options && !reason && !config.error && access === "ready" && draftGuidance(brief, options);
 	const comparison = found ?? (conflict ? latest : undefined);
@@ -349,8 +357,8 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 	const notice = conflict && error === status ? "" : error;
 	const actions = <>
 		<button className={pending || form.copy ? undefined : "secondary"} disabled={blocked || !!attempt?.pending}
-			aria-busy={busy} onClick={() => void submit(!pending)}>{pending ? "Review pending" : "Save draft"}</button>
-		{!pending && !form.copy && <button disabled={blocked} aria-busy={busy} onClick={() => void submit(false)}>Review</button>}
+			aria-busy={busy} onClick={e => { protect(pending && e.detail > 0); void submit(!pending); }}>{pending ? "Review pending" : "Save draft"}</button>
+		{!pending && !form.copy && <button disabled={blocked} aria-busy={busy} onClick={e => { protect(e.detail > 0); void submit(false); }}>Review</button>}
 	</>;
 	const notices = <>
 		{busy && !review && <small role="status">Checking with host…</small>}
@@ -436,27 +444,23 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			}}>{confirm === "copy" ? retired ? "Keep your edits and files. Save draft will create a new item with a fresh ID." :
 				"Keep your edits and clear approval. Reattach host files before saving." :
 				"Unsaved text, settings and file selections will be lost. Saved work stays on the host."}</Confirmation>}
-		{review && <Sheet title={pending ? "Keep work pending?" : "Approve this work?"} close={() => {
-			if (busy) return;
-			if (review.fieldIssue?.section) setReviewIssue(review.fieldIssue);
-			dismiss();
-		}} actions={
-			<button aria-busy={busy} disabled={blocked || !!review.issues.length || !!review.preview?.panel?.active && consent !== review.identity}
-				onClick={() => void submit(false, review)}>{pending ? "Save pending" : "Mark pending"}</button>}>
-			<section className="review-layout">
-				<p>{creating ? "New work item" : address.scope.owner + " · Revision " + version} · {pending ? "Saving keeps this item eligible for execution. It may start immediately." :
-					"Mark pending authorizes the host to run this exact brief. It may start immediately when eligible."}</p>
-				{item?.raisedByAgent && <p>Proposed by {item.raisedByAgent.name} · {item.raisedByAgent.sessionId}</p>}
-				<QueueReviewSummary review={review} host={host.label + " · " + host.address} attachments={
-					<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
-						local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
-				} />
+		{review && <Sheet panel="work-review" title={pending ? "Keep work pending?" : "Approve this work?"} close={cancelReview}
+			dismissDisabled={busy} actions={<>
+				<button className="secondary" disabled={busy} onClick={cancelReview}>Cancel</button>
+				<button aria-busy={busy} disabled={blocked || !!review.issues.length ||
+					(review.preview?.panel?.active ? consent !== review.identity : protecting)}
+					onClick={() => void submit(false, review)}><CircleCheck aria-hidden />{pending ? "Save pending" : "Mark pending"}</button>
+			</>}>
+			<WorkSummary review={review} host={host} attachments={
+				<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
+					local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
+			}>
 				{busy && <small role="status">Checking with host…</small>}
 				{!busy && (error || unavailable) && <p role="alert" ref={warning}>
 					{error || reason?.message || missing || "Close the review and refresh the work item."}</p>}
 				<WorkReadiness issues={review.issues} preview={review.preview} checked={consent === review.identity}
 					disabled={blocked} consent={value => approve(value ? review.identity : "")} />
-			</section>
+			</WorkSummary>
 			{viewer}
 		</Sheet>}
 	</BriefEditor>;

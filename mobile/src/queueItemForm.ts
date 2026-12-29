@@ -138,7 +138,7 @@ export function queueFieldIssue(form: QueueForm, view: Queue, item?: Item): Fiel
 	return undefined;
 }
 
-export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "dependencyIds" | "parallelisable">, item?: Item) {
+export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "dependencyIds" | "parallelisable">, item?: Item, review = false) {
 	const lane = view.lanes.find(l => l.id === form.laneId);
 	const waiting = form.dependencyIds.filter(id => {
 		const row = view.items.find(i => i.id === id) ?? item?.dependencies?.find(i => i.id === id);
@@ -149,9 +149,11 @@ export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "depen
 		!view.queue.running && "queue stopped", lane?.paused && "lane paused",
 		lane && active && active.length >= lane.maxConcurrency && "lane full",
 		active && !form.parallelisable && active.some(i => !i.parallelisable) && "serial work active",
-		waiting.length && waiting.map(id => dependencyLabel(view, id, item)).join(", "),
+		review && view.queue.error, review && item?.error,
+		waiting.length && (review ? "unfinished prerequisites" : waiting.map(id => dependencyLabel(view, id, item)).join(", ")),
 	].filter(Boolean);
-	return reasons.length ? "Pending work will wait · " + reasons.join(" · ") : "Pending work may start immediately.";
+	if (reasons.length) return "Pending work will wait · " + reasons.join(" · ");
+	return review ? "Can start as soon as it’s eligible" : "Pending work may start immediately.";
 }
 
 export function bodyFor(form: QueueForm, brief: Brief, options: WorkOptions, item?: Item): QueueBody {
@@ -179,6 +181,9 @@ export interface QueueReview extends LaunchReview {
 	brief: Brief;
 	lane: string;
 	dependencies: string[];
+	prerequisites: string[];
+	source?: Pick<Item, "id" | "revision" | "draft" | "raisedByAgent">;
+	inheritedPolicy: boolean;
 	effect: string;
 }
 
@@ -220,10 +225,11 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 	options: WorkOptions, signal: AbortSignal, item?: Item, displayed?: Queue): Promise<QueueReview> {
 	const { project } = address.scope;
 	const body = bodyFor(form, brief, options, item);
+	const inheritedPolicy = form.settings.lead.agentConfig?.permissions === undefined;
 	const [view, current, review, unavailable] = await Promise.all([
 		readQueue(api, project, signal),
 		item && readItem(api, project, item.id, signal),
-		reviewLaunch(api, address, brief, signal, { ...body, inheritedPolicy: form.settings.lead.agentConfig?.permissions === undefined }),
+		reviewLaunch(api, address, brief, signal, { ...body, inheritedPolicy }),
 		checkOffers(api, body.settings, signal, item?.settings ?? displayed?.defaults, body.draft, form.reviewerSources),
 	]);
 	if (item) checkReviewedItem(view, item, current ?? null, brief);
@@ -246,15 +252,17 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 		review.fieldIssue ??= invalid;
 	}
 	const lane = view.lanes.find(l => l.id === form.laneId);
-	const dependencies = form.dependencyIds.map(id => {
+	const prerequisites = form.dependencyIds.map(id => dependencyLabel(view, id, current ?? undefined));
+	const dependencies = form.dependencyIds.map((id, index) => {
 		const revision = view.items.find(row => row.id === id)?.revision;
-		return dependencyLabel(view, id, current ?? undefined) + " · " + id + (revision ? " · Revision " + revision : "");
+		return prerequisites[index] + " · " + id + (revision ? " · Revision " + revision : "");
 	});
-	const effect = consequence(view, form, current ?? undefined);
+	const effect = consequence(view, form, current ?? undefined, true);
 	const source = current && [current.createdAt, current.revision, itemContent(current), current.dependencies, current.dependents];
 	const links = form.dependencyIds.map(id => view.items.find(row => row.id === id)?.createdAt);
-	const identity = JSON.stringify([review.identity, body, panelKey(review), source, group?.revision, lane, dependencies, links, effect]);
-	return { ...review, body, brief, identity, dependencies, lane: lane?.name ?? "", effect };
+	const identity = JSON.stringify([review.identity, body, panelKey(review), source, group?.revision, lane, dependencies, links, effect, !!review.groupCost?.pendingStops]);
+	return { ...review, body, brief, identity, dependencies, prerequisites, lane: lane?.name ?? "", effect,
+		inheritedPolicy, source: current ?? undefined };
 }
 
 export function reviewedBody(review: QueueReview, consent: string) {

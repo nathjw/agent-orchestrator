@@ -1,17 +1,17 @@
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import type { PairedClient } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types, useLive } from "./discovery";
 import { leadMemories, type Item, type Queue } from "./queue";
-import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
+import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm } from "./queueItemForm";
 import { QueueApproval } from "./QueueApproval";
 import { reviewerName, rolePolicy } from "./queuePolicy";
 import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
-import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
+import { AgentFields, Choice, TaskFields, TextField } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
 import { outputs, requirements, selection, type WorkOptions, type WorkSettings } from "./workSettings";
 
@@ -194,26 +194,5 @@ export function ReviewFields({ form, change, options, client }: Fields & { optio
 			<PlusIcon />Add supporting reviewer</button>}
 		{!planning && <label className="choice"><input type="checkbox" checked={!!q.autoMerge}
 			onChange={e => patch({ autoMerge: e.target.checked })} />Auto Merge when the host’s checks pass</label>}
-	</>;
-}
-
-export function QueueReviewSummary({ review, host, attachments }: { review: QueueReview; host: string; attachments: ReactNode }) {
-	const { body, options, brief, preview, groupCost } = review;
-	const { group, workflow } = selection(brief.settings, options);
-	const s = body.settings;
-	return <>
-		<strong>Lane · {review.lane} · {body.laneId} · {body.category} · {body.parallelisable ? "Parallelisable" : "Serial"}</strong>
-		<p>{review.effect}</p>
-		{!review.dependencies.length && <small>No prerequisites</small>}
-		{s.taskType !== "planning" && <p>The lead can push changes and open or update a pull request.
-			{s.autoMerge && " The host can merge it when checks pass."}</p>}
-		{review.dependencies.map((d, i) => <p key={i}>Requires {d}</p>)}
-		<WorkSummary attachments={attachments} brief={brief} options={options} host={host} preview={preview} groupCost={groupCost}
-			queuePolicy={{ autoMerge: !!s.autoMerge, autoReview: s.autoReview }} />
-		{workflow && <p>Workflow revision · {workflow.revision}</p>}
-		{group && <p>Task group · {group.id} · Revision {group.revision}</p>}
-		<p>Lead · {leadMemories(s)}</p>
-		{s.taskAgents.map(a => <p key={a.name}>{[a.name, getAgentIdentity(a.harness).label, a.agentConfig.model, a.agentConfig.effort,
-			rolePolicy(a.harness, a.agentConfig.permissions).summary].filter(Boolean).join(" · ")}</p>)}
 	</>;
 }

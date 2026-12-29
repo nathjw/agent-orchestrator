@@ -317,6 +317,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await back();
 		await tap("Review");
 		await dialog("Approve this work?").getByText(/Requires Check route/).waitFor();
+		assert.match(await dialog("Approve this work?").innerText(), /Mark pending creates and authorizes a new work item/);
 		if (layout === "expanded") await capture("create-pending");
 		await page.evaluate(() => { window.editorLab.fail = "reply"; });
 		await tap("Mark pending");

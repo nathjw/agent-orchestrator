@@ -1,4 +1,4 @@
-import { ArrowRight, Trash2 } from "lucide-react";
+import { ArrowRight, Play, Trash2 } from "lucide-react";
 import { effectiveWorkflow, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
@@ -15,7 +15,8 @@ import { Confirmation, Sheet } from "./Surface";
 import { launchPolicy, useLaunchModes } from "./launchPolicy";
 import { useTaskReview } from "./taskReview";
 import { checkTask, needsReceipt, launchBody, problem, receipt, reviewLaunch, reviewSettings } from "./taskLaunch";
-import { launchSections, WorkReadiness, WorkSummary, WorkTitle } from "./WorkFields";
+import { useReviewOpening, WorkSummary } from "./WorkReview";
+import { launchSections, WorkReadiness, WorkTitle } from "./WorkFields";
 import { catalogue, initialSettings, taskMemories, selection, purpose, requirements, workflowName, workIssue, workOptions, type Definition, type WorkSettings } from "./workSettings";
 import { DraftField, ReadingPane, useClearView, useCommitView, useDraft, useView } from "./Workspace";
 import "./new-task.css";
@@ -118,7 +119,7 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 	const [reviewing, review] = useState(false);
 	const [reviewNumber, nextReview] = useState(0);
 	const [reviewed, pin] = useState("");
-	const [opening, protect] = useState(false);
+	const [opening, protect] = useReviewOpening();
 	const [consent, confirm] = useState("");
 	const [sending, send] = useState(false);
 	const [unverified, warn] = useState<{ row: Session; matchedKey?: string }>();
@@ -190,12 +191,6 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 		if (current && !reviewed) pin(result.identity);
 	}, [current, consentIdentity, reviewed]);
 
-	// A fast preview can put Start task directly under a second tap on Review.
-	useEffect(() => {
-		if (!opening) return;
-		const timer = setTimeout(() => protect(false), 350);
-		return () => clearTimeout(timer);
-	}, [opening]);
 	useEffect(() => {
 		let live = true;
 		setAccess("checking");
@@ -442,9 +437,9 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				Inspect Tasks on the host first. The original task may still start. This stops checking its receipt and keeps your
 				brief and files. PR choices reset for the separate task. Approval policy returns to inheritance. Nothing is sent until you review and start it.
 			</Confirmation>}
-			{reviewing && <Sheet title="Start this task?" close={close} actions={<>
+			{reviewing && <Sheet panel="work-review" dismissDisabled={sending} title="Start this task?" close={close} actions={<>
 				<button className="secondary" onClick={close} disabled={sending}>Edit</button>
-				<button disabled={disabled || waiting} onClick={() => void start()}>{sending ? "Checking & starting…" :
+				<button disabled={disabled || waiting} onClick={() => void start()}><Play aria-hidden />{sending ? "Checking & starting…" :
 					attempt ? "Retry identical request" : "Start task"}</button>
 			</>}>
 				{error && <p role="alert">{error}</p>}
@@ -454,19 +449,17 @@ export function NewTask({ project, host, client, nav, origin }: Props & { origin
 				{!writable && <p role="status">Reconnect and review before starting.</p>}
 				{check.loading && !check.verified && <p role="status">Checking agents, accounts and workflow…</p>}
 				{check.error && <p role="alert">{problem(check.error)}</p>}
-				{result && <div className="review-layout">
+				{result && <WorkSummary review={result} retry={!!attempt} brief={brief} host={host}
+					attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
+						local(file) && open({ ...address, file: file.id, name: file.name })} />}>
 					{problemField?.section && <button className="secondary" disabled={sending} onClick={() => {
 						close();
 						fix(problemField);
 						refresh();
 					}}>Fix {problemField.field} · {problemField.message}</button>}
-					<WorkSummary policy={result.policy} memory={taskMemories(result.options)} brief={brief} options={result.options} host={host.label + " · " + host.address}
-						attachments={<AttachmentRows files={files} disabled={sending} preview={file =>
-							local(file) && open({ ...address, file: file.id, name: file.name })} />}
-						preview={result.preview} groupCost={result.groupCost} />
 					<WorkReadiness issues={result.issues} preview={result.preview} checked={checked} disabled={sending || !current}
 						consent={value => { confirm(value && current ? result.identity : ""); report(""); }} />
-				</div>}
+				</WorkSummary>}
 				{(check.error || !!result?.issues.length) && <button className="secondary" disabled={!writable || sending}
 					onClick={() => { confirm(""); check.refresh(); refresh(); }}>Retry preview</button>}
 				{viewer}
