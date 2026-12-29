@@ -4,6 +4,7 @@ import { delayed, full, phone } from "./test/setup";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PairedClient, type Session } from "./client";
+import type { Summary } from "./queue";
 import { useInbox } from "./inboxModel";
 import { ProjectHome } from "./ProjectHome";
 import { Team } from "./Team";
@@ -209,6 +210,24 @@ it("drops a cached manual merge when the session refresh succeeds but Inbox fail
 	await act(() => vi.advanceTimersByTimeAsync(600));
 	expect(button(/Site plan/)).not.toHaveTextContent("Manual merge");
 	home.client.close();
+});
+
+it("scopes a late queue alert to the host, project, creation and resolved revision", async () => {
+	const first = paired(), next = paired("Office");
+	first.inbox.manual = next.inbox.manual = true;
+	const hook = renderHook(client => useInbox(client), { initialProps: first.client });
+	const late = { project: "same", item: "q", created: "2026-01-01T00:00:00Z", title: "Queue", kind: "item", ref: "q", revision: 2 };
+	const other = { ...late, project: "other" };
+	const replacement = { ...late, created: "2026-02-01T00:00:00Z" };
+	act(() => hook.result.current.observeQueue([{ projectId: late.project, id: late.item, createdAt: late.created,
+		revision: 3, state: "completed", outcome: "cancelled" } as Summary]));
+	await first.respond("getInbox", { hasMore: false, entries: [late, other, replacement] });
+	expect(hook.result.current.currentRows).toEqual([other, replacement]);
+	hook.rerender(next.client);
+	await next.respond("getInbox", { hasMore: false, entries: [late] });
+	expect(hook.result.current.currentRows).toEqual([late]);
+	first.client.close();
+	next.client.close();
 });
 
 it("keeps last-known Inbox rows out of Tasks while the replacement connection is loading", async () => {
@@ -1847,4 +1866,53 @@ it.each([
 	await respond("getTaskWorkflow", { task: { taskId: lead.id, revision: 8, epoch: 1, lifecycle: "open", ...workflow } });
 	expect(await screen.findByRole("alert")).toBeVisible();
 	expect(calls.map(call => call.op).filter(op => !/^(get|list)/.test(op))).toEqual([]);
+});
+
+it("uses project task order on refresh and keeps genuine decisions above a resolved queue interruption", async () => {
+	const home = paired();
+	home.inbox.manual = true;
+	const app = render(home.view());
+	fireEvent.click(button(/Atlas/));
+	const old = { ...task, status: "needs_input", queueRequestResolved: true };
+	const active = { ...task, id: "lead", displayName: "Delegated", hasActiveTaskAgent: true };
+	const done = { ...task, id: "done", displayName: "Finished", isPinned: true, taskLifecycle: "completed" };
+	const held = { ...task, id: "park", displayName: "Parked", taskLifecycle: "on_hold" };
+	const review = { ...task, id: "review", displayName: "Review", status: "review_pending" };
+	const request = { task: task.id, created: task.createdAt, agent: task.id, agentCreated: task.createdAt, chat: true,
+		project: task.projectId, title: task.displayName, ref: "tool", kind: "approval" };
+	await home.respond("getInbox", { hasMore: false, entries: [{ ...request, kind: "blocked" }, request, request] });
+	await home.respond("listSessions", { sessions: [done, held, old, review, active] });
+	const names = () => [...app.container.querySelectorAll(".task-row strong")].map(el => el.textContent);
+	expect(names()).toEqual(["Delegated", "Review", "Site plan", "Parked", "Finished"]);
+	expect(home.calls.find(c => c.op === "listSessions")?.args).toMatchObject({ sort: "tasks", limit: 40 });
+	expect(screen.getByRole("heading", { name: "Active 3" })).toBeVisible();
+	expect(button(/Site plan/)).toHaveTextContent("Review tool request");
+	fireEvent.click(button(/Delegated/));
+	await home.respond("getSession", { session: active });
+	back();
+	expect(button(/Delegated/)).toHaveFocus();
+	const reads = () => home.calls.filter(c => c.op === "listSessions").length;
+	const before = reads();
+	more("Refresh tasks");
+	await waitFor(() => expect(reads()).toBeGreaterThan(before));
+	await home.respond("listSessions", { sessions: [{ ...done, taskLifecycle: "open", status: "working" }, active, review, old, held],
+		taskCounts: { active: 4, onHold: 1, completed: 81 }, nextCursor: "tail" });
+	expect(names()[0]).toBe("Finished");
+	expect(screen.getByRole("heading", { name: "Active 4" })).toBeVisible();
+	home.client.close();
+});
+
+it.each([
+	{ active: { value: 1 }, onHold: 0, completed: 0 },
+	{ active: 8, onHold: -1, completed: 0 },
+	{ active: 8, onHold: 0, completed: 1.5 },
+	{ active: 8, onHold: 0 },
+])("keeps the loaded rows usable when task counts are malformed %j", async taskCounts => {
+	const { client, view, respond } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task], taskCounts });
+	expect(screen.getByRole("heading", { name: "Active 1" })).toBeVisible();
+	expect(button(/Site plan/)).toBeVisible();
+	client.close();
 });

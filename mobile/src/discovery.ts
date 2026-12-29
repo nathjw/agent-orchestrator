@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
-import { HostError, type PairedClient, type Session } from "./client";
+import { HostError, type PairedClient, type Session, type TaskCounts } from "./client";
 import type { Detail } from "./Shell";
 
 const offline = () => () => {};
@@ -34,17 +34,19 @@ export function presentation(row: Session) {
 	const activity = getAgentActivityView(toSessionActivity(row.activity));
 	const status = getSessionStatusView(toSessionStatus(row.status, row.isTerminated));
 	const closed = archived(row) || row.taskLifecycle === "completed" || row.taskLifecycle === "on_hold";
-	const needs = !closed && ready && (row.taskCostLimitReached || row.status === "needs_input" ||
-		activity.state === "waiting_input" || activity.state === "blocked");
+	const needs = !closed && ready && (row.taskCostLimitReached || !row.queueRequestResolved &&
+		(row.provisionState === "failed" || row.status === "needs_input" ||
+			activity.state === "waiting_input" || activity.state === "blocked"));
 	const label = archived(row) ? "Archived" : row.taskLifecycle === "completed" ? "Completed" :
 		row.taskLifecycle === "on_hold" ? "On hold" : !ready ?
 			(row.statusReadiness === "checking" ? "Checking…" : "Status unavailable") :
-		row.taskCostLimitReached ? "Cost limit reached" : row.provisionState === "failed" ? "Setup failed" :
+		row.taskCostLimitReached ? "Cost limit reached" : row.queueRequestResolved ? "Queue item cancelled" :
+		row.provisionState === "failed" ? "Setup failed" :
 		row.provisionState === "provisioning" ? "Starting" : needs ? (row.status === "needs_input" ? status.label : activity.label) :
 		row.hasActiveTaskAgent ? "Agent working" : row.displayStatus || status.label;
 	const merged = row.prs.some(pr => pr.state === "merged");
-	const working = ready && !closed && (activity.state === "active" || row.hasActiveTaskAgent);
-	return { label, needs, closed, merged, tone: needs ? "attention" : merged ? "merged" : working ? "working" : "" };
+	const working = ready && !closed && (row.status === "working" || activity.state === "active" || row.hasActiveTaskAgent);
+	return { label, needs, closed, merged, tone: needs ? "attention" : working ? "working" : merged ? "merged" : "" };
 }
 
 export type Task = Extract<Detail, { kind: "task" }>;
@@ -230,7 +232,20 @@ export function valid(row: Session) {
 		(!row.artifactFiles || Array.isArray(row.artifactFiles) && row.artifactFiles.every(f => f && typeof f.size === "number"));
 }
 
-export interface Page { rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal }
+// Older daemons ignore sort. Group the pages they supplied without walking
+// ahead or disturbing their pin, update time and ID order within a bucket.
+function fallbackRank(row: Session) {
+	if (row.taskLifecycle === "completed") return 4;
+	if (row.taskLifecycle === "on_hold") return 3;
+	if (row.statusReadiness !== "ready") return 2;
+	if (row.hasActiveTaskAgent || row.provisionState === "provisioning" ||
+		row.status === "working" || row.activity?.state === "active") return 0;
+	if (presentation(row).needs || row.status === "review_pending" || row.kanbanColumn === "needs_review" ||
+		row.outputType === "artifact" || row.prs.some(pr => pr.state === "open")) return 1;
+	return 2;
+}
+
+export interface Page { counts?: TaskCounts; rows: Session[]; cursor: string; pages: number; version: number; generation: string; signal: AbortSignal }
 export async function sessions(client: PairedClient, signal: AbortSignal, project: string,
 	history: boolean, pages: number | (() => number), previous?: Page, orchestrator = false): Promise<Page> {
 	// A tap during a live read can extend that very walk. Always continue
@@ -250,11 +265,17 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 		cursors.add(cursor);
 		for (const row of previous.rows) rows.set(instance(row), row);
 	}
-	// Cursor positions change with activity. Refresh the visible range from
-	// the head, preserving relative order of rows the user is reading.
+	const tasks = !!project && !history && !orchestrator;
+	let counts = append ? previous.counts : undefined;
+	// Cursor positions change with activity. Refresh the visible range from the head.
 	do {
 		const { body } = await client.read("listSessions", { project, active: !history, kind: orchestrator ? "orchestrator" : "worker",
-			limit: orchestrator ? 1 : 40, cursor }, signal);
+			limit: orchestrator ? 1 : 40, cursor, ...(tasks && { sort: "tasks" }) }, signal);
+		if (!count && tasks) {
+			const totals = body.taskCounts;
+			counts = totals && [totals.active, totals.onHold, totals.completed].every(n => Number.isSafeInteger(n) && n >= 0)
+				? totals : undefined;
+		}
 		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions");
 		for (const row of body.sessions) {
 			if ((row.projectId ?? "") !== project || row.taskParentId || archived(row) !== history ||
@@ -266,6 +287,11 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 		cursors.add(cursor);
 		count++;
 	} while (cursor && count < limit());
+	if (tasks) {
+		const ordered = [...rows.values()];
+		if (!counts) ordered.sort((a, b) => fallbackRank(a) - fallbackRank(b));
+		return { rows: ordered, counts, cursor, pages: count, generation, version, signal: client.signal };
+	}
 	const ordered: Session[] = [];
 	for (const old of previous?.rows ?? []) {
 		const row = rows.get(instance(old));

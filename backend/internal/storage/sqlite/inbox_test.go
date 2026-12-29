@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/stretchr/testify/require"
 )
@@ -120,4 +121,80 @@ func TestInboxActivityVersions(t *testing.T) {
 		require.Equal(t, "ci_passing", page(0)[0].Category)
 		require.Equal(t, "2026-01-03", page(0)[0].Stamp.Format("2006-01-02"))
 	})
+}
+
+func TestInboxCancelledAssignments(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	forkExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('p','/repo',CURRENT_TIMESTAMP)")
+	forkSession(t, db, "task", "codex", 1)
+	forkExec(t, db, "UPDATE sessions SET activity_state='blocked',client_request_id='work:queue-lead-closed'")
+	require.NoError(t, migrate(db))
+	forkExec(t, db, "INSERT INTO project_work_queues(project_id,created_at,updated_at) VALUES('p',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+	forkExec(t, db, "INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES('lane','p','test',1,CURRENT_TIMESTAMP)")
+	forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,created_at,updated_at)
+ VALUES('closed','p','lane',1,'brief','{}','hash','2020-01-01',CURRENT_TIMESTAMP),
+ ('other','p','lane',2,'brief','{}','hash','2020-01-01',CURRENT_TIMESTAMP),
+ ('live','p','lane',3,'brief','{}','hash','2020-01-01',CURRENT_TIMESTAMP),
+ ('stop','p','lane',4,'brief','{}','hash','2020-01-01',CURRENT_TIMESTAMP),
+ ('follow','p','lane',5,'brief','{}','hash','2020-01-01',CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `UPDATE work_queue_items SET state='completed',phase='completed',completed_at=CURRENT_TIMESTAMP,
+ outcome='cancelled',cancel_requested=1,error='Manual intervention required: task request interrupted.' WHERE id IN ('closed','other')`)
+	forkExec(t, db, "UPDATE work_queue_items SET lead_session_id='task' WHERE id='closed'")
+	forkExec(t, db, "INSERT INTO work_queue_dependencies VALUES('live','closed'),('live','other')")
+	forkExec(t, db, `UPDATE work_queue_items SET state='in_progress',phase='stopping',cancel_requested=1,runtime_failures=1,error='Retrying shutdown operation (1/3)' WHERE id='stop'`)
+	forkExec(t, db, `UPDATE work_queue_items SET state='completed',phase='completed',completed_at=CURRENT_TIMESTAMP,outcome='completed',
+ followup_failure_revision=2,revision=2,error='Manual intervention required: Follow-up delivery failed: timeout' WHERE id='follow'`)
+	forkExec(t, db, `INSERT INTO notifications(id,project_id,type,source_key,title,created_at) VALUES('notice','p','work_queue_failed','work-queue-manual:closed:1','Failed',CURRENT_TIMESTAMP)`)
+	q := gen.New(db)
+	blockers := func() []string {
+		rows, err := q.InboxBlockers(t.Context(), gen.InboxBlockersParams{PageLimit: 61})
+		require.NoError(t, err)
+		var ids []string
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		return ids
+	}
+	require.Equal(t, []string{"follow", "live"}, blockers())
+	forkExec(t, db, `UPDATE work_queue_items SET runtime_failures=3,error='Manual intervention required: shutdown failed' WHERE id='stop'`)
+	require.Equal(t, []string{"follow", "live", "stop"}, blockers())
+	read := func() []gen.InboxAttentionRow {
+		rows, err := q.InboxAttention(t.Context(), gen.InboxAttentionParams{PageLimit: 61})
+		require.NoError(t, err)
+		return rows
+	}
+	require.Empty(t, read())
+	facts := func() gen.ListTaskOrderFactsRow {
+		project := domain.ProjectID("p")
+		rows, err := q.ListTaskOrderFacts(t.Context(), &project)
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		return rows[0]
+	}
+	require.Equal(t, int64(1), facts().CancelledRequest)
+	events, err := q.InboxActivity(t.Context(), gen.InboxActivityParams{Project: "p", PageLimit: 60, WindowSize: 60})
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	forkExec(t, db, "UPDATE sessions SET session_mode='chat'")
+	forkExec(t, db, `INSERT INTO conversations(id,scope,session_id,current_session_id,created_at,updated_at)
+ VALUES('c','session','task','task',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO conversation_activities(id,conversation_id,sequence,kind,status,request_id,created_at,updated_at)
+ VALUES('approval','c',1,'approval','pending','ask',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	require.Len(t, read(), 1)
+	require.Equal(t, "approval", read()[0].Reference)
+	require.Equal(t, int64(1), facts().AwaitingReview)
+	forkExec(t, db, "UPDATE conversation_activities SET status='resolved'")
+	require.Empty(t, read())
+	forkExec(t, db, "UPDATE sessions SET activity_last_at='2099-01-01'")
+	require.Len(t, read(), 1)
+	forkExec(t, db, "UPDATE sessions SET activity_last_at=created_at,client_request_id='work:queue-lead-replacement'")
+	require.Len(t, read(), 1)
+	require.Zero(t, facts().CancelledRequest)
+	forkExec(t, db, "UPDATE work_queue_items SET lead_session_id='' WHERE id='closed'")
+	forkExec(t, db, "UPDATE work_queue_items SET phase='blocked',lead_session_id='task' WHERE id='stop'")
+	require.Empty(t, facts().QueueBlockerID)
+	require.Len(t, read(), 1)
+	forkExec(t, db, "UPDATE sessions SET client_request_id='work:queue-lead-stop'")
+	require.Equal(t, "stop", facts().QueueBlockerID)
+	require.Empty(t, read())
 }

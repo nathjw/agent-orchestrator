@@ -132,6 +132,8 @@ jobs:
           node mobile/discovery.mjs --results
       - name: Check Planning conversion and execution guards
         run: cd backend && go test ./internal/httpd/controllers ./internal/storage/sqlite/store -run '^TestSwitchToImplementation'
+      - name: Check project task pages and cursor scope
+        run: cd backend && go test ./internal/service/session ./internal/httpd/controllers ./internal/storage/sqlite/store -run '^Test(ListPage|SessionsAPI_List|WorkQueueHTTPCompletedFollowupCancellationRecovery)'
       - name: Check chat and queue contracts
         run: |
           (cd backend && go test ./internal/service/chat ./internal/service/session ./internal/adapters/chatdriver/codexappserver ./internal/adapters/chatdriver/acp ./internal/adapters/chatdriver/claudeacp ./internal/adapters/chatdriver/persistenthost ./internal/session_manager -run '^Test(ACPDriverResumeStartsFreshOnlyForMissingSessionWhenAllowed|ClaudeSessionModeUsesAdapterModeIDs|ReviewerModelSettingsStayWithReviewOwner|Android(LaunchModelPolicy|LaunchACP|LaunchProviderSwitch|LaunchSlowSetup|LaunchRetry|LaunchReconnect|ApprovalPolicy|ApprovalHistory|ApprovalStaleCatalog|ApprovalRecipients|ApprovalDesktopEdit|ApprovalProviderFailure|ApprovalReconnect|ClaudeNativeReset|ProviderApproval|ModelEffort|TeamModelEffort|ProviderModelEffort|ProviderSelection|PendingEffort|EarlyEffort|ReconnectModelEffort|LiveDefaultModelEffort|DefaultModelEffort|PlanModelEffort|FreshPlanModelEffort|PinnedModelEffort|ClaudeModelOption|ModelOptionDispatch|SteerSnapshot|ReviewedPromotion|ReviewedInteraction|InteractionStateOnDetailAndRoster|CommandScope|ACPParkedInteraction|ResumeRequiresOpenRevision|TaskReceipt|StandaloneReceipt|TaskLaunchDefaultsChanged|PlanningReaderBindingsAtLaunch)|CodexColdResumeStatesPlanModeOnTheNextTurn|HostReconnectsSameProviderAndReplaysDetachedOutput|ApprovalIsParkedUntilResolved|UserInputProtocolRoundTrip)$')
@@ -218,7 +220,7 @@ jobs:
           bash android/emulator-smoke.sh adaptive timeout 720 bash -eo pipefail /dev/fd/3 3<<'BUILD'
           android/gradlew -p android assembleFixture
           export AO_WORKFLOW_TEST_INSPECTIONS="$(mktemp -d)"
-          (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
+          (cd backend && go test -count=1 ./internal/httpd ./internal/service/workflow ./internal/storage/sqlite -run '^Test(AndroidInbox|InboxIndexesUpgrade|InboxCancelledAssignments|InboxBlockersAndActivity|InboxActivityVersions|InboxPRs|AndroidWorkflowDecisionRace|AndroidHeldDecision|WorkflowGateHistoryAndVersion|WorkflowDecisionAfterRestart|WorkflowRecheckLostReply|WorkflowNestedDesign|RunEvidenceFinalDesign|RunEvidenceDraftLimit|RunEvidenceRetargetedDraft|RunEvidenceEndings)$')
           timeout 90 node mobile/workday.mjs
           android/gradlew -p android assembleFixtureAndroidTest
           node mobile/discovery.mjs --run

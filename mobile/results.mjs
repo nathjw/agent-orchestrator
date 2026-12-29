@@ -70,7 +70,7 @@ export function resultsHost(direct) {
 			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
 				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
 					id: "m1", revision: 1, turnId: "t1", sequence: 1, text: "Regional pack · 42 MB for the trial route." }] }; break;
-			case "getProjectWorkQueue": body = { defaults, queue: { projectId, running: true, revision: 3 },
+			case "getProjectWorkQueue": body = { defaults, hasMore: false, queue: { projectId, running: true, revision: 3 },
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
 				items: direct ? [proposal] : [origin, proposal, next] }; break;
 			case "getWorkQueueItem": body = { item: { ...proposal, settings: defaults } }; break;
@@ -348,7 +348,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.evaluate(() => { window.aoWindow = { scale: 1 }; window.dispatchEvent(new Event("ao-window")); });
 	await button("More").click();
 	await button("Show list").click();
-	await page.getByText("No matching tasks.").waitFor();
+	await page.getByText(before ? "No matching tasks." : "You’re all caught up").waitFor();
 	// Hold the byte download open while a different project invalidates
 	// the foreground connection. The second case changes reviewed work.
 	for (const changed of [false, true]) {

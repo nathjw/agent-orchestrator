@@ -43,7 +43,7 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await button("Clear filters").click();
 		await resize(692, 716);
 	}
-	await task.click();
+	await page.locator(".master .task-row").filter({ hasText: "Survey creek crossings" }).click();
 	const input = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await input.fill("Use the footbridge.");
 	const chat = page.getByRole("region", { name: "Conversation" });

@@ -717,6 +717,9 @@ type Session struct {
 	InteractionState string `json:"-"`
 	// HasActiveTaskAgent is derived for session lists, never persisted.
 	HasActiveTaskAgent bool `json:"-"`
+	// QueueRequestResolved applies to the stored activity only, never a new decision.
+	QueueRequestResolved bool   `json:"-"`
+	QueueBlockerID       string `json:"-"`
 	// ForkSourceSessionID is read-only ancestry, separate from task ownership.
 	ForkSourceSessionID SessionID `json:"-"`
 	NeedsResume         bool      `json:"needsResume"`
@@ -787,4 +790,12 @@ func (s Session) LastEventAt() time.Time {
 // NeedsImportResume reports history that has not yet acquired an AO controller.
 func (s SessionRecord) NeedsImportResume() bool {
 	return s.Metadata.ImportSource != nil && !s.Metadata.ImportSource.Adopted
+}
+
+// TaskOrderFacts supplements the project session snapshot without loading full read models.
+type TaskOrderFacts struct {
+	CreatedAt        time.Time
+	AwaitingReview   bool
+	CancelledRequest bool
+	QueueBlockerID   string
 }

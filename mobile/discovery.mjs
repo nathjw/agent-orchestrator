@@ -228,6 +228,10 @@ try {
 				window.ordered = (projectId, sessionId = "", type = "session_updated") =>
 					reply({ event: { type, projectId, sessionId, seq: String(++sequence) } });
 				window.unrelated = () => window.ordered("lab-1", "other");
+				if (busy) window.finishFirst = done => {
+					tasks[0].taskLifecycle = done ? "completed" : "open";
+					window.ordered("lab-0");
+				};
 				if (busy) window.removeFirst = () => { tasks.shift(); window.ordered("lab-0"); };
 				window.change = () => {
 					tasks[0].displayName = "A very long title " + "across many lines ".repeat(15);

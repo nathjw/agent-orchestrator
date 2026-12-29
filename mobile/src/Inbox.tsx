@@ -84,7 +84,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 			{!client && <p>Offline · Reconnect to check what’s still open.</p>}
 			{query.error && client && !query.error.unsupported && <p>Use More → Refresh Inbox to check again.</p>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
-			{query.value && !rows.length && !incomplete && <section className="inbox-empty">
+			{query.value && !rows.length && !incomplete && !query.loading && <section className="inbox-empty">
 				<h2>{activity ? "No recent activity" : "All caught up"}</h2>
 				{!activity && <p>No open requests in this project.</p>}
 			</section>}

@@ -160,7 +160,9 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button(/^Choose view/).click();
 	await button("Needs you").click();
 	await page.waitForFunction(() => window.runLab.indexReads > 0);
-	await page.getByText("No matching tasks.").waitFor();
+	await page.getByText(before ? "No matching tasks." : "Some task statuses are unconfirmed.").waitFor();
+	assert.equal(await button(/Review in Run/).count(), 0);
+	assert.equal(await page.getByText("You’re all caught up").count(), 0);
 	// Let attention finish against the checking row before the same refresh returns the ready row.
 	await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
 	await button("More").click();

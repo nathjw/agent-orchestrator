@@ -212,3 +212,97 @@ func TestListWithoutLimitReturnsEveryMatch(t *testing.T) {
 		t.Fatalf("unpaged list = %d sessions, cursor %q", len(page.Sessions), page.NextCursor)
 	}
 }
+
+func (f *fakeStore) ListTaskOrderFacts(_ context.Context, project domain.ProjectID) (map[domain.SessionID]domain.TaskOrderFacts, error) {
+	out := map[domain.SessionID]domain.TaskOrderFacts{}
+	for id, pr := range f.pr {
+		if f.sessions[id].ProjectID == project && !pr.Merged && !pr.Closed && !pr.Draft {
+			out[id] = domain.TaskOrderFacts{CreatedAt: f.sessions[id].CreatedAt, AwaitingReview: true}
+		}
+	}
+	return out, nil
+}
+
+func TestListPageProjectTaskOrder(t *testing.T) {
+	st := &recordingStore{fakeStore: newFakeStore()}
+	svc := &Service{store: st}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	add := func(rec domain.SessionRecord) {
+		rec.ProjectID = "lab"
+		rec.Kind = domain.KindWorker
+		rec.CreatedAt = now
+		if rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
+		st.sessions[rec.ID] = rec
+	}
+	for i := range 81 {
+		add(domain.SessionRecord{ID: domain.SessionID(fmt.Sprintf("done-%02d", i)), TaskLifecycle: domain.TaskCompleted, IsPinned: i == 0, UpdatedAt: now.Add(time.Hour)})
+	}
+	add(domain.SessionRecord{ID: "parent"})
+	add(domain.SessionRecord{ID: "child", TaskParentID: "parent", Activity: domain.Activity{State: domain.ActivityActive}})
+	add(domain.SessionRecord{ID: "starting", ProvisionState: domain.SessionProvisionProvisioning})
+	add(domain.SessionRecord{ID: "playing", Activity: domain.Activity{State: domain.ActivityActive}, IsPinned: true})
+	add(domain.SessionRecord{ID: "waiting", Activity: domain.Activity{State: domain.ActivityWaitingInput}})
+	add(domain.SessionRecord{ID: "artifact", OutputType: domain.SessionOutputArtifact, Activity: domain.Activity{State: domain.ActivityIdle}})
+	add(domain.SessionRecord{ID: "review"})
+	st.pr["review"] = domain.PRFacts{URL: "open"}
+	add(domain.SessionRecord{ID: "unknown", IsPinned: true})
+	st.pr["unknown"] = domain.PRFacts{URL: "merged", Merged: true}
+	add(domain.SessionRecord{ID: "hold", TaskLifecycle: domain.TaskOnHold, Activity: domain.Activity{State: domain.ActivityActive}})
+	add(domain.SessionRecord{ID: "archive", IsTerminated: true})
+	filter := ListFilter{ProjectID: "lab", Kind: domain.KindWorker, Active: boolPtr(true), Limit: 40, TaskOrder: true}
+	read := func(f ListFilter) ListPage {
+		t.Helper()
+		page, err := svc.ListPage(t.Context(), f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	first := read(filter)
+	want := []string{"playing", "starting", "parent", "waiting", "review", "artifact", "unknown", "hold", "done-00", "done-80"}
+	if len(first.Sessions) != 40 || len(st.prFactIDs) != 40 || !reflect.DeepEqual(pageIDs(first)[:len(want)], want) || !first.Sessions[2].HasActiveTaskAgent {
+		t.Fatalf("first page %v, enriched %d", pageIDs(first), len(st.prFactIDs))
+	}
+	if first.Archived.Total != 1 || *first.TaskCounts != (TaskCounts{Active: 7, OnHold: 1, Completed: 81}) {
+		t.Fatalf("counts %+v archive %+v", first.TaskCounts, first.Archived)
+	}
+	seen := map[string]bool{}
+	for page := first; ; page = read(filter) {
+		for _, id := range pageIDs(page) {
+			if seen[id] || id == "child" || id == "archive" {
+				t.Fatalf("unexpected %s", id)
+			}
+			seen[id] = true
+		}
+		filter.Cursor = page.NextCursor
+		if filter.Cursor == "" {
+			break
+		}
+	}
+	if len(seen) != 89 {
+		t.Fatal(len(seen))
+	}
+	legacy := filter
+	legacy.TaskOrder = false
+	old := read(legacy)
+	if pageIDs(old)[0] != "done-00" || old.TaskCounts != nil {
+		t.Fatalf("legacy %v", pageIDs(old))
+	}
+	other := filter
+	other.ProjectID = "other"
+	for _, f := range []ListFilter{legacy, other, filter} {
+		f.Cursor = first.NextCursor
+		if f.TaskOrder && f.ProjectID == "lab" {
+			f.Cursor = old.NextCursor
+		}
+		if _, err := svc.ListPage(t.Context(), f); err == nil {
+			t.Fatal("accepted incompatible cursor")
+		}
+	}
+	add(domain.SessionRecord{ID: "done-01", Activity: domain.Activity{State: domain.ActivityActive}, UpdatedAt: now.Add(2 * time.Hour)})
+	if got := pageIDs(read(filter)); got[1] != "done-01" {
+		t.Fatalf("refresh %v", got)
+	}
+}

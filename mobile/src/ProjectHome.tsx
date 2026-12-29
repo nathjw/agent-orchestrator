@@ -161,7 +161,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		<Destination key={target.kind} project={id} projectLabel={label} host={displayHost} client={live}
 			target={target} nav={nav} manage={() => manage("settings")} requests={inbox.currentRows} />;
 	const switchProject = () => show(true);
-	return <QueueProvider key={id} project={id} client={live}>
+	return <QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}
 			incomplete={inbox.stale} partial={inbox.value?.more} project={{ id, label }} banner={banner} switchContext={switchProject}
 			chooser={switching ? { content: projects, close: closeProjects, search: search.show, searching: search.open } : undefined}

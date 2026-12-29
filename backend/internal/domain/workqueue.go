@@ -331,6 +331,8 @@ type WorkQueueItemSummary struct {
 	Reviewer            ReviewerConfig   `json:"reviewer"`
 	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`
 
+	// FollowupFailed distinguishes an outstanding delivery or cleanup failure from history.
+	FollowupFailed bool `json:"followupFailed,omitempty"`
 	// CanCancelFollowup derives the existing human action from current ownership.
 	CanCancelFollowup bool `json:"canCancelFollowup,omitempty"`
 }

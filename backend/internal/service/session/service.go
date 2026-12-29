@@ -33,6 +33,7 @@ type Store interface {
 	ListSessionCleanupFactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionCleanupRecord, error)
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
+	ListTaskOrderFacts(ctx context.Context, project domain.ProjectID) (map[domain.SessionID]domain.TaskOrderFacts, error)
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
 	ListTaskAgentSessions(ctx context.Context, parent domain.SessionID) ([]domain.SessionRecord, error)
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
@@ -79,8 +80,9 @@ type ListFilter struct {
 	// Limit pages the list: at most Limit sessions, pinned first and then most
 	// recently updated, resuming after Cursor. Zero lists every match in store
 	// order, as before paging.
-	Limit  int
-	Cursor string
+	Limit     int
+	Cursor    string
+	TaskOrder bool
 }
 
 // commander is the command-side surface Service delegates to: the
@@ -1439,19 +1441,22 @@ func (s *Service) List(ctx context.Context, filter ListFilter) ([]domain.Session
 
 // ListPage lists the sessions matching filter, one page at a time when
 // filter.Limit is set, and reports the archive an active-only list left out.
-// The page is chosen from the stored rows before any read-model facts are
-// loaded, so a page of an archive of thousands costs a page's worth of reads.
+// Only task order needs a lightweight projection before paging. Full read
+// models are loaded for the selected page alone, even for large archives.
 func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, error) {
 	recoveryRevision := s.statusRecoveryRevision()
 	if filter.Limit < 0 || filter.Limit > MaxListLimit {
 		return ListPage{}, apierr.Invalid("INVALID_SESSION_LIMIT", fmt.Sprintf("Session list limit must be between 1 and %d", MaxListLimit), nil)
+	}
+	if filter.TaskOrder && !filter.SupportsTaskOrder() {
+		return ListPage{}, apierr.Invalid("INVALID_SESSION_SORT", "Task order requires a current project worker page", nil)
 	}
 	var after *listPageKey
 	if filter.Cursor != "" {
 		if filter.Limit == 0 {
 			return ListPage{}, invalidSessionCursor()
 		}
-		key, err := decodeSessionCursor(filter.Cursor)
+		key, err := decodeSessionCursor(filter.Cursor, filter)
 		if err != nil {
 			return ListPage{}, err
 		}
@@ -1463,16 +1468,30 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	}
 	matched, archive := selectSessionRecords(recs, filter)
 	page := ListPage{Archived: archive}
-	if filter.Limit > 0 {
-		matched, page.NextCursor = pageSessionRecords(matched, after, filter.Limit)
-	}
 	activeTasks := s.activeTaskAgents(recs)
+	var ranks map[domain.SessionID]int
+	var facts map[domain.SessionID]domain.TaskOrderFacts
+	if filter.TaskOrder {
+		facts, err = s.store.ListTaskOrderFacts(ctx, filter.ProjectID)
+		if err != nil {
+			return ListPage{}, fmt.Errorf("task order: %w", err)
+		}
+		ranks, page.TaskCounts = s.taskRanks(matched, recs, activeTasks, facts)
+	}
+	if filter.Limit > 0 {
+		matched, page.NextCursor = pageSessionRecords(matched, after, filter.Limit, ranks)
+	}
 	page.Sessions, err = s.sessionsFromRecords(ctx, matched, recoveryRevision)
 	if err != nil {
 		return ListPage{}, err
 	}
 	if s.statusRecoveryRevision() == recoveryRevision {
 		for i := range page.Sessions {
+			fact := facts[page.Sessions[i].ID]
+			if fact.CreatedAt.Equal(page.Sessions[i].CreatedAt) {
+				page.Sessions[i].QueueRequestResolved = fact.CancelledRequest
+				page.Sessions[i].QueueBlockerID = fact.QueueBlockerID
+			}
 			page.Sessions[i].HasActiveTaskAgent = !page.Sessions[i].IsTerminated && activeTasks[page.Sessions[i].ID]
 		}
 	}

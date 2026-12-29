@@ -827,3 +827,119 @@ it.each(["other project", "item changed", "gap"])("checks queued deletion at the
 	expect(calls.filter(op => op === "deleteWorkQueueItem")).toHaveLength(scenario === "other project" ? 1 : 0);
 	await act(async () => { client.close(); await occupied; });
 });
+
+const interrupted = ["Improve the inspector panel", "Clearer task inspector"].map((title, index): Summary & { title: string } => ({
+	...active, title, id: "closed-" + index, leadSessionId: "code-" + (167 - index),
+	createdAt: "2026-01-01T00:00:00Z", state: "completed", phase: "completed", outcome: "cancelled",
+	cancelRequested: true, error: "Manual intervention required: task request interrupted.",
+}));
+
+it("retains the two cancelled interruptions in History and counts the live dependent and failed stops once", () => {
+	const dependent = { ...row, dependencies: interrupted };
+	const stopping: Summary = { ...active, cancelRequested: true, phase: "stopping" };
+	const failed = { ...stopping, id: "failed", error: "Manual intervention required: shutdown operation failed after three attempts." };
+	const follow = { ...followup, id: "follow", cancelRequested: true, error: "Manual intervention required: Follow-up stop failed: timeout" };
+	const settled = { ...follow, id: "settled", canCancelFollowup: false };
+	const state = queueState({ ...view, items: [...interrupted, dependent, stopping, failed, follow, settled] });
+	expect(state.history).toEqual([...interrupted, follow, settled]);
+	expect(state.alerts).toEqual([dependent, failed, follow]);
+	expect(describe(dependent, true)).toMatchObject({ phase: "Blocked", issue: expect.stringMatching(/Prerequisite cancelled/) });
+	expect(describe(interrupted[0], false)).toMatchObject({ phase: "Cancelled", reason: interrupted[0].error, issue: undefined });
+	expect(describe(stopping, false).phase).toBe("Cancelling");
+});
+
+it("counts the locally prepended blocker, rejects late requests for its cancelled prerequisites and requires complete data", async () => {
+	const { snapshot, reply, client } = fixture();
+	const queued = { ...row, createdAt: "2026-01-02T00:00:00Z", dependencies: interrupted };
+	snapshot.items = [...interrupted, queued];
+	await reply();
+	menu("Tasks");
+	await reply({ sessions: [] }, 200, "listSessions");
+	choose("Needs you");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	const entries = interrupted.map(i => ({ kind: "item", title: i.title, item: i.id, project: i.projectId,
+		created: i.createdAt, ref: i.id, revision: i.revision - 1 }));
+	const live = { kind: "item", title: queued.title, project: queued.projectId, ref: queued.id,
+		item: queued.id, created: queued.createdAt, revision: queued.revision };
+	await reply({ entries: [...entries, live, live], hasMore: false }, 200, "getInbox");
+	expect(button(/Collect samples/)).toHaveTextContent("Blocked");
+	expect(button("Menu")).toHaveAttribute("aria-description", expect.stringContaining("1 open"));
+	header(/^Choose view/);
+	expect(screen.getByText("1 matching tasks · Needs you")).toBeVisible();
+	fireEvent.click(button("Close Views"));
+	snapshot.items = interrupted;
+	snapshot.hasMore = true;
+	menu("Queue");
+	more("Refresh queue");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	menu("Tasks");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(screen.getByText(/Partial queue/)).toBeVisible();
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	client.close();
+});
+
+it("offers All tasks only after the cancelled items, task list and Inbox have all been verified", async () => {
+	const { reply, snapshot, client } = fixture();
+	snapshot.items = interrupted;
+	await reply();
+	menu("Tasks");
+	choose("Needs you");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ sessions: [] }, 200, "listSessions");
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	await reply({ entries: [], hasMore: false }, 200, "getInbox");
+	expect(screen.getByText("You’re all caught up")).toBeVisible();
+	expect(screen.queryByText(/Manual intervention required/)).toBeNull();
+	fireEvent.click(button("All tasks"));
+	expect(button(/^Choose view · Tasks/)).toBeVisible();
+	menu("Queue");
+	choose("History");
+	for (const item of interrupted) expect(button(new RegExp(item.title))).toHaveTextContent("Cancelled");
+	client.close();
+});
+
+it.each([true, false])("joins a blocked lead only to its actual assignment (same instance %s)", async same => {
+	const { reply, snapshot, client } = fixture();
+	const item: Summary = { ...active, createdAt: "2026-01-01T00:00:00Z", phase: "blocked", error: "Check queue" };
+	snapshot.items = [item];
+	await reply();
+	menu("Tasks");
+	choose("Needs you");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	const lead = { id: item.leadSessionId, projectId: item.projectId, kind: "worker", displayName: "Check map",
+		statusReadiness: "ready", status: "needs_input", prs: [], updatedAt: "2026-01-04T00:00:00Z",
+		createdAt: "2026-01-02T00:00:00Z", queueBlockerId: same ? item.id : undefined };
+	await reply({ sessions: [lead] }, 200, "listSessions");
+	await reply({ entries: [{ kind: "item", title: item.title, project: item.projectId, ref: item.id,
+		item: item.id, created: item.createdAt, revision: item.revision }], hasMore: false }, 200, "getInbox");
+	expect(!!screen.queryByText("Check map")).toBe(!same);
+	expect(button(/Collect samples/)).toBeVisible();
+	header(/^Choose view/);
+	expect(screen.getByText((same ? 1 : 2) + " matching tasks · Needs you")).toBeVisible();
+	client.close();
+});
+
+it("shows failed follow-up cleanup in the open item until the host confirms it", async () => {
+	const { snapshot, reply } = fixture();
+	const error = "Manual intervention required: Follow-up stop failed: timeout";
+	const failed = { ...followup, cancelRequested: true, error, followupFailed: true };
+	snapshot.items = [failed];
+	await reply();
+	choose("History");
+	fireEvent.click(button(/Released brief/));
+	const item = { ...failed, canCancelFollowup: undefined, followupFailed: undefined, prompt: "Recorded outcome" };
+	await reply({ item }, 200, "getWorkQueueItem");
+	const detail = within(screen.getByRole("region", { name: "Work item" }));
+	expect(detail.getByText(error)).toBeVisible();
+	const settled = { ...item, revision: item.revision + 1 };
+	more("Refresh item");
+	// The older summary cannot reattach its failure to the new detail revision.
+	await reply({ item: settled }, 200, "getWorkQueueItem");
+	expect(detail.getByText(error)).not.toBeVisible();
+	snapshot.items = [settled];
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(detail.getByText(error)).not.toBeVisible();
+	fireEvent.click(detail.getByText("Execution details"));
+	expect(detail.getByText(error)).toBeVisible();
+});

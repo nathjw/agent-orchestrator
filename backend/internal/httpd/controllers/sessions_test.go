@@ -1032,6 +1032,10 @@ func TestSessionsAPI_ListPagesTheArchiveAndSizesIt(t *testing.T) {
 		t.Fatalf("archived = %+v, want 3 (ao 2, standalone 1)", page.Archived)
 	}
 
+	body, status, _ = doRequest(t, srv, "GET", "/api/v1/sessions?active=true&kind=worker&project=ao&limit=40&sort=tasks", "")
+	if status != http.StatusOK || !svc.lastListFilter.TaskOrder {
+		t.Fatalf("task ordering: %d %s", status, body)
+	}
 	svc.listPage = nil
 	body, status, _ = doRequest(t, srv, "GET", "/api/v1/sessions", "")
 	if status != http.StatusOK {
@@ -1044,7 +1048,7 @@ func TestSessionsAPI_ListPagesTheArchiveAndSizesIt(t *testing.T) {
 
 func TestSessionsAPI_ListRejectsBadPagingQuery(t *testing.T) {
 	srv := newSessionTestServer(t, newFakeSessionService())
-	for _, query := range []string{"kind=reviewer", "limit=0", "limit=201", "limit=ten", "cursor=abc"} {
+	for _, query := range []string{"kind=reviewer", "limit=0", "limit=201", "limit=ten", "cursor=abc", "sort=tasks", "sort=other", "active=false&project=ao&kind=worker&limit=40&sort=tasks"} {
 		body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?"+query, "")
 		if status != http.StatusBadRequest || !strings.Contains(string(body), "INVALID_QUERY") {
 			t.Fatalf("GET sessions?%s = %d %s, want 400 INVALID_QUERY", query, status, body)

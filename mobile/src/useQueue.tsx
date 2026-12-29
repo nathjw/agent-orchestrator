@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { useLive, useWriteState } from "./discovery";
 import type { PairedClient } from "./client";
 import { useView } from "./Workspace";
-import { queueState, readQueue, type Item, type Lane } from "./queue";
+import { queueState, readQueue, type Item, type Lane, type Summary } from "./queue";
 import { applyChange, type Outcome, type QueueChange } from "./queueActions";
 
 function useProjectQueue(project: string, client?: PairedClient) {
@@ -55,8 +55,14 @@ function useProjectQueue(project: string, client?: PairedClient) {
 }
 
 const Context = createContext<ReturnType<typeof useProjectQueue> | undefined>(undefined);
-export function QueueProvider({ project, client, children }: { project: string; client?: PairedClient; children: ReactNode }) {
-	return <Context.Provider value={useProjectQueue(project, client)}>{children}</Context.Provider>;
+export function QueueProvider({ project, client, children, observe }: {
+	project: string; client?: PairedClient; children: ReactNode; observe: (items: Summary[]) => void;
+}) {
+	const queue = useProjectQueue(project, client);
+	useEffect(() => {
+		if (queue.query.verified && queue.view) observe(queue.view.items);
+	}, [queue.query.verified, queue.view, observe]);
+	return <Context.Provider value={queue}>{children}</Context.Provider>;
 }
 
 // Share one active reader across panes. Leave all transport slots free

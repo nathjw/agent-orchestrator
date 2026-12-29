@@ -129,7 +129,7 @@ func TestWorkQueueHTTPCompletedFollowupCancellationRecovery(t *testing.T) {
 	sessions.failure = errors.New("cleanup still unavailable")
 	reconcile()
 	card = readCard()
-	if !card.CancelRequested || !card.CanCancelFollowup || sessions.attempts != 2 {
+	if !card.CancelRequested || !card.CanCancelFollowup || !card.FollowupFailed || sessions.attempts != 2 {
 		t.Fatal("failed cleanup cannot be rearmed", card, sessions.attempts)
 	}
 	seq, err := st.LatestSeq(t.Context())
@@ -150,7 +150,7 @@ func TestWorkQueueHTTPCompletedFollowupCancellationRecovery(t *testing.T) {
 	sessions.failure = nil
 	reconcile()
 	card = readCard()
-	if card.CanCancelFollowup || !card.CancelRequested || sessions.attempts != 3 || card.Error == "" {
+	if card.CanCancelFollowup || card.FollowupFailed || !card.CancelRequested || sessions.attempts != 3 || card.Error == "" {
 		t.Fatal("confirmed cleanup did not retire the action/preserve its reason", card, sessions.attempts)
 	}
 	saved, _, err := st.GetSession(t.Context(), lead.ID)

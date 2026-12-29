@@ -285,3 +285,25 @@ it("makes old projects' read marks expendable while keeping the current window, 
 		expect(restored.result.current.marks[0]).toEqual({});
 	}
 });
+
+it("separates late notices from cold landing and keeps revisions, projects and replacement work items distinct", async () => {
+	const old = fixture("Old", [notice], "", [notice]);
+	const app = render(old.view());
+	await screen.findByLabelText("Task list");
+	expect(button("Menu")).toHaveAttribute("aria-description", expect.stringContaining("0 open"));
+	menu(/^Inbox/);
+	header(/^Choose view/);
+	fireEvent.click(await screen.findByRole("button", { name: /^Activity/ }));
+	expect(await screen.findByText("Launch failed")).toBeVisible();
+	const item: Entry = { project: "same", kind: "item", ref: "q", title: "Latest", item: "q", created: time, revision: 3 };
+	const mixed = fixture("Mixed", [notice, item, { ...item, revision: 1, title: "Old" }, { ...item, project: "other" },
+		{ ...item, created: "2026-01-02T00:00:00Z", title: "Replacement" }, gate, result]);
+	app.rerender(mixed.view());
+	await screen.findByText("Replacement");
+	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 4");
+	expect(button(/Latest/)).toHaveTextContent("r3");
+	expect(button("other · 1 open")).toBeVisible();
+	expect(screen.queryByText("Launch failed")).toBeNull();
+	old.client.close();
+	mixed.client.close();
+});

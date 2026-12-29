@@ -257,6 +257,8 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 	for _, r := range rows {
 		card := summary(r)
 		card.CanCancelFollowup = cancellable[r.ID] && p.ArchivedAt.IsZero()
+		card.FollowupFailed = r.Outcome == "completed" && r.FollowupFailureRevision > 0 &&
+			strings.HasPrefix(r.Error, manualInterventionPrefix) && (!r.CancelRequested || cancellable[r.ID])
 		out.Items = append(out.Items, card)
 	}
 	out.Defaults, err = s.defaults(ctx, p)
