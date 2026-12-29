@@ -623,9 +623,17 @@ class OperationTest {
     @Test fun chatCommandsAcceptOnlyTheSelectedSession() {
         val args = """{"sessionId":"lab-3"}"""
         val base = "/api/v1/sessions/lab-3/conversation"
-        val compact = operation("compactSessionConversation", args)
+        val target = """{"sessionId":"lab-3","expectedConversationId":"field","expectedActiveBranchId":"field:root&x=1"}"""
+        val compact = operation("compactSessionConversation", target)
         assertEquals("$base/compact", compact.url.encodedPath)
-        assertNull(compact.url.query)
+        assertEquals(2, compact.url.querySize)
+        assertEquals("field", compact.url.queryParameter("expectedConversationId"))
+        assertEquals("field:root&x=1", compact.url.queryParameter("expectedActiveBranchId"))
+        for (bad in listOf(args, target.replace("lab-3", "../lead"), target.replace("field:root&x=1", " "),
+            target.replace("field:root&x=1", "a".repeat(513)), target.replace("expectedConversationId", "reviewId"),
+            target.replace("\"field\"", "null"), target.dropLast(1) + ""","body":{}}""")) {
+            assertThrows(Exception::class.java) { operation("compactSessionConversation", bad) }
+        }
         assertEquals("", compact.post)
         assertFalse(compact.noContent)
         val skills = operation("listSessionConversationSkills", args)

@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import sys
 import threading
+from urllib.parse import parse_qs, urlsplit
 from xml.etree import ElementTree
 
 
@@ -230,7 +231,7 @@ class Listener(BaseHTTPRequestHandler):
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
             conversation_read.set()
             return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
-                              activeBranchId="survey:root", latestSequence=1, capabilities=["compaction"],
+                              activeBranchId="survey:root", latestSequence=1, compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
                                   text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [],
@@ -247,7 +248,10 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global registrations
-        if self.path == "/api/v1/sessions/lab-1/conversation/compact":
+        if urlsplit(self.path).path == "/api/v1/sessions/lab-1/conversation/compact":
+            target = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if target != {"expectedConversationId": ["survey"], "expectedActiveBranchId": ["survey:root"]}:
+                return self.reply(409)
             if (self.headers.get("Authorization") != "Bearer " + token or
                     self.headers.get("X-AO-Expected-Host-ID") != "isolated" or
                     self.headers.get("Content-Length") != "0" or compacted.is_set()):

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3065,5 +3066,63 @@ func TestEditLaterTurnReplaysEarlierFileCapture(t *testing.T) {
 	}
 	if strings.Count(replay, "AO_CAPTURE_ORCHID_742") != 1 || !strings.Contains(replay, `deleted-demo.ts\"#L2-L2`) {
 		t.Fatalf("lost earlier durable capture: %s", replay)
+	}
+}
+
+func TestCompactAfterBranchSwitchRequiresVerifiedTarget(t *testing.T) {
+	h, _, driver := newEditHarness(t, true)
+	ctx := context.Background()
+	first := completeTurn(t, h, "A", "provider-turn-1")
+	before := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	// Between the phone's final read and host admission, Desktop edits the
+	// prompt and moves the same session to a new, idle provider branch.
+	provider := &compactingConversation{fakeConversation: driver.fresh}
+	caps := driver.fresh.Capabilities()
+	caps[ports.ChatCapabilityCompaction] = true
+	driver.fresh.setCapabilities(caps)
+	driver.target = func(*fakeConversation) ports.ChatConversation { return provider }
+	edited, err := h.svc.EditMessage(ctx, testSession, first, ports.ChatUserMessage{
+		Text: "B", ClientMessageID: "edit-b", Origin: domain.MessageOriginHuman,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-101"},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-101", TurnState: domain.TurnStateCompleted},
+	)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State.Terminal() && s.Conversation.ActiveBranchID == edited.ActiveBranchID
+	})
+	router := httpd.NewRouterWithControl(config.Config{}, slog.New(slog.DiscardHandler), nil,
+		httpd.APIDeps{Conversations: h.svc}, httpd.ControlDeps{})
+	const path = "/api/v1/sessions/" + string(testSession) + "/conversation/compact?"
+	post := func(query string, status int, code string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path+query, nil))
+		if response.Code != status || !strings.Contains(response.Body.String(), code) {
+			t.Fatalf("compact returned %d %s, want %d %s", response.Code, response.Body.String(), status, code)
+		}
+	}
+	query := url.Values{
+		"expectedConversationId": {before.Conversation.ID},
+		"expectedActiveBranchId": {before.Conversation.ActiveBranchID},
+	}
+	post(query.Encode(), 409, "CHAT_COMPACTION_TARGET_CHANGED")
+	query.Set("expectedActiveBranchId", edited.ActiveBranchID)
+	post("expectedConversationId=other&expectedActiveBranchId="+url.QueryEscape(edited.ActiveBranchID), 409, "CHAT_COMPACTION_TARGET_CHANGED")
+	for _, bad := range []string{
+		"expectedConversationId=x", "expectedActiveBranchId=x", query.Encode() + "&expectedActiveBranchId=x",
+		"expectedConversationId=&expectedActiveBranchId=x", "bad=%zz",
+	} {
+		post(bad, 400, "CHAT_COMPACTION_TARGET_REQUIRED")
+	}
+	if provider.compactCalls() != 0 {
+		t.Fatal("stale or incomplete target reached the new provider")
+	}
+	post(query.Encode(), 202, "tokensBefore")
+	if provider.compactCalls() != 1 {
+		t.Fatal("verified target must reach provider exactly once")
 	}
 }

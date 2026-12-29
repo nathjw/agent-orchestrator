@@ -70,11 +70,13 @@ export function ChatContext({ usage }: Pick<Conversation, "usage">) {
 	const slots = useContext(SlotsContext);
 	if (!slots?.meter || !usage) return null;
 	const { contextUsed: used, contextWindow: capacity } = usage;
-	if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) return null;
+	if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(capacity) || capacity < 0 || !capacity && !used) return null;
 	const count = (value: number) => formatTokenCount(value).replace(/ tok$/, "").replace(/K$/, "k");
+	const exact = used.toLocaleString("en");
 	return createPortal(<span className="chat-context" role="img"
-		aria-label={`Context · ${used.toLocaleString("en")} of ${capacity.toLocaleString("en")} tokens used`}>
-		{count(used)} / {count(capacity)}
+		aria-label={capacity ? `Context · ${exact} of ${capacity.toLocaleString("en")} tokens used` :
+			`Context · ${exact} tokens used, capacity unknown`}>
+		{count(used)}{capacity > 0 && " / " + count(capacity)}
 	</span>, slots.meter);
 }
 

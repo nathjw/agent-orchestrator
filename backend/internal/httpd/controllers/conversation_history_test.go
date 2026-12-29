@@ -186,7 +186,7 @@ func TestConversationUsageLimitWireProjection(t *testing.T) {
 
 // Compaction belongs to a sibling slice; this fake only has to satisfy the
 // controller's interface so the history routes can be exercised.
-func (f *fakeChatService) Compact(context.Context, domain.SessionID) (ports.ChatCompactionResult, error) {
+func (f *fakeChatService) CompactOnBranch(context.Context, domain.SessionID, *chatsvc.CompactionTarget) (ports.ChatCompactionResult, error) {
 	return ports.ChatCompactionResult{}, nil
 }
 

@@ -133,6 +133,7 @@ export const compacting = (chat: Conversation) => chat.activities.some(a =>
 export function unsupported(chat: Conversation) {
 	if (!Array.isArray(chat.capabilities) || !chat.capabilities.includes("compaction"))
 		return "This agent cannot compact its history.";
+	if (chat.compactionBranchGuard !== true) return "Update AO on the host to compact this chat.";
 	if (!chat.conversationId || !chat.activeBranchId) return "Refresh the chat to verify its branch before compacting.";
 	return undefined;
 }
@@ -148,7 +149,7 @@ export function compactBlock(chat: Conversation) {
 // The provider starts a separate turn. A 202 says nothing about how much
 // context was freed. Only a subsequent conversation read owns that figure.
 export async function requestCompact(api: PairedClient, scope: FileScope, lead: Session, row: Session,
-	chat: Conversation, signal: AbortSignal, current: () => boolean, dispatched: () => void) {
+	chat: Conversation, signal: AbortSignal, current: () => boolean, dispatched: (verified: Conversation) => void) {
 	const guard = api.guard(scope.project, [row.id, lead.id]);
 	try {
 		return await chatWrite(api, scope, lead, signal, guard, "compactSessionConversation", async checked => {
@@ -158,7 +159,9 @@ export async function requestCompact(api: PairedClient, scope: FileScope, lead: 
 			if (reason) return reason;
 			if (!current()) return "Draft changed. Check it before compacting.";
 			const draftGuard = { ...checked, current: () => checked.current() && current() };
-			const { status } = await api.write("compactSessionConversation", { sessionId: row.id }, draftGuard, signal, dispatched);
+			const { status } = await api.write("compactSessionConversation", {
+				sessionId: row.id, expectedConversationId: latest.conversationId, expectedActiveBranchId: latest.activeBranchId!,
+			}, draftGuard, signal, () => dispatched(latest));
 			if (status !== 202) throw new HostError("compactSessionConversation");
 			return undefined;
 		});

@@ -53,7 +53,7 @@ type ConversationService interface {
 	SetConfigOption(ctx context.Context, session domain.SessionID, configID string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error)
 	Skills(ctx context.Context, session domain.SessionID) ([]ports.ChatSkill, error)
 	SetTurnSettings(ctx context.Context, session domain.SessionID, settings domain.ConversationSettings) (domain.ConversationSettings, error)
-	Compact(ctx context.Context, session domain.SessionID) (ports.ChatCompactionResult, error)
+	CompactOnBranch(ctx context.Context, session domain.SessionID, expected *chatsvc.CompactionTarget) (ports.ChatCompactionResult, error)
 	Rollback(ctx context.Context, session domain.SessionID, turnID, filePlanID string) (int, error)
 	RollbackPreview(ctx context.Context, session domain.SessionID, turnID string) (chatsvc.RollbackPreview, error)
 	RetryTurn(ctx context.Context, session domain.SessionID, turnID string) (domain.ConversationTurn, error)
@@ -865,7 +865,21 @@ func (c *ConversationsController) compact(w http.ResponseWriter, r *http.Request
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/compact")
 		return
 	}
-	result, err := c.Svc.Compact(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")))
+	// An unqualified Desktop request keeps its existing behavior. A malformed
+	// confirmation must never be interpreted as an unqualified request.
+	var target *chatsvc.CompactionTarget
+	if r.URL.RawQuery != "" {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		conversation, branch := q.Get("expectedConversationId"), q.Get("expectedActiveBranchId")
+		if err != nil || len(q) != 2 || len(q["expectedConversationId"]) != 1 || len(q["expectedActiveBranchId"]) != 1 ||
+			strings.TrimSpace(conversation) == "" || strings.TrimSpace(branch) == "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_COMPACTION_TARGET_REQUIRED",
+				"provide the expected conversation and active branch together", nil)
+			return
+		}
+		target = &chatsvc.CompactionTarget{ConversationID: conversation, ActiveBranchID: branch}
+	}
+	result, err := c.Svc.CompactOnBranch(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), target)
 	if err != nil {
 		writeConversationError(w, r, err)
 		return
@@ -1188,6 +1202,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true")
+	response.CompactionBranchGuard = true
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1554,6 +1569,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_INTERFACE_TRANSITION",
 			"the session is switching interfaces; send again after the handoff completes", nil)
+
+	case errors.Is(err, chatsvc.ErrCompactionTargetChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_COMPACTION_TARGET_CHANGED", err.Error(), nil)
 
 	case errors.Is(err, chatsvc.ErrCompactionUnsupported):
 		// Permanent for this harness, and a 409 rather than a 500 because nothing

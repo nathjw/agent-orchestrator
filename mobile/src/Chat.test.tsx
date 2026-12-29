@@ -2473,7 +2473,7 @@ it("does not write after a stale recipient or retry after an unconfirmed read", 
 
 async function commandFixture(patch: Partial<Conversation> = {}, recipient = row, lead = recipient) {
 	const f = fixture({ conversationId: "main", messageId: "1" }, recipient, lead);
-	Object.assign(f.state.chat, { sessionId: recipient.id, activeBranchId: "main:root", capabilities: ["compaction"],
+	Object.assign(f.state.chat, { sessionId: recipient.id, activeBranchId: "main:root", compactionBranchGuard: true, capabilities: ["compaction"],
 		usage: { contextUsed: 32010, contextWindow: 128000 } }, patch);
 	const client = f.connect();
 	const app = render(f.view(client));
@@ -2492,7 +2492,7 @@ it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction onl
 	fireEvent.click(send);
 	await waitFor(() => expect(calls).toHaveLength(1));
 	expect(calls[0].op).toBe("compactSessionConversation");
-	expect(calls[0].args).toEqual({ sessionId: "one" });
+	expect(calls[0].args).toEqual({ sessionId: "one", expectedConversationId: "main", expectedActiveBranchId: "main:root" });
 	expect(screen.getByRole("region", { name: "Conversation" })).not.toHaveTextContent("/compact");
 	expect(screen.getByText("Compacting conversation…")).toBeVisible();
 	act(() => client.invalidate(progress));
@@ -2505,7 +2505,12 @@ it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction onl
 	expect(calls).toHaveLength(1);
 });
 
-it.each([{ contextUsed: 1, contextWindow: 0 }, { contextUsed: null, contextWindow: 100 }, { contextWindow: 10 },
+it("shows positive usage alone for a provider with unknown capacity", async () => {
+	await commandFixture({ usage: { contextUsed: 18055, contextWindow: 0 } as Conversation["usage"] });
+	expect(screen.getByLabelText("Context · 18,055 tokens used, capacity unknown")).toHaveTextContent(/^18\.1k$/);
+});
+
+it.each([{ contextUsed: 0, contextWindow: 0 }, { contextUsed: 1, contextWindow: -1 }, { contextUsed: null, contextWindow: 100 }, { contextWindow: 10 },
 	{ contextUsed: -1, contextWindow: 9 }, { contextUsed: 5.5, contextWindow: 9000 }, { contextUsed: 8, contextWindow: "1024" }])
 ("hides invalid context %j", async usage => {
 	await commandFixture({ usage: usage as Conversation["usage"] });
@@ -2553,6 +2558,7 @@ it.each(["progress", "branch", "edit"])("rechecks compact destination across %s 
 it.each([
 	[409, "CHAT_PROVIDER_REFUSED", /No history to summarise/],
 	[409, "CHAT_COMPACTION_BUSY", /current turn/],
+	[409, "CHAT_COMPACTION_TARGET_CHANGED", /branch changed/],
 	[409, "CHAT_COMPACTION_UNSUPPORTED", /cannot compact/],
 	[404, "ROUTE_NOT_FOUND", /Update AO/],
 	[504, "", /unconfirmed/],
@@ -2590,7 +2596,9 @@ it("compacts a team member only after checking its lead", async () => {
 	fireEvent.change(field, { target: { value: "/compact" } });
 	fireEvent.click(button("Compact conversation"));
 	await waitFor(() => expect(calls).toHaveLength(1));
-	expect(calls[0]).toMatchObject({ op: "compactSessionConversation", args: { sessionId: "child" } });
+	expect(calls[0]).toMatchObject({ op: "compactSessionConversation", args: {
+		sessionId: "child", expectedConversationId: "main", expectedActiveBranchId: "main:root",
+	} });
 	await act(async () => calls[0].respond(202, {}));
 	expect(field).toHaveValue("");
 });
@@ -2607,4 +2615,58 @@ it("waits for an IME to commit before interpreting a slash prompt", async () => 
 	await waitFor(() => expect(calls).toHaveLength(1));
 	expect(calls[0].op).toBe("compactSessionConversation");
 	await act(async () => calls[0].respond(202, {}));
+});
+
+it("refuses compaction on older hosts even if the provider supports it", async () => {
+	const { field, calls } = await commandFixture({ compactionBranchGuard: undefined });
+	text("/compact");
+	fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+	expect(button("Compact conversation")).toBeDisabled();
+	expect(screen.getByText(/Update AO/)).toBeVisible();
+	expect(calls).toEqual([]);
+});
+
+it("requires the host guard on the final read even when the rendered chat offers compact", async () => {
+	const { state, field, calls } = await commandFixture();
+	text("/compact");
+	state.chat.compactionBranchGuard = false;
+	fireEvent.click(button("Compact conversation"));
+	expect(await screen.findByText(/Update AO/)).toBeVisible();
+	expect(field).toHaveValue("/compact");
+	expect(calls).toEqual([]);
+});
+
+it("keeps a lost compact unconfirmed through stale snapshots and the preflight compaction", async () => {
+	const { state, calls, field, client } = await commandFixture({ latestSequence: 10 });
+	text("/compact");
+	const prior = "2026-01-01T01:00:00Z";
+	Object.assign(state.chat, { latestSequence: 11, compactedAt: prior, usage: { contextUsed: 24000, contextWindow: 128000 } });
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(504, {}));
+	const warning = /Compaction unconfirmed/;
+	await screen.findByText("24k / 128k");
+	expect(screen.getByText(warning)).toBeVisible();
+	Object.assign(state.chat, { latestSequence: 12, compactedAt: "2026-01-01T01:01:00Z" });
+	await act(async () => client.invalidate());
+	await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+	expect(field).toHaveValue("/compact");
+	expect(calls).toHaveLength(1);
+});
+
+it.each([403, 504])("keeps a later message failure (%s) visible with an unresolved compact", async status => {
+	const { calls, field } = await commandFixture();
+	text("/compact");
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(504, {}));
+	await screen.findByText(/Compaction unconfirmed/);
+	text("Check the trail");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(status, {}));
+	expect(screen.getByText(/Compaction unconfirmed/)).toBeVisible();
+	expect(screen.getByRole("alert")).toHaveTextContent(status === 403 ? /Permission denied/ : /Delivery uncertain/);
+	expect(field).toHaveValue("Check the trail");
+	expect(calls.map(c => c.op)).toEqual(["compactSessionConversation", "sendSessionConversationMessage"]);
 });

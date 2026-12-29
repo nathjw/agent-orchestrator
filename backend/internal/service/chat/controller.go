@@ -2773,6 +2773,14 @@ func (c *Controller) ResolveInput(
 	return nil
 }
 
+// CompactionTarget identifies the conversation branch confirmed by the caller.
+type CompactionTarget struct {
+	ConversationID string
+	ActiveBranchID string
+}
+
+var ErrCompactionTargetChanged = errors.New("the conversation or active branch changed")
+
 // ErrCompactionUnsupported reports a driver whose provider cannot summarize
 // history. Distinct from a failed compaction: "this agent has no way to reclaim
 // context" is a permanent answer a client should stop offering, not something to
@@ -2803,17 +2811,25 @@ var ErrCompactionWhileBusy = errors.New("cannot compact while a turn is in fligh
 // The lock is released as soon as the provider accepts. Until its turn-started
 // event commits, compactionPending keeps sends queued and idle hibernation out.
 func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, error) {
+	return c.compact(ctx, nil)
+}
+
+func (c *Controller) compact(ctx context.Context, expected *CompactionTarget) (ports.ChatCompactionResult, error) {
 	if !c.DispatchGate.Enter() {
 		return ports.ChatCompactionResult{}, dispatch.ErrPaused
 	}
 	defer c.DispatchGate.Leave()
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	// Branch handoff also takes sendMu. Check the controller actually
+	// admitted for dispatch, even if it replaced the one the client read.
+	if expected != nil && (expected.ConversationID != c.conversation.ID || expected.ActiveBranchID != c.conversation.ActiveBranchID) {
+		return ports.ChatCompactionResult{}, ErrCompactionTargetChanged
+	}
 	compactor, ok := c.conv.(ports.ChatCompactor)
 	if !ok || !c.Capabilities().Has(ports.ChatCapabilityCompaction) {
 		return ports.ChatCompactionResult{}, ErrCompactionUnsupported
 	}
-
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
 	if c.approvalBlocked {
 		return ports.ChatCompactionResult{}, ErrApprovalUnconfirmed
 	}

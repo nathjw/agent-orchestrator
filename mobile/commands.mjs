@@ -23,7 +23,7 @@ export function commandHost() {
 		tasks[0].displayName = "Trail";
 		const respond = (body, status = 200) => { reply({ body, status }); return true; };
 		if (op === "getSessionConversation") return respond({ sessionId: args.sessionId, conversationId: "field",
-			activeBranchId: window.testBranch, mode: "chat", harness: "codex", controller: "ready", capabilities: ["compaction"],
+			activeBranchId: window.testBranch, mode: "chat", harness: "codex", controller: "ready", compactionBranchGuard: true, capabilities: ["compaction"],
 			settings: { model: "atlas" }, turns: [], usage, messages, activities, oldestSequence: 1, latestSequence: 10, hasMoreBefore: false });
 		if (op === "listSessionConversationSkills") return respond({ skills: (window.skills || []).map(name =>
 			({ name, displayName: name, description: "Inspect trail details." })) });
@@ -95,7 +95,9 @@ export async function checkCommands({ page, before, capture, button, back, metri
 	await button("Compact conversation").tap();
 	await page.getByText("8.1k / 128k").waitFor();
 	assert.equal(await field.inputValue(), "");
-	assert.deepEqual(await page.evaluate(() => window.commandWrites), [{ op: "compactSessionConversation", args: { sessionId: "river-200" } }]);
+	assert.deepEqual(await page.evaluate(() => window.commandWrites), [{ op: "compactSessionConversation", args: {
+		sessionId: "river-200", expectedConversationId: "field", expectedActiveBranchId: "field:root",
+	} }]);
 	await page.evaluate(() => {
 		window.held.get("listSessionConversationSkills")();
 		window.skills = ["compact", "new", "CLEAR", "btw", "daybreak", "review", "review-pr", "review", "../path"];
