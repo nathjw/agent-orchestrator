@@ -263,7 +263,7 @@ At default type and spacing, both 351 × 758 and 692 × 716 require one
 | --- | --- |
 | Chat | Busy ≥80%, completed ≥90%, reconnecting cover ≥75%, busy 692 × 457 with IME ≥70% |
 | Inbox and Tasks | First actionable row y ≤96 px |
-| Queue | First item y ≤120 px, two populated groups ≥310 px each unfolded for 1/0/0/3, one populated group fills the list |
+| Queue | First item y ≤120 px, stack full-width groups at both sizes, allow two columns when the pane fits two 26rem lanes and an 18 px gutter, one populated group fills the list |
 | Short-title item and editor | First prose line y ≤165 px, editable brief ≥40% with one saved attachment |
 
 The same run checks the reply at 390 × 810 and 920 × 780, then exercises

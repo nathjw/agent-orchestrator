@@ -25,7 +25,7 @@ function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
-	if (form === "questions" && field === "answerOpen") return "disclosure";
+	if (form === "evidence-text" || form === "questions" && field === "answerOpen") return "disclosure";
 	if ((form === "chat/reply" || form === "review/reply") && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
@@ -538,6 +538,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
 	const id = key(scope, "anchor");
+	const evidence = scope.form === "Reviews" || scope.form === "Results";
 	const [away, setAway] = useState(false);
 	const { missing, ...tap } = useNavigationTap();
 	function jump() {
@@ -618,7 +619,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				const box = row.getBoundingClientRect();
 				// A hinge can shorten the pane below a focused card. Keep its
 				// original offset for unfolding and respect partially scrolled rows.
-				const offset = ordered === "groups" && row.contains(document.activeElement)
+				const offset = (ordered === "groups" || evidence) && row.contains(document.activeElement)
 					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
 			} else pane.scrollTop = saved.top;
@@ -667,7 +668,18 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		// Expanding a large step group or selecting text at the tail is an
 		// explicit reading action. Keep that position as the live head grows.
 		function hold(event: Event) {
-			if (!follow || !pane.clientHeight) return;
+			if (!pane.clientHeight) return;
+			if (evidence) {
+				// Record the actual trigger before its body disappears or navigation
+				// unmounts it. A keyboard action can precede the scroll event.
+				const trigger = event.target instanceof Element && event.target.closest<HTMLElement>("button[data-anchor][data-destination]");
+				if (trigger && trigger.closest(".reading") === pane) {
+					const box = trigger.getBoundingClientRect();
+					const offset = Math.max(0, Math.min(box.top - top(), pane.clientHeight - box.height));
+					store.set(id, { item: trigger.dataset.anchor, offset, top: pane.scrollTop });
+				}
+				return;
+			}
 			const button = event.target instanceof Element && event.target.closest<HTMLElement>("[data-disclosure]");
 			if (button) {
 				// The pinned button moves independently of its content. Before
@@ -688,10 +700,8 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			} else if (!(event.target instanceof Element && event.target.closest("summary, .step button"))) return;
 			remember();
 		}
-		if (follow) {
-			pane.addEventListener("click", hold, true);
-			document.addEventListener("selectionchange", hold);
-		}
+		if (follow || evidence) pane.addEventListener("click", hold, true);
+		if (follow) document.addEventListener("selectionchange", hold);
 		restore();
 		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(restore) : undefined;
 		observer?.observe(pane);
@@ -713,7 +723,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			pane.removeEventListener("click", hold, true);
 			document.removeEventListener("selectionchange", hold);
 		};
-	}, [store, id, follow, messageId, ordered]);
+	}, [store, id, follow, messageId, ordered, evidence]);
 	return <>
 		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}>
 			{refresh ? <Pull scope={id} name={refreshLabel ?? label} read={refresh}><div>{children}</div></Pull> : <div>{children}</div>}

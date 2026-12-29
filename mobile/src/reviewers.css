@@ -70,7 +70,21 @@ details[open] > :is(.member-row, .review-disclosure) > svg:last-child { transfor
 	.member-row > small { grid-column: 2; max-width: none; text-align: left; }
 }
 @container (min-width: 32rem) {
-	.summary.team-list h3, .review-round h3, .reviews .review-source { min-height: max(49px, 3rem); }
+	.summary.team-list h3 { min-height: max(49px, 3rem); }
 	.review-panel .member-row { min-height: max(63px, 3.9375rem); }
 	.review-line + .chat .thread .reading > div { gap: 1.125rem; }
 }
+
+.reviews .review-panel { padding-block: 0; }
+.reviews .member-row { gap: .6875rem; padding-inline: 0; }
+.reviews .member-copy strong { font-weight: 600; }
+.review-finding { display: flow-root; }
+.review-finding:has(.evidence-text) .member-row {
+	min-height: max(48px, 3.5625rem); padding-block: .625rem .375rem;
+}
+@container (min-width: 19rem) {
+	.reviews .member-row > small { max-width: 45%; }
+}
+.reviews .review-disclosure { min-height: max(48px, 3rem); font-size: .875rem; gap: .5rem; }
+.review-round:has(.publication) + .review-round h3 { min-height: 2rem; padding-top: 0; }
+.review-details.reviews > strong { margin-top: 1rem; }

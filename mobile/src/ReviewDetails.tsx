@@ -7,7 +7,8 @@ import { checkRows, short, unthreadedFindings, type PR, type Review } from "./ch
 import type { PairedClient, Session } from "./client";
 import { instance, useLive } from "./discovery";
 import { ChevronRight, Send } from "lucide-react";
-import { ReviewerRow } from "./ReviewerRows";
+import { EvidenceText } from "./EvidenceText";
+import { ReviewDisclosure, ReviewerRow } from "./ReviewerRows";
 import { useReviews } from "./reviewers";
 import type { Navigation } from "./Shell";
 import { inspect } from "./run";
@@ -75,29 +76,33 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 				p.split.review.pr === url && p.split.review.head === primary.targetSha);
 			const superseded = selected?.reviews.some(review => review.id === primary.id && review.comparison === "superseded");
 			const cancelled = primary.status === "cancelled";
-			return <section className="review-round" key={primary.id} data-anchor={primary.id}>
-				{!cancelled && <h3>Round {number} · {head && primary.targetSha ? primary.targetSha === head ?
+			return <section className="review-round" key={primary.id}>
+				{!cancelled && <h3 data-anchor={primary.id}>Round {number} · {head && primary.targetSha ? primary.targetSha === head ?
 					"Selected revision" : activeHead && number < activeHead.number ? "Previous revision" : "Other revision" : "Revision unverified"}</h3>}
 				{superseded && <small className="partial">Superseded feedback</small>}
 				<div className="review-panel">
-					{members.map(member => <ReviewerRow key={member.pin} {...{ member, nav, lead }} findings panel={members.length > 1} />)}
+					{members.map(member => <ReviewerRow key={member.pin} {...{ member, nav, lead, client }} findings />)}
 				</div>
 				{members.map(member => member.reports.map(report => <div className="vote" key={report.id}>
 					<strong>{member.name} · {member.role === "Primary" ? "Independent draft" : "Report"} · {words(report.verdict || report.status)}</strong>
-					{report.body && <p>{report.body}</p>}
+					{report.body && <EvidenceText lead={lead} client={client} kind="review" text={report.body}
+						pin={JSON.stringify([member.pin, report.id, report.createdAt, report.batchId])}
+						description={member.name + " · Round " + number + " · Independent report"} />}
 				</div>))}
-				{current.primary === primary && <details className="publication">
+				{current.primary === primary && <ReviewDisclosure className="publication" lead={lead} pin={members[0].pin}>
 					<summary className="review-disclosure"><Send />Publication and delivery<ChevronRight /></summary>
 					{state && <strong>AO review · {words(state.status)}</strong>}
 					{reports.map(r => <Publication key={r.primary.id} run={r.primary} number={r.number} />)}
-				</details>}
+				</ReviewDisclosure>}
 				{panel?.branches.map(card => {
 					const step = card.step;
 					const report = step?.report;
 					return <div key={card.id} className="vote"><strong>Panel · {card.title}</strong>
 						{step && report && confirmed(step) ? <>
 							<p>{report.requiredChanges} required · {report.suggestions} suggested</p>
-							<p>{report.summary || step.detail}</p>
+							<EvidenceText lead={lead} client={client} kind="review" text={report.summary || step.detail || ""}
+								pin={JSON.stringify(["panel", members[0].pin, run?.run, step.path, step.attempt, step.effectKey, step.revision])}
+								description={card.title + " · Round " + number} />
 						</> : <p>{card.text}</p>}
 					</div>;
 				})}
@@ -106,12 +111,14 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 		{!current && state && <strong>AO review · {words(state.status)}</strong>}
 		{query.value?.unmatched.filter(m => m.run?.prUrl === url).map(member =>
 			<div className="review-panel" key={member.pin}><small>Round unverified</small>
-				<ReviewerRow {...{ member, nav, lead }} findings /></div>)}
+				<ReviewerRow {...{ member, nav, lead, client }} findings /></div>)}
 		{!review && <p>Provider findings unavailable for this revision.</p>}
 		<QueryState query={workflow} name="workflow reports" />
 		{run?.truncated && <p>Partial panel history. Open Run for earlier activity.</p>}
 		{review && <>
-			<strong>Provider · {words(review.decision)} · Unresolved human threads · {review.unresolvedThreadCount ?? "Unknown"}</strong>
+			<strong>Provider · {words(review.decision).replace(/^./, letter => letter.toUpperCase())}</strong>
+			<span>{review.unresolvedThreadCount == null ? "Unresolved human threads · Unknown" :
+				review.unresolvedThreadCount + " unresolved human " + (review.unresolvedThreadCount === 1 ? "thread" : "threads")}</span>
 			<small>Observed {observed(pr.reviewObservedAt)}</small>
 			{threads.map(t => <section className="round" key={t.id} data-anchor={t.id}>
 				<strong>{t.resolved ? "Resolved" : "Unresolved"} · {t.path} {t.line}</strong>

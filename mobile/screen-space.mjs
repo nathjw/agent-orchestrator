@@ -7,6 +7,36 @@ export async function settle(page) {
 	});
 }
 
+// System fonts vary across Android and Linux. Require one line when the
+// formatted text fits, and a complete second line only when it needs one.
+export async function checkTextFit(locator, minWidth) {
+	const metrics = await locator.evaluate(el => {
+		const { width, height } = el.getBoundingClientRect();
+		const line = parseFloat(getComputedStyle(el).lineHeight);
+		const clipped = el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth;
+		const copy = el.cloneNode(true);
+		Object.assign(copy.style, { position: "fixed", visibility: "hidden", width: "max-content" });
+		el.after(copy);
+		const natural = copy.getBoundingClientRect().width;
+		copy.remove();
+		return { width, natural, height, line, clipped };
+	});
+	const { width, natural, height, line, clipped } = metrics;
+	const lines = natural <= width ? 1 : 2;
+	assert.ok(width >= minWidth && !clipped && Math.abs(height - line * lines) < 1, JSON.stringify(metrics));
+	return lines;
+}
+
+// WebView 124 can crash when showModal runs inside a size container.
+export async function checkDialogAncestors(dialog) {
+	assert.ok(await dialog.evaluate(node => {
+		for (let el = node.parentElement; el; el = el.parentElement) {
+			if (getComputedStyle(el).containerType !== "normal") return false;
+		}
+		return true;
+	}), "Dialog must open outside size containers");
+}
+
 // The WebView is already inset by WindowGeometry. Work in CSS pixels, inside
 // the viewport and every clipping ancestor's client box. Never sum panes.
 async function inspect(el, { label, marker }) {

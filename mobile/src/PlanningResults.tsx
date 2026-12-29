@@ -2,7 +2,7 @@ import { ChevronRight, ListPlus, MessageSquareDiff, Quote } from "lucide-react";
 import { HeaderOptions } from "./Header";
 import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
@@ -10,6 +10,7 @@ import { AcceptPlanning } from "./AcceptPlanning";
 import type { PairedClient, Session, Workflow } from "./client";
 import { acceptsMessages, canReply, checkDestination, identity } from "./conversation";
 import { agent, instance, taskRoute, title, useLive } from "./discovery";
+import { EvidenceText } from "./EvidenceText";
 import type { Artifact } from "./Evidence";
 import { current, currentAgents, inspectResults, linkedProposal, proposalFacts, readRun, ready, runBlocked, references, workflow, type Delivery, type EvidenceCheck } from "./planning";
 import type { Host } from "./hosts";
@@ -88,13 +89,23 @@ function proposalRevisions(results: Delivery[], queue?: Queue) {
 		.map(ref => proposalFacts(ref, queue));
 }
 
+// Emphasize a complete sentence, independent of where a fold wraps the line.
+// Keep the original summary intact for quoting and acceptance.
+const sentences = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "sentence" }) : undefined;
+
+function Outcome({ summary, pin }: { summary: string; pin: string }) {
+	const first = sentences?.segment(summary).containing(0)?.segment ?? summary;
+	return <p className="outcome" data-anchor={pin}><strong>{first}</strong>{summary.slice(first.length)}</p>;
+}
+
 export function DeliveryCard({ lead, nav, result, open, client, checks, feedback, multiple }: Props & {
 	result: Delivery; open: (target: Artifact) => void; checks?: EvidenceCheck[]; feedback?: boolean; multiple?: boolean;
 }) {
 	const queue = useQueue();
-	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "history", version: result.id };
+	const scope = { project: lead.projectId ?? "", instance: instance(lead), form: "history",
+		version: JSON.stringify([result.id, result.epoch, result.deliveredAt]) };
 	const [expanded, expand] = useView(scope, "expanded", false);
-	const [focus, remember] = useView<number | undefined>(scope, "return", undefined);
+	const [focus, remember] = useView<string | undefined>(scope, "return", undefined);
 	const trigger = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		if (focus !== undefined && trigger.current) {
@@ -103,7 +114,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 		}
 	});
 	const history = useLive(expanded && !checks ? client : undefined, scope.project,
-		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
+		JSON.stringify([result, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
 	useRefreshRead(history.refreshIfIdle);
 	const values = checks ?? history.value;
@@ -111,10 +122,11 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";
 	return <section className="delivery" aria-label={label}>
-		<p data-anchor={result.id} className="outcome">{result.summary}</p>
-		{(!checks || result.presentationOnly) && <small>{label} · Cycle {result.epoch} · {new Date(result.deliveredAt).toLocaleString()}</small>}
+		{(!checks || result.presentationOnly) && <small>{label} · Cycle {result.epoch}</small>}
+		<Outcome summary={result.summary} pin={scope.version} />
 		{!checks && <button className="secondary" aria-expanded={expanded} onClick={() => expand(!expanded)}>
 			{expanded ? "Hide" : "Inspect"} evidence</button>}
+		{expanded && !checks && <small>Delivered {new Date(result.deliveredAt).toLocaleString()}</small>}
 		<QueryState query={history} name="earlier evidence" />
 		{(checks || expanded) && refs.map((ref, i) => {
 			const check = values?.[i];
@@ -124,39 +136,67 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 			const owner = check?.owner;
 			const proposal = ref.kind === "proposal";
 			const start = !i || proposal !== (refs[i - 1].kind === "proposal");
-			return <div className="result-ref" data-anchor={result.id + "/" + i} key={i}>
+			const pin = JSON.stringify([scope.version, i, ref.kind, ref.projectId, ref.sessionId, ref.reference,
+				ref.conversationId, ref.turnId, ref.version, ref.fingerprint, check?.responseRevision,
+				owner && instance(owner), item?.id, item?.createdAt]);
+			const source = owner && owner.id !== lead.id && (owner.displayName ? title(owner) : agent(owner));
+			const caption = ref.caption?.trim();
+			// An edit keeps the proposal's return anchor but invalidates a tap in progress.
+			const destination = { "data-anchor": pin, "data-destination": item ? JSON.stringify([pin, item.revision]) : pin };
+			const returnTo = focus === pin ? trigger : undefined;
+			let row;
+			if (ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project) {
+				row = <button className="secondary result-file" {...destination} onClick={() => open(file)}>
+					<FileTextIcon /><span>{caption || ref.reference} · v{ref.version}
+						<small>{file.html && "Preview HTML · "}{supporting.has(ref) ? "Supporting evidence" : "Saved file"}
+							{caption && caption !== ref.reference && " · " + ref.reference}</small>
+					</span><ChevronRight />
+				</button>;
+			} else if (proposal && ref.projectId === scope.project && item) {
+				row = <button className="secondary result-file" {...destination} aria-description="Review proposal in Queue"
+					ref={returnTo} onClick={() => {
+						remember(pin);
+						nav.open(itemRoute(item));
+					}}>
+					<ListPlus /><span>{itemTitle(item)}
+						<small>{item.draft ? "Draft · Separate approval required" :
+							describe(item, !!queue?.view?.queue.running).phase}</small></span><ChevronRight />
+				</button>;
+			} else if (ref.kind === "response" && owner && check?.response) {
+				const response = check.response;
+				const note = caption && caption !== "Returned response" && caption !== response && caption !== result.summary && caption;
+				row = <div className="result-response">
+					<button className="ghost result-file" {...destination} aria-description="Open returned response in Chat"
+						ref={returnTo} onClick={() => {
+							remember(pin);
+							nav.open(taskRoute(lead, { tab: "Chat", messageId: ref.reference,
+								conversationId: ref.conversationId, turnId: ref.turnId }, owner.id === lead.id ? undefined : owner));
+						}}>
+						<MessageSquareIcon /><span>Returned response{source && " · " + source}</span><ChevronRight />
+					</button>
+					{note && <small>{note}</small>}
+					{response !== result.summary && <EvidenceText {...{ lead, client, pin }} kind="response" text={response}
+						description={source || "Returned response"} />}
+				</div>;
+			} else {
+				row = <small>{caption || ref.kind} · {ref.reference}{ref.version && " · v" + ref.version}</small>;
+			}
+			return <Fragment key={pin}>
 				{start && <h3>{proposal ? "Proposal" : "Evidence"}</h3>}
 				{ref.group && <small>{ref.group}</small>}
-				{ref.kind === "artifact" && file && (ref.projectId ?? "") === scope.project ?
-					<button className="secondary result-file" onClick={() => open(file)}>
-						<FileTextIcon /><span>{ref.caption || ref.reference} · v{ref.version}
-							<small>{file.html && "Preview HTML · "}{supporting.has(ref) ? "Supporting evidence" : "Saved file"}{ref.caption && ref.caption !== ref.reference && " · " + ref.reference}</small>
-						</span><ChevronRight />
-					</button> :
-					ref.kind === "proposal" && ref.projectId === scope.project && item ?
-						<button className="secondary result-file" ref={focus === i ? trigger : undefined} onClick={() => {
-							remember(i);
-							nav.open(itemRoute(item));
-						}}>
-							<ListPlus /><span>{itemTitle(item)}
-								<small>Review proposal in Queue · {item.draft ? "Draft · Separate approval required" :
-									describe(item, !!queue?.view?.queue.running).phase}</small></span><ChevronRight />
-						</button> :
-						check?.response ? <small>{ref.caption || "Returned response"}</small> :
-							<small>{ref.caption || ref.kind} · {ref.reference}{ref.version && " · v" + ref.version}</small>}
-				{check?.response && <blockquote>{check.response}</blockquote>}
-				{owner && (owner.id !== lead.id || ref.kind === "response") ?
-					<button className="ghost" ref={focus === i ? trigger : undefined} onClick={() => {
-						remember(i);
-						nav.open(taskRoute(lead, ref.kind === "response" ? {
-							tab: "Chat", messageId: ref.reference, conversationId: ref.conversationId, turnId: ref.turnId,
-						} :
-							{ tab: "Details" }, owner.id === lead.id ? undefined : owner));
-					}}>
-						<MessageSquareIcon />{ref.kind === "response" ? "Open returned response" : "Source agent"}
-						{owner.id !== lead.id && " · " + (owner.displayName ? title(owner) : agent(owner))}</button> : null}
-				{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
-			</div>;
+				<div className="result-ref">
+					{row}
+					{owner && source && ref.kind !== "response" &&
+						<button className="ghost result-source" data-anchor={"source/" + pin} data-destination={pin} ref={returnTo}
+							onClick={() => {
+								remember(pin);
+								nav.open(taskRoute(lead, { tab: "Details" }, owner));
+							}}>
+							<MessageSquareIcon />Source agent · {source}<ChevronRight />
+						</button>}
+					{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
+				</div>
+			</Fragment>;
 		})}
 		{feedback && lead.taskLifecycle === "open" && <Feedback lead={lead} nav={nav} client={client} delivery={result} multiple={multiple} />}
 	</section>;

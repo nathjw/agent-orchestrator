@@ -860,7 +860,7 @@ it("bounds restored answer disclosures without losing the open question or its d
 	const client = connect();
 	const app = render(view(client));
 	fireEvent.click(await screen.findByText("Choose answer"));
-	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep this draft" } });
+	fireEvent.change(await screen.findByLabelText("Instructions"), { target: { value: "Keep this draft" } });
 	await waitFor(() => expect(JSON.stringify(phone.get("test"))).toContain("Keep this draft"));
 	expect(state.saved).not.toContain("earlier-0");
 	expect(state.saved.length).toBeLessThan(workspaceLimit / 3);
