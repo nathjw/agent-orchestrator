@@ -168,6 +168,14 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		await resize(size);
 		await shot("27-" + name);
 		if (!before) {
+			await button("More").tap();
+			await button("Copy task reference").tap();
+			const copy = page.getByRole("dialog", { name: "Copy task reference" });
+			await copy.locator("textarea").waitFor();
+			if (name === "inner") await resize(sizes.cover);
+			await copy.getByRole("button", { name: "Close Copy task reference" }).tap();
+			await resize(size);
+			assert.ok(await image.evaluate(img => img.src.endsWith("2222")));
 			const bounds = await image.boundingBox();
 			assert.equal(bounds.y, name === "inner" ? 114 : 112);
 			assert.equal(bounds.y + bounds.height, size.height);

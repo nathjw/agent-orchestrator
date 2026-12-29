@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { restriction } from "./conversation";
 import { Reference } from "./Reference";
 import { Sheet } from "./Surface";
@@ -269,12 +270,15 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				{tools}
 			</HeaderOptions>
 		</ScreenHeader>
-		{change.sheet}
-		{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
-			switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
-			reply={change.intent?.reply ?? settings?.reply} close={() => { showSettings(undefined); change.close(); }}
-			lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
-		{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
+		{/* Header commands stay available when a cover preview hides the task pane. */}
+		{createPortal(<>
+			{change.sheet}
+			{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
+				switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
+				reply={change.intent?.reply ?? settings?.reply} close={() => { showSettings(undefined); change.close(); }}
+				lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
+			{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
+		</>, document.body)}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refreshIfIdle} />
