@@ -16,12 +16,13 @@ export function stepHost() {
 	const output = Array.from({ length: 170 }, (_, i) => String(i + 1).padStart(3, "0")).join("\n") + "\n…\nLast crossing";
 	const test = edit(15, { status: "running", summary: "npm test", detail: { command: "npm test", output, outputBytes: 65703 } });
 	edit(16, { activityKind: "file_change", summary: "Edited notes", detail: { files: [{ path: "notes.md", status: "modified" }] } });
-	edit(17, { activityKind: "user_input", status: "pending", requestId: "q", summary: "Which trail should stay open?",
+	edit(17, { turnId: "previous", activityKind: "user_input", status: "pending", requestId: "q", summary: "Which trail should stay open?",
 		detail: { inputMode: "form", schema: { type: "object", properties: { trail: { type: "string", title: "Trail" } } } } });
 	edit(18, { activityKind: "system", detail: { event: "steer", origin: "human", text: "Keep the bridge open." } });
 	for (let i = 19; i <= 22; i++) edit(i, { turnId: i < 21 ? "second" : "third" });
 	const thought = edit(23, { activityKind: "reasoning", summary: "Reasoning", status: "running", detail: { text: "Checking the northern approach." } });
 	prose(24, "The lower track is closed. ".repeat(65));
+	edit(24, { turnId: "second" });
 	window.stepRevision = (done = false) => {
 		test.detail.output += "\nMore lines";
 		thought.detail.text += " Checking the detour.";
@@ -104,7 +105,8 @@ export async function checkSteps({ page, button, before, capture, back }) {
 	await page.emulateMedia({ reducedMotion: "no-preference" });
 	await pane.evaluate(el => { el.scrollTop = 0; });
 	await page.waitForFunction(() => !document.querySelector("[data-start=s23] .working.in-view"));
-	assert.equal(await dot.evaluate(el => getComputedStyle(el).animationName), "none");
+	await page.locator(".chat-work").getByText("Thinking…").waitFor();
+	assert.equal(await page.locator(".chat-lattice").count(), 1);
 	await scroll(page, group);
 	await button(/^Running tests/).press("Enter");
 	assert.equal(await group.getByLabel("Command").textContent(), "npm test");

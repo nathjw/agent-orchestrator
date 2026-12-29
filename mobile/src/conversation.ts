@@ -100,6 +100,7 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 export type ThreadSnapshot = Conversation & {
 	offPage?: Message[]; pendingDepartures?: number[];
 	gaps?: number[]; historyLimited?: boolean;
+	headStart?: number; headRead?: number; settledTurn?: string;
 };
 
 // Keep both ends and the linked or visible row when reading far back. Never
@@ -245,8 +246,28 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		const page = (before?: number) => readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, before, scope.reviewer);
 		let next: ThreadSnapshot = await page();
 		let headStart = next.oldestSequence ?? 0;
+		next.headStart = headStart;
+		next.headRead = (previous?.headRead ?? 0) + 1;
 		const same = previous && identity(previous) === identity(next);
 		if (same && (previous.mobilePage && !next.mobilePage || next.latestSequence < previous.latestSequence)) throw new HostError("getSessionConversation", 409);
+		// A replay can predate an in-place completion even at the same
+		// sequence. Don't resurrect a settled turn, tool or compaction.
+		if (same) {
+			// Only suppress the visual signal. Input and interrupt controls
+			// still validate the actual host turn and request independently.
+			const active = activeTurn(next);
+			const priorTurn = active && previous.turns.find(t => t.id === active.id);
+			if (priorTurn && (previous.settledTurn === priorTurn.id || priorTurn.rolledBack ||
+				!["running", "queued"].includes(priorTurn.state))) next.settledTurn = priorTurn.id;
+			const activities = new Map(previous.activities.map(a => [a.id, a]));
+			next.activities = next.activities.map(a => {
+				if (a.activityKind === "approval" || a.activityKind === "user_input") return a;
+				const prior = activities.get(a.id);
+				return prior && prior.activityKind === a.activityKind && prior.turnId === a.turnId && prior.sequence === a.sequence &&
+					(prior.revision > a.revision || prior.revision === a.revision &&
+						!["pending", "running"].includes(prior.status) && ["pending", "running"].includes(a.status)) ? prior : a;
+			});
+		}
 		// Stitch a burst larger than one page back to the retained history.
 		// Cursors must decrease. Keep recovery bounded even on a busy host.
 		let remaining = 8;
@@ -376,10 +397,14 @@ export function restriction(row: Session) {
 	return undefined;
 }
 
-export function canReply(session: Session) {
-	return !restriction(session) && session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
+export function liveChatSession(session: Session) {
+	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
 		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached &&
 		!session.needsResume && session.provisionState !== "failed" && session.status !== "exited";
+}
+
+export function canReply(session: Session) {
+	return !restriction(session) && liveChatSession(session);
 }
 
 export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&

@@ -12,6 +12,7 @@
 .byline strong, .byline .time-button { align-self: baseline; }
 .byline strong { font-weight: 500; }
 .byline small { font-size: inherit; }
+.byline .offscreen-writing { visibility: hidden; }
 .byline svg { width: 1rem; height: 1rem; }
 /* Use the bubble's padding and the space above it for the touch target. */
 .human .message-content { display: contents; }
@@ -50,7 +51,8 @@
 .chat-arrow svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; background: var(--blue); }
 .thread .latest { position: absolute; bottom: min(5px, 100% - 48px); left: 50%; transform: translateX(-50%); }
 .thread .latest svg { color: var(--foreground); background: var(--card); box-shadow: 0 0 0 1px var(--border), 0 1px 8px #0005; }
-.thread .reading:has(+ .latest) { scroll-padding-bottom: 53px; }
+/* Keep a 48px target plus 2px on each side when reserving space for the jump arrow. */
+.thread .reading:has(+ .latest) { scroll-padding-bottom: clamp(0px, 100% - 52px, 53px); }
 .earlier { align-self: center; }
 .chat > :is(p,small) { padding: .4rem var(--pad); }
 .reply { --reply-inset: min(.875rem, 3.4vw); position: relative; display: flex; flex-direction: column; flex: none; gap: 0; padding: 6px var(--reply-inset); max-height: 75%; }
@@ -75,6 +77,7 @@
    where they fit, bounded by the actual pane on short or folded screens. */
 .short .reply-line textarea { max-height: min(6rem + 24px, 40cqh); }
 @container (height < 18rem) {
+	.thread .reading:has(+ .latest) .time-button { scroll-margin-block-start: 0; }
 	.reply-line :is(textarea, .reply-measure) { padding-block: 5px; }
 	.reply-line textarea { min-height: max(48px, 1.5rem + 12px); }
 }
@@ -302,3 +305,20 @@
 .full-reply .byline + h3 { margin-top: 0; }
 .full-reply .read-body, .full-reply > small { display: flex; justify-content: center; margin: .75rem auto; }
 .full-reply > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.chat-work, .compact-event { display: flex; align-items: center; gap: 9px; }
+.chat-work {
+	flex: none; width: min(100%, 50rem); min-height: 33px; margin-inline: auto;
+	padding: 2px clamp(17px, 4vw, 1.375rem) 5px;
+	font-size: .875rem; font-weight: 500; color: var(--blue);
+}
+.compact-event { min-height: 20px; color: var(--muted-foreground); font-size: .8125rem; }
+.compact-event svg { width: .9375rem; height: .9375rem; }
+/* On a short IME resize, let a long draft scroll before it crowds out
+   the reading pane. Keep the queue and the jump target in normal reach. */
+.chat:has(> .chat-work) { --work-height: max(33px, 1.27rem + 7px); }
+.chat:has(> .chat-work) > .reply { max-height: min(75%, 100% - 48px - var(--work-height)); }
+.chat:has(> .queued-replies):has(> .chat-work) > .reply { max-height: min(75%, 100% - 96px - var(--work-height)); }
+.short .chat:has(> .chat-work) > .reply textarea {
+	max-height: min(6rem + 24px, 40cqh, 100cqh - 112px - var(--work-height));
+}

@@ -175,6 +175,8 @@ export async function checkJump(page, pane, button, before = false, capture) {
 	const jump = button(before ? /Latest/ : "Jump to latest");
 	const reading = await pane.boundingBox();
 	const gap = () => pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop);
+	const workHeight = () => pane.evaluate(el => el.closest(".chat")?.querySelector(":scope > .chat-work")?.offsetHeight ?? 0);
+	const initialWork = await workHeight();
 	assert.ok(await gap() < 2 && !await jump.isVisible());
 	await page.mouse.move(reading.x + reading.width / 2, reading.y + reading.height / 2);
 	await page.mouse.wheel(0, -360);
@@ -185,13 +187,17 @@ export async function checkJump(page, pane, button, before = false, capture) {
 	console.log("Catch up", JSON.stringify({ reading, away, box }));
 	if (!before) {
 		assert.ok(await gap() > 100);
-		assert.deepEqual(away, reading);
+		// When Writing scrolls away its fallback occupies one line above
+		// the reply. The arrow must stay inside the remaining reading pane.
+		const delta = await workHeight() - initialWork;
+		assert.ok(delta === 0 || delta === 33);
+		assert.deepEqual(away, { ...reading, height: reading.height - delta });
 		assert.equal(await jump.innerText(), "");
 		await reach(jump);
 		assert.equal(box.width, 48);
 		assert.equal(box.height, 48);
 		assert.ok(Math.abs(box.x + 24 - reading.x - reading.width / 2) < 1);
-		const inset = reading.y + reading.height - box.y - box.height;
+		const inset = away.y + away.height - box.y - box.height;
 		assert.ok(box.y >= reading.y && inset >= 0 && inset <= 8);
 	}
 	await capture?.();

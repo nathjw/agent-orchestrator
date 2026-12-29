@@ -90,11 +90,11 @@ export function ViewIcon({ name }: { name: string }) {
 	return <Icon />;
 }
 
-export function Views<T extends string>({ label, tabs, current, select, descriptions, children }: {
+export function Views<T extends string>({ label, tabs, current, select, descriptions, children, task }: {
 	label: string; tabs: readonly T[]; current: T; select: (tab: T) => void;
-	descriptions?: Partial<Record<T, string>>; children?: ReactNode;
+	descriptions?: Partial<Record<T, string>>; children?: ReactNode; task?: boolean;
 }) {
-	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"}>
+	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"} data-task-views={task || undefined}>
 		{tabs.map(tab => <button className="ghost" key={tab} aria-pressed={current === tab}
 			aria-label={descriptions && tab} aria-description={descriptions?.[tab]}
 			onClick={() => select(tab)}><ViewIcon name={tab} />{tab}{descriptions?.[tab] && <small>{descriptions[tab]}</small>}{tab === current && <Check className="selected-mark" />}</button>)}
@@ -143,7 +143,10 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 		{createPortal(search && slots.searching ?
 			<SearchField {...search} close={() => slots.search(false)} /> : <>
 				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}
-					onClick={() => choose("Views")}>{caption}<ChevronIcon direction="down" />
+					aria-haspopup="dialog" aria-expanded={!!slots.views} onClick={event => {
+						event.currentTarget.focus({ preventScroll: true });
+						choose("Views");
+					}}>{caption}<ChevronIcon direction="down" />
 				</button> : <div className="context">{caption}</div>}
 				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">

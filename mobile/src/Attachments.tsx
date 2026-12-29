@@ -9,7 +9,7 @@ import { checkLimits, documents, local, submitFiles, tooLong, validateSelection,
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, ChatChanged, recorded, type DraftQuote } from "./conversation";
 import { useWriteState } from "./discovery";
-import { compactBlock, compacting, requestCompact, unsupported, useCommands } from "./ChatCommands";
+import { compactBlock, requestCompact, unsupported, useCommands } from "./ChatCommands";
 import { HeaderOptions, useChatMenu } from "./Header";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
@@ -185,6 +185,8 @@ interface ChatControls {
 	echo: (value?: Echo) => void;
 	interrupt?: ReactNode;
 	interruptStatus?: string;
+	compactRequest: (update?: Conversation | "accepted") => void;
+	compacting: boolean;
 	target: string;
 	recipient: string;
 	feedback?: string;
@@ -272,7 +274,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const [requesting, request] = useState(false);
 	const [refused, refuse] = useState<{ client: PairedClient; model?: string; reason: string }>();
 	const [uncertain, markCompact] = useView<{ sequence: number; compactedAt?: string | null } | undefined>(view, "compactPending", undefined);
-	const progressing = chat && compacting(chat);
+	const progressing = controls?.compacting;
 	useEffect(() => {
 		if (!uncertain || !chat || disabled || !writable || requesting) return;
 		// The rendered page can lag the last preflight read. Only newer facts
@@ -347,9 +349,11 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			await durable();
 			const problem = await requestCompact(client, scope, controls.lead, controls.row, chat, controller.signal, unchanged, verified => {
 				dispatched = true;
+				controls.compactRequest(verified);
 				markCompact({ sequence: verified.latestSequence, compactedAt: verified.compactedAt });
 			});
 			if (problem) { report(problem); return; }
+			controls.compactRequest("accepted");
 			markCompact(undefined);
 			if (unchanged()) {
 				resume.current = false;
@@ -358,6 +362,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				expand(false);
 			}
 		} catch (error) {
+			controls.compactRequest();
 			if (error instanceof HostError && error.operation === "compactSessionConversation" && error.unsupported) {
 				markCompact(undefined);
 				refuse({ client, model: chat.settings?.model, reason: "Update AO on the host to compact this chat." });
@@ -489,8 +494,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
 	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
 	const delivery = attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "";
-	const progress = requesting || progressing ? "Compacting conversation…" :
-		uncertain ? "Compaction unconfirmed. Check the conversation before trying again." : "";
+	const progress = !requesting && !progressing && uncertain ? "Compaction unconfirmed. Check the conversation before trying again." : "";
 	const notice = controls?.interruptStatus || error || (!progressing && !requesting && reason) || delivery;
 	const status = [notice, validation !== notice && validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = guidance && !sending &&

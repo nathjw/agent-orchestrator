@@ -235,6 +235,16 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 	.sheet.options > .sheet-content { width: min(100%, 22rem); border-radius: 1rem; }
 	.sheet.small > .sheet-content { width: min(100%, 26rem); border-radius: 1.375rem; }
 }
+/* The task title opens on the leading side of the same safe pane.
+   On very short folds leave room for at least two scrollable targets. */
+.sheet.options:has([data-task-views]) {
+	display: grid; align-items: start; padding: 10px;
+	grid-template: clamp(0px, 100% - 7rem, var(--bar) - 8px) minmax(0, 1fr) / minmax(0, 1fr);
+}
+.sheet.options:has([data-task-views]) > .sheet-content {
+	grid-row: 2; width: min(100%, 352px); border-radius: 1rem;
+}
+.sheet.options:has([data-task-views]) > .sheet-content::before { display: none; }
 .sheet .bar { min-height: max(52px, 3.25rem); padding-right: .25rem; }
 .sheet .bar h2 { font-size: 1rem; }
 .sheet .bar .ghost { flex: none; }
