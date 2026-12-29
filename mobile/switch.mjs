@@ -83,8 +83,11 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	await both(true, true);
 	await back();
 	await page.getByText("Plan history").waitFor();
+	await button("More").tap();
+	await button("Copy task reference").waitFor();
 	for (const label of [name, "Review acceptance", "Request changes in Chat", "Quote in Chat"])
 		assert.equal(await button(label).count(), 0);
+	await back();
 	await button("Inspect evidence").first().tap();
 	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
 	await button(/coverage.csv · v2/).first().tap();

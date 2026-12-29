@@ -149,7 +149,10 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await views.tap();
 	await button("Details").tap();
 	await page.getByText("Agent locked", { exact: true }).waitFor();
+	await button("More").click();
+	await button("Copy task reference").waitFor();
 	assert.equal(await button("Put on hold").count(), 0);
+	await back();
 	await record("details");
 	await back();
 	await chat.waitFor();

@@ -124,6 +124,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		if (!before) await button("More").click();
 		await action.click();
 	}
+	async function unavailable(...actions) {
+		for (const action of actions) assert.equal(await action.count(), 0);
+		await button("More").click();
+		await button("Copy task reference").waitFor();
+		for (const action of actions) assert.equal(await action.count(), 0);
+		await back();
+	}
 	const confirm = button("Accept result");
 	const detail = page.getByRole("region", { name: "Task details" });
 	const evidence = button(/coverage.csv · v2/).first();
@@ -143,8 +150,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await evidence.waitFor();
 		assert.match(await evidence.innerText(), /Supporting evidence/);
 		await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
-		assert.equal(await accept.count(), 0);
-		assert.equal(await button("Request changes in Chat").count(), 0);
+		await unavailable(accept, button("Request changes in Chat"));
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 1);
 		await page.evaluate(() => {
 			const task = window.resultLab.task;
@@ -163,7 +169,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await confirm.waitFor({ state: "hidden" });
 		await changed.waitFor();
 		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /report-2 .*9/);
-		assert.equal(await accept.count(), 0);
+		await unavailable(accept);
 		await button(/^Choose view/).click();
 		await button("Results").click();
 		assert.equal(await changed.count(), 0);
@@ -334,7 +340,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await page.getByText(/Gap · No rural data/).waitFor();
 	await button("Inspect evidence").first().click();
 	await evidence.waitFor();
-	assert.equal(await accept.count(), 0);
+	await unavailable(accept);
 	await page.evaluate(() => {
 		const lab = window.resultLab;
 		lab.empty = false;
@@ -385,7 +391,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.getByRole("dialog").waitFor({ state: "hidden" });
 		if (changed) {
 			await page.getByText(/evidence or queue changed/).waitFor();
-			assert.equal(await button("Review acceptance again").count(), 0);
+			await unavailable(button("Review acceptance again"));
 		} else await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), changed ? 0 : 1);
 	}
