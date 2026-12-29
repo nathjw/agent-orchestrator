@@ -28,7 +28,7 @@ function snapshot(id = "main"): Conversation {
 		settings: {}, branchedFromEarlierMessage: false, nativeForkAvailableAfterSequence: 0, continueTurnId: "" };
 }
 
-function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row) {
+function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row, lead = recipient) {
 	const state = { policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
@@ -44,7 +44,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		if (state.policy && request.op === "getSessionConversationModelEffort") respond(501, {});
 		else if (!state.policy && request.op === "listSessionConversationConfigOptions") respond(501, {});
 		else if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
-		else if (request.op === "getSession") respond(state.sessionStatus, { session: state.session });
+		else if (request.op === "getSession") respond(state.sessionStatus, { session: request.args.sessionId === lead.id && lead !== recipient ? lead : state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
 			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -74,7 +74,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 	} };
 	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
-			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={recipient} stale={false} />
+			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -2469,4 +2469,204 @@ it("does not write after a stale recipient or retry after an unconfirmed read", 
 	await act(async () => calls[2].respond(200, projectCatalog(projectPolicy)));
 	expect(remember()).toBeEnabled();
 	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);
+});
+
+async function commandFixture(patch: Partial<Conversation> = {}, recipient = row, lead = recipient) {
+	const f = fixture({ conversationId: "main", messageId: "1" }, recipient, lead);
+	Object.assign(f.state.chat, { sessionId: recipient.id, activeBranchId: "main:root", compactionBranchGuard: true, capabilities: ["compaction"],
+		usage: { contextUsed: 32010, contextWindow: 128000 } }, patch);
+	const client = f.connect();
+	const app = render(f.view(client));
+	const field = await screen.findByLabelText(/^Message /);
+	expect(field).not.toHaveFocus();
+	return { ...f, client, app, field };
+}
+
+it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction only once from %s and reads settled usage", async kind => {
+	const { calls, state, client, field } = await commandFixture({}, { ...row, projectId: kind === "general" ? undefined : "park",
+		kind: kind === "orchestrator" ? "orchestrator" : "worker" });
+	expect(screen.getByLabelText("Context · 32,010 of 128,000 tokens used")).toHaveTextContent("32k / 128k");
+	fireEvent.change(field, { target: { value: " /compact\n" } });
+	const send = button("Compact conversation");
+	fireEvent.click(send);
+	fireEvent.click(send);
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("compactSessionConversation");
+	expect(calls[0].args).toEqual({ sessionId: "one", expectedConversationId: "main", expectedActiveBranchId: "main:root" });
+	expect(screen.getByRole("region", { name: "Conversation" })).not.toHaveTextContent("/compact");
+	expect(screen.getByText("Compacting conversation…")).toBeVisible();
+	act(() => client.invalidate(progress));
+	await act(async () => calls[0].respond(202, { tokensAfter: 5 }));
+	expect(field).toHaveValue("");
+	expect(screen.getByText("32k / 128k")).toBeVisible();
+	Object.assign(state.chat, { compactedAt: "2026-01-01T01:00:00Z", usage: { contextUsed: 0, contextWindow: 128000 } });
+	act(() => client.invalidate());
+	expect(await screen.findByText("0 / 128k")).toBeVisible();
+	expect(calls).toHaveLength(1);
+});
+
+it("shows positive usage alone for a provider with unknown capacity", async () => {
+	await commandFixture({ usage: { contextUsed: 18055, contextWindow: 0 } as Conversation["usage"] });
+	expect(screen.getByLabelText("Context · 18,055 tokens used, capacity unknown")).toHaveTextContent(/^18\.1k$/);
+});
+
+it.each([{ contextUsed: 0, contextWindow: 0 }, { contextUsed: 1, contextWindow: -1 }, { contextUsed: null, contextWindow: 100 }, { contextWindow: 10 },
+	{ contextUsed: -1, contextWindow: 9 }, { contextUsed: 5.5, contextWindow: 9000 }, { contextUsed: 8, contextWindow: "1024" }])
+("hides invalid context %j", async usage => {
+	await commandFixture({ usage: usage as Conversation["usage"] });
+	expect(screen.queryByLabelText(/^Context ·/)).toBeNull();
+});
+
+it.each(["running", "busy", "compacting", "unsupported", "unknown branch", "quote"])("blocks a typed compact command before message dispatch (%s)", async reason => {
+	const { field, calls } = await commandFixture(reason === "running" ? { turns: [running] } :
+		reason === "busy" ? { controller: "busy" } : reason === "unsupported" ? { capabilities: [] } :
+		reason === "unknown branch" ? { activeBranchId: undefined } : reason === "compacting" ?
+			{ activities: [{ activityKind: "system", kind: "activity", id: "progress", sequence: 2,
+				revision: 0, createdAt: "", status: "running", summary: "Summary started", detail: { event: "compaction.started" } }] } : {});
+	if (reason === "quote") fireEvent.click(button("Quote"));
+	text("/compact");
+	fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+	expect(button("Compact conversation")).toBeDisabled();
+	expect(field).toHaveValue("/compact");
+	expect(calls.filter(c => c.op !== "listSessionConversationSkills")).toEqual([]);
+});
+
+it.each(["progress", "branch", "edit"])("rechecks compact destination across %s during preflight", async change => {
+	const { state, field, calls, client } = await commandFixture();
+	text("/compact");
+	let release: (() => void) | undefined;
+	state.holdPage = done => { release = done; };
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(release).toBeDefined());
+	state.holdPage = undefined;
+	if (change === "branch") state.chat.activeBranchId = "different";
+	if (change === "edit") text("Keep my newer draft");
+	act(() => { client.invalidate(progress); release!(); });
+	if (change === "progress") {
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0].op).toBe("compactSessionConversation");
+		text("New draft");
+		text("/compact");
+		await act(async () => calls[0].respond(202, {}));
+		expect(field).toHaveValue("/compact");
+	} else {
+		await screen.findByText(change === "branch" ? /branch changed/ : /Draft changed/);
+		expect(calls).toEqual([]);
+	}
+});
+
+it.each([
+	[409, "CHAT_PROVIDER_REFUSED", /No history to summarise/],
+	[409, "CHAT_COMPACTION_BUSY", /current turn/],
+	[409, "CHAT_COMPACTION_TARGET_CHANGED", /branch changed/],
+	[409, "CHAT_COMPACTION_UNSUPPORTED", /cannot compact/],
+	[404, "ROUTE_NOT_FOUND", /Update AO/],
+	[504, "", /unconfirmed/],
+] as const)("keeps the compact draft on %s %s", async (status, code, reason) => {
+	const { calls, field, app, view, connect, client, state } = await commandFixture();
+	text("/compact");
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(status, { code, message: "No history to summarise" }));
+	expect(await screen.findByText(reason)).toBeVisible();
+	expect(field).toHaveValue("/compact");
+	if (status === 504) {
+		act(() => client.close());
+		app.rerender(view());
+		state.chat.compactedAt = "2026-01-01T01:00:00Z";
+		app.rerender(view(connect()));
+		await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+		expect(field).toHaveValue("/compact");
+	}
+	expect(calls.map(c => c.op)).toEqual(["compactSessionConversation"]);
+});
+
+it.each(["/review-pr north --brief", "please /compact", "/compact with notes", "/usr/bin/git", "https://example.invalid/co",
+	"`/compact`", "> /compact"])("keeps ordinary prompt text %s intact", async value => {
+	const { calls } = await commandFixture();
+	text(value);
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: { text: value } });
+	await act(async () => calls[0].respond(202, { duplicate: false }));
+});
+
+it("compacts a team member only after checking its lead", async () => {
+	const { calls, field } = await commandFixture({}, { ...row, id: "child", taskParentId: row.id }, row);
+	fireEvent.change(field, { target: { value: "/compact" } });
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0]).toMatchObject({ op: "compactSessionConversation", args: {
+		sessionId: "child", expectedConversationId: "main", expectedActiveBranchId: "main:root",
+	} });
+	await act(async () => calls[0].respond(202, {}));
+	expect(field).toHaveValue("");
+});
+
+it("waits for an IME to commit before interpreting a slash prompt", async () => {
+	const { calls, field } = await commandFixture();
+	fireEvent.compositionStart(field);
+	text("/compact");
+	fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+	expect(button("Compact conversation")).toBeDisabled();
+	expect(calls).toEqual([]);
+	fireEvent.compositionEnd(field);
+	fireEvent.keyDown(field, { key: "Enter" });
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].op).toBe("compactSessionConversation");
+	await act(async () => calls[0].respond(202, {}));
+});
+
+it("refuses compaction on older hosts even if the provider supports it", async () => {
+	const { field, calls } = await commandFixture({ compactionBranchGuard: undefined });
+	text("/compact");
+	fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+	expect(button("Compact conversation")).toBeDisabled();
+	expect(screen.getByText(/Update AO/)).toBeVisible();
+	expect(calls).toEqual([]);
+});
+
+it("requires the host guard on the final read even when the rendered chat offers compact", async () => {
+	const { state, field, calls } = await commandFixture();
+	text("/compact");
+	state.chat.compactionBranchGuard = false;
+	fireEvent.click(button("Compact conversation"));
+	expect(await screen.findByText(/Update AO/)).toBeVisible();
+	expect(field).toHaveValue("/compact");
+	expect(calls).toEqual([]);
+});
+
+it("keeps a lost compact unconfirmed through stale snapshots and the preflight compaction", async () => {
+	const { state, calls, field, client } = await commandFixture({ latestSequence: 10 });
+	text("/compact");
+	const prior = "2026-01-01T01:00:00Z";
+	Object.assign(state.chat, { latestSequence: 11, compactedAt: prior, usage: { contextUsed: 24000, contextWindow: 128000 } });
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(504, {}));
+	const warning = /Compaction unconfirmed/;
+	await screen.findByText("24k / 128k");
+	expect(screen.getByText(warning)).toBeVisible();
+	Object.assign(state.chat, { latestSequence: 12, compactedAt: "2026-01-01T01:01:00Z" });
+	await act(async () => client.invalidate());
+	await waitFor(() => expect(screen.queryByText(warning)).toBeNull());
+	expect(field).toHaveValue("/compact");
+	expect(calls).toHaveLength(1);
+});
+
+it.each([403, 504])("keeps a later message failure (%s) visible with an unresolved compact", async status => {
+	const { calls, field } = await commandFixture();
+	text("/compact");
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	await act(async () => calls[0].respond(504, {}));
+	await screen.findByText(/Compaction unconfirmed/);
+	text("Check the trail");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	await act(async () => calls[1].respond(status, {}));
+	expect(screen.getByText(/Compaction unconfirmed/)).toBeVisible();
+	expect(screen.getByRole("alert")).toHaveTextContent(status === 403 ? /Permission denied/ : /Delivery uncertain/);
+	expect(field).toHaveValue("Check the trail");
+	expect(calls.map(c => c.op)).toEqual(["compactSessionConversation", "sendSessionConversationMessage"]);
 });

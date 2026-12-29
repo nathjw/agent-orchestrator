@@ -3191,12 +3191,18 @@ func settingsFromConfigOptions(
 // ten seconds or so; the settled figures arrive on the timeline as a compaction
 // entry.
 func (s *Service) Compact(ctx context.Context, id domain.SessionID) (ports.ChatCompactionResult, error) {
+	return s.CompactOnBranch(ctx, id, nil)
+}
+
+// CompactOnBranch verifies a client-supplied target at dispatch. Existing
+// callers without a branch confirmation request the current branch.
+func (s *Service) CompactOnBranch(ctx context.Context, id domain.SessionID, expected *CompactionTarget) (ports.ChatCompactionResult, error) {
 	controller, release, err := s.workingController(ctx, id)
 	if err != nil {
 		return ports.ChatCompactionResult{}, err
 	}
 	defer release()
-	return controller.Compact(ctx)
+	return controller.compact(ctx, expected)
 }
 
 // CompactForOwner reclaims context in the selected owner's live conversation.

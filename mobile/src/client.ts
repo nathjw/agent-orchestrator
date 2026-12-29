@@ -71,16 +71,16 @@ export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" |
 export type StandaloneBody = Pick<LaunchBody, "approvalMode" | "expectedApprovalMode" | "prompt" | "clientRequestId" | "harness" | "useMemories" |
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
-type ReviewWrite<K extends keyof operations, Q = NonNullable<operations[K]["parameters"]["query"]>> =
+type GuardedWrite<K extends keyof operations, Q = NonNullable<operations[K]["parameters"]["query"]>> =
 	Path<K> & { [P in keyof Q]-?: NonNullable<Q[P]> };
 interface FileWrites {
-	sendReviewerConversationMessage: ReviewWrite<"sendReviewerConversationMessage"> &
+	sendReviewerConversationMessage: GuardedWrite<"sendReviewerConversationMessage"> &
 		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> &
 		{ images?: { scope: FileScope; ids: string[] } };
-	setReviewerConversationSettings: ReviewWrite<"setReviewerConversationSettings"> & {
+	setReviewerConversationSettings: GuardedWrite<"setReviewerConversationSettings"> & {
 		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "model" | "reasoningEffort">>;
 	};
-	interruptReviewerConversationTurn: ReviewWrite<"interruptReviewerConversationTurn">;
+	interruptReviewerConversationTurn: GuardedWrite<"interruptReviewerConversationTurn">;
 	setSessionConversationTurnSettings: Path<"setSessionConversationTurnSettings"> & {
 		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "approvalMode" | "approvalRevision">>;
 	};
@@ -96,6 +96,7 @@ interface FileWrites {
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
 		{ text: ""; clientMessageId: string; recoverOnly: true };
 	promoteQueuedSessionConversationTurn: Path<"promoteQueuedSessionConversationTurn"> & { body: Promotion };
+	compactSessionConversation: GuardedWrite<"compactSessionConversation">;
 	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
 	createPendingItem: Upload & { body: QueueBody & { draft: false; clientRequestId: string } };
 	createFileDraft: Upload & { body: QueueBody & { draft: true; clientRequestId: string } };
@@ -170,6 +171,7 @@ interface Reads {
 	getSessionMemoryContext: Path<"getSessionMemoryContext">;
 	listSessionConversationConfigOptions: Path<"listSessionConversationConfigOptions">;
 	getSessionConversationModelEffort: Path<"getSessionConversationModelEffort">;
+	listSessionConversationSkills: Path<"listSessionConversationSkills">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
@@ -223,7 +225,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
+			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
 	}
 }
 

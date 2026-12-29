@@ -62,7 +62,8 @@ export function reviewerHost() {
 		return { sessionId, reviewBranchGuard: !window.legacy, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
 			activeBranchId: window.reviewerBranch ?? "panel:root", mode: "chat", controller: kind ? "busy" : "ready", conversationId: "conversation-" + reviewId,
 			oldestSequence: activities[0]?.sequence ?? 7, latestSequence: 10, hasMoreBefore: window.paged && !before,
-			turns: [turn], messages, activities, capabilities: ["images", "models", "steer", "interrupt",
+			usage: { contextUsed: 3100, contextWindow: 96000 },
+			turns: [turn], messages, activities, capabilities: ["compaction", "images", "models", "steer", "interrupt",
 				reviewId === supporting.reviewId ? "elicitation" : "user_input", ...window.withholdApprovals ? [] : ["approvals"]] };
 	}
 	window.reviewerReply = (op, args, tasks, reply, handle) => {
@@ -483,6 +484,12 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	await supporting.click();
 	await button("Earlier messages").click();
 	await page.getByText(/separate permissions/).waitFor();
+	assert.equal(await page.locator(".chat-context").innerText(), "3.1k / 96k");
+	await editor.fill("/compact");
+	await editor.press("Control+Enter");
+	assert.equal(await page.locator(".slash-picker").count(), 0);
+	assert.ok(await button("Compact conversation").isDisabled());
+	assert.ok(!await page.evaluate(() => window.calls.some(op => /^(compact|send|stage|listSessionConversationSkills)/.test(op))));
 	await editor.fill("Can you verify the limit?");
 	await button("Send message").click();
 	await page.getByText("Can you verify the limit?", { exact: true }).first().waitFor();

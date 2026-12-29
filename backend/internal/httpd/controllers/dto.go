@@ -3806,6 +3806,8 @@ type ConversationSnapshotResponse struct {
 	ReviewID string `json:"reviewId,omitempty"`
 	// A guarded reviewer mutation checks the pass, conversation and provider branch together.
 	ReviewBranchGuard bool `json:"reviewBranchGuard,omitempty"`
+	// Session compaction accepts and verifies both expected conversation and branch IDs.
+	CompactionBranchGuard bool `json:"compactionBranchGuard,omitempty"`
 	// Goal is the current provider-reported objective, independent of history pagination.
 	Goal                       *domain.ConversationGoal `json:"goal,omitempty"`
 	ContinueTurnID             string                   `json:"continueTurnId"`

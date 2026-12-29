@@ -107,6 +107,7 @@ jobs:
           node mobile/discovery.mjs --gestures
           node mobile/discovery.mjs --busy
           node mobile/discovery.mjs --chat
+          node mobile/discovery.mjs --commands
           node mobile/discovery.mjs --times
           node mobile/discovery.mjs --steps
           node mobile/discovery.mjs --feedback

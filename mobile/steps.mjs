@@ -89,6 +89,8 @@ export async function checkSteps({ page, button, before, capture, back }) {
 	assert.deepEqual(await group.locator("strong").allTextContents(), ["Read trail.json", "Searched for bridge", "Running tests", "Edited notes.md"]);
 	assert.deepEqual(await group.locator(".step-title small").allTextContents(), ["Running"]);
 	assert.equal(await pane.locator(".step-group").count(), 4);
+	assert.deepEqual(await head.evaluate(el => [getComputedStyle(el).position, getComputedStyle(el).boxShadow,
+		getComputedStyle(el, "::after").borderTopWidth]), ["sticky", "none", "1px"]);
 	assert.match(await pane.innerText(), /Which trail.*Keep the bridge open.*2 steps.*2 steps.*Thinking/s);
 	const thinking = button(/^1 step.*Thinking/);
 	await scroll(page, thinking);

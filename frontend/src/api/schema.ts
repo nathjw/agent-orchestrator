@@ -7801,6 +7801,7 @@ export interface components {
             branchedFromEarlierMessage: boolean;
             capabilities?: string[];
             compactedAt?: null | string;
+            compactionBranchGuard?: boolean;
             continueTurnId: string;
             /** @enum {string} */
             controller: "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
@@ -25620,7 +25621,12 @@ export interface operations {
     };
     compactSessionConversation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require this conversation and expectedActiveBranchId together at compaction dispatch. */
+                expectedConversationId?: null | string;
+                /** @description Require this active branch and expectedConversationId together at compaction dispatch. */
+                expectedActiveBranchId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Session identifier, e.g. project-1. */
@@ -25637,6 +25643,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompactConversationResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */

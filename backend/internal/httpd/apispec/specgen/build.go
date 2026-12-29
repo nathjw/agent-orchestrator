@@ -1232,6 +1232,11 @@ type approvalPolicyQuery struct {
 	ApprovalPolicy *bool `query:"approvalPolicy,omitempty" description:"Return only the effective approval policy, its revision and mapped permission choices."`
 }
 
+type compactionQuery struct {
+	ExpectedConversationID *string `query:"expectedConversationId,omitempty" description:"Require this conversation and expectedActiveBranchId together at compaction dispatch."`
+	ExpectedActiveBranchID *string `query:"expectedActiveBranchId,omitempty" description:"Require this active branch and expectedConversationId together at compaction dispatch."`
+}
+
 type reviewWriteQuery struct {
 	ExpectedRunID          *string `query:"expectedRunId,omitempty" description:"Require the native reviewer pass, conversation and active branch together."`
 	ExpectedConversationID *string `query:"expectedConversationId,omitempty" description:"Require the selected reviewer conversation."`
@@ -1674,9 +1679,10 @@ func shellTerminalOperations() []operation {
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/compact", id: "compactSessionConversation", tag: "conversations",
 			summary:    "Summarize earlier history to reclaim context in a chat session",
-			pathParams: []any{controllers.SessionIDParam{}},
+			pathParams: []any{controllers.SessionIDParam{}, compactionQuery{}},
 			resps: []respUnit{
 				{http.StatusAccepted, controllers.CompactConversationResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},

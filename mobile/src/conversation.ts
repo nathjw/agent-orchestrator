@@ -45,7 +45,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 			// sessionId in a reviewer snapshot is the worker, never the review ID.
 			if (reviewer && (body.reviewId && body.reviewId !== reviewer.reviewId ||
 				body.harness && body.harness !== reviewer.harness)) throw new HostError(operation, 409);
-			if (body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
+			if (!reviewer && body.reviewId || body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
 				(body.activeBranchId != null && typeof body.activeBranchId !== "string") ||
 				![body.messages, body.turns, body.activities].every(Array.isArray) ||
 				!body.messages.every(m => m?.kind === "message" && m.id && typeof m.text === "string") ||

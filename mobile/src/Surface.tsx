@@ -11,6 +11,10 @@ export function useBack(back: () => boolean, enabled = true) {
 		if (!enabled) return;
 		window.aoBack = () => {
 			const dialog = Array.from(document.querySelectorAll("dialog[open]")).at(-1);
+			// A slash picker belongs to the foreground composer, including
+			// the one inside Write reply. Dismiss it before its owner.
+			const picker = (dialog ?? document).querySelector(".slash-picker");
+			if (picker && !picker.dispatchEvent(new Event("cancel", { cancelable: true }))) return true;
 			if (!dialog) return back();
 			dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
 			return true;

@@ -6,7 +6,7 @@ import { type ChatScope, acceptsMessages, activeTurn, chatWrite, checkDestinatio
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
-import { useClearView, useCommitView, useFieldFocus, useView, type Scope } from "./Workspace";
+import { useClearView, useCommitView, useView } from "./Workspace";
 
 interface Draft {
 	values: Answers;
@@ -62,18 +62,15 @@ export function useAnswers(lead: Session, row: Session, chat: Conversation, veri
 	return { drafts, update, previous, scope };
 }
 
-function AnswerField({ field, draft, edit, prompt, scope }: {
-	scope: Scope;
+function AnswerField({ field, draft, edit, prompt }: {
 	field: Field; draft: Draft; edit: (next: Draft) => void; prompt: string;
 }) {
 	const id = useId();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const { name, label, boolean, multiple, hint } = field;
-	const focus = useFieldFocus(scope, name);
 	const value = draft.values[name];
 	useLayoutEffect(() => {
-		if (ref.current && focus.restore() && draft.focus === name && draft.selection) {
-			ref.current.focus({ preventScroll: true });
+		if (ref.current && draft.focus === name && draft.selection) {
 			ref.current.setSelectionRange(...draft.selection);
 		}
 	}, []);
@@ -103,7 +100,7 @@ function AnswerField({ field, draft, edit, prompt, scope }: {
 					onChange={() => change(!multiple ? option : checked ? selected.filter(v => v !== o.value) : [...selected, o.value])} />
 				<span>{o.label}<small>{o.hint}</small></span>
 			</label>;
-		}) : <textarea ref={ref} onFocus={focus.capture} aria-label={label} aria-required={field.required} autoComplete="off"
+		}) : <textarea ref={ref} aria-label={label} aria-required={field.required} autoComplete="off"
 			maxLength={Math.min(65536, field.max)} value={typeof value === "string" ? value : ""}
 			onChange={({ currentTarget: el }) => change(el.value, [el.selectionStart, el.selectionEnd])}
 			onSelect={({ currentTarget: el }) => change(el.value, [el.selectionStart, el.selectionEnd])} />}
@@ -254,7 +251,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				{fields && !expanded && !receipt && <button onClick={() => expand(true)}><ListChecks />Choose answer</button>}
 				{fields && (expanded || !!receipt) && <>
 					<fieldset className="answer-fields" disabled={busy || !!receipt}>
-						{fields.map(field => <AnswerField key={field.name} field={field} draft={draft} prompt={prompt} scope={{ ...answers.scope, version: key }}
+						{fields.map(field => <AnswerField key={field.name} field={field} draft={draft} prompt={prompt}
 							edit={next => { answers.update(key, next); report(""); }} />)}
 					</fieldset>
 					<button disabled={!allowed} onClick={reviewAnswer}>Review answer</button>

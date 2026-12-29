@@ -212,7 +212,7 @@ func (f *fakeConversationService) SetTurnSettings(context.Context, domain.Sessio
 	return domain.ConversationSettings{}, nil
 }
 
-func (f *fakeConversationService) Compact(context.Context, domain.SessionID) (ports.ChatCompactionResult, error) {
+func (f *fakeConversationService) CompactOnBranch(context.Context, domain.SessionID, *chatsvc.CompactionTarget) (ports.ChatCompactionResult, error) {
 	return ports.ChatCompactionResult{}, nil
 }
 
@@ -296,6 +296,25 @@ func conversationSnapshotBodyQuery(t *testing.T, snapshot chatsvc.Snapshot, quer
 		t.Fatalf("decode: %v", err)
 	}
 	return decoded
+}
+
+func TestCompactionAdvertisesBranchGuardAndAcceptsDesktopPost(t *testing.T) {
+	body := conversationSnapshotBody(t, chatsvc.Snapshot{
+		Conversation: domain.ConversationRecord{ID: "field", ActiveBranchID: "field:root"},
+		SessionID:    "p1-1",
+	})
+	if body["compactionBranchGuard"] != true {
+		t.Fatal("session snapshot did not advertise guarded compaction")
+	}
+	server := conversationTestServer(t, &fakeConversationService{})
+	response, err := server.Client().Post(server.URL+"/api/v1/sessions/p1-1/conversation/compact", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("unqualified Desktop compact returned %d", response.StatusCode)
+	}
 }
 
 func TestConversationSnapshotCarriesTheSendersClientMessageID(t *testing.T) {

@@ -9,7 +9,8 @@ import { checkLimits, documents, local, submitFiles, tooLong, validateSelection,
 import { sizeLabel, useEvidence, type LocalFile } from "./Evidence";
 import { activeTurn, ChatChanged, recorded, type DraftQuote } from "./conversation";
 import { useWriteState } from "./discovery";
-import { HeaderOptions } from "./Header";
+import { compactBlock, compacting, requestCompact, unsupported, useCommands } from "./ChatCommands";
+import { HeaderOptions, useChatMenu } from "./Header";
 import { Confirmation, Sheet } from "./Surface";
 import { DraftField, useCommitView, useDraft, useSaveDrafts, useView } from "./Workspace";
 
@@ -174,6 +175,7 @@ export interface Echo { id: string; activityId?: string; turnId?: string; text: 
 interface ChatControls {
 	reviewer?: Reviewer;
 	snapshot: Conversation;
+	row: Session;
 	lead: Session;
 	quote?: DraftQuote;
 	removeQuote: () => void;
@@ -215,7 +217,7 @@ export function FileComposer(props: Props) {
 function Composer({ opening, controls, client, handle, scope, disabled, closed }: Props) {
 	const address = { handle, scope };
 	const view = composerView(scope);
-	const [draft, setDraft] = useDraft(view);
+	const [draft, setDraft, currentDraft] = useDraft(view);
 	const [, rememberUploads, uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save, currentAttempt] = useView<Intent | undefined>(view, "intentId", undefined);
@@ -229,6 +231,14 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const sending = delivering || !!opening?.sending;
 	const [error, report] = useState("");
 	const [expanded, expand] = useState(false);
+	const menu = useChatMenu();
+	const resume = useRef(false);
+	useLayoutEffect(() => {
+		if (!expanded && resume.current) {
+			resume.current = false;
+			(controls?.editor ?? opening?.editor)?.current?.focus({ preventScroll: true });
+		}
+	}, [expanded]);
 	const [reviewing, review] = useState(false);
 	const picker = usePicker(address, files, next => { change(next); report(""); }, picking);
 	useEffect(() => {
@@ -249,10 +259,36 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	}, [signature, client]);
 	useLayoutEffect(() => () => active.current?.abort(new StaleWrite("chat")), [client, disabled, closed]);
 	const prompt = draft.text;
+	// Selection and scroll changes are saved separately from text edits.
+	// Retyping an identical command still creates a new intent.
+	const revision = useRef(0);
 	const quote = controls?.quote;
 	const running = controls && activeTurn(controls.snapshot);
 	const busy = running || controls?.snapshot.controller === "busy";
-	const label = opening?.retry ? "Retry first message" : busy ? "Queue message" : "Send message";
+	const chat = controls?.snapshot;
+	const command = prompt.trim() === "/compact";
+	const [requesting, request] = useState(false);
+	const [refused, refuse] = useState<{ client: PairedClient; model?: string; reason: string }>();
+	const [uncertain, markCompact] = useView<{ sequence: number; compactedAt?: string | null } | undefined>(view, "compactPending", undefined);
+	const progressing = chat && compacting(chat);
+	useEffect(() => {
+		if (!uncertain || !chat || disabled || !writable || requesting) return;
+		// The rendered page can lag the last preflight read. Only newer facts
+		// can confirm progress after a lost reply.
+		if (chat.latestSequence < uncertain.sequence) return;
+		const settled = chat.compactedAt && Date.parse(chat.compactedAt) > (uncertain.compactedAt ? Date.parse(uncertain.compactedAt) : 0);
+		if (settled || chat.activities.some(a =>
+			a.sequence > uncertain.sequence && ["compaction", "compaction.started"].includes(String(a.detail?.event)))) markCompact(undefined);
+	}, [chat, uncertain, disabled, writable, requesting]);
+	// Review compaction has no expected run or branch guard. It must
+	// never fall through to a reviewer message or the worker endpoint.
+	const unavailable = scope.kind !== "chat" ? "Compaction is unavailable in reviewer chat." :
+		refused && refused.client === client && refused.model === chat?.settings?.model ? refused.reason : chat && unsupported(chat);
+	const available = !closed && !disabled && writable && !sending && !requesting && chat;
+	const commands = useCommands(prompt, controls?.editor, available && scope.kind === "chat" ? client : undefined,
+		chat, !!available && !unavailable, () => send(),
+		text => setDraft({ text, start: text.length, end: text.length, top: 0, direction: "none" }));
+	const label = command ? "Compact conversation" : opening?.retry ? "Retry first message" : busy ? "Queue message" : "Send message";
 	function clearDraft() {
 		dispose(address, files);
 		change(undefined);
@@ -288,9 +324,72 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const readOnly = !!closed;
 	const imagesUnavailable = scope.kind === "review" && !controls?.snapshot.capabilities?.includes("images");
 	const oversized = tooLong(prompt, !opening && scope.kind !== "review", files);
-	const blocked = oversized || imagesUnavailable && !!files.length || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
+	const reason = command && (!chat ? "Start a conversation before compacting." : unavailable || compactBlock(chat) ||
+		(pending ? "Wait for file preparation to finish before compacting." :
+			files.length || quote ? "Remove files and quotes before compacting." :
+			attempt || savedGuidance ? "Check the previous delivery before compacting." :
+			disabled || !writable ? "Reconnect and refresh this chat before compacting." : ""));
+	const blocked = requesting || commands.composing || oversized || imagesUnavailable && !!files.length || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && (!!opening || !files.length);
+	async function compact() {
+		if (!client || !controls || !chat || active.current || reason || blocked) return;
+		const controller = new AbortController();
+		active.current = controller;
+		request(true);
+		report("");
+		controls.clearFeedback();
+		let dispatched = false;
+		const submitted = revision.current;
+		const unchanged = () => revision.current === submitted && currentDraft().text === prompt && current.current === payload;
+		try {
+			await durable();
+			const problem = await requestCompact(client, scope, controls.lead, controls.row, chat, controller.signal, unchanged, verified => {
+				dispatched = true;
+				markCompact({ sequence: verified.latestSequence, compactedAt: verified.compactedAt });
+			});
+			if (problem) { report(problem); return; }
+			markCompact(undefined);
+			if (unchanged()) {
+				resume.current = false;
+				controls.editor.current?.blur();
+				setDraft(undefined);
+				expand(false);
+			}
+		} catch (error) {
+			if (error instanceof HostError && error.operation === "compactSessionConversation" && error.unsupported) {
+				markCompact(undefined);
+				refuse({ client, model: chat.settings?.model, reason: "Update AO on the host to compact this chat." });
+			} else if (!dispatched) {
+				report(error instanceof ChatChanged ? failure(error) : "Couldn’t verify this chat. Refresh before compacting.");
+			} else if (error instanceof HostError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+				markCompact(undefined);
+				const code = error.body?.code;
+				if (code === "CHAT_COMPACTION_UNSUPPORTED") {
+					refuse({ client, model: chat.settings?.model, reason: "This agent cannot compact its history." });
+				} else if (code === "CHAT_COMPACTION_TARGET_CHANGED") {
+					report("The conversation or branch changed. Refresh before compacting.");
+				} else report(code === "CHAT_COMPACTION_BUSY" ? "Finish or stop the current turn before compacting." :
+					code === "CHAT_PROVIDER_REFUSED" && typeof error.body?.message === "string" ? error.body.message :
+					"Compaction refused. Check the conversation and your access.");
+			}
+			// After a lost response only the next verified snapshot can
+			// show progress. Never retry on reconnect or infer a token delta.
+		} finally {
+			active.current = null;
+			request(false);
+			if (!client.signal.aborted) client.invalidate();
+		}
+	}
 	async function send(checkReceipt = false) {
+		if (!checkReceipt) {
+			if (commands.composing || requesting || sending || closed) return;
+			if (command) return compact();
+			if (controls && /^\/(new|clear|btw|daybreak)(?:\s|$)/i.test(prompt.trim())) {
+				report("This AO command isn’t available on Android.");
+				return;
+			}
+			if (commands.complete()) return;
+		}
 		if (opening) {
 			if (!blocked) {
 				// Launch status and receipt recovery are in the inline editor.
@@ -388,7 +487,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const count = [quote && "Quote", files.length ? files.length + (files.length === 1 ? " file" : " files") : ""].filter(Boolean).join(" · ");
 	const validation = oversized ? chatLengthError : state === "expired" ? failure(new Error("STALE")) : picker.error;
 	const delivery = attempt && !sending ? "Previous attempt unconfirmed. Check the host before sending." : "";
-	const notice = controls?.interruptStatus || error || delivery;
+	const progress = requesting || progressing ? "Compacting conversation…" :
+		uncertain ? "Compaction unconfirmed. Check the conversation before trying again." : "";
+	const notice = controls?.interruptStatus || error || (!progressing && !requesting && reason) || delivery;
 	const status = [notice, validation !== notice && validation].filter(Boolean).join(" ") || controls?.feedback;
 	const guidanceReceipt = guidance && !sending &&
 		<button disabled={!writable || disabled} onClick={() => send(true)}>Check guidance receipt</button>;
@@ -404,9 +505,15 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		}} />
 	</>;
 	const discard = <button className="secondary" disabled={sending || pending} onClick={() => confirmDiscard(true)}>Discard phone copy</button>;
-	const composer = <section className={"reply" + (expanded ? " writing" : "")} aria-label="Reply">
+	const composer = <section className={"reply" + (expanded ? " writing" : "")} aria-label="Reply"
+		{...controls && commands.events} onChange={() => {
+			revision.current++;
+			commands.edited();
+			if (error && !attempt) report("");
+		}}>
 		<div className="reply-context">
 			{status && <p role={error || validation ? "alert" : "status"}>{status}</p>}
+			{progress && <p role="status">{progress}</p>}
 			{count && <button className="ghost included" aria-label={count + " · " + (files[0]?.name ?? quote?.text)} onClick={() => review(true)}>
 				<strong>{count}</strong><span>{files[0]?.name ?? quote?.text}</span><ChevronIcon direction="right" />
 			</button>}
@@ -423,15 +530,17 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			{delivering && <button className="secondary" onClick={() => active.current?.abort()}>Cancel submission</button>}
 			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
 		</div>
+		{commands.picker}
 		<div className="reply-line">
 			<button className="ghost" aria-label={picker.error ? "Retry selection" : scope.kind === "review" ? "Attach images" : "Attach files"}
 				aria-description={imagesUnavailable ? "This reviewer does not accept images." : undefined}
-				disabled={imagesUnavailable || sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
+				disabled={imagesUnavailable || requesting || sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
 			<DraftField scope={view} editor={opening?.editor ?? controls?.editor} submit={() => send()} label={opening ? "First message" : "Message " + target}
 				placeholder={opening ? "Message" : "Message " + recipient} expanded={expanded} />
 			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}
-				aria-busy={sending || pending} aria-description={status || undefined}
-				disabled={blocked || attempt?.steer} onClick={() => send()}><ChatArrow /></button>
+				aria-busy={requesting || sending || pending} aria-description={status || progress || undefined}
+				onPointerDown={event => { if (command || commands.picker) event.preventDefault(); }}
+				disabled={blocked || !!reason || attempt?.steer} onClick={() => send()}><ChatArrow /></button>
 		</div>
 	</section>;
 	return <>
@@ -440,7 +549,10 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		</button> : <>
 			<HeaderOptions more>
 				{controls?.interrupt}
-				<button className="ghost" onClick={() => expand(true)}><Maximize2 />Expand reply</button>
+				<button className="ghost" onClick={() => {
+					resume.current = !!menu.reply && menu.reply === (controls?.editor ?? opening?.editor)?.current;
+					expand(true);
+				}}><Maximize2 />Expand reply</button>
 				{savedGuidance && guidanceReceipt}
 			</HeaderOptions>
 			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}>{composer}</Sheet> : composer}
@@ -449,6 +561,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			{readOnly && <>
 				<p>Chat is closed. Select unsent text to copy it or remove files below.</p>
 				{status && <p role="status">{status}</p>}
+				{progress && <p role="status">{progress}</p>}
 				{prompt && <label>Select to copy<textarea readOnly value={prompt} /></label>}
 			</>}
 			{extras}

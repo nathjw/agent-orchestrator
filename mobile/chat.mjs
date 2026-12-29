@@ -80,7 +80,7 @@ export function chatHost(screens) {
 		}
 		if (op === "listSessionConversationConfigOptions") return { options: [], approvalPolicy: {
 			project: window.projectPolicy,
-			sessionId: args.sessionId, harness: "codex", conversationId: "field", providerBusy: false,
+			sessionId: args.sessionId, harness: "codex", conversationId: "field", activeBranchId: window.testBranch, providerBusy: false,
 			revision: "d".repeat(64), approvalMode: settings.approvalMode, approvalModes: ["default", "accept-edits", "auto", "bypass-permissions"],
 		} };
 		if (op === "setSessionConversationTurnSettings") {
@@ -461,6 +461,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button(/Survey creek/).tap();
 	await page.getByRole("region", { name: "Conversation" }).getByText("Checking the signs…").waitFor();
 	const editor = page.getByRole("textbox", { name: /^Message / });
+	assert.equal(await editor.evaluate(el => el === document.activeElement), false);
 	await editor.fill("Use the bridge and keep the ford marked closed.");
 	await checkModelEffort({ page, button, before, capture, back, editor });
 	await cover();
@@ -595,6 +596,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [true, 4, 10]);
 	await page.reload();
 	await pane.locator('[data-anchor="m48"]').waitFor();
+	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd]), [false, 4, 10]);
 	assert.deepEqual(await anchor(), position);
 	await button(/^Choose view/).tap();
 	await button("Details").tap();

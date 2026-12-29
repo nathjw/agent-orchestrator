@@ -620,6 +620,35 @@ class OperationTest {
         }
     }
 
+    @Test fun chatCommandsAcceptOnlyTheSelectedSession() {
+        val args = """{"sessionId":"lab-3"}"""
+        val base = "/api/v1/sessions/lab-3/conversation"
+        val target = """{"sessionId":"lab-3","expectedConversationId":"field","expectedActiveBranchId":"field:root&x=1"}"""
+        val compact = operation("compactSessionConversation", target)
+        assertEquals("$base/compact", compact.url.encodedPath)
+        assertEquals(2, compact.url.querySize)
+        assertEquals("field", compact.url.queryParameter("expectedConversationId"))
+        assertEquals("field:root&x=1", compact.url.queryParameter("expectedActiveBranchId"))
+        for (bad in listOf(args, target.replace("lab-3", "../lead"), target.replace("field:root&x=1", " "),
+            target.replace("field:root&x=1", "a".repeat(513)), target.replace("expectedConversationId", "reviewId"),
+            target.replace("\"field\"", "null"), target.dropLast(1) + ""","body":{}}""")) {
+            assertThrows(Exception::class.java) { operation("compactSessionConversation", bad) }
+        }
+        assertEquals("", compact.post)
+        assertFalse(compact.noContent)
+        val skills = operation("listSessionConversationSkills", args)
+        assertEquals("$base/skills", skills.url.encodedPath)
+        assertNull(skills.url.query)
+        assertNull(skills.post)
+        for (name in listOf("compactSessionConversation", "listSessionConversationSkills")) {
+            for (bad in listOf("{}", args.replace("lab-3", "../lead"), args.replace("sessionId", "reviewId"),
+                """{"sessionId":"lab-3","body":{}}""", """{"sessionId":"lab-3","url":"https://example.invalid"}""")) {
+                assertThrows(Exception::class.java) { operation(name, bad) }
+            }
+        }
+        assertThrows(Exception::class.java) { operation("compactReviewerConversation", """{"reviewId":"r"}""") }
+    }
+
     @Test fun chatIsPagedAndOnlyPostsReviewedFields() {
         val page = """{"sessionId":"task","beforeSequence":9,"limit":8}"""
         val read = operation("getSessionConversation", page)

@@ -284,7 +284,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.reload();
 	await button("Send message").waitFor();
 	assert.equal(await editor.inputValue(), "Please check the limit.");
-	assert.deepEqual(await selection(), [true, 22, 23]);
+	assert.deepEqual(await selection(), [false, 22, 23]);
 	await capture("reply-recreated");
 	await back();
 	await diff.waitFor();

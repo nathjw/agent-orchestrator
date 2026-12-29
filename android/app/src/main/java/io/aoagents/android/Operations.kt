@@ -279,17 +279,20 @@ internal class Operation private constructor(
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
+            fun guarded(url: HttpUrl, keys: List<String>): HttpUrl {
+                val builder = url.newBuilder()
+                for (key in keys) {
+                    val value = args.text(key)
+                    require(value.isNotBlank() && value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
+                    builder.addQueryParameter(key, value)
+                }
+                return builder.build()
+            }
             fun reviewerWrite(action: String, vararg payload: String): HttpUrl {
                 val keys = mutableListOf("expectedRunId", "expectedConversationId", "expectedActiveBranchId")
                 if (action == "interrupt") keys.addAll(listOf("expectedTurnId", "expectedProviderTurnId"))
                 fields("reviewId", *keys.toTypedArray(), *payload)
-                val url = route("reviews/${args.identifier("reviewId")}/conversation/$action").newBuilder()
-                for (key in keys) {
-                    val value = args.text(key)
-                    require(value.isNotBlank() && value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
-                    url.addQueryParameter(key, value)
-                }
-                return url.build()
+                return guarded(route("reviews/${args.identifier("reviewId")}/conversation/$action"), keys)
             }
             fun queue() = "projects/${args.identifier("projectId")}/work-queue"
             fun item() = "${queue()}/items/${args.identifier("itemId")}"
@@ -643,6 +646,15 @@ internal class Operation private constructor(
                         it.mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp") })
                     require(selected.sumOf { it.bytes } <= 25 * 1048576)
                     Operation(url, upload = Upload(body, selected, emptyList(), false), reviewerImages = true)
+                }
+                "listSessionConversationSkills" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/conversation/skills"))
+                }
+                "compactSessionConversation" -> {
+                    val keys = listOf("expectedConversationId", "expectedActiveBranchId")
+                    fields("sessionId", *keys.toTypedArray())
+                    Operation(guarded(route("sessions/${args.identifier("sessionId")}/conversation/compact"), keys), post = "")
                 }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })

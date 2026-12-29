@@ -10663,6 +10663,26 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Require this conversation and expectedActiveBranchId together
+          at compaction dispatch.
+        in: query
+        name: expectedConversationId
+        schema:
+          description: Require this conversation and expectedActiveBranchId together
+            at compaction dispatch.
+          type:
+          - "null"
+          - string
+      - description: Require this active branch and expectedConversationId together
+          at compaction dispatch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require this active branch and expectedConversationId together
+            at compaction dispatch.
+          type:
+          - "null"
+          - string
       responses:
         "202":
           content:
@@ -10670,6 +10690,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompactConversationResponse'
           description: Accepted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -23608,6 +23634,8 @@ components:
           type:
           - "null"
           - string
+        compactionBranchGuard:
+          type: boolean
         continueTurnId:
           type: string
         controller:

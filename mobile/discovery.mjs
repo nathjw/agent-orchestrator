@@ -1,3 +1,4 @@
+import { commandHost, checkCommands } from "./commands.mjs";
 import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.mjs";
 import { drawer } from "./screen-space.mjs";
 import { checkHtmlRoutes, htmlHost } from "./html-routes.mjs";
@@ -35,10 +36,11 @@ import { checkSavedFiles, savedHost, savedSpec } from "./saved-files.mjs";
 import { checkBudget } from "./performance.mjs";
 import { chromium } from "playwright";
 
+const commands = process.argv.includes("--commands");
 const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
-	...(times && { locale: "en-AU" }),
+	...((times || commands) && { locale: "en-AU" }),
 	...(process.argv.includes("--reviewers") && { locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
@@ -69,7 +71,8 @@ try {
 		await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Brisbane" });
 		await page.addInitScript(timeHost);
 	}
-	const chat = times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	if (commands) await page.addInitScript(commandHost);
+	const chat = commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -280,6 +283,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.commandReply?.(op, args, tasks, reply)) return;
 			if (window.reviewerReply?.(op, args, tasks, reply, request.handle)) return;
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
@@ -387,7 +391,7 @@ try {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (reviewers ? checkReviewers : routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (commands ? checkCommands : reviewers ? checkReviewers : routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
 		if (inbox) await checkAttention({ page, button, before, capture, back });
 		if (!before && ["--changes", "--chat", "--team"].includes(mode)) {
 			if (!changes) await page.addInitScript(changesHost);
