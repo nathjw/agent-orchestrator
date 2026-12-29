@@ -134,6 +134,7 @@ jobs:
           node mobile/discovery.mjs --queue
           node mobile/discovery.mjs --queue-controls
           node mobile/discovery.mjs --editor
+          node mobile/discovery.mjs --editor-controls
           node mobile/discovery.mjs --drafts
           node mobile/discovery.mjs --management
           node mobile/discovery.mjs --results

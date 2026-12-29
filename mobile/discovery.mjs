@@ -30,6 +30,7 @@ import { checkQueueControls } from "./queue-controls.mjs";
 import { checkManagement } from "./management.mjs";
 import { checkDrafts, installDrafts } from "./drafts.mjs";
 import { checkEditor } from "./editor.mjs";
+import { checkEditorControls } from "./editor-controls.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
 import { checkAttention } from "./attention.mjs";
 import { checkInbox, inboxHost } from "./inbox.mjs";
@@ -100,7 +101,7 @@ try {
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
-	const editor = screens || menus || saved || drafts || management || process.argv.includes("--editor");
+	const editor = mode === "--editor-controls" || screens || menus || saved || drafts || management || process.argv.includes("--editor");
 	const taskRows = mode === "--task-rows";
 	if (taskRows) await page.addInitScript(taskRowsHost);
 	const queue = taskRows || navigation || budget || editor || process.argv.includes("--queue");
@@ -389,6 +390,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (feedback) {
 		await checkFeedback({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (mode === "--editor-controls") {
+		await checkEditorControls({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (general) {
 		await checkGeneral({ page, button, before, capture, back });

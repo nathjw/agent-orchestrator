@@ -618,7 +618,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		await page.getByText(/Unsent research draft/).waitFor();
 		if (expected === "Check both tracks") await capture("run-draft");
 		assert.equal(await page.getByRole("textbox", { name: "Brief", exact: true }).inputValue(), expected);
-		await button("Settings").click();
+		await button(/^Settings · /).click();
 		assert.equal(await page.getByRole("combobox", { name: "Task type", exact: true }).inputValue(), "planning");
 		assert.equal(await page.getByRole("combobox", { name: "Workflow", exact: true }).inputValue(),
 			await page.evaluate(() => window.runLab.run.workflowRef));

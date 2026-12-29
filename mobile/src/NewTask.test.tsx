@@ -108,12 +108,13 @@ function fixture(initial?: string) {
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const taskSettings = () => screen.getByRole("button", { name: /^Settings · / });
 const brief = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Brief" });
 async function openReview(panel: boolean) {
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
 	if (panel) {
-		fireEvent.click(button("Settings"));
+		fireEvent.click(taskSettings());
 		fireEvent.change(screen.getByLabelText("Workflow"), { target: { value: "lab.design@2" } });
 		fireEvent.click(button("Close Settings"));
 	}
@@ -282,7 +283,7 @@ it("keeps a newer brief through a late receipt without another start", async () 
 	expect(brief().value).toBe("My next task");
 	expect(writes()).toHaveLength(1);
 	expect(writes()[0].args.body).toHaveProperty("autoMerge", true);
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
 });
@@ -319,7 +320,7 @@ it.each(["publisher", "reviewers", "default", "retired", "missing folder", "read
 	expect(writes()).toHaveLength(0);
 	fireEvent.click(button("Edit"));
 	expect(brief().value).toBe("Compare routes");
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	expect(screen.getByLabelText<HTMLSelectElement>("Workflow").value).toBe("lab.design@2");
 });
 
@@ -600,7 +601,7 @@ it.each(["launchChecks", "launchInputs"] as const)("keeps unsent text and the pi
 	expect(count()).toBe(before);
 	expect(writes()).toHaveLength(0);
 	expect(brief().value).toBe("Compare routes");
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	expect(screen.getByLabelText<HTMLSelectElement>("Workflow").value).toBe("lab.design@2");
 });
 
@@ -635,7 +636,7 @@ it.each([
 	await openReview(false);
 	await screen.findByText(new RegExp("Off · " + reason));
 	fireEvent.click(button("Edit"));
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	expect(memorySwitch().disabled).toBe(true);
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
@@ -657,7 +658,7 @@ it.each([false, true])("does not opt an older brief into memories (saved setting
 	render(view);
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
 	expect(brief().value).toBe("Old brief");
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	expect(memorySwitch().disabled).toBe(false);
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
@@ -705,7 +706,7 @@ it("never applies fresh defaults while an earlier launch awaits a receipt", asyn
 	Object.assign(state.defaults, { memories: available });
 	render(view);
 	await screen.findByText(/No receipt yet/);
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	await waitFor(() => expect(memorySwitch().disabled).toBe(false));
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("false");
@@ -759,7 +760,7 @@ it("retries a restored brief after switching On and back Off with an empty recei
 	second.state.noReceipt = true;
 	render(second.view);
 	await screen.findByText(/No receipt yet/);
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	fireEvent.click(memorySwitch());
 	expect(memorySwitch().getAttribute("aria-checked")).toBe("true");
@@ -779,7 +780,7 @@ it.each(["discard", "launch"])("clears the old type on %s so the next eligible d
 	Object.assign(first.state.defaults, { memories: available });
 	const { unmount } = render(first.view);
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
-	expect(button("Settings").getAttribute("aria-description")).toContain("Planning · Default workflow · Memories Off");
+	expect(taskSettings().getAttribute("aria-description")).toContain("Planning · Default workflow · Memories Off");
 	if (action === "discard") {
 		fireEvent.click(button("More"));
 		fireEvent.click(button("Discard"));
@@ -794,7 +795,7 @@ it.each(["discard", "launch"])("clears the old type on %s so the next eligible d
 	const second = fixture(first.state.saved);
 	Object.assign(second.state.defaults, { memories: available });
 	render(second.view);
-	await waitFor(() => expect(button("Settings").getAttribute("aria-description")).toContain("Implementation v1 (Default) · Memories On"));
+	await waitFor(() => expect(taskSettings().getAttribute("aria-description")).toContain("Implementation v1 (Default) · Memories On"));
 	expect(brief().value).toBe("");
 });
 
@@ -803,7 +804,7 @@ const mergeSwitch = () => sheet().getByRole<HTMLButtonElement>("switch", { name:
 async function automationSettings() {
 	fireEvent.change(brief(), { target: { value: "Compare routes" } });
 	await waitFor(() => expect(button("Review & start").disabled).toBe(false));
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 }
 
@@ -891,7 +892,7 @@ it("drops publisher consent on explicit Off and never re-arms merge on a type ch
 	render(view);
 	await prepare(true);
 	fireEvent.click(button("Edit"));
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	fireEvent.click(reviewSwitch());
 	fireEvent.click(mergeSwitch());
@@ -931,7 +932,7 @@ it.each(["key", "eligibility", "default"])("rechecks %s on start without replaci
 	await screen.findByText(/Launch details changed/);
 	expect(writes()).toEqual([]);
 	fireEvent.click(button("Edit"));
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
 	expect(reviewSwitch()).toHaveAttribute("aria-checked", "false");
@@ -994,7 +995,7 @@ it("keeps the launch ID across recreation when the separate draft reset cannot b
 
 it("retries the identical policy after restoring the switches in reverse order across recreation", async () => {
 	const first = await missingAutomationReceipt();
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	fireEvent.click(button("Use project default"));
 	await waitFor(() => expect(phone.get("home")?.[legacyKey("settings")]).not.toContain("autoReview"));
@@ -1005,7 +1006,7 @@ it("retries the identical policy after restoring the switches in reverse order a
 	second.state.noReceipt = true;
 	render(second.view);
 	await screen.findByText(/No receipt yet/);
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
 	fireEvent.click(reviewSwitch());
@@ -1020,7 +1021,7 @@ it("retries the identical policy after restoring the switches in reverse order a
 
 it("does not reuse a pending launch ID for a different automation choice", async () => {
 	const { writes } = await missingAutomationReceipt();
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	fireEvent.click(button("Use project default"));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
@@ -1033,7 +1034,7 @@ it("does not reuse a pending launch ID for a different automation choice", async
 	fireEvent.click(button("Set aside"));
 	await screen.findByRole("button", { name: "Review & start" });
 	expect(brief().value).toBe("Compare routes");
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "false");
 	expect(writes()).toHaveLength(1);
@@ -1077,8 +1078,38 @@ it.each(["Open task", "Close Task started"])("preserves a file imported during a
 	expect(writes()).toHaveLength(1);
 });
 
+it("uses one task type opener and rechecks a draft approval choice against the new model", async () => {
+	const { view, state, writes } = fixture();
+	state.catalog.models.push({ id: "route", label: "Route", efforts: ["high"] });
+	render(view);
+	await waitFor(() => expect(taskSettings()).toHaveAccessibleName("Settings · Implementation"));
+	expect(screen.queryByRole("button", { name: "Settings" })).toBeNull();
+	expect(taskSettings()).toHaveAttribute("aria-haspopup", "dialog");
+	fireEvent.click(taskSettings());
+	fireEvent.change(sheet().getByLabelText("Task type"), { target: { value: "planning" } });
+	const agent = sheet().getByRole("button", { name: /Unlimited/ });
+	fireEvent.click(agent);
+	const policy = await sheet().findByRole("button", { name: /^Approval policy.*Project default/ });
+	expect(policy).toHaveAttribute("aria-haspopup", "dialog");
+	expect(policy).not.toHaveAttribute("aria-expanded");
+	fireEvent.click(policy);
+	fireEvent.click(screen.getByRole("radio", { name: /^Ask for approval/ }));
+	expect(agent).toHaveAttribute("aria-expanded", "true");
+	state.modes = ["auto"];
+	fireEvent.change(sheet().getByLabelText("Model"), { target: { value: "route" } });
+	await waitFor(() => expect(policy).toHaveAccessibleName(/Ask for approval · Unconfirmed/));
+	fireEvent.click(policy);
+	expect(screen.getByText("route")).toBeVisible();
+	expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+	fireEvent.click(button("Close Approval policy"));
+	expect(policy).toHaveAccessibleName(/Unconfirmed/);
+	fireEvent.click(button("Close Settings"));
+	expect(taskSettings()).toHaveAccessibleName("Settings · Planning");
+	expect(writes()).toEqual([]);
+});
+
 async function editApproval() {
-	fireEvent.click(button("Settings"));
+	fireEvent.click(taskSettings());
 	fireEvent.click(sheet().getByRole("button", { name: /Unlimited/ }));
 	fireEvent.click(await sheet().findByRole("button", { name: /^Approval policy/ }));
 }

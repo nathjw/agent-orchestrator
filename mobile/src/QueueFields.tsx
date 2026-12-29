@@ -9,6 +9,7 @@ import { leadMemories, type Item, type Queue } from "./queue";
 import { cycleTargets, dependencyLabel, reviewerSources, rolePreferences, updateFields, workFields, type QueueForm, type QueueReview } from "./queueItemForm";
 import { QueueApproval } from "./QueueApproval";
 import { reviewerName, rolePolicy } from "./queuePolicy";
+import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
 import { AgentFields, Choice, TaskFields, TextField, WorkSummary } from "./WorkFields";
 import { useView, type Scope } from "./Workspace";
@@ -31,7 +32,8 @@ export function queueSections({ form, view, change, scope, item, options, client
 		else change(updateFields(form, next));
 	} };
 	const harness = settings.worker || options?.defaults.worker || "";
-	const leadValue = q.lead.agentConfig?.permissions === undefined ? options?.defaults.config.permissions : q.lead.agentConfig.permissions;
+	const savedPolicy = q.lead.agentConfig?.permissions;
+	const leadValue = savedPolicy === undefined ? options?.defaults.config.permissions : savedPolicy;
 	const reselect = form.leadPolicyFor !== undefined && form.leadPolicyFor !== harness;
 	const lane = view.lanes.find(l => l.id === form.laneId);
 	const ids = form.dependencyIds;
@@ -39,8 +41,9 @@ export function queueSections({ form, view, change, scope, item, options, client
 		r.harness ? getAgentIdentity(r.harness).label : "Choose reviewer");
 	const model = selected?.model?.label || selected?.model?.id || selected?.modelId || settings.model || "Default";
 	return [
-		{ name: "Lane", summary: "Lane · " + (lane?.name || form.laneId || "Choose lane"),
-			detail: [form.category, form.parallelisable ? "Parallelisable" : "Serial", lane?.paused && "Paused"].filter(Boolean).join(" · "),
+		{ name: "Lane", summary: lane?.name || form.laneId || "Choose lane",
+			detail: [form.category.charAt(0).toUpperCase() + form.category.slice(1), form.parallelisable ? "Parallelisable" : "Serial",
+				lane?.paused && "Paused"].filter(Boolean).join(" · "),
 			fields: <>
 				<Choice label="Lane" value={form.laneId} rows={view.lanes.map(l => [l.id, l.name + (l.paused ? " · Paused" : "")])}
 					change={laneId => change({ laneId })} />
@@ -55,21 +58,25 @@ export function queueSections({ form, view, change, scope, item, options, client
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },
 		{ name: "Agent", summary: getAgentIdentity(settings.worker || options?.defaults.worker || "Project default").label + " · " + model,
-			detail: (settings.budget ? "$" + settings.budget + " USD" : "Unlimited") + " · " + leadMemories(q) +
-				" · " + (reselect ? "Choose approval policy" : rolePolicy(harness, leadValue).summary),
+			detail: [selected?.effort || settings.effort || selected?.model?.defaultEffort,
+				reselect ? "Choose approval policy" : rolePolicy(harness, leadValue).summary, leadMemories(q),
+				settings.budget ? "$" + settings.budget + " USD" : "Unlimited"].filter(Boolean).join(" · "),
 			fields: <>
-				<AgentFields {...controls} queueApproval={<QueueApproval name="Lead" harness={harness} client={client}
-					project={scope.project} model={selected?.modelId} value={leadValue} reselect={reselect}
-					change={permissions => change({ leadPolicyFor: harness, settings: { ...q,
-						lead: { ...q.lead, agentConfig: { ...q.lead.agentConfig, permissions } } } })} />} />
-				{/* The phone cannot verify the project or host memory directory. Only allow opting out. */}
-				{(settings.worker !== "claude-code" || q.useMemories) && <>
-					<label className="choice"><input type="checkbox" checked={!!q.useMemories} disabled={!q.useMemories}
-						onChange={() => change({ settings: { ...q, useMemories: false } })} />
-						{settings.worker === "claude-code" ? "Saved AO memory preference" : "Use memories"}</label>
-					<small>{settings.worker === "claude-code" ? "Claude Code ignores this saved preference." :
-						"Check the memory directory and enable memories on Desktop."}</small>
-				</>}
+				<AgentFields {...controls}>
+					<QueueApproval name="Lead" harness={harness} client={client} project={scope.project}
+						model={selected?.modelId || selected?.model?.id || settings.model} reselect={reselect}
+						inherited={savedPolicy === undefined && leadValue !== undefined} value={leadValue}
+						change={permissions => change({ leadPolicyFor: harness, settings: { ...q,
+							lead: { ...q.lead, agentConfig: { ...q.lead.agentConfig, permissions } } } })} />
+					{/* The phone cannot verify the memory directory. Only allow opting out. */}
+					{(settings.worker !== "claude-code" || q.useMemories) && <div className="memory-choice">
+						<SettingSwitch label={settings.worker === "claude-code" ? "Saved AO memory preference" : "Use memories"}
+							enabled={!!q.useMemories} disabled={!q.useMemories}
+							help={settings.worker === "claude-code" ? "Claude Code ignores this saved preference." :
+								"Check the memory directory and enable memories on Desktop."}
+							change={() => change({ settings: { ...q, useMemories: false } })} />
+					</div>}
+				</AgentFields>
 				{!!q.taskAgents.length && <section>
 					<strong>Task agents · {q.taskAgents.length}</strong>
 					{q.taskAgents.map(a => <QueueApproval key={a.name} name={a.name} harness={a.harness}
@@ -78,7 +85,7 @@ export function queueSections({ form, view, change, scope, item, options, client
 							{ ...a, agentConfig: { ...a.agentConfig, permissions } } : row) } })} />)}
 				</section>}
 			</> },
-		{ name: "Prerequisites", summary: "Prerequisites · " + ids.length,
+		{ name: "Prerequisites", summary: ids.length ? "Prerequisites · " + ids.length : "Prerequisites",
 			detail: ids.length ? dependencyLabel(view, ids[0], item) + (ids.length > 1 ? " +" + (ids.length - 1) : "") : "None",
 			fields: <Prerequisites scope={scope} form={form} view={view} item={item} change={change} /> },
 		{ name: "Reviewers", summary: "Reviewers · " + (q.autoReview ? reviewers.join(", ") : "Off"),
@@ -140,7 +147,7 @@ function ReviewerFields({ value, label, options, client, reselect, change }: {
 	const config = value.agentConfig ?? {};
 	const model = models.find(m => config.model ? m.id === config.model : m.isDefault);
 	return <>
-		<Choice label={label} value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
+		<Choice label={label} wide value={agent} rows={[["", "Choose reviewer", true], ...(options?.agents ?? []).map(a =>
 			[a.id, getAgentIdentity(a.id).label, a.installation.state === "not_installed"] as [string, string, boolean])]}
 			change={harness => change({ ...value, harness, agentConfig: rolePreferences(value.agentConfig) })} />
 		<Choice label={label + " model"} value={config.model ?? ""} rows={[["", "Default"],
@@ -150,7 +157,7 @@ function ReviewerFields({ value, label, options, client, reselect, change }: {
 			...(model?.efforts ?? []).map(e => [e, e] as [string, string])]}
 			change={effort => change({ ...value, agentConfig: { ...config, effort: effort || undefined } })} />
 		{agent && <QueueApproval name={label} harness={agent} reviewer client={client} project={options?.project ?? ""}
-			model={config.model} value={config.permissions} reselect={reselect}
+			model={config.model || model?.id} value={config.permissions} reselect={reselect}
 			change={permissions => change({ ...value, agentConfig: { ...config, permissions } }, true)} />}
 		{query.error && <p role="alert">Can’t load reviewer models. Saved settings are kept.</p>}
 	</>;

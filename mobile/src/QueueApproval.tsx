@@ -1,12 +1,10 @@
-import { useRef, useState } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import type { ApprovalMode } from "../../packages/product-ui/src/approval";
-import { ChevronIcon } from "../../packages/product-ui/src/icons";
+import { ApprovalField } from "./ApprovalField";
 import { ApprovalSelector } from "./ApprovalPolicy";
 import type { PairedClient } from "./client";
 import { useLaunchModes } from "./launchPolicy";
 import { rolePolicy } from "./queuePolicy";
-import { Sheet } from "./Surface";
 import { known } from "./workSettings";
 
 interface Props {
@@ -17,33 +15,27 @@ interface Props {
 	model?: string;
 	value?: string;
 	reviewer?: boolean;
+	inherited?: boolean;
 	reselect?: boolean;
 	change: (value: ApprovalMode) => void;
 }
 
 export function QueueApproval(props: Props) {
 	const { name, harness, value, reviewer, reselect } = props;
-	const [open, show] = useState(false);
-	const trigger = useRef<HTMLButtonElement>(null);
 	const policy = rolePolicy(harness, value, reviewer);
 	const agent = getAgentIdentity(harness).label;
 	const title = name + " · " + agent;
 	if (policy.fixed || !known(harness))
 		return <small className="wide-choice">Approval policy · {title} · {policy.summary}</small>;
-	return <div className="wide-choice" data-anchor={name + " approval policy"}>
-		<button ref={trigger} className="ghost setting-summary" aria-haspopup="dialog" onClick={() => show(true)}>
-			<span>Approval policy<small><bdi>{title}</bdi> · {reselect ? "Choose again for " + agent : policy.summary}</small></span>
-			<ChevronIcon direction="right" />
-		</button>
-		{open && <Sheet small title="Approval policy" close={() => show(false)} returnFocus={trigger.current ?? undefined}>
-			<p className="policy-recipient"><bdi>{title}</bdi>{props.model && <> · <bdi>{props.model}</bdi></>}</p>
-			<RoleOptions {...props} policy={policy} change={mode => { props.change(mode); show(false); }} />
-		</Sheet>}
-	</div>;
+	const summary = props.inherited ? "Project default · " + policy.summary : policy.summary;
+	return <ApprovalField anchor={name + " approval policy"} recipient={title} model={props.model}
+		showRole={name !== "Lead"} value={reselect ? "Choose again for " + agent : summary}>
+		{close => <RoleOptions {...props} policy={policy} change={mode => { props.change(mode); close(); }} />}
+	</ApprovalField>;
 }
 
 // Scope discovery to the open role, even in a catalogue of 100 presets.
-function RoleOptions({ client, project, harness, model, value, reviewer, reselect, change, policy }: Props & {
+function RoleOptions({ inherited, client, project, harness, model, value, reviewer, reselect, change, policy }: Props & {
 	policy: ReturnType<typeof rolePolicy>;
 }) {
 	const { offer, refresh } = useLaunchModes(client, project, harness, undefined, model);
@@ -58,6 +50,7 @@ function RoleOptions({ client, project, harness, model, value, reviewer, reselec
 	const invalid = reselect || value !== undefined && !available.some(m => m === value);
 	const readOnlyCodex = reviewer && harness === "codex" && (value === undefined || value === "default");
 	return <>
+		{inherited && !invalid && <p>Project default · {policy.summary}</p>}
 		{invalid && <p role="status">Choose a supported policy for this agent. The prior choice is kept until you select one.</p>}
 		{readOnlyCodex && <p>Reviewer default runs read-only. Choosing Bypass permissions grants full access.</p>}
 		<ApprovalSelector harness={harness} disabled={false} selected={invalid ? undefined : policy.selected}
