@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { drawer, settle } from "./screen-space.mjs";
+import { checkTextFit, drawer, settle } from "./screen-space.mjs";
 
 export function taskRowsHost() {
 	window.prepareTaskRows = tasks => {
@@ -11,7 +11,7 @@ export function taskRowsHost() {
 			task.prs = i < 4 ? [] : [{ number: 88 - i, state: "merged", review: "approved" }];
 			if ([1, 3, 4, 5].includes(i)) task.updatedAt = "2099-01-01T00:00:00Z";
 		}
-		Object.assign(tasks[0], { status: "review_pending", displayStatus: "Awaiting review" });
+		Object.assign(tasks[0], { outputType: "artifact", displayStatus: "Awaiting review" });
 		tasks[1].displayName = "Trail notes";
 		tasks[4].displayName = "Check trail access rules near the eastern park boundary before reopening the old walking tracks";
 		tasks[5].displayName = "Improve contour labels on high contrast walking maps and preserve the scale when rotating";
@@ -80,6 +80,7 @@ export async function checkTaskRows({ page, button, before, capture, back }) {
 		if (!before) {
 			const first = await checkLayout(rows, width === 692, width === 692 ? 19 : 13);
 			assert.equal(first.y, 96);
+			assert.equal(await rows.first().locator("svg.lucide-file-text").count(), 1);
 			assert.deepEqual(first.icons, [18, 14]);
 			const corners = await rows.evaluateAll(nodes => nodes.slice(0, 2).map(row => {
 				const s = getComputedStyle(row);
@@ -158,7 +159,9 @@ export async function checkTaskRows({ page, button, before, capture, back }) {
 	if (!before) {
 		const box = await queue.boundingBox();
 		assert.equal(box.x, 13);
-		assert.equal(Math.round(box.height), 58);
+		// The same title can wrap on another system font.
+		const lines = await checkTextFit(queue.locator("strong"), 150);
+		assert.equal(Math.round(box.height), lines === 1 ? 58 : 80);
 	}
 	await resize(692, 716);
 	await shot("queue-inner");

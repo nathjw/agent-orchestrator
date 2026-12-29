@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { Archive, CircleAlert, CircleCheck, CirclePause, CircleX, Clock, GitMerge, GitPullRequest, LoaderCircle, MessageCircle } from "lucide-react";
+import { Archive, CircleAlert, CircleCheck, CirclePause, CircleX, Clock, FileText, GitMerge, GitPullRequest, LoaderCircle, MessageCircle } from "lucide-react";
 import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { type PairedClient, type Session } from "./client";
@@ -67,10 +67,12 @@ function prCue(prs: Session["prs"], label: string, number?: number) {
 }
 
 // Decorate the resolved row label, never a lower-priority PR or activity.
-function taskDecoration({ label, tone }: ReturnType<typeof presentation>, action: string | undefined, merged: boolean) {
+function taskDecoration({ label, tone }: ReturnType<typeof presentation>, action: string | undefined, merged: boolean, prs: Session["prs"]) {
 	if (action || tone === "attention") return { Icon: CircleAlert, color: "attention" };
 	if (merged || label === "Merged") return { Icon: GitMerge, color: "merged" };
-	if (label === "Awaiting review" || label === "Review pending") return { Icon: GitPullRequest, color: "review" };
+	if (label === "Awaiting review" || label === "Review pending") {
+		return { Icon: prs.length ? GitPullRequest : FileText, color: "review" };
+	}
 	if (label === "Queue item cancelled") return { Icon: CircleX, color: "" };
 	if (label === "On hold") return { Icon: CirclePause, color: "" };
 	if (label === "Completed") return { Icon: CircleCheck, color: "" };
@@ -287,7 +289,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const pr = prCue(row.prs, action || label, entry?.number);
 				const merged = !action && label === "Completed" && row.prs.length === 1 && row.prs[0].state === "merged";
 				const cue = pr || group || types[row.taskType] || "Chat";
-				const { Icon, color } = taskDecoration(status, action, merged);
+				const { Icon, color } = taskDecoration(status, action, merged, row.prs);
 				return <Fragment key={id}>
 					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
 					<button className={project ? "task-row project-task" : "task-row chat-row"} data-anchor={id} data-destination={entry && entryKey(entry)}

@@ -189,6 +189,22 @@ it.each(["open", "draft"])("pairs the task state with its %s PR ahead of a merge
 	home.client.close();
 });
 
+it("distinguishes file and PR reviews with the same status label", async () => {
+	const { view, respond, client } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	const review = { ...task, displayStatus: "Awaiting review" };
+	await respond("listSessions", { sessions: [
+		{ ...review, outputType: "artifact", artifactFiles: [{ path: "plan.md", size: 42 }] },
+		{ ...review, id: "change", displayName: "Update map", prs: [{ number: 42, state: "open", review: "none" }] },
+	] });
+	const files = button(/Site plan.*Awaiting review/);
+	expect(files.querySelector("svg.lucide-git-pull-request")).toBeNull();
+	expect(files.querySelector("svg.lucide-file-text")).toHaveAttribute("aria-hidden", "true");
+	expect(button(/Update map.*Awaiting review.*PR #42/).querySelector("svg.lucide-git-pull-request")).toHaveAttribute("aria-hidden", "true");
+	client.close();
+});
+
 it("keeps one heading and the same task button across a page boundary within a bucket", async () => {
 	const { view, respond, client, calls } = paired();
 	render(view());
