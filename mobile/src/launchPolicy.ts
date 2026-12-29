@@ -43,7 +43,7 @@ export function useLaunchModes(client: PairedClient | undefined, project: string
 		const timer = setTimeout(query.refreshIfIdle, 3000);
 		return () => clearTimeout(timer);
 	}, [offer]);
-	return { offer, refresh: query.refresh };
+	return { offer, refresh: query.refresh, refreshIfIdle: query.refreshIfIdle };
 }
 
 export function launchPolicy(harness: string, pick: ApprovalPick | undefined, offer?: Offer, projectDefault?: string) {

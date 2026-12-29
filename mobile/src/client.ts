@@ -257,7 +257,7 @@ export class PairedClient {
 	private epoch = 0;
 	private projects?: Set<string>;
 	constructor(private readonly port: NativePort, readonly scope: Scope,
-		private readonly lost: (error: HostError) => void) {
+		private readonly lost: (error: HostError) => void, readonly refreshProjects?: () => Promise<void>) {
 		if (port.onmessage) throw new Error("Connection already active");
 		port.onmessage = ({ data }) => {
 			if (typeof data !== "string" || data.length > 3500000) return;

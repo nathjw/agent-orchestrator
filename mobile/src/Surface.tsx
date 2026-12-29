@@ -39,7 +39,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "drawer" | "options" | "editor";
+	panel?: "drawer" | "options" | "editor" | "media" | "files";
 	pending?: boolean;
 	dismissDisabled?: boolean;
 	done?: boolean;
@@ -57,7 +57,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
-	const navigation = panel === "drawer" || panel === "options";
+	const navigation = panel === "drawer" || panel === "options" || panel === "files";
 	const [confirm, setConfirm] = useState(false);
 	const { safe } = useWindow();
 	const guard = useLeaveGuard();
@@ -79,6 +79,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		const focused = navigation ? panelFocus(dialog) :
 			dialog.querySelector<HTMLElement>("[data-restore-focus]") ?? dialog.querySelector<HTMLElement>("h2");
 		const release = portal?.();
+		window.dispatchEvent(new Event("ao-navigate"));
 		dialog.showModal();
 		focused?.focus({ preventScroll: true });
 		return () => {
@@ -101,18 +102,18 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
 			{!navigation && <div className={subtitle ? "bar file-heading" : "bar"}>
-				{panel === "editor" && exit}
+				{(panel === "editor" || panel === "media") && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
-				{panel !== "editor" && exit}
+				{panel !== "editor" && panel !== "media" && exit}
 			</div>}
-			<div className="sheet-body">{navigation && exit}{children}</div>
+			<div className="sheet-body">{navigation && panel !== "files" && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}
 			{confirm && <Confirmation title="Discard changes?" cancelLabel="Keep editing" cancel={() => setConfirm(false)}
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
 		</div>
 	</dialog>;
-	return portal ? createPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>, document.body) : dialog;
+	return portal || panel === "media" ? createPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>, document.body) : dialog;
 }
 
 export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, disabled, children }: {

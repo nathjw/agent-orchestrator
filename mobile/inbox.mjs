@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { checkScan } from "./scan.mjs";
 import assert from "node:assert/strict";
 
@@ -146,14 +147,12 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});
-	await button("More").click();
-	await button("Refresh Inbox").click();
+	await pull(page, "Inbox");
 	await page.getByText(/Couldn’t load human requests/).waitFor();
 	await needs("5?").waitFor();
 	assert.equal(await page.getByText("All caught up").count(), 0);
 	await page.evaluate(() => window.inbox.failed = false);
-	await button("More").click();
-	await button("Refresh Inbox").click();
+	await pull(page, "Inbox");
 	await needs(5).waitFor();
 	await button(/Answer question/).click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
@@ -172,8 +171,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	// Reopen the old notice after answering. The newer approval is unrelated
 	// and outside this transcript page. It must not become the message target.
 	await page.evaluate(() => window.inbox.replacement = true);
-	await button("More").click();
-	await button("Refresh Inbox").click();
+	await pull(page, "Inbox");
 	await button(/Another request/).tap();
 	await page.getByText(/Message new-approval/).waitFor();
 	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
@@ -201,8 +199,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	// The same project is reachable from Views and from a group below the fold.
 	await page.evaluate(() => window.inbox.multiple = true);
 	await page.setViewportSize({ width: 351, height: 360 });
-	await button("More").click();
-	await button("Refresh Inbox").click();
+	await pull(page, "Inbox");
 	await button(/^Choose view/).click();
 	await button("Needs you · 5").click();
 	const group = requests.locator(".other-projects");

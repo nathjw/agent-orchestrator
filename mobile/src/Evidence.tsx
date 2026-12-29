@@ -2,7 +2,9 @@ import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
 import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
-import { FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { ImageViewer } from "./ImageViewer";
+import { WorkspaceIcon } from "./WorkspaceIcon";
+import { CheckIcon, FileTextIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { artifactAtPath, isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { artifactLink, parseArtifactLink } from "../../packages/shared/artifacts/links";
 import type { components } from "../../frontend/src/api/schema";
@@ -209,19 +211,36 @@ function usePreview({ api, target, version, tools, onConflict }: {
 		});
 		return () => controller.abort();
 	}, [api, key, attempt]);
-	if (!data || data.key !== key || api && api.scope.generation !== data.generation)
-		return api ? <p role="status">Loading preview…</p> : null;
-	const content = data.value;
-	if (!content) return <><p role="alert">{data.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></>;
+	const [expanded, expand] = useState<HTMLImageElement>();
+	const loaded = data?.key === key && (!api || api.scope.generation === data.generation) ? data : undefined;
+	const content = loaded?.value;
+	const media = content && content.kind !== "text" ? content : undefined;
+	const full = !!media && expanded === media.image;
+	const title = name.split("/").pop() || name;
+	const open = media && (() => expand(media.image));
 	const markdown = saved && target.download.mimeType === "text/markdown" || /\.(md|markdown)$/i.test(name);
-	return <PreviewContents {...{ scope, content, markdown, tools }} name={name} page={page} turn={turn}
-		offline={!api} expire={() => set(current => current === data ?
-			{ generation: data.generation, key, error: "Preview expired." } : current)} />;
+	useLayoutEffect(() => {
+		if (!media) return;
+		const { image } = media;
+		image.className = "page-image";
+		image.alt = title + (media.kind === "pdf" ? " · Page " + page : "");
+		image.draggable = false;
+		image.onerror = () => set(current => current === loaded ?
+			{ generation: loaded!.generation, key, error: "Preview expired." } : current);
+		if (!image.hasAttribute("src")) image.src = media.src;
+		return () => { image.onerror = null; expand(undefined); };
+	}, [media]);
+	const body = !loaded ? api && <p role="status">Loading preview…</p> :
+		!content ? <><p role="alert">{loaded.error}</p><button disabled={!api} onClick={() => retry(attempt + 1)}>Retry preview</button></> :
+		<PreviewContents {...{ scope, content, markdown, tools, open, full }} name={name} page={page} turn={turn} offline={!api} />;
+	return { body, image: media?.kind === "image",
+		expand: open && <button className="ghost" aria-label="Expand image" onClick={open}><WorkspaceIcon name="expand" /></button>,
+		viewer: full && <ImageViewer image={media.image} name={title} close={() => expand(undefined)} /> };
 }
 
-export function PreviewContents({ scope, content, markdown, tools, name, page = 1, turn, offline, expire }: {
+export function PreviewContents({ scope, content, markdown, tools, name, page = 1, turn, offline, open, full }: {
 	scope: Scope; content: LoadedPreview; markdown: boolean; tools?: boolean; name: string; page?: number;
-	turn?: (value: number) => void; offline?: boolean; expire?: () => void;
+	turn?: (value: number) => void; offline?: boolean; open?: () => void; full?: boolean;
 }) {
 	const [zoom, scale] = useView(scope, "zoom", 100);
 	const [source, showSource] = useView(scope, "source", false);
@@ -232,43 +251,37 @@ export function PreviewContents({ scope, content, markdown, tools, name, page = 
 			<span>Page {page} of {content.pages}</span>
 			<button className="ghost" disabled={offline || page >= content.pages} onClick={() => turn(page + 1)}>Next</button>
 		</div>}
-		<div className="reader-tools" hidden={!tools}>
+		{content.kind === "text" && <div className="reader-tools" hidden={!tools}>
 			<button className="ghost" aria-label="Zoom out" disabled={zoom <= 75} onClick={() => scale(zoom - 25)}>−</button>
 			<button className="ghost" aria-label="Reset zoom" onClick={() => scale(100)}>{zoom}%</button>
 			<button className="ghost" aria-label="Zoom in" disabled={zoom >= 300} onClick={() => scale(zoom + 25)}>+</button>
-			{markdown && content.kind === "text" && <button className="ghost" onClick={() => showSource(!source)}>
+			{markdown && <button className="ghost" onClick={() => showSource(!source)}>
 				{source ? "Markdown" : "Source"}</button>}
-			{content.kind === "text" && <button className="ghost" onClick={() => copying(true)}>Copy</button>}
-		</div>
+			<button className="ghost" onClick={() => copying(true)}>Copy</button>
+		</div>}
 		{copy && content.kind === "text" && <Sheet title="Copy preview" close={() => copying(false)}>
 			<label>Select to copy{content.truncated && " · Partial preview"}<textarea readOnly value={content.text} onFocus={e => e.target.select()} /></label>
 		</Sheet>}
 		{content.kind === "text" && content.truncated && <p className="partial" role="alert">
 			Partial preview · First 96 KiB only. Review the full evidence on Desktop before deciding.</p>}
 		{content.kind !== "text" && content.frameOnly && <small>Still preview · Animation is not shown.</small>}
-		<ReadingPane scope={turn ? { ...scope, agent: String(page) } : scope} label="File contents" ordered>
-			{content.kind === "text" ? <article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
+		{content.kind === "text" ? <ReadingPane scope={scope} label="File contents" ordered>
+			<article style={{ fontSize: zoom + "%" }} className={markdown && !source ? "prose" : "source"}>
 				<DocumentText text={content.text} markdown={markdown && !source} />
-			</article> : <div ref={node => {
-				if (!node) return;
-				const { image } = content;
-				image.className = "page-image";
-				image.alt = name + " · Page " + page;
-				image.style.width = zoom + "%";
-				image.onerror = expire ?? null;
-				if (!image.hasAttribute("src")) image.src = content.src;
-				if (image.parentNode !== node) node.replaceChildren(image);
-				return () => { image.onerror = null; };
-			}} />}
-		</ReadingPane>
+			</article>
+		</ReadingPane> : <div className="media-preview" role="region" aria-label="File contents" tabIndex={-1}>
+			<button aria-label={"View " + name + " full screen"} onClick={open} ref={node => {
+				if (node && !full && content.image.parentNode !== node) node.replaceChildren(content.image);
+			}} />
+		</div>}
 	</>;
 }
 
 // Keep the verified bytes above the sheet/companion boundary. Changing
 // presentation must neither download a new page nor substitute another pin.
-function FilePreview({ client, target, select, pane, inline, action }: {
+function FilePreview({ client, target, select, alongside, inline, action }: {
 	client?: PairedClient; target: Artifact | LocalFile; select: (target?: Artifact) => void;
-	pane?: HTMLDivElement | null; inline?: boolean; action?: ReactNode;
+	alongside?: boolean; inline?: boolean; action?: ReactNode;
 }) {
 	const [tools, showTools] = useState(false);
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
@@ -298,20 +311,55 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready && !html ? api : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools });
+	const slot = useContext(Companion);
+	// Don't mount a new top-layer sheet over the full-screen viewer on fold.
+	const companion = !html && alongside && (slot?.split || slot?.reveal || preview.image && file && !file.pinned);
+	const previousPane = useRef<HTMLDivElement | null>(null);
+	const pane = preview.viewer ? previousPane.current : companion ? slot?.pane : null;
+	useLayoutEffect(() => { previousPane.current = pane ?? null; }, [pane]);
+	const close = () => select(undefined);
+	const latest = useRef(close);
+	latest.current = close;
+	useLayoutEffect(() => {
+		if (!pane || !slot) return;
+		const previous = document.activeElement;
+		slot.show(() => () => latest.current(), preview.image);
+		return () => {
+			slot.show(undefined);
+			if (pane.contains(document.activeElement) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+		};
+	}, [pane, preview.image]);
+	const [info, showInfo] = useState(false);
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
 	const name = "file" in target ? target.name : record?.path ?? target.path;
-	const subtitle = file ? (file.pinned ? "Delivered version" : "Saved") +
+	const title = preview.image ? name.split("/").pop() || name : name;
+	const subtitle = preview.image && file?.version ? (file.pinned ? "Delivered version " : "Version ") + file.version : file ? (file.pinned ? "Delivered version" : "Saved") +
 		(file.version ? " · v" + file.version : "") + (pinned ? " · " + sizeLabel(pinned.size) : "") : "On this device";
-	const controls = <button className="ghost" aria-label="Reading controls" aria-expanded={tools}
-		onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button>;
-	const close = () => select(undefined);
+	const controls = <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File actions" : "Reading controls"}
+		aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>;
 	const content = <div className="reader">
-		{tools && <>
+		{preview.image && tools && <Sheet panel="files" title="File actions" close={() => showTools(false)}>
+			<div className="panel-list">
+				{file && !file.pinned && rows.map((row, index) => <button className="ghost" key={row.version}
+					aria-pressed={pinned === row} disabled={!api} onClick={() => { showTools(false); choose(row); }}>
+					{pinned === row ? <CheckIcon /> : <WorkspaceIcon name="history" />}Version {row.version}
+					{!index && <small>Latest</small>}
+				</button>)}
+				{action && <div onClick={() => showTools(false)}>{action}</div>}
+				<button className="ghost" onClick={() => { showTools(false); showInfo(true); }}><WorkspaceIcon name="info" />File information</button>
+			</div>
+		</Sheet>}
+		{info && <Sheet small title="File information" close={() => showInfo(false)}>
+			<bdi>{name}</bdi><small>{subtitle}{pinned && " · " + sizeLabel(pinned.size)}</small>
+			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
+		</Sheet>}
+		{tools && !preview.image && <>
+			{!file && <small>{name} · On this device</small>}
 			{action && <div onClick={() => showTools(false)}>{action}</div>}
 			{file && <small>{file.project || "General Chat"} / {file.sessionId} / {name}</small>}
 		</>}
-		{file && !file.pinned && rows.length > 0 && (tools || !pinned) &&
+		{file && !file.pinned && rows.length > 0 && !preview.image && (tools || !pinned) &&
 			<label className="version">Saved version
 				<select disabled={!api} value={pinned?.version ?? ""} onChange={e => {
 					const row = rows.find(v => String(v.version) === e.target.value);
@@ -327,20 +375,19 @@ function FilePreview({ client, target, select, pane, inline, action }: {
 		{api && file && !record && !history.error && <p role="status">Checking saved versions…</p>}
 		{file && record && !pinned && <p role="alert">{file.version ? "Version " + file.version : "This revision"} is unavailable.
 			No other version was substituted.</p>}
-		{pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
-		{ready && (!client || api) && preview}
+		{!preview.image && pinned && rows[0] !== pinned && <small>A newer saved version is available. Still showing v{pinned.version}.</small>}
+		{ready && (!client || api) && preview.body}
 	</div>;
-	if (!pane && !inline) return <Sheet title={name} subtitle={subtitle} close={close} tools={controls}>{content}</Sheet>;
 	const reader = <div className="beside-reader">
-		<div className="bar file-heading"><h2><bdi>{name}</bdi><small>{subtitle}</small></h2>{controls}
+		<div className="bar file-heading"><h2><bdi>{title}</bdi><small>{subtitle}</small></h2>{controls}
 			<button className="ghost" aria-label={"Close " + name} onClick={close}><XIcon /></button></div>
 		{content}
 	</div>;
-	return pane ? createPortal(reader, pane) : reader;
-}
-
-function QueueContents(props: Parameters<typeof usePreview>[0]) {
-	return usePreview(props);
+	return <>
+		{pane ? createPortal(reader, pane) : inline ? reader :
+			<Sheet title={title} subtitle={subtitle} close={close} tools={controls}>{content}</Sheet>}
+		{ready && (!client || api) && preview.viewer}
+	</>;
 }
 
 function QueueReader({ client, target, queue, select }: {
@@ -350,16 +397,22 @@ function QueueReader({ client, target, queue, select }: {
 	// A restored editor must enter the modal stack before its nested reader.
 	const [mounted, mount] = useState(false);
 	useLayoutEffect(() => mount(true), []);
-	if (!mounted) return null;
 	const d = target.download;
 	const offline = !client || client.scope.handle !== target.handle || client.signal.aborted;
 	const stale = target.invalid || !matches(target, queue);
 	const large = d.bytes > 16 * 1048576;
 	const ready = !offline && !stale && !large && target.generation === client.scope.generation;
+	const preview = usePreview({ api: mounted && ready ? client : undefined, target, tools, onConflict: () => {
+		// An integrity conflict may leave the descriptor unchanged. Keep
+		// this selection invalid until the user reopens it.
+		select({ ...target, invalid: true });
+		queue?.refresh();
+	} });
+	if (!mounted) return null;
 	return <Sheet title={d.name} subtitle={"Item revision " + d.revision + " · " + sizeLabel(d.bytes)}
 		returnAnchor={d.attachmentId} close={() => select(undefined)}
-		tools={ready && <button className="ghost" aria-label="Reading controls" aria-expanded={tools}
-			onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button>}>
+		tools={ready && <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File information" : "Reading controls"}
+			aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>}>
 		<div className="reader queue-reader">
 			{ready && tools && <small>Saved on host · {d.mimeType || "Unknown type"}</small>}
 			{offline ? <p role="status">Offline. Reconnect to the original host to check this file.</p> :
@@ -367,12 +420,7 @@ function QueueReader({ client, target, queue, select }: {
 				large ? <p role="alert">Too large for the 16 MiB preview limit. Inspect the saved file on Desktop.</p> :
 				!ready ? <><p role="status">Connection changed. Check this saved revision again.</p>
 					<button onClick={() => select({ ...target, generation: client.scope.generation })}>Recheck preview</button></> :
-				<QueueContents api={client} key={JSON.stringify([client.scope, d])} target={target} tools={tools} onConflict={() => {
-					// An integrity conflict may leave the descriptor unchanged. Keep
-					// this selection invalid across refreshes until the user reopens it.
-					select({ ...target, invalid: true });
-					queue?.refresh();
-				}} />}
+				<>{preview.body}{preview.viewer}</>}
 		</div>
 	</Sheet>;
 }
@@ -381,23 +429,8 @@ export function Evidence({ client, target, select, alongside, queue, inline, act
 	inline?: boolean; action?: ReactNode;
 	client?: PairedClient; target: Target; select: (next?: Target) => void; alongside?: boolean; queue?: QueueSelection;
 }) {
-	const slot = useContext(Companion);
-	const native = "sessionId" in target && (target.html || isHtmlArtifact(target));
-	const pane = !native && alongside && (slot?.split || slot?.reveal) ? slot.pane : undefined;
-	const close = () => select(undefined);
-	const latest = useRef(close);
-	latest.current = close;
-	useLayoutEffect(() => {
-		if (!pane || !slot) return;
-		const previous = document.activeElement;
-		slot.show(() => () => latest.current());
-		return () => {
-			slot.show(undefined);
-			if (pane.contains(document.activeElement) && previous instanceof HTMLElement) previous.focus({ preventScroll: true });
-		};
-	}, [pane]);
 	if ("download" in target) return <QueueReader client={client} target={target} queue={queue} select={select} />;
-	return <FilePreview {...{ client, target, select, pane, inline, action }} />;
+	return <FilePreview {...{ client, target, select, alongside, inline, action }} />;
 }
 
 export function useEvidence(scope: Scope, client?: PairedClient, alongside = false, queue?: QueueSelection) {

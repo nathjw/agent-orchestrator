@@ -45,7 +45,7 @@ export function QueueEditor(props: Props) {
 	if (!initial && (view || latest === null)) return <PhoneCopy address={address} scope={scope} close={close} lane={lane} deleted={latest === null} />;
 	if (!view || !initial) return <Sheet title="Work item" close={close}>
 		<QueryState query={query} name="queue settings" />
-		<button className="secondary" onClick={refresh}>Refresh</button>
+		{query.error && <button className="secondary" onClick={refresh}>Retry</button>}
 	</Sheet>;
 	return <Editor {...props} scope={scope} form={initial} store={store} view={view} />;
 }
@@ -100,7 +100,7 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 	}
 	if (!listed && !title && !draft.text && !files.length) return <Sheet title="Work item" close={close}>
 		<p role="alert">Can’t safely edit these settings on this phone. Check the task type, Chat lead and queue defaults on Desktop.</p>
-		<button className="secondary" onClick={refresh}>Refresh</button>
+		<button className="secondary" onClick={refresh}>Retry</button>
 	</Sheet>;
 	return <Sheet title="Phone copy" close={close} actions={
 		<button className="secondary" onClick={() => ask(true)}>Discard</button>}>
@@ -115,7 +115,7 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 					Preview {file.name} · {sizeLabel(file.bytes)}</button> :
 				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · {deleted ? "Original host file unavailable" : "Host file · Check on Desktop"}</small>)}
 		</section>
-		{!deleted && <button className="secondary" onClick={refresh}>Refresh settings</button>}
+		{!deleted && <button className="secondary" onClick={refresh}>Retry settings</button>}
 		{viewer}
 		{confirm && <Confirmation title="Discard phone copy?" cancel={() => ask(false)} confirmLabel="Discard" confirm={discard}>
 			Unsaved text and file selections will be lost.
@@ -379,7 +379,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		{config.error?.operation === "getWorkflowCatalogue" && config.error.unsupported ?
 			<p role="alert">Update AO on the host and reconnect to check workflows.</p> :
 			<QueryState query={config} name="agent and workflow choices" />}
-		{(config.error || query.error || stale || error) && <button className="secondary" onClick={refresh}>Refresh</button>}
+		{(config.error || query.error || receipt.error || stale || error) && <button className="secondary" onClick={refresh}>Retry</button>}
 		{retired && <>
 			<p role="alert">The previous draft was deleted on the host. Your phone copy is still here.</p>
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>
@@ -387,12 +387,12 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 		{attempt && creating && !retired && !busy && !found && <p role="status">{receipt.value === null && !receipt.error ?
 			attempt.pending ? "No receipt found. Review the unchanged item to retry the same approval." :
 			"No receipt found. Retry unchanged to reuse the request ID. Changes create a separate draft." :
-			receipt.error ? "Can’t check the previous save. Reconnect or refresh." : "Checking the previous save…"}</p>}
+			receipt.error ? "Can’t check the previous save. Reconnect or retry." : "Checking the previous save…"}</p>}
 		{attempt?.pending && !found && !retired && !busy && receipt.value === null &&
 			<button className="secondary" onClick={() => ask("copy")}>Prepare separate draft</button>}
 		{!review && (missing || notice || expired) && <p role="alert">{missing || notice || "Remove unavailable files and select them again."}</p>}
 	</>;
-	return <BriefEditor title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
+	return <BriefEditor refresh={() => Promise.all([query.refreshIfIdle(), config.refreshIfIdle(), receipt.refreshIfIdle()])} title={creating ? "New work item" : "Edit work item"} subtitle={laneName + " · " + state}
 		label="Work item editor" close={leave} actions={actions} notices={notices} disabled={busy}
 		edited={() => { mark(true); report(""); }}
 		issue={!missing && !error && !expired && (dirty || pending || item) ? reason ?? reviewIssue : undefined}

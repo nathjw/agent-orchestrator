@@ -1,3 +1,4 @@
+import { Pull } from "./Pull";
 import { useState } from "react";
 import { PlusIcon } from "../../packages/product-ui/src/icons";
 import { useView } from "./Workspace";
@@ -36,6 +37,7 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 		tools={<button className="ghost" aria-label="New lane" disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon /></button>}>
 		<p>Lanes run independently. Pause to prevent new starts while active work continues.</p>
 		{view?.hasMore && <small>Counts cover listed work only.</small>}
+		<Pull name="lanes" read={query.refreshIfIdle} />
 		{state?.lanes.map(({ lane, items, active }) => <div className="queue-bar managed-lane" key={lane.id}>
 			<button className="task-row" onClick={() => edit(lane)}>
 				<span><strong>{lane.name}</strong><small>{lane.paused && "Paused · "}{items.length === 1 ? "1 item" : items.length + " items"} · {active.length} / {lane.maxConcurrency} active</small></span>
@@ -81,7 +83,7 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 			<QueryState query={query} name="lanes" />
 			{unsupported ? <p role="alert">Update AO on the host to edit or pause lanes safely. You can still browse the queue.</p> :
 				!changed && <QueueFeedback />}
-			{query.error && <button className="secondary" onClick={refresh}>Refresh lanes</button>}
+			{query.error && <button className="secondary" onClick={refresh}>Retry lanes</button>}
 			{changed && <section className="lane-comparison">
 				<strong role="alert">{!current ? "Lane deleted on the host" : review?.uncertain ?
 					"Lane update could not be confirmed" : "Lane changed on the host"}</strong>

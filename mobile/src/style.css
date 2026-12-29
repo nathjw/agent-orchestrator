@@ -390,30 +390,35 @@ select {
 	background: var(--amber);
 	color: var(--background);
 }
-.inbox-announce, .row-id { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.inbox-announce, .sr-only, .row-id { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* Use the actual list width, including when the user keeps it beside a task. */
 .master > .reading > div:has(> .task-row .task-copy) {
 	container-type: inline-size;
-	padding: 0 clamp(14px, 4vw, 16px) var(--pad);
+	padding: 0 clamp(15px, 4vw, 19px) var(--pad);
 }
 .master .task-row:has(> .task-copy) {
 	border-radius: 0;
-	padding: calc(.75 * var(--pad)) 0;
+	min-height: max(48px, 3.875rem);
+	padding: .625rem 0;
 	gap: .5rem;
 }
 .task-copy { flex: 1; }
-.task-copy strong { font-weight: 600; line-height: 1.375rem; }
+.task-copy + .unread { width: .4375rem; height: .4375rem; align-self: start; margin-top: .375rem; }
+[data-density="compact"] .master .task-row:has(> .task-copy) { min-height: 48px; padding-block: .375rem; }
+.task-copy strong { font-weight: 500; line-height: 1.25rem; }
+.task-copy .task-status { font-weight: 400; }
 .task-copy small { line-height: 1.125rem; }
 .consequence { display: block; }
 .other-projects summary { padding-block: .75rem; min-height: 48px; color: var(--blue); }
 @container (min-width: 37rem) {
 	.task-copy {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) 14rem;
+		grid-template-columns: minmax(0, 1fr) fit-content(45%);
 		align-items: center;
 		column-gap: 1rem;
 	}
-	.task-copy small { margin: 0; }
+	.task-copy small { margin: 0; text-align: end; }
+	.task-copy + .unread { align-self: center; margin-top: 0; }
 }
 @container (max-width: 18rem) {
 	.task-copy strong { display: block; overflow: visible; }
@@ -452,3 +457,91 @@ select {
 .tasks-clear p { font-size: .8125rem; }
 .tasks-clear button { width: auto; border-radius: 2rem; gap: .5rem; font-size: .9375rem; background: var(--secondary); }
 .tasks-clear button svg { width: 1rem; }
+
+html { touch-action: pan-x pan-y; }
+.master > .reading[style*="--pull"] > div { translate: 0 var(--pull); }
+button.pull-action {
+	position: fixed;
+	z-index: 5;
+	width: 48px;
+	height: 48px;
+	min-height: 48px;
+	top: 12px;
+	left: 50%;
+	padding: 5px;
+	transform: translateX(-50%);
+	background: transparent;
+	color: var(--blue);
+	border-radius: 50%;
+	pointer-events: none;
+}
+button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
+.pull-action svg {
+	width: 38px;
+	height: 38px;
+	padding: 9px;
+	border-radius: 50%;
+	background: var(--secondary);
+	box-shadow: 0 3px 13px #0006;
+	opacity: var(--travel, 1);
+	transform: rotate(calc((var(--travel, 1) - 1) * 240deg));
+}
+@media (prefers-reduced-motion: no-preference) {
+	.pull-action[data-pull=busy] svg { animation: refresh 1s linear infinite; }
+	@keyframes refresh { to { transform: rotate(1turn); } }
+}
+
+/* Image previews keep the same fitted raster on both sides of a fold. */
+.frame:has(.master:not([hidden]) .task-bucket):not(:has(.primary:not([hidden]))),
+.frame:has(> .preview-bar) { --bar: max(53px, 3.25rem); }
+@media (min-width: 660px) {
+	.frame:has(.master:not([hidden]) .task-bucket):not(:has(.primary:not([hidden]))),
+	.frame:has(> .preview-bar) { --bar: max(55px, 3.25rem); }
+}
+.preview-bar .context small { display: none; }
+@media (min-width: 660px) {
+	.preview-bar { padding-inline: 6px; }
+	.preview-bar .context { padding-inline-start: 10px; }
+}
+.preview-bar > .ghost { color: var(--muted-foreground); }
+.preview-bar .context, .frame:has(.master:not([hidden]) .task-bucket) .context { justify-content: start; }
+.preview-bar .context > span, .frame:has(.master:not([hidden]) .task-bucket) .context > span { flex: 0 1 auto; }
+.with-preview.dual:not(.vertical) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.beside-reader:has(.media-preview) > .file-heading,
+.sheet-content:has(> .sheet-body > .reader > .media-preview) > .file-heading {
+	background: var(--background);
+	min-height: max(59px, 3.4rem);
+	padding: 0 4px 0 12px;
+	gap: 2px;
+	border-bottom: 1px solid var(--border);
+}
+.file-heading:has([aria-label="Expand image"]) h2 { font-size: .875rem; }
+.file-heading:has([aria-label="Expand image"]) bdi { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.file-heading .ghost, .media .bar .ghost {
+	width: 48px;
+	min-height: 48px;
+	padding: 0;
+	color: var(--muted-foreground);
+}
+:is(.file-heading,.media) button svg { width: 1.25rem; height: 1.25rem; }
+.reader > .media-preview, .media .sheet-content { background: #0c0d0f; }
+.reader > .media-preview { margin: 0; flex: 1 0 5rem; }
+.media-preview button, .image-stage { width: 100%; height: 100%; overflow: hidden; padding: 0; border-radius: 0; background: none; }
+.media-preview button:focus-visible { outline-offset: -3px; }
+.page-image { height: 100%; width: 100%; object-fit: contain; user-select: none; pointer-events: none; }
+.media .bar { min-height: 59px; gap: 2px; padding: 0 4px 0 12px; color: #f4f4f5; }
+.media .bar h2 { flex: 1; font-size: .9375rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.media .bar .ghost { color: #a6adba; }
+.media .sheet-body { display: block; padding: 0; overflow: hidden; flex: 1; min-height: 0; }
+.image-stage { touch-action: none; }
+.media-zoom { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); width: auto; }
+.media-zoom:not(:focus-visible) { background: transparent; color: transparent; pointer-events: none; }
+.sheet.files { background: transparent; display: flex; align-items: end; }
+.files .sheet-content { height: auto; max-height: 100%; width: 100%; border-radius: 1rem 1rem 0 0; }
+.files .sheet-body { flex: 1 1 auto; min-height: 0; padding: .5rem; }
+.files .panel-list button:last-child:not(:first-child) { border-top: 1px solid var(--border); }
+.files small { margin-left: auto; }
+@media (min-width: 660px) {
+	.sheet.files { align-items: start; }
+	.files .sheet-content { margin: min(110px, 10dvh) auto 0 12px; max-height: 90dvh; width: min(90%, 21rem); border-radius: 1rem; }
+}

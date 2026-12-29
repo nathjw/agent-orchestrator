@@ -43,7 +43,7 @@ async function inspect(el, { label, marker }) {
 	const scope = editor ? el.closest("dialog") : document;
 	const bars = [...scope.querySelectorAll(editor ? ".sheet-content > .bar" : "header")];
 	const controls = [...scope.querySelectorAll(editor ? ".sheet-content > .bar button, .sheet-content > .actions button" : "header button")];
-	const touch = controls.length >= 3 && controls.every(button => {
+	const touch = controls.length >= (label === "Inbox" ? 2 : 3) && controls.every(button => {
 		const r = button.getBoundingClientRect();
 		if (r.width < 48 || r.height < 48 || !shown(button)) return false;
 		// The editor actions have rounded corners. Probe the four sides.

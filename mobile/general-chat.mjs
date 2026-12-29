@@ -195,10 +195,13 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await button(/^Compare the routes/).waitFor();
 	await resize(351, 758);
 	await capture("general-populated");
-	await button("More").tap();
-	await button("Appearance").tap();
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await button(/^Appearance/).tap();
 	await page.getByLabel("Light").check();
 	await back();
+	await button("Menu").tap();
+	await button("General Chat").tap();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 	await button("Search").tap();
 	await page.getByLabel("Search tasks").fill("nothing");

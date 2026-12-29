@@ -48,11 +48,11 @@ function RoleOptions({ client, project, harness, model, value, reviewer, reselec
 }) {
 	const { offer, refresh } = useLaunchModes(client, project, harness, undefined, model);
 	const reason = !client ? "Offline. Reconnect to check policies." :
-		!offer || offer.pending ? "Waiting for the agent. Refresh to check policies." :
+		!offer || offer.pending ? "Waiting for the agent to confirm policies." :
 		offer.error || (offer.legacy ? "Update this host to check available policies." : "");
 	if (reason) return <>
 		<p role="status">{reason}</p>
-		{client && <button className="secondary" onClick={refresh}>Refresh policies</button>}
+		{client && (offer?.error || (offer?.pending ?? 0) >= 10) && <button className="secondary" onClick={refresh}>Retry</button>}
 	</>;
 	const available = offer?.modes ?? [];
 	const invalid = reselect || value !== undefined && !available.some(m => m === value);

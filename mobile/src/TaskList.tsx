@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
-import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { CheckIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { duplicateTitles, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
@@ -174,7 +174,8 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		save({ ...filters, ...patch });
 	}
 	function refresh() {
-		client?.invalidate();
+		return Promise.all([query.refreshIfIdle(), groups.refreshIfIdle(), attention.refreshIfIdle(),
+			needsQueue && queue?.query.refreshIfIdle()]);
 	}
 	function open(row: Session, entry: Entry | undefined, trigger: HTMLButtonElement) {
 		const id = readKey(row);
@@ -194,7 +195,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const summary = [filters.status !== "All" && filters.status, types[filters.type as Session["taskType"]],
 		groupLabel(filters.group), filters.search].filter(Boolean).join(" · ");
 	return <>
-		<ScreenHeader title={view} info={<small>{count} matching tasks{summary && " · " + summary}</small>}
+		<ScreenHeader compact={!!project} title={view} info={<small>{count} matching tasks{summary && " · " + summary}</small>}
 			search={{ scope, exclusive: true, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
 			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } :
 				{ label: "New chat", icon: <PlusIcon />, run: newChat }}>
@@ -213,15 +214,14 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				{active && <button className="ghost" onClick={() => update(defaults)}>Clear filters</button>}
 				{project && <button className="ghost">Show tasks</button>}
 			</HeaderOptions>
-			<HeaderOptions more><button className="ghost" disabled={!client} onClick={refresh}>Refresh tasks</button></HeaderOptions>
 		</ScreenHeader>
 		{active && !caughtUp && <button className="ghost clear" aria-label="Clear filters" aria-description={summary} onClick={() => update(defaults)}>
 			<XIcon /><span>{summary}</span></button>}
 
-		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list" ordered>
+		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list" refreshLabel="tasks" refresh={refresh} ordered>
 			<QueryState query={query} name="tasks" />
 			{!client && <p>{query.value ? "Offline · Reconnect to update these tasks." : "Reconnect to load this list."}</p>}
-			{client && query.error && !query.error.unsupported && <p>Use More → Refresh tasks to check again.</p>}
+			{client && query.error && !query.error.unsupported && <button className="ghost" onClick={refresh}>Retry</button>}
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{needsQueue && queue?.view?.hasMore && <p role="status">Partial queue · Only listed alerts are included.</p>}
@@ -260,7 +260,9 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const name = title(row);
 				const { label, tone } = status;
 				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);
-				const cue = prCue(row.prs, action || label, entry?.number) || group || types[row.taskType] || "Chat";
+				const pr = prCue(row.prs, action || label, entry?.number);
+				const merged = !action && label === "Completed" && row.prs.length === 1 && row.prs[0].state === "merged";
+				const cue = pr || group || types[row.taskType] || "Chat";
 				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
 				return <Fragment key={id}>
 					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
@@ -273,12 +275,13 @@ export function TaskList({ project, client, nav, attention }: Props) {
 						<span className="task-copy">
 							<strong title={name}>{name}</strong>
 							<small>
-								<span className={"task-status " + color}>{action || label}</span>
-								{" · "}{cue}
+								<span className={merged ? "sr-only" : "task-status " + color}>{action || label}</span>
+								{merged ? <span className="merged">Merged #{row.prs[0].number}</span> :
+									<span className={grouped && !pr ? "sr-only" : undefined}> · {cue}</span>}
 								{name !== row.id && <span className={duplicates.has(name) ? undefined : "row-id"}> · {row.id}</span>}
 							</small>
 						</span>
-						{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
+						{unread && <span className="unread" role="img" aria-label="Unread" />}
 					</button>
 				</Fragment>;
 			})}

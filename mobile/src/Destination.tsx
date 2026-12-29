@@ -74,7 +74,8 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 		nav.replace({ ...target, item: row.id, revision: String(row.revision), createdAt: row.createdAt,
 			fromCreation, edit: !saved && eligibility(row).editable });
 	}
-	return <ReadingPane scope={scope} label="Work item">
+	return <ReadingPane scope={scope} label="Work item" refreshLabel="item"
+		refresh={() => Promise.all([query.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 		{!item && <ScreenHeader title="Work item" state={target.item} />}
 		<HeaderOptions more>
 			{(editable && item || editing && latest !== undefined) && <button className="ghost" onClick={() => nav.replace({ ...target, edit: true })}>
@@ -111,8 +112,6 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 			<Reference {...context} target={target} reason="This revision is unavailable. Go back to the queue or check the original reference on Desktop." />
 			{latest && <button className="secondary" onClick={() => nav.open(itemRoute(latest))}>Open revision {latest.revision}</button>}
 		</>}
-		<HeaderOptions more><button className="ghost" disabled={!client || query.loading && !query.verified}
-			onClick={queue?.refresh ?? query.refresh}>Refresh item</button></HeaderOptions>
 	</ReadingPane>;
 }
 
@@ -198,7 +197,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		selectFile(next.pinned ? undefined : next);
 		selectDelivery(next.pinned ? next : undefined);
 	}
-	if (!row) return <ReadingPane scope={scope} label="Task details">
+	if (!row) return <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
+		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 		<ScreenHeader title={target.agent} state={target.tab} />
 		{query.loading || client && !query.error ? <p role="status">Loading task…</p> : <>
 			<Reference {...context} target={target} reason={query.error?.status === 404 ?
@@ -252,7 +252,6 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const configure = hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const tools = <>
 		<button className="ghost" onClick={() => showCopy(true)}>Copy task reference</button>
-		<button className="ghost" disabled={!client || query.loading && !query.verified} onClick={query.refreshIfIdle}>Refresh details</button>
 	</>;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
@@ -278,18 +277,19 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
-			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refresh} />
+			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refreshIfIdle} />
 		</> : fullView && target.tab === "Run" ? <>
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
-				target={target} refreshTask={query.refresh} taskVerified={query.verified} />
+				target={target} readTask={query.refreshIfIdle} refreshTask={query.refresh} taskVerified={query.verified} />
 		</> : fullView && target.tab === "Chat" ? <>
 			<QueryState query={query} name="task details" />
-			<Chat key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
+			<Chat refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
 				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
 				nav={nav} readOnlyHeader={finished} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} />
-		</> : <ReadingPane scope={scope} label="Task details">
+		</> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
+		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 			<section className="summary">
 				<QueryState query={query} name="task details" />
 				{fullView && target.tab === "Summary" && <>

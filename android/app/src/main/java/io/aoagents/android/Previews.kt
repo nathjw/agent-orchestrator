@@ -22,6 +22,27 @@ import java.util.concurrent.TimeUnit
 internal const val PREVIEW_LIMIT = 16 * 1024 * 1024
 private const val TEXT_LIMIT = 96 * 1024
 
+// Inspect only the existing bounded prefix. This is an advisory for the
+// still raster, never a substitute for the isolated decoder or MIME checks.
+private fun animation(mime: String, bytes: ByteArray): Boolean {
+    if (mime == "image/webp") return bytes.size > 20 &&
+        String(bytes, 12, 4, Charsets.US_ASCII) == "VP8X" && (bytes[20].toInt() and 2) != 0
+    if (mime == "image/gif") return String(bytes, Charsets.ISO_8859_1).contains("NETSCAPE2.0")
+    if (mime != "image/png") return false
+    val header = ByteBuffer.wrap(bytes)
+    var offset = 8
+    while (offset <= bytes.size - 12) {
+        val length = header.getInt(offset)
+        if (length !in 0..bytes.size - offset - 12) break
+        when (String(bytes, offset + 4, 4, Charsets.US_ASCII)) {
+            "acTL" -> return true
+            "IDAT" -> break
+        }
+        offset += length + 12
+    }
+    return false
+}
+
 internal data class Preview(val name: String, val page: Int, val fingerprint: String?, val size: Int,
     val queue: QueueFile? = null, val html: HtmlArtifact? = null)
 
@@ -170,7 +191,7 @@ internal class Previews(private val files: Documents,
                 owner = work.id
                 rendered = output
                 return mapOf("kind" to if (pdf) "pdf" else "image", "pages" to pages, "src" to ticket,
-                    "frameOnly" to (mime == "image/gif" || mime == "image/webp" || mime == "image/png"))
+                    "frameOnly" to animation(mime, bytes))
             }
         } catch (e: Exception) {
             output.close()

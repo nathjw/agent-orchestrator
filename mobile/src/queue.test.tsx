@@ -1,4 +1,4 @@
-import { choose, header, menu, more } from "./test/navigation";
+import { choose, header, menu, more, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -116,11 +116,11 @@ it("keeps a lane selection bound to its creation across refreshes and leaves a r
 	await reply();
 	fireEvent.click(button("Focus Field"));
 	snapshot.lanes[0].name = "Renamed";
-	more("Refresh queue");
+	pull("queue");
 	await reply();
 	expect(button(/^Choose view · Renamed/)).toBeVisible();
 	snapshot.lanes[0].createdAt = "tomorrow";
-	more("Refresh queue");
+	pull("queue");
 	await reply();
 	expect(screen.queryByRole("button", { name: /Collect samples/ })).toBeNull();
 	fireEvent.click(button(/Lane unavailable · Show all work/));
@@ -230,7 +230,7 @@ it.each([true, false])("keeps copyable input after deletion or replacement (remo
 it("keeps the queue menu usable during manual refresh and blocks it on a failed read", async () => {
 	const { reply, calls } = fixture();
 	await reply();
-	more("Refresh queue");
+	pull("queue");
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	header("More");
 	const stop = button("Stop queue");
@@ -258,7 +258,7 @@ it("gates duplicate stops and lost replies until a verified read, never replays 
 	header("More");
 	expect(button("Stop queue")).toBeDisabled();
 	fireEvent.click(button("Close More"));
-	more("Refresh queue");
+	pull("queue");
 	snapshot.queue.running = false;
 	snapshot.items[1].phase = "stopping";
 	await reply();
@@ -266,7 +266,7 @@ it("gates duplicate stops and lost replies until a verified read, never replays 
 	expect(button("Start queue")).toBeDisabled();
 	fireEvent.click(button("Close More"));
 	snapshot.items[1].phase = "paused";
-	more("Refresh queue");
+	pull("queue");
 	await reply();
 	header("More");
 	expect(button("Start queue")).toBeEnabled();
@@ -278,7 +278,7 @@ it("identifies an incompatible queue snapshot and refuses cross-project rows", a
 	const { reply } = fixture();
 	await reply({ ...view, lanes: [{ ...lane, paused: undefined }] });
 	expect(screen.getByRole("alert")).toHaveTextContent("Update AO");
-	more("Refresh queue");
+	pull("queue");
 	await reply({ ...view, items: [{ ...row, projectId: "other" }] });
 	expect(screen.queryByText(row.title!)).toBeNull();
 	header("More");
@@ -300,7 +300,7 @@ it.each([504, "INCOMPATIBLE"])("reconciles a lost combined reply (%s) and early 
 	expect(calls.at(-1)).toBe("getProjectWorkQueue");
 	await reply({}, 503);
 	expect(button("Review again")).toBeDisabled();
-	fireEvent.click(button("Refresh lanes"));
+	fireEvent.click(button("Retry lanes"));
 	await reply();
 	expect(client.laneUpdatesUnavailable).toBe(false);
 	expect(screen.queryByText(/Update AO on the host/)).toBeNull();
@@ -432,7 +432,7 @@ it("distinguishes unconfirmed follow-up shutdown from a failed stop without occu
 	expect(screen.getByRole("dialog")).toHaveTextContent(/Released brief · lab-1/);
 	fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 	snapshot.items[0].error = "Manual intervention required: Follow-up stop failed: timeout";
-	more("Refresh queue");
+	pull("queue");
 	await reply();
 	expect(screen.getByText("Restart blocked")).toBeVisible();
 	header("More");
@@ -787,7 +787,7 @@ it("keeps lane input during a refresh and rejects a changed run state before res
 	const { snapshot, reply, writes } = fixture();
 	snapshot.lanes[0].paused = true;
 	await reply();
-	more("Refresh queue");
+	pull("queue");
 	fireEvent.click(button("Field lane options"));
 	fireEvent.click(button("Edit lane"));
 	const resume = button("Resume lane");
@@ -870,7 +870,7 @@ it("counts the locally prepended blocker, rejects late requests for its cancelle
 	snapshot.items = interrupted;
 	snapshot.hasMore = true;
 	menu("Queue");
-	more("Refresh queue");
+	pull("queue");
 	await reply(snapshot, 200, "getProjectWorkQueue");
 	menu("Tasks");
 	await reply(snapshot, 200, "getProjectWorkQueue");
@@ -933,7 +933,7 @@ it("shows failed follow-up cleanup in the open item until the host confirms it",
 	const detail = within(screen.getByRole("region", { name: "Work item" }));
 	expect(detail.getByText(error)).toBeVisible();
 	const settled = { ...item, revision: item.revision + 1 };
-	more("Refresh item");
+	pull("item");
 	// The older summary cannot reattach its failure to the new detail revision.
 	await reply({ item: settled }, 200, "getWorkQueueItem");
 	expect(detail.getByText(error)).not.toBeVisible();

@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
@@ -112,7 +113,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			const run = window.runLab.inspections[name];
 			window.runLab.run = { ...run, run: run.run + suffix };
 		}, [name, suffix]);
-		await button("Refresh run").click();
+		await pull(page, "run");
 	};
 	const stress = async () => {
 		await cover();
@@ -124,7 +125,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			gate.choices = [long, "revise", "reject"];
 			run.topology.nodes.find(n => n.id === gate.location.node).choices = gate.choices;
 		}, long);
-		await button("Refresh run").click();
+		await pull(page, "run");
 		await page.setViewportSize({ width: 320, height: 680 });
 		await page.evaluate(() => { window.aoWindow = { scale: 1.5 }; window.dispatchEvent(new Event("ao-window")); });
 		await choose("Continue").click();
@@ -165,8 +166,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	assert.equal(await page.getByText("You’re all caught up").count(), 0);
 	// Let attention finish against the checking row before the same refresh returns the ready row.
 	await page.evaluate(() => { Object.assign(window.runLab, { checking: false, delayList: true, indexReads: 0 }); });
-	await button("More").click();
-	await button("Refresh tasks").click();
+	await pull(page, "tasks");
 	await page.waitForFunction(() => window.runLab.indexReads > 0 && !!window.runLab.finishList);
 	assert.equal(await page.evaluate(() => window.runLab.reads), 0);
 	await page.evaluate(() => { window.runLab.delayList = false; window.runLab.finishList(); });
@@ -182,7 +182,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 			lab.run.steps.find(s => s.control).presented = { kind: "artifact", sessionId: "river-200",
 				projectId: "lab-0", artifactId: "chart", reference: "chart.html", version: 2, fingerprint: "2".repeat(64) };
 		});
-		await button("Refresh run").click();
+		await pull(page, "run");
 		await page.locator(".run-gate").getByRole("button", { name: /chart.html · v2 · Preview HTML/ }).tap();
 		await page.waitForFunction(() => !!window.report);
 		assert.deepEqual(await page.evaluate(() => window.report.args), { projectId: "lab-0", sessionId: "river-200",
@@ -194,7 +194,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 		assert.deepEqual(await writes(), []);
 		assert.equal(await page.evaluate(() => window.calls.includes("previewVersion")), false);
 		await page.evaluate(() => { delete window.runLab.run.steps.find(s => s.control).presented; });
-		await button("Refresh run").click();
+		await pull(page, "run");
 		await button(/chart.html/).waitFor({ state: "hidden" });
 	}
 	const question = page.getByText("Is this specification ready to use?", { exact: true }).first();
@@ -275,7 +275,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	const detailError = page.getByText(/Couldn’t load task details/);
 	await detailError.waitFor();
 	assert.ok(await review.isDisabled());
-	await button("Refresh run").click();
+	await pull(page, "run");
 	await detailError.waitFor({ state: "hidden" });
 	await review.click({ trial: true });
 	assert.equal(await notes.inputValue(), draft);
@@ -458,7 +458,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	await button(/^Choose view/).click();
 	await button("Activity").click();
 	await details.locator("summary").first().click();
-	await button("Refresh run").click();
+	await pull(page, "run");
 	await button(/Follow current work/).click();
 	assert.equal(await notes.inputValue(), draft);
 	await page.evaluate(() => { window.aoWindow = { scale: 1.5, ime: true }; window.dispatchEvent(new Event("ao-window")); });
@@ -579,7 +579,7 @@ export async function checkRun({ page, button, before, capture, back, cover, unf
 	assert.ok(await review.isDisabled());
 	assert.equal(await notes.inputValue(), "Keep the new crossing");
 	await page.evaluate(() => { window.runLab.inspectionOffline = false; });
-	await button("Refresh run").click();
+	await pull(page, "run");
 	await page.getByText("Recorded answer · revise").waitFor();
 	assert.deepEqual(await writes(), [posted]);
 	await stress();

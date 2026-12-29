@@ -38,14 +38,9 @@ it("keeps both regions clear of a separating feature and falls back when the IME
 	expect(measure(850, 470, 2, { ...table, ime: true })).toMatchObject({ split: false, safe: { height: 400 } });
 });
 
-it("focuses the fallback command when no screen contributes actions and skips a disabled switcher", () => {
+it("omits the redundant Tasks menu and skips a disabled switcher", () => {
 	render(<Fixture port={device().port} />);
-	const more = button("More");
-	more.focus();
-	fireEvent.click(more);
-	expect(button("Appearance")).toHaveFocus();
-	back();
-	expect(more).toHaveFocus();
+	expect(screen.queryByRole("button", { name: "More" })).toBeNull();
 	header("Menu");
 	expect(button(/Switch project or host/)).toBeDisabled();
 	expect(button("Close Menu")).toHaveFocus();

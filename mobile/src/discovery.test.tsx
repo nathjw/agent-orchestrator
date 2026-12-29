@@ -1,4 +1,4 @@
-import { choose, header, menu, more } from "./test/navigation";
+import { choose, header, menu, more, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { delayed, full, phone } from "./test/setup";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -12,7 +12,7 @@ import { readBudget, TaskControls } from "./TaskControls";
 import { SettingSwitch } from "./SettingSwitch";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { canReply, useConversation } from "./conversation";
-import { Workspace } from "./Workspace";
+import { ReadingPane, Workspace } from "./Workspace";
 import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
 import { Destination } from "./Destination";
 import { Shell, type Detail, type Navigation } from "./Shell";
@@ -264,16 +264,15 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	await refresh();
 	await respond("listSessions", { sessions: [task] });
 	app.rerender(view([{ ...project, name: "New name" }]));
-	expect(screen.getByText("New name")).toBeVisible();
+	expect(button("Menu")).toHaveAccessibleDescription(/New name/);
 	await refresh();
 	await respond("listSessions", {}, 500);
 	expect(screen.getByRole("alert")).toHaveTextContent("Last synced");
 	expect(button(/Site plan/)).toBeVisible();
 	app.rerender(view(undefined, false));
 	expect(screen.getByText(/Last known data/)).toBeVisible();
-	header("More");
-	expect(button("Refresh tasks")).toBeDisabled();
-	back();
+	expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+	expect(screen.getByText("Offline · Reconnect to update these tasks.")).toBeVisible();
 	app.rerender(view());
 	await respond("listSessions", {}, 403);
 	expect(screen.getByRole("alert")).toHaveTextContent("Access denied");
@@ -359,7 +358,7 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 	back();
 	back();
 	expect(screen.getByRole("heading", { name: "Tasks" })).toBeVisible();
-	expect(screen.getByText("Atlas")).toBeVisible();
+	expect(button("Menu")).toHaveAccessibleDescription(/Atlas/);
 });
 
 it("resolves an agent and a source message from another screen, and refuses a different queue revision", async () => {
@@ -510,12 +509,15 @@ it.each([task, second])("returns directly to the selected row after switching fr
 
 it("retains a child after a roster error, drops it after confirmed absence and tolerates a partial parent", async () => {
 	const respond = await openAgent();
-	more("Refresh details");
+	const chat = { sessionId: child.id, controller: "ready", mode: "chat", conversationId: "one", activities: [], messages: [], turns: [] };
+	await respond("getSessionConversation", chat);
+	pull("conversation");
+	await respond("getSessionConversation", chat);
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", {}, 500);
 	expect(screen.getByRole("heading", { name: "Research agent" })).toBeVisible();
 	expect(screen.getByRole("alert")).toHaveTextContent("Last synced");
-	more("Refresh details");
+	pull("conversation");
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [] });
 	expect(screen.getByText(/no longer available/)).toBeVisible();
@@ -1099,7 +1101,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	expect(screen.queryByText("plan.md")).toBeNull();
 	expect(screen.queryByLabelText("Brief")).toBeNull();
 	header("More");
-	expect(button("Refresh queue")).toBeVisible();
+	expect(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Manage lanes" })).toBeVisible();
 	back();
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
@@ -1110,7 +1112,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	await act(async () => back());
 	back();
 	const second = { ...draft, id: "second", title: "Another" };
-	more("Refresh queue");
+	pull("queue");
 	await respond("getProjectWorkQueue", { ...queue, items: [draft, second] });
 	fireEvent.click(queueRow(/Another/, 7));
 	await respond("getWorkQueueItem", { item: second });
@@ -1119,7 +1121,7 @@ it("keeps other missing phone copies when one is discarded", async () => {
 	fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Second edit" } });
 	await act(async () => back());
 	back();
-	more("Refresh queue");
+	pull("queue");
 	await respond("getProjectWorkQueue", queue);
 	fireEvent.click(screen.getByText("Phone copies (2)"));
 	fireEvent.click(button(/Open phone copy.*second/));
@@ -1353,7 +1355,9 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	const { client, port, calls, respond } = paired();
 	const lead: Session = { ...task, taskLifecycle: "open" };
 	const view = (online: boolean) => <Workspace port={port} handle="Home">
-		<TaskControls client={online ? client : undefined} lead={lead} stale={false} />
+		<ReadingPane scope={{ project: "p" }} label="details" refresh={() => {}}>
+			<TaskControls client={online ? client : undefined} lead={lead} stale={false} />
+		</ReadingPane>
 	</Workspace>;
 	const read = async (revision: number, reached = false) => {
 		await respond("getSession", { session: lead });
@@ -1365,7 +1369,7 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	await read(1, true);
 	expect(screen.getByText(/Task budget stop/)).toBeVisible();
 	expect(screen.queryByText("Put on hold")).toBeNull();
-	fireEvent.click(button("Check task state"));
+	pull("details");
 	await read(1);
 	const hold = () => fireEvent.click(screen.getAllByRole("button", { name: "Put on hold" }).at(-1)!);
 	hold();
@@ -1639,7 +1643,7 @@ it("keeps Inbox windows separate when a tap crosses a page boundary during refre
 		for (let n = 1; n <= last; n++) await page(n);
 	}
 	for (const forward of [true, false]) {
-		act(() => hook.result.current.refreshIfIdle());
+		act(() => { void hook.result.current.refreshIfIdle(); });
 		expect(hook.result.current.paging).toBeFalsy();
 		const move = forward ? hook.result.current.more : hook.result.current.previous!;
 		act(() => { move(); move(); });
@@ -1893,7 +1897,7 @@ it("uses project task order on refresh and keeps genuine decisions above a resol
 	expect(button(/Delegated/)).toHaveFocus();
 	const reads = () => home.calls.filter(c => c.op === "listSessions").length;
 	const before = reads();
-	more("Refresh tasks");
+	pull("tasks");
 	await waitFor(() => expect(reads()).toBeGreaterThan(before));
 	await home.respond("listSessions", { sessions: [{ ...done, taskLifecycle: "open", status: "working" }, active, review, old, held],
 		taskCounts: { active: 4, onHold: 1, completed: 81 }, nextCursor: "tail" });

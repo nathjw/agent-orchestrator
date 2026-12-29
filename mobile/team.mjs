@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
@@ -140,8 +141,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 		window.locked = false;
 		window.sampleTitle = "Survey creek crossings and compare every reported access restriction on the northern trail before the autumn field trip";
 	});
-	await button("More").tap();
-	await button("Refresh details").tap();
+	await pull(page, "conversation");
 	await page.getByRole("heading", { name: /autumn field trip/ }).waitFor();
 	await views.tap();
 	await chooser.getByText(/autumn field trip/).waitFor();
@@ -342,7 +342,7 @@ export async function checkTeam(context) {
 	assert.equal(await button("Put on hold").count(), 0);
 	assert.equal(await button("Resume agent").count(), 0);
 	await page.evaluate(() => { window.overBudget = false; });
-	await button("Check task state").click();
+	await pull(page, "details");
 	await button("Put on hold").click();
 	await back();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow"]);
@@ -353,7 +353,7 @@ export async function checkTeam(context) {
 	assert.equal(await button("Move to active").count(), 0);
 	await capture("stopping-expanded");
 	await page.evaluate(() => window.finishStop());
-	await button("Check task state").click();
+	await pull(page, "details");
 	await page.getByText("Releasing a hold does not resume the agent.").waitFor();
 	assert.equal(await button("Resume agent").count(), 0);
 	await button("Move to active").click();

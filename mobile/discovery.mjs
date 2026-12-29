@@ -4,6 +4,7 @@ import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
 import { checkFeedback, feedbackRows } from "./feedback.mjs";
+import { checkGestures } from "./gestures.mjs";
 import { checkRefresh } from "./refresh.mjs";
 import { checkBusy } from "./busy.mjs";
 import { checkScreens } from "./screens.mjs";
@@ -88,7 +89,8 @@ try {
 		await page.addInitScript(queueHost, { management: true });
 		await page.addInitScript(htmlHost);
 	}
-	const files = routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
+	const gestures = process.argv.includes("--gestures");
+	const files = gestures || routes || html || inbox || changes || run || results || queue || team || chat || launch || process.argv.includes("--files");
 	if (navigation || run || launch || editor || process.argv.includes("--files")) await page.addInitScript(launchHost);
 	if (chat) await page.addInitScript(chatHost, screens);
 	const before = process.argv.includes("--baseline");
@@ -106,7 +108,7 @@ try {
 			headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'" },
 		});
 	});
-	await page.addInitScript(({ files, map, screens, menus, html, busy }) => {
+	await page.addInitScript(({ files, gestures, map, screens, menus, html, busy }) => {
 		let handle = "a".repeat(36);
 		const host = { handle, label: "Linux lab", status: sessionStorage.offline ? "OFFLINE" : "ONLINE", address: "https://lab.invalid" };
 		window.replaceHost = () => {
@@ -169,6 +171,17 @@ try {
 		if (html) tasks[0].artifactFiles.push({ path: "reports/Crossings.HTM", size: 1842,
 			registered: true, id: "crossings", sha256: "3".repeat(64), kind: "file" },
 			{ path: "Draft.html", size: 1842, id: "draft", sha256: "3".repeat(64), kind: "html" });
+		if (gestures) {
+			tasks.splice(11);
+			for (const [index, task] of tasks.entries()) {
+				task.status = index < 3 ? "working" : "idle";
+				task.taskLifecycle = index < 3 ? "open" : index < 5 ? "on_hold" : "completed";
+				task.prs = index < 5 ? [] : [{ number: 44 - index, state: "merged", review: "approved" }];
+				if (index % 4 === 1) task.updatedAt = "2099-01-01T00:00:00Z";
+			}
+			tasks[0].artifactFiles.push({ path: "survey-inner.png", size: 1842, sha256: "3".repeat(64) });
+			tasks[5].displayName = "Improve contour labels on high contrast walking maps";
+		}
 		if (map) tasks[0].artifactFiles.push({ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
@@ -299,11 +312,15 @@ try {
 			else if (op === "getSessionConversation") body = { sessionId: args.sessionId, controller: "ready",
 				mode: "chat", conversationId: "one", activities: [], turns: [],
 				messages: args.sessionId === past.id ? [{ kind: "message", id: "old", role: "assistant", text: "The archive is complete." }] :
+					gestures ? [{ kind: "message", id: "m1", role: "assistant", text:
+					"The survey is ready for review.\n\n- The northern footbridge is open.\n- The lower ford was underwater.\n\n**Screenshots**\n\n[Unfolded](ao://sessions/lab-0/river-200/artifacts/survey-inner.png)" }] :
 					files ? [{ kind: "message", id: "m1", role: "assistant", text: "I found two crossings to check. Do you have the latest field notes?" }] : [] };
 			else if (op === "getProjectWorkQueue") body = { queue: { projectId: "lab-0", running: false, revision: 1 }, defaults: { mode: "chat", autoReview: false, reviewer: { harness: "codex" }, taskAgents: [],
 				lead: { agent: "codex", agentConfig: { model: "atlas", permissions: "auto" } } }, lanes: [{ id: "survey", projectId: "lab-0", name: "Survey", paused: false, maxConcurrency: 2 }], items: [] };
 			else if (op === "listSessionArtifactVersions") body = { path: args.path,
 				versions: [3, 2].map(version => ({ version, size: 1842, fileFingerprint: String(version).repeat(64) })) };
+			else if (gestures && op === "previewVersion") body = { kind: "image", pages: 1,
+				src: "https://appassets.androidplatform.net/preview/" + String(args.version).repeat(36), frameOnly: false };
 			else if (op === "previewVersion" && args.path === "Map.pdf") body = { kind: "pdf", pages: 1,
 				src: "https://appassets.androidplatform.net/preview/" + "a".repeat(36), frameOnly: false };
 			else if (op === "previewVersion" || op === "previewLocal") body = { kind: "text", truncated: false,
@@ -315,7 +332,7 @@ try {
 			else throw new Error("Unexpected operation");
 			reply({ status: 200, body });
 		} };
-	}, { files, screens, menus, html, busy, map: process.argv.includes("--files") });
+	}, { files, gestures, screens, menus, html, busy, map: process.argv.includes("--files") });
 	const button = name => page.getByRole("button", { name, exact: typeof name === "string" });
 	const metrics = (ime, hinge = null) => page.evaluate(async value => {
 		window.aoWindow = value;
@@ -333,7 +350,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (steps || times) {
+	if (gestures) {
+		await checkGestures({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (steps || times) {
 		await (times ? checkTimes : checkSteps)({ page, button, before, capture, back, device });
 		assert.deepEqual(errors, []);
 	} else if (feedback) {

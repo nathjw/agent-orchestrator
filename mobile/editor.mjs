@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 
@@ -78,10 +79,9 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await back();
 	{
 		await page.evaluate(() => { window.editorLab.defaults.mode = "tui"; });
-		await button("More").click();
-		await button("Refresh queue").click();
+		await pull(page, "queue");
 		await button("Continue phone draft · Orchestrator").click();
-		await button("Refresh settings").waitFor();
+		await button("Retry settings").waitFor();
 		assert(await brief.evaluate(el => el.readOnly));
 		assert.equal(await brief.inputValue(), "Check which crossings need a new survey.");
 		await capture("editor-unsupported");

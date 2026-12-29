@@ -1,3 +1,4 @@
+import { Pull } from "./Pull";
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { ChatArrow } from "./ChatArrow";
 import { checkpoint, request, type NativePort } from "./bridge";
@@ -488,8 +489,8 @@ function useNavigationTap() {
 	};
 }
 
-export function ReadingPane({ scope, label, children, follow, messageId, ordered }: {
-	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; ordered?: boolean | "groups";
+export function ReadingPane({ scope, label, children, follow, messageId, ordered, refresh, refreshLabel }: {
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
@@ -663,7 +664,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		};
 	}, [store, id, follow, messageId, ordered]);
 	return <>
-		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}><div>{children}</div></div>
+		<div className="reading" ref={ref} role="region" aria-label={label} tabIndex={0} {...tap}>
+			{refresh ? <Pull scope={id} name={refreshLabel ?? label} read={refresh}><div>{children}</div></Pull> : <div>{children}</div>}
+		</div>
 		{missing && <p role="status">That destination changed. Choose it again from the updated list.</p>}
 		{follow && away && <button className="chat-arrow latest" aria-label="Jump to latest" onClick={jump}><ChatArrow down /></button>}
 	</>;

@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 
@@ -519,8 +520,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 		const previous = window.editorLab.items.find(i => i.id === "export");
 		Object.assign(previous, { prompt, canCancelFollowup: true, leadSessionId: "river-199", outcome: "completed" });
 	}, sparse);
-	await button("More").tap();
-	await button("Refresh queue").tap();
+	await pull(page, "queue");
 	await button(/^Choose view/).tap();
 	await button("History").tap();
 	await row("export").tap();

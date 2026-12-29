@@ -1,3 +1,4 @@
+import { Pull } from "./Pull";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
 import { Sheet } from "./Surface";
@@ -14,6 +15,7 @@ export interface SettingSection {
 }
 
 interface Props {
+	refresh: () => unknown;
 	title: string;
 	subtitle: string;
 	label: string;
@@ -34,7 +36,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, issue,
+export function BriefEditor({ refresh, title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	const [focused, focus] = useState(false);
@@ -122,6 +124,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}</aside>}
 				</div>
 			</fieldset>
+			{!focused && settings === undefined && <Pull name="settings" read={refresh} />}
 		</div>
 		<div className="editor-notices" hidden={focused}>
 			{notices}
@@ -135,6 +138,7 @@ export function BriefEditor({ title, subtitle, label, close, heading, brief, att
 		</Sheet>}
 		{settings !== undefined && <Sheet title="Settings" close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}</div>
+			<Pull name="settings" read={refresh} />
 		</Sheet>}
 		{typeof children === "function" ? children(fix) : children}
 	</Sheet>;

@@ -219,7 +219,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 				<p>A reply in progress keeps its settings. Changes apply when the next reply starts, even if it’s already queued.</p>
 			</>}
 			<p role="status">{reason || (saving ? "Checking settings…" : notice || (!view ? "Loading choices…" : readiness !== "ready" ? "Checking connection…" : ""))}</p>
-			{!reason && !view && notice && <button className="secondary" onClick={() => refresh(retry + 1)}>Refresh</button>}
+			{!reason && !view && notice && <button className="secondary" onClick={() => refresh(retry + 1)}>Retry</button>}
 		</Sheet>}
 	</>;
 }

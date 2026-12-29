@@ -1,4 +1,4 @@
-import { header, menu, more } from "./test/navigation";
+import { header, menu, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -100,12 +100,12 @@ it("keeps partial project counts, then shows other projects when this one clears
 	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 1+");
 	expect(button("other · 1+ open")).toBeVisible();
 	entries.shift();
-	more("Refresh Inbox");
+	pull("Inbox");
 	await screen.findByText("Needs you · 0+");
 	expect(screen.queryByText("All caught up")).toBeNull();
 	expect(button(/Partial count/)).toBeVisible();
 	home.attention.hasMore = false;
-	more("Refresh Inbox");
+	pull("Inbox");
 	expect(await screen.findByText("All caught up")).toBeVisible();
 	expect(button("Menu")).toHaveTextContent("•");
 	fireEvent.click(button("other · 1 open"));
@@ -218,19 +218,19 @@ it("keeps all three Activity pages seen through refresh", async () => {
 	const notices = screen.getAllByText(/^Notice /);
 	for (const n of notices.slice(0, 101)) fireEvent.click(n);
 	activity[0].title = "First refresh";
-	more("Refresh Inbox");
+	pull("Inbox");
 	await screen.findByText("First refresh");
 	expect(document.querySelectorAll(".unread")).toHaveLength(79);
 	for (const n of notices.slice(101)) fireEvent.click(n);
 	activity[0].title = "Updated label";
-	more("Refresh Inbox");
+	pull("Inbox");
 	await screen.findByText("Updated label");
 	expect(document.querySelectorAll(".unread")).toHaveLength(0);
 	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
 	// An incoming failure displaces the last item, not the oldest visible mark.
 	activity.pop();
 	activity.unshift({ ...notice, title: "Fresh failure" });
-	more("Refresh Inbox");
+	pull("Inbox");
 	fireEvent.click(await screen.findByText("Fresh failure"));
 	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0 unread");
 	home.client.close();

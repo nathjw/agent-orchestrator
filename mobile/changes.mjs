@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
@@ -386,8 +387,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.evaluate(() => window.change());
 	await page.waitForFunction(n => window.observed.filter(op => op === "getSessionWorkspaceCommitSelection").length > n, reads);
 	assert.equal(await stackReads(), previous);
-	await button("More").click();
-	await button("Refresh comparison").click();
+	await pull(page, "comparison");
 	await page.waitForFunction(n => window.observed.filter(op => op === "getPRStack").length > n, previous);
 	assert.equal(await stackReads(), previous + 1);
 	await page.evaluate(() => window.advance());
@@ -445,8 +445,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Refresh file").click();
 	await diff.getByText(/maxDistance/).waitFor();
 	await page.evaluate(() => { window.offlineProvider = true; });
-	await button("More").click();
-	await button("Refresh comparison").click();
+	await pull(page, "comparison");
 	await page.getByText(/Couldn’t load pull requests/).waitFor();
 	await diff.getByText(/maxDistance/).waitFor();
 	await unfold();

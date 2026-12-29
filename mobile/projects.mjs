@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { measure } from "./screen-space.mjs";
 
@@ -83,8 +84,7 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await resize(920, 780, 1, false, { vertical: true, start: 390, end: 420 });
 		assert.ok((await button(/^River Atlas/).boundingBox()).x >= 420);
 		const reads = await page.evaluate(() => window.calls.filter(op => op === "listProjects").length);
-		await button("More").click();
-		await button("Refresh").click();
+		await pull(page, "Projects");
 		await page.waitForFunction(n => window.calls.filter(op => op === "listProjects").length === n + 1, reads);
 		await button("More").click();
 	}

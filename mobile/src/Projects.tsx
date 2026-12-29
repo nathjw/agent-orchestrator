@@ -64,11 +64,10 @@ export function Projects({ host, counts, active, name, selected, missing, choose
 			search={{ scope, label: "Search projects", value: search.query, change: search.set, exclusive: true }}
 			info={<small>Search by project name or ID</small>}>
 			<HeaderOptions more>
-				<button className="ghost" onClick={refresh}>Refresh</button>
 				<button className="ghost" onClick={manage}>Manage hosts</button>
 			</HeaderOptions>
 		</ScreenHeader>
-		<ReadingPane scope={scope} label="Projects">
+		<ReadingPane scope={scope} label="Projects" refresh={refresh}>
 			{missing && selected && <Reference host={host} project={selected} reason="This project was removed or archived. Choose another project." />}
 			<div className="projects">
 				{(!matches.length || !term && !active.length) && <p role="status">{active.length ? "No matching projects." : "No active projects on this host."}</p>}

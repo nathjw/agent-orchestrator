@@ -2030,7 +2030,7 @@ it.each([409, 504])("directs a blocked provider change to Desktop through %i rea
 	await act(async () => calls[2].respond(status, status === 409 ? blocked : {}));
 	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
 	expect(button("Apply")).toBeDisabled();
-	fireEvent.click(button("Refresh"));
+	fireEvent.click(button("Retry"));
 	await act(async () => calls[3].respond(409, blocked));
 	expect(screen.getByText(/Confirm permissions in Desktop/)).toBeVisible();
 	expect(calls.map(c => c.op)).toEqual(["listSessionConversationConfigOptions", "setSessionConversationConfigOption",
@@ -2288,7 +2288,7 @@ it("does not write after a stale recipient or retry after an unconfirmed read", 
 	await waitFor(() => expect(calls).toHaveLength(2));
 	await act(async () => calls[1].respond(504, {}));
 	expect(screen.queryByRole("switch")).toBeNull();
-	fireEvent.click(button("Refresh"));
+	fireEvent.click(button("Retry"));
 	await act(async () => calls[2].respond(200, projectCatalog(projectPolicy)));
 	expect(remember()).toBeEnabled();
 	expect(calls.every(c => c.op === "listSessionConversationConfigOptions")).toBe(true);

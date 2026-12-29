@@ -1,3 +1,4 @@
+import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
@@ -345,12 +346,8 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		lab.workflows.push({ ...lab.workflows[1], ref: "field.documents@3" });
 		lab.worker = "claude-code";
 	});
-	if (!before) {
-		await back();
-		await button("More").click();
-	}
-	await button("Refresh settings").click();
-	if (!before) await settings.click();
+	await pull(page, "settings");
+	if (!before) await page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /^Planning/ }).click();
 	await page.waitForFunction(() => document.querySelector('option[value="field.documents@3"]'));
 	assert.equal(await field("Workflow").inputValue(), "field.documents@2");
 	if (!before) await agent.click();
@@ -588,10 +585,13 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	assert.equal(await brief.inputValue(), "");
 	await back();
 	await switchProject(/River Atlas/);
-	await button("More").tap();
-	await button("Appearance").tap();
+	await button("Menu").tap();
+	await button("Settings").tap();
+	await button(/^Appearance/).tap();
 	await page.getByLabel("Light").check();
 	await back();
+	await button("Menu").tap();
+	await button("Tasks").tap();
 	await button("New task").tap();
 	assert.equal(await brief.inputValue(), question);
 	assert.match(await settings.innerText(), /Memories Off/);

@@ -76,13 +76,12 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				{other.length > 0 && <div role="group" aria-label="Other projects"><strong>Other projects</strong>{links("views")}</div>}
 				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}
 			</HeaderOptions>
-			<HeaderOptions more><button className="ghost" disabled={!client || query.loading && !query.verified}
-				onClick={() => { attention.refreshIfIdle(); updates.refreshIfIdle(); }}>Refresh Inbox</button></HeaderOptions>
 		</ScreenHeader>
-		<ReadingPane ordered key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
+		<ReadingPane ordered refreshLabel="Inbox" refresh={() => Promise.all([attention.refreshIfIdle(), updates.refreshIfIdle()])}
+			key={String(activity)} scope={{ ...scope, form: activity ? "activity" : "attention" }} label={activity ? "Activity" : "Needs you"}>
 			<QueryState query={query} name={activity ? "recent activity" : "human requests"} />
 			{!client && <p>Offline · Reconnect to check what’s still open.</p>}
-			{query.error && client && !query.error.unsupported && <p>Use More → Refresh Inbox to check again.</p>}
+			{query.error && client && !query.error.unsupported && <button className="ghost" onClick={query.refreshIfIdle}>Retry</button>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
 			{query.value && !rows.length && !incomplete && !query.loading && <section className="inbox-empty">
 				<h2>{activity ? "No recent activity" : "All caught up"}</h2>
