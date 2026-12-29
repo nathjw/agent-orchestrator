@@ -179,6 +179,10 @@ export async function checkTimes({ page, button, before, capture, back, device }
 		await time("live").evaluate(el => el.scrollIntoView({ block: "center" }));
 		await settle(page);
 		await reach(time("live"), queue, button("Steer"));
+		const target = await time("live").boundingBox();
+		const reading = await pane.boundingBox();
+		assert.ok(target.y >= reading.y && target.y + target.height <= reading.y + reading.height,
+			JSON.stringify({ w, h, target, reading }));
 		assert.ok(await pane.evaluate(el => el.scrollWidth === el.clientWidth));
 		await capture(prefix + h);
 	}
