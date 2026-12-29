@@ -2912,3 +2912,69 @@ it.each([false, true])("rechecks only the stale off-page command on its original
 	expect(screen.queryByText("Old")).toBeNull();
 	client.close();
 });
+
+it.each(["**bold**", "__bold__", "~~gone~~", "`coding`", "[link](https://example.com)"])(
+	"quotes only safe visible words when byte 320 cuts through %s", async markup => {
+		const { calls, state, view, connect } = fixture();
+		const client = connect();
+		const words = "a".repeat(313);
+		const full = words + " " + markup + " " + "x".repeat(40000);
+		state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+		render(view(client));
+		fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+		text("Check");
+		await waitFor(() => expect(button("Send message")).toBeEnabled());
+		fireEvent.click(button("Send message"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0].args).toMatchObject({ excerpts: [{ text: words }] });
+		client.close();
+	});
+
+it("returns from a link beyond nine pages to the live tail with the same composer and draft", async () => {
+	const { state, view, connect } = fixture({ messageId: "36" });
+	const client = connect();
+	const messages = Array.from({ length: 156 }, (_, i) => message(i + 1, i === 35 ? "Linked row" : i === 155 ? "Latest" : "x".repeat(31000)));
+	const page = (before: number) => ({ ...snapshot(), messages: messages.slice(before - 7, before - 1),
+		oldestSequence: before - 6, latestSequence: messages.length, hasMoreBefore: before > 7 });
+	state.chat = page(157);
+	const older = vi.fn(page);
+	state.earlier = older;
+	render(view(client));
+	await screen.findByText(/linked message isn’t in this page/);
+	expect(older).toHaveBeenCalledTimes(8);
+	for (let i = 0; i < 12; i++) await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	expect(screen.getByText("Linked row")).toBeVisible();
+	const editor = screen.getByLabelText(/^Message Codex/);
+	text("Draft at the link");
+	for (let i = 0; i < 3; i++) await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	const pane = document.querySelector<HTMLElement>('[aria-label="Conversation"]')!;
+	Object.defineProperty(pane, "scrollHeight", { value: 3500 });
+	pane.scrollTop = 500;
+	older.mockClear();
+	await act(async () => fireEvent.click(screen.getAllByText("Return to recent history")[0]));
+	expect(screen.queryByText(/linked message isn’t in this page/)).toBeNull();
+	expect(pane.scrollTop).toBe(3500);
+	expect(screen.getByText("Latest")).toBeVisible();
+	expect(screen.getByLabelText(/^Message Codex/)).toBe(editor);
+	expect(editor).toHaveValue("Draft at the link");
+	expect(older).not.toHaveBeenCalled();
+	client.close();
+});
+
+it("renders terminal controls across output sections while keeping raw offsets", async () => {
+	const { state, view, calls, connect } = fixture({ messageId: "cmd" });
+	const client = connect();
+	const parts = ["\x1b[31", "mWait\rDone\x1b[0m"];
+	const ref = { ...bodyRef, format: "output" as const, bytes: parts.join("").length };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [], activities: [{ id: "cmd", sequence: 1, kind: "activity",
+		activityKind: "command", createdAt: "", summary: "npm test", detail: { command: "npm test" },
+		revision: 1, status: "completed", bodyRef: ref }] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full output"));
+	await act(async () => calls[0].respond(200, { token: ref.token, offset: 0, next: parts[0].length, text: parts[0] }));
+	fireEvent.click(button("Load more"));
+	expect(calls[1].args).toMatchObject({ offset: parts[0].length });
+	await act(async () => calls[1].respond(200, { token: ref.token, offset: parts[0].length, next: ref.bytes, text: parts[1] }));
+	expect(screen.getByRole("dialog").querySelector("pre")?.textContent).toBe("Done");
+	client.close();
+});

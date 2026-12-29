@@ -6,7 +6,7 @@ import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../front
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
-import { OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
+import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
 import { ChevronUp, Quote, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
@@ -84,7 +84,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 							Array.from(node?.querySelectorAll<HTMLElement>("[data-excerpt]") ?? [], el => el.innerText ?? el.textContent).join("\n\n") :
 							node?.innerText ?? node?.textContent)?.trim();
 						picked.current = "";
-						if (text) quote(text);
+						if (text) quote(message.bodyRef ? excerptQuote(text) : text);
 					}}><Quote /></button>}
 				{capture && assistant && !message.bodyRef && !message.streaming && !!body.trim() &&
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
@@ -141,6 +141,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 	const [confirm, ask] = useState<{ turn: string; provider?: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
 	const editor = useRef<HTMLTextAreaElement>(null);
+	const jump = useRef<(() => void) | null>(null);
 	const { open: preview, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
 	function open(target: Parameters<typeof preview>[0]) {
 		const owner = "sessionId" in target && [row, lead].find(s => s.id === target.sessionId && (s.projectId ?? "") === target.project);
@@ -306,6 +307,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 				nav.open({ kind: "brief", lane: "", origin });
 			} : undefined} preview={open} handle={handle}
 			quote={closed || reviewer ? undefined : text => {
+				if (!text) { report("Select words from the excerpt to quote."); return; }
 				if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
 				report("");
 				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
@@ -368,7 +370,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
-			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
+			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map((item, index) => {
@@ -380,7 +382,12 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
 					return <Fragment key={id}>{gap && <div>
 						<small>Some messages between these entries are unloaded.</small>
-						<button className="ghost" onClick={recent}>Return to recent history</button>
+						<button className="ghost" onClick={() => {
+							// A deep link may take many manual reads to reach. Keep
+							// its window mounted while resuming live follow.
+							jump.current?.();
+							if (!messageId) recent();
+						}}>Return to recent history</button>
 					</div>}<Day stamp={times.get(id)} />{entry(item)}
 						{!Array.isArray(item) && item.desktopDetails && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
 						{turnFiles.get(id)?.map(path => <ReportChip key={path} reference={path}

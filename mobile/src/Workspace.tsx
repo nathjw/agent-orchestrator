@@ -1,5 +1,5 @@
 import { Pull } from "./Pull";
-import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { ChatArrow } from "./ChatArrow";
 import { checkpoint, request, type NativePort } from "./bridge";
 import { connectDrafts, type DraftSession } from "./draftBridge";
@@ -561,7 +561,8 @@ function useNavigationTap() {
 	};
 }
 
-export function ReadingPane({ scope, label, children, follow, messageId, ordered, refresh, refreshLabel }: {
+export function ReadingPane({ scope, label, children, follow, messageId, ordered, refresh, refreshLabel, jumpRef }: {
+	jumpRef?: RefObject<(() => void) | null>;
 	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
 }) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -576,6 +577,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		pane.scrollTop = pane.scrollHeight;
 		setAway(false);
 	}
+	useImperativeHandle(jumpRef, () => jump);
 	useLayoutEffect(() => {
 		const pane = ref.current!;
 		let cached: HTMLElement[] | undefined;

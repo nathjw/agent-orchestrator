@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Terminal } from "lucide-react";
+import { stripAnsi } from "../../packages/shared/chat/ansi";
 import { BotIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type PairedClient } from "./client";
 import type { Activity, ChatScope, Message } from "./conversation";
@@ -20,6 +21,14 @@ export function ReadBody({ item, author }: { item: Message | Activity; author?: 
 		onClick={() => open({ sequence: item.sequence, ref, author })}>
 		{reply ? <BookOpen /> : <Terminal />}{reply ? "Read full reply" : "Read full output"}<ChevronRight />
 	</button>;
+}
+
+// The preview lexer leaves an unfinished delimiter in the visible text.
+// Its meaning can change in the full source. Quote a contiguous visible
+// range, never join words across a marker or infer the missing closing text.
+export function excerptQuote(visible: string) {
+	const fragments = visible.split(/[*`~]|(?<![\p{L}\p{N}])_+|!?\[|\]|\\$|&(?:#\w*|\w*)$|<(?=[^>]*$)/u);
+	return fragments.find(part => part.trim())?.trim() ?? "";
 }
 
 export function ReplyExcerpt({ item, author }: { item: Message; author: string }) {
@@ -120,7 +129,7 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry 
 		<article ref={article} className="full-reply document">
 			<div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
-			{reply ? <Markdown text={page.text} open={visit} /> : <pre tabIndex={0}>{page.text}</pre>}
+			{reply ? <Markdown text={page.text} open={visit} /> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
 			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
 				ref.partial ? "End of stored output. The host may have received only part of it." : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :

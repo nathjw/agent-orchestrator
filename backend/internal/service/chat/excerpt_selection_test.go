@@ -48,6 +48,16 @@ func TestSourceContainsExcerptSelection(t *testing.T) {
 	}
 }
 
+func TestProjectedMarkdownCutoffSelection(t *testing.T) {
+	words := strings.Repeat("a", 313)
+	for _, markup := range []string{"**bold**", "__bold__", "~~gone~~", "`coding`", "[link](https://example.com)"} {
+		source := domain.ConversationMessage{Role: domain.MessageRoleAssistant, Text: words + " " + markup + " " + strings.Repeat("x", 40000)}
+		if sourceContainsExcerptSelection(source, source.Text[:320]) || !sourceContainsExcerptSelection(source, words) {
+			t.Errorf("unexpected quote match at byte 320 inside %q", markup)
+		}
+	}
+}
+
 func TestTruncateExcerptContextKeepsRuneBoundary(t *testing.T) {
 	text := strings.Repeat("a", maxExcerptPairedTextBytes-1) + "é tail"
 	got := truncateExcerptContext(text)
