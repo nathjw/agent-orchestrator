@@ -38,7 +38,7 @@
 .context .indicated-title, .indicated-title > span { display: flex; align-items: center; gap: .25rem; }
 .context:has(.indicated-title) { padding-inline: 5px 0; }
 .context .indicated-title { gap: .875rem; }
-.panel-list.lane-options > strong:first-child { padding-inline: .625rem; min-height: 40px; font-size: .9375rem; }
+.panel-list.lane-options > strong:first-child { padding-inline: .625rem; font-size: .9375rem; }
 .context .queue-status {
 	flex: none; font-size: .78125rem; line-height: 1.35; padding: .25rem .5rem; border-radius: 2rem;
 	color: var(--muted-foreground); background: color-mix(in srgb, currentColor 14%, transparent);
