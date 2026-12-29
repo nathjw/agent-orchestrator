@@ -1,4 +1,4 @@
-import { pull } from "./pull.mjs";
+import { pull, touchDriver } from "./pull.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
@@ -75,7 +75,7 @@ export function changesHost(sessionId = "river-199") {
 			if (args.path === "missing.ts") { reply({ status: 404, body: { code: "FILE_UNAVAILABLE" } }); return true; }
 			const large = file.status === "renamed";
 			const diff = large ? "@@ -0,0 +1,5000 @@\n" + Array.from({ length: 5000 }, (_, i) => "+Route " + (i + 1)).join("\n") :
-				file.binary ? "" : file.status === "deleted" ? "@@ -1,2 +0,0 @@\n-old\n-code" :
+				file.binary ? "" : file.status === "deleted" ? "@@ -1,60 +0,0 @@\n-old\n-" + "code".repeat(80) + "\n-row".repeat(58) :
 				"@@ -26,3 +26,5 @@ routes\n  const hits = trails.filter(trail => {\n-   return matches(trail, query)\n+   return matches(trail, query)\n+     && trail.km <= maxDistance\n+     && allowed.has(trail.difficulty)\n  })" +
 				(args.expectedTipSha === next ? "\n+new revision" : "");
 			body = { ...file, sessionId, diff: !args.prNumber && window.edited ? diff.replace("maxDistance", "limitInMile") : diff, diffTruncated: large, size: 234, historical: !!args.prNumber,
@@ -345,6 +345,34 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await choose.click();
 	await button(/old.ts/).click();
 	await diff.getByText("old", { exact: true }).waitFor();
+	await button("More").click();
+	await button("Full screen").click();
+	const patch = diff.locator(".patch");
+	const fileReads = () => page.evaluate(() => window.observed.filter(op => op === "getSessionWorkspaceFile").length);
+	const loaded = await fileReads();
+	const touch = await touchDriver(page);
+	const { x, y } = await diff.boundingBox();
+	async function drag(dx, dy) {
+		await touch("Start", [x + 170, y + 65]);
+		for (const n of [1, 2, 3, 4]) await touch("Move", [x + 170 + n * dx, y + 65 + n * dy]);
+		await touch("End");
+	}
+	await diff.evaluate(el => { el.scrollTop = 320; });
+	assert.ok(await diff.evaluate(el => el.scrollTop > 0));
+	await drag(0, 25);
+	await diff.evaluate(el => { el.scrollTop = 0; });
+	await drag(-30, 0);
+	assert.ok(await patch.evaluate(el => el.scrollLeft > 0));
+	await patch.evaluate(el => {
+		el.scrollLeft = 0;
+		window.getSelection().selectAllChildren(el);
+	});
+	await drag(0, 25);
+	await page.evaluate(() => window.getSelection().removeAllRanges());
+	assert.equal(await fileReads(), loaded);
+	await pull(page, "patch");
+	assert.equal(await fileReads(), loaded + 1);
+	await back();
 	await choose.click();
 	await button("Next").click();
 	await button(/src\/area40.ts/).waitFor();

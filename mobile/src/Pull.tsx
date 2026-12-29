@@ -18,14 +18,19 @@ export function useRefreshRead(read: Read) {
 }
 
 const threshold = 80;
-const blocked = "input,textarea,select,label,[contenteditable=true],[draggable=true],[role=switch],pre,code,.request,.attachments,.reader,.patch,.decision-review,.table-scroll,.earlier";
+const blocked = "input,textarea,select,label,[contenteditable=true],[draggable=true],[role=switch],pre,code,.request,.attachments,.reader,.decision-review,.table-scroll,.earlier";
 const selected = () => !window.getSelection()?.isCollapsed || window.aoWindow?.ime;
 
 function accepts(pane: HTMLElement, target: Element) {
 	if (selected() || target.closest(blocked) || target.closest("dialog") !== pane.closest("dialog")) return false;
+	// Full-screen patches scroll vertically in the reader and horizontally
+	// in the patch. Keep the sheet's pull reachable on a page of just lines.
+	const reader = pane.matches(".sheet-body") ? pane.querySelector(":scope > .diff-reader > .reading") : null;
+	if (target.closest(".patch") && !reader?.contains(target)) return false;
+	if (reader && reader.scrollTop > 0) return false;
 	for (let el: Element | null = target; el && el !== pane; el = el.parentElement) {
 		if (el.scrollTop > 0 || el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)
-			&& !(pane.matches(".changes") && el.matches(".reading"))) return false;
+			&& el !== reader && !(pane.matches(".changes") && el.matches(".reading"))) return false;
 	}
 	return pane.scrollTop <= 0;
 }
