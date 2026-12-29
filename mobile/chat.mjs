@@ -477,6 +477,19 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		return;
 	}
 	const pane = page.getByRole("region", { name: "Conversation" });
+	const jump = button("Jump to latest");
+	const fallback = page.locator(".chat-work");
+	// Folds and editor resizes can restore a saved reading position. Use
+	// the app's jump action to clear it before measuring the live tail.
+	async function followStream() {
+		const writing = pane.getByText("Writing…", { exact: true });
+		await writing.filter({ visible: true }).or(jump).first().waitFor();
+		await settle(page);
+		if (await jump.isVisible()) await jump.tap();
+		await jump.waitFor({ state: "hidden" });
+		await writing.waitFor();
+		await settle(page);
+	}
 	const anchor = () => pane.evaluate(el => {
 		const top = el.getBoundingClientRect().top;
 		const row = [...el.querySelectorAll("[data-anchor]")].find(r => r.getBoundingClientRect().bottom > top);
@@ -496,6 +509,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await unfold();
 	await button("Read the field report").click();
 	await page.locator(".companion").getByText(/Revision 3/).waitFor();
+	await followStream();
 	await checkJump(page, pane, button);
 	await editor.focus();
 	await capture("chat-evidence");
@@ -558,16 +572,10 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await back();
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd)]), [true, "x"]);
 	await editor.fill("Use the bridge and keep the ford marked closed.");
-	await settle(page);
-	// Restoring the editor can leave the stream offscreen with the fallback
-	// already present. Measure the transition from a visible Writing byline.
-	await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
-	await pane.getByText("Writing…", { exact: true }).waitFor();
+	await followStream();
 	const reading = await pane.boundingBox();
 	await pane.evaluate(el => { el.scrollTop = 0; });
-	const jump = button("Jump to latest");
 	await jump.waitFor();
-	const fallback = page.locator(".chat-work");
 	await fallback.getByText("Writing…").waitFor();
 	await reach(jump);
 	const latest = await jump.boundingBox();
@@ -816,7 +824,19 @@ export async function checkQueued({ page, button, before, capture, back }) {
 			[draft, true, draft.length - 1, draft.length]);
 		const strip = await page.locator(".queued-replies").boundingBox();
 		assert.equal(strip.height, 48);
-		assert.equal(strip.y + strip.height, (await page.locator(".reply").boundingBox()).y);
+		// Large text can push the streaming byline above the short IME pane.
+		// Only the Writing fallback may separate the queue from the reply.
+		const line = page.locator(".chat-work");
+		const inline = await pane.getByText("Writing…", { exact: true }).isVisible();
+		assert.equal(await line.count(), Number(!inline));
+		let bottom = strip.y + strip.height;
+		if (!inline) {
+			assert.equal(await line.innerText(), "Writing…");
+			const box = await line.boundingBox();
+			assert.equal(box.y, bottom);
+			bottom += box.height;
+		}
+		assert.equal(bottom, (await page.locator(".reply").boundingBox()).y);
 		console.log("Queue", w, h, "strip", strip.height, "reading", (await pane.boundingBox()).height);
 	}
 	if (before) return;
