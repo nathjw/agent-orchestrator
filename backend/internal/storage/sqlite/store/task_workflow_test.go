@@ -9,8 +9,10 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	"github.com/stretchr/testify/require"
 )
 
 func taskWorkflow(t *testing.T, s *sqlite.Store, id domain.SessionID) domain.TaskWorkflow {
@@ -543,4 +545,43 @@ func TestTaskClosedIgnoresLateReviewerActivity(t *testing.T) {
 	if err != nil || !found || current.ReviewerActivityState != domain.ActivityExited || current.AgentSessionID != "" {
 		t.Fatalf("closed review changed: %+v %v", current, err)
 	}
+}
+
+func TestListPageRecoveryBeforeRecentIdleLeads(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	seedProject(t, s, "lab")
+	rec := sampleRecord("lab")
+	rec.Activity.State = domain.ActivityIdle
+	lead, err := s.CreateSession(ctx, rec)
+	require.NoError(t, err)
+	op, _, err := s.BeginTaskOperation(ctx, lead.ID, "stop", domain.TaskStopAndArchive, "", taskWorkflow(t, s, lead.ID).Revision, rec.CreatedAt)
+	require.NoError(t, err)
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	for range 40 {
+		rec.UpdatedAt = rec.UpdatedAt.Add(time.Minute)
+		rec.CreatedAt = rec.UpdatedAt
+		rec.Activity.LastActivityAt = rec.CreatedAt
+		_, err = s.CreateSession(ctx, rec)
+		require.NoError(t, err)
+	}
+
+	svc := session.NewWithDeps(session.Deps{Store: s})
+	active := true
+	first := func() []domain.SessionID {
+		page, err := svc.ListPage(ctx, session.ListFilter{ProjectID: "lab", Kind: domain.KindWorker, Active: &active, Limit: 40, TaskOrder: true})
+		require.NoError(t, err)
+		require.NotEmpty(t, page.NextCursor)
+		ids := make([]domain.SessionID, len(page.Sessions))
+		for i, row := range page.Sessions {
+			ids[i] = row.ID
+		}
+		return ids
+	}
+	require.NotContains(t, first(), lead.ID)
+	op = advanceTask(t, s, op, domain.TaskOperationRecovery)
+	require.Equal(t, lead.ID, first()[0])
+	advanceTask(t, s, op, domain.TaskOperationStopping)
+	require.NotContains(t, first(), lead.ID)
 }

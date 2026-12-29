@@ -1595,6 +1595,7 @@ func (q *Queries) ListTaskAgentSessions(ctx context.Context, taskParentID sql.Nu
 const listTaskOrderFacts = `-- name: ListTaskOrderFacts :many
 SELECT s.id, s.created_at,
  CAST(EXISTS(SELECT 1 FROM pr p WHERE p.session_id=s.id AND p.pr_state='open')
+ OR EXISTS(SELECT 1 FROM task_operations op WHERE op.task_id=s.id AND op.phase='recovery_required')
  OR (s.task_type='planning' AND EXISTS(SELECT 1 FROM planning_results d WHERE d.task_id=s.id
     AND d.epoch=t.epoch AND d.presentation_only=0 AND (t.delivery_after IS NULL OR d.delivered_at>t.delivery_after)))
  OR EXISTS(SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id=a.conversation_id
