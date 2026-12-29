@@ -15,6 +15,8 @@ export function reviewerHost() {
 			body: "Include trails exactly at the distance limit.", verdict: "changes_requested", status: "delivered", deliveredAt: at },
 		pass, { ...pass, ...supporting, id: "report", parentRunId: pass.id, body: "Distance tests passed.", githubReviewId: "" },
 	];
+	if (sessionStorage.cancelled) pass.status = "cancelled";
+	window.editorLab = { selection: [{ name: "map.png", mimeType: "image/png", id: "map", bytes: 32 }] };
 	window.panel = { reviewerSurface: primary, activeReviewers: [primary, supporting], runs,
 		reviews: [{ prUrl, prNumber: 34, targetSha, status: "up_to_date" }] };
 	window.reviewRequests = [];
@@ -46,7 +48,7 @@ export function reviewerHost() {
 				rawCommand: "node verify.mjs", cwd: "/work", decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }] } :
 				{ inputMode: "form", schema: { type: "object", properties: { path: { title: "Trail", type: "string" } }, required: ["path"] } } });
 		if (host.startsWith("c")) messages[0].text = "Other paired host";
-		return { sessionId, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
+		return { sessionId, reviewWriteGuard: !window.legacy, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
 			mode: "chat", controller: kind ? "busy" : "ready", conversationId: "conversation-" + reviewId,
 			oldestSequence: activities[0]?.sequence ?? 7, latestSequence: 10, hasMoreBefore: window.paged && !before,
 			turns: [turn], messages, activities, capabilities: ["images", "models", "steer", "user_input", "approvals", "interrupt"] };
@@ -96,7 +98,8 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 			if (!before) {
 				const report = await page.evaluate(() => {
 					const pane = document.querySelector(".primary .reading");
-					return { overflow: pane.scrollWidth > pane.clientWidth, header: document.querySelector("header").offsetHeight,
+					const copy = document.querySelector(".member-row .member-copy");
+					return { copy: copy?.offsetHeight, clipped: copy && copy.scrollHeight > copy.clientHeight, overflow: pane.scrollWidth > pane.clientWidth, header: document.querySelector("header").offsetHeight,
 						row: document.querySelector(".member-row")?.offsetHeight, reply: document.querySelector(".reply-line")?.offsetHeight };
 				});
 				console.log(name, width, report);
@@ -104,7 +107,13 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 				if (name === "16-reviewer") {
 					assert.equal(report.reply, 52);
 					assert.equal(await page.locator(".byline time").count(), 2);
-				} else assert.ok(report.row >= 62 && report.row <= 64);
+				} else {
+					// The cancellation note can wrap at the cover width with wider
+					// system fonts. Retain both the minimum and the padding budget.
+					const wraps = name === "15-reviews" && width === 351 && report.copy > 40;
+					assert.ok(!report.clipped && report.row >= 62 && report.row <= (wraps ? Math.min(83, report.copy + 23) : 64));
+					assert.ok(report.row >= report.copy + 21);
+				}
 			}
 		}
 	}
@@ -145,6 +154,24 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 	await record("15-reviews");
 	if (!before) {
 		assert.equal(await button(/Cancelled/).count(), 0);
+		await page.setViewportSize({ width: 351, height: 758 });
+		const cancelled = page.locator(".cancelled-review .member-row");
+		await cancelled.locator("small").evaluate(note => note.style.letterSpacing = "1px");
+		await settle(page);
+		assert.ok(await cancelled.evaluate(row => {
+			const copy = row.querySelector(".member-copy");
+			return copy.offsetHeight > 40 && row.offsetHeight >= copy.offsetHeight + 21 &&
+				row.offsetHeight <= copy.offsetHeight + 23 && copy.scrollHeight === copy.clientHeight;
+		}));
+		await page.evaluate(() => {
+			const { runs } = window.panel;
+			runs.push({ ...runs[1], id: "draft", parentRunId: "second", batchId: "internal",
+				createdAt: "2026-11-01T22:35:00.001Z", body: "Check southern tracks.", verdict: "changes_requested" });
+			window.burstEvents();
+		});
+		await page.getByText(/Independent draft · changes requested/).waitFor();
+		await page.getByText("Check southern tracks.").waitFor();
+		assert.equal(await button(/Codex.*Boundary case.*Approved/).count(), 1);
 		await button(/Codex.*Boundary case/).click();
 		await page.getByText(/Changing the lead/).waitFor();
 		await back();
@@ -158,6 +185,49 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		assert.ok(await page.locator(".primary .reading").evaluate(e => e.scrollWidth <= e.clientWidth));
 		assert.ok(await page.locator(".member-row").evaluateAll(rows => rows.every(e =>
 			e.getBoundingClientRect().height >= 48 && e.getBoundingClientRect().right <= 320)));
+
+		await page.evaluate(() => {
+			window.panel.runs[1].status = "running";
+			window.burstEvents();
+		});
+		await button(/Codex.*Boundary case.*Reviewing/).click();
+		await editor.fill("Keep the southern tracks");
+		await button("Attach images").click();
+		await button(/1 file · map.png/).waitFor();
+		await page.evaluate(() => {
+			sessionStorage.cancelled = "yes";
+			window.panel.runs[1].status = "cancelled";
+			window.burstEvents();
+		});
+		const copy = button(/View phone copy/);
+		await copy.waitFor();
+		assert.equal(await editor.count(), 0);
+		assert.equal(await button(/Send message|Queue message/).count(), 0);
+		await settle(page);
+		await page.reload();
+		await copy.click();
+		assert.equal(await page.getByLabel("Select to copy").inputValue(), "Keep the southern tracks");
+		await page.getByText("map.png", { exact: true }).first().waitFor();
+		await back();
+		await back();
+		await page.locator(".cancelled-review").waitFor();
+		await copy.waitFor();
+		await page.evaluate(() => {
+			const { runs } = window.panel;
+			runs.push({ ...runs[1], id: "workflow-42", batchId: "workflow", createdAt: "2026-11-05T12:00:00Z",
+				status: "complete", body: "Workflow evidence" });
+			window.burstEvents();
+		});
+		await page.getByText("Workflow evidence", { exact: true }).waitFor();
+		assert.equal(await button(/Workflow evidence/).count(), 0);
+		await button(/^Choose view/).click();
+		await button("Team").click();
+		await copy.click();
+		assert.equal(await page.getByLabel("Select to copy").inputValue(), "Keep the southern tracks");
+		await button("Discard phone copy").click();
+		await button("Discard").click();
+		await copy.waitFor({ state: "detached" });
+		assert.ok(await page.evaluate(() => window.reviewRequests.every(r => /^(list|get)/.test(r.op))));
 	}
 }
 
@@ -296,6 +366,12 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	assert.deepEqual(writes.map(r => r.op), ["sendReviewerConversationMessage", "resolveReviewerConversationInput",
 		"resolveReviewerConversationApproval", "interruptReviewerConversationTurn", "setReviewerConversationSettings"]);
 	assert.ok(writes.every(r => r.args.reviewId === "panel-b" && !r.args.sessionId && !r.args.body?.approvalMode));
+	for (const { args } of [writes[0], writes[3], writes[4]]) {
+		assert.equal(args.expectedRunId, "report");
+		assert.equal(args.expectedConversationId, "conversation-panel-b");
+	}
+	assert.equal(writes[3].args.expectedTurnId, "check");
+	assert.equal(writes[3].args.expectedProviderTurnId, "turn");
 	assert.equal(writes[0].args.text, "Can you verify the limit?");
 	assert.equal(writes[1].args.expected.conversationId, "conversation-panel-b");
 	assert.equal(writes[2].args.decisionId, "decline");

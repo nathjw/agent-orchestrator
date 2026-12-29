@@ -71,14 +71,16 @@ export type LaunchBody = Required<Pick<Schema["SpawnSessionRequest"], "prompt" |
 export type StandaloneBody = Pick<LaunchBody, "approvalMode" | "expectedApprovalMode" | "prompt" | "clientRequestId" | "harness" | "useMemories" |
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
+type ReviewWrite<K extends keyof operations, Q = NonNullable<operations[K]["parameters"]["query"]>> =
+	Path<K> & { [P in keyof Q]-?: NonNullable<Q[P]> };
 interface FileWrites {
-	sendReviewerConversationMessage: Path<"sendReviewerConversationMessage"> &
+	sendReviewerConversationMessage: ReviewWrite<"sendReviewerConversationMessage"> &
 		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> &
 		{ images?: { scope: FileScope; ids: string[] } };
-	setReviewerConversationSettings: Path<"setReviewerConversationSettings"> & {
+	setReviewerConversationSettings: ReviewWrite<"setReviewerConversationSettings"> & {
 		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "model" | "reasoningEffort">>;
 	};
-	interruptReviewerConversationTurn: Path<"interruptReviewerConversationTurn">;
+	interruptReviewerConversationTurn: ReviewWrite<"interruptReviewerConversationTurn">;
 	setSessionConversationTurnSettings: Path<"setSessionConversationTurnSettings"> & {
 		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "approvalMode" | "approvalRevision">>;
 	};

@@ -17,6 +17,7 @@ export interface Reviewer {
 	round?: number;
 	role: string;
 	run?: Review;
+	reports: Review[];
 	status: string;
 	unavailable?: string;
 	readOnly?: string;
@@ -35,6 +36,10 @@ export function reviewContext(member: Reviewer) {
 export function reviewTarget(member: Reviewer) {
 	return [member.name, reviewContext(member), member.run && short(member.run.targetSha)].filter(Boolean).join(" · ");
 }
+
+// ReserveWorkflowPass records feedback against a review row without
+// launching a native reviewer. Only native passes own chat destinations.
+export const isWorkflowPass = (run?: Review) => run?.id.startsWith("workflow-");
 
 function label(value: string) {
 	return value.charAt(0).toUpperCase() + value.slice(1).replaceAll("_", " ");
@@ -58,11 +63,12 @@ export function catalogue(lead: Session, data: Catalogue) {
 		if (!runs.has(r.id)) runs.set(r.id, r);
 	}
 	const all = [...runs.values()];
-	const ids = new Set([...surfaces.keys(), ...all.map(r => r.reviewId).filter(Boolean)]);
+	const roots = all.filter(r => !r.parentRunId);
+	const ids = new Set(all.filter(r => !isWorkflowPass(r)).map(r => r.reviewId).filter(Boolean));
 	const members = new Map<string, Reviewer>();
 	const groups = new Map<string, ReviewRound[]>();
 	const unmatched: Reviewer[] = [];
-	function member(id: string, harness: string, run?: Review, round?: number, superseded = false): Reviewer {
+	function member(id: string, harness: string, run?: Review, round?: number, primary?: Review, superseded = false): Reviewer {
 		const surface = surfaces.get(id);
 		const state = data.reviews.find(p => p.prUrl === run?.prUrl);
 		const number = lead.prs.find(p => p.url === run?.prUrl)?.number || state?.prNumber;
@@ -70,24 +76,23 @@ export function catalogue(lead: Session, data: Catalogue) {
 		const role = run ? run.parentRunId ? "Supporting" : "Primary" : "";
 		const pin = JSON.stringify([id, harness, run?.id, run?.createdAt, run?.prUrl, run?.targetSha, run?.batchId, run?.parentRunId]);
 		const invalid = conflicts.has(id) || surface && surface.harness !== harness;
-		const unavailable = invalid ? "Reviewer identity changed" : !id ? "No recorded conversation" :
+		const unavailable = isWorkflowPass(primary) || isWorkflowPass(run) ? "Workflow review" :
+			invalid ? "Reviewer identity changed" : !id ? "No recorded conversation" :
 			surface?.mode === "tui" ? "Terminal only · Use Desktop" : surface && surface.mode !== "chat" ? "Unsupported interface" :
-			run?.status === "cancelled" ? "Cancelled" : undefined;
-		// A later pass reusing the owner on another PR can also move its
-		// live controller. Sibling PRs in the same trigger share that owner.
-		const reused = run && all.some(other => other.reviewId === id && other.prUrl !== run.prUrl &&
-			(!run.batchId || other.batchId !== run.batchId) && Date.parse(other.createdAt) > Date.parse(run.createdAt));
+			run?.status === "cancelled" || primary?.status === "cancelled" ? "Cancelled" : undefined;
+		// A panel's draft reports have their own batch and later timestamps.
+		// Only another parent round can supersede the shared controller.
+		const laterPass = primary && roots.some(other => other.id !== primary.id && other.reviewId === primary.reviewId &&
+			(!primary.batchId || other.batchId !== primary.batchId) && Date.parse(other.createdAt) >= Date.parse(primary.createdAt));
 		const stale = state?.targetSha && state.targetSha !== run?.targetSha;
-		const laterPass = run && all.some(other => other.reviewId === id && other.prUrl === run.prUrl &&
-			Date.parse(other.createdAt) > Date.parse(run.createdAt));
 		const readOnly = unavailable || (!run || !round || !run.targetSha ? "Review revision unverified" :
-			laterPass || reused ? "Superseded review · Shared reviewer history" :
+			laterPass ? "Superseded review · Shared reviewer history" :
 			superseded || stale ? "Superseded review" : !surface ? "Historical review" :
 			surface.controllerError ? "Reviewer unavailable" :
 			!["running", "complete", "delivered"].includes(run.status) ? "Review " + run.status : undefined);
 		const status = !run ? "Awaiting round" : run.status === "running" ? "Reviewing" :
 			label((["complete", "delivered"].includes(run.status) && run.verdict) || run.status || "unknown");
-		const result = { pin, sessionId: lead.id, reviewId: id, name: getAgentIdentity(harness).label || harness,
+		const result: Reviewer = { reports: [], pin, sessionId: lead.id, reviewId: id, name: getAgentIdentity(harness).label || harness,
 			harness, pr, role, round, status, run, unavailable, readOnly };
 		members.set(pin, result);
 		return result;
@@ -100,13 +105,15 @@ export function catalogue(lead: Session, data: Catalogue) {
 		const used = new Set<string>();
 		groups.set(url, passes.map(({ primary, supporting }, index) => {
 			const number = passes.length - index;
-			const seen = new Set<string>();
 			const rows: Reviewer[] = [];
 			for (const r of [primary, ...supporting]) {
 				joined.add(r.id);
-				if (r.reviewId && seen.has(r.reviewId)) continue;
-				seen.add(r.reviewId);
-				rows.push(member(r.reviewId, r.harness, r, number, used.has(r.reviewId) || newer && r.status !== "running"));
+				const owner = r.reviewId && rows.find(row => row.reviewId === r.reviewId);
+				if (owner) {
+					owner.reports.push(r);
+					continue;
+				}
+				rows.push(member(r.reviewId, r.harness, r, number, primary, used.has(r.reviewId) || newer && r.status !== "running"));
 				used.add(r.reviewId);
 			}
 			if (primary.status !== "cancelled") newer = true;
@@ -114,8 +121,10 @@ export function catalogue(lead: Session, data: Catalogue) {
 		}));
 	}
 	for (const r of all) if (!joined.has(r.id)) unmatched.push(member(r.reviewId, r.harness, r));
-	for (const s of surfaces.values()) if (!all.some(r => r.reviewId === s.reviewId))
+	for (const s of surfaces.values()) if (!all.some(r => r.reviewId === s.reviewId)) {
+		ids.add(s.reviewId);
 		unmatched.push(member(s.reviewId, s.harness));
+	}
 	// Same-harness panel slots are separate even if the provider labels match.
 	for (const rows of [unmatched, ...[...groups.values()].flat().map(p => p.members)]) {
 		const names = new Map<string, Reviewer[]>();

@@ -280,7 +280,12 @@ function checkAccess(row: Session, lead = false) {
 }
 
 export const reviewInstance = (lead: Session, reviewer: Reviewer) => JSON.stringify([instance(lead), reviewer.pin]);
-export const reviewerLive = (chat: Conversation) => !!chat.conversationId &&
+export function reviewWriteTarget(reviewer: Reviewer, chat: Conversation) {
+	if (!reviewer.run || chat.reviewId !== reviewer.reviewId || !chat.reviewWriteGuard || !chat.conversationId) throw new ChatChanged("recipient");
+	return { reviewId: reviewer.reviewId, expectedRunId: reviewer.run.id, expectedConversationId: chat.conversationId };
+}
+
+export const reviewerLive = (chat: Conversation) => !!chat.reviewId && !!chat.reviewWriteGuard && !!chat.conversationId &&
 	(chat.controller === "ready" || chat.controller === "busy") && acceptsMessages(chat);
 
 export async function checkDestination(api: PairedClient, scope: ChatScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session, expectedRow?: Session) {

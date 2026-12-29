@@ -387,6 +387,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await page.getByLabel("Dark").check();
 	await back();
 	await page.emulateMedia({ reducedMotion: null });
+	// Back restores the chat's reading anchor during layout.
+	await settle(page);
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop < 2));
 }
 

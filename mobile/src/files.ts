@@ -3,7 +3,7 @@ import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend
 import type { Reviewer } from "./reviewers";
 import type { NativePort } from "./bridge";
 import { HostError, type WriteGuard, type Session, type FileScope, type PairedClient, type Conversation } from "./client";
-import { acceptsMessages, chatWrite, ChatChanged, checkDestination, checkQuote, recorded, type DraftQuote } from "./conversation";
+import { acceptsMessages, chatWrite, ChatChanged, checkDestination, reviewWriteTarget, checkQuote, recorded, type DraftQuote } from "./conversation";
 
 declare global {
 	interface Window { aoDocuments?: NativePort }
@@ -109,7 +109,7 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 			if (recorded(current, requestId)) return { notice: "Message recorded" };
 			if (files.length && !current.capabilities?.includes("images")) throw new ChatChanged("access");
 			const { body } = await api.write("sendReviewerConversationMessage", {
-				reviewId: reviewer.reviewId, text: prompt, clientMessageId: requestId,
+				...reviewWriteTarget(reviewer, current), text: prompt, clientMessageId: requestId,
 				images: selected.length ? { scope, ids: selected.map(f => f.id) } : undefined,
 			}, guard, signal, input.dispatched);
 			return receipt(body);

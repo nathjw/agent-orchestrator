@@ -279,6 +279,18 @@ internal class Operation private constructor(
         fun from(origin: HttpUrl, name: String, args: Map<*, *>, host: String = "", files: Documents? = null): Operation {
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
+            fun reviewerWrite(action: String, vararg payload: String): HttpUrl {
+                val keys = mutableListOf("expectedRunId", "expectedConversationId")
+                if (action == "interrupt") keys.addAll(listOf("expectedTurnId", "expectedProviderTurnId"))
+                fields("reviewId", *keys.toTypedArray(), *payload)
+                val url = route("reviews/${args.identifier("reviewId")}/conversation/$action").newBuilder()
+                for (key in keys) {
+                    val value = args.text(key)
+                    require(value.isNotBlank() && value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
+                    url.addQueryParameter(key, value)
+                }
+                return url.build()
+            }
             fun queue() = "projects/${args.identifier("projectId")}/work-queue"
             fun item() = "${queue()}/items/${args.identifier("itemId")}"
             return when (name) {
@@ -598,28 +610,25 @@ internal class Operation private constructor(
                     // Reviewer history includes tool output without a separate outputLimit.
                     Operation(url.build(), largeRead = true)
                 }
-                "listReviewerConversationModels", "interruptReviewerConversationTurn" -> {
+                "listReviewerConversationModels" -> {
                     fields("reviewId")
-                    val base = "reviews/${args.identifier("reviewId")}/conversation"
-                    if (name == "listReviewerConversationModels") Operation(route("$base/models"))
-                    else Operation(route("$base/interrupt"), "", noContent = true)
+                    Operation(route("reviews/${args.identifier("reviewId")}/conversation/models"))
                 }
+                "interruptReviewerConversationTurn" -> Operation(reviewerWrite("interrupt"), "", noContent = true)
                 "setReviewerConversationSettings" -> {
-                    fields("reviewId", "body")
+                    val url = reviewerWrite("settings", "body")
                     val body = args["body"] as Map<*, *>
                     require(body.keys == setOf("model", "reasoningEffort"))
                     for (key in listOf("model", "reasoningEffort")) {
                         val value = body.text(key)
                         require(value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
                     }
-                    Operation(route("reviews/${args.identifier("reviewId")}/conversation/settings"),
-                        post = json.toJson(body), patchSettings = true)
+                    Operation(url, post = json.toJson(body), patchSettings = true)
                 }
                 "sendReviewerConversationMessage" -> {
-                    if ("images" in args) fields("reviewId", "clientMessageId", "text", "images")
-                    else fields("reviewId", "clientMessageId", "text")
+                    val url = if ("images" in args) reviewerWrite("messages", "clientMessageId", "text", "images")
+                        else reviewerWrite("messages", "clientMessageId", "text")
                     val owner = args.identifier("reviewId")
-                    val url = route("reviews/$owner/conversation/messages")
                     val text = args.text("text")
                     require(text.toByteArray().size <= 102400 && (text.isNotBlank() || "images" in args))
                     val id = args.text("clientMessageId")

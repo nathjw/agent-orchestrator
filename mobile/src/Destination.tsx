@@ -17,7 +17,7 @@ import { useTaskRead } from "./taskReview";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { QueueEditor } from "./QueueEditor";
 import { useEvidence, type Artifact } from "./Evidence";
-import { ReviewerLine } from "./ReviewerRows";
+import { ReviewCopies, ReviewerLine } from "./ReviewerRows";
 import { reviewsApply, useReviews } from "./reviewers";
 import { Team } from "./Team";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
@@ -356,9 +356,10 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			{fullView && reviewer && !reviewer.unavailable ? <>
 				<ReviewerLine member={reviewer} />
 				<Chat key={reviewer.pin} reviewer={reviewer} lead={lead} row={lead} client={client} nav={nav}
-					handle={host.handle} stale={!query.verified || !reviews.verified}
+					recovery={<ReviewCopies lead={lead} member={reviewer} />} handle={host.handle} stale={!query.verified || !reviews.verified}
 					refreshTask={() => Promise.all([query.refreshIfIdle(), reviews.refreshIfIdle()])} />
 			</> : !reviews.loading && <p role="status">{reviewer && reviewer.unavailable || "This review is unavailable. Return to the original round."}</p>}
+			{fullView && reviewer && reviewer.unavailable && <ReviewCopies lead={lead} member={reviewer} />}
 			{reviews.error && <button className="ghost" onClick={reviews.refresh}>Retry reviewers</button>}
 		</PortalSheets.Provider> : fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />

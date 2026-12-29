@@ -21,15 +21,21 @@ class OperationTest {
         assertEquals(base, read.url.encodedPath)
         assertEquals("limit=4&beforeSequence=22", read.url.query)
         assertTrue(read.largeRead)
-        val send = """{"reviewId":"panel-b","text":"Which trail?","clientMessageId":"once"}"""
+        val pass = """"reviewId":"panel-b","expectedRunId":"run-b","expectedConversationId":"panel-thread""""
+        val send = """{$pass,"text":"Which trail?","clientMessageId":"once"}"""
         val message = operation("sendReviewerConversationMessage", send)
         assertEquals("$base/messages", message.url.encodedPath)
         assertFalse(message.post!!.contains("reviewId"))
-        val model = """{"reviewId":"panel-b","body":{"model":"river","reasoningEffort":"high"}}"""
+        assertEquals("expectedRunId=run-b&expectedConversationId=panel-thread", message.url.query)
+        val model = """{$pass,"body":{"model":"river","reasoningEffort":"high"}}"""
         assertEquals("$base/models", operation("listReviewerConversationModels", owner).url.encodedPath)
         assertTrue(operation("setReviewerConversationSettings", model).patchSettings)
         assertEquals("$base/settings", operation("setReviewerConversationSettings", model).url.encodedPath)
-        val interrupt = operation("interruptReviewerConversationTurn", owner)
+        assertEquals(message.url.query, operation("setReviewerConversationSettings", model).url.query)
+        val stop = """{$pass,"expectedTurnId":"active","expectedProviderTurnId":"turn:1&x=y"}"""
+        val interrupt = operation("interruptReviewerConversationTurn", stop)
+        assertEquals("turn:1&x=y", interrupt.url.queryParameter("expectedProviderTurnId"))
+        assertEquals(4, interrupt.url.querySize)
         assertEquals("$base/interrupt", interrupt.url.encodedPath)
         assertTrue(interrupt.noContent)
         val target = """"reviewId":"panel-b","requestId":"0","expected":{"conversationId":"c","activityId":"a","revision":0}"""
@@ -40,7 +46,7 @@ class OperationTest {
         for ((name, good) in listOf("getReviewerConversation" to owner, "sendReviewerConversationMessage" to send,
             "setReviewerConversationSettings" to model, "listReviewerConversationModels" to owner,
             "resolveReviewerConversationApproval" to decision, "resolveReviewerConversationInput" to input,
-            "interruptReviewerConversationTurn" to owner)) {
+            "interruptReviewerConversationTurn" to stop)) {
             for (bad in listOf(good.replace("reviewId", "sessionId"), good.replace("panel-b", "../lead"),
                 good.dropLast(1) + ""","url":"https://example.invalid"}""")) {
                 assertThrows(Exception::class.java) { operation(name, bad) }
@@ -50,6 +56,12 @@ class OperationTest {
             "getReviewerConversation" to """{"reviewId":"a","limit":25}""",
             "getReviewerConversation" to """{"reviewId":"a","outputLimit":1}""",
             "getReviewerConversation" to """{"reviewId":"a","beforeSequence":0}""",
+            "interruptReviewerConversationTurn" to owner,
+            "interruptReviewerConversationTurn" to stop.replace("active", " "),
+            "interruptReviewerConversationTurn" to stop.replace("expectedProviderTurnId", "provider"),
+            "sendReviewerConversationMessage" to send.replace("run-b", ""),
+            "sendReviewerConversationMessage" to send.replace("expectedRunId", "runId"),
+            "setReviewerConversationSettings" to model.replace("panel-thread", "x".repeat(513)),
             "sendReviewerConversationMessage" to send.replace("once", ""),
             "sendReviewerConversationMessage" to send.replace("Which trail?", "x".repeat(102401)),
             "sendReviewerConversationMessage" to send.dropLast(1) + ""","attachments":[]}""",

@@ -89,3 +89,29 @@ it("keeps reviewer attachments within the inline image contract", () => {
 	expect(() => checkLimits([{ ...file, mimeType: "text/plain" }], true)).toThrow("IMAGES");
 	expect(() => checkLimits([file, file, file], true)).toThrow("IMAGES");
 });
+
+it("keeps a live two-PR primary writable and preserves the later draft alongside synthesis", () => {
+	const sibling = { ...pass, prUrl: "second", id: "second", targetSha: "sha2" };
+	const draft = { ...pass, parentRunId: pass.id, id: "first-draft", batchId: "draft",
+		createdAt: "2026-10-02T00:00:00.001Z", verdict: "changes_requested", body: "Missing test" };
+	const second = { ...draft, prUrl: sibling.prUrl, targetSha: sibling.targetSha, id: "second-draft" };
+	const result = catalogue(lead, data([second, draft, sibling, pass]));
+	for (const run of [pass, sibling]) {
+		const { members } = result.groups.get(run.prUrl)![0];
+		expect(members).toHaveLength(1);
+		expect(members[0].readOnly).toBeUndefined();
+		expect(members[0].run).toEqual(run);
+		expect(members[0].reports).toEqual([run === pass ? draft : second]);
+	}
+});
+
+it("retains workflow evidence without routing reservations to the native reviewer on that row", () => {
+	const reservation = { ...pass, id: "workflow-42", batchId: "workflow", createdAt: "2026-10-03", body: "Workflow findings" };
+	const result = catalogue(lead, data([reservation, pass]));
+	const [workflow, history] = result.groups.get("pr")!;
+	expect(workflow.members[0].run?.body).toBe("Workflow findings");
+	expect(workflow.members[0].unavailable).toMatch(/Workflow/);
+	expect(history.members[0].unavailable).toBeUndefined();
+	expect(history.members[0].readOnly).toBeTruthy();
+	expect(catalogue(lead, data([reservation])).count).toBe(0);
+});

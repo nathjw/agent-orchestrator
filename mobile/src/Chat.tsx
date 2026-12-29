@@ -15,7 +15,7 @@ import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { reviewTarget, type Reviewer } from "./reviewers";
-import { reviewInstance, reviewerLive, type ChatScope, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
+import { reviewInstance, reviewerLive, type ChatScope, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -140,7 +140,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
 	const readiness = useWriteState(client);
 	const reviewReason = reviewer && (reviewer.readOnly || restriction(lead) ||
-		(lead.statusReadiness !== "ready" ? "Task state unverified" : !reviewerLive(chat) ?
+		(lead.statusReadiness !== "ready" ? "Task state unverified" :
+			!chat.reviewWriteGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" : !reviewerLive(chat) ?
 			chat.controller === "stopped" ? "Reviewer stopped" : "Reviewer not accepting messages" : undefined));
 	const closed = reviewer ? !!reviewReason : !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
 	const eligible = !closed && !stale && readiness !== "offline";
@@ -211,8 +212,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		report("");
 		let dispatched = false;
 		try {
-			// Android interrupt carries only the owner ID. Never retarget a confirmation
-			// to whichever turn happens to be running when a bridge slot opens.
+			// A new turn can start while we wait for a bridge slot.
 			await chatWrite(client, scope, lead, controller.signal, guard, reviewer ? "interruptReviewerConversationTurn" : "interruptSessionConversationTurn", async checked => {
 				const latest = await checkDestination(client, scope, controller.signal, chat, lead, row);
 				const active = activeTurn(latest);
@@ -225,8 +225,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 					stop(confirm.turn);
 				};
 				if (reviewer) {
-					if (!latest.capabilities?.includes("interrupt")) throw new Error();
-					await client.write("interruptReviewerConversationTurn", { reviewId: reviewer.reviewId }, checked, controller.signal, sent);
+					if (!confirm.provider || !latest.capabilities?.includes("interrupt")) throw new Error();
+					await client.write("interruptReviewerConversationTurn", {
+						...reviewWriteTarget(reviewer, latest), expectedTurnId: confirm.turn, expectedProviderTurnId: confirm.provider,
+					}, checked, controller.signal, sent);
 				} else await client.write("interruptSessionConversationTurn", { sessionId: row.id }, checked, controller.signal, sent);
 				acknowledge(confirm.turn);
 			});
@@ -268,7 +270,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
 	const name = reviewer?.name || agent(row);
-	const canInterrupt = turn && !closed && (!reviewer || chat.capabilities?.includes("interrupt"));
+	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
 	const interruptPending = locked || posting;
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
@@ -432,7 +434,7 @@ export function Chat(props: Props) {
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
 			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
 		{query.error && !terminal && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
-		{query.error && !chat && props.recovery}
+		{(query.error || absent) && !chat && props.recovery}
 		{(!chat || changed || missing) && <Pull name="conversation" read={read} />}
 		{chat && <>
 			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}

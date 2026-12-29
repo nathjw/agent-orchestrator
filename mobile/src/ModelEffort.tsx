@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { distinctRouteLabels } from "../../frontend/src/renderer/lib/model-labels";
 import { groupBy } from "../../frontend/src/renderer/lib/workflow-activity";
 import { HostError, type Conversation, type ModelEffort, type PairedClient, type Session } from "./client";
-import { type ChatScope, acceptsMessages, chatWrite, checkDestination } from "./conversation";
+import { type ChatScope, acceptsMessages, chatWrite, checkDestination, reviewWriteTarget } from "./conversation";
 import { SlidersHorizontal, Check } from "lucide-react";
 import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
@@ -166,7 +166,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 					if (fresh.revision !== view.revision) throw new Error();
 					const { model, reasoningEffort } = selection;
 					await client.write("setReviewerConversationSettings", {
-						reviewId: reviewer.reviewId, body: { model, reasoningEffort },
+						...reviewWriteTarget(reviewer, latest), body: { model, reasoningEffort },
 					}, checkedGuard, signal, sent);
 					return read(client, signal);
 				}

@@ -46,7 +46,7 @@ class ViewStore {
 	private deferred = false;
 	private notify = () => { for (const listener of this.listeners) listener(); };
 
-	constructor(private handle: string, session: DraftSession, private port: NativePort) {
+	constructor(readonly handle: string, session: DraftSession, private port: NativePort) {
 		this.drafts = new DraftStore(session, () => this.snapshot(), this.notify, () => {
 			if (!this.deferred) return;
 			this.deferred = false;
@@ -204,6 +204,21 @@ export function useActivityMarks(project: string) {
 	const id = key(scope, "seen");
 	useLayoutEffect(() => store.activateMarks(id), [store, id]);
 	return useView<Record<string, string>>(scope, "seen", {});
+}
+
+// A stopped review may have no readable transcript. Enumerate only this
+// pass's draft versions, without copying the draft into the navigation state.
+export function useReviewCopies(project: string, instance: string, agent: string) {
+	const store = useStore();
+	const prefix = JSON.stringify([project, instance, agent, "review/reply"]).slice(0, -1) + ",";
+	const saved = useSyncExternalStore(store.subscribe, () => {
+		const versions = new Set<string>();
+		for (const id of store.drafts.values.keys()) {
+			if (id.startsWith(prefix)) versions.add(JSON.parse(id)[4]);
+		}
+		return JSON.stringify([...versions]);
+	});
+	return { handle: store.handle, versions: JSON.parse(saved) as string[] };
 }
 
 export function useClearView() {

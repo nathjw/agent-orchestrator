@@ -144,6 +144,7 @@ class DocumentsTest {
             val note = files.import(review, "map.txt", "text/plain", "note".byteInputStream(), Work())
             fun send(id: String, target: Map<String, String> = address, host: String = "a") =
                 Operation.from(url, "sendReviewerConversationMessage", mapOf("reviewId" to "panel-b",
+                    "expectedRunId" to "run-b", "expectedConversationId" to "panel-thread",
                     "clientMessageId" to "once", "text" to "", "images" to mapOf("scope" to target, "ids" to listOf(id))),
                     host, files)
             val op = send(image.id)

@@ -82,6 +82,10 @@ export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
 				<div className="review-panel">
 					{members.map(member => <ReviewerRow key={member.pin} {...{ member, nav, lead }} findings panel={members.length > 1} />)}
 				</div>
+				{members.map(member => member.reports.map(report => <div className="vote" key={report.id}>
+					<strong>{member.name} · {member.role === "Primary" ? "Independent draft" : "Report"} · {words(report.verdict || report.status)}</strong>
+					{report.body && <p>{report.body}</p>}
+				</div>))}
 				{current.primary === primary && <details className="publication">
 					<summary className="review-disclosure"><Send />Publication and delivery<ChevronRight /></summary>
 					{state && <strong>AO review · {words(state.status)}</strong>}

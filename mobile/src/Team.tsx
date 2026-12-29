@@ -7,7 +7,7 @@ import type { Navigation } from "./Shell";
 import { useRefreshRead } from "./Pull";
 import { History } from "lucide-react";
 import { ReviewerRow } from "./ReviewerRows";
-import type { Reviewer, useReviews } from "./reviewers";
+import { isWorkflowPass, type Reviewer, type useReviews } from "./reviewers";
 import { useView } from "./Workspace";
 import { QueryState } from "./TaskList";
 
@@ -96,8 +96,10 @@ export function Team({ agents, reviews, ...props }: Props & { agents: Session[];
 			work={work.value?.filter(w => w.targetSessionId === row.id) ?? []}
 			reports={reports.value?.filter(r => r.sessionId === row.id) ?? []} />)}</div>
 		{reviews && <QueryState query={reviews} name="reviewers" />}
-		{reviews?.value && [...reviews.value.groups].map(([url, rounds]) => {
+		{reviews?.value && [...reviews.value.groups].map(([url, passes]) => {
+			const rounds = passes.filter(pass => !isWorkflowPass(pass.primary));
 			const latest = rounds[0];
+			if (!latest) return null;
 			const current = rounds.find(r => r.primary.status !== "cancelled");
 			const visible = rounds.filter(r => r === latest || r === current || r.members.some(m => m.run?.status === "running"));
 			const past = rounds.filter(r => !visible.includes(r));
@@ -114,7 +116,7 @@ export function Team({ agents, reviews, ...props }: Props & { agents: Session[];
 		})}
 		{!!reviews?.value?.unmatched.length && <><h3>Reviewers · Round unavailable</h3>
 			<div className="review-panel">{reviews.value.unmatched.map(row)}</div></>}
-		{reviews?.verified && !reviews.value?.members.size && <small>No recorded reviewers.</small>}
+		{reviews?.verified && !reviews.value?.count && <small>No recorded reviewers.</small>}
 		{viewer}
 	</>;
 }
