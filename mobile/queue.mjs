@@ -1,6 +1,6 @@
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
-import { settle } from "./screen-space.mjs";
+import { checkDialogAncestors, settle } from "./screen-space.mjs";
 
 // Isolated data port for the production bundle. No credentials or daemon.
 export function queueHost({ editor, management }) {
@@ -296,14 +296,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button("More").click();
 	await button("Stop queue").click();
 	await page.getByRole("dialog").getByText(/Review survey 959 · river-199/).waitFor();
-	// WebView 124 crashes opening a top-layer dialog inside the queue's
-	// inline-size container. Keep confirmations outside the responsive list.
-	assert.ok(await page.getByRole("dialog").evaluate(dialog => {
-		for (let el = dialog.parentElement; el; el = el.parentElement) {
-			if (getComputedStyle(el).containerType !== "normal") return false;
-		}
-		return true;
-	}));
+	await checkDialogAncestors(page.getByRole("dialog"));
 	await capture("queue-stop");
 	await page.getByRole("dialog").getByRole("button", { name: "Stop queue" }).click();
 	await page.getByText("Stopping", { exact: true }).first().waitFor();

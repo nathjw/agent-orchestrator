@@ -4,7 +4,7 @@ import type { PairedClient, Session } from "./client";
 import { instance } from "./discovery";
 import { artifactReference, useEvidence } from "./Evidence";
 import { Markdown, markdownPreview } from "./Markdown";
-import { Sheet } from "./Surface";
+import { PortalSheets, Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 
 function FullText({ scope, text, client }: { scope: Scope; text: string; client?: PairedClient }) {
@@ -20,10 +20,12 @@ function FullText({ scope, text, client }: { scope: Scope; text: string; client?
 	}, [handle]);
 	return <>
 		<article className="document"><Markdown text={text} open={visit} /></article>
-		{viewer}
-		{link && <Sheet title="Link destination" small close={() => inspect("")}>
-			<label>Address · select to copy<textarea readOnly value={link} onFocus={e => e.target.select()} /></label>
-		</Sheet>}
+		<PortalSheets.Provider value={{}}>
+			{viewer}
+			{link && <Sheet title="Link destination" small close={() => inspect("")}>
+				<label>Address · select to copy<textarea readOnly value={link} onFocus={e => e.target.select()} /></label>
+			</Sheet>}
+		</PortalSheets.Provider>
 	</>;
 }
 

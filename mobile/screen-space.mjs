@@ -7,6 +7,16 @@ export async function settle(page) {
 	});
 }
 
+// WebView 124 can crash when showModal runs inside a size container.
+export async function checkDialogAncestors(dialog) {
+	assert.ok(await dialog.evaluate(node => {
+		for (let el = node.parentElement; el; el = el.parentElement) {
+			if (getComputedStyle(el).containerType !== "normal") return false;
+		}
+		return true;
+	}), "Dialog must open outside size containers");
+}
+
 // The WebView is already inset by WindowGeometry. Work in CSS pixels, inside
 // the viewport and every clipping ancestor's client box. Never sum panes.
 async function inspect(el, { label, marker }) {

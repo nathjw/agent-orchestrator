@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { checkDisclosure } from "./review-layout.mjs";
-import { reach, settle } from "./screen-space.mjs";
+import { checkDialogAncestors, reach, settle } from "./screen-space.mjs";
 
 const review = `**Boundary case covered.** Trails exactly at the distance limit stay in the results.
 
@@ -105,7 +105,7 @@ export function reviewerHost() {
 		if (handled) return true;
 		Object.assign(task, { harness: "codex", prs: [{ url: prUrl, number: 34, state: "merged", review: "approved" }] });
 		if (window.dedicated) Object.assign(task, { taskType: "pr_review", prs: [] });
-		if (op === "getSession") return respond({ session: task });
+		if (op === "getSession" && args.sessionId === sessionId) return respond({ session: task });
 		return false;
 	};
 }
@@ -202,7 +202,9 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		await page.evaluate(() => {
 			const { runs } = window.panel;
 			runs.push({ ...runs[1], id: "draft", parentRunId: "second", batchId: "internal",
-				createdAt: "2026-11-01T22:35:00.001Z", body: "Check southern tracks.\n\n[Map](https://example.org/trails) · [Bad](javascript:alert(1))\n\n<img src=x>", verdict: "changes_requested" });
+				createdAt: "2026-11-01T22:35:00.001Z", verdict: "changes_requested",
+				body: "Check southern tracks.\n\n[Map](https://example.org/trails) · [Bad](javascript:alert(1))\n\n" +
+					"[Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)\n\n<img src=x>" });
 			window.burstEvents();
 		});
 		await page.getByText(/Independent draft · changes requested/).waitFor();
@@ -212,11 +214,17 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		await draft.getByRole("button", { name: "Read full review" }).press("Enter");
 		assert.equal(await button("Collapse review").count(), 2);
 		assert.equal(await draft.locator("img, a").count(), 0);
-		assert.equal(await draft.locator(".document-link").count(), 1);
+		assert.equal(await draft.locator(".document-link").count(), 2);
 		const reads = () => page.evaluate(() => window.reviewRequests.filter(r => r.op === "getReviewerConversation").length);
 		const count = await reads();
 		await button("Map").tap();
 		assert.equal(await page.getByLabel("Address · select to copy").inputValue(), "https://example.org/trails");
+		await checkDialogAncestors(page.getByRole("dialog", { name: "Link destination" }));
+		await back();
+		await button("Field report").tap();
+		const file = page.getByRole("dialog", { name: /Field report.md/ });
+		await file.getByText(/Revision 3/).waitFor();
+		await checkDialogAncestors(file);
 		await back();
 		assert.equal(await reads(), count);
 		await draft.getByRole("button", { name: "Collapse review" }).click();
