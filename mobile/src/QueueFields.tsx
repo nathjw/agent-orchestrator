@@ -58,7 +58,7 @@ export function queueSections({ form, view, change, scope, item, options, client
 				.filter(Boolean).join(" · "),
 			fields: <TaskFields {...controls} /> },
 		{ name: "Agent", summary: getAgentIdentity(settings.worker || options?.defaults.worker || "Project default").label + " · " + model,
-			detail: [selected?.effort || settings.effort || selected?.model?.defaultEffort,
+			detail: [settings.effort || selected?.model?.defaultEffort || "Default effort",
 				reselect ? "Choose approval policy" : rolePolicy(harness, leadValue).summary, leadMemories(q),
 				settings.budget ? "$" + settings.budget + " USD" : "Unlimited"].filter(Boolean).join(" · "),
 			fields: <>
