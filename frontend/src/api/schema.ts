@@ -2919,6 +2919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reviews/{reviewId}/conversation/section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one section of a stored timeline entry */
+        get: operations["getReviewerConversationSection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reviews/{reviewId}/conversation/settings": {
         parameters: {
             query?: never;
@@ -3617,6 +3634,23 @@ export interface paths {
         put?: never;
         /** Rewrite the durable queue order for undispatched turns */
         post: operations["reorderQueuedSessionConversationTurns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/conversation/section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one section of a stored timeline entry */
+        get: operations["getSessionConversationSection"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7055,6 +7089,20 @@ export interface components {
         ControllersArchiveCompletedSessionRequest: {
             projectId: string;
         };
+        ControllersConversationBodyRef: {
+            bytes: number;
+            /** @enum {string} */
+            format: "markdown" | "output" | "details";
+            partial: boolean;
+            token: string;
+            truncated: boolean;
+        };
+        ControllersConversationSectionResponse: {
+            next: number;
+            offset: number;
+            text: string;
+            token: string;
+        };
         ControllersConversationTurnArtifactResponse: {
             path: string;
             /** @enum {string} */
@@ -7501,8 +7549,10 @@ export interface components {
         ConversationActivityResponse: {
             /** @enum {string} */
             activityKind: "command" | "file_change" | "plan" | "reasoning" | "approval" | "usage" | "error" | "system" | "mcp_tool" | "auto_review" | "user_input" | "ao_action";
+            bodyRef?: components["schemas"]["ControllersConversationBodyRef"];
             content?: components["schemas"]["ConversationContentSummaryResponse"][];
             createdAt: string;
+            desktopDetails?: boolean;
             detail?: {
                 [key: string]: unknown;
             };
@@ -7683,10 +7733,12 @@ export interface components {
         };
         ConversationMessageResponse: {
             authoredByUser?: boolean;
+            bodyRef?: components["schemas"]["ControllersConversationBodyRef"];
             clientMessageId?: string;
             content?: components["schemas"]["ConversationContentSummaryResponse"][];
             continuation?: boolean;
             createdAt: string;
+            desktopDetails?: boolean;
             editAvailable: boolean;
             id: string;
             /** @enum {string} */
@@ -7806,6 +7858,7 @@ export interface components {
             /** @enum {string} */
             controller: "connecting" | "ready" | "busy" | "recovering" | "hibernated" | "stopped";
             conversationId: string;
+            desktopDetails?: boolean;
             goal?: components["schemas"]["ConversationGoal"];
             harness?: string;
             hasMoreBefore: boolean;
@@ -7813,6 +7866,7 @@ export interface components {
             latestSequence: number;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];
             messages: components["schemas"]["ConversationMessageResponse"][];
+            mobilePage?: boolean;
             /** @enum {string} */
             mode: "chat" | "tui";
             modelReroute?: components["schemas"]["ConversationModelReroutePayload"];
@@ -22999,6 +23053,8 @@ export interface operations {
     getReviewerConversation: {
         parameters: {
             query?: {
+                /** @description Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit. */
+                mobilePage?: null | boolean;
                 /** @description Read items older than this conversation sequence. Omit for the newest page. */
                 beforeSequence?: null | number;
                 /** @description Maximum messages to return; tool activity between them comes along without counting. Defaults to 200. */
@@ -23444,6 +23500,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationModelsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getReviewerConversationSection: {
+        parameters: {
+            query: {
+                /** @description Sequence carrying this body reference. */
+                sequence: number;
+                /** @description Opaque body reference from a mobile page. */
+                token: string;
+                /** @description UTF-8 byte offset, initially zero. */
+                offset: number;
+            };
+            header?: never;
+            path: {
+                /** @description Reviewer conversation identifier. */
+                reviewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersConversationSectionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
                 };
             };
             /** @description Not Found */
@@ -25419,6 +25550,8 @@ export interface operations {
     getSessionConversation: {
         parameters: {
             query?: {
+                /** @description Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit. */
+                mobilePage?: null | boolean;
                 /** @description Return guidance receipts and attachment summaries without embedded attachments or provider replay input. */
                 steerSummaries?: null | boolean;
                 /** @description Read items older than this conversation sequence. Omit for the newest page. */
@@ -26363,6 +26496,81 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionConversationSection: {
+        parameters: {
+            query: {
+                /** @description Sequence carrying this body reference. */
+                sequence: number;
+                /** @description Opaque body reference from a mobile page. */
+                token: string;
+                /** @description UTF-8 byte offset, initially zero. */
+                offset: number;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersConversationSectionResponse"];
+                };
             };
             /** @description Bad Request */
             400: {

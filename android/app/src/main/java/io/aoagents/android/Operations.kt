@@ -609,11 +609,24 @@ internal class Operation private constructor(
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"),
                         post = json.toJson(body), patchSettings = true)
                 }
+                "getSessionConversationSection", "getReviewerConversationSection" -> {
+                    val review = name == "getReviewerConversationSection"
+                    val owner = if (review) "reviewId" else "sessionId"
+                    fields(owner, "sequence", "token", "offset")
+                    val token = args.text("token")
+                    require(Regex("[a-f0-9]{64}").matches(token))
+                    val routeOwner = if (review) "reviews" else "sessions"
+                    Operation(route("$routeOwner/${args.identifier(owner)}/conversation/section").newBuilder()
+                        .addQueryParameter("sequence", args.positive("sequence").toString())
+                        .addQueryParameter("token", token)
+                        .addQueryParameter("offset", args.integer("offset", 0.0).toString()).build())
+                }
                 "getReviewerConversation" -> {
                     require(args.keys.all { it in setOf("reviewId", "beforeSequence", "limit") })
                     val limit = if ("limit" in args) args.positive("limit") else 12L
                     require(limit <= 24)
                     val url = route("reviews/${args.identifier("reviewId")}/conversation").newBuilder()
+                        .addQueryParameter("mobilePage", "true")
                         .addQueryParameter("limit", limit.toString())
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     // Reviewer history includes tool output without a separate outputLimit.
@@ -670,6 +683,7 @@ internal class Operation private constructor(
                     val limit = if ("limit" in args) args.positive("limit") else 12L
                     require(limit <= 24)
                     val url = route("sessions/${args.identifier("sessionId")}/conversation").newBuilder()
+                        .addQueryParameter("mobilePage", "true")
                         .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
                         .addQueryParameter("steerSummaries", "true")
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())

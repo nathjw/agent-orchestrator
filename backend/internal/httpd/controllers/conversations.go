@@ -134,6 +134,8 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/conversation/section", c.section)
+	r.Get("/reviews/{reviewId}/conversation/section", c.section)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
 	r.Post("/sessions/{sessionId}/conversation/inputs/{requestId}/resolve", c.resolveInput)
@@ -333,9 +335,13 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationSnapshotResponse(snapshot)
+	response := conversationPageResponse(snapshot, r.URL.Query().Get("mobilePage") == "true")
 	response.ReviewID = chi.URLParam(r, "reviewId")
 	response.ReviewBranchGuard = c.ReviewPasses != nil
+	if r.URL.Query().Get("mobilePage") == "true" {
+		writeMobilePage(w, r, response)
+		return
+	}
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -1201,8 +1207,12 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true")
+	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true" || query.Get("mobilePage") == "true")
 	response.CompactionBranchGuard = true
+	if query.Get("mobilePage") == "true" {
+		writeMobilePage(w, r, response)
+		return
+	}
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))

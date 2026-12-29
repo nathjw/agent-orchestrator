@@ -202,7 +202,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
 					? await readPage(client, row.id, controller.signal, item.sequence + 1, reviewer) : fresh;
 				const actual = page.activities.find(a => requestKey(page, a) === key);
-				if (!actual || actual.sequence !== item.sequence || actual.status !== "pending" ||
+				if (!actual || actual.bodyRef || actual.desktopDetails || actual.sequence !== item.sequence || actual.status !== "pending" ||
 					!acceptsMessages(fresh) || !acceptsMessages(page) ||
 					fresh.controller !== "busy" || actual.turnId !== activeTurn(fresh)?.id ||
 					page.controller !== "busy" || actual.turnId !== activeTurn(page)?.id ||

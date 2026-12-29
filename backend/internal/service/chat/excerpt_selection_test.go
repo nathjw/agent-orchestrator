@@ -10,10 +10,21 @@ import (
 )
 
 func TestSourceContainsExcerptSelection(t *testing.T) {
+	const code = "x = 1\n\n# keep\ny = 2"
+	const fence = "~~~py\n" + code + "\n~~~\n\n"
+	const list = "- Parent\n  - Child\n\n"
+	const styledList = "- Pa**re**nt\n  - Ch`il`d\n\n"
 	tests := []struct {
 		name, source, selection string
 		want                    bool
 	}{
+		{"mobile nested list", list + strings.Repeat("x", 40000), "Parent\n\nChild\n\n" + strings.Repeat("x", 320-len(list)), true},
+		{"mobile nested inline text", styledList + strings.Repeat("x", 40000), "Parent\n\nChild\n\n" + strings.Repeat("x", 320-len(styledList)), true},
+		{"joined nested blocks", list + strings.Repeat("x", 40000), "ParentChild", false},
+		{"mobile selected code", "Calculate `price * count` today. " + strings.Repeat("x", 40000), "price * count", true},
+		{"mobile projected fence", fence + strings.Repeat("x", 40000), code + "\n\n" + strings.Repeat("x", 320-len(fence)), true},
+		{"lost literal heading", fence + strings.Repeat("x", 40000), "x = 1\n\nkeep\ny = 2", false},
+		{"mobile projected quote", "Use **bold** text\n\nOpen [the docs](https://example.com) now. [Next](https://example.org)\n\n" + strings.Repeat("x", 40960), "Use bold text\n\nOpen the docs now. Next", true},
 		{"emphasis", "Use **bold** text here.", "Use bold text", true},
 		{"link", "Open [the docs](https://example.com) now.", "the docs now", true},
 		{"escaped punctuation", `Type \* literally.`, "Type * literally", true},
@@ -44,6 +55,16 @@ func TestSourceContainsExcerptSelection(t *testing.T) {
 				t.Fatalf("sourceContainsExcerptSelection(%q, %q) = %v, want %v", tt.source, tt.selection, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestProjectedMarkdownCutoffSelection(t *testing.T) {
+	words := strings.Repeat("a", 313)
+	for _, markup := range []string{"**bold**", "__bold__", "~~gone~~", "`coding`", "[link](https://example.com)"} {
+		source := domain.ConversationMessage{Role: domain.MessageRoleAssistant, Text: words + " " + markup + " " + strings.Repeat("x", 40000)}
+		if sourceContainsExcerptSelection(source, source.Text[:320]) || !sourceContainsExcerptSelection(source, words) {
+			t.Errorf("unexpected quote match at byte 320 inside %q", markup)
+		}
 	}
 }
 

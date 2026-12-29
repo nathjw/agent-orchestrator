@@ -11,10 +11,11 @@ import { activityMemoryWrites } from "../../frontend/src/renderer/components/cha
 import { activityOrchestratorCommands } from "../../frontend/src/renderer/components/chat/orchestrator-commands";
 import { aoToolView, mcpToolArguments, mcpToolLabel } from "../../frontend/src/renderer/lib/mcp-tool";
 import type { ConversationActivity } from "../../frontend/src/renderer/types/conversation";
-import type { Conversation, PairedClient } from "./client";
-import type { Activity, Message } from "./conversation";
+import type { PairedClient } from "./client";
+import { crossesGap, type Activity, type Message, type ThreadSnapshot } from "./conversation";
 import { Layers } from "lucide-react";
 import { cadence, type Clock, type Stamp } from "./ChatTime";
+import { ReadBody } from "./ReplyReader";
 import { Markdown } from "./Markdown";
 import { useView, type Scope } from "./Workspace";
 import "../../frontend/src/renderer/components/chat/lattice.css";
@@ -131,7 +132,7 @@ function describe(item: Activity, context?: Memory): Step {
 	return { row, separate: separate(row) };
 }
 
-export function useTimeline(chat: Conversation, hidden: Set<string>, scope: Scope, clock: Clock, client?: PairedClient, target?: string) {
+export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Scope, clock: Clock, client?: PairedClient, target?: string) {
 	const context = useMemory(client, chat.sessionId, chat.activities.some(a => !!a.detail &&
 		toolKinds.includes(a.activityKind)));
 	const cache = useMemo(() => new WeakMap<Activity, Step>(), [context]);
@@ -157,7 +158,7 @@ export function useTimeline(chat: Conversation, hidden: Set<string>, scope: Scop
 			const step = cache.get(item) ?? describe(item, context);
 			cache.set(item, step);
 			const last = rows.at(-1);
-			if (!boundary && !step.separate && Array.isArray(last) && !last[0].separate && recipient(last[0].row) === recipient(item))
+			if (!boundary && !step.separate && Array.isArray(last) && !crossesGap(chat, last[0].row.sequence, item.sequence) && !last[0].separate && recipient(last[0].row) === recipient(item))
 				last.push(step);
 			else rows.push([step]);
 			boundary = false;
@@ -305,13 +306,19 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 	const d = row.detail;
 	const live = stepInProgress(row) && !d?.error && d?.success !== false;
 	const summary = thinking && (string(d?.text) || string(d?.reason));
-	const fields = parts(row, label);
+	const fields = parts(row, label).filter(field => !row.bodyRef || field.id !== "output");
 	const long = label.length > 80 || label.includes("\n");
 	if (long) fields.push({ id: "summary", name: "Summary", value: label });
 	const [choice, save] = useView(scope, JSON.stringify(["step", row.id]), false);
 	const expanded = restore && choice;
 	const short = long ? label.split("\n", 1)[0].slice(0, 80) + "…" : label;
-	const details = !!summary || !!fields.length;
+	const compactCommand = !single && row.bodyRef && row.status === "completed" && fields.length === 1 &&
+		fields[0].id === "command" && !action && !ao && !d?.error && d?.success !== false && (d?.exitCode === undefined || d.exitCode === 0);
+	if (compactCommand) return <div className="step output-command" data-anchor={row.id} data-sequence={row.sequence}>
+		<pre tabIndex={0} aria-label="Command">{string(fields[0].value)}</pre>
+		<ReadBody item={row} author={short} />
+	</div>;
+	const details = !!summary || !!fields.length || !!row.bodyRef;
 	const failed = ao?.state === "failed" || d?.success === false || d?.error ||
 		typeof d?.exitCode === "number" && d.exitCode !== 0;
 	const status = failed ? "Failed" : states[row.status];
@@ -331,6 +338,8 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 		{action && <div>{actionDetailLines(row).filter(line => line !== status && line !== "Completed").map((line, i) => <p key={i}>{line}</p>)}
 			{action.href && <button className="ghost" onClick={() => visit(action.href!)}>{action.linkLabel}</button>}</div>}
 		{!action && (ao?.error || string(d?.error)) && <p role="alert">{ao?.error || string(d?.error)}</p>}
+		{row.bodyRef && (!single || expanded) && <ReadBody item={row} author={short} />}
+		{row.desktopDetails && <small>Additional step details are available on Desktop.</small>}
 		{expanded && summary && <div className="step-body">
 			<Markdown text={summary} open={visit} />
 			{!!d?.textTruncated && <small>This thinking text is longer than Orchestrator stores, so it stops early.</small>}

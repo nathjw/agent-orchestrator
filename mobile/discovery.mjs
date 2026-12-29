@@ -3,6 +3,7 @@ import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.
 import { drawer } from "./screen-space.mjs";
 import { checkHtmlRoutes, htmlHost } from "./html-routes.mjs";
 import { checkTimes, timeHost } from "./times.mjs";
+import { largeHost, checkLarge } from "./large-chat.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
@@ -73,7 +74,9 @@ try {
 		await page.addInitScript(timeHost);
 	}
 	if (commands) await page.addInitScript(commandHost);
-	const chat = commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const large = process.argv.includes("--large-chat");
+	if (large) await page.addInitScript(largeHost, process.argv.includes("--baseline"));
+	const chat = large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -284,6 +287,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.largeReply?.(op, args, reply)) return;
 			if (window.commandReply?.(op, args, tasks, reply)) return;
 			if (window.reviewerReply?.(op, args, tasks, reply, request.handle)) return;
 			if (window.finishReply?.(request, tasks, reply)) return;
@@ -361,6 +365,9 @@ try {
 	}
 	if (gestures) {
 		await checkGestures({ page, button, before, capture, back, metrics });
+		assert.deepEqual(errors, []);
+	} else if (large) {
+		await checkLarge({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (steps || times) {
 		await (times ? checkTimes : checkSteps)({ page, button, before, capture, back, device });

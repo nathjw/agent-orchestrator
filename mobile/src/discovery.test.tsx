@@ -2122,3 +2122,45 @@ it.each(["failed", "partial", "wrong kind"])("retires the action when Inbox and 
 	expect(home.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 	home.client.close();
 });
+
+it("stitches a burst across a projected activity and a simultaneous earlier page without repeating a sequence", async () => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const page = (start: number, count: number) => ({ ...liveHead, mobilePage: true, oldestSequence: start, latestSequence: start + count - 1,
+		messages: Array.from({ length: count }, (_, i) => ({ kind: "message", id: String(start + i), sequence: start + i, text: "Part" })) });
+	await respond("getSessionConversation", page(20, 11));
+	act(() => hook.result.current.earlier());
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	const [, history, poll] = calls;
+	await act(async () => poll.reply(page(33, 12)));
+	expect(calls[3].args.beforeSequence).toBe(33);
+	await act(async () => history.reply(page(8, 12)));
+	await act(async () => calls[3].reply({ ...page(31, 1), activities: [{ kind: "activity", id: "run", activityKind: "command", sequence: 32,
+		bodyRef: { token: "b".repeat(64), format: "output", bytes: 900000 } }] }));
+	const chat = hook.result.current.value!;
+	expect([...chat.messages, ...chat.activities].map(m => m.sequence).sort((a, b) => a - b)).toEqual(Array.from({ length: 37 }, (_, i) => i + 8));
+	expect(calls).toHaveLength(4);
+	client.close();
+});
+
+it("keeps verified content readable through a legacy oversized refresh but blocks writes until recovery", async () => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	await respond("getSessionConversation", liveHead);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	for (const limit of [12, 4, 1]) {
+		expect(calls.at(-1)?.args.limit).toBe(limit);
+		await act(async () => calls.at(-1)!.reply({}, 0, "LIMIT"));
+	}
+	act(() => client.invalidate());
+	await act(() => vi.advanceTimersByTimeAsync(30000));
+	expect(calls).toHaveLength(4);
+	expect(hook.result.current.verified).toBe(false);
+	expect(hook.result.current.value?.conversationId).toBe("field");
+	act(() => hook.result.current.refresh());
+	await respond("getSessionConversation", { ...liveHead, mobilePage: true });
+	expect(hook.result.current.verified).toBe(true);
+	client.close();
+});

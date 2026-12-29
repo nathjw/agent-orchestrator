@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ReadBody } from "./ReplyReader";
 import { promptParts, PromptFiles, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
@@ -17,6 +18,10 @@ function owned(m: Message) {
 	const p = m.presentation;
 	if (p?.direction === "incoming" && !p.embedded && ["agent_message", "agent_progress"].includes(p.metadata?.sourceKind ?? "")) return false;
 	return m.origin === "human" || m.origin === "automation" && m.authoredByUser;
+}
+
+function queuedAuthor(message?: Message) {
+	return message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed";
 }
 
 export function queuedReplies(chat: ThreadSnapshot) {
@@ -43,7 +48,7 @@ function reviewFor(chat: Conversation, count: number): Promotion | undefined {
 		const ref = turn.queuedPrompt;
 		if (!ref?.messageId || !Number.isSafeInteger(ref.revision) || ref.revision < 0) return;
 		const prompt = chat.messages.find(message => message.id === ref.messageId);
-		if (prompt && (!matchesPrompt(turn, prompt) || prefix.length === count - 1 && !owned(prompt))) return;
+		if (prompt && (prompt.bodyRef || prompt.desktopDetails || !matchesPrompt(turn, prompt) || prefix.length === count - 1 && !owned(prompt))) return;
 		prefix.push({ turnId: turn.id, messageId: ref.messageId, revision: ref.revision });
 	}
 	if (prefix.length === count) return { conversationId: chat.conversationId, activeTurnId: active.id,
@@ -76,7 +81,7 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
-	return <><PromptFiles content={content} />{body}</>;
+	return <><PromptFiles content={content} />{body}<ReadBody item={message} author={queuedAuthor(message)} /></>;
 }
 
 interface Props {
@@ -97,7 +102,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	useLayoutEffect(() => () => request.current?.abort(), [client, eligible]);
 	const count = entries.length + pending.length;
 	const through = review?.body.prefix.length ?? 0;
-	const unknown = entries.findIndex(({ turn, message }) => !turn.queuedPrompt || !matchesPrompt(turn, message));
+	const unknown = entries.findIndex(({ turn, message }) => message?.bodyRef || message?.desktopDetails || !turn.queuedPrompt || !matchesPrompt(turn, message));
 	const valid = review && (unknown < 0 || unknown >= through) && client === review.client &&
 		eligible && target === review.target &&
 		JSON.stringify(review.body) === JSON.stringify(reviewFor(chat, through));
@@ -200,7 +205,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				attempt.activity ? "Guidance accepted. Refreshing…" : uncertain : "Queue details unverified. Refresh or update the host before steering.")}</p>}
 			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
 				<section key={turn.id} className="queued-entry">
-					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
+					<strong>{i + 1}. {queuedAuthor(message)}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
 					{message && matchesPrompt(turn, message) ? <Content uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}

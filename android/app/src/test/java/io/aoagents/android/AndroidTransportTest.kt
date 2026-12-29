@@ -99,6 +99,18 @@ class AndroidTransportTest {
                 assertEquals(204.0, next("1807")["status"])
                 send("800", "sendReviewerConversationMessage", reviewPrompt)
                 assertEquals(202.0, next("800")["status"])
+                val largeOwner = mapOf("reviewId" to "large")
+                send("2801", "getReviewerConversation", largeOwner)
+                val largePage = next("2801")["body"] as Map<*, *>
+                assertEquals(true, largePage["mobilePage"])
+                val excerpt = (largePage["messages"] as List<*>).single() as Map<*, *>
+                val largeRef = excerpt["bodyRef"] as Map<*, *>
+                assertEquals(3600000.0, largeRef["bytes"])
+                val cursor = largeOwner + mapOf("token" to largeRef["token"] as String, "sequence" to 1, "offset" to 0)
+                send("2802", "getReviewerConversationSection", cursor)
+                val section = next("2802")["body"] as Map<*, *>
+                assertEquals(16384.0, section["next"])
+                assertTrue(section["text"] == "🌊".repeat(4096))
                 send("801", "getReviewerConversation", reviewer)
                 val reviewSnapshot = next("801")["body"] as Map<*, *>
                 assertEquals("panel-b", reviewSnapshot["reviewId"])

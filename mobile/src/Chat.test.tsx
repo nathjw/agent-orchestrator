@@ -11,7 +11,7 @@ import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { promptParts } from "./PromptFiles";
-import { mergeHistory, type Message } from "./conversation";
+import { mergeHistory, retainHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
 import { Workspace } from "./Workspace";
 
@@ -29,7 +29,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row, lead = recipient) {
-	const state = { policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+	const state = { limits: [] as number[], over: false, policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
@@ -47,7 +47,8 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		else if (request.op === "getSession") respond(state.sessionStatus, { session: request.args.sessionId === lead.id && lead !== recipient ? lead : state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
-			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
+			if (!beforeSequence) state.limits.push(limit);
+			const range = !beforeSequence && state.over ? "LIMIT" : beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
 			if (range === "LIMIT") respond(0, {}, range);
 			else if (state.holdPage) {
 				const saved = structuredClone(range ?? state.chat);
@@ -2669,4 +2670,410 @@ it.each([403, 504])("keeps a later message failure (%s) visible with an unresolv
 	expect(screen.getByRole("alert")).toHaveTextContent(status === 403 ? /Permission denied/ : /Delivery uncertain/);
 	expect(field).toHaveValue("Check the trail");
 	expect(calls.map(c => c.op)).toEqual(["compactSessionConversation", "sendSessionConversationMessage"]);
+});
+
+const bodyRef = { token: "a".repeat(64), format: "markdown" as const, bytes: 600000, partial: false, truncated: false };
+function largeMessage(sequence: number) {
+	return { ...message(sequence, "Trail report\n\n## Ford\n\nFirst survey"), bodyRef };
+}
+
+it("opens a projected first page, quotes only the excerpt, verifies once and follows a new reply", async () => {
+	const { calls, state, view, connect } = fixture();
+	const client = connect();
+	Object.assign(state.chat, { mobilePage: true, activeBranchId: "trail", messages: [largeMessage(1)] });
+	render(view(client));
+	await screen.findByText("First survey");
+	expect(state.limits).toEqual([12]);
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Quote excerpt"));
+	text("Check again");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(state.limits.length).toBeGreaterThan(1);
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: {
+		sessionId: row.id, text: "Check again", excerpts: [{ messageId: "1", revision: 1, text: "Trail report\n\nFord\n\nFirst survey" }],
+	} });
+	state.chat.messages.push(message(2, "Check again", calls[0].args.clientMessageId), message(3, "Bridge open"));
+	state.chat.latestSequence = 3;
+	await act(async () => { calls[0].respond(202, { duplicate: false }); client.invalidate(); });
+	await screen.findByText("Bridge open", {}, { timeout: 2500 });
+	expect(calls).toHaveLength(1);
+	client.close();
+});
+
+it("reads the pinned revision by UTF-8 offset, retries locally and keeps a live decision and draft", async () => {
+	const { state, view, calls, connect } = pending(true);
+	const client = connect();
+	state.chat.mobilePage = true;
+	state.chat.messages = [largeMessage(1)];
+	render(view(client));
+	await screen.findByText("First survey");
+	text("Draft on phone");
+	expect(button("Allow once")).toBeEnabled();
+	fireEvent.click(button("Read full reply"));
+	const first = "Trail 🧭\n\n~~~ts\nconst note = ";
+	const offset = new TextEncoder().encode(first).length;
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { token: bodyRef.token, sessionId: row.id, sequence: 1, offset: 0 } });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, text: first, offset: 0, next: offset }));
+	fireEvent.click(button("Load more"));
+	expect(calls[1].args).toMatchObject({ offset });
+	await act(async () => calls[1].respond(503, {}));
+	fireEvent.click(button("Retry section"));
+	expect(calls[2].args).toEqual(calls[1].args);
+	const second = "1;\n~~~\n\n[Map](https://example.invalid)";
+	await act(async () => calls[2].respond(200, { token: bodyRef.token, text: second, offset, next: offset + second.length }));
+	expect(screen.getByRole("dialog").querySelector("code")).toHaveTextContent("const note = 1;");
+	expect(button("Map")).toBeVisible();
+	fireEvent.click(button("Load more"));
+	await act(async () => calls[3].respond(200, { token: "changed", text: "Wrong revision", offset: 1, next: 15 }));
+	expect(screen.queryByText("Wrong revision")).toBeNull();
+	expect(screen.queryByText("Load more")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Draft on phone");
+	expect(button("Allow once")).toBeEnabled();
+	client.close();
+});
+
+it("keeps partial approvals inert and partial queued prompts readable without promotion", async () => {
+	const { state, view, connect } = pending(true);
+	const client = connect();
+	state.chat.mobilePage = true;
+	state.chat.activities[0].desktopDetails = true;
+	Object.assign(state.chat.turns[0], { providerTurnId: "provider" });
+	state.chat.capabilities = ["steer"];
+	state.chat.turns.push({ id: "next", state: "queued", requestedAt: "", queuedPrompt: { messageId: "3", sequence: 3, revision: 1 } });
+	state.chat.messages.push({ ...message(3, "Large input", "from-desk"), bodyRef, turnId: "next" });
+	state.chat.latestSequence = 3;
+	render(view(client));
+	await screen.findByText(/complete request on Desktop/);
+	expect(screen.queryByText("Allow once")).toBeNull();
+	fireEvent.click(button(/^Show 1 queued/));
+	expect(within(screen.getByRole("dialog")).getByText("Read full reply")).toBeVisible();
+	expect(screen.queryByText("Steer")).toBeNull();
+	client.close();
+});
+
+it("recovers a legacy one-entry LIMIT on reconnect and refuses an oversized preflight", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.over = true;
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText(/Update AO on the host to read/);
+	expect(state.limits).toEqual([12, 4, 1]);
+	expect(screen.queryByText(/Reference ·/)).toBeNull();
+	act(() => client.close());
+	state.over = false;
+	const next = connect();
+	app.rerender(view(next));
+	await screen.findByText("First reply");
+	text("Unsent");
+	state.over = true;
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/Update AO on the host and refresh/);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Unsent");
+	expect(calls).toHaveLength(0);
+	next.close();
+});
+
+it("cancels an open section on branch replacement and never carries late content across", async () => {
+	const { state, view, connect, calls } = fixture({ messageId: "1" });
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, hasMoreBefore: true, oldestSequence: 2, latestSequence: 2, messages: [message(2, "Latest")] };
+	state.page = { ...snapshot(), mobilePage: true, messages: [largeMessage(1)] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	expect(calls).toHaveLength(1);
+	state.chat = { ...snapshot(), activeBranchId: "replacement" };
+	act(() => client.invalidate());
+	await screen.findByText("First reply", {}, { timeout: 2000 });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 4, text: "Late" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("Late")).toBeNull();
+	client.close();
+});
+
+it("bounds retained turns and rows and identifies the exact unloaded range", () => {
+	const messages = Array.from({ length: 1500 }, (_, index) => ({ ...largeMessage(index + 1), turnId: String(index) }));
+	const turns = messages.map(m => ({ id: m.turnId, state: "completed" as const, requestedAt: "" }));
+	const chat = { ...snapshot(), messages, turns, latestSequence: messages.length };
+	const recent = retainHistory(chat, false);
+	expect(recent.messages).toHaveLength(1200);
+	expect(recent.turns).toHaveLength(1200);
+	expect(recent.oldestSequence).toBe(301);
+	expect(recent.hasMoreBefore).toBe(true);
+	const both = retainHistory(chat, true);
+	expect(both.messages[599].sequence).toBe(600);
+	expect(both.gaps).toEqual([901]);
+	const pinned = retainHistory(chat, true, "750");
+	expect(pinned.messages).toHaveLength(1200);
+	expect(pinned.messages).toContain(messages[749]);
+	expect(pinned.turns).toContain(turns[749]);
+	expect(pinned.gaps).toEqual([738, 901]);
+	expect(retainHistory(chat, true, undefined, "749").messages).toEqual(pinned.messages);
+	expect(both.messages[600].sequence).toBe(901);
+});
+
+it.each([501, 409, 413])("leaves the conversation usable after a section returns %i", async status => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [largeMessage(1)] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	await act(async () => calls[0].respond(status, {}));
+	expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeVisible();
+	expect(screen.queryByText("Load more")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	text("Still writable");
+	expect(button("Send message")).toBeEnabled();
+	expect(calls).toHaveLength(1);
+	client.close();
+});
+
+it("bounds the reader across a long code fence, then explains host truncation", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	const parts = ["~~~\n" + "z".repeat(16380), ...Array(3).fill("y".repeat(16384)), "[not a link](https://example.invalid)\n~~~"];
+	const ref = { ...bodyRef, bytes: parts.join("").length, truncated: true };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), bodyRef: ref }] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	let offset = 0;
+	for (const [i, text] of parts.entries()) {
+		if (i) fireEvent.click(button("Load more"));
+		expect(calls[i].args).toMatchObject({ offset });
+		await act(async () => calls[i].respond(200, { token: ref.token, offset, text, next: offset + text.length }));
+		offset += text.length;
+	}
+	const dialog = screen.getByRole("dialog");
+	expect(dialog.querySelector("code")).toHaveTextContent("not a link");
+	expect(dialog.textContent!.length).toBeLessThan(1000);
+	expect(within(dialog).queryByRole("button", { name: "not a link" })).toBeNull();
+	expect(dialog).toHaveTextContent("The host truncated this entry");
+	expect(screen.queryByText("Load more")).toBeNull();
+	client.close();
+});
+
+it("quotes rendered excerpt words once and keeps complete and cut links inert", async () => {
+	const { calls, state, view, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1),
+		text: "Use **bold** text\n\nOpen [the docs](https://example.com) now. [Next](https://exa" }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	text("Check");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: "Use bold text\n\nOpen the docs now. Next" }] });
+	expect(document.querySelector(".message-text button:not(.read-body)")).toBeNull();
+	client.close();
+});
+
+it("keeps a linked target and composer across a prepend that trims the middle", async () => {
+	const { state, view, connect } = fixture({ messageId: "90" });
+	const client = connect();
+	const messages = Array.from({ length: 180 }, (_, i) => message(i + 1, i === 89 ? "Linked row" : "x".repeat(32000)));
+	state.chat = { ...snapshot(), messages: messages.slice(80), hasMoreBefore: true, oldestSequence: 81, latestSequence: 180 };
+	state.page = { ...snapshot(), messages: messages.slice(0, 80), latestSequence: 180 };
+	render(view(client));
+	await screen.findByText("Linked row");
+	text("Keep my draft");
+	await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	expect(screen.queryByText("Linked row")).not.toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep my draft");
+	expect(document.querySelector('[data-sequence="1"]')).not.toBeNull();
+	expect(document.querySelector('[data-sequence="180"]')).not.toBeNull();
+	expect(screen.getAllByText(/between these entries are unloaded/)).toHaveLength(2);
+	client.close();
+});
+
+it.each([false, true])("rechecks only the stale off-page command on its original branch (changed branch %s)", async changed => {
+	const { state, view, calls, connect } = fixture({ messageId: "cmd" });
+	const client = connect();
+	const command = { id: "cmd", sequence: 1, kind: "activity" as const, activityKind: "command" as const,
+		createdAt: "", summary: "npm test", detail: { command: "npm test" }, revision: 1, status: "running" as const,
+		bodyRef: { ...bodyRef, format: "output" as const } };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [], activities: [command] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full output"));
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 3, text: "Old" }));
+	fireEvent.click(button("Load more"));
+	const token = "b".repeat(64);
+	const earlier = vi.fn(() => ({ ...state.page!, activeBranchId: changed ? "other" : undefined,
+		activities: [{ ...command, revision: 2, status: "completed" as const, bodyRef: { ...command.bodyRef, token } }] }));
+	state.earlier = earlier;
+	await act(async () => calls[1].respond(409, { code: "CHAT_SECTION_CHANGED" }));
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	fireEvent.click(button("Return to conversation"));
+	fireEvent.click(button("Read full output"));
+	expect(calls[2].args).toMatchObject({ sequence: 1, token: changed ? bodyRef.token : token, offset: 0 });
+	expect(screen.queryByText("Old")).toBeNull();
+	client.close();
+});
+
+it.each(["**bold**", "__bold__", "~~gone~~", "`coding`", "[link](https://example.com)"])(
+	"quotes only safe visible words when byte 320 cuts through %s", async markup => {
+		const { calls, state, view, connect } = fixture();
+		const client = connect();
+		const words = "a".repeat(313);
+		const full = words + " " + markup + " " + "x".repeat(40000);
+		state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+		render(view(client));
+		fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+		text("Check");
+		await waitFor(() => expect(button("Send message")).toBeEnabled());
+		fireEvent.click(button("Send message"));
+		await waitFor(() => expect(calls).toHaveLength(1));
+		expect(calls[0].args).toMatchObject({ excerpts: [{ text: words }] });
+		client.close();
+	});
+
+it("returns from a link beyond nine pages to the live tail with the same composer and draft", async () => {
+	const { state, view, connect } = fixture({ messageId: "36" });
+	const client = connect();
+	const messages = Array.from({ length: 156 }, (_, i) => message(i + 1, i === 35 ? "Linked row" : i === 155 ? "Latest" : "x".repeat(31000)));
+	const page = (before: number) => ({ ...snapshot(), messages: messages.slice(before - 7, before - 1),
+		oldestSequence: before - 6, latestSequence: messages.length, hasMoreBefore: before > 7 });
+	state.chat = page(157);
+	const older = vi.fn(page);
+	state.earlier = older;
+	render(view(client));
+	await screen.findByText(/linked message isn’t in this page/);
+	expect(older).toHaveBeenCalledTimes(8);
+	for (let i = 0; i < 12; i++) await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	expect(screen.getByText("Linked row")).toBeVisible();
+	const editor = screen.getByLabelText(/^Message Codex/);
+	text("Draft at the link");
+	for (let i = 0; i < 3; i++) await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	const pane = document.querySelector<HTMLElement>('[aria-label="Conversation"]')!;
+	Object.defineProperty(pane, "scrollHeight", { value: 3500 });
+	pane.scrollTop = 500;
+	older.mockClear();
+	await act(async () => fireEvent.click(screen.getAllByText("Return to recent history")[0]));
+	expect(screen.queryByText(/linked message isn’t in this page/)).toBeNull();
+	expect(pane.scrollTop).toBe(3500);
+	expect(screen.getByText("Latest")).toBeVisible();
+	expect(screen.getByLabelText(/^Message Codex/)).toBe(editor);
+	expect(editor).toHaveValue("Draft at the link");
+	expect(older).not.toHaveBeenCalled();
+	client.close();
+});
+
+it("renders terminal controls across output sections while keeping raw offsets", async () => {
+	const { state, view, calls, connect } = fixture({ messageId: "cmd" });
+	const client = connect();
+	const parts = ["\x1b[31", "mWait\rDone\x1b[0m"];
+	const ref = { ...bodyRef, format: "output" as const, bytes: parts.join("").length };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [], activities: [{ id: "cmd", sequence: 1, kind: "activity",
+		activityKind: "command", createdAt: "", summary: "npm test", detail: { command: "npm test" },
+		revision: 1, status: "completed", bodyRef: ref }] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full output"));
+	await act(async () => calls[0].respond(200, { token: ref.token, offset: 0, next: parts[0].length, text: parts[0] }));
+	fireEvent.click(button("Load more"));
+	expect(calls[1].args).toMatchObject({ offset: parts[0].length });
+	await act(async () => calls[1].respond(200, { token: ref.token, offset: parts[0].length, next: ref.bytes, text: parts[1] }));
+	expect(screen.getByRole("dialog").querySelector("pre")?.textContent).toBe("Done");
+	client.close();
+});
+
+it.each(["selection", "pointer-down", "automatic"])("sends the exact projected inline code quote from %s", async mode => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const code = "price * count";
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: "Calculate `" + code + "` today." }] };
+	render(view(client));
+	const quote = await screen.findByLabelText("Quote excerpt");
+	if (mode !== "automatic") {
+		const selection = window.getSelection()!;
+		const range = document.createRange();
+		range.selectNodeContents(screen.getByText(code));
+		selection.removeAllRanges();
+		selection.addRange(range);
+		if (mode === "pointer-down") {
+			fireEvent.pointerDown(quote);
+			selection.removeAllRanges();
+		}
+	}
+	fireEvent.click(quote, { detail: mode === "pointer-down" ? 1 : 0 });
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: mode === "automatic" ? "Calculate price * count today." : code }] });
+	client.close();
+});
+
+it("keeps blank lines and literal headings in a projected code fence and its outgoing quote", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const code = "x = 1\n\n# keep\ny = 2";
+	const start = "~~~py\n" + code + "\n~~~\n\n";
+	const full = start + "x".repeat(40000);
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	expect(document.querySelector(".message-text pre code")?.textContent).toBe(code);
+	expect(document.querySelector(".message-text h3")).toBeNull();
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: code + "\n\n" + full.slice(start.length, 320) }] });
+	client.close();
+});
+
+it.each(["- Parent\n  - Child\n\n", "- Pa**re**nt\n  - Ch`il`d\n\n"])("separates nested blocks but keeps inline words together in the outgoing quote (%s)", async start => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const full = start + "x".repeat(40000);
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: "Parent\n\nChild\n\n" + full.slice(start.length, 320) }] });
+	client.close();
+});
+
+it.each(["Survey agent", undefined])("keeps the automated transcript sender in the full reader (%s)", async senderDisplayName => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...automation(1, "Report"), senderDisplayName, bodyRef }] };
+	render(view(client));
+	const read = await screen.findByRole("button", { name: "Read full reply" });
+	const author = senderDisplayName ?? "automation";
+	expect(read.closest("article")?.querySelector(".byline strong")?.textContent).toBe(author);
+	fireEvent.click(read);
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 6, text: "Report" }));
+	expect(screen.getByRole("dialog", { name: "Full reply" }).querySelector(".byline")?.textContent).toBe(author);
+	client.close();
+});
+
+it.each(["Survey agent", undefined])("keeps the sender of an off-page projected automated prompt in a mixed queue (%s)", async senderDisplayName => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	addQueue(state.chat);
+	const first = state.chat.messages[1];
+	Object.assign(first, { origin: "automation", text: "Automated report", senderDisplayName, bodyRef });
+	state.chat.mobilePage = true;
+	state.page = { ...state.chat, messages: [first] };
+	state.chat.messages = state.chat.messages.slice(2);
+	state.chat.hasMoreBefore = true;
+	state.chat.oldestSequence = 3;
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	const queue = screen.getByRole("dialog");
+	const author = senderDisplayName ?? "automation";
+	expect(queue).toHaveTextContent("1. " + author);
+	expect(queue).toHaveTextContent("2. You");
+	fireEvent.click(within(queue).getByText("Read full reply"));
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sequence: 2 } });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 6, text: "Report" }));
+	expect(screen.getByRole("dialog", { name: "Full reply" }).querySelector(".byline")?.textContent).toBe(author);
+	fireEvent.click(button("Return to conversation"));
+	expect(queue).toBeVisible();
+	expect(screen.queryByText("Steer through message 2")).toBeNull();
+	client.close();
 });

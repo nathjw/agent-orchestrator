@@ -3712,6 +3712,9 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	// BodyRef identifies the full stored body when this row contains an excerpt.
+	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
+	DesktopDetails bool                 `json:"desktopDetails,omitempty"`
 	// Presentation includes producer-owned result/workflow/pause context, separate from delivery.
 	Presentation      *domain.MessagePresentation          `json:"presentation,omitempty"`
 	MessageMetadata   *domain.MessageMetadata              `json:"messageMetadata,omitempty"`
@@ -3744,6 +3747,9 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
+	// BodyRef identifies the full stored body when this row contains an excerpt.
+	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
+	DesktopDetails bool                 `json:"desktopDetails,omitempty"`
 	// Content contains display-only steer attachments when steerSummaries is requested.
 	Content      []ConversationContentSummaryResponse `json:"content,omitempty"`
 	Presentation *domain.MessagePresentation          `json:"presentation,omitempty"`
@@ -3801,6 +3807,9 @@ type ConversationActivityResponse struct {
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
+	// MobilePage confirms bounded paging. DesktopDetails flags extra metadata available on Desktop.
+	MobilePage     bool `json:"mobilePage,omitempty"`
+	DesktopDetails bool `json:"desktopDetails,omitempty"`
 	// Only reviewer snapshots carry this owner. Its presence also identifies
 	// hosts that check Expected on reviewer input and approval requests.
 	ReviewID string `json:"reviewId,omitempty"`

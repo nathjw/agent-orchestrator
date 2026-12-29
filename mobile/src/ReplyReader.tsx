@@ -1,0 +1,161 @@
+import { Children, createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { BookOpen, ChevronDown, ChevronRight, Terminal } from "lucide-react";
+import { stripAnsi } from "../../packages/shared/chat/ansi";
+import { BotIcon } from "../../packages/product-ui/src/icons";
+import { HostError, type PairedClient } from "./client";
+import type { Activity, ChatScope, Message } from "./conversation";
+import { createMarkdownRenderer, Markdown } from "./Markdown";
+import { Sheet } from "./Surface";
+
+type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string };
+export const OpenReply = createContext<(target: Target) => void>(() => {});
+
+export function ReadBody({ item, author }: { item: Message | Activity; author?: string }) {
+	const open = useContext(OpenReply);
+	const ref = item.bodyRef;
+	if (!ref) return null;
+	if (!/^[a-f0-9]{64}$/.test(ref.token) || !Number.isSafeInteger(ref.bytes) || ref.bytes <= 0 ||
+		!["markdown", "output", "details"].includes(ref.format)) return <small>Open the full entry on Desktop.</small>;
+	const reply = ref.format === "markdown";
+	return <button className="ghost read-body" data-destination={ref.token}
+		onClick={() => open({ sequence: item.sequence, ref, author })}>
+		{reply ? <BookOpen /> : <Terminal />}{reply ? "Read full reply" : "Read full output"}<ChevronRight />
+	</button>;
+}
+
+// Use the displayed blocks in order. Literal code can contain any of the
+// delimiters that would be ambiguous in prose cut off by the byte budget.
+export function excerptQuote(content: HTMLElement) {
+	const fragments = [""];
+	function separateBlocks() {
+		const last = fragments.length - 1;
+		if (fragments[last] && !fragments[last].endsWith("\n\n")) fragments[last] += "\n\n";
+	}
+	function collect(node: Node) {
+		if (node.nodeName === "CODE") {
+			fragments[fragments.length - 1] += node.textContent;
+		} else if (node.nodeType === Node.TEXT_NODE) {
+			const [first, ...rest] = (node.textContent ?? "").split(/[*`~]|(?<![\p{L}\p{N}])_+|!?\[|\]|\\$|&(?:#\w*|\w*)$|<(?=[^>]*$)/u);
+			fragments[fragments.length - 1] += first;
+			fragments.push(...rest);
+		} else {
+			// A tight list item can start with inline text immediately
+			// followed by a nested block. Match the host on both edges.
+			const block = /^(BR|HR|LI|UL|OL|P|TH|TD|PRE|H3|BLOCKQUOTE)$/.test(node.nodeName);
+			if (block) separateBlocks();
+			node.childNodes.forEach(collect);
+			if (block) separateBlocks();
+		}
+	}
+	content.querySelectorAll("[data-excerpt]").forEach(collect);
+	return fragments.find(part => part.trim())?.trim() ?? "";
+}
+
+export function ReplyExcerpt({ item, author }: { item: Message; author: string }) {
+	// Lex once before separating the opening block from the card. Blank
+	// lines inside fences, lists and block quotes belong to their block.
+	const blocks = Children.toArray(createMarkdownRenderer()(item.text));
+	const intro = blocks.length > 1 && blocks.shift();
+	return <>
+		{intro && <div data-excerpt>{intro}</div>}
+		<div className="reply-excerpt">
+			{blocks.map((block, i) => <div key={i} data-excerpt>{block}</div>)}
+			<ReadBody item={item} author={author} />
+		</div>
+	</>;
+}
+
+// Carry an unfinished paragraph or code fence across a window replacement.
+// Never parse the middle of a long code block as navigation or prose.
+function continuation(text: string) {
+	let fence = "";
+	let start = 0;
+	let index = 0;
+	for (const line of text.split("\n")) {
+		const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+		if (marker && !fence) {
+			fence = marker[1];
+			start = index;
+		} else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+			fence = "";
+		}
+		index += line.length + 1;
+		if (!fence && !line.trim() && index <= text.length) start = index;
+	}
+	const tail = text.slice(start);
+	if (tail.length < 4096) return tail;
+	if (fence) return fence.slice(0, 256) + "\n";
+	// An exceptionally long single paragraph can still end inside a link.
+	const link = tail.lastIndexOf("[");
+	return link >= tail.length - 2048 && !tail.slice(link).includes(")") ? tail.slice(link) : "";
+}
+
+export function ReplyReader({ client, scope, target, close, visit, refreshEntry }: {
+	refreshEntry: (sequence: number, token: string) => void;
+	client?: PairedClient; scope: ChatScope; target: Target; close: () => void; visit: (href: string) => void;
+}) {
+	const { sequence, ref, author } = target;
+	const reply = ref.format === "markdown";
+	const [page, setPage] = useState({ start: 0, next: 0, text: "" });
+	const [request, load] = useState<{ offset: number } | undefined>({ offset: 0 });
+	const [error, report] = useState<ReactNode>();
+	const article = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		if (!request || !client) return;
+		const controller = new AbortController();
+		const { offset } = request;
+		const args = { sequence, offset, token: ref.token };
+		async function read(api: PairedClient) {
+			try {
+				const { body } = scope.reviewer ?
+					await api.read("getReviewerConversationSection", { reviewId: scope.owner, ...args }, controller.signal) :
+					await api.read("getSessionConversationSection", { sessionId: scope.owner, ...args }, controller.signal);
+				if (controller.signal.aborted) return;
+				if (body.token !== ref.token || body.offset !== offset || typeof body.text !== "string" ||
+					!body.text || body.next !== offset + new TextEncoder().encode(body.text).length ||
+					body.next > ref.bytes || body.next - offset > 16384) throw new HostError("section", 409);
+				// Reparse adjacent sections together so prose, fences and links
+				// can cross a transport boundary. Replace the window at 64 KiB.
+				setPage(previous => {
+					if (!offset) return { start: 0, next: body.next, text: body.text };
+					if (body.next - previous.start <= 65536)
+						return { ...previous, next: body.next, text: previous.text + body.text };
+					const tail = reply ? continuation(previous.text) : "";
+					return { start: offset, next: body.next, text: tail + body.text };
+				});
+				report(undefined);
+			} catch (cause) {
+				if (controller.signal.aborted) return;
+				if (cause instanceof HostError && cause.status === 409 && cause.body?.code === "CHAT_SECTION_CHANGED") {
+					refreshEntry(sequence, ref.token);
+					report("Entry changed. Return to the conversation and reopen the updated entry.");
+					return;
+				}
+				report(cause instanceof HostError && (cause.unsupported || cause.failure === "LIMIT") ? "Update AO on the host or read this entry on Desktop." :
+					cause instanceof HostError && [403, 404, 409].includes(cause.status) ?
+						"Entry changed or unavailable. Return to the conversation and refresh." :
+						<>Couldn’t load this section. <button className="ghost" onClick={() => load({ offset })}>Retry section</button></>);
+			} finally {
+				if (!controller.signal.aborted) load(undefined);
+			}
+		}
+		void read(client);
+		return () => controller.abort();
+	}, [client, request, scope.owner, scope.reviewer?.reviewId, sequence, ref]);
+	useLayoutEffect(() => {
+		if (article.current?.parentElement) article.current.parentElement.scrollTop = 0;
+	}, [page.start]);
+	return <Sheet panel="reply-reader" title={reply ? "Full reply" : "Command output"} close={close}>
+		<article ref={article} className="full-reply document">
+			<div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>
+			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
+			{reply ? <Markdown text={page.text} open={visit} /> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
+			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
+				ref.partial ? "End of stored output. The host may have received only part of it." : reply ? "End of reply" : "End of output"}</small> :
+				!client ? <small role="status">Reconnect to continue reading.</small> :
+				request ? <small role="status">Loading section…</small> :
+				error ? <div role="alert">{error}</div> :
+				<button className="ghost read-body" onClick={() => load({ offset: page.next })}><ChevronDown />Load more</button>}
+		</article>
+	</Sheet>;
+}

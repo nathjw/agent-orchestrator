@@ -48,6 +48,8 @@ class PhoneSaveError extends Error {
 }
 
 function failure(error: unknown, files: FileEntry[] = [], dispatched = false) {
+	if (!dispatched && error instanceof HostError && (error.failure === "LIMIT" || error.body?.code === "CHAT_PAGE_METADATA_LIMIT"))
+		return "Couldn’t verify the conversation. Update AO on the host and refresh before sending.";
 	if (error instanceof ChatChanged) {
 		switch (error.reason) {
 			case "branch": return "The conversation or branch changed. Review the current chat before sending.";

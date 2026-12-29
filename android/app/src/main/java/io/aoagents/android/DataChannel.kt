@@ -10,6 +10,16 @@ import java.util.concurrent.TimeUnit
 private val largeReplies = setOf("getProjectWorkQueue", "listSessionPRs", "listReviews", "getReviewerConversation",
     "getSessionWorkspaceManifest", "getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile")
 
+internal fun bridgeReply(name: String, token: String, envelope: Map<String, Any>, message: Map<String, Any>): String {
+    val encoded = json.toJson(envelope + message)
+    return when {
+        encoded.contains(token) -> json.toJson(envelope + ("failure" to "IDENTITY"))
+        encoded.length > (if (name in largeReplies) 3500000 else 1100000) ->
+            json.toJson(envelope + ("failure" to "LIMIT"))
+        else -> encoded
+    }
+}
+
 // Exact public provider pages only. Reject user info, escapes, ports, queries and fragments.
 internal fun providerPage(url: String): Boolean {
     if (url.length > 2048) return false
@@ -88,13 +98,7 @@ internal class DataChannel(
         if (events) stream = work
         val slots = Semaphore(16) // Bound frames posted but not delivered on the UI thread.
         fun deliver(message: Map<String, Any>, terminal: Boolean, revoked: Boolean = false) {
-            val encoded = json.toJson(envelope + message)
-            val safe = when {
-                encoded.contains(host.token) -> json.toJson(envelope + ("failure" to "IDENTITY"))
-                encoded.length > (if (name in largeReplies) 3500000 else 1100000) ->
-                    json.toJson(envelope + ("failure" to "LIMIT"))
-                else -> encoded
-            }
+            val safe = bridgeReply(name, host.token, envelope, message)
             enqueue {
                 if (!terminal) slots.release()
                 if (jobs[id] !== work) return@enqueue
