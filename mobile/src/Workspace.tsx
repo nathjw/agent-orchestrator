@@ -261,7 +261,7 @@ const device = { project: "" };
 
 export function useAppearance() {
 	const [theme, setTheme] = useView<"dark" | "light">(device, "theme", "dark");
-	const [compact, setCompact] = useView(device, "compact", false);
+	const [compact, setCompact] = useView(device, "compact", true);
 	return { theme, setTheme, compact, setCompact };
 }
 

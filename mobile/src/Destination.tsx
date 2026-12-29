@@ -21,7 +21,7 @@ import { ReviewCopies, ReviewerLine } from "./ReviewerRows";
 import { reviewsApply, useReviews } from "./reviewers";
 import { Team } from "./Team";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
-import { TaskControls, Usage } from "./TaskControls";
+import { TaskControls } from "./TaskControls";
 import { Changes } from "./Changes";
 import { NewChat } from "./NewChat";
 import { Chat } from "./Chat";
@@ -402,9 +402,6 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 							{row.taskType && <><dt>Task type</dt><dd>{types[row.taskType]}</dd></>}
 							{row.taskGroupId && <><dt>Group ID</dt><dd>{row.taskGroupId}</dd></>}
 						</dl>
-						{lead.taskGroupId && <button className="ghost" onClick={() => nav.open({
-							kind: "settings", page: "usage", group: lead.taskGroupId,
-						})}>Group usage · {lead.taskGroupId}</button>}
 						{lead.workflowRef && <button className="ghost" onClick={() => nav.open(taskRoute(lead, { tab: "Run" }))}>
 							Workflow run · {lead.workflowRef}</button>}
 						{!row.taskParentId && agents.map(child =>
@@ -447,9 +444,6 @@ export function Destination({ target, nav, manage, inbox, ...context }: Context 
 	if (target.kind === "item") return <QueueItem key={target.item} {...context} target={target} nav={nav} />;
 	if (target.page === "queue") return <QueueList nav={nav} />;
 	if (target.page === "workflows") return <PublishedWorkflows {...context} nav={nav} />;
-	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage", version: target.group }} label="Usage & limits">
-		<Usage requests={inbox?.currentRows} group={target.group} client={context.client} project={context.project} nav={nav} />
-	</ReadingPane>;
 	return <Settings host={context.host} project={context.project} manage={manage} />;
 }
 
@@ -476,7 +470,7 @@ export function Settings({ host, project, manage }: Context & { manage: () => vo
 				<ChevronIcon direction="right" />
 			</button>
 			<h3>About</h3>
-			<div className="task-row"><img alt="" width="20" height="20" src={logo} /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
+			<div className="task-row"><img alt="" width="48" height="48" src={logo} /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
 				{commit && <small>Source commit <code>{commit}</code></small>}</span>
 			</div>
 		</section>

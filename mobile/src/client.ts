@@ -163,7 +163,6 @@ interface Reads {
 			queue?: { draft: boolean; autoMerge: boolean; autoReview: boolean; reviewers: QueueReviewer[] } };
 	getTaskCostLimit: Path<"getTaskCostLimit">;
 	listTaskGroupCosts: Path<"listTaskGroupCosts">;
-	getTaskUsage: { projectId: string };
 	listReports: operations["listReports"]["parameters"]["query"];
 	listCoordinationWork: { callerSessionId: string };
 	getTaskWorkflow: Path<"getTaskWorkflow">;

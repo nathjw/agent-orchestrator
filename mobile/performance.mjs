@@ -107,7 +107,6 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		assert.equal(await page.evaluate(() => window.calls.filter(op => op === "getSessionMemoryContext").length), 1);
 		await button(/^64 steps/).tap();
 		assert.equal(await group.locator(".step").count(), 0);
-		await button("More").click();
 		await button("Menu").click();
 	}
 	await button("Queue").click();

@@ -591,11 +591,11 @@ def check_upgrade():
     check_filter("initial")
     phone_brief(False)
     open_settings("1.2.3-rc.1")
-    regular = settings_padding()
-    tap(text("Compact spacing"))
     compact = settings_padding()
+    tap(text("Compact spacing"))
+    regular = settings_padding()
     if not 0 < compact < regular:
-        raise RuntimeError(f"Compact spacing did not take effect ({regular=} {compact=})")
+        raise RuntimeError(f"Regular spacing did not take effect ({regular=} {compact=})")
     adb("shell", "am", "force-stop", package)
     before = health_checks
     wrong = subprocess.run(["adb", "install", "-r", candidate("wrong")], timeout=45,
@@ -614,11 +614,11 @@ def check_upgrade():
     text("Survey creek crossings")
     open_settings("1.2.3")
     restored = settings_padding()
-    if abs(restored - compact) * 2 >= regular - compact:
-        raise RuntimeError(f"Compact spacing was lost on update ({regular=} {compact=} {restored=})")
+    if abs(restored - regular) * 2 >= regular - compact:
+        raise RuntimeError(f"Regular spacing was lost on update ({regular=} {compact=} {restored=})")
     if registrations != 1 or health_checks <= before:
         raise RuntimeError("Upgrade did not reuse the original pairing")
-    print("Release upgrade retained authenticated pairing, compact spacing, project filter and unsent brief")
+    print("Release upgrade retained authenticated pairing, regular spacing, project filter and unsent brief")
 
 
 # Exercise app Back with the AVD hardware keyboard, without an IME consuming it first.

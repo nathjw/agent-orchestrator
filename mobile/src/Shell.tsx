@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronsUpDown, Folder, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
+import { Check, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
+import logo from "../../frontend/assets/ao-logo.svg";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
 import { useQueueFocus } from "./useQueue";
@@ -20,7 +21,7 @@ export type Detail =
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
 	| { kind: "newChat" }
 	| { kind: "brief"; lane?: string; origin?: string }
-	| { kind: "settings"; page: string; group?: string };
+	| { kind: "settings"; page: string };
 export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: string; sourceCreated?: string; detail?: Detail; compare?: boolean; reply?: boolean };
 export interface Navigation {
 	route: Route;
@@ -45,6 +46,7 @@ export function restoreRoutes(stored: Route[]) {
 	const routes: Route[] = [];
 	for (const route of stored) {
 		const d = route.detail;
+		if (d?.kind === "settings" && d.page === "usage") continue;
 		const detail = d?.kind === "task" && String(d.tab) === "Summary" ? { ...d, tab: "Details" as const } :
 			d?.kind === "settings" && d.page === "appearance" ? { ...d, page: "preferences" } : d;
 		const last = routes.at(-1);
@@ -52,6 +54,7 @@ export function restoreRoutes(stored: Route[]) {
 			last.compare === route.compare && last.reply === route.reply) continue;
 		routes.push(detail === d ? route : { ...route, detail });
 	}
+	if (!routes.length && stored.length) routes.push({ page: "Tasks" });
 	return routes;
 }
 
@@ -71,7 +74,7 @@ export const Companion = createContext<{
 } | undefined>(undefined);
 
 // Drawer destinations and the resolved project lead use scalar fields.
-// Compare both sets of keys so a group or evidence pin stays distinct.
+// Compare both sets of keys so evidence pins stay distinct.
 function sameDrawerTarget(current: Record<string, unknown> | undefined, target: Record<string, unknown>) {
 	return !!current && Object.keys({ ...current, ...target }).every(key => current[key] === target[key]);
 }
@@ -174,7 +177,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			if (!detail && document.activeElement instanceof HTMLElement) trigger.current = document.activeElement;
 			// Only the current navigation owns a detail opener. The original
 			// queue selection stays on its separate history entry.
-			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"], [aria-label="More"]') || undefined,
+			const parent = { ...route, sourceMenu: source?.matches('[aria-label="Menu"]') || undefined,
 				sourceAnchor: source?.dataset.anchor, sourceCreated: source?.dataset.created };
 			save([...before, parent, { page: route.page, detail: next }]);
 		},
@@ -217,7 +220,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const choosing = useRef(false);
 	useLayoutEffect(() => {
 		if (chooser && !chooser.searching || !chooser && choosing.current) {
-			const target = chooser ? ".catalog .reading" : "header [aria-label=Menu], header [aria-label=More]";
+			const target = chooser ? ".catalog .reading" : "header [aria-label=Menu]";
 			content.current?.closest(".frame")?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
 		}
 		choosing.current = !!chooser;
@@ -234,7 +237,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		previous.current = route;
 		if (!changed || detail?.kind === "newChat") return;
 		const pane = content.current?.querySelector<HTMLElement>(showDetail && detail ? ".primary" : ".master");
-		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu], header [aria-label=More]") :
+		const opener = route.sourceMenu ? content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]") :
 			!detail && trigger.current?.isConnected && trigger.current !== document.body ? trigger.current : undefined;
 		if (!detail) trigger.current = null;
 		// After recreation the list can arrive after Back. Only transfer focus
@@ -269,7 +272,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		<button className="ghost switch" disabled={!switchContext} onClick={() => switchContext && leave(switchContext, true)}
 			aria-current={chooser ? "page" : undefined}
 			aria-label={["Switch project or host", project.label, host.label, connection(host), "Projects & hosts"].join(" · ")}>
-			<Folder />
+			<img alt="" width="36" height="36" src={logo} />
 			<span><strong>{project.label}</strong><small>{host.label}{host.status !== "ONLINE" && " · " + connection(host)}</small></span>
 			<ChevronsUpDown />
 		</button>
@@ -292,7 +295,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		{tools?.({ ...navigation, open: next => {
 			chooser?.close();
 			if (sameDrawerTarget(detail, next)) return;
-			const menu = content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu], header [aria-label=More]");
+			const menu = content.current?.closest(".frame")?.querySelector<HTMLElement>("header [aria-label=Menu]");
 			leave(() => navigation.open(next, menu ?? undefined));
 		} }, chooser ? undefined : tool)}
 	</>;

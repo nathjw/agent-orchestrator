@@ -16,6 +16,11 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		}, { scale, ime, hinge });
 		await settle();
 	}
+	const drawer = page.locator(".drawer .sheet-content");
+	const showDrawer = async () => {
+		await button("Menu").click();
+		await drawer.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+	};
 	const screenshot = async name => {
 		await settle();
 		const { width, height } = page.viewportSize();
@@ -95,14 +100,11 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await screenshot("views");
 		await page.keyboard.press("Escape");
 		assert.ok(await button(/^Choose view/).evaluate(el => el === document.activeElement));
-		const opener = button("More");
-		const showDrawer = async () => { await opener.click(); await button("Menu").click(); };
+		const opener = button("Menu");
 		for (const [width, height] of sizes) {
 			await resize(width, height);
 			await showDrawer();
-			const drawer = page.getByRole("dialog", { name: "Menu" }).locator(".sheet-content");
-			const rect = await drawer.boundingBox();
-			assert.ok(Math.abs(rect.width - (width <= 540 ? width : 352)) <= 1);
+			assert.deepEqual(await drawer.boundingBox(), { x: 0, y: 0, width: Math.min(width - 48, 352), height });
 			await screenshot("drawer");
 			await page.mouse.click(width - 4, 2);
 			await drawer.waitFor({ state: "hidden" });
@@ -110,7 +112,7 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		}
 		await resize(920, 780, 1, false, { vertical: true, start: 390, end: 420 });
 		await showDrawer();
-		assert.equal((await page.locator(".drawer .sheet-content").boundingBox()).x, 430);
+		assert.deepEqual(await drawer.boundingBox(), { x: 0, y: 0, width: 352, height: 780 });
 		await back();
 		await resize(692, 716, 1, false, { vertical: false, start: 300, end: 320 });
 		assert.equal((await page.locator("header").boundingBox()).y, 320);
@@ -130,6 +132,55 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		await screenshot("queue");
 	}
 	if (before) return;
+	await page.locator('[data-anchor="contrast"]').click();
+	const workItem = button(/^Choose view · Work item/);
+	await workItem.waitFor();
+	const menu = button("Menu");
+	for (const size of sizes) {
+		await resize(...size);
+		const controls = page.locator("header button");
+		assert.deepEqual(await controls.evaluateAll(nodes => nodes.map(n => n.ariaLabel.split(" · ")[0])),
+			["Menu", "Back to lanes", "Choose view", "More"]);
+		assert.ok(await controls.evaluateAll(nodes => nodes.every(n => {
+			const rect = n.getBoundingClientRect();
+			return rect.width >= 48 && rect.height >= 48 && rect.bottom <= 54;
+		})));
+		await button("More").tap();
+		await button("Review").waitFor();
+		assert.equal(await page.locator(".options [aria-label=Menu]").count(), 0);
+		assert.equal(await button("Show list").count(), Number(size[0] === 692));
+		await screenshot("item-more");
+		await back();
+		await menu.tap();
+		const logo = drawer.locator("img");
+		await logo.evaluate(el => el.decode());
+		assert.deepEqual(await logo.evaluate(el => [el.width, el.height]), [36, 36]);
+		await button("Settings").tap();
+		await page.locator(".preferences img").evaluate(el => el.decode());
+		assert.deepEqual(await page.locator(".preferences img").evaluate(el => [el.width, el.height]), [48, 48]);
+		assert.equal(await button("More").count(), 0);
+		await screenshot("settings");
+		await back();
+		await workItem.waitFor();
+		assert.ok(await menu.evaluate(el => el === document.activeElement));
+	}
+	await button("More").tap();
+	await button("Show list").tap();
+	await item.waitFor();
+	assert.equal(await menu.count(), 1);
+	await menu.tap();
+	await resize(320, 275, 1.4, true);
+	await button("Settings").scrollIntoViewIfNeeded();
+	assert.ok(await drawer.locator(".sheet-body").evaluate(el => el.scrollTop > 0 && el.scrollWidth === el.clientWidth));
+	await screenshot("short");
+	await resize(692, 716);
+	await back();
+	assert.ok(await menu.evaluate(el => el === document.activeElement));
+	await button("More").tap();
+	await button("Hide list").tap();
+	await back();
+	await item.waitFor();
+	assert.equal(await page.evaluate(() => window.calls.includes("getTaskUsage")), false);
 	await button("Menu").click();
 	await button("General Chat").click();
 	await page.getByText("Start a conversation").waitFor();

@@ -122,11 +122,13 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		if (before) await shot("20-" + name);
 		else {
 			const reads = await count(page, "listSessions");
+			const taskHeight = (await task.boundingBox()).height;
+			assert.ok(taskHeight >= 48);
 			await pull(page, "tasks", async () => {
 				const indicator = await page.locator(".pull-action[data-pull] svg").boundingBox();
 				assert.equal(indicator.width, 38);
 				assert.equal(indicator.x + 19, size.width / 2);
-				assert.equal((await task.boundingBox()).height, 62);
+				assert.equal((await task.boundingBox()).height, taskHeight);
 				await shot("20-" + name);
 			});
 			assert.equal(await count(page, "listSessions"), reads + 1);
@@ -168,6 +170,20 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		await resize(size);
 		await shot("27-" + name);
 		if (!before) {
+			const menu = button("Menu");
+			assert.equal(await menu.count(), 1);
+			assert.match(await menu.getAttribute("aria-description"), /^Inbox · 1 open/);
+			assert.equal(await menu.innerText(), "1");
+			assert.ok(await button(name === "inner" ? "Back" : "Back to evidence").isVisible());
+			await menu.tap();
+			const drawer = page.getByRole("dialog", { name: "Menu", exact: true });
+			await drawer.locator(".switch img").evaluate(img => img.decode());
+			await shot("27-menu-" + name);
+			await back();
+			await drawer.waitFor({ state: "hidden" });
+			assert.ok(await menu.evaluate(el => el === document.activeElement));
+			assert.ok(await image.isVisible());
+			assert.ok(await image.evaluate(img => img.src.endsWith("2222")));
 			await button("More").tap();
 			await button("Copy task reference").tap();
 			const copy = page.getByRole("dialog", { name: "Copy task reference" });

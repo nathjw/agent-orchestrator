@@ -687,7 +687,8 @@ class OperationTest {
         assertThrows(Exception::class.java) { operation("resumeAgent", resume.replace(":3", ":-1")) }
         assertNull(operation("getTaskCostLimit", id).post)
         assertThrows(Exception::class.java) { operation("getTaskCostLimit", hold) }
-        for (op in listOf("listCoordinationWork", "listReports", "listTaskGroupCosts", "getTaskUsage")) {
+        assertThrows(Exception::class.java) { operation("getTaskUsage", id.replace("sessionId", "projectId")) }
+        for (op in listOf("listCoordinationWork", "listReports", "listTaskGroupCosts")) {
             val key = if (op == "listCoordinationWork") "callerSessionId" else "projectId"
             assertNull(operation(op, id.replace("sessionId", key)).post)
             assertThrows(Exception::class.java) { operation(op, id) }

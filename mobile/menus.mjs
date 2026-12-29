@@ -1,4 +1,3 @@
-import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
@@ -13,11 +12,15 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await settle(page);
 	};
 	const sizes = [[351, 758], [692, 716]];
-	async function panel(name, context, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
-		const nested = name === "Menu" && !await opener.isVisible();
+	async function openPanel(name, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
+		const nested = before && name === "Menu" && !await opener.isVisible();
 		if (nested) await button("More").tap();
 		if (dismiss === "Escape") await opener.press("Enter");
 		else await opener.tap();
+		return nested ? button("More") : opener;
+	}
+	async function panel(name, context, dismiss, opener) {
+		const trigger = await openPanel(name, dismiss, opener);
 		const dialog = page.getByRole("dialog", { name, exact: true });
 		const close = dialog.getByRole("button", { name: "Close " + name, exact: true });
 		const selection = name === "Lane options";
@@ -47,7 +50,18 @@ export async function checkMenus({ page, button, before, capture, back }) {
 			assert.ok(row.width >= box.width - 32);
 			assert.ok(await first.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
 			await reach(first);
+			assert.equal(await dialog.getByText("Navigation", { exact: true }).count(), 0);
 			if (name === "Menu") {
+				assert.deepEqual(box, { x: 0, y: 0, width: Math.min(352, width - 48), height });
+				assert.equal(await dialog.getByText("Usage & limits").count(), 0);
+				assert.equal(await dialog.locator(".sheet-content").evaluate(el => getComputedStyle(el).animationName), "none");
+				await close.focus();
+				await page.keyboard.press("Shift+Tab");
+				await focused(button("Settings"));
+				await page.keyboard.press("Tab");
+				await focused(close);
+				await page.keyboard.press("Tab");
+				await focused(first);
 				assert.match(await first.innerText(), /River Atlas.*Linux lab/s);
 				assert.doesNotMatch(await first.innerText(), /Verified|https:/);
 			}
@@ -81,7 +95,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 			await page.touchscreen.tap(left, 24);
 		} else { await close.focus(); await page.keyboard.press("Enter"); }
 		await dialog.waitFor({ state: "hidden" });
-		await focused(nested ? button("More") : opener);
+		await focused(trigger);
 	}
 
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -131,7 +145,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await panel("More", "task", size[0] === 351 ? "Close" : "outside");
 		assert.equal(await chat.evaluate(el => el.scrollTop), top);
 	}
-	await drawer(button);
+	await openPanel("Menu");
 	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
@@ -151,7 +165,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await panel("Menu", "ime", "Close");
 	assert.equal(await field.inputValue(), "Keep the detour marked!");
 	await resize(...sizes[0]);
-	await drawer(button);
+	await openPanel("Menu");
 	await button("Queue").tap();
 	await panel("Lane options", "queue", "Back", button("Build lane options"));
 	await button("Work item").tap();

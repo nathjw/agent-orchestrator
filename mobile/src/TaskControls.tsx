@@ -1,13 +1,12 @@
 import { Pause, Play } from "lucide-react";
 import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
-import { destination, entryKey, type Entry } from "./inboxModel";
-import { HeaderOptions, ScreenHeader, useChatMenu } from "./Header";
+import { HeaderOptions, useChatMenu } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
-import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
-import { TaskFeedback, type Navigation } from "./Shell";
+import { archived, instance, title, useWriteState, valid } from "./discovery";
+import { TaskFeedback } from "./Shell";
 import { Confirmation, sheetPortal } from "./Surface";
 import { QueryState } from "./TaskList";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
@@ -36,57 +35,6 @@ async function groupCosts(api: PairedClient, projectId: string, signal: AbortSig
 	if (costs.body.projectId !== projectId || !Array.isArray(costs.body.groups)) throw new HostError("listTaskGroupCosts");
 	return costs.body.groups.map(value => ({ value, name: groups.body.groups.find(g =>
 		g.projectId === projectId && g.id === value.groupId)?.name ?? value.groupId }));
-}
-
-export function Usage({ project, client, nav, group, requests }: { requests?: Entry[]; group?: string; project: string; client?: PairedClient; nav: Navigation }) {
-	const groups = useLive(project ? client : undefined, project, project, (api, signal) => groupCosts(api, project, signal));
-	const usage = useLive(client, project, project, async (api, signal) =>
-		(await api.read("getTaskUsage", { projectId: project }, signal)).body.tasks);
-	const [error, report] = useState("");
-	const opening = useRef<AbortController | undefined>(undefined);
-	useEffect(() => () => opening.current?.abort(), []);
-	async function inspect(sessionId: string, source: HTMLElement) {
-		report("");
-		if (!client) return;
-		opening.current?.abort();
-		const controller = new AbortController();
-		opening.current = controller;
-		try {
-			const { body: { session } } = await client.read("getSession", { sessionId }, controller.signal);
-			if (!valid(session) || session.id !== sessionId || session.projectId !== project || session.taskParentId) throw new Error();
-			if (!controller.signal.aborted) nav.open(taskRoute(session, { tab: "Details" }), source);
-		} catch { if (!controller.signal.aborted) report("Can’t open this task on the selected host."); }
-	}
-	const tasks = usage.value ?? [];
-	const reported = tasks.flatMap(t => t.cost == null ? [] : [t.cost]);
-	const partial = reported.length < tasks.length || tasks.some(t => t.costIncomplete);
-	const urgent = (g: GroupCost) => !!(g.reached || g.pendingStops || g.resumeRequired);
-	const visible = groups.value?.filter(g => !group || g.value.groupId === group)
-		.sort((a, b) => Number(urgent(b.value)) - Number(urgent(a.value)));
-	return <section className="usage">
-		<ScreenHeader title="Usage &amp; limits" />
-		{!group && tasks.length > 0 && <strong>Project estimate · {reported.length ?
-			cost(reported.reduce((sum, amount) => sum + amount, 0)) + (partial ? "+" : "") : "Not reported"}</strong>}
-		{!group && requests?.filter(e => e.project === project && e.kind === "cost").map(entry => {
-			const target = destination(entry);
-			return target && <button key={entryKey(entry)} className="task-row" data-anchor={entryKey(entry)}
-				onClick={e => nav.open(target, e.currentTarget)}>
-				<span><strong>{entry.title}</strong><small className="task-status attention">Task budget stop · {entry.task}</small></span>
-			</button>;
-		})}
-		<QueryState query={groups} name="group costs" />
-		{group && !visible?.length && groups.value && <p>Group {group} is no longer available.</p>}
-		{visible?.map(g => <Spend key={g.value.groupId} {...g} />)}
-		<small>Reported USD. Running calls can exceed a limit. Manage shared limits on Desktop.</small>
-		<h3>Project task estimates</h3>
-		<small>Includes archived agents and reviewers. + marks a partial total. Open a task for its budget.</small>
-		<QueryState query={usage} name="task usage" />
-		{error && <p role="alert">{error}</p>}
-		{tasks.map(u => <button key={u.sessionId} data-anchor={u.sessionId} className="task-row" disabled={!client}
-			onClick={e => inspect(u.sessionId, e.currentTarget)}><span>{u.sessionId} · {cost(u.cost)}{u.cost != null && u.costIncomplete && "+"}
-			{u.tokens != null && <small>{u.tokens.toLocaleString()}{u.incomplete && "+"} tokens</small>}</span></button>)}
-		{usage.value?.length === 0 && <p>No task usage reported.</p>}
-	</section>;
 }
 
 interface State { lead: Session; task: Workflow; budget: Budget }

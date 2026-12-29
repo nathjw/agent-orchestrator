@@ -131,8 +131,6 @@ class AdaptiveTest {
         val context = test.targetContext
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         // A prior fixture phase can restore an open task instead of the list.
-        val navigation = node(By.clazz("android.widget.Button").text(Regex("Menu|More").toPattern()), "Navigation")
-        if (navigation.text == "More") navigation.click()
         button("Menu").click()
         button("Tasks").click()
         text("Compare tile providers")
@@ -393,6 +391,14 @@ class AdaptiveTest {
         text("Maps · 1 draft")
         button("Retry interrupted downloads").click()
         text("Maps · Draft")
+        // Accessibility rounds adjacent CSS bounds outwards to device pixels.
+        val menuBounds = button("Menu").visibleBounds
+        val backBounds = button("Back to lanes").visibleBounds
+        check(menuBounds.centerX() < backBounds.left && menuBounds.right < backBounds.centerX())
+        button("Menu").click()
+        button("Tasks")
+        device.pressBack()
+        text("Maps · Draft")
         resize(expanded)
         check(device.wait(Until.gone(By.text("Maps · 1 draft")), 5000))
         button("More").click()
@@ -415,7 +421,6 @@ class AdaptiveTest {
         button("Edit brief")
         resize(expanded)
         check(button("More").visibleBounds.right > 1400)
-        button("More").click()
         button("Menu").click()
         button("Test separating fold").click()
         // The header and the drawer must stay entirely on one safe side.
@@ -425,10 +430,9 @@ class AdaptiveTest {
             menu != null && more != null && (more.right in 1..1090 || menu.left >= 1170)
         }
         check(device.wait(folded, 10_000)) { "Header did not move into the folded pane" }
-        button("More").click()
         button("Menu").click()
         val tasks = button("Tasks")
-        check(tasks.visibleBounds.right <= 1090 || tasks.visibleBounds.left >= 1170)
+        check(tasks.visibleBounds.right <= 1090)
         tasks.click()
         text("Compare tile providers").click()
         text("Reply to lead")

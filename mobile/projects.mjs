@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { measure } from "./screen-space.mjs";
 
 // Run inside default discovery. Both bundles use the same synthetic host,
-// project names, request count and group costs.
+// project names and request count.
 export async function checkProjects({ page, button, back, before, capture }) {
 	const sizes = [[351, 758], [692, 716]];
 	const search = page.getByLabel("Search projects");
@@ -29,7 +29,7 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await menu.click();
 		await shot("drawer", size);
 		const drawer = page.getByRole("dialog", { name: "Menu" });
-		assert.equal(await drawer.getByRole("button").count(), before ? 10 : 11); // Includes Projects & hosts.
+		assert.equal(await drawer.getByRole("button").count(), 10); // Includes Projects & hosts.
 		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
 		await shot("chooser", size);
 		const selected = button(/^River Atlas/);
@@ -53,16 +53,11 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		} else {
 			assert.equal(await button(/Appearance/).count(), 0);
 			assert.ok(await page.getByLabel("Dark").isChecked());
+			assert.ok(await page.getByRole("switch", { name: "Compact spacing" }).isChecked());
+			assert.equal(await button("More").count(), 0);
 		}
 		await back();
-		await open("Usage & limits");
-		await button(/35,600 tokens/).waitFor();
-		await shot("usage", size);
-		if (!before) {
-			await page.getByText("Project estimate · $4.52+").waitFor();
-			assert.match(await page.locator(".usage-panel").first().innerText(), /Cost limit reached/);
-		}
-		await back();
+		if (!before) assert.equal(await page.evaluate(() => window.calls.includes("getTaskUsage")), false);
 	}
 	if (!before) {
 		for (const size of [[320, 680, 1.6], [320, 275, 1.4, true], [920, 780, 1, false, { vertical: true, start: 390, end: 420 }]]) {
@@ -139,11 +134,33 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		assert.ok(await page.getByLabel("Dark").isChecked());
 		await page.getByLabel("Light").check();
 		await page.getByRole("switch", { name: "Compact spacing" }).click();
+		// A checkpoint from before inline appearance and the drawer migration.
+		await page.evaluate(() => {
+			const stored = JSON.parse(sessionStorage.view);
+			const [, history] = stored.entries.find(([key]) => key.endsWith('"history"]') && JSON.parse(key)[0] === "lab-0");
+			const last = history.at(-1);
+			last.detail.page = "appearance";
+			history.push({ page: last.page, detail: { kind: "settings", page: "usage", group: "map" } });
+			sessionStorage.view = JSON.stringify(stored);
+		});
+		await page.addInitScript(() => {
+			const observer = new MutationObserver(() => {
+				if (!document.querySelector(".preferences")) return;
+				const { theme, density } = document.documentElement.dataset;
+				window.initialAppearance = [theme, density];
+				observer.disconnect();
+			});
+			observer.observe(document, { childList: true, subtree: true });
+		});
 		await page.reload();
 		await page.getByRole("radio", { name: "Light", checked: true }).waitFor();
-		await page.getByRole("switch", { name: "Compact spacing", checked: true }).waitFor();
+		await page.getByRole("switch", { name: "Compact spacing", checked: false }).waitFor();
 		assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
-		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+		assert.equal(await page.locator("html").getAttribute("data-density"), "normal");
+		assert.deepEqual(await page.evaluate(() => window.initialAppearance), ["light", "normal"]);
+		assert.equal(await page.evaluate(() => window.calls.includes("getTaskUsage")), false);
+		await back();
+		await button(/^Choose view · Tasks/).waitFor();
 	}
 	await page.evaluate(() => { sessionStorage.removeItem("view"); sessionStorage.removeItem("projects"); });
 	await resize(390, 810);

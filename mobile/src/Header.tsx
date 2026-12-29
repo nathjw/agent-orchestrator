@@ -1,5 +1,5 @@
-import { Archive, Bell, Check, Menu, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Archive, Bell, Check, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { Sheet } from "./Surface";
@@ -19,6 +19,7 @@ interface Slots {
 	title: HTMLElement;
 	views: HTMLElement | null;
 	more: HTMLElement | null;
+	registerAction: () => () => void;
 	reply?: HTMLTextAreaElement;
 	choose: (panel?: Panel) => void;
 	project: string;
@@ -37,17 +38,25 @@ export function HeaderScope({ active, children }: { active: boolean; children: R
 	return <SlotsContext.Provider value={active ? slots : null}>{children}</SlotsContext.Provider>;
 }
 
+// Count contributors without rendering hidden buttons or loading menu data.
+function useMenuSlots(contributes: boolean) {
+	const slots = useContext(SlotsContext);
+	const register = slots?.registerAction;
+	useLayoutEffect(() => contributes ? register?.() : undefined, [contributes, register]);
+	return slots;
+}
+
 // The conversation contributes the first action even when its parent
 // screen also contributes task actions. Read choices only while visible.
-export function useChatMenu() {
-	const slots = useContext(SlotsContext);
+export function useChatMenu(contributes = false) {
+	const slots = useMenuSlots(contributes);
 	return { moreOpen: !!slots?.more, viewsOpen: !!slots?.views, target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
 }
 
 export function HeaderOptions({ children, more = false, section = "actions" }: {
 	children: ReactNode; more?: boolean; section?: "settings" | "actions" | "queue" | "links";
 }) {
-	const slots = useContext(SlotsContext);
+	const slots = useMenuSlots(more && Children.toArray(children).length > 0);
 	const target = more ? slots?.more?.querySelector(".menu-" + section) : slots?.views;
 	return target && createPortal(<div onClick={event => {
 		if ((event.target as Element).closest("button:enabled")) slots?.choose();
@@ -141,6 +150,15 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	searching?: boolean; search?: (value: boolean) => void;
 }) {
 	const [panel, choose] = useState<Panel>();
+	const [actions, setActions] = useState(0);
+	const registerAction = useCallback(() => {
+		setActions(n => n + 1);
+		return () => setActions(n => n - 1);
+	}, []);
+	const showMore = !!search && !editor && !hideMore && (!!more || actions > 0);
+	useLayoutEffect(() => {
+		if (!showMore && panel === "More") choose(undefined);
+	}, [showMore, panel]);
 	const reply = useRef<HTMLTextAreaElement | undefined>(undefined);
 	const [title, setTitle] = useState<HTMLDivElement | null>(null);
 	const [options, setOptions] = useState<HTMLDivElement | null>(null);
@@ -155,13 +173,16 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 		wasSearching.current = searching;
 	}, [searching, title]);
 	const slots = host && title && project && search ? {
-		title, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
+		title, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
 		reply: panel === "More" ? reply.current : undefined, choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
 		<header style={bar} className={preview ? "preview-bar" : undefined}>
-			{drawer && !back && !editor && !preview && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
+			{drawer && !editor && <button className="ghost" aria-label="Menu" aria-description={count} onClick={event => {
+				event.currentTarget.focus({ preventScroll: true });
+				choose("Menu");
+			}}>
 				<span className="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 					<path d="M3 6h18M3 12h18M3 18h18" /></svg>{badge}</span>
 			</button>}
@@ -172,7 +193,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
-			{search && !editor && !hideMore && <button className="ghost" aria-label="More" aria-description={back ? count : undefined}
+			{showMore && <button className="ghost" aria-label="More"
 				onPointerDown={() => {
 					// A task sheet can return to the reply that had focus before More.
 					const field = document.activeElement;
@@ -180,7 +201,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 				}} onClick={event => {
 					if (!event.detail) reply.current = undefined;
 					choose("More");
-				}}><span className="nav-icon"><MoreHorizontalIcon />{back && badge}</span></button>}
+				}}><MoreHorizontalIcon /></button>}
 		</header>
 		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
 		{panel && <Sheet key={panel} title={panel} panel={panel === "Menu" ? "drawer" : "options"}
@@ -197,10 +218,6 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 							<div className="menu-queue" />
 							<div className="menu-links" />
 							{more}
-							{back && drawer && <button className="ghost" aria-label="Menu" aria-description={count}
-								onClick={event => { event.stopPropagation(); choose("Menu"); }}>
-								<Menu />Navigation{badge}
-							</button>}
 						</>}
 					</div>
 				</>}

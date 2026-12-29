@@ -86,7 +86,6 @@ export function teamHost() {
 			case "getTaskCostLimit": return { taskId: lead.id, revision: 1, reportedCostUsd: 4.52, maxCostUsd: 12, stopPending: !!window.overBudget, groupReached: !!window.overBudget, reached: false };
 			case "listTaskGroupCosts": return { projectId: lead.projectId, groups: [{ groupId: "park",
 				reportedCostUsd: 16.71, maxCostUsd: 40, taskCount: 4, reportingTaskCount: 3 }] };
-			case "getTaskUsage": return { tasks: [{ sessionId: lead.id, tokens: 35600, cost: 4.52 }] };
 			case "applyTaskCommand":
 				if (args.expectedRevision !== revision) throw new Error("Wrong revision");
 				writes.push(args.command);
@@ -363,6 +362,7 @@ export async function checkTeam(context) {
 	await button(/^Choose view/).click();
 	await button("Details").click();
 	await page.getByText(/Group budget stop/).waitFor();
+	await page.getByText(/3 of 4 tasks reporting/).waitFor();
 	await button("More").click();
 	assert.equal(await button("Put on hold").count(), 0);
 	assert.equal(await button("Resume agent").count(), 0);
@@ -399,9 +399,7 @@ export async function checkTeam(context) {
 	await back();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold", "resumeAgent"]);
 	await drawer(button);
-	await button("Usage & limits").click();
-	await page.getByText(/3 of 4 tasks reporting/).waitFor();
-	await button(/35,600 tokens/).waitFor();
-	await cover();
-	await capture("usage-compact");
+	assert.equal(await button("Usage & limits").count(), 0);
+	await back();
+	assert.equal(await page.evaluate(() => window.calls.includes("getTaskUsage")), false);
 }

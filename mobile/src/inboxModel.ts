@@ -26,7 +26,7 @@ export const nextStep: Partial<Record<Entry["kind"], string>> = {
 	user_input: "The agent is waiting for your reply", waiting_input: "Check the conversation", blocked: "Check what’s missing",
 	setup: "Inspect the setup error", recovery: "Check the interrupted operation",
 	item: "Check what’s preventing progress", queue: "Review queue controls",
-	cost: "Check the task limit", group_cost: "Review group usage",
+	cost: "Check the task limit", group_cost: "Group work is on hold. Review limits and release the group on Desktop.",
 	merge: "Review before merging", review: "Check manual feedback",
 };
 
@@ -63,14 +63,14 @@ export function markRead(seen: Record<string, string>, events: Entry[], entry: E
 }
 
 export function destination(e: Entry): Detail | undefined {
+	if (e.kind === "group_cost" && !e.task) return;
 	if (e.item && e.revision && e.created) return { kind: "item", item: e.item, revision: String(e.revision), createdAt: e.created };
-	if (e.group) return { kind: "settings", page: "usage", group: e.group };
 	if (e.kind === "queue") return { kind: "settings", page: "queue" };
 	if (!e.task || !e.created || !e.agent || !e.agentCreated) return;
 	const gate = e.kind === "gate" || e.kind === "inspection";
 	const pr = e.prUrl && e.number ? { url: e.prUrl, number: e.number, checks: e.kind.startsWith("ci_") } : undefined;
 	const tab: TaskTab = gate ? "Run" : e.kind === "planning" ? "Results" : pr ? "Changes" :
-		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Details";
+		["cost", "group_cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Details";
 	return { kind: "task", sessionId: e.task, instance: JSON.stringify([e.task, e.created]), agent: e.agent,
 		agentInstance: e.agent !== e.task || e.agentCreated !== e.created ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
 		request: !e.status && (e.kind === "user_input" || e.kind === "approval") ? { kind: e.kind, key: entryKey(e) } : undefined,
@@ -86,6 +86,7 @@ function valid(entry: Entry, activity: boolean, project: string) {
 		!entry.created || !entry.agentCreated || !Number.isFinite(Date.parse(entry.created)) || !Number.isFinite(Date.parse(entry.agentCreated)))) return false;
 	if (activity) return entry.project === project && !!entry.updated && Number.isFinite(Date.parse(entry.updated));
 	if (historical(entry)) return true;
+	if (entry.kind === "group_cost") return typeof entry.group === "string" && !!entry.group;
 	if (entry.kind === "item" && (!entry.item || !entry.created || !Number.isFinite(Date.parse(entry.created)) ||
 		!Number.isSafeInteger(entry.revision) || entry.revision! < 1)) return false;
 	if (["gate", "inspection"].includes(entry.kind) && (!entry.run || !entry.evidence || !entry.revision)) return false;
