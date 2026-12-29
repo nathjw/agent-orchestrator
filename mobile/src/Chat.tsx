@@ -10,6 +10,7 @@ import { Quote, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
+import { string } from "./interaction";
 import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
@@ -286,9 +287,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				editor.current?.focus({ preventScroll: true });
 			}} />;
 		const steer = item.detail?.event === "steer";
-		const sender = steer && (typeof item.detail?.senderDisplayName === "string" ? item.detail.senderDisplayName :
-			typeof item.detail?.senderSessionId === "string" ? item.detail.senderSessionId :
-			item.detail?.origin === "automation" ? "Automation" : undefined);
+		const from = item.presentation?.metadata?.sender;
+		const sender = steer && (string(from?.displayName) ?? string(from?.sessionId) ??
+			string(item.detail?.senderDisplayName) ?? string(item.detail?.senderSessionId) ??
+			(item.detail?.origin === "automation" ? "Automation" : undefined));
 		const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
 		if (humanSteer(item)) {
 			const id = item.detail?.clientMessageId;

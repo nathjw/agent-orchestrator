@@ -806,6 +806,17 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	expect(calls).toHaveLength(1);
 });
 
+it.each(["cancel", "decline"])("keeps a resolved question's %s action without answer content", async action => {
+	const { state, view, connect } = pending();
+	Object.assign(state.chat.activities[0], { status: "resolved", detail: { ...form, action } });
+	render(view(connect()));
+	fireEvent.click(await screen.findByText("1 step"));
+	fireEvent.click(button(/^Question · Resolved/));
+	fireEvent.click(button("Decision"));
+	expect(screen.getByText(action)).toBeVisible();
+	expect(screen.queryByText("Response")).toBeNull();
+});
+
 // A refreshed revision remounts the question and clears its transient
 // rejection. Observe the preflight and the scheduled refresh separately.
 function controlConversationRefresh() {
@@ -1310,6 +1321,28 @@ it.each([false, true])("uses one human bubble for steer files and keeps automate
 	expect(screen.getAllByText(text)).toHaveLength(1);
 });
 
+it("identifies Android's summarized steers by their presentation sender before legacy detail fields", async () => {
+	const { state, view, connect } = fixture();
+	state.chat.activities = ["Survey team", undefined, "Route planner"].map((displayName, i) => {
+		const id = "notice-" + i;
+		const source = { kind: "conversation_activity" as const, id };
+		return { kind: "activity", activityKind: "system", id, sequence: i + 2, revision: 1, createdAt: "", status: "completed",
+			summary: "Steered", detail: { event: "steer", origin: "automation", text: "Update " + i,
+				...(i === 2 && { senderDisplayName: "Old name" }) },
+			presentation: { version: 1, source, text: source, direction: "incoming", delivery: { state: "sent" },
+				metadata: { version: 1, sourceKind: "agent_message", intent: "update", emitter: { kind: "daemon" },
+					sender: { kind: "session", sessionId: "team-" + i, displayName } } } };
+	});
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	for (const [i, label] of ["Survey team", "team-1", "Route planner"].entries()) {
+		const notice = (await screen.findByText("Update " + i)).closest("article")!;
+		expect(notice).toHaveTextContent("Guidance");
+		expect(notice).toHaveTextContent(label);
+		expect(notice).not.toHaveClass("human");
+	}
+});
+
 it("only compacts file references appended by this send and keeps identical authored paths", () => {
 	const file = { path: "/work/map.png", name: "map.png", mimeType: "image/png" };
 	const body = withAttachmentReferences("Here is an example", [file.path]);
@@ -1641,6 +1674,25 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	expect(document.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
 	expect(Array.from(document.querySelectorAll(".thread [data-anchor]"), e => e.getAttribute("data-sequence")))
 		.toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+});
+
+it("shows a command from a backtick-only summary and prefers structured commands over summaries", async () => {
+	const { state, view, connect } = fixture();
+	const [first, second, third] = commands(3);
+	state.chat.activities = [
+		{ ...first, summary: "`docker ps`", detail: undefined },
+		{ ...second, summary: "`docker build .`", detail: { rawCommand: "docker build --quiet ." } },
+		{ ...third, summary: "Look for `docker`", detail: undefined },
+	];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	fireEvent.click(await screen.findByText("3 steps"));
+	const rows = document.querySelectorAll<HTMLElement>(".step");
+	fireEvent.click(within(rows[0]).getByRole("button", { name: "Ran docker" }));
+	expect(within(rows[0]).getByLabelText("Command")).toHaveTextContent("docker ps");
+	fireEvent.click(within(rows[1]).getByRole("button"));
+	expect(within(rows[1]).getByLabelText("Command")).toHaveTextContent("docker build --quiet .");
+	expect(within(rows[2]).queryByRole("button")).toBeNull();
 });
 
 it("mounts only selected command, console and structured tool bodies and scopes choices by conversation", async () => {

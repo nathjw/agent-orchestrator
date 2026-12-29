@@ -234,8 +234,10 @@ function parts(row: Activity, label: string): Part[] {
 	}
 	const args = row.activityKind === "mcp_tool" ? mcpToolArguments(row) : undefined;
 	const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-	const command = string(d.command) || string(d.rawCommand) || string(input.command) || string(input.cmd);
-	if (command.trim()) add("command", "Command", command);
+	// Some providers supply the exact shell line only as a backticked title.
+	const command = string(d.command) || string(d.rawCommand) || string(input.command) || string(input.cmd) ||
+		(row.activityKind === "command" ? row.summary.trim().match(/^`(.+)`$/s)?.[1] : undefined);
+	if (command?.trim()) add("command", "Command", command);
 	add("raw", "Original shell invocation", d.rawCommand);
 	if (args && (!command || Object.keys(input).length > 1)) add("arguments", "Arguments", args);
 	seen.add(label);
@@ -243,12 +245,13 @@ function parts(row: Activity, label: string): Part[] {
 	add("cwd", "Working directory", d.cwd);
 	add("rationale", "Rationale", d.rationale);
 	add("risk", "Risk", d.riskLevel);
-	add("decision", "Decision", d.decision ?? (row.activityKind === "approval" ? d.action : undefined));
+	const request = row.activityKind === "approval" || row.activityKind === "user_input";
+	add("decision", "Decision", d.decision ?? (request ? d.action : undefined));
 	add("source", "Decision source", d.decisionSource ?? d.resolvedBy);
 	add("input", "Terminal input", d.terminalInput, d.terminalInputTruncated ? "Truncated" : undefined);
 	if (row.activityKind !== "reasoning" && !monitorOutput(row) && d.text !== d.output) add("text", "Details", d.text, d.textTruncated ? "Truncated" : undefined);
 	if (row.activityKind !== "reasoning" || d.text) add("reason", "Explanation", d.reason);
-	if (row.activityKind === "user_input" || row.activityKind === "approval") {
+	if (request) {
 		add("prompt", "Request", row.summary);
 		add("answer", "Response", d.answer ?? d.content);
 		add("schema", "Choices", d.schema);
@@ -257,8 +260,8 @@ function parts(row: Activity, label: string): Part[] {
 	add("plan", "Plan", d.steps);
 	add("progress", "Progress", d.progress, d.progressTruncated ? "Truncated" : undefined);
 	add("log", "Console log", d.consoleLog);
-	seen.delete(d.output);
 	if (d.output != null && d.output !== "") {
+		seen.delete(d.output);
 		const bytes = typeof d.outputBytes === "number" && d.outputBytes > 0 ? d.outputBytes.toLocaleString("en-US") : "";
 		const note = bytes ? "Partial output · " + bytes + " bytes on host" :
 			d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" :
