@@ -2897,12 +2897,26 @@ func (c *Controller) HandoffInterruptedTurn() string {
 //     "no active turn" would leave the user staring at a Working bar they cannot
 //     dismiss. Reconcile the durable row instead.
 func (c *Controller) Interrupt(ctx context.Context) error {
+	return c.interrupt(ctx, "", "")
+}
+
+func (c *Controller) interrupt(ctx context.Context, expectedTurn, expectedProvider string) error {
+	// A confirmed reviewer interrupt applies only to that provider turn.
+	// Never cancel a fork, startup or steer belonging to its successor.
+	confirmed := expectedTurn != ""
+	changed := func() bool {
+		return confirmed && (c.usageTurnID != expectedTurn || c.pendingTurnID != expectedProvider)
+	}
 	c.mu.Lock()
+	if changed() {
+		c.mu.Unlock()
+		return ErrReviewChanged
+	}
 	c.interrupts++
-	if c.startupCancel != nil {
+	if !confirmed && c.startupCancel != nil {
 		c.startupCancel()
 	}
-	if c.forkCancel != nil {
+	if !confirmed && c.forkCancel != nil {
 		c.forkCancel()
 	}
 	c.mu.Unlock()
@@ -2911,7 +2925,7 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	// it so Stop does not wait for that steer to time out. Withdrawing also
 	// refuses later steers for the turn; a Stop that fails gives them back.
 	var restore func()
-	if withdrawer, ok := c.conv.(ports.ChatSteerWithdrawer); ok {
+	if withdrawer, ok := c.conv.(ports.ChatSteerWithdrawer); ok && !confirmed {
 		restore = withdrawer.WithdrawPendingSteers()
 	}
 	restoreSteering := func() {
@@ -2928,6 +2942,12 @@ func (c *Controller) Interrupt(ctx context.Context) error {
 	c.sendMu.Lock()
 	cutoff := c.now()
 	c.mu.Lock()
+	if changed() {
+		c.mu.Unlock()
+		c.sendMu.Unlock()
+		restoreSteering()
+		return ErrReviewChanged
+	}
 	turn := c.pendingTurnID
 	if turn != "" {
 		// Publish the queue cutoff before releasing sendMu. A completion can then

@@ -162,7 +162,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 				{hasPatch && <button className="ghost" onClick={() => show("full")}><Expand />Full screen</button>}
 			</HeaderOptions>
 		</>}
-		<div className={"change-context" + (source.url ? " pr" : "")}>
+		{tab !== "Reviews" && <div className={"change-context" + (source.url ? " pr" : "")}>
 			{source.url && <div className="review-tabs" role="group" aria-label="Review view">
 				{tabs.map(value => <button key={value} className="ghost" aria-pressed={value === tab} onClick={() => select(value)}>
 					{value === "Files" ? <Files /> : value === "Checks" ? <CircleAlert /> : <Users />}{value}
@@ -184,7 +184,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 					<small className={status === "Merged" ? "merged" : ""}>{(source.url || !hasPatch) && context + (status ? " · " : "")}{status}</small></span>
 				<ChevronIcon direction="down" />
 			</button>
-		</div>
+		</div>}
 		{notice && <div className="change-tools partial" role="status">{notice} {pin && "Pinned to " + short(pin.head)}
 			{loadHead && pr && <button className="ghost" disabled={!client} onClick={() => {
 				save({ head: pr.headSha, base: "" });
@@ -205,9 +205,13 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 				<FileView full={sheet === "full"} close={() => show("")} {...props} key={version + path} revision={pin} path={path} scope={{ ...scope, version: JSON.stringify([version, path]) }}
 					notice={notice} refresh={refresh} />}
 		</> : <ReadingPane label={tab} scope={{ ...scope, version, form: tab }}>
-			<section className="review-details">
+			<section className={tab === "Reviews" ? "review-details reviews" : "review-details"}>
+				{tab === "Reviews" && <button className="ghost review-source" onClick={() => show("source")}
+					aria-label={"Choose comparison and inspect PR details · " + label + " · Reviews"}>
+					PR #{source.number} · Reviews<ChevronIcon direction="down" />
+				</button>}
 				{tab === "Checks" ? summary ? <Checks pr={summary} /> : <p>Checks unavailable for this revision.</p> :
-					<Reviews lead={lead} client={client} pr={summary} url={source.url} head={revision} epoch={epoch} />}
+					<Reviews nav={props.nav} lead={lead} client={client} pr={summary} url={source.url} head={revision} epoch={epoch} />}
 			</section>
 		</ReadingPane>}
 		{sheet === "source" && <Sheet title="Review changes" close={() => show("")}>

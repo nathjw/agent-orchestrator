@@ -8380,7 +8380,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationApprovalRequest'
+              $ref: '#/components/schemas/ControllersSessionApprovalRequest'
         required: true
       responses:
         "204":
@@ -8486,7 +8486,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationInputRequest'
+              $ref: '#/components/schemas/ControllersSessionInputRequest'
         required: true
       responses:
         "204":
@@ -8535,9 +8535,51 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require the native reviewer pass, conversation, active branch
+          and both turn identifiers together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require the native reviewer pass, conversation, active branch
+            and both turn identifiers together.
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedConversationId
+        schema:
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedTurnId
+        schema:
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedProviderTurnId
+        schema:
+          type:
+          - "null"
+          - string
       responses:
         "204":
           description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -8576,6 +8618,32 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require the native reviewer pass, conversation and active branch
+          together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require the native reviewer pass, conversation and active branch
+            together.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation.
+        in: query
+        name: expectedConversationId
+        schema:
+          description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
+          type:
+          - "null"
+          - string
       requestBody:
         content:
           application/json:
@@ -8678,6 +8746,32 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require the native reviewer pass, conversation and active branch
+          together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require the native reviewer pass, conversation and active branch
+            together.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation.
+        in: query
+        name: expectedConversationId
+        schema:
+          description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
+          type:
+          - "null"
+          - string
       requestBody:
         content:
           application/json:
@@ -23559,6 +23653,10 @@ components:
           type: integer
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
+        reviewBranchGuard:
+          type: boolean
+        reviewId:
+          type: string
         sessionId:
           type: string
         settings:

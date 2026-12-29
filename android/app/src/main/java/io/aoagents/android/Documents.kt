@@ -26,6 +26,9 @@ internal data class FileScope(val host: String, val project: String, val owner: 
                 if (it.kind == "standalone") {
                     require(it.project.isEmpty() && it.owner == "standalone" && creationId.matches(it.instance) &&
                         it.draft == "first" && it.version == "1")
+                } else if (it.kind == "review") {
+                    require(it.project.isNotBlank() && it.owner.isNotBlank() && it.draft == "reply" &&
+                        it.instance.isNotBlank() && it.version.isNotBlank())
                 } else require(it.kind in setOf("chat", "launch", "queue") && it.draft.isNotBlank() &&
                     it.owner.isNotBlank() && it.instance.isNotBlank() && it.version.isNotBlank())
             }

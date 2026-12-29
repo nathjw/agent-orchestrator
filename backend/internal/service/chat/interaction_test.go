@@ -174,3 +174,27 @@ func TestAndroidReviewedInteraction(t *testing.T) {
 		t.Fatal("replacement resolved")
 	}
 }
+
+func TestAndroidReviewerInteraction(t *testing.T) {
+	f := &interactionFixture{row: domain.ConversationActivity{
+		ID: "first", Revision: 2, RequestID: "0", Kind: domain.ActivityKindApproval, Status: domain.ActivityStatusPending,
+		Detail: []byte(`{"interactionToken":"A","protocol":"acp","toolKind":"execute","input":{"command":"pwd","cwd":"/work"},"decisions":[{"id":"ok","kind":"allow_once"}]}`),
+	}}
+	p := &singleRequest{token: "A"}
+	c := &Controller{pendingTurnID: "turn", state: ports.ChatControllerBusy, reviewID: "slot", conversation: domain.ConversationRecord{ID: "thread"}, conv: p, store: f, now: time.Now}
+	s := &Service{store: f, ownerControllers: map[domain.ConversationOwner]*Controller{domain.ReviewConversationOwner("slot"): c}}
+	ref := InteractionReference{ConversationID: "thread", ActivityID: "first", Revision: 2}
+	resolve := func() error { return s.ResolveReviewedForReview(t.Context(), "slot", "0", ref, "ok", nil) }
+	if err := s.ResolveReviewedForReview(t.Context(), "other", "0", ref, "ok", nil); !errors.Is(err, ErrNoController) {
+		t.Fatalf("wrong review: %v", err)
+	}
+	f.afterRead = func() { p.token = "B" }
+	if err := resolve(); !errors.Is(err, ports.ErrChatRequestNotPending) || p.resolved.Load() {
+		t.Fatalf("reused callback: %v", err)
+	}
+	f.afterRead = nil
+	p.token = "A"
+	if err := resolve(); err != nil || !p.resolved.Load() {
+		t.Fatalf("resolution: %v", err)
+	}
+}

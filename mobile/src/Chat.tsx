@@ -14,7 +14,9 @@ import { string } from "./interaction";
 import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
-import { acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
+import { ReviewCopies } from "./ReviewerRows";
+import { reviewTarget, type Reviewer } from "./reviewers";
+import { reviewInstance, reviewerLive, type ChatScope, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -31,6 +33,7 @@ import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
 import "./chat.css";
 
 interface Props {
+	reviewer?: Reviewer;
 	client?: PairedClient;
 	handle: string;
 	row: Session;
@@ -108,10 +111,12 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation; scope: FileScope; earlier?: ReactNode }) {
+function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
+	// Keep changing catalogue details out of the composer key and native file address.
+	const { reviewer, ...fileScope } = scope;
 	const view = { project: scope.project, instance: scope.instance, agent: scope.owner,
-		form: "chat/" + scope.draft, version: scope.version };
+		form: scope.kind + "/" + scope.draft, version: scope.version };
 	const origin = "orchestrator";
 	const [work, seed] = useDraft(queueScope(scope.project, origin));
 	const [creations, list] = useCreations(scope.project);
@@ -135,7 +140,12 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const turn = activeTurn(chat);
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
 	const readiness = useWriteState(client);
-	const closed = !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
+	const reviewReason = reviewer && (reviewer.readOnly || restriction(lead) ||
+		(lead.statusReadiness !== "ready" ? "Task state unverified" :
+			!chat.reviewBranchGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" :
+			!chat.activeBranchId ? "Reviewer branch unverified" : !reviewerLive(chat) ?
+			chat.controller === "stopped" ? "Reviewer stopped" : "Reviewer not accepting messages" : undefined));
+	const closed = reviewer ? !!reviewReason : !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
 	const eligible = !closed && !stale && readiness !== "offline";
 	const enabled = eligible && readiness === "ready";
 	const [posting, setPosting] = useState(false);
@@ -204,19 +214,24 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		report("");
 		let dispatched = false;
 		try {
-			// Android interrupt carries only sessionId. Never retarget a confirmation
-			// to whichever turn happens to be running when a bridge slot opens.
-			await chatWrite(client, scope, lead, controller.signal, guard, "interruptSessionConversationTurn", async checked => {
+			// A new turn can start while we wait for a bridge slot.
+			await chatWrite(client, scope, lead, controller.signal, guard, reviewer ? "interruptReviewerConversationTurn" : "interruptSessionConversationTurn", async checked => {
 				const latest = await checkDestination(client, scope, controller.signal, chat, lead, row);
 				const active = activeTurn(latest);
 				if (active?.id !== confirm.turn || active.providerTurnId !== confirm.provider || !acceptsMessages(latest)) {
 					report("The active turn changed. Review the latest reply.");
 					return;
 				}
-				await client.write("interruptSessionConversationTurn", { sessionId: row.id }, checked, controller.signal, () => {
+				const sent = () => {
 					dispatched = true;
 					stop(confirm.turn);
-				});
+				};
+				if (reviewer) {
+					if (!confirm.provider || !latest.capabilities?.includes("interrupt")) throw new Error();
+					await client.write("interruptReviewerConversationTurn", {
+						...reviewWriteTarget(reviewer, latest), expectedTurnId: confirm.turn, expectedProviderTurnId: confirm.provider,
+					}, checked, controller.signal, sent);
+				} else await client.write("interruptSessionConversationTurn", { sessionId: row.id }, checked, controller.signal, sent);
 				acknowledge(confirm.turn);
 			});
 		} catch (error) {
@@ -233,7 +248,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
-	const answers = useAnswers(lead, row, chat, !stale);
+	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
 	const { rows, times, runs, save } = useTimeline(chat, queue.hidden, view, clock, client, messageId);
@@ -256,13 +271,13 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		return reports;
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
-	const name = agent(row);
-	const canInterrupt = turn && !closed;
+	const name = reviewer?.name || agent(row);
+	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
 	const interruptPending = locked || posting;
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
-	const target = [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
-	const reason = closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
+	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
+	const reason = reviewReason || closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
 		(row.needsResume ? "Resume from the task menu" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
@@ -280,7 +295,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				}
 				nav.open({ kind: "brief", lane: "", origin });
 			} : undefined} preview={open} handle={handle}
-			quote={closed ? undefined : text => {
+			quote={closed || reviewer ? undefined : text => {
 				if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
 				report("");
 				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
@@ -334,7 +349,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	return <>
 		<ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
-		<ApprovalMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
+		{!reviewer && <ApprovalMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
@@ -369,12 +384,13 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			</ReadingPane>
 		</div>
 		{closed && problem && <p role="alert">{problem}</p>}
-		<EarlierDraft scope={{ ...view, version: "1" }} />
+		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
+			<EarlierDraft scope={{ ...view, version: "1" }} />}
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
-		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
-			controls={{ snapshot: chat, lead, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
+		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
+			controls={{ snapshot: chat, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
 				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>
@@ -395,13 +411,16 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 const readingScope = (scope: FileScope): Scope => ({ project: scope.project, instance: scope.instance, form: "conversation" });
 
 export function Chat(props: Props) {
-	const { row, client, turnId } = props;
-	const scope: FileScope = { project: row.projectId ?? "", owner: row.id, instance: instance(row),
-		kind: "chat", draft: "reply", version: "1" };
+	const { row, client, turnId, reviewer } = props;
+	const scope: ChatScope = { project: row.projectId ?? "", owner: reviewer?.reviewId ?? row.id,
+		instance: reviewer ? reviewInstance(row, reviewer) : instance(row), reviewer,
+		kind: reviewer ? "review" : "chat", draft: "reply", version: "1" };
 	const anchor = useReadingAnchor(readingScope(scope));
 	const query = useConversation(client, scope, props.messageId || (!turnId ? anchor?.start ?? anchor?.item : undefined),
 		props.messageId || turnId ? undefined : anchor?.sequence, turnId);
-	const chat = query.value;
+	const absent = reviewer && (query.value && !query.value.conversationId || query.error?.body?.code === "SESSION_NOT_FOUND");
+	const terminal = reviewer && query.error?.body?.code === "SESSION_MODE_MISMATCH";
+	const chat = absent || terminal ? undefined : query.value;
 	const messageId = props.messageId ?? (turnId ? chat?.messages.find(m => m.turnId === turnId)?.id ??
 		chat?.activities.find(a => a.turnId === turnId)?.id : undefined);
 	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
@@ -414,9 +433,11 @@ export function Chat(props: Props) {
 	</>;
 	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
 	return <div className="chat">
-		<QueryState query={query} name="conversation" />
-		{query.error && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
-		{query.error && !chat && props.recovery}
+		{absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
+			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
+			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
+		{query.error && !terminal && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
+		{(query.error || absent) && !chat && props.recovery}
 		{(!chat || changed || missing) && <Pull name="conversation" read={read} />}
 		{chat && <>
 			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}

@@ -1,7 +1,8 @@
 import { CircleHelp, ListChecks, ShieldQuestion } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
-import { acceptsMessages, activeTurn, chatWrite, checkDestination, identity, readPage, type Activity } from "./conversation";
+import { HostError, type Conversation, type PairedClient, type Session } from "./client";
+import { reviewTarget } from "./reviewers";
+import { type ChatScope, acceptsMessages, activeTurn, chatWrite, checkDestination, identity, readPage, type Activity } from "./conversation";
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
@@ -15,16 +16,16 @@ interface Draft {
 type Drafts = Record<string, Draft>;
 type Receipt = { key: string; text: string };
 
-function receiptScope(lead: Session, row: Session, item: Activity) {
-	return { project: row.projectId ?? "", instance: instance(lead), agent: instance(row), form: "receipt", version: item.id };
+function receiptScope(lead: Session, row: Session, item: Activity, owner?: string) {
+	return { project: row.projectId ?? "", instance: instance(lead), agent: owner ?? instance(row), form: "receipt", version: item.id };
 }
 
 export function requestKey(chat: Conversation, item: Activity) {
 	return JSON.stringify([identity(chat), item.turnId, item.activityKind, item.id, item.requestId, item.revision]);
 }
 
-export function useAnswers(lead: Session, row: Session, chat: Conversation, verified: boolean) {
-	const scope = { project: lead.projectId ?? "", instance: instance(lead), agent: instance(row), form: "questions" };
+export function useAnswers(lead: Session, row: Session, chat: Conversation, verified: boolean, owner?: string) {
+	const scope = { project: lead.projectId ?? "", instance: instance(lead), agent: owner ?? instance(row), form: "questions" };
 	const [drafts, save, latest] = useView<Drafts>(scope, "answers", {});
 	const clear = useClearView();
 	// A settled request can be inside a closed step group on the first read.
@@ -34,7 +35,7 @@ export function useAnswers(lead: Session, row: Session, chat: Conversation, veri
 		for (const item of chat.activities) {
 			if (item.activityKind !== "user_input" && item.activityKind !== "approval" ||
 				!["resolved", "completed", "failed", "cancelled"].includes(item.status)) continue;
-			clear<Receipt>(receiptScope(lead, row, item), "status", saved => {
+			clear<Receipt>(receiptScope(lead, row, item, owner), "status", saved => {
 				let revision: number;
 				try { revision = JSON.parse(saved.key)[5]; } catch { return false; }
 				return Number.isSafeInteger(revision) && revision <= item.revision &&
@@ -117,7 +118,7 @@ function AnswerField({ field, draft, edit, prompt, scope }: {
 
 interface Props {
 	item: Activity; chat: Conversation; lead: Session; row: Session; client?: PairedClient;
-	scope: FileScope; enabled: boolean; answers: ReturnType<typeof useAnswers>;
+	scope: ChatScope; enabled: boolean; answers: ReturnType<typeof useAnswers>;
 }
 
 export function InputCard({ item, chat, lead, row, client, scope, enabled, answers }: Props) {
@@ -134,7 +135,8 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const [review, setReview] = useState<{ id?: string; client: PairedClient; detail: string; answer?: Answers }>();
 	const [error, report] = useState("");
 	const [busy, setBusy] = useState(false);
-	const status = receiptScope(lead, row, item);
+	const { reviewer } = scope;
+	const status = receiptScope(lead, row, item, reviewer && scope.instance);
 	const [saved, saveReceipt, latestReceipt] = useView<Receipt | undefined>(status, "status", undefined);
 	const commit = useCommitView<Receipt>(status, "status");
 	const receipt = saved?.key === key ? saved.text : undefined;
@@ -146,7 +148,15 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
 		item.turnId === turn?.id && Number.isSafeInteger(item.revision);
 	useLayoutEffect(() => () => attempt.current?.abort(), [client, reviewed, current]);
-	const eligible = current && !busy && !receipt;
+	function offersResponse({ reviewId, capabilities }: Conversation) {
+		if (!reviewer) return true;
+		if (reviewId !== reviewer.reviewId || !capabilities) return false;
+		if (approval) return capabilities.includes("approvals");
+		// ACP exposes supported form questions as user_input activities under elicitation.
+		return capabilities.includes("user_input") || (!!fields && capabilities.includes("elicitation"));
+	}
+	const offered = offersResponse(chat);
+	const eligible = current && offered && !busy && !receipt;
 	const allowed = enabled && eligible;
 	const reviewing = eligible && review && review.client === client && review.detail === reviewed;
 	const decision = reviewing ? access?.decisions.find(d => d.id === review.id) : undefined;
@@ -156,7 +166,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		// the review this render actually saw become invalid.
 		if (review && !decision && !answer) setReview(current => current === review ? undefined : current);
 	}, [review, decision?.id, answer]);
-	const context = <small>{title(lead)} · {lead.id}{row.taskParentId ? <><br />Child · {agent(row)} · {title(row)} · {row.id}</> :
+	const context = reviewer ? <small>{reviewTarget(reviewer)}</small> : <small>{title(lead)} · {lead.id}{row.taskParentId ? <><br />Child · {agent(row)} · {title(row)} · {row.id}</> :
 		" · " + agent(row)}</small>;
 	const evidence = access?.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>;
 	const action = access && <>
@@ -186,14 +196,14 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		let dispatched = false;
 		const sent = () => { dispatched = true; };
 		try {
-			const target = { sessionId: row.id, requestId: item.requestId, expected: {
+			const target = { requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
 			await commit({ key, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
 			await chatWrite(client, scope, lead, controller.signal, guard, "request", async checked => {
 				const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
 				// Queued messages can push the blocked turn's request out of the live page.
 				const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
-					? await readPage(client, row.id, controller.signal, item.sequence + 1) : fresh;
+					? await readPage(client, row.id, controller.signal, item.sequence + 1, reviewer) : fresh;
 				const actual = page.activities.find(a => requestKey(page, a) === key);
 				if (!actual || actual.sequence !== item.sequence || actual.status !== "pending" ||
 					!acceptsMessages(fresh) || !acceptsMessages(page) ||
@@ -202,8 +212,13 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 					activeTurn(fresh)?.providerTurnId !== turn?.providerTurnId || activeTurn(page)?.providerTurnId !== turn?.providerTurnId ||
 					actual.summary !== item.summary || JSON.stringify(actual.detail) !== JSON.stringify(detail))
 					throw new HostError("request", 409);
-				if (decision) await client.write("resolveSessionConversationApproval", { ...target, decisionId: decision.id }, checked, controller.signal, sent);
-				else await client.write("resolveSessionConversationInput", { ...target, content: result!.content }, checked, controller.signal, sent);
+				if (reviewer) {
+					if (!offersResponse(fresh)) throw new HostError("request", 409);
+					const reviewId = reviewer.reviewId;
+					if (decision) await client.write("resolveReviewerConversationApproval", { reviewId, ...target, decisionId: decision.id }, checked, controller.signal, sent);
+					else await client.write("resolveReviewerConversationInput", { reviewId, ...target, content: result!.content }, checked, controller.signal, sent);
+				} else if (decision) await client.write("resolveSessionConversationApproval", { sessionId: row.id, ...target, decisionId: decision.id }, checked, controller.signal, sent);
+				else await client.write("resolveSessionConversationInput", { sessionId: row.id, ...target, content: result!.content }, checked, controller.signal, sent);
 			});
 			setReceipt("Host accepted your response. Refreshing…");
 			if (result) answers.update(key);
@@ -233,7 +248,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		<small className="attention">{approval ? <><ShieldQuestion />Permission needed</> : <><CircleHelp />Answer needed</>}</small>
 		{row.taskParentId && context}
 		<strong>{prompt}</strong>
-		{!current ? <p>This request can’t be verified. Check Desktop.</p> :
+		{!offered ? <p>This host doesn’t offer verified reviewer responses. Check Desktop.</p> : !current ? <p>This request can’t be verified. Check Desktop.</p> :
 			!fields && !access ? <p>{approval ? "Unsupported permission or incomplete scope." :
 				"Unsupported question format."} Review on Desktop. This request stays pending.</p> : <>
 				{fields && !expanded && !receipt && <button onClick={() => expand(true)}><ListChecks />Choose answer</button>}

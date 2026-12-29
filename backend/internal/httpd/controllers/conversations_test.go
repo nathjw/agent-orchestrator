@@ -160,8 +160,8 @@ func (f *fakeConversationService) SnapshotPageForReview(_ context.Context, revie
 	return f.reviewSnapshot, f.reviewErr
 }
 
-func (f *fakeConversationService) SendForOwner(_ context.Context, owner domain.ConversationOwner, message ports.ChatUserMessage) (domain.ConversationTurn, error) {
-	f.reviewOwner, f.sent = owner, message
+func (f *fakeConversationService) SendForReview(_ context.Context, target chatsvc.ReviewTarget, message ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	f.reviewOwner, f.sent = domain.ReviewConversationOwner(target.ReviewID), message
 	return domain.ConversationTurn{ID: "review-turn", State: domain.TurnStateRunning}, f.reviewErr
 }
 
@@ -180,8 +180,8 @@ func (f *fakeConversationService) CompactForOwner(_ context.Context, owner domai
 	return ports.ChatCompactionResult{TokensBefore: 15650}, f.reviewErr
 }
 
-func (f *fakeConversationService) InterruptForOwner(_ context.Context, owner domain.ConversationOwner) error {
-	f.reviewOwner, f.reviewInterrupted = owner, true
+func (f *fakeConversationService) InterruptForReview(_ context.Context, target chatsvc.ReviewTarget) error {
+	f.reviewOwner, f.reviewInterrupted = domain.ReviewConversationOwner(target.ReviewID), true
 	return f.reviewErr
 }
 
@@ -189,8 +189,8 @@ func (f *fakeConversationService) ModelsForOwner(ctx context.Context, owner doma
 	f.reviewOwner = owner
 	return f.Models(ctx, "")
 }
-func (f *fakeConversationService) SetTurnSettingsForOwner(_ context.Context, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	f.reviewOwner = owner
+func (f *fakeConversationService) SetTurnSettingsForReview(_ context.Context, target chatsvc.ReviewTarget, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	f.reviewOwner = domain.ReviewConversationOwner(target.ReviewID)
 	return settings, nil
 }
 

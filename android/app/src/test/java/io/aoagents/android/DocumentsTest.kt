@@ -134,6 +134,33 @@ class DocumentsTest {
         assertFalse(first.file.channel.isOpen || second.file.channel.isOpen)
     }
 
+    @Test fun reviewerImageGrantsStayWithTheOriginalOwnerAndRound() {
+        Documents(temp.root).use { files ->
+            val address = mapOf("project" to "lab", "owner" to "panel-b", "kind" to "review",
+                "instance" to "round-1", "draft" to "reply", "version" to "thread")
+            val review = FileScope.parse("a", address)
+            val png = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            val image = files.import(review, "map.png", "image/png", png.inputStream(), Work())
+            val note = files.import(review, "map.txt", "text/plain", "note".byteInputStream(), Work())
+            fun send(id: String, target: Map<String, String> = address, host: String = "a") =
+                Operation.from(url, "sendReviewerConversationMessage", mapOf("reviewId" to "panel-b",
+                    "expectedRunId" to "run-b", "expectedConversationId" to "panel-thread", "expectedActiveBranchId" to "panel-thread:root",
+                    "clientMessageId" to "once", "text" to "", "images" to mapOf("scope" to target, "ids" to listOf(id))),
+                    host, files)
+            val op = send(image.id)
+            assertTrue(op.reviewerImages)
+            assertEquals("panel-thread:root", op.url.queryParameter("expectedActiveBranchId"))
+            val sink = Buffer()
+            op.upload!!.writeTo(sink)
+            assertTrue(sink.readUtf8().contains("\"mimeType\":\"image/png\""))
+            assertThrows(Exception::class.java) { send(note.id) }
+            assertThrows(Exception::class.java) { send(image.id, host = "b") }
+            for (other in listOf("instance" to "round-2", "kind" to "chat", "owner" to "panel-a")) {
+                assertThrows(Exception::class.java) { send(image.id, address + other) }
+            }
+        }
+    }
+
     @Test fun configurationHandoffPreservesDraftScopes() {
         Documents(temp.root).use { files ->
             val reply = files.import(scope, "plan.txt", "text/plain", "reply".byteInputStream(), Work())

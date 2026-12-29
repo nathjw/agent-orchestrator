@@ -850,24 +850,60 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0].ID != "review-model" {
 		t.Fatalf("models=%+v err=%v", models, err)
 	}
+	fixed := settings.ApprovalMode
+	settings.ApprovalMode = ""
 	settings.Model = "review-model"
 	settings.ReasoningEffort = "high"
-	if _, err := svc.SetTurnSettingsForOwner(ctx, owner, settings); err != nil {
+	before, err := st.ConversationForReview(ctx, owner.ID)
+	if err != nil || before.ActiveBranchID == "" {
+		t.Fatalf("review conversation before write: %+v, %v", before, err)
+	}
+	target := chatsvc.ReviewTarget{ReviewID: owner.ID, ConversationID: before.ID, ActiveBranchID: before.ActiveBranchID}
+	for _, stale := range []chatsvc.ReviewTarget{
+		{ReviewID: owner.ID, ConversationID: "old", ActiveBranchID: before.ActiveBranchID},
+		{ReviewID: owner.ID, ConversationID: before.ID, ActiveBranchID: "previous-branch"},
+		{ReviewID: owner.ID, ConversationID: before.ID},
+	} {
+		if _, err := svc.SetTurnSettingsForReview(ctx, stale, settings); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale settings: %v", err)
+		}
+		if _, err := svc.SendForReview(ctx, stale, ports.ChatUserMessage{Text: "stale"}); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale send: %v", err)
+		}
+		stale.TurnID, stale.ProviderTurnID = "turn", "provider"
+		if err := svc.InterruptForReview(ctx, stale); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale interrupt: %v", err)
+		}
+	}
+	unchanged, err := st.ConversationForReview(ctx, owner.ID)
+	if err != nil || unchanged.Settings != before.Settings || len(provider.sentMessages()) != 0 {
+		t.Fatalf("stale write reached the reviewer: %+v, %v", unchanged.Settings, err)
+	}
+	if _, err := svc.SetTurnSettingsForReview(ctx, target, settings); err != nil {
 		t.Fatal(err)
 	}
 	reviewConversation, err := st.ConversationForReview(ctx, owner.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reviewConversation.Settings.Model != "review-model" || reviewConversation.Settings.ReasoningEffort != "high" {
+	if reviewConversation.Settings.ApprovalMode != fixed || reviewConversation.Settings.Model != "review-model" || reviewConversation.Settings.ReasoningEffort != "high" {
 		t.Fatalf("review settings=%+v", reviewConversation.Settings)
 	}
 	workerAfter, err := st.LoadConversationSnapshot(ctx, worker.ID)
 	if err != nil || workerAfter.Conversation.Settings != workerSettings || synced {
 		t.Fatalf("worker settings=%+v synced=%v err=%v", workerAfter.Conversation.Settings, synced, err)
 	}
-	if _, err := svc.SendForOwner(ctx, owner, ports.ChatUserMessage{Text: "verify reviewer settings"}); err != nil {
+	turn, err := svc.SendForReview(ctx, target, ports.ChatUserMessage{Text: "verify reviewer settings"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, stale := range []chatsvc.ReviewTarget{
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, ActiveBranchID: target.ActiveBranchID, TurnID: "old", ProviderTurnID: turn.ProviderTurnID},
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, ActiveBranchID: target.ActiveBranchID, TurnID: turn.ID, ProviderTurnID: "old"},
+	} {
+		if err := svc.InterruptForReview(ctx, stale); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("interrupted replacement turn: %v", err)
+		}
 	}
 	sent := provider.sentMessages()
 	if len(sent) != 1 || sent[0].Settings.Model != "review-model" || sent[0].Settings.Effort != "high" {

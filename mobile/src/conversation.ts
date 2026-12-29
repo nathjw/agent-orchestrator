@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
+import { readReviews, reviewsApply, type Reviewer } from "./reviewers";
 import { instance, presentation, title, useLive } from "./discovery";
 
+export type ChatScope = FileScope & { reviewer?: Reviewer };
 export type Message = Conversation["messages"][number];
 export type Activity = Conversation["activities"][number];
 export type Turn = Conversation["turns"][number];
@@ -33,10 +35,16 @@ export async function checkQuote(api: PairedClient, chat: Conversation, signal: 
 		sequence !== undefined || !page.hasMoreBefore)) throw new Error("STALE_QUOTE");
 }
 
-export async function readPage(api: PairedClient, sessionId: string, signal: AbortSignal, beforeSequence?: number) {
+export async function readPage(api: PairedClient, sessionId: string, signal: AbortSignal, beforeSequence?: number, reviewer?: Reviewer) {
+	const operation = reviewer ? "getReviewerConversation" : "getSessionConversation";
 	for (const limit of [12, 4, 1]) {
 		try {
-			const { body } = await api.read("getSessionConversation", { sessionId, beforeSequence, limit }, signal);
+			const { body } = reviewer ?
+				await api.read("getReviewerConversation", { reviewId: reviewer.reviewId, beforeSequence, limit }, signal) :
+				await api.read("getSessionConversation", { sessionId, beforeSequence, limit }, signal);
+			// sessionId in a reviewer snapshot is the worker, never the review ID.
+			if (reviewer && (body.reviewId && body.reviewId !== reviewer.reviewId ||
+				body.harness && body.harness !== reviewer.harness)) throw new HostError(operation, 409);
 			if (body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
 				(body.activeBranchId != null && typeof body.activeBranchId !== "string") ||
 				![body.messages, body.turns, body.activities].every(Array.isArray) ||
@@ -44,13 +52,13 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 				!body.activities.every(a => a?.kind === "activity" && a.id && typeof a.activityKind === "string") ||
 				!body.turns.every(t => t?.id && typeof t.state === "string") ||
 				body.hasMoreBefore && (!body.oldestSequence || body.oldestSequence >= (beforeSequence ?? Infinity)))
-				throw new HostError("getSessionConversation", 409);
+				throw new HostError(operation, 409);
 			return body;
 		} catch (error) {
 			if (!(error instanceof HostError && error.failure === "LIMIT" && limit > 1)) throw error;
 		}
 	}
-	throw new HostError("getSessionConversation");
+	throw new HostError(operation);
 }
 
 // New snapshots own the overlapping range, including removals. Turns may
@@ -167,9 +175,9 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
-export function useConversation(api: PairedClient | undefined, scope: FileScope, anchor?: string, sequence?: number, turnId?: string) {
+export function useConversation(api: PairedClient | undefined, scope: ChatScope, anchor?: string, sequence?: number, turnId?: string) {
 	const query = useLive<ThreadSnapshot>(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
-		const page = (before?: number) => readPage(client, scope.owner, signal, before);
+		const page = (before?: number) => readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, before, scope.reviewer);
 		let next: ThreadSnapshot = await page();
 		let headStart = next.oldestSequence ?? 0;
 		const same = previous && identity(previous) === identity(next);
@@ -227,7 +235,7 @@ export function useConversation(api: PairedClient | undefined, scope: FileScope,
 		query.prepend({
 			matches: current => identity(current) === branch && current.hasMoreBefore,
 			async read(client, signal) {
-				const older = await readPage(client, scope.owner, signal, cursor);
+				const older = await readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, cursor, scope.reviewer);
 				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
@@ -271,12 +279,36 @@ function checkAccess(row: Session, lead = false) {
 	if (lead ? restriction(row) || row.statusReadiness !== "ready" : !canReply(row)) throw new ChatChanged("access");
 }
 
-export async function checkDestination(api: PairedClient, scope: FileScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session, expectedRow?: Session) {
-	const sessionId = scope.owner;
+export const reviewInstance = (lead: Session, reviewer: Reviewer) => JSON.stringify([instance(lead), reviewer.pin]);
+export function reviewWriteTarget(reviewer: Reviewer, chat: Conversation) {
+	if (!reviewer.run || chat.reviewId !== reviewer.reviewId || !chat.reviewBranchGuard || !chat.conversationId ||
+		!chat.activeBranchId) throw new ChatChanged("recipient");
+	return { reviewId: reviewer.reviewId, expectedRunId: reviewer.run.id,
+		expectedConversationId: chat.conversationId, expectedActiveBranchId: chat.activeBranchId };
+}
+
+export const reviewerLive = (chat: Conversation) => !!chat.reviewId && !!chat.reviewBranchGuard && !!chat.conversationId && !!chat.activeBranchId &&
+	(chat.controller === "ready" || chat.controller === "busy") && acceptsMessages(chat);
+
+export async function checkDestination(api: PairedClient, scope: ChatScope, signal: AbortSignal, expected?: Conversation, expectedLead?: Session, expectedRow?: Session) {
+	const reviewer = scope.reviewer;
+	if ((scope.kind === "review") !== !!reviewer) throw new ChatChanged("recipient");
+	const sessionId = reviewer?.sessionId ?? scope.owner;
 	const { body: { session } } = await api.read("getSession", { sessionId }, signal);
-	if (!session || session.id !== sessionId || instance(session) !== scope.instance || (session.projectId ?? "") !== scope.project ||
+	if (!session || session.id !== sessionId || instance(session) !== (reviewer ? expectedLead && instance(expectedLead) : scope.instance) || (session.projectId ?? "") !== scope.project ||
 		expectedRow && (session.kind !== expectedRow.kind || session.harness !== expectedRow.harness || session.taskParentId !== expectedRow.taskParentId || title(session) !== title(expectedRow)) ||
 		expectedLead && (session.taskParentId ?? session.id) !== expectedLead.id) throw new ChatChanged("recipient");
+	if (reviewer) {
+		if (!reviewsApply(session) || scope.owner !== reviewer.reviewId || !expected ||
+			scope.instance !== reviewInstance(session, reviewer)) throw new ChatChanged("recipient");
+		checkAccess(session, true);
+		const selected = (await readReviews(api, session, signal)).members.get(reviewer.pin);
+		if (!selected || selected.reviewId !== reviewer.reviewId || selected.readOnly) throw new ChatChanged("recipient");
+		const current = await readPage(api, sessionId, signal, undefined, selected);
+		if (identity(current) !== identity(expected) || current.reviewId !== expected.reviewId) throw new ChatChanged("branch");
+		if (!reviewerLive(current)) throw new ChatChanged("closed");
+		return current;
+	}
 	checkAccess(session);
 	if (session.taskParentId) {
 		const { body: { session: lead } } = await api.read("getSession", { sessionId: session.taskParentId }, signal);

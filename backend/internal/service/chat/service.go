@@ -1616,14 +1616,18 @@ func (c *Controller) restoreExcerptRetry(ctx context.Context, msg *ports.ChatUse
 
 // SendForOwner sends a user message to an owner-specific chat controller.
 func (s *Service) SendForOwner(ctx context.Context, owner domain.ConversationOwner, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	controller, err := s.ControllerForOwner(owner)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	return sendToOwner(ctx, controller, msg)
+}
+
+func sendToOwner(ctx context.Context, controller *Controller, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
 	for _, block := range msg.Content {
 		if block.Type == "file_reference" {
 			return domain.ConversationTurn{}, fmt.Errorf("%w: file annotations require the main chat", ErrExcerptInvalid)
 		}
-	}
-	controller, err := s.ControllerForOwner(owner)
-	if err != nil {
-		return domain.ConversationTurn{}, err
 	}
 	if msg.ClientMessageID != "" && len(msg.Excerpts) > 0 {
 		if retry, err := controller.restoreExcerptRetry(ctx, &msg); err != nil {
@@ -3295,7 +3299,9 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	return s.setTurnSettings(ctx, controller, owner, settings, false)
+	// A model-only reviewer edit must retain the fixed policy under the
+	// same settings lock. An explicit different policy still fails.
+	return s.setTurnSettings(ctx, controller, owner, settings, owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode == "")
 }
 
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {

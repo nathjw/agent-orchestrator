@@ -7,7 +7,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-private val largeReplies = setOf("getProjectWorkQueue", "listSessionPRs", "listReviews",
+private val largeReplies = setOf("getProjectWorkQueue", "listSessionPRs", "listReviews", "getReviewerConversation",
     "getSessionWorkspaceManifest", "getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile")
 
 // Exact public provider pages only. Reject user info, escapes, ports, queries and fragments.

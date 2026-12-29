@@ -1103,3 +1103,8 @@ func (s *Service) SaveTaskReviewerSettings(ctx context.Context, id domain.Sessio
 func (s *Service) TriggerBatch(ctx context.Context, id domain.SessionID, h domain.ReviewerHarness, b reviewcore.AutoBatch) (reviewcore.TriggerResult, error) {
 	return s.triggerWithOptions(ctx, id, reviewcore.TriggerOptions{Source: domain.ReviewTriggerAuto, Harness: h, Expected: &b})
 }
+
+// AcquireReviewPass pins a native reviewer round through a chat mutation.
+func (s *Service) AcquireReviewPass(ctx context.Context, reviewID, runID string) (func(), error) {
+	return s.engine.AcquireReviewPass(ctx, reviewID, runID)
+}

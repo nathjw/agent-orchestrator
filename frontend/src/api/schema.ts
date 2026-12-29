@@ -7820,6 +7820,8 @@ export interface components {
             /** Format: int64 */
             oldestSequence?: number;
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
+            reviewBranchGuard?: boolean;
+            reviewId?: string;
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
@@ -23080,7 +23082,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationApprovalRequest"];
+                "application/json": components["schemas"]["ControllersSessionApprovalRequest"];
             };
         };
         responses: {
@@ -23211,7 +23213,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationInputRequest"];
+                "application/json": components["schemas"]["ControllersSessionInputRequest"];
             };
         };
         responses: {
@@ -23271,7 +23273,15 @@ export interface operations {
     };
     interruptReviewerConversationTurn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require the native reviewer pass, conversation, active branch and both turn identifiers together. */
+                expectedRunId?: null | string;
+                expectedConversationId?: null | string;
+                /** @description Require the selected reviewer conversation branch. */
+                expectedActiveBranchId?: null | string;
+                expectedTurnId?: null | string;
+                expectedProviderTurnId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */
@@ -23287,6 +23297,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
             };
             /** @description Not Found */
             404: {
@@ -23328,7 +23347,14 @@ export interface operations {
     };
     sendReviewerConversationMessage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require the native reviewer pass, conversation and active branch together. */
+                expectedRunId?: null | string;
+                /** @description Require the selected reviewer conversation. */
+                expectedConversationId?: null | string;
+                /** @description Require the selected reviewer conversation branch. */
+                expectedActiveBranchId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */
@@ -23459,7 +23485,14 @@ export interface operations {
     };
     setReviewerConversationSettings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require the native reviewer pass, conversation and active branch together. */
+                expectedRunId?: null | string;
+                /** @description Require the selected reviewer conversation. */
+                expectedConversationId?: null | string;
+                /** @description Require the selected reviewer conversation branch. */
+                expectedActiveBranchId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */

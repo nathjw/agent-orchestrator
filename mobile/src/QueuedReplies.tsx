@@ -124,7 +124,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 		}
 	}, [attempt, posting, chat]);
 
-	const unavailable = !client || client.signal.aborted ? "Offline · Reconnect to steer." :
+	const unavailable = scope.kind === "review" ? "Reviewer messages queue for the next turn. Steering is unavailable." : !client || client.signal.aborted ? "Offline · Reconnect to steer." :
 		!chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
 		!activeTurn(chat)?.providerTurnId ? "No confirmed running turn." : !eligible ? "Steer unavailable. Check the task status." : "";
 	// A single native image supplies no steer text. File references, excerpts
