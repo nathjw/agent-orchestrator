@@ -8,12 +8,12 @@ import { reviewContext, reviewTarget, type Reviewer } from "./reviewers";
 import type { Navigation } from "./Shell";
 import "./reviewers.css";
 
-export function ReviewCopies({ lead, member }: { lead: Session; member: Reviewer }) {
+export function ReviewCopies({ lead, member, excludeVersion }: { lead: Session; member: Reviewer; excludeVersion?: string }) {
 	const project = lead.projectId ?? "";
 	const owner = member.reviewId;
 	const instance = reviewInstance(lead, member);
 	const { handle, versions } = useReviewCopies(project, instance, owner);
-	return <>{versions.map(version => <FileComposer key={version} handle={handle} closed disabled
+	return <>{versions.filter(version => version !== excludeVersion).map(version => <FileComposer key={version} handle={handle} closed disabled
 		scope={{ project, instance, owner, version, kind: "review", draft: "reply" }} />)}</>;
 }
 

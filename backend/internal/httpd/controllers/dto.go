@@ -3803,8 +3803,9 @@ type ConversationActivityResponse struct {
 type ConversationSnapshotResponse struct {
 	// Only reviewer snapshots carry this owner. Its presence also identifies
 	// hosts that check Expected on reviewer input and approval requests.
-	ReviewID         string `json:"reviewId,omitempty"`
-	ReviewWriteGuard bool   `json:"reviewWriteGuard,omitempty"`
+	ReviewID string `json:"reviewId,omitempty"`
+	// A guarded reviewer mutation checks the pass, conversation and provider branch together.
+	ReviewBranchGuard bool `json:"reviewBranchGuard,omitempty"`
 	// Goal is the current provider-reported objective, independent of history pagination.
 	Goal                       *domain.ConversationGoal `json:"goal,omitempty"`
 	ContinueTurnID             string                   `json:"continueTurnId"`

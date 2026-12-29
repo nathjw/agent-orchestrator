@@ -144,11 +144,12 @@ class DocumentsTest {
             val note = files.import(review, "map.txt", "text/plain", "note".byteInputStream(), Work())
             fun send(id: String, target: Map<String, String> = address, host: String = "a") =
                 Operation.from(url, "sendReviewerConversationMessage", mapOf("reviewId" to "panel-b",
-                    "expectedRunId" to "run-b", "expectedConversationId" to "panel-thread",
+                    "expectedRunId" to "run-b", "expectedConversationId" to "panel-thread", "expectedActiveBranchId" to "panel-thread:root",
                     "clientMessageId" to "once", "text" to "", "images" to mapOf("scope" to target, "ids" to listOf(id))),
                     host, files)
             val op = send(image.id)
             assertTrue(op.reviewerImages)
+            assertEquals("panel-thread:root", op.url.queryParameter("expectedActiveBranchId"))
             val sink = Buffer()
             op.upload!!.writeTo(sink)
             assertTrue(sink.readUtf8().contains("\"mimeType\":\"image/png\""))

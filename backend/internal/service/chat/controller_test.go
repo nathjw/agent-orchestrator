@@ -854,21 +854,31 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	settings.ApprovalMode = ""
 	settings.Model = "review-model"
 	settings.ReasoningEffort = "high"
-	target := chatsvc.ReviewTarget{ReviewID: owner.ID, ConversationID: "old"}
-	if _, err := svc.SetTurnSettingsForReview(ctx, target, settings); !errors.Is(err, chatsvc.ErrReviewChanged) {
-		t.Fatalf("stale settings: %v", err)
+	before, err := st.ConversationForReview(ctx, owner.ID)
+	if err != nil || before.ActiveBranchID == "" {
+		t.Fatalf("review conversation before write: %+v, %v", before, err)
 	}
-	if _, err := svc.SendForReview(ctx, target, ports.ChatUserMessage{Text: "stale"}); !errors.Is(err, chatsvc.ErrReviewChanged) {
-		t.Fatalf("stale send: %v", err)
+	target := chatsvc.ReviewTarget{ReviewID: owner.ID, ConversationID: before.ID, ActiveBranchID: before.ActiveBranchID}
+	for _, stale := range []chatsvc.ReviewTarget{
+		{ReviewID: owner.ID, ConversationID: "old", ActiveBranchID: before.ActiveBranchID},
+		{ReviewID: owner.ID, ConversationID: before.ID, ActiveBranchID: "previous-branch"},
+		{ReviewID: owner.ID, ConversationID: before.ID},
+	} {
+		if _, err := svc.SetTurnSettingsForReview(ctx, stale, settings); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale settings: %v", err)
+		}
+		if _, err := svc.SendForReview(ctx, stale, ports.ChatUserMessage{Text: "stale"}); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale send: %v", err)
+		}
+		stale.TurnID, stale.ProviderTurnID = "turn", "provider"
+		if err := svc.InterruptForReview(ctx, stale); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("stale interrupt: %v", err)
+		}
 	}
-	if err := svc.InterruptForReview(ctx, target); !errors.Is(err, chatsvc.ErrReviewChanged) {
-		t.Fatalf("stale interrupt: %v", err)
+	unchanged, err := st.ConversationForReview(ctx, owner.ID)
+	if err != nil || unchanged.Settings != before.Settings || len(provider.sentMessages()) != 0 {
+		t.Fatalf("stale write reached the reviewer: %+v, %v", unchanged.Settings, err)
 	}
-	ctrl, err := svc.ControllerForOwner(owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target.ConversationID = ctrl.ConversationID()
 	if _, err := svc.SetTurnSettingsForReview(ctx, target, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -888,8 +898,8 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, stale := range []chatsvc.ReviewTarget{
-		{ReviewID: owner.ID, ConversationID: target.ConversationID, TurnID: "old", ProviderTurnID: turn.ProviderTurnID},
-		{ReviewID: owner.ID, ConversationID: target.ConversationID, TurnID: turn.ID, ProviderTurnID: "old"},
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, ActiveBranchID: target.ActiveBranchID, TurnID: "old", ProviderTurnID: turn.ProviderTurnID},
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, ActiveBranchID: target.ActiveBranchID, TurnID: turn.ID, ProviderTurnID: "old"},
 	} {
 		if err := svc.InterruptForReview(ctx, stale); !errors.Is(err, chatsvc.ErrReviewChanged) {
 			t.Fatalf("interrupted replacement turn: %v", err)

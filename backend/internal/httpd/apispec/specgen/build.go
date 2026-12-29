@@ -1233,13 +1233,15 @@ type approvalPolicyQuery struct {
 }
 
 type reviewWriteQuery struct {
-	ExpectedRunID          *string `query:"expectedRunId,omitempty" description:"Require this native reviewer pass and expectedConversationId together."`
+	ExpectedRunID          *string `query:"expectedRunId,omitempty" description:"Require the native reviewer pass, conversation and active branch together."`
 	ExpectedConversationID *string `query:"expectedConversationId,omitempty" description:"Require the selected reviewer conversation."`
+	ExpectedActiveBranchID *string `query:"expectedActiveBranchId,omitempty" description:"Require the selected reviewer conversation branch."`
 }
 
 type reviewInterruptQuery struct {
-	ExpectedRunID          *string `query:"expectedRunId,omitempty" description:"Require this native reviewer pass and all three confirmed conversation and turn identifiers together."`
+	ExpectedRunID          *string `query:"expectedRunId,omitempty" description:"Require the native reviewer pass, conversation, active branch and both turn identifiers together."`
 	ExpectedConversationID *string `query:"expectedConversationId,omitempty"`
+	ExpectedActiveBranchID *string `query:"expectedActiveBranchId,omitempty" description:"Require the selected reviewer conversation branch."`
 	ExpectedTurnID         *string `query:"expectedTurnId,omitempty"`
 	ExpectedProviderTurnID *string `query:"expectedProviderTurnId,omitempty"`
 }

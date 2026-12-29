@@ -8535,19 +8535,27 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
-      - description: Require this native reviewer pass and all three confirmed conversation
-          and turn identifiers together.
+      - description: Require the native reviewer pass, conversation, active branch
+          and both turn identifiers together.
         in: query
         name: expectedRunId
         schema:
-          description: Require this native reviewer pass and all three confirmed conversation
-            and turn identifiers together.
+          description: Require the native reviewer pass, conversation, active branch
+            and both turn identifiers together.
           type:
           - "null"
           - string
       - in: query
         name: expectedConversationId
         schema:
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
           type:
           - "null"
           - string
@@ -8610,12 +8618,12 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
-      - description: Require this native reviewer pass and expectedConversationId
+      - description: Require the native reviewer pass, conversation and active branch
           together.
         in: query
         name: expectedRunId
         schema:
-          description: Require this native reviewer pass and expectedConversationId
+          description: Require the native reviewer pass, conversation and active branch
             together.
           type:
           - "null"
@@ -8625,6 +8633,14 @@ paths:
         name: expectedConversationId
         schema:
           description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
           type:
           - "null"
           - string
@@ -8730,12 +8746,12 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
-      - description: Require this native reviewer pass and expectedConversationId
+      - description: Require the native reviewer pass, conversation and active branch
           together.
         in: query
         name: expectedRunId
         schema:
-          description: Require this native reviewer pass and expectedConversationId
+          description: Require the native reviewer pass, conversation and active branch
             together.
           type:
           - "null"
@@ -8745,6 +8761,14 @@ paths:
         name: expectedConversationId
         schema:
           description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation branch.
+        in: query
+        name: expectedActiveBranchId
+        schema:
+          description: Require the selected reviewer conversation branch.
           type:
           - "null"
           - string
@@ -23629,10 +23653,10 @@ components:
           type: integer
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
+        reviewBranchGuard:
+          type: boolean
         reviewId:
           type: string
-        reviewWriteGuard:
-          type: boolean
         sessionId:
           type: string
         settings:

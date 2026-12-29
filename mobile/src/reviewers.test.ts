@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { type PairedClient, type Session } from "./client";
-import { checkDestination, readPage, reviewInstance } from "./conversation";
+import { checkDestination, readPage, reviewInstance, reviewerLive, reviewWriteTarget } from "./conversation";
 import { supportsTarget, taskRoute } from "./discovery";
 import { checkLimits } from "./files";
 import { catalogue, reviewsApply } from "./reviewers";
@@ -114,4 +114,36 @@ it("retains workflow evidence without routing reservations to the native reviewe
 	expect(history.members[0].unavailable).toBeUndefined();
 	expect(history.members[0].readOnly).toBeTruthy();
 	expect(catalogue(lead, data([reservation])).count).toBe(0);
+});
+
+it("pins guarded writes to the observed branch and rejects a restart on the same run", async () => {
+	const member = catalogue(lead, data([pass])).groups.get("pr")![0].members[0];
+	const signal = new AbortController().signal;
+	const scope = { project: "lab", kind: "review" as const, owner: member.reviewId, instance: reviewInstance(lead, member),
+		version: "1", draft: "reply", reviewer: member };
+	const body = { ...primary, sessionId: lead.id, conversationId: "chat", activeBranchId: "chat:root", reviewBranchGuard: true,
+		controller: "ready", messages: [], activities: [], turns: [] };
+	const read = vi.fn().mockResolvedValueOnce({ body });
+	const api = { read } as unknown as PairedClient;
+	const chat = await readPage(api, lead.id, signal, undefined, member);
+	expect(reviewWriteTarget(member, chat)).toEqual({ reviewId: "primary", expectedRunId: pass.id,
+		expectedConversationId: "chat", expectedActiveBranchId: "chat:root" });
+	for (const unverified of [{ ...chat, activeBranchId: undefined }, { ...chat, reviewBranchGuard: undefined }]) {
+		expect(reviewerLive(unverified)).toBe(false);
+		expect(() => reviewWriteTarget(member, unverified)).toThrow();
+	}
+	read.mockResolvedValueOnce({ body: { session: lead } }).mockResolvedValueOnce({ body: data([pass]) })
+		.mockResolvedValueOnce({ body: { ...body, activeBranchId: "replacement" } });
+	await expect(checkDestination(api, scope, signal, chat, lead)).rejects.toMatchObject({ reason: "branch" });
+});
+
+it("keeps independent running reviewers on the same head writable until their owner is reused", () => {
+	const current = { ...pass, status: "running", verdict: "" };
+	const parallel = { ...current, id: "second", batchId: "other-batch", reviewId: "another",
+		harness: "claude-code", createdAt: "2026-10-03" };
+	const replacement = { ...current, id: "third", batchId: "new-batch", createdAt: "2026-10-04" };
+	const writable = (runs: object[]) => catalogue(lead, data(runs, [primary, parallel])).groups.get("pr")!
+		.filter(round => !round.members[0].readOnly).map(round => round.primary.id);
+	expect(writable([current, parallel])).toEqual(["second", "first"]);
+	expect(writable([replacement, parallel, current])).toEqual(["third", "second"]);
 });

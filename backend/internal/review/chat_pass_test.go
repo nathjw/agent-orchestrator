@@ -55,3 +55,32 @@ func TestAndroidReviewerCurrentPanelPass(t *testing.T) {
 	check(first, false)
 	check(store.runs[4], true)
 }
+
+func TestAndroidReviewerParallelPasses(t *testing.T) {
+	first := domain.ReviewRun{ID: "first", ReviewID: "claude", Harness: domain.ReviewerClaudeCode,
+		SessionID: "worker", PRURL: "pr", TargetSHA: "head", Status: domain.ReviewRunRunning, CreatedAt: time.Now()}
+	parallel := first
+	parallel.ID, parallel.ReviewID, parallel.Harness = "second", "codex", domain.ReviewerCodex
+	parallel.CreatedAt = first.CreatedAt.Add(time.Second)
+	runs := []domain.ReviewRun{parallel, first}
+	check := func(run domain.ReviewRun, want bool) {
+		t.Helper()
+		if got := currentChatPass(runs, run.ReviewID, run.ID); got != want {
+			t.Fatalf("%s writable = %v, want %v", run.ID, got, want)
+		}
+	}
+	check(first, true)
+	check(parallel, true)
+	runs[1].Status = domain.ReviewRunComplete
+	check(first, false)
+	runs[1].Status = domain.ReviewRunRunning
+	runs[0].TargetSHA = "other"
+	check(first, false)
+	runs[0] = parallel
+	replacement := first
+	replacement.ID, replacement.CreatedAt = "third", parallel.CreatedAt.Add(time.Second)
+	runs = append(runs, replacement)
+	check(first, false)
+	check(parallel, true)
+	check(replacement, true)
+}

@@ -21,12 +21,12 @@ class OperationTest {
         assertEquals(base, read.url.encodedPath)
         assertEquals("limit=4&beforeSequence=22", read.url.query)
         assertTrue(read.largeRead)
-        val pass = """"reviewId":"panel-b","expectedRunId":"run-b","expectedConversationId":"panel-thread""""
+        val pass = """"reviewId":"panel-b","expectedRunId":"run-b","expectedConversationId":"panel-thread","expectedActiveBranchId":"panel-thread:root""""
         val send = """{$pass,"text":"Which trail?","clientMessageId":"once"}"""
         val message = operation("sendReviewerConversationMessage", send)
         assertEquals("$base/messages", message.url.encodedPath)
         assertFalse(message.post!!.contains("reviewId"))
-        assertEquals("expectedRunId=run-b&expectedConversationId=panel-thread", message.url.query)
+        assertEquals("expectedRunId=run-b&expectedConversationId=panel-thread&expectedActiveBranchId=panel-thread:root", message.url.query)
         val model = """{$pass,"body":{"model":"river","reasoningEffort":"high"}}"""
         assertEquals("$base/models", operation("listReviewerConversationModels", owner).url.encodedPath)
         assertTrue(operation("setReviewerConversationSettings", model).patchSettings)
@@ -35,7 +35,8 @@ class OperationTest {
         val stop = """{$pass,"expectedTurnId":"active","expectedProviderTurnId":"turn:1&x=y"}"""
         val interrupt = operation("interruptReviewerConversationTurn", stop)
         assertEquals("turn:1&x=y", interrupt.url.queryParameter("expectedProviderTurnId"))
-        assertEquals(4, interrupt.url.querySize)
+        assertEquals("panel-thread:root", interrupt.url.queryParameter("expectedActiveBranchId"))
+        assertEquals(5, interrupt.url.querySize)
         assertEquals("$base/interrupt", interrupt.url.encodedPath)
         assertTrue(interrupt.noContent)
         val target = """"reviewId":"panel-b","requestId":"0","expected":{"conversationId":"c","activityId":"a","revision":0}"""
@@ -56,6 +57,9 @@ class OperationTest {
             "getReviewerConversation" to """{"reviewId":"a","limit":25}""",
             "getReviewerConversation" to """{"reviewId":"a","outputLimit":1}""",
             "getReviewerConversation" to """{"reviewId":"a","beforeSequence":0}""",
+            "sendReviewerConversationMessage" to send.replace(""","expectedActiveBranchId":"panel-thread:root"""", ""),
+            "setReviewerConversationSettings" to model.replace("panel-thread:root", ""),
+            "interruptReviewerConversationTurn" to stop.replace("panel-thread:root", "x".repeat(513)),
             "interruptReviewerConversationTurn" to owner,
             "interruptReviewerConversationTurn" to stop.replace("active", " "),
             "interruptReviewerConversationTurn" to stop.replace("expectedProviderTurnId", "provider"),

@@ -63,9 +63,17 @@ func currentChatPass(runs []domain.ReviewRun, reviewID, runID string) bool {
 		if other.ParentRunID != "" || sameRound(other, root) {
 			continue
 		}
-		// An ambiguous timestamp cannot prove which pass owns the chat.
-		if !other.CreatedAt.Before(root.CreatedAt) && (other.ReviewID == root.ReviewID ||
-			other.ReviewID == reviewID || other.PRURL == root.PRURL && other.Status != domain.ReviewRunCancelled) {
+		if other.CreatedAt.Before(root.CreatedAt) {
+			continue
+		}
+		// Reusing the owner invalidates the old pass even on the same head.
+		// An ambiguous timestamp cannot prove which pass owns that chat.
+		if other.ReviewID == root.ReviewID || other.ReviewID == reviewID {
+			return false
+		}
+		// A separate harness can review the same head while this one runs.
+		if other.PRURL == root.PRURL && other.Status != domain.ReviewRunCancelled &&
+			(root.Status != domain.ReviewRunRunning || other.TargetSHA != root.TargetSHA) {
 			return false
 		}
 	}

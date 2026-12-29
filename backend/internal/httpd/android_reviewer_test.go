@@ -40,6 +40,7 @@ func (a *androidReviewer) SnapshotPageForReview(ctx context.Context, id string, 
 	}
 	s, err := a.reviewer.Snapshot(ctx, "lab-1")
 	s.Conversation.ID = "panel-thread"
+	s.Conversation.ActiveBranchID = "panel-thread:root"
 	s.Harness = domain.HarnessCodex
 	return s, err
 }
@@ -48,7 +49,7 @@ func (a *androidReviewer) SendForReview(ctx context.Context, target chat.ReviewT
 	if target.ReviewID != "panel-b" {
 		return domain.ConversationTurn{}, ports.ErrSessionNotFound
 	}
-	if target.ConversationID != "" && target.ConversationID != "panel-thread" {
+	if target.ConversationID != "" && (target.ConversationID != "panel-thread" || target.ActiveBranchID != "panel-thread:root") {
 		return domain.ConversationTurn{}, chat.ErrReviewChanged
 	}
 	a.mutations++
@@ -76,20 +77,24 @@ func (*androidReviewer) CompactForOwner(context.Context, domain.ConversationOwne
 	return ports.ChatCompactionResult{}, ports.ErrChatUnsupported
 }
 func (a *androidReviewer) InterruptForReview(_ context.Context, target chat.ReviewTarget) error {
-	a.mutations++
-	if target.TurnID != "turn" || target.ProviderTurnID != "provider" || target.ConversationID != "panel-thread" {
+	if target.TurnID != "turn" || target.ProviderTurnID != "provider" ||
+		target.ConversationID != "panel-thread" || target.ActiveBranchID != "panel-thread:root" {
 		return chat.ErrReviewChanged
 	}
+	a.mutations++
 	return nil
 }
 func (*androidReviewer) ModelsForOwner(context.Context, domain.ConversationOwner) ([]ports.ChatModel, domain.ConversationSettings, error) {
 	return nil, domain.ConversationSettings{}, ports.ErrChatUnsupported
 }
 func (a *androidReviewer) SetTurnSettingsForReview(_ context.Context, target chat.ReviewTarget, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
-	a.mutations++
-	if target.ConversationID != "panel-thread" || settings.ApprovalMode != "" {
+	if target.ConversationID != "panel-thread" || target.ActiveBranchID != "panel-thread:root" {
+		return domain.ConversationSettings{}, chat.ErrReviewChanged
+	}
+	if settings.ApprovalMode != "" {
 		return domain.ConversationSettings{}, chat.ErrReviewerPermissionsFixed
 	}
+	a.mutations++
 	return settings, nil
 }
 
@@ -102,8 +107,8 @@ func TestAndroidReviewerOwner(t *testing.T) {
 		path, payload string
 		status        int
 	}{
-		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread", `{"text":"which trail","clientMessageId":"once"}`, 202},
-		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread", `{"text":"which trail","clientMessageId":"once"}`, 202},
+		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread&expectedActiveBranchId=panel-thread%3Aroot", `{"text":"which trail","clientMessageId":"once"}`, 202},
+		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread&expectedActiveBranchId=panel-thread%3Aroot", `{"text":"which trail","clientMessageId":"once"}`, 202},
 		{"/approvals/0/resolve", `{"decisionId":"deny",` + ref + `}`, 204},
 		{"/inputs/q%3A1/resolve", `{"action":"accept","content":{"trail":"north"},` + ref + `}`, 204},
 		{"/approvals/0/resolve", `{"decisionId":"deny",` + strings.Replace(ref, "panel-thread", "thread", 1) + `}`, 409},
@@ -143,7 +148,7 @@ func TestAndroidReviewerDispatchRace(t *testing.T) {
 	passes := &androidPasses{active: "run-b"}
 	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: service, Reviews: passes}, ControlDeps{})
 	const base = "/api/v1/reviews/panel-b/conversation/"
-	const guard = "?expectedRunId=run-b&expectedConversationId=panel-thread"
+	const guard = "?expectedRunId=run-b&expectedConversationId=panel-thread&expectedActiveBranchId=panel-thread%3Aroot"
 	for _, test := range []struct {
 		method, path, payload string
 		want                  int
@@ -164,6 +169,31 @@ func TestAndroidReviewerDispatchRace(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		if rec.Code != test.want || service.mutations != 0 {
 			t.Fatalf("%s: %d mutations=%d %s", test.path, rec.Code, service.mutations, rec.Body)
+		}
+	}
+}
+
+func TestAndroidReviewerBranchChanged(t *testing.T) {
+	service := &androidReviewer{androidChat: &androidChat{}}
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil,
+		APIDeps{Conversations: service, Reviews: &androidPasses{active: "run-b"}}, ControlDeps{})
+	const base = "/api/v1/reviews/panel-b/conversation/"
+	const pass = "?expectedRunId=run-b&expectedConversationId=panel-thread"
+	const old = pass + "&expectedActiveBranchId=previous"
+	for _, test := range []struct {
+		method, path, payload string
+		want                  int
+	}{
+		{"POST", "messages" + old, `{"text":"stale draft","clientMessageId":"once"}`, 409},
+		{"PATCH", "settings" + old, `{"model":"test"}`, 409},
+		{"POST", "interrupt" + old + "&expectedTurnId=turn&expectedProviderTurnId=provider", "", 409},
+		{"POST", "messages" + pass, `{"text":"missing branch"}`, 400},
+		{"PATCH", "settings" + old + "&expectedActiveBranchId=another", `{"model":"test"}`, 400},
+	} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(test.method, base+test.path, strings.NewReader(test.payload)))
+		if rec.Code != test.want || service.mutations != 0 {
+			t.Errorf("%s: %d mutations=%d %s", test.path, rec.Code, service.mutations, rec.Body)
 		}
 	}
 }

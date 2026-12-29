@@ -280,7 +280,7 @@ internal class Operation private constructor(
             fun route(path: String) = origin.newBuilder().addPathSegments("api/v1/$path").build()
             fun fields(vararg keys: String) = require(args.keys == keys.toSet())
             fun reviewerWrite(action: String, vararg payload: String): HttpUrl {
-                val keys = mutableListOf("expectedRunId", "expectedConversationId")
+                val keys = mutableListOf("expectedRunId", "expectedConversationId", "expectedActiveBranchId")
                 if (action == "interrupt") keys.addAll(listOf("expectedTurnId", "expectedProviderTurnId"))
                 fields("reviewId", *keys.toTypedArray(), *payload)
                 val url = route("reviews/${args.identifier("reviewId")}/conversation/$action").newBuilder()

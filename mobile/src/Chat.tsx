@@ -14,6 +14,7 @@ import { string } from "./interaction";
 import { pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
+import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
 import { reviewInstance, reviewerLive, type ChatScope, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
@@ -141,7 +142,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const readiness = useWriteState(client);
 	const reviewReason = reviewer && (reviewer.readOnly || restriction(lead) ||
 		(lead.statusReadiness !== "ready" ? "Task state unverified" :
-			!chat.reviewWriteGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" : !reviewerLive(chat) ?
+			!chat.reviewBranchGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" :
+			!chat.activeBranchId ? "Reviewer branch unverified" : !reviewerLive(chat) ?
 			chat.controller === "stopped" ? "Reviewer stopped" : "Reviewer not accepting messages" : undefined));
 	const closed = reviewer ? !!reviewReason : !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
 	const eligible = !closed && !stale && readiness !== "offline";
@@ -382,7 +384,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			</ReadingPane>
 		</div>
 		{closed && problem && <p role="alert">{problem}</p>}
-		<EarlierDraft scope={{ ...view, version: "1" }} />
+		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
+			<EarlierDraft scope={{ ...view, version: "1" }} />}
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />

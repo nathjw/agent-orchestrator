@@ -82,11 +82,18 @@ class AndroidTransportTest {
                 val entries = (next("700")["body"] as Map<*, *>)["entries"] as List<*>
                 assertTrue(entries.filterIsInstance<Map<*, *>>().any { it["run"] == "routes" && it["kind"] == "gate" })
                 val reviewer = mapOf("reviewId" to "panel-b")
-                val pass = reviewer + mapOf("expectedRunId" to "run-b", "expectedConversationId" to "panel-thread")
+                val pass = reviewer + mapOf("expectedRunId" to "run-b", "expectedConversationId" to "panel-thread",
+                    "expectedActiveBranchId" to "panel-thread:root")
                 val reviewPrompt = pass + mapOf("text" to "Which trail?", "clientMessageId" to "once")
                 send("1805", "sendReviewerConversationMessage", reviewPrompt + ("expectedRunId" to "replaced"))
                 assertEquals(409.0, next("1805")["status"])
-                send("1806", "setReviewerConversationSettings", pass + ("body" to mapOf("model" to "river", "reasoningEffort" to "high")))
+                val staleBranch = "expectedActiveBranchId" to "previous"
+                send("1808", "sendReviewerConversationMessage", reviewPrompt + staleBranch)
+                assertEquals(409.0, next("1808")["status"])
+                val reviewSettings = pass + ("body" to mapOf("model" to "river", "reasoningEffort" to "high"))
+                send("1809", "setReviewerConversationSettings", reviewSettings + staleBranch)
+                assertEquals(409.0, next("1809")["status"])
+                send("1806", "setReviewerConversationSettings", reviewSettings)
                 assertEquals(200.0, next("1806")["status"])
                 send("1807", "interruptReviewerConversationTurn", pass + mapOf("expectedTurnId" to "turn", "expectedProviderTurnId" to "provider"))
                 assertEquals(204.0, next("1807")["status"])
@@ -95,7 +102,8 @@ class AndroidTransportTest {
                 send("801", "getReviewerConversation", reviewer)
                 val reviewSnapshot = next("801")["body"] as Map<*, *>
                 assertEquals("panel-b", reviewSnapshot["reviewId"])
-                assertEquals(true, reviewSnapshot["reviewWriteGuard"])
+                assertEquals(true, reviewSnapshot["reviewBranchGuard"])
+                assertEquals(pass["expectedActiveBranchId"], reviewSnapshot["activeBranchId"])
                 assertEquals("lab-1", reviewSnapshot["sessionId"])
                 assertEquals("Which trail?", ((reviewSnapshot["messages"] as List<*>).single() as Map<*, *>)["text"])
                 val expected = mapOf("conversationId" to "panel-thread", "activityId" to "first", "revision" to 2)

@@ -48,8 +48,8 @@ export function reviewerHost() {
 				rawCommand: "node verify.mjs", cwd: "/work", decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }] } :
 				{ inputMode: "form", schema: { type: "object", properties: { path: { title: "Trail", type: "string" } }, required: ["path"] } } });
 		if (host.startsWith("c")) messages[0].text = "Other paired host";
-		return { sessionId, reviewWriteGuard: !window.legacy, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
-			mode: "chat", controller: kind ? "busy" : "ready", conversationId: "conversation-" + reviewId,
+		return { sessionId, reviewBranchGuard: !window.legacy, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
+			activeBranchId: window.reviewerBranch ?? "panel:root", mode: "chat", controller: kind ? "busy" : "ready", conversationId: "conversation-" + reviewId,
 			oldestSequence: activities[0]?.sequence ?? 7, latestSequence: 10, hasMoreBefore: window.paged && !before,
 			turns: [turn], messages, activities, capabilities: ["images", "models", "steer", "user_input", "approvals", "interrupt"] };
 	}
@@ -314,6 +314,9 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await selected.click();
 		await editor.waitFor();
 		assert.equal(await editor.inputValue(), "Draft pinned to round two");
+		await button("Attach images").click();
+		await button(/1 file · map.png/).waitFor();
+		assert.equal(await button(/View phone copy/).count(), 0);
 		// Race a new pass with dispatch, before the client sees an event.
 		await page.evaluate(() => {
 			const { runs } = window.panel;
@@ -327,9 +330,21 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await back();
 		await selected.waitFor();
 		await page.waitForFunction(() => document.activeElement?.innerText?.includes("Boundary case"));
+		// The panel restarts the same primary on a fresh provider branch.
+		await page.evaluate(() => { window.reviewerBranch = "next"; });
+		await selected.click();
+		await page.getByText(/Changing the lead/).waitFor();
+		await page.getByText(/Read-only · Superseded review/).waitFor();
+		assert.equal(await editor.count(), 0);
+		await button(/View phone copy/).click();
+		assert.equal(await page.getByLabel("Select to copy").inputValue(), "Draft pinned to round two");
+		await page.getByText("map.png", { exact: true }).first().waitFor();
+		await back();
+		await back();
 		await button(/Codex.*Reviewing/).click();
 		await editor.waitFor();
 		assert.equal(await editor.inputValue(), "");
+		assert.equal(await button(/View phone copy|map.png/).count(), 0);
 		assert.deepEqual(await operations(), []);
 		return;
 	}
@@ -369,6 +384,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	for (const { args } of [writes[0], writes[3], writes[4]]) {
 		assert.equal(args.expectedRunId, "report");
 		assert.equal(args.expectedConversationId, "conversation-panel-b");
+		assert.equal(args.expectedActiveBranchId, "panel:root");
 	}
 	assert.equal(writes[3].args.expectedTurnId, "check");
 	assert.equal(writes[3].args.expectedProviderTurnId, "turn");

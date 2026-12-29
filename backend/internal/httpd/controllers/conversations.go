@@ -248,7 +248,7 @@ func (c *ConversationsController) reviewWrite(w http.ResponseWriter, r *http.Req
 	if err == nil && len(q) == 0 {
 		return target, func() {}, true
 	}
-	keys := []string{"expectedRunId", "expectedConversationId"}
+	keys := []string{"expectedRunId", "expectedConversationId", "expectedActiveBranchId"}
 	if interrupt {
 		keys = append(keys, "expectedTurnId", "expectedProviderTurnId")
 	}
@@ -259,6 +259,7 @@ func (c *ConversationsController) reviewWrite(w http.ResponseWriter, r *http.Req
 		}
 	}
 	target.ConversationID = q.Get("expectedConversationId")
+	target.ActiveBranchID = q.Get("expectedActiveBranchId")
 	if interrupt {
 		target.TurnID = q.Get("expectedTurnId")
 		target.ProviderTurnID = q.Get("expectedProviderTurnId")
@@ -334,7 +335,7 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 	}
 	response := conversationSnapshotResponse(snapshot)
 	response.ReviewID = chi.URLParam(r, "reviewId")
-	response.ReviewWriteGuard = c.ReviewPasses != nil
+	response.ReviewBranchGuard = c.ReviewPasses != nil
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
