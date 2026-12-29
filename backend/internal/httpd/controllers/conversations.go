@@ -21,6 +21,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 )
 
 // Native chat images are sent to the provider and retained in conversation
@@ -67,14 +68,18 @@ type pagedConversationService interface {
 	SnapshotPage(ctx context.Context, session domain.SessionID, beforeSequence, afterSequence, limit int64) (chatsvc.Snapshot, error)
 }
 
+type ReviewPassGuard interface {
+	AcquireReviewPass(context.Context, string, string) (func(), error)
+}
+
 type reviewerConversationService interface {
 	ModelsForOwner(context.Context, domain.ConversationOwner) ([]ports.ChatModel, domain.ConversationSettings, error)
-	SetTurnSettingsForOwner(context.Context, domain.ConversationOwner, domain.ConversationSettings) (domain.ConversationSettings, error)
+	SetTurnSettingsForReview(context.Context, chatsvc.ReviewTarget, domain.ConversationSettings) (domain.ConversationSettings, error)
 	SnapshotPageForReview(ctx context.Context, reviewID string, beforeSequence, limit int64) (chatsvc.Snapshot, error)
-	SendForOwner(ctx context.Context, owner domain.ConversationOwner, msg ports.ChatUserMessage) (domain.ConversationTurn, error)
+	SendForReview(ctx context.Context, target chatsvc.ReviewTarget, msg ports.ChatUserMessage) (domain.ConversationTurn, error)
 	ResolveForOwner(ctx context.Context, owner domain.ConversationOwner, requestID string, decision ports.ChatDecision) error
 	ResolveInputForOwner(ctx context.Context, owner domain.ConversationOwner, requestID string, response ports.ChatInputResponse) error
-	InterruptForOwner(ctx context.Context, owner domain.ConversationOwner) error
+	InterruptForReview(ctx context.Context, target chatsvc.ReviewTarget) error
 	CompactForOwner(ctx context.Context, owner domain.ConversationOwner) (ports.ChatCompactionResult, error)
 }
 
@@ -92,7 +97,8 @@ type turnAutoResumeService interface {
 // a client cannot reach the Chat path for a session that was created in TUI mode
 // even by calling these URLs directly. UI visibility is not the boundary.
 type ConversationsController struct {
-	Svc ConversationService
+	Svc          ConversationService
+	ReviewPasses ReviewPassGuard
 	// Renders serves agent HTML renders. Nil answers the render route 501.
 	Renders *attachmentstore.Store
 	// Search serves chat search. Nil answers the search route 501.
@@ -234,6 +240,44 @@ func (c *ConversationsController) reviewModels(w http.ResponseWriter, r *http.Re
 	envelope.WriteJSON(w, http.StatusOK, conversationModelsResponse(models, selected))
 }
 
+// reviewWrite runs after request decoding. Absence of all preconditions
+// preserves the desktop API. A partial confirmation must never fall back.
+func (c *ConversationsController) reviewWrite(w http.ResponseWriter, r *http.Request, interrupt bool) (chatsvc.ReviewTarget, func(), bool) {
+	target := chatsvc.ReviewTarget{ReviewID: chi.URLParam(r, "reviewId")}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err == nil && len(q) == 0 {
+		return target, func() {}, true
+	}
+	keys := []string{"expectedRunId", "expectedConversationId"}
+	if interrupt {
+		keys = append(keys, "expectedTurnId", "expectedProviderTurnId")
+	}
+	for _, key := range keys {
+		if err != nil || len(q[key]) != 1 || strings.TrimSpace(q.Get(key)) == "" {
+			envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_REVIEW_TARGET_REQUIRED", "incomplete reviewer confirmation", nil)
+			return target, nil, false
+		}
+	}
+	target.ConversationID = q.Get("expectedConversationId")
+	if interrupt {
+		target.TurnID = q.Get("expectedTurnId")
+		target.ProviderTurnID = q.Get("expectedProviderTurnId")
+	}
+	if c.ReviewPasses == nil {
+		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "unsupported", "CHAT_REVIEW_GUARD_UNAVAILABLE", "reviewer confirmation unavailable", nil)
+		return target, nil, false
+	}
+	release, err := c.ReviewPasses.AcquireReviewPass(r.Context(), target.ReviewID, q.Get("expectedRunId"))
+	if err != nil {
+		if errors.Is(err, reviewsvc.ErrConflict) {
+			err = chatsvc.ErrReviewChanged
+		}
+		writeConversationError(w, r, err)
+		return target, nil, false
+	}
+	return target, release, true
+}
+
 func (c *ConversationsController) reviewSetSettings(w http.ResponseWriter, r *http.Request) {
 	svc, ok := c.reviewService(w, r)
 	if !ok {
@@ -248,7 +292,12 @@ func (c *ConversationsController) reviewSetSettings(w http.ResponseWriter, r *ht
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_APPROVAL_MODE_INVALID", "unknown approval mode", nil)
 		return
 	}
-	settings, err := svc.SetTurnSettingsForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")), domain.ConversationSettings{Model: req.Model, ReasoningEffort: req.ReasoningEffort, ApprovalMode: approval})
+	target, release, ok := c.reviewWrite(w, r, false)
+	if !ok {
+		return
+	}
+	defer release()
+	settings, err := svc.SetTurnSettingsForReview(r.Context(), target, domain.ConversationSettings{Model: req.Model, ReasoningEffort: req.ReasoningEffort, ApprovalMode: approval})
 	if errors.Is(err, chatsvc.ErrReviewerPermissionsFixed) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_REVIEW_PERMISSIONS_FIXED", err.Error(), nil)
 		return
@@ -285,6 +334,7 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 	}
 	response := conversationSnapshotResponse(snapshot)
 	response.ReviewID = chi.URLParam(r, "reviewId")
+	response.ReviewWriteGuard = c.ReviewPasses != nil
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
@@ -310,7 +360,12 @@ func (c *ConversationsController) reviewSend(w http.ResponseWriter, r *http.Requ
 	if text == "" {
 		text = fmt.Sprintf("Attached %d item(s) for context", len(content))
 	}
-	turn, err := svc.SendForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")), ports.ChatUserMessage{Text: text, Content: content, ClientMessageID: req.ClientMessageID, Origin: domain.MessageOriginHuman})
+	target, release, ok := c.reviewWrite(w, r, false)
+	if !ok {
+		return
+	}
+	defer release()
+	turn, err := svc.SendForReview(r.Context(), target, ports.ChatUserMessage{Text: text, Content: content, ClientMessageID: req.ClientMessageID, Origin: domain.MessageOriginHuman})
 	if err != nil {
 		writeConversationErrorWithCode(w, r, err, "CHAT_DELIVERY_FAILED", "Chat delivery failed")
 		return
@@ -384,7 +439,12 @@ func (c *ConversationsController) reviewInterrupt(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	if err := svc.InterruptForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId"))); err != nil {
+	target, release, ok := c.reviewWrite(w, r, true)
+	if !ok {
+		return
+	}
+	defer release()
+	if err := svc.InterruptForReview(r.Context(), target); err != nil {
 		writeConversationError(w, r, err)
 		return
 	}
@@ -1508,6 +1568,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_COMPACTION_BUSY",
 			"finish or stop the current turn before compacting", nil)
+
+	case errors.Is(err, chatsvc.ErrReviewChanged):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_REVIEW_CHANGED", err.Error(), nil)
 
 	case errors.Is(err, chatsvc.ErrNoActiveTurn):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",

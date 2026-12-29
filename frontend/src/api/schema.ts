@@ -7821,6 +7821,7 @@ export interface components {
             oldestSequence?: number;
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             reviewId?: string;
+            reviewWriteGuard?: boolean;
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
@@ -23272,7 +23273,13 @@ export interface operations {
     };
     interruptReviewerConversationTurn: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require this native reviewer pass and all three confirmed conversation and turn identifiers together. */
+                expectedRunId?: null | string;
+                expectedConversationId?: null | string;
+                expectedTurnId?: null | string;
+                expectedProviderTurnId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */
@@ -23288,6 +23295,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
             };
             /** @description Not Found */
             404: {
@@ -23329,7 +23345,12 @@ export interface operations {
     };
     sendReviewerConversationMessage: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require this native reviewer pass and expectedConversationId together. */
+                expectedRunId?: null | string;
+                /** @description Require the selected reviewer conversation. */
+                expectedConversationId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */
@@ -23460,7 +23481,12 @@ export interface operations {
     };
     setReviewerConversationSettings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Require this native reviewer pass and expectedConversationId together. */
+                expectedRunId?: null | string;
+                /** @description Require the selected reviewer conversation. */
+                expectedConversationId?: null | string;
+            };
             header?: never;
             path: {
                 /** @description Reviewer conversation identifier. */

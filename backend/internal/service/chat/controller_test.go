@@ -854,7 +854,22 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	settings.ApprovalMode = ""
 	settings.Model = "review-model"
 	settings.ReasoningEffort = "high"
-	if _, err := svc.SetTurnSettingsForOwner(ctx, owner, settings); err != nil {
+	target := chatsvc.ReviewTarget{ReviewID: owner.ID, ConversationID: "old"}
+	if _, err := svc.SetTurnSettingsForReview(ctx, target, settings); !errors.Is(err, chatsvc.ErrReviewChanged) {
+		t.Fatalf("stale settings: %v", err)
+	}
+	if _, err := svc.SendForReview(ctx, target, ports.ChatUserMessage{Text: "stale"}); !errors.Is(err, chatsvc.ErrReviewChanged) {
+		t.Fatalf("stale send: %v", err)
+	}
+	if err := svc.InterruptForReview(ctx, target); !errors.Is(err, chatsvc.ErrReviewChanged) {
+		t.Fatalf("stale interrupt: %v", err)
+	}
+	ctrl, err := svc.ControllerForOwner(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.ConversationID = ctrl.ConversationID()
+	if _, err := svc.SetTurnSettingsForReview(ctx, target, settings); err != nil {
 		t.Fatal(err)
 	}
 	reviewConversation, err := st.ConversationForReview(ctx, owner.ID)
@@ -868,8 +883,17 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	if err != nil || workerAfter.Conversation.Settings != workerSettings || synced {
 		t.Fatalf("worker settings=%+v synced=%v err=%v", workerAfter.Conversation.Settings, synced, err)
 	}
-	if _, err := svc.SendForOwner(ctx, owner, ports.ChatUserMessage{Text: "verify reviewer settings"}); err != nil {
+	turn, err := svc.SendForReview(ctx, target, ports.ChatUserMessage{Text: "verify reviewer settings"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, stale := range []chatsvc.ReviewTarget{
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, TurnID: "old", ProviderTurnID: turn.ProviderTurnID},
+		{ReviewID: owner.ID, ConversationID: target.ConversationID, TurnID: turn.ID, ProviderTurnID: "old"},
+	} {
+		if err := svc.InterruptForReview(ctx, stale); !errors.Is(err, chatsvc.ErrReviewChanged) {
+			t.Fatalf("interrupted replacement turn: %v", err)
+		}
 	}
 	sent := provider.sentMessages()
 	if len(sent) != 1 || sent[0].Settings.Model != "review-model" || sent[0].Settings.Effort != "high" {

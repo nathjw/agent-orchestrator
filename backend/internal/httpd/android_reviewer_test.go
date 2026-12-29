@@ -11,13 +11,27 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 )
+
+type androidPasses struct {
+	reviewsvc.Manager
+	active string
+}
+
+func (p *androidPasses) AcquireReviewPass(_ context.Context, reviewID, runID string) (func(), error) {
+	if reviewID != "panel-b" || p.active != runID {
+		return nil, reviewsvc.ErrConflict
+	}
+	return func() {}, nil
+}
 
 // Keep the worker and the reviewer completely independent behind the real
 // secondary router. Refuse the unguarded approval and input routes.
 type androidReviewer struct {
 	*androidChat
-	reviewer androidChat
+	reviewer  androidChat
+	mutations int
 }
 
 func (a *androidReviewer) SnapshotPageForReview(ctx context.Context, id string, before, limit int64) (chat.Snapshot, error) {
@@ -30,10 +44,14 @@ func (a *androidReviewer) SnapshotPageForReview(ctx context.Context, id string, 
 	return s, err
 }
 
-func (a *androidReviewer) SendForOwner(ctx context.Context, owner domain.ConversationOwner, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
-	if owner != domain.ReviewConversationOwner("panel-b") {
+func (a *androidReviewer) SendForReview(ctx context.Context, target chat.ReviewTarget, msg ports.ChatUserMessage) (domain.ConversationTurn, error) {
+	if target.ReviewID != "panel-b" {
 		return domain.ConversationTurn{}, ports.ErrSessionNotFound
 	}
+	if target.ConversationID != "" && target.ConversationID != "panel-thread" {
+		return domain.ConversationTurn{}, chat.ErrReviewChanged
+	}
+	a.mutations++
 	return a.reviewer.Send(ctx, "lab-1", msg)
 }
 
@@ -57,27 +75,35 @@ func (*androidReviewer) ResolveInputForOwner(context.Context, domain.Conversatio
 func (*androidReviewer) CompactForOwner(context.Context, domain.ConversationOwner) (ports.ChatCompactionResult, error) {
 	return ports.ChatCompactionResult{}, ports.ErrChatUnsupported
 }
-func (*androidReviewer) InterruptForOwner(context.Context, domain.ConversationOwner) error {
-	return ports.ErrChatUnsupported
+func (a *androidReviewer) InterruptForReview(_ context.Context, target chat.ReviewTarget) error {
+	a.mutations++
+	if target.TurnID != "turn" || target.ProviderTurnID != "provider" || target.ConversationID != "panel-thread" {
+		return chat.ErrReviewChanged
+	}
+	return nil
 }
 func (*androidReviewer) ModelsForOwner(context.Context, domain.ConversationOwner) ([]ports.ChatModel, domain.ConversationSettings, error) {
 	return nil, domain.ConversationSettings{}, ports.ErrChatUnsupported
 }
-func (*androidReviewer) SetTurnSettingsForOwner(context.Context, domain.ConversationOwner, domain.ConversationSettings) (domain.ConversationSettings, error) {
-	return domain.ConversationSettings{}, chat.ErrReviewerPermissionsFixed
+func (a *androidReviewer) SetTurnSettingsForReview(_ context.Context, target chat.ReviewTarget, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
+	a.mutations++
+	if target.ConversationID != "panel-thread" || settings.ApprovalMode != "" {
+		return domain.ConversationSettings{}, chat.ErrReviewerPermissionsFixed
+	}
+	return settings, nil
 }
 
 func TestAndroidReviewerOwner(t *testing.T) {
 	service := &androidReviewer{androidChat: &androidChat{}}
-	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: service}, ControlDeps{})
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: service, Reviews: &androidPasses{active: "run-b"}}, ControlDeps{})
 	const base = "/api/v1/reviews/panel-b/conversation"
 	const ref = `"expected":{"conversationId":"panel-thread","activityId":"first","revision":2}`
 	for _, test := range []struct {
 		path, payload string
 		status        int
 	}{
-		{"/messages", `{"text":"which trail","clientMessageId":"once"}`, 202},
-		{"/messages", `{"text":"which trail","clientMessageId":"once"}`, 202},
+		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread", `{"text":"which trail","clientMessageId":"once"}`, 202},
+		{"/messages?expectedRunId=run-b&expectedConversationId=panel-thread", `{"text":"which trail","clientMessageId":"once"}`, 202},
 		{"/approvals/0/resolve", `{"decisionId":"deny",` + ref + `}`, 204},
 		{"/inputs/q%3A1/resolve", `{"action":"accept","content":{"trail":"north"},` + ref + `}`, 204},
 		{"/approvals/0/resolve", `{"decisionId":"deny",` + strings.Replace(ref, "panel-thread", "thread", 1) + `}`, 409},
@@ -98,5 +124,46 @@ func TestAndroidReviewerOwner(t *testing.T) {
 	}
 	if len(service.messages) != 0 || len(service.reviewer.messages) != 1 {
 		t.Fatal("wrong recipient or duplicate")
+	}
+}
+
+// Replace the pass after the HTTP request has started, during body decoding.
+type passChangeBody struct {
+	*strings.Reader
+	passes *androidPasses
+}
+
+func (r passChangeBody) Read(buf []byte) (int, error) {
+	r.passes.active = "replacement"
+	return r.Reader.Read(buf)
+}
+
+func TestAndroidReviewerDispatchRace(t *testing.T) {
+	service := &androidReviewer{androidChat: &androidChat{}}
+	passes := &androidPasses{active: "run-b"}
+	router := NewRouterWithControl(config.Config{DataDir: t.TempDir()}, discardLogger(), nil, APIDeps{Conversations: service, Reviews: passes}, ControlDeps{})
+	const base = "/api/v1/reviews/panel-b/conversation/"
+	const guard = "?expectedRunId=run-b&expectedConversationId=panel-thread"
+	for _, test := range []struct {
+		method, path, payload string
+		want                  int
+	}{
+		{"POST", "messages" + guard, `{"text":"stale draft","clientMessageId":"once"}`, 409},
+		{"PATCH", "settings" + guard, `{"model":"test"}`, 409},
+		{"POST", "interrupt" + guard + "&expectedTurnId=turn&expectedProviderTurnId=provider", "", 409},
+		{"POST", "interrupt" + guard + "&expectedTurnId=turn", "", 400},
+		{"POST", "messages?expectedRunId=run-b", `{"text":"no conversation"}`, 400},
+		{"PATCH", "settings" + guard + "&expectedRunId=other", `{"model":"test"}`, 400},
+	} {
+		passes.active = "run-b"
+		req := httptest.NewRequest(test.method, base+test.path, passChangeBody{strings.NewReader(test.payload), passes})
+		if test.payload == "" {
+			passes.active = "replacement"
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != test.want || service.mutations != 0 {
+			t.Fatalf("%s: %d mutations=%d %s", test.path, rec.Code, service.mutations, rec.Body)
+		}
 	}
 }

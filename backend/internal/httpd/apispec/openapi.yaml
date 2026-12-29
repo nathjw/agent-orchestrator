@@ -8535,9 +8535,43 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require this native reviewer pass and all three confirmed conversation
+          and turn identifiers together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require this native reviewer pass and all three confirmed conversation
+            and turn identifiers together.
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedConversationId
+        schema:
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedTurnId
+        schema:
+          type:
+          - "null"
+          - string
+      - in: query
+        name: expectedProviderTurnId
+        schema:
+          type:
+          - "null"
+          - string
       responses:
         "204":
           description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
         "404":
           content:
             application/json:
@@ -8576,6 +8610,24 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require this native reviewer pass and expectedConversationId
+          together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require this native reviewer pass and expectedConversationId
+            together.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation.
+        in: query
+        name: expectedConversationId
+        schema:
+          description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
       requestBody:
         content:
           application/json:
@@ -8678,6 +8730,24 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Require this native reviewer pass and expectedConversationId
+          together.
+        in: query
+        name: expectedRunId
+        schema:
+          description: Require this native reviewer pass and expectedConversationId
+            together.
+          type:
+          - "null"
+          - string
+      - description: Require the selected reviewer conversation.
+        in: query
+        name: expectedConversationId
+        schema:
+          description: Require the selected reviewer conversation.
+          type:
+          - "null"
+          - string
       requestBody:
         content:
           application/json:
@@ -23561,6 +23631,8 @@ components:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         reviewId:
           type: string
+        reviewWriteGuard:
+          type: boolean
         sessionId:
           type: string
         settings:
