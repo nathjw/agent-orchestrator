@@ -9,6 +9,11 @@ export interface Receipt {
 	destination?: Lane;
 }
 
+export function receiptLane({ change, destination }: Receipt) {
+	if ("item" in change) return undefined;
+	return change.kind === "create" ? destination : change.lane;
+}
+
 // The detail and the summary can arrive in either order. Check only facts
 // asserted by the receipt, not incidental changes to the rest of the queue.
 export function matchesItem({ change }: Receipt, row: Summary | Item | null, fresh: boolean) {
@@ -43,7 +48,7 @@ export function matchesQueue(receipt: Receipt, view: Queue, fresh: boolean) {
 		}
 		return row ? matchesItem(receipt, row, fresh) : view.hasMore;
 	}
-	const original = change.kind === "create" ? destination : change.lane;
+	const original = receiptLane(receipt);
 	const current = view.lanes.find(l => l.id === original?.id);
 	if (!fresh) return !current ? change.kind === "create" || change.kind === "delete" : current.createdAt === original?.createdAt;
 	if (change.kind === "delete") return !current;

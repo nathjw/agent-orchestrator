@@ -1307,3 +1307,52 @@ it("expires a confirmed pause without releasing the outstanding verification loc
 		expect(writes).toHaveLength(1);
 	} finally { vi.useRealTimers(); }
 });
+
+it("retires the pause notice when focusing another lane and returning before expiry", async () => {
+	vi.useFakeTimers();
+	try {
+		const queue = fixture();
+		queue.snapshot.lanes.push({ ...lane, id: "survey", name: "Survey" });
+		queue.snapshot.items.push({ ...row, id: "other", laneId: "survey", title: "Survey bridges" });
+		await queue.reply();
+		await changeAdmission(queue);
+		fireEvent.click(button("Focus Survey"));
+		expect(button("Show all work")).toHaveTextContent("0/1 active");
+		expect(receipt()).toBeNull();
+		fireEvent.click(button("Show all work"));
+		expect(button("Focus Field")).toHaveTextContent("Paused");
+		expect(receipt()).toBeNull();
+		fireEvent.click(button("Focus Field"));
+		expect(receipt()).toBeNull();
+		expect(queue.writes).toHaveLength(1);
+	} finally { vi.useRealTimers(); }
+});
+
+it("returns to the adjacent row without announcing a delete acknowledged after a stream gap", async () => {
+	const { snapshot, reply, calls, client } = fixture();
+	const item = { ...row, prompt: "Check the track" };
+	const next = { ...row, id: "next", position: 3, title: "Survey bridges" };
+	snapshot.items.push(next);
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	more("Delete work item");
+	fireEvent.click(button("Delete item"));
+	await reply({ item });
+	await reply();
+	expect(calls.at(-1)).toBe("deleteWorkQueueItem");
+
+	act(() => client.loseContinuity());
+	snapshot.items = [next];
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ code: "WORK_ITEM_NOT_FOUND" }, 404, "getWorkQueueItem");
+	act(() => { client.reconciled(client.continuity); });
+	expect(client.writable).toBe(true);
+	await reply({ ok: true }, 200, "deleteWorkQueueItem");
+	expect(receipt()).toBeNull();
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(button(/^Choose view · Work queue/)).toBeVisible();
+	expect(button(/Survey bridges/)).toHaveFocus();
+	expect(receipt()).toBeNull();
+	expect(calls.filter(c => c === "deleteWorkQueueItem")).toHaveLength(1);
+});

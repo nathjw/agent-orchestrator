@@ -21,7 +21,7 @@ export async function withQueueGuard<T>(client: PairedClient, project: string, s
 }
 
 export type RemoveItem = { kind: "remove"; item: Item; view: Queue };
-export type DeletedItem = Pick<Item, "projectId" | "id" | "createdAt" | "revision">;
+export type DeletedItem = Pick<Item, "projectId" | "id" | "createdAt" | "revision"> & { continuity: number };
 
 export type ItemChange =
 	| { kind: "retry"; item: Item; view: Queue }
@@ -207,7 +207,7 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 				step = "Deletion";
 				if ((await client.write("deleteWorkQueueItem", { ...path, revision }, guard, signal)).body.ok !== true) throw new Error();
 				return { ok: true, message: "Work item deleted.",
-					removed: { projectId, id: itemId, createdAt: item.createdAt, revision } };
+					removed: { projectId, id: itemId, createdAt: item.createdAt, revision, continuity: guard.continuity } };
 			}
 			if (change.kind === "draft") {
 				if (item.draft) throw new Changed();

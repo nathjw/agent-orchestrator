@@ -4,7 +4,7 @@ import type { PairedClient } from "./client";
 import { useView } from "./Workspace";
 import { queueState, readQueue, type Item, type Lane, type Summary } from "./queue";
 import { applyChange, type DeletedItem, type Outcome, type QueueChange, type RemoveItem } from "./queueActions";
-import { matchesQueue, type Receipt } from "./queueNotice";
+import { matchesQueue, receiptLane, type Receipt } from "./queueNotice";
 import type { Detail, Route } from "./Shell";
 
 interface Notice extends Receipt {
@@ -171,21 +171,25 @@ export function useQueue(subscribe = false) {
 
 // A Back navigation can reuse the exact Route object. Give each visit
 // a fresh identity, independent of sheets, folds and passive refreshes.
-export function useQueueNotice(route?: Route) {
+export function useQueueNotice(route?: Route, focus?: Pick<Lane, "id" | "createdAt">) {
 	const { visit, notice, setNotice, client } = useQueue() ?? {};
 	useLayoutEffect(() => {
 		if (!visit || !route) return;
 		visit.current = { route };
 		return () => { visit.current = undefined; };
 	}, [visit, route, client]);
+	// Focusing another lane changes the list without replacing the route.
+	const target = notice && receiptLane(notice);
+	const visible = notice && notice.route === route && (!focus || !target ||
+		focus.id === target.id && focus.createdAt === target.createdAt);
 	useLayoutEffect(() => {
-		if (notice && notice.route !== route) setNotice?.(undefined);
-	}, [notice, route, setNotice]);
+		if (notice && !visible) setNotice?.(undefined);
+	}, [notice, visible, setNotice]);
 	function showDeletion(destination: Route, item: DeletedItem) {
-		if (client) setNotice?.({ route: destination, client, continuity: client.continuity, expires: Date.now() + noticeDuration,
+		if (client) setNotice?.({ route: destination, client, continuity: item.continuity, expires: Date.now() + noticeDuration,
 			change: { kind: "remove", item }, message: "Work item deleted" });
 	}
-	return { notice: notice?.route === route ? notice : undefined, showDeletion };
+	return { notice: visible ? notice : undefined, showDeletion };
 }
 
 export function useQueueFocus(project: string) {

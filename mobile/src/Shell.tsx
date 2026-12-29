@@ -169,8 +169,13 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	}
 	useBack(back);
 	const [notice, announce] = useState<string>();
-	const { notice: receipt, showDeletion } = useQueueNotice(chooser ? undefined : route);
-	const deleted = receipt?.change.kind === "remove";
+	const { notice: receipt, showDeletion } = useQueueNotice(chooser ? undefined : route, lane);
+	// A confirmed deletion still returns focus to its neighbour after a stream gap.
+	const [deletionReturn, setDeletionReturn] = useState<Route>();
+	const deleted = route === deletionReturn;
+	useLayoutEffect(() => {
+		if (deletionReturn && !deleted) setDeletionReturn(undefined);
+	}, [deletionReturn, deleted]);
 	useLayoutEffect(() => {
 		if (!notice) return;
 		const timer = setTimeout(() => announce(undefined), 3000);
@@ -200,6 +205,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			setEditing(false);
 			const destination: Route = { page: "Queue" };
 			announce(undefined);
+			setDeletionReturn(destination);
 			showDeletion(destination, item);
 			save([...remaining, destination]);
 		},
