@@ -559,6 +559,10 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(await editor.evaluate(el => [el === document.activeElement, el.value.slice(el.selectionStart, el.selectionEnd)]), [true, "x"]);
 	await editor.fill("Use the bridge and keep the ford marked closed.");
 	await settle(page);
+	// Restoring the editor can leave the stream offscreen with the fallback
+	// already present. Measure the transition from a visible Writing byline.
+	await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+	await pane.getByText("Writing…", { exact: true }).waitFor();
 	const reading = await pane.boundingBox();
 	await pane.evaluate(el => { el.scrollTop = 0; });
 	const jump = button("Jump to latest");
