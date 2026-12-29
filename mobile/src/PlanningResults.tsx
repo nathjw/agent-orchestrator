@@ -162,7 +162,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 						<small>{item.draft ? "Draft · Separate approval required" :
 							describe(item, !!queue?.view?.queue.running).phase}</small></span><ChevronRight />
 				</button>;
-			} else if (ref.kind === "response" && owner && check?.response) {
+			} else if (ref.kind === "response" && owner && check) {
 				const response = check.response;
 				const note = caption && caption !== "Returned response" && caption !== response && caption !== result.summary && caption;
 				row = <div className="result-response">
@@ -175,7 +175,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 						<MessageSquareIcon /><span>Returned response{source && " · " + source}</span><ChevronRight />
 					</button>
 					{note && <small>{note}</small>}
-					{response !== result.summary && <EvidenceText {...{ lead, client, pin }} kind="response" text={response}
+					{response && response !== result.summary && <EvidenceText {...{ lead, client, pin }} kind="response" text={response}
 						description={source || "Returned response"} />}
 				</div>;
 			} else {

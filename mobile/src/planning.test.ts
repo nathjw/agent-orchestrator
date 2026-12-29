@@ -179,3 +179,18 @@ it("offers conversion only for an open Planning worker lead, even before deliver
 		expect(switchBlock(lead, [busy])).toBeTruthy();
 	}
 });
+
+it("blocks Planning acceptance when the conclusion follows a projected response excerpt", async () => {
+	const ref: Reference = { kind: "response", reference: "m", sessionId: "lead", projectId: "lab",
+		conversationId: "original", turnId: "turn" };
+	const full = "Initial checks passed. ".repeat(1850) + "Conclusion: do not ship.";
+	const chat = { sessionId: "lead", conversationId: "original", mode: "chat", mobilePage: true, activities: [],
+		turns: [{ id: "turn", state: "completed" }],
+		messages: [{ kind: "message", id: "m", turnId: "turn", role: "assistant", revision: 2, text: full.slice(0, 320),
+			bodyRef: { token: "a".repeat(64), bytes: full.length, format: "markdown" } }] };
+	const api = { read: async (op: string) => ({ body: op === "getSession" ? { session: lead } : chat }) } as unknown as PairedClient;
+	const [check] = await inspectResults(api, lead, [{ ...result, references: [ref] }], undefined, new AbortController().signal);
+	expect(check.response).toBeUndefined();
+	expect(check.error).toMatch(/incomplete.*Desktop/);
+	expect(check.owner).toEqual(lead);
+});

@@ -80,8 +80,9 @@ export function resultsHost(direct) {
 			case "getTaskCostLimit": body = { taskId: id, revision: 1, maxCostUsd: lab.limit, reached: false, stopPending: false }; break;
 			case "getWorkflowRun": body = { run: task.workflowRun, epoch: task.epoch, currentEpoch: true,
 				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
-			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
+			case "getSessionConversation": body = { sessionId: id, mobilePage: !!lab.partial, controller: "ready", mode: "chat", conversationId: "one",
 				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
+					bodyRef: lab.partial ? { token: "a".repeat(64), format: "markdown", bytes: 40960 } : undefined,
 					id: "m1", revision: lab.responseRevision ?? 1, turnId: "t1", sequence: 1, text: lab.response ?? "Regional pack · 42 MB for the trial route." }] }; break;
 			case "getProjectWorkQueue": body = { defaults, hasMore: false, queue: { projectId, running: true, revision: 3 },
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
@@ -151,6 +152,18 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await drawer(button);
 		await button(/^Inbox ·/).click();
 		await button(/Review Planning result/).click();
+		await page.evaluate(() => { window.resultLab.partial = true; window.resultLab.response = "First check passed. ".repeat(16); });
+		await pull(page, "results");
+		await page.getByText(/Response evidence is incomplete/).waitFor();
+		await button("Returned response").waitFor();
+		assert.equal(await button("Read full response").count(), 0);
+		await button("More").click();
+		assert.ok(await accept.isDisabled());
+		await back();
+		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+		await page.evaluate(() => { window.resultLab.partial = false; delete window.resultLab.response; });
+		await pull(page, "results");
+		await page.getByText(/Response evidence is incomplete/).waitFor({ state: "hidden" });
 		// Accept directly from the Inbox pin. Only the acceptance revision advances.
 		const changed = page.getByText(/The linked delivery changed/);
 		await button("More").click();

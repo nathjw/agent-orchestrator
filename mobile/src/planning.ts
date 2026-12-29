@@ -163,8 +163,13 @@ async function inspect(api: PairedClient, lead: Session, ref: Reference, queue: 
 			const page = await readPage(api, sessionId, signal, before);
 			if (page.conversationId !== ref.conversationId) break;
 			const reply = page.messages.find(m => m.id === ref.reference && m.turnId === ref.turnId);
-			if (reply?.text.trim() && canQuote(reply, page.turns.find(t => t.id === ref.turnId)))
-				return { owner: session, response: reply.text, responseRevision: reply.revision };
+			if (reply && canQuote(reply, page.turns.find(t => t.id === ref.turnId))) {
+				// Keep the verified Chat destination, but never pass a preview
+				// to the evidence reader or the final acceptance check.
+				if (reply.bodyRef) return { owner: session, responseRevision: reply.revision,
+					error: "Response evidence is incomplete. Read it in Chat and accept on Desktop." };
+				if (reply.text.trim()) return { owner: session, response: reply.text, responseRevision: reply.revision };
+			}
 			if (!page.hasMoreBefore) break;
 			before = page.oldestSequence;
 		}
