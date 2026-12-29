@@ -189,7 +189,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 				if ((event.target as Element).closest("button:enabled")) choose(undefined);
 			}}>
 				{panel === "Menu" ? drawer : <>
-					<div ref={setOptions} className="panel-options">
+					<div ref={setOptions} className={panel === "More" ? "panel-options more" : "panel-options"}>
 						{panel === "More" && <>
 							<div className="menu-chat" />
 							<div className="menu-settings" />

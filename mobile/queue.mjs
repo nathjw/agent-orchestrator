@@ -178,6 +178,13 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 		return;
 	}
 	await capture("queue-cover");
+	async function checkCounts(prefix) {
+		await button(/^Choose view/).tap();
+		const counts = page.getByText(prefix + "1 active · 3 pending · 1 draft", { exact: true });
+		assert.ok(await counts.isVisible());
+		await back();
+	}
+	await checkCounts("");
 	await row.focus();
 	await page.keyboard.press("Enter");
 	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
@@ -314,6 +321,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await back();
 	await page.evaluate(() => window.fillHistory());
 	await pull(page, "queue");
+	await checkCounts("Listed only · ");
 	await button("Retry queue").click();
 	const retry = page.getByRole("dialog");
 	await retry.getByText(/Unlisted follow-up teams may be affected/).waitFor();

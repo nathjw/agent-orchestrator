@@ -298,7 +298,7 @@ try {
 			else if (op === "listTaskGroups") body = { groups: ["park", "map"].map((id, i) =>
 				({ id, name: i ? "Maps" : "Parks", revision: 1, projectId: "lab-0" })) };
 			else if (op === "listSessions") {
-				const start = Number(args.cursor), end = start + args.limit;
+				const start = Number(args.cursor), end = start + (menus ? 3 : args.limit);
 				body = args.kind === "orchestrator" ? { sessions: [] } : !args.active ? { sessions: [past] } :
 					{ sessions: tasks.slice(start, end), nextCursor: end < tasks.length ? String(end) : "" };
 				if (args.active && args.kind !== "orchestrator" && sessionStorage.delayTasks) {

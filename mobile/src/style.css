@@ -239,7 +239,7 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 .panel-list .selected-mark, .panel-options button > small { margin-inline-start: auto; }
 .panel-options button > small { font-size: .8125rem; padding: 0; text-align: end; }
 .panel-options button small + .selected-mark { margin-inline-start: 0; }
-.panel-options > div:not(:has(button)) { display: none; }
+.panel-options.more > div:not(:has(button)) { display: none; }
 .panel-options > :is(.menu-chat, .menu-actions):has(button):has(~ * button, ~ button) {
 	border-bottom: 1px solid var(--border); margin-bottom: .25rem; padding-bottom: .25rem;
 }

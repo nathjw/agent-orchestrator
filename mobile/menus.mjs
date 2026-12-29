@@ -35,7 +35,12 @@ export async function checkMenus({ page, button, before, capture, back }) {
 			assert.equal(await dialog.locator(".bar, h2").count(), 0);
 			assert.equal(await dialog.getByText(name, { exact: true }).count(), 0);
 			const visibleClose = await close.evaluate(el => getComputedStyle(el).position !== "absolute");
-			const inset = offset - (visibleClose ? closeBox.height : 0);
+			let inset = offset - (visibleClose ? closeBox.height : 0);
+			if (name === "Views" && context === "tasks") {
+				const count = await dialog.getByText("3+ matching tasks", { exact: true }).boundingBox();
+				assert.ok(count && count.y >= box.y && Math.abs(count.y + count.height - row.y) <= 1);
+				inset -= count.height;
+			}
 			assert.ok(inset >= 0 && inset <= 26);
 			assert.equal(closeBox.width, 48);
 			assert.ok(closeBox.height >= 48);
