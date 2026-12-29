@@ -2,6 +2,8 @@ import { Archive, Bell, Check, FileDiff, FileText, FolderOpen, Inbox, Info, List
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { formatTokenCount } from "../../packages/product-ui/src/formatting";
+import type { Conversation } from "./client";
 import { Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 import type { Host } from "./hosts";
@@ -17,6 +19,7 @@ export function connection(host: Host) {
 type Panel = "Menu" | "Views" | "More";
 interface Slots {
 	title: HTMLElement;
+	meter: HTMLElement | null;
 	views: HTMLElement | null;
 	more: HTMLElement | null;
 	registerAction: () => () => void;
@@ -61,6 +64,18 @@ export function HeaderOptions({ children, more = false, section = "actions" }: {
 	return target && createPortal(<div onClick={event => {
 		if ((event.target as Element).closest("button:enabled")) slots?.choose();
 	}}>{children}</div>, target);
+}
+
+export function ChatContext({ usage }: Pick<Conversation, "usage">) {
+	const slots = useContext(SlotsContext);
+	if (!slots?.meter || !usage) return null;
+	const { contextUsed: used, contextWindow: capacity } = usage;
+	if (!Number.isSafeInteger(used) || used < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) return null;
+	const count = (value: number) => formatTokenCount(value).replace(/ tok$/, "").replace(/K$/, "k");
+	return createPortal(<span className="chat-context" role="img"
+		aria-label={`Context · ${used.toLocaleString("en")} of ${capacity.toLocaleString("en")} tokens used`}>
+		{count(used)} / {count(capacity)}
+	</span>, slots.meter);
 }
 
 const viewIcons: Record<string, LucideIcon> = {
@@ -161,6 +176,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	}, [showMore, panel]);
 	const reply = useRef<HTMLTextAreaElement | undefined>(undefined);
 	const [title, setTitle] = useState<HTMLDivElement | null>(null);
+	const [meter, setMeter] = useState<HTMLDivElement | null>(null);
 	const [options, setOptions] = useState<HTMLDivElement | null>(null);
 	const size = useWindow();
 	const spanning = dual && size.split;
@@ -173,7 +189,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 		wasSearching.current = searching;
 	}, [searching, title]);
 	const slots = host && title && project && search ? {
-		title, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
+		title, meter, registerAction, views: panel === "Views" ? options : null, more: panel === "More" ? options : null,
 		reply: panel === "More" ? reply.current : undefined, choose, project, host, width: size.width / size.scale, searching: !!searching, search,
 	} : null;
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
@@ -193,6 +209,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
+			<div className="context-slot" ref={setMeter} />
 			{showMore && <button className="ghost" aria-label="More"
 				onPointerDown={() => {
 					// A task sheet can return to the reply that had focus before More.

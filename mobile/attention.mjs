@@ -155,6 +155,7 @@ export async function checkAttention({ page, button, before, capture, back }) {
 				const box = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
 				return el.closest("[data-anchor]").dataset.anchor === "permit" && box.top >= pane.top - 1 && box.bottom <= pane.bottom;
 			}));
+			assert.equal(await field.evaluate(el => el === document.activeElement), false);
 			assert.equal(await field.inputValue(), width === 351 ? "" : "Child draft");
 			await field.fill("Child draft");
 			if (width === 692) {
@@ -183,6 +184,7 @@ export async function checkAttention({ page, button, before, capture, back }) {
 			assert.equal(await page.locator(".chat").count(), 0);
 			await question.tap();
 			await page.getByText("Which crossing should I mark?").waitFor();
+			assert.equal(await field.evaluate(el => el === document.activeElement), false);
 			assert.equal(await field.inputValue(), width === 351 ? "" : "Lead draft");
 			await field.fill("Lead draft");
 			await back();
@@ -208,6 +210,7 @@ export async function checkAttention({ page, button, before, capture, back }) {
 				});
 			} else await child.tap();
 			await card.waitFor();
+			assert.equal(await field.evaluate(el => el === document.activeElement), false);
 			assert.equal(await field.inputValue(), "Child draft");
 			assert.deepEqual(await writes(), []);
 			if (width === 351) {

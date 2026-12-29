@@ -644,6 +644,13 @@ internal class Operation private constructor(
                     require(selected.sumOf { it.bytes } <= 25 * 1048576)
                     Operation(url, upload = Upload(body, selected, emptyList(), false), reviewerImages = true)
                 }
+                "listSessionConversationSkills", "compactSessionConversation" -> {
+                    fields("sessionId")
+                    val session = args.identifier("sessionId")
+                    if (name == "compactSessionConversation")
+                        Operation(route("sessions/$session/conversation/compact"), post = "")
+                    else Operation(route("sessions/$session/conversation/skills"))
+                }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })
                     val limit = if ("limit" in args) args.positive("limit") else 12L

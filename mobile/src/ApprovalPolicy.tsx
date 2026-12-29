@@ -102,10 +102,10 @@ export function livePolicy(body: PolicyCatalog, chat: Conversation, row: Session
 type View = ReturnType<typeof livePolicy>;
 type Props = {
 	client?: PairedClient; scope: FileScope; chat: Conversation; row: Session; lead: Session;
-	target: string; stale: boolean; closed: boolean;
+	stale: boolean; closed: boolean;
 };
 
-export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, stale }: Props) {
+export function ApprovalMenu({ client, scope, chat, row, lead, closed, stale }: Props) {
 	const menu = useChatMenu(true);
 	const readiness = useWriteState(client);
 	const reason = row.taskType === "pr_review" ? "Reviewer permissions are fixed." :
@@ -314,11 +314,10 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			show(true);
 		}}><ShieldCheck /><span>Approval policy</span><small>{reason || view?.current?.label || view?.reason || notice || (view?.confirmationRequired ? "Confirmation required" : "Checking…")}</small></button>, menu.target)}
 		{open && <Sheet small title="Approval policy" close={close} returnFocus={focus.current} dismissDisabled={saving}
-			actions={<div className="model-actions">
+			actions={<div className="model-actions policy-actions">
 				<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
 				<button disabled={!canApply} onClick={apply}>Apply</button>
 			</div>}>
-			<p className="policy-recipient"><bdi>{menu.host?.label}</bdi> · <bdi>{target}</bdi></p>
 			{view && !reason && <>
 				{view.current && <p>Applied · <bdi>{view.current.label}</bdi>
 					{view.project && !view.reason && <small className="policy-effect">{effect}</small>}</p>}

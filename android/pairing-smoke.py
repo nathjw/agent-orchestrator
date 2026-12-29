@@ -91,6 +91,7 @@ online = threading.Event()
 changed = threading.Event()
 ready = threading.Event()
 conversation_read = threading.Event()
+compacted = threading.Event()
 
 
 # Only the paired adaptive test serves this report. Script after the complete
@@ -169,15 +170,17 @@ class Listener(BaseHTTPRequestHandler):
             self.end_headers()
             self.close_connection = True
             self.wfile.write(b"id: 0\nevent: cursor\ndata: {}\n\n")
-            if adaptive and report:
-                for _ in range(12):
-                    threading.Event().wait(10)
-                    self.wfile.write(b"event: heartbeat\ndata: {}\n\n")
-                return
-            if ready.wait(30):
+            if not (adaptive and report) and ready.wait(30):
                 changed.set()
                 self.wfile.write(b'id: 1\nevent: session_updated\ndata: {"seq":1,"type":"session_updated","projectId":"lab"}\n\n')
-            return threading.Event().wait(30)
+            # Keep the paired session writable through the real keyboard journey.
+            for _ in range(18):
+                threading.Event().wait(10)
+                try:
+                    self.wfile.write(b"event: heartbeat\ndata: {}\n\n")
+                except ConnectionError:
+                    break
+            return
         if self.path == "/api/v1/projects":
             return self.reply(200, projects=[dict(id="lab", name="Changed project" if changed.is_set() else "First project",
                                                   kind="scratch", folderMissing=False, sessionPrefix="lab", path="")])
@@ -222,10 +225,14 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=task)
         if self.path == "/api/v1/sessions/lab-2":
             return self.reply(200, session=plan)
+        if self.path == "/api/v1/sessions/lab-1/conversation/skills":
+            return self.reply(200, skills=[])
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
             conversation_read.set()
             return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
-                              capabilities=[], messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
+                              activeBranchId="survey:root", latestSequence=1, capabilities=["compaction"],
+                              usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
+                              messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
                                   text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [],
                               turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
@@ -240,6 +247,13 @@ class Listener(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global registrations
+        if self.path == "/api/v1/sessions/lab-1/conversation/compact":
+            if (self.headers.get("Authorization") != "Bearer " + token or
+                    self.headers.get("X-AO-Expected-Host-ID") != "isolated" or
+                    self.headers.get("Content-Length") != "0" or compacted.is_set()):
+                return self.reply(409)
+            compacted.set()
+            return self.reply(202)
         registrations += 1
         body = self.rfile.read(int(self.headers["Content-Length"]))
         if (self.path != "/api/v1/remote-host/devices" or registrations != 1 or
@@ -672,16 +686,55 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         # editor here. The browser journey checks the empty-state copy.
         if not conversation_read.wait(10):
             raise RuntimeError("Missing authenticated conversation read")
-        find("reply editor", lambda n: n["class"] == "android.widget.EditText")
+        def field(n):
+            return n["class"] == "android.widget.EditText"
+
+        initial = find("unfocused chat", field, focused="false")
         if control("Send message")["enabled"] != "false":
             raise RuntimeError("Empty message can be sent")
+        adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+        tap(initial)
+        # The keyboard service reports input shown before its first layout.
+        find("typing above keyboard", lambda n: field(n) and bounds(n)[3] < bounds(initial)[1], focused="true")
+        if "mInputShown=true" not in adb("shell", "dumpsys", "input_method"):
+            raise RuntimeError("Chat keyboard did not open")
+        type_value("/co")
+
+        def capture_command(state):
+            if directory := os.getenv("AO_CAPTURE"):
+                image = subprocess.check_output(["adb", "exec-out", "screencap", "-p"], timeout=10)
+                (Path(directory) / ("webview-" + state + ".png")).write_bytes(image)
+
+        suggestion = text("Summarise the conversation")
+        capture_command("picker")
+        tap(suggestion)
+        find("filled command", field, text="/compact")
+        if compacted.is_set():
+            raise RuntimeError("Picking a command dispatched it")
+        capture_command("filled")
+        # WebView may still report the pre-IME bounds of the send arrow.
+        key("BACK")
+        find("retained command", lambda n: field(n) and bounds(n)[3] >= bounds(initial)[1], text="/compact")
+        send = control("Compact conversation")
+        if send["enabled"] != "true":
+            raise RuntimeError("Compaction unavailable after pick")
+        tap(send)
+        if not compacted.wait(10):
+            raise RuntimeError("Missing authenticated bodyless compact")
+        find("accepted command", lambda n: field(n) and n["text"] != "/compact")
+        text("8,000 of 128,000")
+        capture_command("accepted")
         tap(text("Choose view · Survey creek crossings · Chat"))
         # WebView can expose aria-pressed choices as toggle buttons.
         tap(find("Details", lambda n: "Details" in (n["text"], n["content-desc"])))
         tap(text("Technical details"))
         text("Interface")
         key("BACK")
-        find("reply editor", lambda n: n["class"] == "android.widget.EditText")
+        find("unfocused chat after Back", field, focused="false")
+        if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+            raise RuntimeError("Returning to chat opened the keyboard")
+        adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0")
+        print("WebView chat entry, IME, slash selection and bodyless compaction passed")
         key("BACK")
         tap(text("Choose view · Tasks"))
         text("Archived")

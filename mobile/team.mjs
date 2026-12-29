@@ -68,7 +68,8 @@ export function teamHost() {
 						{ id: "reasoning_effort", type: "select", choices: [{ value: "default", name: "Automatic" },
 							current.model === "river" ? { value: "low", name: "Quick" } : { value: "high", name: "Thorough" }] }] };
 			}
-			case "getSessionConversation": return { settings: selections[args.sessionId], capabilities: ["config_options"], sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
+			case "getSessionConversation": return { usage: { contextUsed: args.sessionId === lead.id ? 28000 : 6000, contextWindow: 128000 },
+				settings: selections[args.sessionId], capabilities: ["config_options"], sessionId: args.sessionId, conversationId: args.sessionId + "-chat",
 				mode: "chat", controller: window.finished ? "ready" : "busy", turns: [turn], latestSequence: 2, oldestSequence: 1,
 				activities: window.finished ? [] : args.sessionId === lead.id ? [question] : args.sessionId === agent.id ? [permission] : [], messages: [{
 					id: "survey", kind: "message", turnId: turn.id, sequence: 1, role: "assistant",
@@ -144,6 +145,10 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await record("team");
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	if (!before) {
+		assert.equal(await message.evaluate(el => el === document.activeElement), false);
+		assert.equal(await page.locator(".chat-context").innerText(), "28k / 128k");
+	}
 	await page.evaluate(() => { window.locked = true; });
 	await views.tap();
 	await button("Details").tap();
@@ -169,7 +174,8 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	if (!before) {
 		await button("More").tap();
 		await button(/Approval policy.*Approve for me/).tap();
-		await page.getByRole("dialog").getByText(/autumn field trip/).waitFor();
+		await page.getByRole("dialog").getByText(/Applied.*Approve for me/).waitFor();
+		assert.equal(await page.getByRole("dialog").getByText(/autumn field trip/).count(), 0);
 		await capture("policy-long-name");
 		await back();
 	}
@@ -206,6 +212,10 @@ export async function checkTeam(context) {
 	await cover();
 	await button(/Survey creek/).click();
 	const message = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
+	async function checkLead() {
+		assert.equal(await message.evaluate(el => el === document.activeElement), false);
+		assert.equal(await page.locator(".chat-context").innerText(), "28k / 128k");
+	}
 	await message.fill("Keep this lead draft");
 	await button("Choose answer").click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
@@ -222,7 +232,7 @@ export async function checkTeam(context) {
 	await page.reload();
 	await note.waitFor();
 	assert.deepEqual(await note.evaluate(el => [document.activeElement === el, el.selectionStart, el.selectionEnd, el.value]),
-		[true, 2, 7, "Check trail access"]);
+		[false, 2, 7, "Check trail access"]);
 	assert.ok(await page.getByLabel("Footbridge").isChecked());
 	await page.evaluate(() => { window.aoWindow = { scale: 1.45, ime: true }; window.dispatchEvent(new Event("ao-window")); });
 	await cover();
@@ -259,13 +269,17 @@ export async function checkTeam(context) {
 	assert.equal(await message.count(), 0);
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await checkLead();
 	await button(/^Choose view/).click();
 	await button("Team").click();
 	await button(/Review permission · Check trail markers/).click();
+	assert.equal(await message.evaluate(el => el === document.activeElement), false);
+	assert.equal(await page.locator(".chat-context").innerText(), "6k / 128k");
 	await message.fill("Agent draft");
 	await button("More").tap();
 	await button(/Approval policy.*Approve for me/).tap();
-	await page.getByText(/Linux lab.*Child.*field/).waitFor();
+	await page.getByRole("dialog").getByText(/Applied.*Approve for me/).waitFor();
+	assert.equal(await page.getByRole("dialog").getByText(/Linux lab.*Child.*field/).count(), 0);
 	await page.getByRole("radio", { name: /^Ask for approval/ }).tap();
 	await capture("policy-child");
 	await button("Apply").tap();
@@ -313,6 +327,7 @@ export async function checkTeam(context) {
 	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await checkLead();
 	await button("More").tap();
 	await button(/Model & effort.*Atlas.*Automatic/).waitFor();
 	await button(/Approval policy.*Approve for me/).waitFor();
@@ -353,11 +368,13 @@ export async function checkTeam(context) {
 	await button(/^Choose view/).tap();
 	await button(/^Return to lead/).tap();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await checkLead();
 	await back();
 	const original = button(/Survey creek/);
 	assert.ok(await original.evaluate(el => el === document.activeElement));
 	await original.tap();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
+	await checkLead();
 	await page.evaluate(() => { window.overBudget = true; });
 	await button(/^Choose view/).click();
 	await button("Details").click();

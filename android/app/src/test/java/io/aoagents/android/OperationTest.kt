@@ -620,6 +620,27 @@ class OperationTest {
         }
     }
 
+    @Test fun chatCommandsAcceptOnlyTheSelectedSession() {
+        val args = """{"sessionId":"lab-3"}"""
+        val base = "/api/v1/sessions/lab-3/conversation"
+        val compact = operation("compactSessionConversation", args)
+        assertEquals("$base/compact", compact.url.encodedPath)
+        assertNull(compact.url.query)
+        assertEquals("", compact.post)
+        assertFalse(compact.noContent)
+        val skills = operation("listSessionConversationSkills", args)
+        assertEquals("$base/skills", skills.url.encodedPath)
+        assertNull(skills.url.query)
+        assertNull(skills.post)
+        for (name in listOf("compactSessionConversation", "listSessionConversationSkills")) {
+            for (bad in listOf("{}", args.replace("lab-3", "../lead"), args.replace("sessionId", "reviewId"),
+                """{"sessionId":"lab-3","body":{}}""", """{"sessionId":"lab-3","url":"https://example.invalid"}""")) {
+                assertThrows(Exception::class.java) { operation(name, bad) }
+            }
+        }
+        assertThrows(Exception::class.java) { operation("compactReviewerConversation", """{"reviewId":"r"}""") }
+    }
+
     @Test fun chatIsPagedAndOnlyPostsReviewedFields() {
         val page = """{"sessionId":"task","beforeSequence":9,"limit":8}"""
         val read = operation("getSessionConversation", page)

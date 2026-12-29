@@ -22,7 +22,7 @@ import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evi
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
-import { HeaderScope } from "./Header";
+import { ChatContext, HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
 import { Confirmation, PortalSheets, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
@@ -354,8 +354,9 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		</article>;
 	}
 	return <>
+		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		<ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
-		{!reviewer && <ApprovalMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
+		{!reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
@@ -396,7 +397,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
-			controls={{ snapshot: chat, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
+			controls={{ snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
 				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>

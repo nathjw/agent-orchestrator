@@ -96,6 +96,7 @@ interface FileWrites {
 	steerSessionConversationTurn: Path<"steerSessionConversationTurn"> &
 		{ text: ""; clientMessageId: string; recoverOnly: true };
 	promoteQueuedSessionConversationTurn: Path<"promoteQueuedSessionConversationTurn"> & { body: Promotion };
+	compactSessionConversation: Path<"compactSessionConversation">;
 	interruptSessionConversationTurn: Path<"interruptSessionConversationTurn">;
 	createPendingItem: Upload & { body: QueueBody & { draft: false; clientRequestId: string } };
 	createFileDraft: Upload & { body: QueueBody & { draft: true; clientRequestId: string } };
@@ -170,6 +171,7 @@ interface Reads {
 	getSessionMemoryContext: Path<"getSessionMemoryContext">;
 	listSessionConversationConfigOptions: Path<"listSessionConversationConfigOptions">;
 	getSessionConversationModelEffort: Path<"getSessionConversationModelEffort">;
+	listSessionConversationSkills: Path<"listSessionConversationSkills">;
 	getSessionConversation: Path<"getSessionConversation"> &
 		Pick<NonNullable<operations["getSessionConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listSessionArtifactVersions: Path<"listSessionArtifactVersions"> & { path: string };
@@ -223,7 +225,7 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
+			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
 	}
 }
 

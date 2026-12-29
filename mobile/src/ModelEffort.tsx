@@ -87,6 +87,7 @@ function checked(view: ModelEffort, chat: Conversation) {
 
 export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed, stale }: Props) {
 	const menu = useChatMenu(true);
+	const reply = useRef<HTMLTextAreaElement>(undefined);
 	const readiness = useWriteState(client);
 	const reason = readiness === "offline" ? "Offline. Reconnect to change settings." : stale ? "Refresh the conversation before changing settings." :
 		unavailable(chat, row, closed, scope);
@@ -209,10 +210,10 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const short = view && summary(view) || [chat.settings?.model, chat.settings?.reasoningEffort].filter(Boolean).join(" · ");
 	const close = () => { if (!pending.current) show(false); };
 	return <>
-		{menu.target && createPortal(<button className="ghost model-action" onClick={() => { menu.close?.(); show(true); }}>
+		{menu.target && createPortal(<button className="ghost model-action" onClick={() => { reply.current = menu.reply; menu.close?.(); show(true); }}>
 			<SlidersHorizontal /><span>Model &amp; effort</span><small>{short || reason || notice || (view ? "Unavailable" : "Checking…")}</small>
 		</button>, menu.target)}
-		{open && <Sheet small title="Model & effort" close={close} actions={<div className="model-actions">
+		{open && <Sheet small returnFocus={reply.current} title="Model & effort" close={close} actions={<div className="model-actions">
 			<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
 			<button disabled={!canApply} onClick={apply}><Check />Apply</button>
 		</div>}>

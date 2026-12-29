@@ -41,6 +41,9 @@ class ViewStore {
 	private listeners = new Set<() => void>();
 
 	readonly drafts: DraftStore;
+	// A quote from a result can open a different screen. Only the next
+	// navigation can consume that request, and it never enters a checkpoint.
+	quotedReply?: { id: string; entered: boolean };
 	readonly editors = new Map<string, HTMLTextAreaElement>();
 	private closed = false;
 	private deferred = false;
@@ -158,6 +161,10 @@ class ViewStore {
 
 	set = (name: string, value: unknown, save = true) => {
 		if (this.closed || Object.is(value, this.get(name))) return;
+		if (this.quotedReply && name.endsWith('"history"]')) {
+			if (this.quotedReply.entered) this.quotedReply = undefined;
+			else this.quotedReply.entered = true;
+		}
 		const field = draftField(name);
 		if (field) {
 			this.drafts.set(name, value);
@@ -428,7 +435,11 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 	useLayoutEffect(() => {
 		const field = ref.current!;
 		if (editor) store.editors.set(id, field);
-		if (expanded || store.get("focus") === id) {
+		// Restore a chat selection even on a cold start, but only raise the
+		// keyboard for an explicit action. Ignore legacy saved chat focus.
+		const quoted = store.quotedReply?.id === id;
+		if (quoted) store.quotedReply = undefined;
+		if (expanded || quoted || !editor && store.get("focus") === id) {
 			field.dataset.restoreFocus = "";
 			field.focus({ preventScroll: true });
 		}
@@ -451,12 +462,17 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 				if (document.activeElement === field) field.scrollIntoView?.({ block: "nearest" });
 			});
 		};
+		// WebView can change the selection without a key or pointer event
+		// (hardware shortcuts and selection handles). Save it before teardown.
+		const selected = () => { if (document.activeElement === field) capture(); };
+		if (editor) field.addEventListener("select", selected);
 		const observer = editor && typeof ResizeObserver === "function" ? new ResizeObserver(reveal) : undefined;
 		observer?.observe(field);
 		if (editor) document.fonts?.addEventListener("loadingdone", reveal);
 		window.addEventListener("resize", reveal);
 		window.addEventListener("ao-window", reveal);
 		return () => {
+			field.removeEventListener("select", selected);
 			if (store.editors.get(id) === field) store.editors.delete(id);
 			observer?.disconnect();
 			cancelAnimationFrame(frame);
@@ -483,7 +499,7 @@ export function DraftField({ scope, label, original = "", readOnly = false, edit
 					if (!e.repeat) submit();
 				}
 			}} autoComplete="off" value={draft.text} onChange={capture} onSelect={capture} onBlur={editor ? capture : undefined}
-			onScroll={capture} onFocus={() => store.set("focus", id)} />
+			onScroll={capture} onFocus={editor ? undefined : () => store.set("focus", id)} />
 	</label>;
 }
 
@@ -742,10 +758,13 @@ export function useAppendDraft() {
 		const previous = store.get(id) as Draft | undefined;
 		const text = (previous?.text ? previous.text + "\n\n" : "") + addition;
 		store.set(id, { text, start: text.length, end: text.length, direction: "none", top: 0 } satisfies Draft);
-		store.set("focus", id);
+		if (scope.form !== "chat/reply") store.set("focus", id);
 		// The matching scoped reply can already be visible alongside a patch.
 		const editor = store.editors.get(id);
-		if (!editor?.getClientRects().length || document.querySelector("dialog[open]")) return false;
+		if (!editor?.getClientRects().length || document.querySelector("dialog[open]")) {
+			if (scope.form === "chat/reply") store.quotedReply = { id, entered: false };
+			return false;
+		}
 		editor.focus({ preventScroll: true });
 		requestAnimationFrame(() => {
 			if (document.activeElement !== editor || editor.value !== text) return;

@@ -78,6 +78,20 @@ export async function checkTimes({ page, button, before, capture, back, device }
 			assert.deepEqual(await pane.locator(".day").allTextContents(), ["1 Jan 2026"]);
 			assert.equal(await time("ask").innerText(), "23:59");
 			assert.equal(await time("answer").innerText(), "23:59");
+			const offsets = await row("answer").locator(".byline").evaluate(line => {
+				function baseline(node) {
+					const mark = document.createElement("span");
+					mark.style.display = "inline-block";
+					node.append(mark);
+					const y = mark.getBoundingClientRect().bottom;
+					mark.remove();
+					return y;
+				}
+				const center = node => node.getBoundingClientRect().top + node.getBoundingClientRect().height / 2;
+				return [baseline(line.querySelector("strong")) - baseline(line.querySelector("time")),
+					center(line.querySelector("svg")) - center(line.querySelector(".ghost svg"))];
+			});
+			assert.ok(offsets.every(n => Math.abs(n) <= 1), JSON.stringify(offsets));
 			assert.equal(await row("plan").locator("time").count(), 0);
 			assert.equal(await time("follow").innerText(), "00:00");
 		}
