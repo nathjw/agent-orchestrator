@@ -401,37 +401,47 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 			},
 		});
 	}
-	// Probe only on new wait evidence. A speculative prefix must never cross
-	// a head refresh, consume the history cursor on a miss, or replace a live row.
+	// Polls can refresh the live tail while the lookup is in flight. Keep only
+	// the requested pages and apply them to the latest compatible snapshot.
 	function findRequest(match: (a: Activity) => boolean, current: () => boolean) {
 		const chat = query.value;
-		if (!chat?.hasMoreBefore || !chat.oldestSequence) return;
+		if (historyLimited || !chat?.hasMoreBefore || !chat.oldestSequence) return;
+		const start = chat.oldestSequence;
+		const flags = (head: ThreadSnapshot) => JSON.stringify([...(head.threadState?.waitingOn ?? [])].sort());
+		const overlaps = (head: ThreadSnapshot) => current() && !!sameRequestTurn(chat, head) &&
+			activeTurn(head)?.id !== head.settledTurn && flags(chat) === flags(head) &&
+			!!head.hasMoreBefore && (head.oldestSequence ?? Infinity) <= start;
 		query.prepend({
-			overlaps: head => head === chat,
-			matches: head => head === chat,
+			overlaps,
+			matches: head => overlaps(head) && head.oldestSequence === start,
 			async read(client, signal) {
-				let merged = chat;
-				for (let n = 0; n < 4 && merged.hasMoreBefore && current(); n++) {
-					const cursor = merged.oldestSequence!;
+				const pages: Conversation[] = [];
+				let cursor = start;
+				while (pages.length < 4 && current()) {
 					let older: Conversation;
 					try {
 						older = await readPage(client, chat.sessionId, signal, cursor, scope.reviewer);
 					} catch (error) {
 						// Only the first page shares the manual history cursor.
 						if (error instanceof HostError && [403, 404, 410].includes(error.status)) throw error;
-						if (cursor === chat.oldestSequence && conversationPageLimit(error)) throw error;
+						if (cursor === start && conversationPageLimit(error)) throw error;
 						break;
 					}
 					if (signal.aborted || !sameRequestTurn(chat, older) || !older.oldestSequence ||
 						older.oldestSequence >= cursor || ![...older.messages, ...older.activities].every(row =>
 							Number.isSafeInteger(row.sequence) && row.sequence >= older.oldestSequence! && row.sequence < cursor)) break;
-					merged = prependHistory(older, merged);
+					pages.push(older);
 					const found = older.activities.find(match);
-					if (found) {
+					if (found) return head => {
+						if (!overlaps(head) || found.sequence >= head.oldestSequence! ||
+							head.activities.some(a => a.id === found.id || match(a))) return head;
+						const merged = pages.reduce<ThreadSnapshot>((tail, page) => prependHistory(page, tail), head);
 						const prefix = retainHistory(merged, true, anchor || found.id, turnId);
-						return head => head === chat && current() && prefix.activities.includes(found)
-							? { ...prefix, requestBoundary: chat.requestBoundary ?? chat.oldestSequence } : head;
-					}
+						return prefix.activities.includes(found)
+							? { ...prefix, requestBoundary: head.requestBoundary ?? head.oldestSequence } : head;
+					};
+					if (!older.hasMoreBefore) break;
+					cursor = older.oldestSequence;
 				}
 				return head => head;
 			},

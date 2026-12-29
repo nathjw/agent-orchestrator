@@ -3693,6 +3693,7 @@ it("bounds a provider-only lookup across unchanged live reads and keeps manual p
 	const { view, connect, state } = outside();
 	state.chat.oldestSequence = 50;
 	state.chat.latestSequence = 61;
+	state.chat.messages = Array.from({ length: 12 }, (_, i) => message(50 + i, "Newer " + i));
 	const cursors: number[] = [];
 	state.earlier = before => {
 		cursors.push(before);
@@ -3701,6 +3702,15 @@ it("bounds a provider-only lookup across unchanged live reads and keeps manual p
 	const client = connect();
 	render(view(client));
 	await act(() => vi.advanceTimersByTimeAsync(2100));
+	expect(cursors).toEqual([50, 49, 48, 47]);
+	state.chat.messages.shift();
+	state.chat.oldestSequence++;
+	state.chat.messages.push({ ...message(++state.chat.latestSequence, "Follow up", "desk"), turnId: "next" });
+	state.chat.turns.push({ id: "next", requestedAt: "", state: "queued",
+		queuedPrompt: { messageId: "62", revision: 1, sequence: 62 } });
+	act(() => client.invalidate());
+	await refresh();
+	expect(button(/^Show 1 queued/)).toBeEnabled();
 	expect(cursors).toEqual([50, 49, 48, 47]);
 	expect(screen.getByText("Waiting for input")).toBeVisible();
 	fireEvent.click(button("Earlier messages"));
@@ -3713,11 +3723,14 @@ it("bounds a provider-only lookup across unchanged live reads and keeps manual p
 	signal("Working…");
 });
 
-it("ignores a late prefix when a newer head clears the wait at the same sequence", async () => {
-	const refresh = controlConversationRefresh();
+it.each(["poll first", "page first", "withdrawn"])("merges a held request lookup across a poll (%s)", async order => {
+	controlConversationRefresh();
 	const { state, connect, view, calls, page } = outside();
 	let release!: () => void;
+	let releasePoll!: () => void;
+	let lookups = 0;
 	state.earlier = () => {
+		lookups++;
 		state.holdPage = send => { release = send; };
 		return page;
 	};
@@ -3725,13 +3738,24 @@ it("ignores a late prefix when a newer head clears the wait at the same sequence
 	render(view(client));
 	await act(() => vi.advanceTimersByTimeAsync(0));
 	expect(screen.getByText("Waiting for input")).toBeVisible();
+	state.holdPage = send => { releasePoll = send; };
+	if (order === "withdrawn") state.chat.threadState = undefined;
+	state.chat.messages[0].text = "Revised at same sequence";
+	await act(() => vi.advanceTimersByTimeAsync(900));
 	state.holdPage = undefined;
-	state.chat.threadState = undefined;
-	act(() => client.invalidate());
-	await refresh();
-	await act(async () => release());
-	signal("Working…");
-	expect(screen.queryByText("Approval needed")).toBeNull();
+	if (order === "page first") await act(async () => release());
+	await act(async () => releasePoll());
+	expect(screen.getByText("Revised at same sequence")).toBeVisible();
+	if (order !== "page first") await act(async () => release());
+	expect(lookups).toBe(1);
+	if (order !== "withdrawn") {
+		fireEvent.click(button("Approval needed"));
+		expect(button("Allow once")).toBeEnabled();
+		expect(screen.getByText("Revised at same sequence")).toBeVisible();
+	} else {
+		signal("Working…");
+		expect(screen.queryByText("Approval needed")).toBeNull();
+	}
 	expect(calls).toHaveLength(0);
 });
 

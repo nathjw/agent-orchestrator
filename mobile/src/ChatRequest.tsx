@@ -66,15 +66,19 @@ export function useChatRequest(chat: ThreadSnapshot, search: RequestSearch, clie
 
 	const waiting = !!active && (flags.length > 0 || references.some(ref =>
 		!chat.activities.some(a => a.id === ref.id && a.status !== "pending")));
-	const evidence = waiting && !target && chat.hasMoreBefore && JSON.stringify([client?.key(), client?.continuity,
-		turn?.id, turn?.providerTurnId, flags, references, [...withdrawn], chat.latestSequence]);
+	// A queue append advances the sequence, but doesn't renew this wait's read budget.
+	const waitKey = waiting && JSON.stringify([client?.key(), client?.continuity,
+		turn?.id, turn?.providerTurnId, [...flags].sort(), references.map(r => JSON.stringify(r)).sort(), [...withdrawn].sort()]);
+	// A successful lookup can still need replay onto an in-flight poll.
+	// Finding the card ends discovery without invalidating the wait itself.
+	const evidence = !target && chat.hasMoreBefore && waitKey;
 	const attempted = useRef<string>(undefined);
-	const latest = useRef(evidence);
+	const latest = useRef(waitKey);
 	useLayoutEffect(() => {
-		latest.current = evidence;
+		latest.current = waitKey;
 		if (!evidence) attempted.current = undefined;
 		return () => { latest.current = false; };
-	}, [evidence]);
+	}, [waitKey, evidence]);
 	useEffect(() => {
 		if (!evidence || search.prepending || attempted.current === evidence) return;
 		attempted.current = evidence;

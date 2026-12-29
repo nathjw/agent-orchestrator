@@ -588,6 +588,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			if (ordered) cached = anchors;
 			return anchors;
 		}
+		const findAnchor = (item?: string) => item && rows().find(node => node.dataset.anchor === item);
 		function firstVisible(y: number) {
 			// Adjacent lanes restart at the same height. Search each ordered
 			// group in traversal order, including after a one-column reflow.
@@ -626,6 +627,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let previousWorkHeight = 0;
 		const request = typeof messageId === "object" ? messageId : undefined;
 		let target = typeof messageId === "string" ? messageId : request?.id;
+		let requestContext: Anchor | undefined;
 		if (!store.get(id)) pane.scrollTop = 0;
 		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 		function restore() {
@@ -635,7 +637,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			viewportHeight = window.innerHeight;
 			previousReplyHeight = replyHeight();
 			previousWorkHeight = workHeight();
-			const pinned = target && rows().find(row => row.dataset.anchor === target);
+			const pinned = findAnchor(target);
 			if (pinned) {
 				// A collapsed group borrows its first step's anchor. Wait for
 				// useTimeline to reveal that row before consuming the pin.
@@ -649,7 +651,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 					offset: request ? Math.max(0, Math.min(96, room)) : offset, top: 0 });
 				target = undefined;
 			}
-			const saved = store.get(id) as Anchor | undefined;
+			let saved = store.get(id) as Anchor | undefined;
 			if (follow && !saved) {
 				pane.scrollTop = pane.scrollHeight;
 				lastTop = pane.scrollTop;
@@ -657,7 +659,15 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				return;
 			}
 			if (!saved) return;
-			const row = saved.item && rows().find(node => node.dataset.anchor === saved.item);
+			let row = findAnchor(saved.item);
+			// A resolved request can fold into the preceding steps. Use the
+			// surrounding row and actual scroll position captured at the jump.
+			if (!row && request && saved.item === request.id && requestContext) {
+				saved = requestContext;
+				store.set(id, saved);
+				row = findAnchor(saved.item);
+				requestContext = undefined;
+			}
 			if (row) {
 				const box = row.getBoundingClientRect();
 				// A hinge can shorten the pane below a focused card. Keep its
@@ -665,6 +675,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				const offset = (ordered === "groups" || evidence) && row.contains(document.activeElement)
 					? Math.min(saved.offset, Math.max(0, height - box.height)) : saved.offset;
 				pane.scrollTop += box.top - top() - offset;
+				if (request && saved.item === request.id) requestContext = position();
 			} else pane.scrollTop = saved.top;
 			// Keep the anchor through a temporary clamp, but only offer a
 			// jump when there is content below the restored position.
@@ -703,7 +714,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			}
 			remember();
 		}
-		function remember() {
+		function position(): Anchor {
 			const y = top();
 			// Tab can cross columns without scrolling. Preserve the focused
 			// card or lane header on a fold until the reader scrolls past it.
@@ -714,9 +725,12 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			// Include the beginning of the expanded run in the history request
 			// on Back, while restoring the offset against the actual step.
 			const group = row?.parentElement?.dataset;
-			const next = { item: row?.dataset.anchor, start: group?.start,
+			return { item: row?.dataset.anchor, start: group?.start,
 				sequence: Number(group?.startSequence ?? row?.dataset.sequence) || undefined,
 				offset: row ? row.getBoundingClientRect().top - y : 0, top: pane.scrollTop };
+		}
+		function remember() {
+			const next = position();
 			if (JSON.stringify(next) !== JSON.stringify(store.get(id))) store.set(id, next);
 		}
 		// Expanding a large step group or selecting text at the tail is an

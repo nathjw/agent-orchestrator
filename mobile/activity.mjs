@@ -19,7 +19,7 @@ export function activityHost() {
 		if (scene) {
 			const approval = scene === "approval";
 			const resolved = phase === "resolved";
-			const queued = phase === "queued" || resolved;
+			const queued = phase === "queued" || resolved && scene !== "grouped";
 			const kind = approval ? "approval" : "user_input";
 			const detail = approval ? { commandScopeComplete: true, method: "item/commandExecution/requestApproval",
 				rawCommand: "npm run check:trails", cwd: "/work/atlas",
@@ -51,6 +51,13 @@ export function activityHost() {
 			for (const item of rows) {
 				at.setMinutes(item.sequence < 3 ? 2 : 3 + Math.floor((item.sequence - 3) / 3));
 				item.createdAt = at.toISOString();
+			}
+			if (scene === "grouped") {
+				for (const item of rows) item.sequence += 8;
+				rows[0] = { ...read(9, "trail.md"), id: "previous-command" };
+				rows.unshift(...Array.from({ length: 8 }, (_, i) => ({
+					...note(i + 1, "Earlier survey entry " + i), id: "earlier-" + i,
+				})));
 			}
 			const page = rows.filter(r => !args.beforeSequence || r.sequence < args.beforeSequence).slice(-args.limit);
 			reply({ status: 200, body: { sessionId: args.sessionId, conversationId: "checks", activeBranchId: scene, mobilePage: true,
@@ -346,6 +353,22 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 			await size(width, height);
 			await record("resolved", width);
 		}
+	}
+	if (!before) {
+		await size(...sizes[0]);
+		await reset("grouped");
+		await button(/River Atlas/).tap();
+		await task.tap();
+		await button("Answer needed").tap();
+		await reach(button("Choose answer"));
+		const group = pane.locator('[data-anchor="previous-command"]');
+		const y = (await group.boundingBox()).y;
+		assert.ok(await pane.evaluate(el => el.scrollTop > 350));
+		await choose("resolved");
+		await line.getByText("Working…").waitFor();
+		await settle(page);
+		assert.match(await group.innerText(), /2 steps/);
+		assert.ok(Math.abs((await group.boundingBox()).y - y) <= 1, "Hold the group when the resolved request folds into it");
 	}
 	if (process.env.AO_CAPTURE && !before) await page.screencast.stop();
 	await reset();
