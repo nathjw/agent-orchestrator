@@ -189,16 +189,16 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				detail.item !== item.id || (detail.createdAt ? detail.createdAt !== item.createdAt :
 					detail.revision && detail.revision !== String(item.revision))) return;
 			const now = currentHistory();
-			if (now !== stored) {
+			if (now.at(-1)?.detail !== detail) {
 				// A related item may now be on top. Only remove our exact opener
 				// from its Back stack, leaving the new selection untouched.
-				if (now.at(-1)?.detail !== detail && now.some(entry => entry.detail === detail))
+				if (now.some(entry => entry.detail === detail))
 					save(now.filter(entry => entry.detail !== detail));
 				return;
 			}
 			// Retain task and Inbox origins. Drop the deleted instance and any
 			// previous queue list underneath it, including the stale row anchor.
-			const remaining = before.filter(({ detail: prior }) => prior?.kind !== "item" ||
+			const remaining = restoreRoutes(now).slice(0, -1).filter(({ detail: prior }) => prior?.kind !== "item" ||
 				prior.item !== item.id || prior.createdAt && prior.createdAt !== item.createdAt);
 			const last = remaining.at(-1);
 			if (last?.page === "Queue" && !last.detail || last?.detail?.kind === "settings" && last.detail.page === "queue") remaining.pop();

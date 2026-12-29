@@ -57,27 +57,18 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const [savedRevision, setSavedRevision] = useState<string>();
 	// A stream notification can deliver the 404 before our write reply.
 	// Keep the reviewed copy read-only until this route's exact request settles.
-	const [removal, removing] = useState<{ change: RemoveItem; target: typeof target; client: typeof client }>();
-	const active = useRef<typeof removal>(undefined);
+	const removal = queue?.removal;
 	const observed = query.value?.item;
-	const pending = removal && removal.client === client && removal.target === target ? removal.change.item : undefined;
-	const summary = pending && queue?.view?.items.find(item => item.id === pending.id);
+	const pending = removal && removal.client === client && removal.target === target ? removal.item : undefined;
 	const latest = observed === null && pending ? pending : observed;
 	useLayoutEffect(() => {
-		if (!pending || [observed, summary].some(item => item &&
-			(item.createdAt !== pending.createdAt || item.revision !== pending.revision))) {
-			active.current = undefined;
-		}
-	}, [pending, observed, summary]);
+		if (removal && observed && observed.id === removal.item.id &&
+			(observed.createdAt !== removal.item.createdAt || observed.revision > removal.item.revision))
+			removal.invalidate();
+	}, [observed, removal]);
 	async function remove(change: RemoveItem) {
-		if (!queue || !client || active.current) return;
-		const request = { change, target, client };
-		active.current = request;
-		removing(request);
-		const receipt = await queue.submit(change);
-		if (receipt?.removed && active.current === request) nav.removed(receipt.removed);
-		active.current = undefined;
-		removing(undefined);
+		const receipt = await queue?.remove(change, target);
+		if (receipt) nav.removed(receipt);
 	}
 	const deleted = latest === null;
 	const owner = JSON.stringify([target.item, latest?.createdAt]);

@@ -1,4 +1,5 @@
 import { drawer } from "./screen-space.mjs";
+import { watchTombstones } from "./queue-controls.mjs";
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
@@ -712,6 +713,50 @@ async function checkDeletion({ page, button, openQueue, tap, back, more, row, se
 		await more("Delete work item");
 		await page.evaluate(failure => { window.editorLab.fail = failure; }, failure);
 		await confirm("Delete work item?", "Delete item");
+	}
+
+	// The cached list still has revision 3. Detail and both preflight reads see 4.
+	await page.reload();
+	await openQueue();
+	await row("tiles").waitFor();
+	await page.evaluate(watchTombstones);
+	await page.evaluate(() => window.editorLab.items.find(i => i.id === "tiles").revision++);
+	await row("tiles").tap();
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	await remove();
+	await receipt.waitFor();
+	assert.deepEqual((await writes()).map(a => a.revision), [4]);
+	assert.deepEqual(await page.evaluate(() => window.tombstones), []);
+
+	for (const returnFirst of [true, false]) {
+		await page.reload();
+		await page.evaluate(() => {
+			window.editorLab.items.find(i => i.id === "tiles").dependencyIds = ["contrast"];
+			window.holdNext("deleteWorkQueueItem");
+		});
+		await page.evaluate(watchTombstones);
+		await openQueue();
+		await row("tiles").tap();
+		await remove();
+		await page.waitForFunction(() => window.held.has("deleteWorkQueueItem"));
+		await row("Prerequisites/contrast").tap();
+		const prerequisite = page.getByRole("heading", { name: "Improve contour contrast" });
+		await prerequisite.waitFor();
+		if (returnFirst) {
+			await back();
+			await page.getByRole("heading", { name: "Cache offline map tiles" }).waitFor();
+		}
+		await page.evaluate(() => window.held.get("deleteWorkQueueItem")());
+		if (returnFirst) await receipt.waitFor();
+		else {
+			await row("tiles").waitFor({ state: "detached" });
+			assert.ok(await prerequisite.isVisible());
+			assert.equal(await receipt.count(), 0);
+			await back();
+		}
+		await button(/^Choose view · Work queue/).waitFor();
+		assert.deepEqual(await page.evaluate(() => window.tombstones), []);
+		assert.equal((await writes()).length, 1);
 	}
 
 	await fresh();

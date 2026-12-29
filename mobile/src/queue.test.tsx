@@ -740,6 +740,25 @@ it.each([404, 409, 504, 200])("never treats a failed or malformed delete respons
 	expect(calls.filter(op => op === "deleteWorkQueueItem")).toHaveLength(1);
 });
 
+it.each([{ revision: 5 }, { createdAt: "tomorrow" }])("keeps the detail when a list refresh supersedes a pending delete %j", async patch => {
+	const { reply, snapshot, calls } = fixture();
+	const item = { ...row, prompt: "Keep this" };
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	more("Delete work item");
+	fireEvent.click(button("Delete item"));
+	await reply({ item });
+	await reply();
+	pull("item");
+	snapshot.items = [{ ...row, ...patch }];
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ ok: true }, 200, "deleteWorkQueueItem");
+	expect(screen.queryByText("Work item deleted")).toBeNull();
+	expect(screen.getByRole("region", { name: "Work item" })).toBeVisible();
+	expect(calls.filter(op => op === "deleteWorkQueueItem")).toHaveLength(1);
+});
+
 it("never substitutes a replacement for the selected row", async () => {
 	const { reply } = fixture();
 	await reply();

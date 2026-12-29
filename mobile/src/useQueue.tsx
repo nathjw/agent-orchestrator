@@ -1,14 +1,24 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLive, useWriteState } from "./discovery";
 import type { PairedClient } from "./client";
 import { useView } from "./Workspace";
 import { queueState, readQueue, type Item, type Lane, type Summary } from "./queue";
-import { applyChange, type Outcome, type QueueChange } from "./queueActions";
+import { applyChange, type Outcome, type QueueChange, type RemoveItem } from "./queueActions";
+import type { Detail } from "./Shell";
+
+type ItemTarget = Extract<Detail, { kind: "item" }>;
+interface Removal {
+	target: ItemTarget;
+	client: PairedClient;
+	item: Item;
+	invalidate: () => void;
+}
 
 function useProjectQueue(project: string, client?: PairedClient) {
 	const [result, setResult] = useState<Outcome & { item?: Pick<Item, "id" | "createdAt"> }>();
 	const [busy, setBusy] = useState(false);
 	const [transition, setTransition] = useState<string>();
+	const [removal, setRemoval] = useState<Removal>();
 	const [removed, setRemoved] = useState<Outcome["removed"]>();
 	const lock = useRef<AbortController | null>(null);
 	const [epoch, advance] = useState(0);
@@ -20,11 +30,11 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	}), { projectEventsOnly: true, epoch });
 	const snapshot = query.value?.view;
 	const reconciled = query.value?.mutation === mutation;
-	// Hide only the acknowledged revision while the cached list catches up.
+	// Hide cached copies through the acknowledged revision until the list catches up.
 	// A fresh snapshot (including a replacement instance) always wins.
 	const view = useMemo(() => !snapshot || !removed || reconciled ? snapshot : {
 		...snapshot, items: snapshot.items.filter(i => i.id !== removed.id ||
-			i.createdAt !== removed.createdAt || i.revision !== removed.revision),
+			i.createdAt !== removed.createdAt || i.revision > removed.revision),
 	}, [snapshot, removed, reconciled]);
 	const state = useMemo(() => view && queueState(view), [view]);
 	const incompatible = !!client && client === missing || !!query.error?.unsupported;
@@ -67,6 +77,28 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		afterWrite();
 		return outcome.ok ? outcome : undefined;
 	}
+	// Following a prerequisite unmounts the originating detail. Keep its reviewed
+	// copy with the project write until the receipt arrives, never in saved history.
+	async function remove(change: RemoveItem, target: ItemTarget) {
+		if (!ready || !client || lock.current) return;
+		let valid = true;
+		setRemoval({ target, client, item: change.item, invalidate: () => {
+			valid = false;
+			setRemoval(undefined);
+		} });
+		const receipt = await submit(change);
+		setRemoval(undefined);
+		return valid ? receipt?.removed : undefined;
+	}
+	useLayoutEffect(() => {
+		if (!removal) return;
+		const { item } = removal;
+		// The cached list can predate the reviewed detail. Both fresh preflight
+		// reads still have to match the exact revision before posting a delete.
+		const summary = snapshot?.items.find(row => row.id === item.id);
+		if (client !== removal.client || summary && (summary.createdAt !== item.createdAt || summary.revision > item.revision))
+			removal.invalidate();
+	}, [client, snapshot, removal]);
 	// Retire transient presentation with this write, including before a
 	// later editor save increments the same mutation counter.
 	useEffect(() => {
@@ -75,7 +107,7 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		setRemoved(undefined);
 	}, [current]);
 	const switching = (busy || !reconciled && !query.error) ? transition : undefined;
-	return { count, switching, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, result, busy, incompatible,
+	return { count, switching, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, remove, removal, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 
