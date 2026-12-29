@@ -27,6 +27,10 @@ export function ReadBody({ item, author }: { item: Message | Activity; author?: 
 // delimiters that would be ambiguous in prose cut off by the byte budget.
 export function excerptQuote(content: HTMLElement) {
 	const fragments = [""];
+	function separateBlocks() {
+		const last = fragments.length - 1;
+		if (fragments[last] && !fragments[last].endsWith("\n\n")) fragments[last] += "\n\n";
+	}
 	function collect(node: Node) {
 		if (node.nodeName === "CODE") {
 			fragments[fragments.length - 1] += node.textContent;
@@ -35,8 +39,12 @@ export function excerptQuote(content: HTMLElement) {
 			fragments[fragments.length - 1] += first;
 			fragments.push(...rest);
 		} else {
+			// A tight list item can start with inline text immediately
+			// followed by a nested block. Match the host on both edges.
+			const block = /^(BR|HR|LI|UL|OL|P|TH|TD|PRE|H3|BLOCKQUOTE)$/.test(node.nodeName);
+			if (block) separateBlocks();
 			node.childNodes.forEach(collect);
-			if (/^(BR|LI|P|TH|TD|PRE|H3)$/.test(node.nodeName)) fragments[fragments.length - 1] += "\n\n";
+			if (block) separateBlocks();
 		}
 	}
 	content.querySelectorAll("[data-excerpt]").forEach(collect);

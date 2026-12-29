@@ -3023,6 +3023,34 @@ it("keeps blank lines and literal headings in a projected code fence and its out
 	client.close();
 });
 
+it.each(["- Parent\n  - Child\n\n", "- Pa**re**nt\n  - Ch`il`d\n\n"])("separates nested blocks but keeps inline words together in the outgoing quote (%s)", async start => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const full = start + "x".repeat(40000);
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: "Parent\n\nChild\n\n" + full.slice(start.length, 320) }] });
+	client.close();
+});
+
+it.each(["Survey agent", undefined])("keeps the automated transcript sender in the full reader (%s)", async senderDisplayName => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...automation(1, "Report"), senderDisplayName, bodyRef }] };
+	render(view(client));
+	const read = await screen.findByRole("button", { name: "Read full reply" });
+	const author = senderDisplayName ?? "automation";
+	expect(read.closest("article")?.querySelector(".byline strong")?.textContent).toBe(author);
+	fireEvent.click(read);
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 6, text: "Report" }));
+	expect(screen.getByRole("dialog", { name: "Full reply" }).querySelector(".byline")?.textContent).toBe(author);
+	client.close();
+});
+
 it.each(["Survey agent", undefined])("keeps the sender of an off-page projected automated prompt in a mixed queue (%s)", async senderDisplayName => {
 	const { state, calls, view, connect } = fixture();
 	const client = connect();

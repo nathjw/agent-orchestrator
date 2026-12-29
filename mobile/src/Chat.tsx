@@ -60,6 +60,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	const picked = useRef("");
 	const human = message.origin === "human" || message.authoredByUser;
 	const assistant = message.role === "assistant";
+	const author = human ? "You" : message.senderDisplayName || (assistant ? name : message.origin);
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
 	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
 	if (feedback && !message.bodyRef) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
@@ -75,7 +76,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	return <article className={human ? "human" : ""} aria-label={human ? "You" : undefined} data-anchor={message.id} data-sequence={message.sequence}>
 		<div className="message-content">
 			{!human && <div className="byline">
-				{assistant && <BotIcon />}<strong>{message.senderDisplayName || (assistant ? name : message.origin)}</strong>
+				{assistant && <BotIcon />}<strong>{author}</strong>
 				{time}
 				{message.streaming && <small>Writing…</small>}
 				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
@@ -94,7 +95,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
 			<PromptFiles content={parts} />
 			<div ref={content} className="message-text">{message.bodyRef ?
-				<ReplyExcerpt item={message} author={[human ? "You" : message.senderDisplayName || name, stamp?.short].filter(Boolean).join(" · ")} /> :
+				<ReplyExcerpt item={message} author={[author, stamp?.short].filter(Boolean).join(" · ")} /> :
 				<Markdown text={body} open={open} />}</div>
 			{!message.bodyRef && body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
 				handle={handle} open={preview} />}
