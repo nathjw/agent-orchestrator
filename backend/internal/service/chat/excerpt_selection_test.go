@@ -10,10 +10,15 @@ import (
 )
 
 func TestSourceContainsExcerptSelection(t *testing.T) {
+	const code = "x = 1\n\n# keep\ny = 2"
+	const fence = "~~~py\n" + code + "\n~~~\n\n"
 	tests := []struct {
 		name, source, selection string
 		want                    bool
 	}{
+		{"mobile selected code", "Calculate `price * count` today. " + strings.Repeat("x", 40000), "price * count", true},
+		{"mobile projected fence", fence + strings.Repeat("x", 40000), code + "\n\n" + strings.Repeat("x", 320-len(fence)), true},
+		{"lost literal heading", fence + strings.Repeat("x", 40000), "x = 1\n\nkeep\ny = 2", false},
 		{"mobile projected quote", "Use **bold** text\n\nOpen [the docs](https://example.com) now. [Next](https://example.org)\n\n" + strings.Repeat("x", 40960), "Use bold text\n\nOpen the docs now. Next", true},
 		{"emphasis", "Use **bold** text here.", "Use bold text", true},
 		{"link", "Open [the docs](https://example.com) now.", "the docs now", true},

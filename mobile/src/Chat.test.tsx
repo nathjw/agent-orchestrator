@@ -2978,3 +2978,74 @@ it("renders terminal controls across output sections while keeping raw offsets",
 	expect(screen.getByRole("dialog").querySelector("pre")?.textContent).toBe("Done");
 	client.close();
 });
+
+it.each(["selection", "pointer-down", "automatic"])("sends the exact projected inline code quote from %s", async mode => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const code = "price * count";
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: "Calculate `" + code + "` today." }] };
+	render(view(client));
+	const quote = await screen.findByLabelText("Quote excerpt");
+	if (mode !== "automatic") {
+		const selection = window.getSelection()!;
+		const range = document.createRange();
+		range.selectNodeContents(screen.getByText(code));
+		selection.removeAllRanges();
+		selection.addRange(range);
+		if (mode === "pointer-down") {
+			fireEvent.pointerDown(quote);
+			selection.removeAllRanges();
+		}
+	}
+	fireEvent.click(quote, { detail: mode === "pointer-down" ? 1 : 0 });
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: mode === "automatic" ? "Calculate price * count today." : code }] });
+	client.close();
+});
+
+it("keeps blank lines and literal headings in a projected code fence and its outgoing quote", async () => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	const code = "x = 1\n\n# keep\ny = 2";
+	const start = "~~~py\n" + code + "\n~~~\n\n";
+	const full = start + "x".repeat(40000);
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), text: full.slice(0, 320) }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	expect(document.querySelector(".message-text pre code")?.textContent).toBe(code);
+	expect(document.querySelector(".message-text h3")).toBeNull();
+	text("Check");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: code + "\n\n" + full.slice(start.length, 320) }] });
+	client.close();
+});
+
+it.each(["Survey agent", undefined])("keeps the sender of an off-page projected automated prompt in a mixed queue (%s)", async senderDisplayName => {
+	const { state, calls, view, connect } = fixture();
+	const client = connect();
+	addQueue(state.chat);
+	const first = state.chat.messages[1];
+	Object.assign(first, { origin: "automation", text: "Automated report", senderDisplayName, bodyRef });
+	state.chat.mobilePage = true;
+	state.page = { ...state.chat, messages: [first] };
+	state.chat.messages = state.chat.messages.slice(2);
+	state.chat.hasMoreBefore = true;
+	state.chat.oldestSequence = 3;
+	render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
+	const queue = screen.getByRole("dialog");
+	const author = senderDisplayName ?? "automation";
+	expect(queue).toHaveTextContent("1. " + author);
+	expect(queue).toHaveTextContent("2. You");
+	fireEvent.click(within(queue).getByText("Read full reply"));
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { sequence: 2 } });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 6, text: "Report" }));
+	expect(screen.getByRole("dialog", { name: "Full reply" }).querySelector(".byline")?.textContent).toBe(author);
+	fireEvent.click(button("Return to conversation"));
+	expect(queue).toBeVisible();
+	expect(screen.queryByText("Steer through message 2")).toBeNull();
+	client.close();
+});

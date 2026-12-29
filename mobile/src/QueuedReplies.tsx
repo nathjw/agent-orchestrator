@@ -20,6 +20,10 @@ function owned(m: Message) {
 	return m.origin === "human" || m.origin === "automation" && m.authoredByUser;
 }
 
+function queuedAuthor(message?: Message) {
+	return message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed";
+}
+
 export function queuedReplies(chat: ThreadSnapshot) {
 	const byTurn = new Map<string, Message>();
 	const turns = waitingTurns(chat);
@@ -77,7 +81,7 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
-	return <><PromptFiles content={content} />{body}<ReadBody item={message} author="You" /></>;
+	return <><PromptFiles content={content} />{body}<ReadBody item={message} author={queuedAuthor(message)} /></>;
 }
 
 interface Props {
@@ -201,7 +205,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				attempt.activity ? "Guidance accepted. Refreshing…" : uncertain : "Queue details unverified. Refresh or update the host before steering.")}</p>}
 			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
 				<section key={turn.id} className="queued-entry">
-					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
+					<strong>{i + 1}. {queuedAuthor(message)}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
 					{message && matchesPrompt(turn, message) ? <Content uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}

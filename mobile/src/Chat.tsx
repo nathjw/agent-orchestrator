@@ -66,8 +66,10 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
 	function selected() {
 		const selection = window.getSelection();
-		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer))
-			return selection.toString().trim();
+		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+			const text = selection.toString();
+			return message.bodyRef ? text : text.trim();
+		}
 		return "";
 	}
 	return <article className={human ? "human" : ""} aria-label={human ? "You" : undefined} data-anchor={message.id} data-sequence={message.sequence}>
@@ -78,13 +80,13 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 				{message.streaming && <small>Writing…</small>}
 				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
-						// The host matches visible words. innerText preserves boundaries between rendered blocks.
-						const node = content.current;
-						const text = selected() || (e.detail && picked.current) || (message.bodyRef ?
-							Array.from(node?.querySelectorAll<HTMLElement>("[data-excerpt]") ?? [], el => el.innerText ?? el.textContent).join("\n\n") :
-							node?.innerText ?? node?.textContent)?.trim();
+						const selection = selected() || (e.detail ? picked.current : "");
 						picked.current = "";
-						if (text) quote(message.bodyRef ? excerptQuote(text) : text);
+						// Only the automatic excerpt can be shortened. The host
+						// verifies selected text unchanged against the pinned revision.
+						if (selection) return quote(selection);
+						const node = content.current;
+						if (node) quote(message.bodyRef ? excerptQuote(node) : (node.innerText ?? node.textContent).trim());
 					}}><Quote /></button>}
 				{capture && assistant && !message.bodyRef && !message.streaming && !!body.trim() &&
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
@@ -307,7 +309,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 				nav.open({ kind: "brief", lane: "", origin });
 			} : undefined} preview={open} handle={handle}
 			quote={closed || reviewer ? undefined : text => {
-				if (!text) { report("Select words from the excerpt to quote."); return; }
+				if (!text.trim()) { report("Select words from the excerpt to quote."); return; }
 				if (new TextEncoder().encode(text).length > 24576) { report("Select a shorter quote (24 KiB maximum)."); return; }
 				report("");
 				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });

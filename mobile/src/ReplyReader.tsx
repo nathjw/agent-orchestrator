@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Children, createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, ChevronDown, ChevronRight, Terminal } from "lucide-react";
 import { stripAnsi } from "../../packages/shared/chat/ansi";
 import { BotIcon } from "../../packages/product-ui/src/icons";
@@ -23,23 +23,35 @@ export function ReadBody({ item, author }: { item: Message | Activity; author?: 
 	</button>;
 }
 
-// The preview lexer leaves an unfinished delimiter in the visible text.
-// Its meaning can change in the full source. Quote a contiguous visible
-// range, never join words across a marker or infer the missing closing text.
-export function excerptQuote(visible: string) {
-	const fragments = visible.split(/[*`~]|(?<![\p{L}\p{N}])_+|!?\[|\]|\\$|&(?:#\w*|\w*)$|<(?=[^>]*$)/u);
+// Use the displayed blocks in order. Literal code can contain any of the
+// delimiters that would be ambiguous in prose cut off by the byte budget.
+export function excerptQuote(content: HTMLElement) {
+	const fragments = [""];
+	function collect(node: Node) {
+		if (node.nodeName === "CODE") {
+			fragments[fragments.length - 1] += node.textContent;
+		} else if (node.nodeType === Node.TEXT_NODE) {
+			const [first, ...rest] = (node.textContent ?? "").split(/[*`~]|(?<![\p{L}\p{N}])_+|!?\[|\]|\\$|&(?:#\w*|\w*)$|<(?=[^>]*$)/u);
+			fragments[fragments.length - 1] += first;
+			fragments.push(...rest);
+		} else {
+			node.childNodes.forEach(collect);
+			if (/^(BR|LI|P|TH|TD|PRE|H3)$/.test(node.nodeName)) fragments[fragments.length - 1] += "\n\n";
+		}
+	}
+	content.querySelectorAll("[data-excerpt]").forEach(collect);
 	return fragments.find(part => part.trim())?.trim() ?? "";
 }
 
 export function ReplyExcerpt({ item, author }: { item: Message; author: string }) {
-	// The host matches rendered words. Exclude a cut link destination and
-	// keep the excerpt inert even when a complete link fits.
-	const render = createMarkdownRenderer();
-	const [intro, ...rest] = item.text.replace(/!?\[([^\[\]]*)\]\([^)]*$/, "$1").trim().split(/\r?\n\r?\n/);
+	// Lex once before separating the opening block from the card. Blank
+	// lines inside fences, lists and block quotes belong to their block.
+	const blocks = Children.toArray(createMarkdownRenderer()(item.text));
+	const intro = blocks.length > 1 && blocks.shift();
 	return <>
-		{rest.length > 0 && <div data-excerpt>{render(intro)}</div>}
+		{intro && <div data-excerpt>{intro}</div>}
 		<div className="reply-excerpt">
-			{(rest.length ? rest : [intro]).map((line, i) => <div key={i} data-excerpt>{render(line)}</div>)}
+			{blocks.map((block, i) => <div key={i} data-excerpt>{block}</div>)}
 			<ReadBody item={item} author={author} />
 		</div>
 	</>;

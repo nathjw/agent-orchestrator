@@ -1,7 +1,18 @@
-import { marked, type MarkedToken, type Token } from "marked";
+import { Marked, marked, type MarkedToken, type Token } from "marked";
 import { memo, type ReactNode } from "react";
 
 const nodeLimit = 12000;
+
+// Only a projected excerpt can end halfway through a link destination.
+// Handle this during inline lexing so a literal example in code stays intact.
+const excerptMarkdown = new Marked({ extensions: [{
+	name: "cutLink", level: "inline",
+	start: source => source.search(/!?\[/),
+	tokenizer(source) {
+		const cut = /^!?\[([^\[\]]*)\]\([^)]*$/.exec(source);
+		return cut ? { type: "text", raw: cut[0], text: cut[1] } : undefined;
+	},
+}] });
 
 function withinLimits(text: string, remaining: number) {
 	if (remaining <= 0 || text.length > 102400) return false;
@@ -85,7 +96,7 @@ export function createMarkdownRenderer(open?: (href: string) => void, explicit =
 	return (text: string) => {
 		// Keep pathological markup selectable without building a huge element tree.
 		if (withinLimits(text, remaining)) {
-			try { return render(marked.lexer(text)); } catch { /* literal fallback */ }
+			try { return render(open ? marked.lexer(text) : excerptMarkdown.lexer(text)); } catch { /* literal fallback */ }
 		}
 		return <p className="literal">{text}</p>;
 	};
