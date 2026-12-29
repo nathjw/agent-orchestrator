@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { CodeXml, Copy, Info, ListChecks, Moon, Settings2, Sun, Users } from "lucide-react";
+import logo from "../../frontend/assets/ao-logo.svg";
+import { CodeXml, Copy, ListChecks, Moon, Settings2, Sun, Users } from "lucide-react";
 import { localClock } from "./ChatTime";
 import { SettingSwitch } from "./SettingSwitch";
 import { restriction } from "./conversation";
@@ -444,7 +445,7 @@ export function Settings({ host, project, manage }: Context & { manage: () => vo
 				<ChevronIcon direction="right" />
 			</button>
 			<h3>About</h3>
-			<div className="task-row"><Info /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
+			<div className="task-row"><img alt="" width="20" height="20" src={logo} /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
 				{commit && <small>Source commit <code>{commit}</code></small>}</span>
 			</div>
 		</section>
