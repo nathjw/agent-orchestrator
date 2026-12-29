@@ -364,14 +364,17 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		const cursor = chat?.oldestSequence;
 		if (!chat?.hasMoreBefore || !cursor) return;
 		const branch = identity(chat);
+		const overlaps = (current: ThreadSnapshot) => identity(current) === branch && current.hasMoreBefore &&
+			(current.oldestSequence ?? Infinity) <= cursor;
 		query.prepend({
-			matches: current => identity(current) === branch && current.hasMoreBefore && current.oldestSequence === cursor,
+			overlaps,
+			matches: current => overlaps(current) && current.oldestSequence === cursor,
 			async read(client, signal) {
 				const older = await readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, cursor, scope.reviewer);
 				if (chat.mobilePage && !older.mobilePage || identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
-				return current => (current.oldestSequence ?? Infinity) <= cursor ? retainHistory(prependHistory(older, current), true, anchor, turnId) : current;
+				return current => overlaps(current) ? retainHistory(prependHistory(older, current), true, anchor, turnId) : current;
 			},
 		});
 	}

@@ -1952,6 +1952,43 @@ it.each([[409, "CHAT_SECTION_CHANGED"], [409, "CHAT_REVIEW_CHANGED"], [403, meta
 	client.close();
 });
 
+it.each(["poll first", "retry first", "late limit"])("keeps only the missing prefix when a wider poll overlaps a history retry (%s)", async order => {
+	vi.useFakeTimers();
+	const { client, calls, respond } = paired();
+	const hook = renderHook(() => useConversation(client, chatScope));
+	const page = (start: number, end: number, text: string) => ({ ...liveHead, mobilePage: true, oldestSequence: start,
+		messages: Array.from({ length: end - start + 1 }, (_, i) => ({ kind: "message", id: String(start + i), sequence: start + i, text })) });
+	await respond("getSessionConversation", page(20, 30, "initial"));
+	act(() => hook.result.current.earlier());
+	for (let i = 0; i < 3; i++) await respond("getSessionConversation", metadataLimit, 409);
+	expect(hook.result.current.historyLimited).toBe(true);
+	act(() => hook.result.current.earlier());
+	const retry = calls.at(-1)!;
+	expect(retry.args.beforeSequence).toBe(20);
+	await act(() => vi.advanceTimersByTimeAsync(900));
+	const poll = calls.at(-1)!;
+	expect(poll.args.beforeSequence).toBeUndefined();
+	const deliverRetry = () => act(async () => retry.reply(page(16, 19, "history")));
+	if (order === "retry first") await deliverRetry();
+	await act(async () => poll.reply(page(18, 30, "live")));
+	expect(hook.result.current.historyLimited).toBe(false);
+	if (order === "poll first") await deliverRetry();
+	if (order === "late limit") {
+		await act(async () => retry.reply(metadataLimit, 409));
+		for (const limit of [4, 1]) {
+			expect(calls.at(-1)?.args).toMatchObject({ beforeSequence: 20, limit });
+			await respond("getSessionConversation", metadataLimit, 409);
+		}
+	}
+	const start = order === "late limit" ? 18 : 16;
+	const { value, verified, historyLimited } = hook.result.current;
+	expect(verified).toBe(true);
+	expect(historyLimited).toBe(false);
+	expect(value?.oldestSequence).toBe(start);
+	expect(value?.messages).toEqual([...page(start, 17, "history").messages, ...page(18, 30, "live").messages]);
+	client.close();
+});
+
 it.each(["branch", "cursor", "connection"])("forgets a failed history boundary on a new %s", async change => {
 	const { client, respond } = paired();
 	const hook = renderHook(() => useConversation(client, chatScope));

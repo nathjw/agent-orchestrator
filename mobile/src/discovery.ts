@@ -104,7 +104,10 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 	const request = useRef<(fromHead?: boolean) => Promise<void>>(undefined);
 	type Prepend = (current: T) => T;
 	type PageRead = {
+		// Start and report failures only at the requested boundary. A wider
+		// refresh can still use the non-overlapping part of a pending page.
 		matches: (current: T) => boolean;
+		overlaps: (current: T) => boolean;
 		read: (api: PairedClient, signal: AbortSignal) => Promise<Prepend>;
 	};
 	const page = useRef<(request: PageRead) => void>(undefined);
@@ -156,7 +159,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 					setPrepending(false);
 				} else if (conversationPageLimit(error)) {
 					// A response size limit says nothing about the live connection.
-					setFailedPage({ error, matches: request.matches });
+					if (previous !== undefined && request.matches(previous)) setFailedPage({ error, matches: request.matches });
 				} else set(old => ({ ...old, error, verifiedOn: undefined }));
 			} finally {
 				if (active() && !pageController.signal.aborted) {
@@ -173,8 +176,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			try {
 				const head = await latest.current(client, signal, fromHead ? undefined : previous);
 				if (!active()) return;
-				if (readingPage && !readingPage.matches(head)) cancelPage();
 				const value = prefixes.reduce<T>((current, prepend) => prepend(current), head);
+				if (readingPage && !readingPage.overlaps(value)) cancelPage();
 				previous = value;
 				setFailedPage(failure => failure?.matches(value) ? failure : undefined);
 				set({ handle, project, key, continuity, value, synced: Date.now(), verifiedOn: client.signal });
