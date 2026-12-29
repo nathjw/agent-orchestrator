@@ -31,7 +31,7 @@ export function useTaskReview(client: PairedClient | undefined, project: string,
 		review.active = !!key;
 		return () => { review.active = false; };
 	}, [review, key]);
-	const check = async <T>(signal: AbortSignal, sessions: string[], submit: (guard: WriteGuard) => Promise<T>) => {
+	const check = async <T>(signal: AbortSignal, sessions: string[] | undefined, submit: (guard: WriteGuard) => Promise<T>) => {
 		const current = () => review.active && !signal.aborted;
 		for (let retry = 0; ; retry++) {
 			if (!current() || !client?.writable || client.continuity !== continuity) throw new StaleWrite("task");

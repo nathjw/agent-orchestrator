@@ -31,6 +31,7 @@ export interface Navigation {
 	replace: (detail: Detail) => void;
 	compare: () => void;
 	back: () => boolean;
+	finished: (instance: string, archived: boolean) => void;
 }
 interface Screen {
 	list: (navigation: Navigation) => ReactNode;
@@ -164,7 +165,23 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		return true;
 	}
 	useBack(back);
+	const [notice, announce] = useState<string>();
+	useLayoutEffect(() => {
+		if (!notice) return;
+		const timer = setTimeout(() => announce(undefined), 3000);
+		return () => clearTimeout(timer);
+	}, [notice]);
 	const navigation: Navigation = {
+		finished: (instance, archived) => {
+			if (detail?.kind !== "task" || detail.instance !== instance || currentHistory() !== stored) return;
+			if (archived) {
+				// Drop all tabs and agent links for this task, preserving its source.
+				const remaining = before.filter(r => r.detail?.kind !== "task" || r.detail.instance !== instance);
+				setEditing(false);
+				save(remaining.length ? remaining : [{ page: route.page }]);
+			}
+			announce(archived ? "Task archived" : "Task marked complete");
+		},
 		route, back: pop, foldedReply: foldedReply || !!(compare && !size.split && editing),
 		// A master-list selection starts a new detail stack, even when the
 		// other pane is several levels deep in a previous task.
@@ -307,6 +324,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		more={!chooser && canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
 			<PanelLeft />{collapsed ? "Show list" : "Hide list"}</button>}>
 		<div className="workspace">
+			{notice && <div className="task-notice" role="status" style={size.safe}><span>{notice}</span></div>}
 			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}
 			{!dual && banner}

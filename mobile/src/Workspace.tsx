@@ -235,6 +235,19 @@ export function useActivityMarks(project: string) {
 	return useView<Record<string, string>>(scope, "seen", {});
 }
 
+export function useTaskDraft(project: string, instances: string[]) {
+	const store = useStore();
+	return useSyncExternalStore(store.subscribe, () => {
+		for (const [key, value] of store.drafts.values) {
+			const [owner, instance, , form, , field] = JSON.parse(key);
+			if (owner !== project || !instances.includes(instance) || form !== "chat/reply") continue;
+			if (field === "draft" && (value as Draft)?.text || field === "quote" && value ||
+				field === "files" && Array.isArray(value) && value.length) return true;
+		}
+		return false;
+	});
+}
+
 // A stopped review may have no readable transcript. Enumerate only this
 // pass's draft versions, without copying the draft into the navigation state.
 export function useReviewCopies(project: string, instance: string, agent: string) {

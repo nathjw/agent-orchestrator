@@ -6,7 +6,7 @@ import { archived, instance, title, useWriteState } from "./discovery";
 import { checkedWorkflow, teamKey, workflow } from "./planning";
 import type { Host } from "./hosts";
 import { Sheet } from "./Surface";
-import { readState, stopped } from "./TaskControls";
+import { readState, stopped } from "./taskState";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 
 const queueReason = "Queue tasks keep their original workflow.";

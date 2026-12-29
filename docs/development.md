@@ -383,6 +383,13 @@ when available. After a conflict or lost reply, check the refreshed settings
 before choosing again. Run `node mobile/discovery.mjs --task-settings` to test
 these controls on both screen sizes, including a change of host during a save.
 
+On a settled project lead choose **More → Mark complete** to accept the work and keep reading it in
+**Completed**. For Planning, use **Results → More → Review acceptance** to review the delivery and
+any queue consequences. Use **View queue item** to manage active queue work.
+**More → Archive task** checks completed tasks without stopping reopened work. For unfinished work,
+**Stop and archive** stops agents without accepting the task. Find history, artifacts and unsent phone
+replies under **Tasks → Archived**. After an interrupted request, check the current state before retrying.
+
 #### Android Queue
 
 Open **Queue** inside a project. Populated lanes follow host order with

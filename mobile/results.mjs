@@ -56,7 +56,7 @@ export function resultsHost(direct) {
 		if (direct) Object.assign(lead, { taskType: lab.implementation ? "implementation" : "planning",
 			autoReviewEnabled: !!lab.review, workflowRef: lab.implementation ? "ao.implementation@1" : "ao.planning@1", ...lab.patch });
 		if (lab.leadFile) lead.artifactFiles.push(lab.leadFile);
-		const reader = { ...lead, id: "reader", taskParentId: id, displayName: "Coverage researcher",
+		const reader = { ...lead, id: "reader", kind: "task_agent", taskParentId: id, displayName: "Coverage researcher",
 			taskAgentArchived: true, taskAgentLocked: !!lab.locked, artifactFiles: [{ path: file.reference, size: 40, id: file.artifactId, sha256: "3".repeat(64) }] };
 		if (lab.implementation && lab.failedRead === op) {
 			reply({ status: 503, body: {} });
@@ -154,6 +154,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		// Accept directly from the Inbox pin. Only the acceptance revision advances.
 		const changed = page.getByText(/The linked delivery changed/);
 		await button("More").click();
+		assert.equal(await button("Mark complete").count(), 0);
 		await tapDuringRefresh(page, accept, ["getProjectWorkQueue"]);
 		await tapDuringRefresh(page, confirm, ["listSessionArtifactVersions", "getTaskWorkflow"], "getTaskCostLimit");
 		await page.getByText("Accepted", { exact: true }).waitFor();
@@ -423,7 +424,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	});
 	await pull(page, "results");
 	await menuAction(accept);
+	await page.evaluate(() => window.holdNext("previewVersion"));
 	await confirm.click();
+	await page.waitForFunction(() => window.held.has("previewVersion"));
+	await button("Close").click();
+	await page.getByRole("dialog").waitFor({ state: "hidden" });
+	await page.evaluate(() => window.held.get("previewVersion")());
+	await page.waitForFunction(() => window.resultLab.writes.length === 1);
 	await button("More").click();
 	await button("Review acceptance again").waitFor();
 	await button("Review acceptance again").click();

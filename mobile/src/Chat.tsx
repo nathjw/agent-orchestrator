@@ -274,6 +274,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
 	const name = reviewer?.name || agent(row);
+	const completedLead = !reviewer && !!row.projectId && row.kind === "worker" && !row.taskParentId && row.taskLifecycle === "completed";
 	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
 	const interruptPending = locked || posting;
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
@@ -355,8 +356,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	return <>
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
-		<ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />
-		{!reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
+		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
+		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<div className="thread document">
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>

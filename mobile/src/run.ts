@@ -2,7 +2,7 @@ import { control, projectRun, type Run, type Step } from "../../frontend/src/ren
 import { HostError, type GateInput, type PairedClient, type Session, type Workflow } from "./client";
 import { archived, instance } from "./discovery";
 import { readRun, workflow } from "./planning";
-import { readState, stopped } from "./TaskControls";
+import { readState, stopped } from "./taskState";
 
 export type Inspection = { task: Workflow; run: Run };
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;

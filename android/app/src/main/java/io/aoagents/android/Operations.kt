@@ -505,6 +505,15 @@ internal class Operation private constructor(
                     fields("sessionId")
                     Operation(route("sessions/${args.identifier("sessionId")}/cost-limit"))
                 }
+                "archiveCompletedSession" -> {
+                    fields("sessionId", "projectId")
+                    val body = mapOf("projectId" to args.identifier("projectId"))
+                    Operation(route("sessions/${args.identifier("sessionId")}/archive-completed"), json.toJson(body), taskLifecycle = true)
+                }
+                "killSession" -> {
+                    fields("sessionId")
+                    Operation(route("sessions/${args.identifier("sessionId")}/kill"), "", taskLifecycle = true)
+                }
                 "resumeAgent" -> {
                     fields("sessionId", "expectedOpenRevision")
                     val revision = if (args["expectedOpenRevision"] == 0.0) 0L else args.positive("expectedOpenRevision")
