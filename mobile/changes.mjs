@@ -172,8 +172,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	await readerLayout({ page, before, capture }, "patch", diff);
 	if (!before) {
-		assert.ok(await page.getByText(/File list truncated/).isVisible());
-		assert.match(await choose.getAttribute("aria-label"), /1 of 304/);
+		assert.match(await choose.getAttribute("aria-label"), /1 of 304.*File list truncated by host/);
 	}
 	await cover();
 	if (before) {

@@ -174,7 +174,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 				<FileCode2 />
 				<span><strong>{path}</strong>
 					<small>{!source.url && context}{file && <>{!source.url && " · "}{position + 1} of {count}</>}
-						{list?.truncated && <> · <span className="partial">File list truncated by host</span></>}</small>
+						{list?.truncated && <> · <span className="partial">File list truncated</span></>}</small>
 				</span>{file && <Counts file={file} /> }<ChevronIcon direction="down" />
 			</button>}
 			<button className="ghost change-source" onClick={() => show("source")}
