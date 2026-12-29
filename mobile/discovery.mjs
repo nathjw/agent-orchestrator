@@ -261,7 +261,7 @@ try {
 				};
 				return reply({ event: { type: "cursor", seq: "0" } });
 			}
-			if (sessionStorage.projects) {
+			if (gestures || sessionStorage.projects) {
 				if (op === "getInbox") return reply({ status: 200, body: { hasMore: false, entries: [
 					{ kind: "queue", project: "lab-0", ref: "queue", title: "Check queue" },
 				] } });

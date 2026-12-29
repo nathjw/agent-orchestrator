@@ -340,15 +340,15 @@ device, Desktop or existing daemon is needed for this check.
 #### Android task discovery
 
 Open **Menu** and tap the current project and host to open **Projects & hosts**.
-Search by name or ID, or use **More → Manage hosts** to check the last sync,
+Search by name or ID, or use **Manage hosts** to check the last sync,
 switch hosts or pair another one. Back cancels the chooser. **Menu → Settings**
 shows the current appearance, Compact spacing, host management and app version.
-The drawer also opens the project orchestrator, General Chat, published workflows
-and usage where available.
+The drawer also opens the project orchestrator, General Chat and published
+workflows where available. **Menu** stays beside **Back** during chat image previews.
 Tap the title for status, type and group filters and the count of matching
 tasks. **Search** replaces the header. Close it to keep the query, or clear
 the filters to see the full list. Duplicate titles show their IDs together
-with the state. **More** includes refresh and appearance.
+with the state. Pull down at the top of the list to refresh.
 Ordinary live Chat tasks open in Chat. Requests for workflow decisions and
 Planning results open their review views. Opening a row never starts or
 resumes an agent. The local unread dot uses the session update time since the
@@ -990,7 +990,7 @@ and share the first row with Close. Put the switcher, selection or first
 command at the start of `.panel-list`. Use a regular `Sheet` for a blocking
 editor with its own heading and Close.
 
-Keep the standard header at 52 px. A detail uses the whole safe region until
+Keep the standard header at 54 px. A detail uses the whole safe region until
 the user chooses **More → Show list** where both panes fit. Exercise the
 cover, inner, keyboard and separating hinge cases with
 `node mobile/discovery.mjs --navigation` after a production build. Run

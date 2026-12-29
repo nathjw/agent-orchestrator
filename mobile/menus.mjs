@@ -1,4 +1,3 @@
-import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
@@ -13,9 +12,15 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await settle(page);
 	};
 	const sizes = [[351, 758], [692, 716]];
-	async function panel(name, context, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
+	async function openPanel(name, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
+		const nested = before && name === "Menu" && !await opener.isVisible();
+		if (nested) await button("More").tap();
 		if (dismiss === "Escape") await opener.press("Enter");
 		else await opener.tap();
+		return nested ? button("More") : opener;
+	}
+	async function panel(name, context, dismiss, opener) {
+		const trigger = await openPanel(name, dismiss, opener);
 		const dialog = page.getByRole("dialog", { name, exact: true });
 		const close = dialog.getByRole("button", { name: "Close " + name, exact: true });
 		const selection = name === "Lane options";
@@ -90,7 +95,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 			await page.touchscreen.tap(left, 24);
 		} else { await close.focus(); await page.keyboard.press("Enter"); }
 		await dialog.waitFor({ state: "hidden" });
-		await focused(opener);
+		await focused(trigger);
 	}
 
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -140,7 +145,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await panel("More", "task", size[0] === 351 ? "Close" : "outside");
 		assert.equal(await chat.evaluate(el => el.scrollTop), top);
 	}
-	await drawer(button);
+	await openPanel("Menu");
 	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
@@ -160,7 +165,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await panel("Menu", "ime", "Close");
 	assert.equal(await field.inputValue(), "Keep the detour marked!");
 	await resize(...sizes[0]);
-	await drawer(button);
+	await openPanel("Menu");
 	await button("Queue").tap();
 	await panel("Lane options", "queue", "Back", button("Build lane options"));
 	await button("Work item").tap();

@@ -179,7 +179,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
 		<header style={bar} className={preview ? "preview-bar" : undefined}>
-			{drawer && !editor && !preview && <button className="ghost" aria-label="Menu" aria-description={count} onClick={event => {
+			{drawer && !editor && <button className="ghost" aria-label="Menu" aria-description={count} onClick={event => {
 				event.currentTarget.focus({ preventScroll: true });
 				choose("Menu");
 			}}>
