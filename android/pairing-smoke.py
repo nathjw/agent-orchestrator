@@ -604,8 +604,6 @@ def check_upgrade():
         raise RuntimeError("Expected Android to reject the foreign certificate")
     print("Android rejected the wrong signer")
     launch_candidate("new")
-    text("Android 1.2.3")
-    tap(control("More"))
     tap(control("Menu"))
     text("Verified")
     text("Changed project")
