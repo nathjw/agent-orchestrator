@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
+import { Check, CircleCheck, ChevronsUpDown, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
 import logo from "../../frontend/assets/ao-logo.svg";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
+import type { DeletedItem } from "./queueActions";
 import { useQueueFocus } from "./useQueue";
 import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
@@ -26,11 +27,13 @@ export type Route = { page: Destination; sourceMenu?: boolean; sourceAnchor?: st
 export interface Navigation {
 	route: Route;
 	foldedReply?: boolean;
+	deleted?: boolean;
 	select: (detail: Detail, row: HTMLElement) => void;
 	open: (detail: Detail, source?: HTMLElement) => void;
 	replace: (detail: Detail) => void;
 	compare: () => void;
 	back: () => boolean;
+	removed: (item: DeletedItem) => void;
 	finished: (instance: string, archived: boolean) => void;
 }
 interface Screen {
@@ -166,12 +169,46 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	}
 	useBack(back);
 	const [notice, announce] = useState<string>();
+	// The acknowledgement belongs to this visit only. Never checkpoint it.
+	const [deletedRoute, showDeletion] = useState<Route>();
+	const deleted = !!deletedRoute && route === deletedRoute && !chooser;
+	useLayoutEffect(() => {
+		if (!deleted) { showDeletion(undefined); return; }
+		const timer = setTimeout(() => showDeletion(undefined), 3400);
+		return () => clearTimeout(timer);
+	}, [deleted]);
 	useLayoutEffect(() => {
 		if (!notice) return;
 		const timer = setTimeout(() => announce(undefined), 3000);
 		return () => clearTimeout(timer);
 	}, [notice]);
 	const navigation: Navigation = {
+		deleted,
+		removed: item => {
+			if (detail?.kind !== "item" || project.id !== item.projectId ||
+				detail.item !== item.id || (detail.createdAt ? detail.createdAt !== item.createdAt :
+					detail.revision && detail.revision !== String(item.revision))) return;
+			const now = currentHistory();
+			if (now !== stored) {
+				// A related item may now be on top. Only remove our exact opener
+				// from its Back stack, leaving the new selection untouched.
+				if (now.at(-1)?.detail !== detail && now.some(entry => entry.detail === detail))
+					save(now.filter(entry => entry.detail !== detail));
+				return;
+			}
+			// Retain task and Inbox origins. Drop the deleted instance and any
+			// previous queue list underneath it, including the stale row anchor.
+			const remaining = before.filter(({ detail: prior }) => prior?.kind !== "item" ||
+				prior.item !== item.id || prior.createdAt && prior.createdAt !== item.createdAt);
+			const last = remaining.at(-1);
+			if (last?.page === "Queue" && !last.detail || last?.detail?.kind === "settings" && last.detail.page === "queue") remaining.pop();
+			trigger.current = null;
+			setEditing(false);
+			const destination: Route = { page: "Queue" };
+			announce(undefined);
+			showDeletion(destination);
+			save([...remaining, destination]);
+		},
 		finished: (instance, archived) => {
 			if (detail?.kind !== "task" || detail.instance !== instance || currentHistory() !== stored) return;
 			if (archived) {
@@ -316,7 +353,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			leave(() => navigation.open(next, menu ?? undefined));
 		} }, chooser ? undefined : tool)}
 	</>;
-	return <Frame host={host} project={project.label} dual={dual} drawer={drawer} editor={editor} preview={!chooser && primaryChat && image && showSide}
+	return <Frame dismissPanels={deleted} host={host} project={project.label} dual={dual} drawer={drawer} editor={editor} preview={!chooser && primaryChat && image && showSide}
 		hideMore={!!chooser || !detail && route.page !== "Queue"}
 		searching={chooser?.searching ?? searching} search={chooser?.search ?? search} count={"Inbox · " + announcement}
 		badge={shortBadge ? <b aria-hidden="true">{shortBadge}</b> : null}
@@ -324,6 +361,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		more={!chooser && canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
 			<PanelLeft />{collapsed ? "Show list" : "Hide list"}</button>}>
 		<div className="workspace">
+			{deleted && <div className="queue-notice" role="status"><CircleCheck />Work item deleted</div>}
 			{notice && <div className="task-notice" role="status" style={size.safe}><span>{notice}</span></div>}
 			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}

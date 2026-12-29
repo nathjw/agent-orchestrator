@@ -1,6 +1,4 @@
-import { Pull } from "./Pull";
 import { useState } from "react";
-import { PlusIcon } from "../../packages/product-ui/src/icons";
 import { useView } from "./Workspace";
 import { TextField } from "./WorkFields";
 import { Confirmation, Sheet } from "./Surface";
@@ -15,39 +13,25 @@ export function useLaneEditor() {
 	const { project, clear } = useQueue()!;
 	const scope = { project, form: "lanes" };
 	const [draft, set] = useView<Draft | undefined>(scope, "lane", undefined);
-	const [manage, show] = useView(scope, "manage", false);
 	function edit(lane?: Lane) {
 		clear();
 		set({ lane, name: lane?.name ?? "", limit: String(lane?.maxConcurrency ?? 2) });
 	}
-	return { draft, set, manage, show, edit };
+	return { draft, set, edit };
 }
 
 export function QueueFeedback() {
-	const { busy, result } = useQueue()!;
+	const { busy, switching, result } = useQueue()!;
+	if (switching) return null;
 	if (busy) return <p role="status">Checking with host…</p>;
 	return result && <p role={result.ok ? "status" : "alert"}>{result.message}</p>;
 }
 
-export function LaneSheets({ create }: { create: (lane: string) => void }) {
-	const { manage, show, draft, edit, set } = useLaneEditor();
-	const { query, state, project, view, ready, busy, submit, refresh, result, clear, client, incompatible } = useQueue()!;
+export function LaneSheets({ created }: { created: (lane: Lane) => void }) {
+	const { draft, edit, set } = useLaneEditor();
+	const { query, project, view, ready, busy, submit, refresh, result, clear, client } = useQueue()!;
 	const [deleting, confirm] = useState(false);
-	const manager = manage && <Sheet title="Manage lanes" close={() => show(false)}
-		tools={<button className="ghost" aria-label="New lane" disabled={!view || view.lanes.length >= 16} onClick={() => edit()}><PlusIcon /></button>}>
-		<p>Lanes run independently. Pause to prevent new starts while active work continues.</p>
-		{view?.hasMore && <small>Counts cover listed work only.</small>}
-		<Pull name="lanes" read={query.refreshIfIdle} />
-		{state?.lanes.map(({ lane, items, active }) => <div className="queue-bar managed-lane" key={lane.id}>
-			<button className="task-row" onClick={() => edit(lane)}>
-				<span><strong>{lane.name}</strong><small>{lane.paused && "Paused · "}{items.length === 1 ? "1 item" : items.length + " items"} · {active.length} / {lane.maxConcurrency} active</small></span>
-			</button>
-			<button className="ghost" disabled={incompatible} aria-label={"New draft in " + lane.name} onClick={() => create(lane.id)}><PlusIcon /></button>
-		</div>)}
-		{view && view.lanes.length >= 16 && <small>Maximum of 16 lanes reached.</small>}
-		{!draft && <QueueFeedback />}
-	</Sheet>;
-	if (!draft) return manager;
+	if (!draft) return null;
 	const { lane, name, limit } = draft;
 	const current = lane && view?.lanes.find(l => l.id === lane.id && l.projectId === lane.projectId && l.createdAt === lane.createdAt);
 	const review = result?.laneReview;
@@ -71,14 +55,17 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 	function close() {
 		if (!busy) { confirm(false); set(undefined); }
 	}
-	return <>{manager}
+	return (
 		<Sheet title={lane ? "Edit lane" : "New lane"} close={close} dirty={!busy && dirty}
 			actions={changed ? current && <>
 				<button className="secondary" disabled={!ready} onClick={() => edit(current)}>Reload host</button>
 				<button disabled={!ready || !!unsupported} onClick={() => reviewAgain(current)}>Review again</button>
 			</> : <button disabled={disabled || !!unsupported || !!error || !dirty} onClick={async () => {
 				const values = { name: name.trim(), limit };
-				if (view && await submit(lane ? { kind: "save", lane, view, ...values } : { kind: "create", ...values })) close();
+				if (!view) return;
+				const saved = await submit(lane ? { kind: "save", lane, view, ...values } : { kind: "create", ...values });
+				if (saved) close();
+				if (saved?.createdLane) created(saved.createdLane);
 			}}>{lane ? "Save changes" : "Create lane"}</button>}>
 			<QueryState query={query} name="lanes" />
 			{unsupported ? <p role="alert">Update AO on the host to edit or pause lanes safely. You can still browse the queue.</p> :
@@ -122,5 +109,5 @@ export function LaneSheets({ create }: { create: (lane: string) => void }) {
 					if (await submit({ kind: "delete", lane })) close();
 				}}>Remove this empty lane. Completed and cancelled work stays in History.{block && " " + block}{changed && " The lane changed. Review it again."}</Confirmation>}
 		</Sheet>
-	</>;
+	);
 }

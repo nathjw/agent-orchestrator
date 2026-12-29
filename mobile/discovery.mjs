@@ -25,6 +25,7 @@ import { finishHost, checkFinish } from "./finish.mjs";
 import { checkSettings, settingsHost } from "./task-settings.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch, checkMemories } from "./new-task.mjs";
+import { checkQueueControls } from "./queue-controls.mjs";
 import { checkManagement } from "./management.mjs";
 import { checkDrafts, installDrafts } from "./drafts.mjs";
 import { checkEditor } from "./editor.mjs";
@@ -93,7 +94,8 @@ try {
 	const switching = process.argv.includes("--switch");
 	const results = switching || process.argv.includes("--results");
 	if (results) await page.addInitScript(resultsHost, switching);
-	const management = refresh || process.argv.includes("--management");
+	const controls = mode === "--queue-controls";
+	const management = controls || refresh || process.argv.includes("--management");
 	const drafts = process.argv.includes("--drafts");
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
@@ -395,6 +397,9 @@ try {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
 		await checkSettings({ page, button, before, capture, metrics, back });
+		assert.deepEqual(errors, []);
+	} else if (controls) {
+		await checkQueueControls({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (refresh) {
 		await (busy ? checkBusy : checkRefresh)({ page, button, before, capture, metrics, back });

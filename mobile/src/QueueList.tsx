@@ -1,4 +1,4 @@
-import { Bell, History, Kanban, Layers, Pencil, Settings2 } from "lucide-react";
+import { Bell, CircleAlert, CirclePlay, CircleStop, Clock, History, Kanban, Layers, ListPlus, Pencil } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon, MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
@@ -10,22 +10,30 @@ import { ReadingPane, useView, type Anchor } from "./Workspace";
 import { HeaderOptions, ScreenHeader } from "./Header";
 import type { Detail, Navigation } from "./Shell";
 import { impact } from "./queueActions";
-import { QueueRow } from "./QueueRow";
+import { itemRoute, QueueRow } from "./QueueRow";
 import { itemTitle, queueState, type Lane, type Queue, type Summary } from "./queue";
 import { useQueue, useQueueFocus } from "./useQueue";
 import "./queue.css";
+
+function QueueStatus({ label }: { label: string }) {
+	const pending = label === "Starting" || label === "Stopping";
+	const Icon = label === "Running" ? CirclePlay : label === "Stopped" ? CircleStop : pending ? Clock : CircleAlert;
+	const tone = label === "Running" ? " working" : label === "Stopped" ? "" : pending ? " pending" : " attention";
+	return <span className={"queue-status" + tone}><Icon /><span>{label}</span></span>;
+}
 
 function QueueControl({ view }: { view: Queue }) {
 	const { state, ready, submit } = useQueue()!;
 	const [request, set] = useState<{ view: Queue; retry?: boolean }>();
 	const review = request?.view;
 	const action = view.queue.running ? "Stop queue" : "Start queue";
+	const Icon = view.queue.running ? CircleStop : CirclePlay;
 	const snapshot = review && queueState(review);
 	const paused = snapshot?.lanes.filter(l => l.lane.paused).length;
 	const changed = review && impact(review, request.retry) !== impact(view, request.retry);
 	return <>
-		<HeaderOptions more>
-			<button className="ghost" disabled={!ready || state?.shutdown} onClick={() => set({ view })}><Settings2 />{action}</button>
+		<HeaderOptions more section="queue">
+			<button className="ghost" disabled={!ready || state?.shutdown} onClick={() => set({ view })}><Icon />{action}</button>
 		</HeaderOptions>
 		{state?.stopping && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
 		{state?.followupFailure ? <p role="alert">{itemTitle(state.followupFailure)} · {state.followupFailure.error}
@@ -106,8 +114,12 @@ function arrangeLanes(container: HTMLElement) {
 }
 
 export function QueueList({ nav }: { nav: Navigation }) {
-	const { project, client, query, state, view, busy, incompatible, epoch } = useQueue(true)!;
-	const { edit, show } = useLaneEditor();
+	const { project, client, query, state, view, busy, ready, switching, incompatible, epoch } = useQueue(true)!;
+	const { edit } = useLaneEditor();
+	const full = view && view.lanes.length >= 16;
+	const [expanded, expand] = useView({ project, form: "queue" }, "empty", false);
+	const [added, reveal] = useState<Lane>();
+	const addedHeader = useRef<HTMLDivElement>(null);
 	const [tab, select] = useView({ project, form: "queue" }, "tab", "Lanes");
 	const [focus, focusLane] = useQueueFocus(project);
 	const focused = view?.lanes.find(l => l.id === focus?.id && l.createdAt === focus.createdAt);
@@ -122,10 +134,10 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	}
 	function create(lane = "") {
 		openOptions(undefined);
-		show(false);
 		nav.open({ kind: "brief", lane });
 	}
 	const [search, find] = useView(scope, "search", "");
+	const [, clearLaneSearch] = useView({ project, form: "queue-Lanes" }, "search", "");
 	const [, setAnchor, currentAnchor] = useView<Anchor | undefined>(scope, "anchor", undefined);
 	const [pages, more] = useView<Record<string, number>>(scope, "pages", firstPages);
 	const term = search.trim().toLowerCase();
@@ -167,9 +179,30 @@ export function QueueList({ nav }: { nav: Navigation }) {
 			cancelAnimationFrame(frame);
 		};
 	}, [view, tab, focus, term, pages, nav.route.detail]);
-	const empty = state?.lanes.filter(g => !g.items.length) ?? [];
+	const empty = state?.lanes.filter(g => !g.items.length && g.lane.name.toLowerCase().includes(term)) ?? [];
+	const allEmpty = !groups.length && !focus && !term;
+	useLayoutEffect(() => {
+		if (!added || !addedHeader.current) return;
+		addedHeader.current.scrollIntoView?.({ block: "nearest" });
+		addedHeader.current.querySelector("button")?.focus({ preventScroll: true });
+		reveal(undefined);
+	}, [added, view]);
 	const previous = useRef(nav.route.detail);
-	const [returnTo, setReturnTo] = useState<Extract<Detail, { kind: "item" }>>();
+	const adjacent = useRef<ReturnType<typeof itemRoute> | undefined>(undefined);
+	const limit = (key: string) => (pages[key] || 1) * pageSize;
+	// Remember a visible neighbour before a notification can remove the row.
+	// Never follow a deleted item into another filter, lane or page.
+	useLayoutEffect(() => {
+		const selected = nav.route.detail;
+		if (selected?.kind !== "item") return;
+		if (previous.current !== selected) adjacent.current = undefined;
+		const rows = browsing ? groups.flatMap(g => g.visible.slice(0, limit(g.lane.id))) : filtered.slice(0, limit(tab));
+		const index = rows.findIndex(i => i.id === selected.item && i.createdAt === selected.createdAt);
+		if (index < 0) return;
+		const neighbour = rows[index + 1] ?? rows[index - 1];
+		adjacent.current = neighbour && itemRoute(neighbour);
+	}, [nav.route.detail, view, tab, focus, term, pages]);
+	const [returnTo, setReturnTo] = useState<Extract<Detail, { kind: "item" }> & { adjacent?: boolean }>();
 	const target = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => {
 		const prior = previous.current;
@@ -177,6 +210,10 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		// A creation has no source row. A recovery link also has none, but
 		// should leave the originating lane, filter and page intact.
 		const { page, detail, sourceAnchor, sourceCreated } = nav.route;
+		if (nav.deleted && !detail) {
+			setReturnTo(adjacent.current && { ...adjacent.current, adjacent: true });
+			return;
+		}
 		setReturnTo(page === "Queue" && !detail && prior?.kind === "item" &&
 			(prior.fromCreation || sourceAnchor === prior.item && sourceCreated === prior.createdAt) ? prior : undefined);
 	}, [nav.route]);
@@ -203,7 +240,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	}, [returnTo, refreshing]);
 	useLayoutEffect(() => {
 		if (!returnTo || nav.route.detail || refreshing) return;
-		if (!target.current && state) {
+		if (!target.current && state && !returnTo.adjacent) {
 			// A move can leave a focused lane or a lane-name search. Follow
 			// the original instance, even if the new position is on page two.
 			const destination = state.lanes.find(g => g.items.some(isTarget));
@@ -231,7 +268,6 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	function isTarget(item: Summary) {
 		return item.id === returnTo?.item && (!returnTo.createdAt || item.createdAt === returnTo.createdAt);
 	}
-	const limit = (key: string) => (pages[key] || 1) * pageSize;
 	function listed(id: string) {
 		const contains = (items: Summary[], key: string) => items.some((item, i) => i < limit(key) && item.id === id);
 		return browsing ? groups.some(g => contains(g.visible, g.lane.id)) : contains(filtered, tab);
@@ -248,8 +284,19 @@ export function QueueList({ nav }: { nav: Navigation }) {
 		if (lane.paused) return "Paused";
 		return count + "/" + lane.maxConcurrency + (partial ? " active listed" : " active");
 	}
+	function laneHeader(lane: Lane, count: number) {
+		return <div className="queue-bar" ref={lane.id === added?.id && lane.createdAt === added.createdAt ? addedHeader : undefined} data-anchor={"lane-" + lane.id}>
+			<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
+				aria-description={laneStatus(lane, count)} onClick={() => focusLane(focused ? undefined : lane)}>
+				<span role="heading" aria-level={2}>{lane.name}</span>
+				<small className={lane.paused ? "queue-alert" : ""}>{laneStatus(lane, count)}</small>
+			</button>
+			<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
+		</div>;
+	}
+	const label = state?.shutdown ? state.label : switching ?? state?.label;
 	return <>
-		<ScreenHeader title={title} state={state?.label} info={state &&
+		<ScreenHeader title={title} state={label} indicator={label && <QueueStatus label={label} />} info={state &&
 			<small>{partial && "Listed only · "}{state.active.length} active · {state.pending} pending · {state.drafts} draft</small>}
 			search={{ scope, exclusive: true, label: focused ? "Search " + focused.name : tab === "Needs you" ? "Search alerts" : "Search " + tab.toLowerCase(),
 				value: search, change: filter }}
@@ -265,7 +312,8 @@ export function QueueList({ nav }: { nav: Navigation }) {
 					<small>{items.length}{partial ? " listed" : items.length === 1 ? " item" : " items"}{lane.paused && " · Paused"}</small></button>)}
 			</div></HeaderOptions>
 			<HeaderOptions more>
-				<button className="ghost" disabled={!view} onClick={() => show(true)}><Layers />Manage lanes</button>
+				<button className="ghost" disabled={!ready || full} onClick={() => edit()}><ListPlus />Add lane</button>
+				{full && <small>Maximum of 16 lanes reached.</small>}
 			</HeaderOptions>
 		</ScreenHeader>
 		{search && <button className="ghost clear" onClick={() => filter("")}><span>Clear search · {search}</span></button>}
@@ -281,32 +329,27 @@ export function QueueList({ nav }: { nav: Navigation }) {
 					{/* Keep modal confirmations outside size containment. Older Android
 					    WebViews can crash promoting a nested dialog to the top layer. */}
 					<section className="queue-work">
-						<small className={"queue-status" + (state.shutdown ? " attention" : view.queue.running ? " working" : "")}>{state.label}</small>
 						{browsing ? <>
 							{groups.length > 0 && <div className="queue-groups" ref={container}>
 								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
-									<div className="queue-bar" data-anchor={"lane-" + lane.id}>
-										<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
-											aria-description={laneStatus(lane, active.length)} onClick={() => focusLane(focused ? undefined : lane)}>
-											<span role="heading" aria-level={2}>{lane.name}</span>
-											<small className={lane.paused ? "queue-alert" : ""}>{laneStatus(lane, active.length)}</small>
-										</button>
-										<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
-									</div>
+									{laneHeader(lane, active.length)}
 									{visible.length ? rows(visible, lane.id) : term ? <p>No matches.</p> :
 										<button className="secondary" disabled={incompatible} onClick={() => create(lane.id)}>New draft</button>}
 								</section>)}
 							</div>}
 							{!groups.length && (focus ? <button className="ghost" onClick={() => focusLane()}>Lane unavailable · Show all work</button> :
-								term ? <p>No matches.</p> : <section className="queue-empty">
-									<p>{partial ? "No active or pending work listed." : "No work in these lanes."}</p>
-									<button disabled={incompatible} onClick={() => create()}><PlusIcon />New work item</button>
-									<button className="ghost" onClick={() => show(true)}><Layers />Manage lanes</button>
-								</section>)}
-							{!!groups.length && !focus && !term && !!empty.length &&
-								<button className="task-row" onClick={() => show(true)}>
-									{empty.length} {partial ? (empty.length === 1 ? "lane" : "lanes") + " without listed work" : empty.length === 1 ? "empty lane" : "empty lanes"}<ChevronIcon direction="right" />
+								term ? !empty.length && <p>No matches.</p> :
+									<p className="queue-empty">{partial ? "No active or pending work listed." : "No work in these lanes."}</p>)}
+							{!focus && !!empty.length && <div data-anchor-group="">
+								{!allEmpty && <button className="empty-toggle" data-anchor="empty-lanes" aria-expanded={expanded}
+									onClick={event => { pin(event.currentTarget); expand(!expanded); }}>
+									<Layers />{empty.length} {partial ? (empty.length === 1 ? "lane" : "lanes") + " without listed work" : empty.length === 1 ? "empty lane" : "empty lanes"}
+									<ChevronIcon direction={expanded ? "up" : "down"} />
 								</button>}
+								{(expanded || allEmpty) && <div className="empty-lanes">
+									{empty.map(({ lane }) => <div key={lane.id}>{laneHeader(lane, 0)}</div>)}
+								</div>}
+							</div>}
 						</> : filtered.length ? rows(filtered, tab) :
 							<p>{term ? "No matches." : tab === "History" ? "No completed or cancelled items." : "No item alerts."}</p>}
 					</section>
@@ -314,14 +357,18 @@ export function QueueList({ nav }: { nav: Navigation }) {
 			</section>
 		</ReadingPane>
 		{options && <Sheet title="Lane options" panel="options" close={() => openOptions(undefined)}>
-			<div className="panel-list">
+			<div className="panel-list lane-options">
 				<strong>{current?.name ?? options.name}</strong>
 				{!current && <p role="alert">Lane unavailable.</p>}
 				<button className="ghost" disabled={!current || incompatible} onClick={() => create(options.id)}><PlusIcon />New draft</button>
 				<button className="ghost" disabled={!current} onClick={() => { openOptions(undefined); edit(current); }}><Pencil />Edit lane</button>
-				<button className="ghost" onClick={() => { openOptions(undefined); show(true); }}><Layers />Manage lanes</button>
 			</div>
 		</Sheet>}
-		<LaneSheets create={create} />
+		<LaneSheets created={lane => {
+			choose("Lanes");
+			clearLaneSearch(undefined);
+			expand(true);
+			reveal(lane);
+		}} />
 	</>;
 }

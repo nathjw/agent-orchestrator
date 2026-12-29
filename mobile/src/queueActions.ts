@@ -20,9 +20,12 @@ export async function withQueueGuard<T>(client: PairedClient, project: string, s
 	}
 }
 
+export type RemoveItem = { kind: "remove"; item: Item; view: Queue };
+export type DeletedItem = Pick<Item, "projectId" | "id" | "createdAt" | "revision">;
+
 export type ItemChange =
 	| { kind: "retry"; item: Item; view: Queue }
-	| { kind: "remove"; item: Item; view: Queue }
+	| RemoveItem
 	| { kind: "cancel"; item: Item; view: Queue }
 	| { kind: "draft"; item: Item; view: Queue }
 	| { kind: "move"; item: Item; laneId: string; beforeId?: string; afterId?: string; snapshot: string };
@@ -107,6 +110,8 @@ export interface Outcome {
 	ok: boolean;
 	message: string;
 	unsupported?: string;
+	createdLane?: Lane;
+	removed?: DeletedItem;
 	laneReview?: { uncertain: boolean; edit: LaneEdit };
 }
 
@@ -199,8 +204,9 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 			if (!eligibility(item).editable) throw new Changed();
 			if (change.kind === "remove") {
 				step = "Deletion";
-				if (!(await client.write("deleteWorkQueueItem", { ...path, revision }, guard, signal)).body.ok) throw new Error();
-				return { ok: true, message: "Work item deleted." };
+				if ((await client.write("deleteWorkQueueItem", { ...path, revision }, guard, signal)).body.ok !== true) throw new Error();
+				return { ok: true, message: "Work item deleted.",
+					removed: { projectId, id: itemId, createdAt: item.createdAt, revision } };
 			}
 			if (change.kind === "draft") {
 				if (item.draft) throw new Changed();
@@ -267,6 +273,6 @@ export async function applyChange(client: PairedClient, projectId: string, chang
 		const { body } = await client.write("createWorkQueueLane", { projectId, body: { name, maxConcurrency } }, guard, signal);
 		if (body.lane?.projectId !== projectId || body.lane.name !== name || body.lane.maxConcurrency !== maxConcurrency)
 			throw new Error();
-		return { ok: true, message: "Created " + name + " · Max " + maxConcurrency };
+		return { ok: true, createdLane: body.lane, message: "Created " + name + " · Max " + maxConcurrency };
 	}
 }

@@ -12,7 +12,7 @@ import { presentation, taskRoute, types, useLive, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, type Artifact } from "./Evidence";
 import type { Saved } from "./files";
 import { HeaderOptions, ScreenHeader } from "./Header";
-import { sameItem } from "./queueActions";
+import { sameItem, type RemoveItem } from "./queueActions";
 import { ItemActions } from "./ItemActions";
 import { QueueFeedback } from "./LaneEditor";
 import { Markdown } from "./Markdown";
@@ -29,9 +29,10 @@ function settingsLabel(agent?: string, config?: components["schemas"]["AgentConf
 	return [getAgentIdentity(agent).label, config?.model, config?.effort, "Approval policy · " + rolePolicy(agent, config?.permissions, reviewer).summary].filter(Boolean).join(" · ");
 }
 
-export function ItemInfo({ item, nav, scope, stale, review, preview, handle, open }: {
+export function ItemInfo({ item, nav, remove, scope, stale, review, preview, handle, open }: {
 	item: Item; nav: Navigation; scope: Scope; stale: boolean; review: () => void; preview: (file: Saved) => void;
 	handle: string; open: (target: Artifact) => void;
+	remove: (change: RemoveItem) => void;
 }) {
 	const queue = useQueue()!;
 	const group = queue.state?.lanes.find(g => g.lane.id === item.laneId);
@@ -128,7 +129,7 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 		{row && !lead.error && presentation(row).needs && <small>Lead · <TaskStatus row={row} /></small>}
 		{lead.error && <p role="alert">Lead unavailable · {id}. Pull down to try again.</p>}
 		{queue.query.error && <QueryState query={queue.query} name="queue actions" />}
-		{queue.view && <ItemActions key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} />}
+		{queue.view && <ItemActions remove={remove} key={queue.client?.scope.generation} item={item} view={queue.view} stale={stale} />}
 		{queue.busy ? <QueueFeedback /> : queue.result?.item?.id === item.id && queue.result.item.createdAt === item.createdAt &&
 			<div className="item-feedback">
 				<QueueFeedback />

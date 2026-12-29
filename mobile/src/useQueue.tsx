@@ -8,6 +8,8 @@ import { applyChange, type Outcome, type QueueChange } from "./queueActions";
 function useProjectQueue(project: string, client?: PairedClient) {
 	const [result, setResult] = useState<Outcome & { item?: Pick<Item, "id" | "createdAt"> }>();
 	const [busy, setBusy] = useState(false);
+	const [transition, setTransition] = useState<string>();
+	const [removed, setRemoved] = useState<Outcome["removed"]>();
 	const lock = useRef<AbortController | null>(null);
 	const [epoch, advance] = useState(0);
 	const [mutation, changed] = useState(0);
@@ -16,10 +18,17 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	const query = useLive(project && readers ? client : undefined, project, "queue", async (api, signal) => ({
 		view: await readQueue(api, project, signal), mutation, epoch, subscription: signal,
 	}), { projectEventsOnly: true, epoch });
-	const view = query.value?.view;
+	const snapshot = query.value?.view;
+	const reconciled = query.value?.mutation === mutation;
+	// Hide only the acknowledged revision while the cached list catches up.
+	// A fresh snapshot (including a replacement instance) always wins.
+	const view = useMemo(() => !snapshot || !removed || reconciled ? snapshot : {
+		...snapshot, items: snapshot.items.filter(i => i.id !== removed.id ||
+			i.createdAt !== removed.createdAt || i.revision !== removed.revision),
+	}, [snapshot, removed, reconciled]);
 	const state = useMemo(() => view && queueState(view), [view]);
 	const incompatible = !!client && client === missing || !!query.error?.unsupported;
-	const current = !busy && query.verified && query.value?.mutation === mutation;
+	const current = !busy && query.verified && reconciled;
 	// A pull or passive read shares this signal. Losing the last reader
 	// aborts it even if the paired client stays connected.
 	const confirmed = current && query.value?.epoch === epoch && !query.value.subscription.aborted;
@@ -33,27 +42,40 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		refresh();
 	}
 	async function submit(change: QueueChange) {
-		if (!ready || !client || lock.current) return false;
+		if (!ready || !client || lock.current) return;
 		const controller = new AbortController();
 		lock.current = controller;
 		setBusy(true);
+		setRemoved(undefined);
+		setTransition(change.kind === "toggle" && !change.retry ?
+			(change.view.queue.running ? "Stopping" : "Starting") : undefined);
 		setResult(undefined);
 		const outcome = await applyChange(client, project, change, controller.signal);
-		if (controller.signal.aborted) return false;
+		if (controller.signal.aborted) return;
 		if ("item" in change) {
 			const { id, createdAt } = change.item;
-			setResult({ ...outcome, item: { id, createdAt } });
+			if (outcome.removed) setRemoved(outcome.removed);
+			else setResult({ ...outcome, item: { id, createdAt } });
 			client.invalidate();
-		} else setResult(outcome);
+		} else if (change.kind !== "toggle" || !outcome.ok) setResult(outcome);
+		if (!outcome.ok) setTransition(undefined);
 		if (outcome.unsupported) setMissing(client);
 		// Never repeat an uncertain request. Only a subsequent successful
 		// read on this connection can release the write gate.
 		lock.current = null;
 		setBusy(false);
 		afterWrite();
-		return outcome.ok;
+		return outcome.ok ? outcome : undefined;
 	}
-	return { count, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, result, busy, incompatible,
+	// Retire transient presentation with this write, including before a
+	// later editor save increments the same mutation counter.
+	useEffect(() => {
+		if (!current) return;
+		setTransition(undefined);
+		setRemoved(undefined);
+	}, [current]);
+	const switching = (busy || !reconciled && !query.error) ? transition : undefined;
+	return { count, switching, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 

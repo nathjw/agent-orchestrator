@@ -64,7 +64,7 @@ it("enforces the daemon's name, capacity, lane count and deletion constraints", 
 });
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-function fixture() {
+function fixture(initial?: string) {
 	const snapshot = structuredClone(view);
 	const project = { id: "lab", name: "River", kind: "scratch" as const, folderMissing: false, path: "", sessionPrefix: "lab" };
 	const calls: string[] = [];
@@ -83,7 +83,7 @@ function fixture() {
 	const scope = { handle: "phone", generation: "one" };
 	const client = new PairedClient(port, scope, vi.fn());
 	client.reconciled(0);
-	render(<Workspace port={port} handle={scope.handle}>
+	render(<Workspace port={port} handle={scope.handle} initial={initial}>
 		<ProjectHome host={{ handle: scope.handle, label: "Home", address: "https://test.invalid", status: "ONLINE" }}
 			client={client} warning="" data={{ ...scope, projects: [project], synced: 100 }} manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>);
@@ -109,6 +109,48 @@ it("keeps incomplete counts honest, including empty lanes, and exposes the first
 	choose("All work");
 	expect(button("Focus Field")).toBeVisible();
 	expect(writes).toEqual([]);
+});
+
+it("restores a lane draft without reopening the obsolete manager", async () => {
+	const entries = [
+		[JSON.stringify(["lab", null, null, "lanes", null, "manage"]), true],
+		[JSON.stringify(["lab", null, null, "lanes", null, "lane"]), { name: "Phone notes", limit: "3" }],
+	];
+	const { reply, writes } = fixture(JSON.stringify({ v: 1, handle: "phone", entries }));
+	await reply();
+	expect(screen.getAllByRole("dialog")).toHaveLength(1);
+	expect(screen.getByLabelText("Lane name")).toHaveValue("Phone notes");
+	expect(screen.getByLabelText("Max concurrency")).toHaveValue("3");
+	fireEvent.click(button("Close New lane"));
+	fireEvent.click(button("Discard"));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(writes).toEqual([]);
+});
+
+it("keeps partial counts honest and refuses a replacement while an empty lane menu is open", async () => {
+	const { snapshot, reply } = fixture();
+	snapshot.hasMore = true;
+	snapshot.lanes.push({ ...lane, id: "south", name: "South", maxConcurrency: 7 });
+	await reply();
+	const toggle = button("1 lane without listed work");
+	expect(toggle).toHaveAttribute("aria-expanded", "false");
+	fireEvent.click(toggle);
+	expect(toggle).toHaveAttribute("aria-expanded", "true");
+	expect(button("Focus South")).toHaveAccessibleDescription("0/7 active listed");
+	pull("queue");
+	fireEvent.click(button("South lane options"));
+	snapshot.lanes[1].createdAt = "new";
+	await reply();
+	expect(button("Edit lane")).toBeDisabled();
+	expect(button("New draft")).toBeDisabled();
+	fireEvent.click(button("Close Lane options"));
+	snapshot.items = [];
+	pull("queue");
+	await reply();
+	expect(screen.getByText("No active or pending work listed.")).toBeVisible();
+	expect(button("Focus Field")).toBeVisible();
+	expect(button("Focus South")).toBeVisible();
+	expect(screen.queryByText(/empty lane/)).toBeNull();
 });
 
 it("keeps a lane selection bound to its creation across refreshes and leaves a replacement alone", async () => {
@@ -238,6 +280,27 @@ it("keeps the queue menu usable during manual refresh and blocks it on a failed 
 	await reply({}, 403);
 	expect(stop.isConnected && !stop.hasAttribute("disabled")).toBe(false);
 	expect(calls).not.toContain("setProjectWorkQueueRunning");
+});
+
+it.each([true, false])("shows a transition until the post-write snapshot for running=%s", async running => {
+	const { snapshot, reply, writes } = fixture();
+	snapshot.queue.running = running;
+	await reply();
+	const action = running ? "Stop queue" : "Start queue";
+	const pending = running ? "Stopping" : "Starting";
+	more(action);
+	fireEvent.click(button(action));
+	const header = within(screen.getByRole("banner"));
+	expect(header.getByText(pending)).toBeVisible();
+	await reply();
+	await reply({ queue: { ...snapshot.queue, revision: 4, running: !running } }, 202);
+	expect(header.getByText(pending)).toBeVisible();
+	expect(screen.queryByText(/Queue (start|stop) requested/)).toBeNull();
+	// Another device reversed it before the phone read the project.
+	snapshot.queue.revision = 5;
+	await reply();
+	expect(header.getByText(running ? "Running" : "Stopped")).toBeVisible();
+	expect(writes).toEqual([{ revision: 3, running: !running }]);
 });
 
 it("gates duplicate stops and lost replies until a verified read, never replays on refresh", async () => {
@@ -660,6 +723,22 @@ it.each([{ createdAt: "replacement" }, { error: "Different failure" }, { depende
 		expect(calls).not.toContain("retryWorkQueueItem");
 		expect(within(screen.getByRole("region", { name: "Work item" })).getByText(/item changed. Review the latest revision/)).toBeVisible();
 	});
+
+it.each([404, 409, 504, 200])("never treats a failed or malformed delete response (%i) as success", async status => {
+	const { reply, calls } = fixture();
+	const item = { ...row, prompt: "Keep this" };
+	await reply();
+	fireEvent.click(button(/Collect samples/));
+	await reply({ item });
+	more("Delete work item");
+	fireEvent.click(button("Delete item"));
+	await reply({ item });
+	await reply();
+	await reply(status === 200 ? { ok: "true" } : { code: "WORK_ITEM_NOT_FOUND" }, status, "deleteWorkQueueItem");
+	expect(screen.queryByText("Work item deleted")).toBeNull();
+	expect(screen.getByRole("region", { name: "Work item" })).toBeVisible();
+	expect(calls.filter(op => op === "deleteWorkQueueItem")).toHaveLength(1);
+});
 
 it("never substitutes a replacement for the selected row", async () => {
 	const { reply } = fixture();
