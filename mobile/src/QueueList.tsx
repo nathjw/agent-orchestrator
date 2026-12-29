@@ -286,12 +286,14 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	}
 	function laneHeader(lane: Lane, count: number) {
 		return <div className="queue-bar" ref={lane.id === added?.id && lane.createdAt === added.createdAt ? addedHeader : undefined} data-anchor={"lane-" + lane.id}>
-			<button className="ghost" aria-label={focused ? "Show all work" : "Focus " + lane.name}
+			<button className="ghost" data-destination={JSON.stringify([focused ? "all" : "focus", lane.id, lane.createdAt])}
+				aria-label={focused ? "Show all work" : "Focus " + lane.name}
 				aria-description={laneStatus(lane, count)} onClick={() => focusLane(focused ? undefined : lane)}>
 				<span role="heading" aria-level={2}>{lane.name}</span>
 				<small className={lane.paused ? "queue-alert" : ""}>{laneStatus(lane, count)}</small>
 			</button>
-			<button className="ghost" aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
+			<button className="ghost" data-destination={JSON.stringify(["options", lane.id, lane.createdAt])}
+				aria-label={lane.name + " lane options"} onClick={() => openOptions(lane)}><MoreHorizontalIcon /></button>
 		</div>;
 	}
 	const label = state?.shutdown ? state.label : switching ?? state?.label;

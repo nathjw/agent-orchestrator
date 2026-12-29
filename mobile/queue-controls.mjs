@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
-import { coordinateTap, observeControl } from "./refresh.mjs";
+import { dispatchTouch, observeControl } from "./refresh.mjs";
 import { reach, settle } from "./screen-space.mjs";
+
+export function watchTombstones() {
+	window.tombstones = [];
+	new MutationObserver(records => {
+		for (const r of records) for (const node of r.addedNodes)
+			if (node.textContent.includes("deleted on the host")) window.tombstones.push(node.textContent);
+	}).observe(document.body, { childList: true, subtree: true });
+}
 
 export async function checkQueueControls({ page, button, before, capture, back, metrics }) {
 	const tap = name => button(name).tap();
@@ -31,12 +39,8 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 			lanes.push({ ...lanes[0], id: "lane-3", position: 3 });
 			lanes.forEach((lane, index) => Object.assign(lane, { name: "Lane " + (index + 1), maxConcurrency: 2, paused: false }));
 			items.splice(0, items.length, { ...items[1], title: "Test", draft: true });
-			window.tombstones = [];
-			new MutationObserver(records => {
-				for (const r of records) for (const node of r.addedNodes)
-					if (node.textContent.includes("deleted on the host")) window.tombstones.push(node.textContent);
-			}).observe(document.body, { childList: true, subtree: true });
 		});
+		await page.evaluate(watchTombstones);
 		await tap(/River Atlas/);
 		await tap("Menu");
 		await tap("Queue");
@@ -71,11 +75,32 @@ export async function checkQueueControls({ page, button, before, capture, back, 
 			assert.equal(await page.locator(".empty-lanes .queue-bar").count(), 3);
 			assert.equal(await page.locator("dialog").count(), 0);
 			await reach(toggle, button("Focus Lane 2"), button("Lane 2 lane options"));
-			await observeControl(button("Lane 2 lane options"));
-			await coordinateTap(page, async () => {
-				await page.evaluate(() => window.ordered("lab-0"));
-				await settle(page);
+			// Move the only card to Lane 2. Lane 1 takes its empty row mid-touch.
+			const control = n => page.locator(".empty-lanes").getByRole("button", {
+				name: width === 351 ? "Lane " + n + " lane options" : "Focus Lane " + n, exact: true,
 			});
+			await page.evaluate(() => {
+				window.holdNext("getProjectWorkQueue");
+				window.editorLab.items[0].laneId = "lane-1";
+				window.ordered("lab-0");
+			});
+			await page.waitForFunction(() => window.held.has("getProjectWorkQueue"));
+			await observeControl(control(2));
+			const down = await page.evaluate(() => window.tapPoint());
+			await dispatchTouch(page, async () => {
+				await page.evaluate(() => window.held.get("getProjectWorkQueue")());
+				await control(1).waitFor();
+				assert.ok(await control(1).evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), down));
+			});
+			await page.getByText(/That destination changed/).waitFor();
+			assert.equal(await page.locator("dialog").count(), 0);
+			assert.ok(await toggle.isVisible());
+			await page.evaluate(() => {
+				window.editorLab.items[0].laneId = "lane-0";
+				window.ordered("lab-0");
+			});
+			await control(2).waitFor();
+			await tap("Lane 2 lane options");
 			await page.getByRole("dialog").getByText("Lane 2").waitFor();
 			await reach(button("New draft"), button("Edit lane"));
 		}
