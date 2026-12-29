@@ -7,7 +7,7 @@
 .lane-fields { border: 1px solid var(--border); border-radius: .875rem; margin: 0; padding: .75rem; }
 .lane-fields { display: grid; background: var(--sidebar); gap: .75rem; }
 .master > .reading > div:has(> section.queue-list), .primary > .reading > div:has(> section.queue-list) {
-	padding: 3px clamp(13px, 3.7vw, 19px) var(--pad);
+	padding: 3px var(--list-gutter) var(--pad);
 }
 .queue-list { gap: .5rem; }
 .queue-work { container-type: inline-size; gap: 0; }
@@ -61,21 +61,25 @@
 }
 .queue-notice svg { color: var(--green); width: 1.125rem; height: 1.125rem; }
 .short .queue-notice { margin-block: .25rem; padding-block: .25rem; }
-.queue-list .queue-row {
+:is(.queue-list .queue-row, .project-task) {
 	background: var(--card); border: 1px solid transparent; border-radius: 12px;
 	gap: .5rem; padding: calc(.75 * var(--pad)) .625rem;
 }
-.queue-list .queue-row:has(+ .queue-row) { border-radius: 12px 12px 0 0; }
-.queue-list .queue-row + .queue-row { border-radius: 0 0 12px 12px; border-top-color: var(--border); }
-.queue-list .queue-row + .queue-row:has(+ .queue-row) { border-radius: 0; }
+/* Adjacent buttons form a card. A heading or a different row type starts a new one. */
+.queue-list .queue-row:has(+ .queue-row), .project-task:has(+ .project-task) {
+	border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+}
+.queue-list .queue-row + .queue-row, .project-task + .project-task {
+	border-top-left-radius: 0; border-top-right-radius: 0; border-top-color: var(--border);
+}
+:is(.queue-list .queue-row, .project-task)[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); }
 .queue-row .task-status { flex: none; max-width: 32%; font-weight: 400; text-align: right; }
-.queue-list .queue-row[aria-pressed="true"] { border-color: var(--blue); background: var(--selected); }
 .queue-copy { flex: 1; }
 .queue-copy strong { font-weight: 600; line-height: 1.375rem; }
 .queue-copy small { line-height: 1.125rem; }
 .queue-row .task-status:not(.attention, .working) { color: var(--muted-foreground); }
 .queue-lane .queue-row { padding-block: calc(.6875 * var(--pad)); gap: .5625rem; }
-.queue-lane .queue-row > svg:last-child { width: .875rem; }
+.queue-lane .queue-row > svg:last-child, .project-task > svg:last-child { width: .875rem; }
 @container (min-width: 32rem) {
 	.queue-lane .queue-row { padding-inline: .8125rem; gap: .75rem; }
 }

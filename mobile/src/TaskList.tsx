@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
-import { CheckIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { Archive, CircleAlert, CircleCheck, CirclePause, CircleX, Clock, FileText, GitMerge, GitPullRequest, LoaderCircle, MessageCircle } from "lucide-react";
+import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { type PairedClient, type Session } from "./client";
 import { duplicateTitles, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
@@ -63,6 +64,21 @@ function prCue(prs: Session["prs"], label: string, number?: number) {
 	const pr = prs[0];
 	return pr.state === "merged" ? <span className="merged">{label !== "Merged" && "Merged "}PR #{pr.number}</span> :
 		"PR #" + pr.number;
+}
+
+// Decorate the resolved row label, never a lower-priority PR or activity.
+function taskDecoration({ label, tone }: ReturnType<typeof presentation>, action: string | undefined, merged: boolean, prs: Session["prs"]) {
+	if (action || tone === "attention") return { Icon: CircleAlert, color: "attention" };
+	if (merged || label === "Merged") return { Icon: GitMerge, color: "merged" };
+	if (label === "Awaiting review" || label === "Review pending") {
+		return { Icon: prs.length ? GitPullRequest : FileText, color: "review" };
+	}
+	if (label === "Queue item cancelled") return { Icon: CircleX, color: "" };
+	if (label === "On hold") return { Icon: CirclePause, color: "" };
+	if (label === "Completed") return { Icon: CircleCheck, color: "" };
+	if (label === "Archived") return { Icon: Archive, color: "" };
+	if (tone === "working") return { Icon: LoaderCircle, color: "working" };
+	return label === "Idle" ? { Icon: MessageCircle, color: "idle" } : { Icon: Clock, color: "" };
 }
 
 function matches(row: Session, filters: Filters, status: ReturnType<typeof presentation>, request?: Entry) {
@@ -268,20 +284,21 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
 				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
 				const name = title(row);
-				const { label, tone } = status;
+				const { label } = status;
 				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);
 				const pr = prCue(row.prs, action || label, entry?.number);
 				const merged = !action && label === "Completed" && row.prs.length === 1 && row.prs[0].state === "merged";
 				const cue = pr || group || types[row.taskType] || "Chat";
-				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
+				const { Icon, color } = taskDecoration(status, action, merged, row.prs);
 				return <Fragment key={id}>
 					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
-					<button className="task-row" data-anchor={id} data-destination={entry && entryKey(entry)}
+					<button className={project ? "task-row project-task" : "task-row chat-row"} data-anchor={id} data-destination={entry && entryKey(entry)}
 						onPointerDown={event => {
 							if (grouped && event.isPrimary) setPress({ id: event.pointerId, rows });
 						}}
 						onClick={event => open(row, entry, event.currentTarget)}
 						aria-pressed={selected?.kind === "task" && selected.instance === id}>
+						{project && <Icon aria-hidden="true" className={"task-status " + color} strokeWidth={1.75} />}
 						<span className="task-copy">
 							<strong title={name}>{name}</strong>
 							<small>
@@ -292,6 +309,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 							</small>
 						</span>
 						{unread && <span className="unread" role="img" aria-label="Unread" />}
+						{project && <ChevronIcon direction="right" />}
 					</button>
 				</Fragment>;
 			})}

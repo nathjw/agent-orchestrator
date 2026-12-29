@@ -15,6 +15,7 @@ import { checkBusy } from "./busy.mjs";
 import { checkScreens } from "./screens.mjs";
 import { checkScan } from "./scan.mjs";
 import { checkMenus } from "./menus.mjs";
+import { checkTaskRows, taskRowsHost } from "./task-rows.mjs";
 import { checkNavigation } from "./navigation.mjs";
 // Production bundle and bridge envelopes. No network, device data or host writes.
 import assert from "node:assert/strict";
@@ -100,7 +101,9 @@ try {
 	const saved = process.argv.includes("--saved");
 	if (saved) await page.addInitScript(savedHost, savedSpec);
 	const editor = screens || menus || saved || drafts || management || process.argv.includes("--editor");
-	const queue = navigation || budget || editor || process.argv.includes("--queue");
+	const taskRows = mode === "--task-rows";
+	if (taskRows) await page.addInitScript(taskRowsHost);
+	const queue = taskRows || navigation || budget || editor || process.argv.includes("--queue");
 	if (queue) await page.addInitScript(queueHost, { editor, management });
 	const html = process.argv.includes("--html");
 	const routes = process.argv.includes("--html-routes");
@@ -178,6 +181,7 @@ try {
 			tasks[3].prs = [{ number: 38, state: "merged", review: "approved" }];
 			tasks[6].taskLifecycle = "on_hold";
 		}
+		window.prepareTaskRows?.(tasks);
 		if (menus) tasks[0].displayName = "Survey creek crossings and check the northern footbridge after heavy rain";
 		if (window.feedbackRows) tasks[3].taskLifecycle = "completed";
 		if (screens) {
@@ -368,7 +372,10 @@ try {
 		await page.reload();
 		await checkProjects({ page, button, back, before, capture });
 	}
-	if (gestures) {
+	if (taskRows) {
+		await checkTaskRows({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (gestures) {
 		await checkGestures({ page, button, before, capture, back, metrics });
 		assert.deepEqual(errors, []);
 	} else if (large) {
