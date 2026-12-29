@@ -384,6 +384,7 @@ it.each(["fresh", "retry", "edited"])("keeps the reopened draft after a permissi
 	await screen.findByText("First reply");
 	text("Check the crossing");
 	if (prior) {
+		await waitFor(() => expect(button("Send message")).toBeEnabled());
 		fireEvent.click(button("Send message"));
 		await waitFor(() => expect(calls).toHaveLength(1));
 		await act(async () => calls[0].respond(504, {}));

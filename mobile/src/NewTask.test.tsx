@@ -1010,6 +1010,7 @@ it("retries the identical policy after restoring the switches in reverse order a
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
 	fireEvent.click(reviewSwitch());
 	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(button("Review retry")).toBeEnabled());
 	fireEvent.click(button("Review retry"));
 	await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
 	fireEvent.click(button("Retry identical request"));
