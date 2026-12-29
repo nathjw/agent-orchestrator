@@ -325,29 +325,36 @@ it.each([
 	{ change: "the hinge clears before the reply grows", chat: 346, work: 0, replyGrowth: 24, workGrowth: 0 },
 	{ change: "Writing moves inline before the reply grows", chat: 403, work: 33, replyGrowth: 24, workGrowth: 0 },
 	{ change: "the hinge clears before Writing moves below chat", chat: 346, work: 0, replyGrowth: 0, workGrowth: 33 },
-])("keeps following when $change", ({ chat, work, replyGrowth, workGrowth }) => {
+	{ change: "a short transcript temporarily fits", chat: 346, work: 0, replyGrowth: 24, workGrowth: 0, transcript: 330 },
+	{ change: "both rows consume all the space released by the hinge", chat: 346, work: 0, replyGrowth: 24, workGrowth: 33 },
+])("keeps following when $change", async ({ chat, work, replyGrowth, workGrowth, transcript }) => {
 	const size = { chat, work, reply: 60 };
-	const pane = renderConversation(size);
-	let scrollTop = pane.scrollHeight - pane.clientHeight;
+	const pane = renderConversation(size, transcript);
+	const bottom = () => Math.max(0, pane.scrollHeight - pane.clientHeight);
+	let scrollTop = bottom();
 	Object.defineProperty(pane, "scrollTop", {
 		get: () => scrollTop,
-		set: value => { scrollTop = Math.min(value, pane.scrollHeight - pane.clientHeight); },
+		set: value => { scrollTop = Math.max(0, Math.min(value, bottom())); },
 	});
 	// Chromium clamps to the bottom of the taller pane. The reply or
 	// Writing row then takes space before the scroll event arrives.
 	size.chat = 403;
 	size.work = 0;
-	pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+	pane.scrollTop = scrollTop;
 	size.reply += replyGrowth;
 	size.work += workGrowth;
 	fireEvent.scroll(pane);
-	expect(pane.scrollTop).toBe(pane.scrollHeight - pane.clientHeight);
+	expect(pane.scrollTop).toBe(bottom());
+	Object.defineProperty(pane, "scrollHeight", { value: pane.scrollHeight + 48 });
+	await act(async () => { pane.firstElementChild!.append("Next message"); });
+	expect(pane.scrollTop).toBe(bottom());
 	expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
 });
 
 it.each([
 	[400, 300, 0],
 	[880, 845, 24],
+	[900, 845, 33],
 ])("keeps a history scroll from %i to %i when Writing moves inline", async (from, to, replyGrowth) => {
 	const size = { chat: 403, work: 33, reply: 60 };
 	const pane = renderConversation(size);

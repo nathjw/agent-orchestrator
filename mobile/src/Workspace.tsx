@@ -672,21 +672,23 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			if (!chat) return false;
 			const temporaryHeight = pane.clientHeight + Math.max(0, replyHeight() - previousReplyHeight)
 				+ Math.max(0, workHeight() - previousWorkHeight);
-			return temporaryHeight > height + 1 && Math.abs(pane.scrollHeight - temporaryHeight - pane.scrollTop) <= 1;
+			const temporaryBottom = Math.max(0, pane.scrollHeight - temporaryHeight);
+			return temporaryHeight > height + 1 && Math.abs(temporaryBottom - pane.scrollTop) <= 1;
 		}
 		function save() {
 			if (!pane.clientHeight || pane.scrollTop === lastTop) return;
 			// A fold or keyboard resize can clamp Chat to a temporary bottom
 			// before ResizeObserver runs. When only the reply shrinks, scrolling
 			// past the new bottom into history is a deliberate reading action.
-			if (width !== pane.clientWidth || height !== pane.clientHeight) {
-				const reflow = follow && (width !== pane.clientWidth || viewportHeight !== window.innerHeight);
-				const clamped = lastTop !== undefined && pane.scrollTop < lastTop &&
-					(pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1 || atTemporaryBottom());
-				if (reflow || clamped) {
-					restore();
-					return;
-				}
+			const resized = width !== pane.clientWidth || height !== pane.clientHeight;
+			const reflow = resized && follow && (width !== pane.clientWidth || viewportHeight !== window.innerHeight);
+			// The reply and Writing row can consume all the space released
+			// by a fold, leaving the final pane at its original height.
+			const clamped = lastTop !== undefined && pane.scrollTop < lastTop &&
+				((resized && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1) || atTemporaryBottom());
+			if (reflow || clamped) {
+				restore();
+				return;
 			}
 			lastTop = pane.scrollTop;
 			if (follow) {
