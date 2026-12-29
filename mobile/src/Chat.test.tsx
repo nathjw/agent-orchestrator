@@ -806,6 +806,68 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	expect(calls).toHaveLength(1);
 });
 
+it.each(["refresh", "restore"])("retires only settled receipts under collapsed steps on %s", async update => {
+	const { view, calls, state, connect } = pending();
+	const request = state.chat.activities[0];
+	const approval = { ...request, id: "second", sequence: 3, requestId: "permit", activityKind: "approval" as const, detail: permission };
+	state.chat.activities.push(approval);
+	state.chat.latestSequence = 3;
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("Choose answer");
+	answer();
+	fireEvent.click(button("Send answer"));
+	await waitFor(() => expect(calls[0]?.op).toBe("resolveSessionConversationInput"));
+	await act(async () => calls[0].respond(504, {}));
+	fireEvent.click(button("Allow once"));
+	fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
+	await waitFor(() => expect(calls[1]?.op).toBe("resolveSessionConversationApproval"));
+	await act(async () => calls[1].respond(504, {}));
+	const receipts = () => JSON.parse(state.saved).entries.flatMap(([key]: [string]) => {
+		if (!key.startsWith("[")) return [];
+		const [, , , form, version] = JSON.parse(key);
+		return form === "receipt" ? [version] : [];
+	});
+	expect(receipts()).toEqual(["first", "second"]);
+	request.status = "resolved";
+	request.revision++;
+	let next = client;
+	if (update === "restore") {
+		act(() => client.close());
+		app.unmount();
+		next = connect();
+		render(view(next));
+	} else act(() => client.invalidate());
+	expect(await screen.findByRole("button", { name: /^1 step.*Question · Resolved/ })).toHaveAttribute("aria-expanded", "false");
+	expect(receipts()).toEqual(["second"]);
+	expect(button("Allow once")).toBeDisabled();
+	expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
+	approval.status = "resolved";
+	approval.revision++;
+	act(() => next.invalidate());
+	expect(await screen.findByRole("button", { name: /^2 steps/ })).toHaveAttribute("aria-expanded", "false");
+	expect(receipts()).toEqual([]);
+	expect(calls).toHaveLength(2);
+});
+
+it("bounds restored answer disclosures without losing the open question or its draft", async () => {
+	const { view, state, connect } = pending();
+	const entries = Array.from({ length: 600 }, (_, i) => [
+		JSON.stringify(["park", "lead", "agent", "questions", "earlier-" + i, "answerOpen"]), true,
+	]);
+	state.saved = JSON.stringify({ v: 1, handle: "test", entries });
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByText("Choose answer"));
+	fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "Keep this draft" } });
+	await waitFor(() => expect(JSON.stringify(phone.get("test"))).toContain("Keep this draft"));
+	expect(state.saved).not.toContain("earlier-0");
+	expect(state.saved.length).toBeLessThan(workspaceLimit / 3);
+	app.unmount();
+	render(view(client));
+	expect(await screen.findByLabelText("Instructions")).toHaveValue("Keep this draft");
+});
+
 it.each(["cancel", "decline"])("keeps a resolved question's %s action without answer content", async action => {
 	const { state, view, connect } = pending();
 	Object.assign(state.chat.activities[0], { status: "resolved", detail: { ...form, action } });

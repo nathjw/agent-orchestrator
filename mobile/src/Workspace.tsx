@@ -25,6 +25,7 @@ function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
+	if (form === "questions" && field === "answerOpen") return "disclosure";
 	if (form === "chat/reply" && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
@@ -207,7 +208,11 @@ export function useActivityMarks(project: string) {
 
 export function useClearView() {
 	const store = useStore();
-	return (scope: Scope, name: string) => store.set(key(scope, name), undefined);
+	return <T,>(scope: Scope, name: string, matches?: (value: T) => boolean) => {
+		const id = key(scope, name);
+		const value = store.get(id);
+		if (value !== undefined && (!matches || matches(value as T))) store.set(id, undefined);
+	};
 }
 
 export function useCommitView<T>(scope: Scope, name: string) {

@@ -5,7 +5,7 @@ import { acceptsMessages, activeTurn, chatWrite, checkDestination, identity, rea
 import { agent, instance, title } from "./discovery";
 import { permission, question, string, validate, type Answer, type Answers, type Field } from "./interaction";
 import { Sheet } from "./Surface";
-import { useCommitView, useFieldFocus, useView, type Scope } from "./Workspace";
+import { useClearView, useCommitView, useFieldFocus, useView, type Scope } from "./Workspace";
 
 interface Draft {
 	values: Answers;
@@ -13,14 +13,35 @@ interface Draft {
 	selection?: [number, number];
 }
 type Drafts = Record<string, Draft>;
+type Receipt = { key: string; text: string };
+
+function receiptScope(lead: Session, row: Session, item: Activity) {
+	return { project: row.projectId ?? "", instance: instance(lead), agent: instance(row), form: "receipt", version: item.id };
+}
 
 export function requestKey(chat: Conversation, item: Activity) {
 	return JSON.stringify([identity(chat), item.turnId, item.activityKind, item.id, item.requestId, item.revision]);
 }
 
-export function useAnswers(lead: Session, row: Session, chat: Conversation) {
+export function useAnswers(lead: Session, row: Session, chat: Conversation, verified: boolean) {
 	const scope = { project: lead.projectId ?? "", instance: instance(lead), agent: instance(row), form: "questions" };
 	const [drafts, save, latest] = useView<Drafts>(scope, "answers", {});
+	const clear = useClearView();
+	// A settled request can be inside a closed step group on the first read.
+	// Resolution advances the revision. A missing page never proves settlement.
+	useEffect(() => {
+		if (!verified) return;
+		for (const item of chat.activities) {
+			if (item.activityKind !== "user_input" && item.activityKind !== "approval" ||
+				!["resolved", "completed", "failed", "cancelled"].includes(item.status)) continue;
+			clear<Receipt>(receiptScope(lead, row, item), "status", saved => {
+				let revision: number;
+				try { revision = JSON.parse(saved.key)[5]; } catch { return false; }
+				return Number.isSafeInteger(revision) && revision <= item.revision &&
+					saved.key === requestKey(chat, { ...item, revision });
+			});
+		}
+	}, [chat, verified]);
 	const pending = new Set(chat.activities.filter(a => a.status === "pending").map(a => requestKey(chat, a)));
 	function update(key: string, draft?: Draft) {
 		const next = { ...latest() };
@@ -113,11 +134,13 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const [review, setReview] = useState<{ id?: string; client: PairedClient; detail: string; answer?: Answers }>();
 	const [error, report] = useState("");
 	const [busy, setBusy] = useState(false);
-	const receiptScope = { project: scope.project, instance: instance(lead), agent: scope.instance, form: "receipt", version: item.id };
-	const [saved, saveReceipt] = useView<{ key: string; text: string } | undefined>(receiptScope, "status", undefined);
-	const commit = useCommitView<NonNullable<typeof saved>>(receiptScope, "status");
+	const status = receiptScope(lead, row, item);
+	const [saved, saveReceipt, latestReceipt] = useView<Receipt | undefined>(status, "status", undefined);
+	const commit = useCommitView<Receipt>(status, "status");
 	const receipt = saved?.key === key ? saved.text : undefined;
-	const setReceipt = (text?: string) => saveReceipt(text ? { key, text } : undefined);
+	function setReceipt(text?: string) {
+		if (latestReceipt()?.key === key) saveReceipt(text ? { key, text } : undefined);
+	}
 	const attempt = useRef<AbortController | undefined>(undefined);
 	const pending = item.status === "pending";
 	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
@@ -132,8 +155,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		// A first tap can arrive before the mount effect runs. Only discard
 		// the review this render actually saw become invalid.
 		if (review && !decision && !answer) setReview(current => current === review ? undefined : current);
-		if (!pending && saved) setReceipt(undefined);
-	}, [review, decision?.id, answer, pending, saved]);
+	}, [review, decision?.id, answer]);
 	const context = <small>{title(lead)} · {lead.id}{row.taskParentId ? <><br />Child · {agent(row)} · {title(row)} · {row.id}</> :
 		" · " + agent(row)}</small>;
 	const evidence = access?.input && <pre tabIndex={0}>{JSON.stringify(access.input, null, 2)}</pre>;

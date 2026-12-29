@@ -233,7 +233,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
-	const answers = useAnswers(lead, row, chat);
+	const answers = useAnswers(lead, row, chat, !stale);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
 	const { rows, times, runs, save } = useTimeline(chat, queue.hidden, view, clock, client, messageId);
