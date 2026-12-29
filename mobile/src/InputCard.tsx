@@ -14,7 +14,7 @@ interface Draft {
 	selection?: [number, number];
 }
 type Drafts = Record<string, Draft>;
-type Receipt = { key: string; text: string };
+type Receipt = { key: string; text: string; unconfirmed?: boolean };
 
 function receiptScope(lead: Session, row: Session, item: Activity, owner?: string) {
 	return { project: row.projectId ?? "", instance: instance(lead), agent: owner ?? instance(row), form: "receipt", version: item.id };
@@ -198,7 +198,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		try {
 			const target = { requestId: item.requestId, expected: {
 				conversationId: chat.conversationId, activityId: item.id, revision: item.revision } };
-			await commit({ key, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
+			await commit({ key, unconfirmed: true, text: "Receipt unconfirmed. Check the current request before trying again." }, controller.signal);
 			await chatWrite(client, scope, lead, controller.signal, guard, "request", async checked => {
 				const fresh = await checkDestination(client, scope, controller.signal, chat, lead);
 				// Queued messages can push the blocked turn's request out of the live page.

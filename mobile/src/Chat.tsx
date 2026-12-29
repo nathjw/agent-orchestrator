@@ -40,6 +40,8 @@ interface Props {
 	lead: Session;
 	conversationId?: string;
 	messageId?: string;
+	requestKind?: "user_input" | "approval";
+	withdrawn?: boolean;
 	turnId?: string;
 	nav: Navigation;
 	stale: boolean;
@@ -336,6 +338,10 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				</button>
 			</article>;
 		}
+		// Inbox can confirm a Desktop resolution before this page catches up.
+		// Keep the anchor, but retire even an open confirmation for this pin.
+		if (props.withdrawn && item.id === messageId && item.status === "pending")
+			return <article data-anchor={item.id} role="status">This request is no longer open.</article>;
 		const decision = ["user_input", "approval"].includes(item.activityKind);
 		return <article data-anchor={item.id} data-sequence={item.sequence}>
 			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small>
@@ -426,7 +432,11 @@ export function Chat(props: Props) {
 	const changed = props.conversationId && chat && props.conversationId !== chat.conversationId;
 	const missing = chat && (messageId ? ![...chat.messages, ...chat.activities].some(item =>
 		item.id === messageId && (!turnId || item.turnId === turnId)) : !!turnId);
-	const earlier = !changed && chat?.hasMoreBefore && <>
+	const replaced = props.requestKind && chat && !missing &&
+		!chat.activities.some(item => item.id === messageId && item.activityKind === props.requestKind);
+	const unavailable = changed ? "The linked conversation is no longer available." :
+		replaced ? "This request has changed. Go back to choose again." : undefined;
+	const earlier = !unavailable && chat?.hasMoreBefore && <>
 		<button className={missing ? undefined : "ghost earlier"} data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
 			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>
 		{query.pageError && <small role="alert">This page is too large for the phone. Tap Earlier messages to retry.</small>}
@@ -438,12 +448,11 @@ export function Chat(props: Props) {
 			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
 		{query.error && !terminal && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
 		{(query.error || absent) && !chat && props.recovery}
-		{(!chat || changed || missing) && <Pull name="conversation" read={read} />}
+		{(!chat || unavailable || missing) && <Pull name="conversation" read={read} />}
 		{chat && <>
 			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
-			{changed || missing ? <section className="missing-target">
-				<p role="status">{changed ? "The linked conversation is no longer available." :
-					(messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
+			{unavailable || missing ? <section className="missing-target">
+				<p role="status">{unavailable ?? (messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
 			</section> : <Thread earlier={earlier} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}

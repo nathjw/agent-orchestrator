@@ -106,6 +106,23 @@ class ViewStore {
 		}
 	}
 
+	// Only consult local receipts when a complete host list would otherwise
+	// claim there is nothing to check. A read never settles a phone receipt.
+	unconfirmed(project: string, instances?: Set<string>) {
+		for (const [id, value] of this.values) {
+			if (!value || !id.startsWith("[") || !(id.endsWith('"uncertain"]') || id.endsWith('"status"]'))) continue;
+			const [owner, instance, , form, , field] = JSON.parse(id);
+			if (owner !== project || instances && !instances.has(instance)) continue;
+			if (form === "task-controls" && field === "uncertain") return true;
+			if (form === "receipt" && field === "status") {
+				// Earlier v1 checkpoints distinguished pending and accepted receipts only by text.
+				const receipt = value as { unconfirmed?: boolean; text?: string };
+				if (receipt.unconfirmed ?? receipt.text === "Receipt unconfirmed. Check the current request before trying again.") return true;
+			}
+		}
+		return false;
+	}
+
 	private snapshot() {
 		const encode = (entries: [string, unknown][]) => JSON.stringify({ v: 1, handle: this.handle, entries });
 		const full = encode([...this.values]);
@@ -196,6 +213,11 @@ export function useView<T>(scope: Scope, name: string, fallback: T) {
 	const saved = useSyncExternalStore(store.subscribe, () => store.get(id));
 	return [saved === undefined ? fallback : saved as T, (value: T | undefined) => store.set(id, value),
 		() => (store.get(id) as T | undefined) ?? fallback] as const;
+}
+
+export function useUnconfirmedReceipt(project: string | undefined, instances?: Set<string>) {
+	const store = useStore();
+	return useSyncExternalStore(store.subscribe, () => project !== undefined && store.unconfirmed(project, instances));
 }
 
 export function useActivityMarks(project: string) {

@@ -7,7 +7,8 @@ import { useOpenComparison } from "./Changes";
 import type { PairedClient } from "./client";
 import { destination, entryKey, inboxCount, labels, markRead, nextStep, readKey, useInbox, type Entry, type InboxQuery } from "./inboxModel";
 import type { Navigation, Route } from "./Shell";
-import { ReadingPane, useActivityMarks, useView } from "./Workspace";
+import { ReadingPane, useActivityMarks, useUnconfirmedReceipt, useView } from "./Workspace";
+import { useQueue } from "./useQueue";
 import { QueryState } from "./TaskList";
 
 function LastSync({ synced, stale }: { synced: number; stale: boolean }) {
@@ -50,7 +51,9 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 	const events = updates.value?.rows ?? [];
 	const query = activity ? updates : attention;
 	const rows = activity ? events : requests;
-	const incomplete = query.stale || !!query.value?.more;
+	const queue = useQueue();
+	const empty = query.complete && !rows.length;
+	const receipt = useUnconfirmedReceipt(!activity && empty ? project : undefined);
 	const unseen = events.filter(unread).length;
 	const needsLabel = "Needs you · " + inboxCount(attention, requests.length);
 	const activityLabel = "Activity · " + inboxCount(updates, unseen) + " unread";
@@ -84,7 +87,8 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 			{!client && <p>Offline · Reconnect to check what’s still open.</p>}
 			{query.error && client && !query.error.unsupported && <button className="ghost" onClick={query.refreshIfIdle}>Retry</button>}
 			{!rows.length && query.value?.more && <p>No matches on these pages. Load more to check further.</p>}
-			{query.value && !rows.length && !incomplete && !query.loading && <section className="inbox-empty">
+			{receipt && <p role="status">Receipt unconfirmed. Check the task on this phone.</p>}
+			{empty && !receipt && (activity || !queue?.busy) && <section className="inbox-empty">
 				<h2>{activity ? "No recent activity" : "All caught up"}</h2>
 				{!activity && <p>No open requests in this project.</p>}
 			</section>}

@@ -1,4 +1,4 @@
-import { header, menu, pull } from "./test/navigation";
+import { choose, header, menu, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -15,12 +15,12 @@ const gate: Entry = { project: "same", task: "lead", agent: "lead", created: tim
 const result: Entry = { ...gate, kind: "planning", run: undefined, evidence: undefined, ref: "delivery", title: "Review report" };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[] = []) {
+function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[] = [], sessions: object[] = []) {
 	const scope = { handle, generation: handle + "-connection" };
 	const host = { handle, label: handle, address: "https://lab.invalid", status: "ONLINE" as const };
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
 	const calls: string[] = [];
-	const attention = { hasMore: false, status: 200 };
+	const attention = { hasMore: false, status: 200, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
@@ -30,9 +30,13 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 		const body = op === "getInbox" ? args.view === "activity" ?
 			{ entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
 			{ entries, hasMore: attention.hasMore } :
-			op === "listSessions" ? { sessions: [] } : { groups: [] };
+			op === "getProjectWorkQueue" ? { queue: { projectId: "same", running: true, revision: 1 }, items: [], lanes: [], hasMore: false } :
+			op === "listSessions" ? { sessions } : { groups: [] };
 		const status = op === "getInbox" && args.view === "attention" ? attention.status : 200;
-		queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, status, body }) })));
+		const data = JSON.stringify({ ...request, status, body });
+		const send = () => port.onmessage?.(new MessageEvent("message", { data }));
+		if (op === "getInbox" && args.view === "attention" && attention.hold) attention.release = send;
+		else queueMicrotask(send);
 	} };
 	const client = new PairedClient(port, scope, vi.fn());
 	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={port}>
@@ -306,4 +310,68 @@ it("separates late notices from cold landing and keeps revisions, projects and r
 	expect(screen.queryByText("Launch failed")).toBeNull();
 	old.client.close();
 	mixed.client.close();
+});
+
+it("holds the same empty Inbox through refresh, then retires it on failure, partial data or a new request", async () => {
+	const entries = [{ ...gate, project: "other" }];
+	const home = fixture("Home", entries);
+	render(home.view());
+	await screen.findByText("Check design");
+	// Move the request out of the current project, retaining the project link.
+	entries[0].project = "same";
+	pull("Inbox");
+	const empty = await screen.findByText("All caught up");
+	const link = button("same · 1 open");
+	link.focus();
+	home.attention.hold = true;
+	const start = home.calls.length;
+	pull("Inbox");
+	expect(empty).toBeVisible();
+	expect(screen.getByText("No open requests in this project.")).toBeVisible();
+	expect(link).toHaveFocus();
+	await act(async () => home.attention.release());
+	expect(empty).toBeVisible();
+	expect(link).toHaveFocus();
+	expect(home.calls.slice(start)).toEqual(["getInbox", "getInbox"]);
+	home.attention.status = 503;
+	pull("Inbox");
+	expect(empty).toBeVisible();
+	await act(async () => home.attention.release());
+	expect(empty).not.toBeInTheDocument();
+	home.attention.status = 200;
+	home.attention.hasMore = true;
+	fireEvent.click(button("Retry"));
+	expect(screen.queryByText("All caught up")).toBeNull();
+	await act(async () => home.attention.release());
+	expect(screen.queryByText("All caught up")).toBeNull();
+	home.attention.hasMore = false;
+	entries.push({ ...gate, project: "other" });
+	fireEvent.click(button(/Load more requests/));
+	await act(async () => home.attention.release());
+	await act(async () => home.attention.release());
+	expect(button(/Check design/)).toBeVisible();
+	expect(button(/^Choose view/)).toHaveTextContent("Needs you · 1");
+	home.client.close();
+});
+
+it.each([
+	{ name: "pending", receipt: { unconfirmed: true }, pending: true },
+	{ name: "legacy pending", receipt: { key: "one", text: "Receipt unconfirmed. Check the current request before trying again." }, pending: true },
+	{ name: "legacy accepted", receipt: { key: "one", text: "Host accepted your response. Refreshing…" }, pending: false },
+])("restores a $name phone receipt in Tasks and Inbox", async ({ receipt, pending }) => {
+	const lead = JSON.stringify(["lead", time]);
+	const key = JSON.stringify(["same", lead, lead, "receipt", "question", "status"]);
+	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [[key, receipt]] });
+	const home = fixture("Home", [], saved, [], [{ id: "lead", projectId: "same", kind: "worker", displayName: "Survey",
+		statusReadiness: "ready", status: "idle", prs: [], createdAt: time, updatedAt: time }]);
+	render(home.view());
+	await screen.findByText("Survey");
+	choose("Needs you");
+	expect(await screen.findByText(pending ? /Receipt unconfirmed/ : "You’re all caught up")).toBeVisible();
+	expect(!!screen.queryByRole("button", { name: "All tasks" })).toBe(!pending);
+	menu(/^Inbox/);
+	expect(await screen.findByText(pending ? /Receipt unconfirmed/ : "All caught up")).toBeVisible();
+	await act(async () => pull("Inbox"));
+	expect(!!screen.queryByText("All caught up")).toBe(!pending);
+	home.client.close();
 });

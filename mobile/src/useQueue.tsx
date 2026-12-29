@@ -14,13 +14,16 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	const [missing, setMissing] = useState<PairedClient>();
 	const [readers, count] = useState(0);
 	const query = useLive(project && readers ? client : undefined, project, "queue", async (api, signal) => ({
-		view: await readQueue(api, project, signal), mutation, epoch,
+		view: await readQueue(api, project, signal), mutation, epoch, subscription: signal,
 	}), { projectEventsOnly: true, epoch });
 	const view = query.value?.view;
 	const state = useMemo(() => view && queueState(view), [view]);
 	const incompatible = !!client && client === missing || !!query.error?.unsupported;
-	const ready = useWriteState(client) === "ready" && !incompatible && !busy && query.verified &&
-		query.value?.mutation === mutation;
+	const current = !busy && query.verified && query.value?.mutation === mutation;
+	// A pull or passive read shares this signal. Losing the last reader
+	// aborts it even if the paired client stays connected.
+	const confirmed = current && query.value?.epoch === epoch && !query.value.subscription.aborted;
+	const ready = useWriteState(client) === "ready" && !incompatible && current;
 	useEffect(() => () => lock.current?.abort(), []);
 	function refresh() {
 		advance(n => n + 1);
@@ -50,7 +53,7 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		afterWrite();
 		return outcome.ok;
 	}
-	return { count, epoch, mutation, project, client, query, view, state, ready, refresh, afterWrite, submit, result, busy, incompatible,
+	return { count, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 
@@ -60,8 +63,8 @@ export function QueueProvider({ project, client, children, observe }: {
 }) {
 	const queue = useProjectQueue(project, client);
 	useEffect(() => {
-		if (queue.query.verified && queue.view) observe(queue.view.items);
-	}, [queue.query.verified, queue.view, observe]);
+		if (queue.confirmed && queue.view) observe(queue.view.items);
+	}, [queue.confirmed, queue.view, observe]);
 	return <Context.Provider value={queue}>{children}</Context.Provider>;
 }
 

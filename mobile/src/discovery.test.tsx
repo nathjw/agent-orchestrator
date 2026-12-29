@@ -2025,3 +2025,100 @@ it.each([
 	expect(button(/Site plan/)).toBeVisible();
 	client.close();
 });
+
+const requestAgent = { ...task, id: "helper", createdAt: "2026-01-02T00:00:00Z", taskParentId: task.id };
+const question = { task: task.id, created: task.createdAt, agent: requestAgent.id, agentCreated: requestAgent.createdAt,
+	chat: true, project: task.projectId, title: task.displayName, kind: "user_input", ref: "crossing" };
+const permission = { ...question, agent: task.id, agentCreated: task.createdAt, kind: "approval", ref: "verify" };
+
+async function requestsInTasks(entries: object[]) {
+	const home = paired();
+	home.client.reconciled(0);
+	home.inbox.manual = true;
+	render(home.view());
+	fireEvent.click(button(/Atlas/));
+	await home.respond("listTaskGroups", { groups: [] });
+	await home.respond("listSessions", { sessions: [task] });
+	await home.respond("getInbox", { entries, hasMore: false });
+	return home;
+}
+
+it.each([question, permission])("pins the first $kind in Tasks to its actual owner and earlier activity", async request => {
+	const home = await requestsInTasks([{ ...request, created: requestAgent.createdAt }, { ...request, project: "other" },
+		request, request === question ? permission : question]);
+	const opener = button(request === question ? /Answer question/ : /Review tool request/);
+	fireEvent.click(opener);
+	await home.respond("getSession", { session: task });
+	await home.respond("listTaskAgents", { agents: [requestAgent] });
+	const conversation = { sessionId: request.agent, mode: "chat", conversationId: "branch", controller: "busy",
+		turns: [{ id: "turn", state: "running" }], messages: [], activities: [] };
+	await home.respond("getSessionConversation", { ...conversation, oldestSequence: 10, latestSequence: 10,
+		hasMoreBefore: true, messages: [{ id: "latest", kind: "message", role: "assistant", text: "Latest update", sequence: 10 }] });
+	expect(home.calls.filter(c => c.op === "getSessionConversation").map(c => c.args)).toEqual([
+		{ sessionId: request.agent, limit: 12 }, { sessionId: request.agent, limit: 12, beforeSequence: 10 },
+	]);
+	await home.respond("getSessionConversation", { ...conversation, oldestSequence: 9, latestSequence: 9, activities: [
+		{ kind: "activity", activityKind: request.kind, id: request.ref, requestId: "one", turnId: "turn", status: "pending",
+			revision: 1, sequence: 9, summary: "Pinned decision" },
+	] });
+	expect(screen.getByText("Pinned decision").closest("[data-anchor]")).toHaveAttribute("data-anchor", request.ref);
+	expect(opener).toHaveAttribute("aria-pressed", "true");
+	back();
+	expect(opener).toHaveFocus();
+	expect(home.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+	home.client.close();
+});
+
+it.each(["removed", "reused", "other parent"])("refuses the %s child instead of opening a different chat", async reason => {
+	const home = await requestsInTasks([question]);
+	fireEvent.click(button(/Answer question/));
+	await home.respond("getSession", { session: task });
+	await home.respond("listTaskAgents", { agents: reason === "removed" ? [] : [
+		reason === "reused" ? { ...requestAgent, createdAt: task.createdAt } : { ...requestAgent, taskParentId: "other" },
+	] });
+	expect(screen.getByText(/task or agent is no longer available/)).toBeVisible();
+	expect(home.calls.some(c => c.op.includes("Conversation"))).toBe(false);
+	home.client.close();
+});
+
+it.each(["failed", "partial", "wrong kind"])("retires the action when Inbox and Chat disagree (%s)", async reason => {
+	vi.useFakeTimers();
+	const home = await requestsInTasks([permission]);
+	fireEvent.click(button(/Review tool request/));
+	await home.respond("getSession", { session: task });
+	await home.respond("listTaskAgents", { agents: [] });
+	await home.respond("getSessionConversation", { sessionId: task.id, mode: "chat", conversationId: "main", controller: "busy",
+		turns: [{ id: "turn", state: "running" }], messages: [], latestSequence: 2, oldestSequence: 2, activities: [
+			{ kind: "activity", activityKind: reason === "wrong kind" ? "user_input" : "approval", id: permission.ref,
+				requestId: "req", turnId: "turn", status: "pending", revision: 1, sequence: 2, summary: "Review survey", detail: {
+					commandScopeComplete: true, method: "item/commandExecution/requestApproval", rawCommand: "make check", cwd: "/lab",
+					decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }],
+				} },
+		] });
+	if (reason !== "wrong kind") {
+		fireEvent.click(button("Allow once"));
+		expect(screen.getByRole("dialog")).toBeVisible();
+		async function refresh(seq: number) {
+			home.client.invalidate({ seq: String(seq), projectId: "other", sessionId: "worker", type: "session_updated" });
+			await act(() => vi.advanceTimersByTimeAsync(600));
+			expect(home.calls.filter(c => c.op === "getInbox")).toHaveLength(seq + 1);
+		}
+		await refresh(1);
+		await home.respond("getInbox", { entries: [], hasMore: false });
+		expect(screen.getByText(/request is no longer open/)).toBeVisible();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		// Leave the next busy Chat read pending while the host index refreshes.
+		await refresh(2);
+		expect(home.calls.filter(c => c.op === "getSessionConversation")).toHaveLength(2);
+		await home.respond("getInbox", { entries: [{ ...permission, ref: "other" }], hasMore: true }, reason === "failed" ? 503 : 200);
+		expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+		expect(screen.getByText(/request is no longer open/)).toBeVisible();
+		await refresh(3);
+		await home.respond("getInbox", { entries: [permission], hasMore: true });
+		expect(button("Allow once")).toBeEnabled();
+	} else expect(screen.getByText(/request has changed/)).toBeVisible();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	if (reason === "wrong kind") expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+	expect(home.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
+	home.client.close();
+});

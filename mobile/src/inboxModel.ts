@@ -73,6 +73,7 @@ export function destination(e: Entry): Detail | undefined {
 		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Details";
 	return { kind: "task", sessionId: e.task, instance: JSON.stringify([e.task, e.created]), agent: e.agent,
 		agentInstance: e.agent !== e.task || e.agentCreated !== e.created ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
+		request: !e.status && (e.kind === "user_input" || e.kind === "approval") ? { kind: e.kind, key: entryKey(e) } : undefined,
 		messageId: ["user_input", "approval", "automation"].includes(e.kind) ? e.ref : undefined,
 		runId: e.run, gateRevision: gate ? e.revision : undefined, stepId: gate ? e.ref : undefined, evidence: e.evidence,
 		result: e.kind === "planning" ? { id: e.ref, revision: e.revision! } : undefined };
@@ -89,7 +90,10 @@ function valid(entry: Entry, activity: boolean, project: string) {
 		!Number.isSafeInteger(entry.revision) || entry.revision! < 1)) return false;
 	if (["gate", "inspection"].includes(entry.kind) && (!entry.run || !entry.evidence || !entry.revision)) return false;
 	if (entry.kind === "planning" && !entry.revision) return false;
-	if (["approval", "user_input"].includes(entry.kind) && !entry.chat) return false;
+	if (entry.kind === "approval" || entry.kind === "user_input") {
+		const pin = destination(entry);
+		return pin?.kind === "task" && pin.tab === "Chat" && !!pin.messageId;
+	}
 	if (["merge", "review"].includes(entry.kind) && (!entry.prUrl || !entry.number)) return false;
 	return !!destination(entry);
 }
@@ -157,13 +161,14 @@ export function useInbox(client?: PairedClient, project?: string) {
 		set(to);
 		query.refreshIfIdle();
 	}
-	// A later window has a partial count, but its individual requests can
-	// still be current. Keep cached rows in Inbox without applying them to Tasks.
+	// A passive read retains the verified window. A later or partial window
+	// can prove a request exists, but cannot prove its absence.
 	const current = query.verified;
+	const complete = current && first === 1 && !paging && query.value?.more === false;
 	const value = !activity && query.value && resolved && (!handle || resolved.handle === handle) ?
 		{ ...query.value, rows: query.value.rows.filter(e => e.kind !== "item" || !e.item || !e.created || !e.revision ||
 			(resolved.items.get(itemKey(e.project, e.item, e.created)) ?? 0) < e.revision) } : query.value;
-	return { ...query, value, observeQueue, paging, currentRows: current ? value?.rows : undefined, stale: !current || first > 1,
+	return { ...query, value, observeQueue, paging, complete, currentRows: current ? value?.rows : undefined, stale: !current || first > 1,
 		previous: first > 1 ? () => move(first - 1) : undefined, more: () => { if (query.value?.more) move(query.value.pages + 1); } };
 }
 

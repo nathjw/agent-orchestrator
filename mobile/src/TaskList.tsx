@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useState } from "react";
 import { CheckIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { type PairedClient, type Session } from "./client";
 import { duplicateTitles, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
-import { ReadingPane, useView } from "./Workspace";
-import { labels, type Entry, type InboxQuery } from "./inboxModel";
+import { ReadingPane, useUnconfirmedReceipt, useView } from "./Workspace";
+import { destination, entryKey, labels, type Entry, type InboxQuery } from "./inboxModel";
 import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { HeaderOptions, ScreenHeader, Views } from "./Header";
@@ -131,28 +132,32 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		// Keep any independent request and never infer absence from a partial Inbox.
 		const blocker = row.queueBlockerId && blockers.get(row.queueBlockerId);
 		if (blocker && blocker.leadSessionId === row.id && Date.parse(blocker.createdAt) <= Date.parse(row.createdAt) &&
-			!entry && !row.taskCostLimitReached && queue?.query.verified && !attention.stale &&
-			!attention.value?.more && !attention.loading) return [];
+			!entry && !row.taskCostLimitReached && query.verified && queue?.confirmed && attention.complete) return [];
 		return matches(row, filters, status, entry) ? [{ row, id, status, entry }] : [];
 	});
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
 	const partial = more || needs && (attention.value?.more || queue?.view?.hasMore);
-	const unknown = !query.verified || needs && (attention.stale || needsQueue && !queue?.query.verified);
+	const unknown = !query.verified || needs && (attention.stale || needsQueue && !queue?.confirmed);
 	const total = visible.length + alerts.length;
 	const grouped = project && !active;
 	const totals = query.value?.counts ?? { active: 0, onHold: 0, completed: 0 };
 	if (!query.value?.counts) for (const { row } of visible) totals[section(row)]++;
-	const incomplete = needs && (query.loading || attention.loading || needsQueue &&
-		(queue?.query.loading || queue?.view?.hasMore !== false || queue?.view.queue.error || queue.busy ||
-			queue.query.value?.mutation !== queue.mutation || queue.query.value?.epoch !== queue.epoch));
-	const unverified = needs && rows.some(row => !presentation(row).closed && row.statusReadiness !== "ready");
+	const stopping = needsQueue && queue?.state && (queue.state.shutdown ||
+		!queue.view?.queue.running && queue.state.followups.length > 0 ||
+		queue.state.active.some(item => item.cancelRequested || item.phase === "stopping"));
+	const incomplete = needs && (!attention.complete || needsQueue &&
+		(queue?.view?.hasMore !== false || queue.view.queue.error || stopping));
+	const unverified = needs && rows.some(row => !presentation(row).closed &&
+		(row.statusReadiness !== "ready" || row.status === "no_signal" || toSessionStatus(row.status) === "unknown" ||
+			row.taskOperationId || row.taskAgentStopPending));
 	const count = query.value ? total + (partial ? "+" : "") + (unknown || unverified ? "?" : "") : query.error || !client ? "?" : "…";
 	const empty = !total && !unknown && !partial && !incomplete && !unverified;
 	const needsOnly = needs && !filters.type && !filters.group && !filters.search;
-	const inboxOnly = needsOnly && empty && attention.currentRows?.some(e => e.project === project &&
-		(!e.task || !rows.some(row => row.id === e.task && row.createdAt === e.created)));
-	const caughtUp = needsOnly && empty && !inboxOnly;
+	const inboxOnly = needsOnly && empty && (pending.size > 0 || attention.currentRows?.some(e => e.project === project && !e.task));
+	const clear = needsOnly && empty && !inboxOnly;
+	const receipt = useUnconfirmedReceipt(clear ? project : undefined, clear ? new Set(rows.map(instance)) : undefined);
+	const caughtUp = clear && !receipt;
 	const [batch, setBatch] = useState(0);
 	// Sparse-filter lookahead is passive too. A tap can join that page
 	// and authorize the next batch without skipping a cursor.
@@ -179,14 +184,16 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			needsQueue && queue?.query.refreshIfIdle()]);
 	}
 	function open(row: Session, entry: Entry | undefined, trigger: HTMLButtonElement) {
+		const target = entry?.kind === "user_input" || entry?.kind === "approval"
+			? destination(entry) : listRoute(row, decision(entry), entry?.kind === "planning");
+		if (!target) return;
 		const id = readKey(row);
 		const updated = Date.parse(row.updatedAt);
 		if (Number.isFinite(updated)) {
 			const entries = Object.entries(read).filter(([key]) => key !== id).slice(-255);
 			mark({ ...Object.fromEntries(entries), [id]: updated });
 		}
-		// Tasks follows current work. Only Inbox links pin a specific request.
-		nav.select(listRoute(row, decision(entry), entry?.kind === "planning"), trigger);
+		nav.select(target, trigger);
 	}
 	const selected = nav.route.detail;
 	const names = groups.value;
@@ -226,6 +233,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
 			{needsQueue && queue?.view?.hasMore && <p role="status">Partial queue · Only listed alerts are included.</p>}
+			{!total && stopping && <p role="status">Stop unconfirmed. Check Queue for the latest status.</p>}
 			{needs && !total && unverified && <p role="status">Some task statuses are unconfirmed.</p>}
 			{alerts.map(item => <QueueRow key={JSON.stringify([item.id, item.createdAt])} nav={nav} item={item} />)}
 			{needs && <QueryState query={attention} name="Inbox" />}
@@ -235,18 +243,19 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needs && attention.value?.more && <button className="secondary"
 				data-destination={JSON.stringify(["requests", project, "more", attention.value?.pages])}
 				disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
+			{receipt && <p role="status">Receipt unconfirmed. Check the task on this phone.</p>}
 			{inboxOnly && <p role="status">Check Inbox for other open requests in this project.</p>}
 			{caughtUp && <section className="tasks-clear" role="status">
 				<CheckIcon />
 				<h2>You’re all caught up</h2>
 				<p>No tasks need your attention.</p>
-				<button className="secondary" onClick={() => update(defaults)}>
+				<button className="secondary" data-destination="all-tasks" onClick={() => update(defaults)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
 						<path d="M3 5h2m3 0h13M3 12h2m3 0h13M3 19h2m3 0h13" />
 					</svg>All tasks
 				</button>
 			</section>}
-			{query.value && !total && !unknown && !caughtUp && !inboxOnly && (empty || more) &&
+			{query.value && !total && !unknown && !clear && !inboxOnly && (empty || more) &&
 				(!project && !active && !more ? <section className="empty-chats">
 					<h2>Start a conversation</h2>
 					<p>Chat directly on this host without a project.</p>
@@ -267,7 +276,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
 				return <Fragment key={id}>
 					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
-					<button className="task-row" data-anchor={id}
+					<button className="task-row" data-anchor={id} data-destination={entry && entryKey(entry)}
 						onPointerDown={event => {
 							if (grouped && event.isPrimary) setPress({ id: event.pointerId, rows });
 						}}

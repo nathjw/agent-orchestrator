@@ -25,6 +25,7 @@ import { checkManagement } from "./management.mjs";
 import { checkDrafts, installDrafts } from "./drafts.mjs";
 import { checkEditor } from "./editor.mjs";
 import { checkQueue, queueHost } from "./queue.mjs";
+import { checkAttention } from "./attention.mjs";
 import { checkInbox, inboxHost } from "./inbox.mjs";
 import { checkRun, runHost, inspections } from "./run.mjs";
 import { checkSwitch } from "./switch.mjs";
@@ -220,7 +221,7 @@ try {
 			const reply = payload => {
 				const data = JSON.stringify({ ...request, ...payload });
 				const key = busy && op === "getSessionConversation" && args.beforeSequence ? "history" :
-					busy && op === "getInbox" ? args.view : op;
+					(busy || window.attentionReply) && op === "getInbox" ? args.view : op;
 				deliver(key, () => this.onmessage?.({ data }));
 			};
 			if (op === "openHtmlArtifact") {
@@ -290,7 +291,7 @@ try {
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
-			if (window.inboxReply?.(op, args, tasks, reply)) return;
+			if ((window.attentionReply ?? window.inboxReply)?.(op, args, tasks, reply)) return;
 			if (window.changesReply?.(op, args, tasks, reply)) return;
 			if (window.runReply?.(op, args, tasks, reply)) return;
 			if (window.resultsReply?.(op, args, tasks, reply)) return;
@@ -394,6 +395,7 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (files) {
 		await (reviewers ? checkReviewers : routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		if (inbox) await checkAttention({ page, button, before, capture, back });
 		if (!before && ["--changes", "--chat", "--team"].includes(mode)) {
 			if (!changes) await page.addInitScript(changesHost);
 			await page.addInitScript(reviewerHost);

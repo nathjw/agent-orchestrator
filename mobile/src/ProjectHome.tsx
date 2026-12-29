@@ -161,7 +161,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	const detail = (target: Detail, nav: Navigation) =>
 		target.kind === "settings" && target.page === "orchestrator" ? <Orchestrator project={id} nav={nav} client={live} /> :
 		<Destination key={target.kind} project={id} projectLabel={label} host={displayHost} client={live}
-			target={target} nav={nav} manage={() => manage("settings")} requests={inbox.currentRows} />;
+			target={target} nav={nav} manage={() => manage("settings")} inbox={inbox} />;
 	const switchProject = () => show(true);
 	return <QueueProvider key={id} project={id} client={live} observe={inbox.observeQueue}>
 		<Shell host={displayHost} attentionCount={inbox.value ? own.length : undefined} otherCount={entries.length - own.length}

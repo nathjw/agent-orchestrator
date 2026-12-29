@@ -899,6 +899,29 @@ it("offers All tasks only after the cancelled items, task list and Inbox have al
 	client.close();
 });
 
+it("requires a fresh queue confirmation after leaving Needs you with no other readers", async () => {
+	const { reply, snapshot, calls, client } = fixture();
+	snapshot.items = [];
+	await reply();
+	menu("Tasks");
+	choose("Needs you");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ groups: [] }, 200, "listTaskGroups");
+	await reply({ sessions: [] }, 200, "listSessions");
+	await reply({ entries: [], hasMore: false }, 200, "getInbox");
+	fireEvent.click(button("All tasks"));
+	const before = calls.length;
+	snapshot.items = [{ ...active, phase: "stopping", cancelRequested: true }];
+	choose("Needs you");
+	expect(calls.slice(before)).toEqual(["getProjectWorkQueue"]);
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	expect(screen.queryByRole("button", { name: "All tasks" })).toBeNull();
+	await reply();
+	expect(screen.getByText(/Stop unconfirmed/)).toBeVisible();
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	client.close();
+});
+
 it.each([true, false])("joins a blocked lead only to its actual assignment (same instance %s)", async same => {
 	const { reply, snapshot, client } = fixture();
 	const item: Summary = { ...active, createdAt: "2026-01-01T00:00:00Z", phase: "blocked", error: "Check queue" };
@@ -942,4 +965,99 @@ it("shows failed follow-up cleanup in the open item until the host confirms it",
 	expect(detail.getByText(error)).not.toBeVisible();
 	fireEvent.click(detail.getByText("Execution details"));
 	expect(detail.getByText(error)).toBeVisible();
+});
+
+it.each(["empty", "blocker"])("retains the verified %s through passive and pulled reads in opposite orders", async scenario => {
+	vi.useFakeTimers();
+	try {
+		const { client, snapshot, calls, reply, writes } = fixture();
+		const blocked = scenario === "blocker";
+		const item: Summary = { ...active, createdAt: "2026-01-01T00:00:00Z", phase: "blocked", error: "Check queue" };
+		const lead = { id: item.leadSessionId, projectId: item.projectId, kind: "worker", displayName: "Check map",
+			statusReadiness: "ready", status: blocked ? "needs_input" : "idle", prs: [], updatedAt: "2026-01-04T00:00:00Z",
+			createdAt: "2026-01-02T00:00:00Z", queueBlockerId: blocked ? item.id : undefined };
+		const alert = { kind: "item", title: item.title, project: item.projectId, ref: item.id,
+			item: item.id, created: item.createdAt, revision: item.revision };
+		const entries = blocked ? [alert] : [];
+		snapshot.items = blocked ? [...interrupted, item] : interrupted;
+		await reply();
+		menu("Tasks");
+		choose("Needs you");
+		const results = {
+			listTaskGroups: { groups: [] }, listSessions: { sessions: [lead] },
+			getProjectWorkQueue: snapshot, getInbox: { entries, hasMore: false },
+		};
+		const order = Object.keys(results) as (keyof typeof results)[];
+		for (const op of order) await reply(results[op], 200, op);
+		const opener = button(blocked ? /Collect samples/ : "All tasks");
+		opener.focus();
+		const check = () => {
+			expect(opener).toHaveFocus();
+			expect(opener).toBeEnabled();
+			expect(document.querySelectorAll(".task-row")).toHaveLength(blocked ? 1 : 0);
+			expect(screen.queryByText("Check map")).toBeNull();
+			expect(!!screen.queryByText("No tasks need your attention.")).toBe(!blocked);
+		};
+		for (const passive of [true, false]) {
+			const start = calls.length;
+			if (passive) {
+				client.invalidate();
+				client.invalidate();
+				await act(() => vi.advanceTimersByTimeAsync(600));
+			} else pull("tasks");
+			check();
+			for (const op of passive ? order : order.toReversed()) {
+				await reply(results[op], 200, op);
+				check();
+			}
+			expect(calls.slice(start).sort()).toEqual([...order].sort());
+		}
+		if (blocked) {
+			const request = { task: lead.id, created: lead.createdAt, agent: "child", agentCreated: lead.createdAt,
+				kind: "user_input", title: lead.displayName, project: lead.projectId, chat: true, ref: "question" };
+			pull("tasks");
+			await reply({ entries: [...entries, request], hasMore: false }, 200, "getInbox");
+			expect(button(/Answer question/)).toBeVisible();
+			expect(document.querySelectorAll(".task-row")).toHaveLength(2);
+			for (const op of order.slice(0, 3)) await reply(results[op], 200, op);
+			pull("tasks");
+			await reply(results.getInbox, 200, "getInbox");
+			check();
+			await reply({ sessions: [{ ...lead, taskCostLimitReached: true }] }, 200, "listSessions");
+			expect(button(/Cost limit reached/)).toBeVisible();
+		} else {
+			pull("tasks");
+			await reply({ sessions: [{ ...lead, statusReadiness: "checking" }] }, 200, "listSessions");
+			expect(opener).not.toBeInTheDocument();
+			expect(screen.getByText(/statuses are unconfirmed/)).toBeVisible();
+		}
+		expect(writes).toEqual([]);
+		client.close();
+	} finally { vi.useRealTimers(); }
+});
+
+it.each(["stop", "task", "signal", "partial", "failure"])("withholds All tasks until the host confirms the %s state", async reason => {
+	const { client, snapshot, reply } = fixture();
+	snapshot.items = reason === "stop" ? [{ ...active, phase: "stopping", cancelRequested: true }] : interrupted;
+	await reply();
+	menu("Tasks");
+	choose("Needs you");
+	await reply({ groups: [] }, 200, "listTaskGroups");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	const lead = { id: "lab-1", projectId: "lab", kind: "worker", displayName: "Collect samples", statusReadiness: "ready",
+		updatedAt: "2026-01-04T00:00:00Z", createdAt: "2026-01-02T00:00:00Z", prs: [], status: "idle" };
+	await reply({ sessions: [{ ...lead, taskOperationId: reason === "task" ? "hold" : undefined,
+		status: reason === "signal" ? "no_signal" : "idle" }] }, 200, "listSessions");
+	await reply({ entries: [], hasMore: reason === "partial" }, reason === "failure" ? 503 : 200, "getInbox");
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	snapshot.items = interrupted;
+	pull("tasks");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ sessions: [lead] }, 200, "listSessions");
+	if (reason === "failure" || reason === "partial") expect(screen.queryByText("You’re all caught up")).toBeNull();
+	await reply({ entries: [], hasMore: false }, 200, "getInbox");
+	expect(button("All tasks")).toBeEnabled();
+	act(() => client.loseContinuity());
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	client.close();
 });
