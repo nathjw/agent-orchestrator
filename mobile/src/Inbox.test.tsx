@@ -1,4 +1,4 @@
-import { header, menu, pull } from "./test/navigation";
+import { choose, header, menu, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -15,7 +15,7 @@ const gate: Entry = { project: "same", task: "lead", agent: "lead", created: tim
 const result: Entry = { ...gate, kind: "planning", run: undefined, evidence: undefined, ref: "delivery", title: "Review report" };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 
-function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[] = []) {
+function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[] = [], sessions: object[] = []) {
 	const scope = { handle, generation: handle + "-connection" };
 	const host = { handle, label: handle, address: "https://lab.invalid", status: "ONLINE" as const };
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
@@ -30,7 +30,8 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 		const body = op === "getInbox" ? args.view === "activity" ?
 			{ entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
 			{ entries, hasMore: attention.hasMore } :
-			op === "listSessions" ? { sessions: [] } : { groups: [] };
+			op === "getProjectWorkQueue" ? { queue: { projectId: "same", running: true, revision: 1 }, items: [], lanes: [], hasMore: false } :
+			op === "listSessions" ? { sessions } : { groups: [] };
 		const status = op === "getInbox" && args.view === "attention" ? attention.status : 200;
 		const data = JSON.stringify({ ...request, status, body });
 		const send = () => port.onmessage?.(new MessageEvent("message", { data }));
@@ -353,16 +354,24 @@ it("holds the same empty Inbox through refresh, then retires it on failure, part
 	home.client.close();
 });
 
-it("does not turn a pending phone receipt into an empty Inbox on refresh", async () => {
+it.each([
+	{ name: "pending", receipt: { unconfirmed: true }, pending: true },
+	{ name: "legacy pending", receipt: { key: "one", text: "Receipt unconfirmed. Check the current request before trying again." }, pending: true },
+	{ name: "legacy accepted", receipt: { key: "one", text: "Host accepted your response. Refreshing…" }, pending: false },
+])("restores a $name phone receipt in Tasks and Inbox", async ({ receipt, pending }) => {
 	const lead = JSON.stringify(["lead", time]);
 	const key = JSON.stringify(["same", lead, lead, "receipt", "question", "status"]);
-	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [[key, { unconfirmed: true }]] });
-	const home = fixture("Home", [], saved);
+	const saved = JSON.stringify({ v: 1, handle: "Home", entries: [[key, receipt]] });
+	const home = fixture("Home", [], saved, [], [{ id: "lead", projectId: "same", kind: "worker", displayName: "Survey",
+		statusReadiness: "ready", status: "idle", prs: [], createdAt: time, updatedAt: time }]);
 	render(home.view());
-	await screen.findByText("No tasks in this project. Use New task to get started.");
+	await screen.findByText("Survey");
+	choose("Needs you");
+	expect(await screen.findByText(pending ? /Receipt unconfirmed/ : "You’re all caught up")).toBeVisible();
+	expect(!!screen.queryByRole("button", { name: "All tasks" })).toBe(!pending);
 	menu(/^Inbox/);
-	expect(await screen.findByText(/Receipt unconfirmed/)).toBeVisible();
+	expect(await screen.findByText(pending ? /Receipt unconfirmed/ : "All caught up")).toBeVisible();
 	await act(async () => pull("Inbox"));
-	expect(screen.queryByText("All caught up")).toBeNull();
+	expect(!!screen.queryByText("All caught up")).toBe(!pending);
 	home.client.close();
 });

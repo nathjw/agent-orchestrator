@@ -221,8 +221,17 @@ function QueueLink({ lead, client, nav, target }: { lead: Session; client?: Pair
 	</>;
 }
 
-function TaskDetail({ target, nav, withdrawn, ...context }: Context & { target: Task; nav: Navigation; withdrawn?: boolean }) {
+function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task; nav: Navigation; inbox?: InboxQuery }) {
 	const { project, client, host } = context;
+	// A complete omission retires this pin immediately. Only a verified
+	// match can reopen it, even if a later read fails or covers fewer pages.
+	const pin = target.request?.key;
+	const [withdrawnPin, remember] = useState<string>();
+	const present = pin && inbox?.currentRows?.some(e => entryKey(e) === pin);
+	const withdrawn = !!pin && !present && (inbox?.complete || withdrawnPin === pin);
+	useLayoutEffect(() => {
+		if (pin && (present || inbox?.complete)) remember(present ? undefined : pin);
+	}, [pin, present, inbox?.complete]);
 	const key = JSON.stringify([target.sessionId, target.instance, target.agent, target.agentInstance]);
 	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
@@ -425,7 +434,7 @@ export function Destination({ target, nav, manage, inbox, ...context }: Context 
 }) {
 	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
 	if (target.kind === "task") return <TaskDetail key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}
-		withdrawn={!!target.request && inbox?.complete && !inbox.currentRows?.some(e => entryKey(e) === target.request?.key)}
+		inbox={inbox}
 		{...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;

@@ -113,8 +113,12 @@ class ViewStore {
 			if (!value || !id.startsWith("[") || !(id.endsWith('"uncertain"]') || id.endsWith('"status"]'))) continue;
 			const [owner, instance, , form, , field] = JSON.parse(id);
 			if (owner !== project || instances && !instances.has(instance)) continue;
-			if (form === "task-controls" && field === "uncertain" ||
-				form === "receipt" && field === "status" && (value as { unconfirmed?: boolean }).unconfirmed) return true;
+			if (form === "task-controls" && field === "uncertain") return true;
+			if (form === "receipt" && field === "status") {
+				// Earlier v1 checkpoints distinguished pending and accepted receipts only by text.
+				const receipt = value as { unconfirmed?: boolean; text?: string };
+				if (receipt.unconfirmed ?? receipt.text === "Receipt unconfirmed. Check the current request before trying again.") return true;
+			}
 		}
 		return false;
 	}

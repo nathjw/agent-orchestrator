@@ -899,6 +899,29 @@ it("offers All tasks only after the cancelled items, task list and Inbox have al
 	client.close();
 });
 
+it("requires a fresh queue confirmation after leaving Needs you with no other readers", async () => {
+	const { reply, snapshot, calls, client } = fixture();
+	snapshot.items = [];
+	await reply();
+	menu("Tasks");
+	choose("Needs you");
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	await reply({ groups: [] }, 200, "listTaskGroups");
+	await reply({ sessions: [] }, 200, "listSessions");
+	await reply({ entries: [], hasMore: false }, 200, "getInbox");
+	fireEvent.click(button("All tasks"));
+	const before = calls.length;
+	snapshot.items = [{ ...active, phase: "stopping", cancelRequested: true }];
+	choose("Needs you");
+	expect(calls.slice(before)).toEqual(["getProjectWorkQueue"]);
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	expect(screen.queryByRole("button", { name: "All tasks" })).toBeNull();
+	await reply();
+	expect(screen.getByText(/Stop unconfirmed/)).toBeVisible();
+	expect(screen.queryByText("You’re all caught up")).toBeNull();
+	client.close();
+});
+
 it.each([true, false])("joins a blocked lead only to its actual assignment (same instance %s)", async same => {
 	const { reply, snapshot, client } = fixture();
 	const item: Summary = { ...active, createdAt: "2026-01-01T00:00:00Z", phase: "blocked", error: "Check queue" };

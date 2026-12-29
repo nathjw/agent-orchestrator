@@ -2081,7 +2081,7 @@ it.each(["removed", "reused", "other parent"])("refuses the %s child instead of 
 	home.client.close();
 });
 
-it.each(["withdrawn", "wrong kind"])("retires the action when Inbox and Chat disagree (%s)", async reason => {
+it.each(["failed", "partial", "wrong kind"])("retires the action when Inbox and Chat disagree (%s)", async reason => {
 	vi.useFakeTimers();
 	const home = await requestsInTasks([permission]);
 	fireEvent.click(button(/Review tool request/));
@@ -2089,23 +2089,36 @@ it.each(["withdrawn", "wrong kind"])("retires the action when Inbox and Chat dis
 	await home.respond("listTaskAgents", { agents: [] });
 	await home.respond("getSessionConversation", { sessionId: task.id, mode: "chat", conversationId: "main", controller: "busy",
 		turns: [{ id: "turn", state: "running" }], messages: [], latestSequence: 2, oldestSequence: 2, activities: [
-			{ kind: "activity", activityKind: reason === "withdrawn" ? "approval" : "user_input", id: permission.ref,
+			{ kind: "activity", activityKind: reason === "wrong kind" ? "user_input" : "approval", id: permission.ref,
 				requestId: "req", turnId: "turn", status: "pending", revision: 1, sequence: 2, summary: "Review survey", detail: {
 					commandScopeComplete: true, method: "item/commandExecution/requestApproval", rawCommand: "make check", cwd: "/lab",
 					decisions: [{ id: "accept", kind: "allow_once" }, { id: "decline", kind: "reject_once" }],
 				} },
 		] });
-	if (reason === "withdrawn") {
+	if (reason !== "wrong kind") {
 		fireEvent.click(button("Allow once"));
 		expect(screen.getByRole("dialog")).toBeVisible();
-		// An unrelated project event refreshes the host index alone.
-		home.client.invalidate({ seq: "1", projectId: "other", sessionId: "worker", type: "session_updated" });
-		await act(() => vi.advanceTimersByTimeAsync(600));
+		async function refresh(seq: number) {
+			home.client.invalidate({ seq: String(seq), projectId: "other", sessionId: "worker", type: "session_updated" });
+			await act(() => vi.advanceTimersByTimeAsync(600));
+			expect(home.calls.filter(c => c.op === "getInbox")).toHaveLength(seq + 1);
+		}
+		await refresh(1);
 		await home.respond("getInbox", { entries: [], hasMore: false });
 		expect(screen.getByText(/request is no longer open/)).toBeVisible();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		// Leave the next busy Chat read pending while the host index refreshes.
+		await refresh(2);
+		expect(home.calls.filter(c => c.op === "getSessionConversation")).toHaveLength(2);
+		await home.respond("getInbox", { entries: [{ ...permission, ref: "other" }], hasMore: true }, reason === "failed" ? 503 : 200);
+		expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+		expect(screen.getByText(/request is no longer open/)).toBeVisible();
+		await refresh(3);
+		await home.respond("getInbox", { entries: [permission], hasMore: true });
+		expect(button("Allow once")).toBeEnabled();
 	} else expect(screen.getByText(/request has changed/)).toBeVisible();
 	expect(screen.queryByRole("dialog")).toBeNull();
-	expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+	if (reason === "wrong kind") expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
 	expect(home.calls.every(c => /^(get|list)/.test(c.op))).toBe(true);
 	home.client.close();
 });
