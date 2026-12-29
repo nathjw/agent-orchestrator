@@ -148,8 +148,15 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
 		item.turnId === turn?.id && Number.isSafeInteger(item.revision);
 	useLayoutEffect(() => () => attempt.current?.abort(), [client, reviewed, current]);
-	const offered = !reviewer || chat.reviewId === reviewer.reviewId && chat.capabilities?.includes(approval ? "approvals" : "user_input");
-	const eligible = current && !!offered && !busy && !receipt;
+	function offersResponse({ reviewId, capabilities }: Conversation) {
+		if (!reviewer) return true;
+		if (reviewId !== reviewer.reviewId || !capabilities) return false;
+		if (approval) return capabilities.includes("approvals");
+		// ACP exposes supported form questions as user_input activities under elicitation.
+		return capabilities.includes("user_input") || (!!fields && capabilities.includes("elicitation"));
+	}
+	const offered = offersResponse(chat);
+	const eligible = current && offered && !busy && !receipt;
 	const allowed = enabled && eligible;
 	const reviewing = eligible && review && review.client === client && review.detail === reviewed;
 	const decision = reviewing ? access?.decisions.find(d => d.id === review.id) : undefined;
@@ -206,8 +213,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 					actual.summary !== item.summary || JSON.stringify(actual.detail) !== JSON.stringify(detail))
 					throw new HostError("request", 409);
 				if (reviewer) {
-					if (fresh.reviewId !== reviewer.reviewId || !fresh.capabilities?.includes(approval ? "approvals" : "user_input"))
-						throw new HostError("request", 409);
+					if (!offersResponse(fresh)) throw new HostError("request", 409);
 					const reviewId = reviewer.reviewId;
 					if (decision) await client.write("resolveReviewerConversationApproval", { reviewId, ...target, decisionId: decision.id }, checked, controller.signal, sent);
 					else await client.write("resolveReviewerConversationInput", { reviewId, ...target, content: result!.content }, checked, controller.signal, sent);

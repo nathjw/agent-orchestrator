@@ -19,10 +19,15 @@ export function dispose(address: Address, entries: FileEntry[]) {
 
 const chatLengthError = "Shorten the message to 100 KiB or less, including file references.";
 
+function reviewChanged(error: unknown) {
+	return error instanceof HostError && error.operation === "sendReviewerConversationMessage" &&
+		error.status === 409 && error.body?.code === "CHAT_REVIEW_CHANGED";
+}
+
 // Send can append this reply and then fail dispatching an older queued
 // prompt. Only retire the ID for failures known to precede recording.
 function messageRefused(error: unknown) {
-	return error instanceof HostError && ([401, 403, 413].includes(error.status) ||
+	return error instanceof HostError && (reviewChanged(error) || [401, 403, 413].includes(error.status) ||
 		["INVALID_BODY", "CHAT_MESSAGE_EMPTY", "CHAT_APPROVAL_UNCONFIRMED", "TASK_AGENT_READ_ONLY", "UPDATE_IN_PROGRESS",
 			"ROUTE_NOT_FOUND", "NOT_IMPLEMENTED"].includes(error.body?.code ?? ""));
 }
@@ -363,7 +368,10 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				else save(undefined);
 			}
 			controls?.echo();
-			if (recovery && recovery === savedGuidance && error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN")
+			if (reviewChanged(error))
+				report(attempt ? "The review changed. This attempt was rejected. Earlier delivery is still unconfirmed." :
+					"The review changed. Your unsent draft is saved on this phone.");
+			else if (recovery && recovery === savedGuidance && error instanceof HostError && error.body?.code === "CHAT_STEER_UNCERTAIN")
 				report("Earlier guidance is still unconfirmed. You can send a separate reply.");
 			else if (controller.signal.aborted && !dispatched)
 				report(controller.signal.reason instanceof StaleWrite ? failure(controller.signal.reason) : "");

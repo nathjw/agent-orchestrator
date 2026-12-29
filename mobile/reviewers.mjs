@@ -51,7 +51,8 @@ export function reviewerHost() {
 		return { sessionId, reviewBranchGuard: !window.legacy, reviewId: window.legacy ? undefined : reviewId, harness: runs.find(r => r.reviewId === reviewId).harness,
 			activeBranchId: window.reviewerBranch ?? "panel:root", mode: "chat", controller: kind ? "busy" : "ready", conversationId: "conversation-" + reviewId,
 			oldestSequence: activities[0]?.sequence ?? 7, latestSequence: 10, hasMoreBefore: window.paged && !before,
-			turns: [turn], messages, activities, capabilities: ["images", "models", "steer", "user_input", "approvals", "interrupt"] };
+			turns: [turn], messages, activities, capabilities: ["images", "models", "steer", "interrupt",
+				reviewId === supporting.reviewId ? "elicitation" : "user_input", ...window.withholdApprovals ? [] : ["approvals"]] };
 	}
 	window.reviewerReply = (op, args, tasks, reply, handle) => {
 		window.reviewRequests.push({ op, args, handle });
@@ -68,6 +69,17 @@ export function reviewerHost() {
 			models: [{ id: "river", efforts: ["high"] }, { id: "atlas", efforts: ["high"] }] });
 		if (op === "setReviewerConversationSettings") { model = args.body.model; return respond(args.body); }
 		if (op === "sendReviewerConversationMessage") {
+			if (window.sendError === "timeout") return respond({}, 504);
+			if (window.sendError === "changed") {
+				// Rotate the pass after the bridge dispatched the upload, before recording it.
+				const previous = runs[0];
+				previous.status = "complete";
+				previous.body = "Finished " + previous.id;
+				const id = previous.id + "-next";
+				runs.unshift({ ...previous, id, batchId: id, body: "", status: "running",
+					createdAt: new Date(Date.parse(previous.createdAt) + 60000).toISOString() });
+				return respond({ code: "CHAT_REVIEW_CHANGED" }, 409);
+			}
 			sent.set(handle + "/" + args.reviewId, { clientMessageId: args.clientMessageId, text: args.text });
 			return window.loseReply ? respond({}, 504) : respond({ duplicate: false, state: "running", turnId: "new" }, 202);
 		}
@@ -346,6 +358,40 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		assert.equal(await editor.inputValue(), "");
 		assert.equal(await button(/View phone copy|map.png/).count(), 0);
 		assert.deepEqual(await operations(), []);
+		for (const retry of [false, true]) {
+			const run = retry ? "new-next" : "new";
+			const draft = "Keep the map for " + run;
+			await editor.fill(draft);
+			await button("Attach images").click();
+			await button(/1 file · map.png/).waitFor();
+			if (retry) {
+				await page.evaluate(() => { window.sendError = "timeout"; });
+				await button("Send message").click();
+				await page.getByText(/Delivery uncertain/).first().waitFor();
+			}
+			await page.evaluate(() => { window.sendError = "changed"; });
+			await button(retry ? "Retry · Send message" : "Send message").click();
+			await page.getByText(/Read-only · Superseded review/).waitFor();
+			await back();
+			await button(new RegExp("Codex.*Finished " + run)).click();
+			const copy = button(/View phone copy/);
+			await copy.waitFor();
+			assert.match(await copy.innerText(), retry ? /Unconfirmed delivery/ : /Unsent draft/);
+			await copy.click();
+			assert.equal(await page.getByLabel("Select to copy").inputValue(), draft);
+			await page.getByText("map.png", { exact: true }).first().waitFor();
+			await back();
+			await back();
+			await button(/Codex.*Reviewing/).click();
+			await editor.waitFor();
+			assert.equal(await editor.inputValue(), "");
+			assert.equal(await button(/View phone copy|map.png/).count(), 0);
+		}
+		const writes = await operations();
+		assert.deepEqual(writes.map(r => r.args.expectedRunId), ["new", "new-next", "new-next"]);
+		assert.ok(writes.every(r => r.op === "sendReviewerConversationMessage" && r.args.reviewId === "panel-a"));
+		assert.deepEqual(writes.map(r => r.args.images.ids), [["map"], ["map"], ["map"]]);
+		assert.equal(writes[1].args.clientMessageId, writes[2].args.clientMessageId);
 		return;
 	}
 	await page.evaluate(() => { window.paged = true; window.loseReply = true; });
@@ -362,7 +408,10 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	await button("Review answer").click();
 	await button("Send answer").click();
 	await page.waitForFunction(() => window.reviewRequests.some(r => r.op === "resolveReviewerConversationInput"));
-	await page.evaluate(() => { window.requestKind = "approval"; window.burstEvents(); });
+	await page.evaluate(() => { window.requestKind = "approval"; window.withholdApprovals = true; window.burstEvents(); });
+	await page.getByText(/doesn’t offer verified reviewer responses/).waitFor();
+	assert.equal(await button("Deny").count(), 0);
+	await page.evaluate(() => { window.withholdApprovals = false; window.burstEvents(); });
 	await button("Deny").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Deny", exact: true }).click();
 	await page.waitForFunction(() => window.reviewRequests.some(r => r.op === "resolveReviewerConversationApproval"));
@@ -389,7 +438,8 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 	assert.equal(writes[3].args.expectedTurnId, "check");
 	assert.equal(writes[3].args.expectedProviderTurnId, "turn");
 	assert.equal(writes[0].args.text, "Can you verify the limit?");
-	assert.equal(writes[1].args.expected.conversationId, "conversation-panel-b");
+	assert.deepEqual(writes[1].args.content, { path: "North" });
+	assert.deepEqual(writes[1].args.expected, { conversationId: "conversation-panel-b", activityId: "gate", revision: 1 });
 	assert.equal(writes[2].args.decisionId, "decline");
 	assert.deepEqual(writes[4].args.body, { model: "atlas", reasoningEffort: "high" });
 	await editor.fill("Only on Linux");
