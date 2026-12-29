@@ -185,8 +185,15 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await page.evaluate(() => window.inbox.replacement = true);
 	await pull(page, "Inbox");
 	await button(/Another request/).tap();
-	await page.getByText(/Message new-approval/).waitFor();
-	assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+	// The status describes the missing link. Only the recovery reference
+	// identifies the exact approval, including after returning from Chat.
+	const missing = page.getByRole("status").filter({ hasText: "The linked message isn’t in this page." });
+	async function checkMissingApproval() {
+		await missing.waitFor();
+		assert.doesNotMatch(await missing.innerText(), /new-approval/);
+		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+	}
+	await checkMissingApproval();
 	assert.equal(await page.getByRole("textbox", { name: /^Message / }).count(), 0);
 	const thread = page.getByRole("region", { name: "Conversation" });
 	for (const view of ["Team", "Chat"]) {
@@ -196,8 +203,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		if (view === "Team") await button(/^Lead .*Open conversation/).tap();
 		await thread.getByText("Both routes are mapped.").waitFor();
 		await back();
-		await page.getByText(/Message new-approval/).waitFor();
-		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /new-approval/);
+		await checkMissingApproval();
 	}
 	assert.equal(await thread.count(), 0);
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
@@ -206,7 +212,8 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button("Activity · 3 unread").click();
 	await button(/Input requested/).click();
 	await button("Question · Resolved").waitFor();
-	assert.equal(await page.getByText(/Message new-approval/).count(), 0);
+	assert.equal(await missing.count(), 0);
+	assert.equal(await page.getByLabel(/Reference · select/).count(), 0);
 	await back();
 	// The same project is reachable from Views and from a group below the fold.
 	await page.evaluate(() => window.inbox.multiple = true);
