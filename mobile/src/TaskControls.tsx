@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
 import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
-import type { Navigation } from "./Shell";
+import { TaskFeedback, type Navigation } from "./Shell";
 import { Confirmation, sheetPortal } from "./Surface";
 import { QueryState } from "./TaskList";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
@@ -159,12 +159,21 @@ export function TaskControls({ client, lead, stale, details = true }: { details?
 	const [unsupported, disable] = useState<{ client: PairedClient; action: Command }>();
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
+	const [checking, setChecking] = useState(false);
 	const [uncertain, setUncertain] = useView<boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
 	const api = details || moreOpen || confirm || pending || uncertain || error ? client : undefined;
 	const state = useTaskRead(api, project, instance(lead), (api, signal) => readControls(api, signal, lead));
 	const readiness = useWriteState(client);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
+	// The receipt keeps the reader active even after More closes. Retire it
+	// only once the read requested by Check task state has been verified.
+	useEffect(() => {
+		if (checking && state.verified) {
+			setChecking(false);
+			setUncertain(undefined);
+		}
+	}, [checking, state.verified]);
 	useRefreshRead(() => details && !pending && state.refreshIfIdle());
 	const data = state.value;
 	const action = data?.action;
@@ -258,18 +267,20 @@ export function TaskControls({ client, lead, stale, details = true }: { details?
 			{restriction(data.lead) && !refreshing && !action && <p>{restriction(data.lead)}</p>}
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
 		</>}
-		{data && <>
+		<TaskFeedback>
 			{pending && <p role="status">Waiting for the host…</p>}
-			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Check task state before acting.</p>}
+			{uncertain && !pending && <>
+				<p role="alert">Receipt unconfirmed. {state.error ? "Couldn’t verify task state." : "Check task state before acting."}</p>
+				<button disabled={!client || state.loading && !state.verified} className="secondary"
+					onClick={() => { state.afterAttempt(); setChecking(true); }}>Check task state</button>
+			</>}
 			{error && <p role="alert">{error}</p>}
-			{confirm && confirm.client === client && action && confirm.key === data.key && sheetPortal(
-				<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
-					{title(lead)} · {lead.id}. {effects[action]}
-				</Confirmation>)}
-		</>}
-		{uncertain && <button disabled={!client || pending || state.loading && !state.verified} className="secondary"
-			onClick={() => { state.afterAttempt(); setUncertain(undefined); }}>Check task state</button>}
-		{!uncertain && (details && state.error || error) && <button className="secondary" disabled={!client || pending}
-			onClick={state.refreshIfIdle}>Retry task state</button>}
+			{!uncertain && (details && state.error || error) && <button className="secondary" disabled={!client || pending}
+				onClick={state.refreshIfIdle}>Retry task state</button>}
+		</TaskFeedback>
+		{data && confirm && confirm.client === client && action && confirm.key === data.key && sheetPortal(
+			<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
+				{title(lead)} · {lead.id}. {effects[action]}
+			</Confirmation>)}
 	</>;
 }

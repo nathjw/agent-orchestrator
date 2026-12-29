@@ -1,4 +1,5 @@
-import { createContext, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Check, ChevronsUpDown, Folder, Inbox, ListChecks, ListOrdered, PanelLeft } from "lucide-react";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
@@ -53,6 +54,14 @@ export function restoreRoutes(stored: Route[]) {
 	return routes;
 }
 
+// The task header can issue commands while a companion or file reader
+// covers the originating component. Keep feedback outside both readers.
+const FeedbackTarget = createContext<HTMLDivElement | null>(null);
+export function TaskFeedback({ children }: { children: ReactNode }) {
+	const target = useContext(FeedbackTarget);
+	return target ? createPortal(children, target) : children;
+}
+
 export const Companion = createContext<{
 	pane: HTMLDivElement | null; show: (close?: () => () => void, image?: boolean) => void;
 	split: boolean;
@@ -95,6 +104,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	const [editing, setEditing] = useView(scope, "editing", false);
 	const trigger = useRef<HTMLElement | null>(null);
 	const [pane, setPane] = useState<HTMLDivElement | null>(null);
+	const [feedbackTarget, setFeedbackTarget] = useState<HTMLDivElement | null>(null);
 	const [preview, showPreview] = useState<() => void>();
 	const [image, showImage] = useState(false);
 	// Run and file readers register with this callback in a layout effect.
@@ -196,6 +206,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	};
 	const showSide = foldedReply || !!preview && (dual || primaryChat && !compactReply) || compare && (dual || editing);
 	const showDetail = !!detail && (!showSide || dual);
+	const feedback = detail?.kind === "task" && <div className="task-feedback" ref={setFeedbackTarget} />;
 	const showList = !detail || (dual && !compare && !preview);
 	const previous = useRef(route);
 	// A split-view list can remain mounted through a navigation.
@@ -311,15 +322,19 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				<div ref={setPane} className="pane companion" hidden={!showSide} role="region" aria-label="Alongside"
 					onFocusCapture={event => { if (dual) setEditing(event.target.matches("textarea,input")); }}
 					onBlurCapture={event => { if (dual && event.relatedTarget) setEditing(false); }}>
+					{!showDetail && feedback}
 					{compare && detail && screen.beside?.(detail, navigation)}
 				</div>
 				<div className="pane primary" hidden={!showDetail} tabIndex={-1} role="region" aria-label="Detail">
 					{dual && banner}
+					{showDetail && feedback}
 					{detail && !(chooser && detail.kind === "newChat") && <HeaderScope active={!chooser}><Companion.Provider value={size.split || compactReply || primaryChat || reader ? {
 						pane, split: size.split, reply: setReply, show,
 						reveal: compactReply && primaryChat ? () => setReply(false) : undefined,
 					} : undefined}>
-						{screen.detail?.(detail, navigation)}
+						<FeedbackTarget.Provider value={feedbackTarget}>
+							{screen.detail?.(detail, navigation)}
+						</FeedbackTarget.Provider>
 					</Companion.Provider></HeaderScope>}
 				</div>
 			</div>

@@ -95,7 +95,14 @@ export function changesHost(sessionId = "river-199") {
 			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
 				text: (window.busy ? "The search matches the selected trail and season. ".repeat(50) + "\n\n" : "") +
 					"Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
-		else if (op === "getTaskWorkflow") body = { task: { taskId: sessionId, revision: 1, epoch: 1, lifecycle: task.taskLifecycle } };
+		else if (op === "applyTaskCommand") {
+			window.holdWrite = args;
+			reply({ status: 504, body: {} });
+			return true;
+		} else if (op === "getTaskWorkflow" && window.failCheck) {
+			reply({ status: 503, body: {} });
+			return true;
+		} else if (op === "getTaskWorkflow") body = { task: { taskId: sessionId, revision: 1, epoch: 1, lifecycle: task.taskLifecycle } };
 		else if (op === "getTaskCostLimit") body = { taskId: sessionId, revision: 1, reached: false, stopPending: false };
 		else if (op === "getTaskAutoMerge") body = { taskId: sessionId, enabled: false, revision: 0, owner: "task", state: "off", reason: "" };
 		else if (op === "setSessionAutoReview") {
@@ -504,4 +511,40 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);
+
+	// Companion Chat stays in front through dispatch and a lost hold receipt.
+	await button("More").tap();
+	await button("Put on hold").tap();
+	await page.evaluate(() => window.holdNext("applyTaskCommand"));
+	await page.getByRole("dialog", { name: "Put on hold?" }).getByRole("button", { name: "Put on hold", exact: true }).tap();
+	await page.waitForFunction(() => window.held.has("applyTaskCommand"));
+	assert.equal(await page.evaluate(() => window.holdWrite.command), "hold");
+	assert.ok(await page.getByText("Waiting for the host…", { exact: true }).isVisible());
+	await page.evaluate(() => window.held.get("applyTaskCommand")());
+	const warning = page.getByText(/Receipt unconfirmed/);
+	await warning.waitFor();
+	const check = button("Check task state");
+	await reach(check);
+	for (const [width, height] of [[692, 716], [351, 758]]) {
+		await page.setViewportSize({ width, height });
+		await settle(page);
+		await reach(check);
+	}
+	await page.evaluate(() => window.failCheck = true);
+	await check.tap();
+	await page.getByText(/Receipt unconfirmed.*Couldn’t verify/).waitFor();
+	await page.evaluate(() => { window.failCheck = false; window.holdNext("getTaskWorkflow"); });
+	await check.tap();
+	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
+	await settle(page);
+	assert.ok(await warning.isVisible());
+	assert.ok(await check.isDisabled());
+	await page.evaluate(() => window.held.get("getTaskWorkflow")());
+	await warning.waitFor({ state: "hidden" });
+	await button("More").tap();
+	await button("Put on hold").waitFor();
+	assert.ok(await button("Put on hold").isEnabled());
+	await back();
+	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "applyTaskCommand").length), 1);
+	assert.ok(await editor.isVisible());
 }

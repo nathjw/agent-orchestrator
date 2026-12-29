@@ -32,7 +32,7 @@ import type { Entry } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
-import type { Detail, Navigation, TaskTab } from "./Shell";
+import { TaskFeedback, type Detail, type Navigation, type TaskTab } from "./Shell";
 import { QueryState, TaskStatus } from "./TaskList";
 import { ReadingPane, useAppearance, useView } from "./Workspace";
 
@@ -215,7 +215,7 @@ function QueueLink({ lead, client, nav, target }: { lead: Session; client?: Pair
 			<button className="ghost" onClick={open}><ListChecks />View queue item
 				<small>{describe(item, !!queue?.view?.queue.running).phase}</small></button>
 		</HeaderOptions>}
-		{error && <p role="alert">The linked work item changed or couldn’t be verified. Check the work queue.</p>}
+		{error && <TaskFeedback><p role="alert">The linked work item changed or couldn’t be verified. Check the work queue.</p></TaskFeedback>}
 	</>;
 }
 

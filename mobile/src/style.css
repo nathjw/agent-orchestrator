@@ -168,6 +168,11 @@ header :focus-visible, .tabs :focus-visible, .pane:focus-visible, .reading:focus
 .dual { grid-template-columns: minmax(20.625rem, 38%) minmax(0, 1fr); }
 .dual.vertical { grid-template-columns: 100%; }
 .pane { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
+.task-feedback:not(:empty) {
+	display: grid; flex: none; order: -1; gap: .25rem; padding: .5rem var(--pad);
+	max-height: max(8rem, 40%); overflow: auto; border-bottom: 1px solid var(--border);
+}
+.task-feedback button { width: fit-content; justify-self: end; }
 .dual .primary { border-left: 1px solid var(--border); }
 .dual.vertical .primary { order: -1; border: none; }
 .bar, .actions { justify-content: space-between; padding-inline: var(--pad); flex: none; }

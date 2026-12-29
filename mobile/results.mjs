@@ -101,6 +101,7 @@ export function resultsHost(direct) {
 				body = { task }; break;
 			case "applyTaskCommand":
 				lab.writes.push(args);
+				if (lab.refuseAcceptance) { reply({ status: 403, body: {} }); return true; }
 				if (lab.dropBefore) { lab.dropBefore = false; reply({ status: 504, body: {} }); return true; }
 				task.revision++;
 				task.lifecycle = "completed";
@@ -230,9 +231,21 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await reach(button("Cancel"), confirm);
 	await button("Cancel").tap();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+	await menuAction(accept);
+	await page.evaluate(() => window.resultLab.refuseAcceptance = true);
+	await confirm.tap();
+	await confirm.waitFor({ state: "hidden" });
+	const refusal = page.getByText("Access denied. Check this pairing on the host.");
+	await refusal.waitFor();
+	await menuAction(accept);
+	await button("Cancel").tap();
+	assert.deepEqual(await page.evaluate(() => window.resultLab.writes.map(w => [w.command, w.reason])), [["complete", "accepted"]]);
 	await back();
 	await page.getByText(/Cedar Ridge/).waitFor();
+	assert.ok(await refusal.isVisible());
 	await back();
+	await page.reload();
+	await detail.waitFor();
 	await cover();
 	await button(/Open returned response/).click();
 	await page.getByRole("region", { name: "Conversation" }).getByText(/Regional pack/).waitFor();

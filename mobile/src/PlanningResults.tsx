@@ -15,7 +15,7 @@ import { current, currentAgents, inspectResults, linkedProposal, proposalFacts, 
 import type { Host } from "./hosts";
 import { describe, itemTitle, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
-import type { Navigation } from "./Shell";
+import { TaskFeedback, type Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
 import type { useTaskRead } from "./taskReview";
 import { useQueue } from "./useQueue";
@@ -79,7 +79,7 @@ function Feedback({ lead, client, nav, delivery, multiple }: Props & { delivery:
 			<button className="ghost" disabled={!client} onClick={() => compose(false)}><Quote />Quote in Chat{multiple && " · " + delivery.summary}</button>
 			<button className="ghost" disabled={!client} onClick={() => compose(true)}><MessageSquareDiff />Request changes in Chat{multiple && " · " + delivery.summary}</button>
 		</HeaderOptions>
-		{error && <p role="alert">{error}</p>}
+		{error && <TaskFeedback><p role="alert">{error}</p></TaskFeedback>}
 	</>;
 }
 
