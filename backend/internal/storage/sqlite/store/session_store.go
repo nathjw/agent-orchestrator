@@ -2036,3 +2036,19 @@ func validateSessionAutomation(ctx context.Context, q *gen.Queries, id domain.Se
 	}
 	return domain.TaskType(rec.TaskType).ValidateAutomation(review, false, ci, comments)
 }
+
+// ListTaskOrderFacts returns one projection per open project lead.
+func (s *Store) ListTaskOrderFacts(ctx context.Context, project domain.ProjectID) (map[domain.SessionID]domain.TaskOrderFacts, error) {
+	rows, err := s.qr.ListTaskOrderFacts(ctx, &project)
+	if err != nil {
+		return nil, err
+	}
+	facts := make(map[domain.SessionID]domain.TaskOrderFacts, len(rows))
+	for _, row := range rows {
+		facts[row.ID] = domain.TaskOrderFacts{
+			CreatedAt: row.CreatedAt, AwaitingReview: row.AwaitingReview != 0,
+			CancelledRequest: row.CancelledRequest != 0, QueueBlockerID: row.QueueBlockerID,
+		}
+	}
+	return facts, nil
+}

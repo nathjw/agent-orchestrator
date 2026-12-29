@@ -443,12 +443,13 @@ type SessionInterfaceTransitionIDParam struct {
 
 // ListSessionsQuery is the query string accepted by GET /api/v1/sessions.
 type ListSessionsQuery struct {
+	Sort             string `query:"sort,omitempty" enum:"tasks" description:"Use tasks for active project worker pages to prioritize live work, then waiting, other open, held and completed tasks."`
 	Project          string `query:"project,omitempty" description:"Project id filter."`
 	Active           *bool  `query:"active,omitempty" description:"When true, return non-terminated sessions; when false, return terminated sessions."`
 	OrchestratorOnly *bool  `query:"orchestratorOnly,omitempty" description:"When true, return only orchestrator sessions."`
 	Fresh            *bool  `query:"fresh,omitempty" description:"When true, return only fresh non-terminated sessions."`
 	Kind             string `query:"kind,omitempty" enum:"worker,orchestrator" description:"Session kind filter. worker keeps every session that is not an orchestrator."`
-	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
+	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. By default, paged sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
 	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
 }
 
@@ -645,7 +646,9 @@ type SessionView struct {
 	InteractionState string `json:"interactionState,omitempty" enum:"available,blocked,queue_hold,checkpoint,transition,workflow" description:"Additional input fences on session detail and task agent reads. Absence means unknown. Check lifecycle and controller readiness separately."`
 	QueueOwned       bool   `json:"queueOwned,omitempty"`
 	// HasActiveTaskAgent is a list-only summary of verified task-agent activity.
-	HasActiveTaskAgent bool `json:"hasActiveTaskAgent,omitempty"`
+	HasActiveTaskAgent   bool   `json:"hasActiveTaskAgent,omitempty"`
+	QueueRequestResolved bool   `json:"queueRequestResolved,omitempty"`
+	QueueBlockerID       string `json:"queueBlockerId,omitempty"`
 	// ForkSourceSessionID is visual ancestry only; forks remain independent sessions.
 	ForkSourceSessionID domain.SessionID       `json:"forkSourceSessionId,omitempty"`
 	TaskEligibility     domain.TaskEligibility `json:"taskEligibility"`
@@ -727,7 +730,8 @@ type RegisterArtifactsResponse struct {
 
 // ListSessionsResponse is the body of GET /api/v1/sessions.
 type ListSessionsResponse struct {
-	Sessions []SessionView `json:"sessions"`
+	TaskCounts *sessionsvc.TaskCounts `json:"taskCounts,omitempty"`
+	Sessions   []SessionView          `json:"sessions"`
 	// NextCursor resumes a paged list (limit set) after its last session.
 	// Absent on the last page.
 	NextCursor string `json:"nextCursor,omitempty"`

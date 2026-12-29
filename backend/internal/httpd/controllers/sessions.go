@@ -336,6 +336,7 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
 		Sessions:   sessionViews(r, page.Sessions),
 		NextCursor: page.NextCursor,
+		TaskCounts: page.TaskCounts,
 		Archived:   archiveSummaryView(page.Archived),
 	})
 }
@@ -2285,6 +2286,12 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	if filter.Cursor = q.Get("cursor"); filter.Cursor != "" && filter.Limit == 0 {
 		return sessionsvc.ListFilter{}, errors.New("cursor requires limit")
 	}
+	if q.Has("sort") {
+		if len(q["sort"]) != 1 || q.Get("sort") != "tasks" || !filter.SupportsTaskOrder() {
+			return sessionsvc.ListFilter{}, errors.New("sort must be tasks for a current project worker page")
+		}
+		filter.TaskOrder = true
+	}
 	return filter, nil
 }
 
@@ -2330,17 +2337,19 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	s.TaskType = s.TaskType.WithDefault()
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
-		InteractionState:    s.InteractionState,
-		QueueOwned:          s.WorkQueueOwned,
-		HasActiveTaskAgent:  s.HasActiveTaskAgent,
-		ForkSourceSessionID: s.ForkSourceSessionID,
-		TaskEligibility:     s.TaskType.Eligibility(),
-		Session:             s,
-		TaskLifecycle:       s.TaskLifecycle,
-		TaskOperationID:     s.TaskOperationID,
-		Branch:              s.Metadata.Branch,
-		TerminalGeneration:  terminalGeneration,
-		Model:               s.Metadata.Model,
+		InteractionState:     s.InteractionState,
+		QueueOwned:           s.WorkQueueOwned,
+		HasActiveTaskAgent:   s.HasActiveTaskAgent,
+		QueueRequestResolved: s.QueueRequestResolved,
+		QueueBlockerID:       s.QueueBlockerID,
+		ForkSourceSessionID:  s.ForkSourceSessionID,
+		TaskEligibility:      s.TaskType.Eligibility(),
+		Session:              s,
+		TaskLifecycle:        s.TaskLifecycle,
+		TaskOperationID:      s.TaskOperationID,
+		Branch:               s.Metadata.Branch,
+		TerminalGeneration:   terminalGeneration,
+		Model:                s.Metadata.Model,
 		LastUserMessageAt: func() *time.Time {
 			if s.Metadata.LatestUserPromptAt.IsZero() {
 				return nil

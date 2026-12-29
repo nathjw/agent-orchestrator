@@ -371,7 +371,11 @@ class OperationTest {
         assertEquals("false", url.queryParameter("active"))
         assertEquals("page_2", url.queryParameter("cursor"))
         assertNull(operation("listSessions", list.replace("lab", "")).url.queryParameter("project"))
-        for (invalid in listOf(list.replace("40", "51"), list.replace("false", "1"),
+        val ordered = list.replace("false", "true").replaceFirst("{", """{"sort":"tasks",""")
+        assertEquals("tasks", operation("listSessions", ordered).url.queryParameter("sort"))
+        for (invalid in listOf(ordered.replace("tasks", "other"), ordered.replace("true", "false"),
+            ordered.replace("worker", "orchestrator"), ordered.replace("lab", ""),
+            list.replace("40", "51"), list.replace("false", "1"),
             list.replace("worker", "all"), list.replace("lab", "../"), list.replace("page_2", "&x=1"))) {
             assertThrows(Exception::class.java) { operation("listSessions", invalid) }
         }

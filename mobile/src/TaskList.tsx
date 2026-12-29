@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
+import { Fragment, useEffect, useState } from "react";
+import { CheckIcon, ChevronIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { type PairedClient, type Session } from "./client";
 import { duplicateTitles, instance, listRoute, presentation, sessions, title, types, useLive, type Page, type Query } from "./discovery";
 import { ReadingPane, useView } from "./Workspace";
@@ -8,6 +8,10 @@ import { useQueue } from "./useQueue";
 import { QueueRow } from "./QueueRow";
 import { HeaderOptions, ScreenHeader, Views } from "./Header";
 import type { Navigation } from "./Shell";
+
+const section = (row: Session) => row.taskLifecycle === "completed" ? "completed" :
+	row.taskLifecycle === "on_hold" ? "onHold" : "active";
+const headings = { active: "Active", onHold: "On hold", completed: "Completed" };
 
 const statuses = ["All", "Needs you", "Active", "On hold", "Completed", "Archived"];
 const defaults = { status: "All", type: "", group: "", search: "" };
@@ -32,11 +36,14 @@ const decision = (entry?: Entry) => entry?.kind === "gate" || entry?.kind === "i
 
 // Join only requests for this project and instance. Keep Run and Results
 // ahead of ordinary conversation entry when several agents need attention.
-function taskRequests(project: string, entries: Entry[] = []) {
+function taskRequests(project: string, rows: Session[], entries: Entry[] = []) {
+	const resolved = new Set(rows.filter(row => row.queueRequestResolved).map(instance));
 	const pending = new Map<string, Entry>();
 	for (const e of entries) {
-		if (e.project !== project || !e.task) continue;
+		if (e.project !== project || !e.task || e.item || e.status) continue;
 		const id = JSON.stringify([e.task, e.created]);
+		if (resolved.has(id) && e.agent === e.task && e.agentCreated === e.created &&
+			["blocked", "waiting_input", "setup"].includes(e.kind)) continue;
 		const current = pending.get(id);
 		if (!current || decision(e) || e.kind === "planning" && !decision(current)) pending.set(id, e);
 	}
@@ -80,7 +87,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const queue = useQueue(needsQueue);
 	const alerts = needsQueue ? queue?.state?.alerts.filter(i =>
 		(!filters.type || i.taskType === filters.type) && (!filters.group || i.taskGroupId === filters.group) &&
-		[i.title, i.id, i.promptPreview, i.leadSessionId].some(s => s?.toLowerCase().includes(filters.search.trim().toLowerCase()))) : [];
+		[i.title, i.id, i.promptPreview, i.leadSessionId].some(s => s?.toLowerCase().includes(filters.search.trim().toLowerCase()))) ?? [] : [];
 	const history = filters.status === "Archived";
 	const listScope = { project, form: history ? "archive" : "current" };
 	const [pages, setPages, currentPages] = useView(listScope, "pages", 1);
@@ -91,21 +98,61 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const [read, mark] = useView<Record<string, number>>({ project: "" }, "seen", {});
 	const readKey = (row: Session) => JSON.stringify([project, row.id, row.createdAt]);
 	useEffect(() => { if (!baseline) setBaseline(Date.now()); }, [baseline]);
-	const rows = query.value?.rows ?? [];
-	const pending = taskRequests(project, attention.currentRows);
+	// Keep a reprioritization out from under a finger. A disappearing row
+	// still unmounts immediately so ReadingPane can reject the obsolete tap.
+	const [press, setPress] = useState<{ id: number; rows: Session[] }>();
+	useEffect(() => {
+		if (!press) return;
+		const release = (event: PointerEvent) => {
+			if (event.pointerId === press.id) setPress(undefined);
+		};
+		const cancel = () => setPress(undefined);
+		window.addEventListener("pointerup", release, true);
+		window.addEventListener("pointercancel", release, true);
+		window.addEventListener("blur", cancel);
+		return () => {
+			window.removeEventListener("pointerup", release, true);
+			window.removeEventListener("pointercancel", release, true);
+			window.removeEventListener("blur", cancel);
+		};
+	}, [press]);
+	const latest = query.value?.rows ?? [];
+	const identities = press && new Set(latest.map(instance));
+	const rows = press && identities && identities.size === press.rows.length && press.rows.every(row => identities.has(instance(row)))
+		? press.rows : latest;
+	const pending = taskRequests(project, rows, attention.currentRows);
+	const blockers = new Map(alerts.filter(item => item.phase === "blocked").map(item => [item.id, item]));
 	const duplicates = duplicateTitles(rows.map(title));
 	const visible = rows.flatMap(row => {
 		const status = presentation(row);
 		const id = instance(row);
-		const entry = row.statusReadiness === "ready" && !status.closed ? pending.get(id) : undefined;
+		const entry = !status.closed ? pending.get(id) : undefined;
+		// A queue blocker can also leave a generic activity flag on its lead.
+		// Keep any independent request and never infer absence from a partial Inbox.
+		const blocker = row.queueBlockerId && blockers.get(row.queueBlockerId);
+		if (blocker && blocker.leadSessionId === row.id && Date.parse(blocker.createdAt) <= Date.parse(row.createdAt) &&
+			!entry && !row.taskCostLimitReached && queue?.query.verified && !attention.stale &&
+			!attention.value?.more && !attention.loading) return [];
 		return matches(row, filters, status, entry) ? [{ row, id, status, entry }] : [];
 	});
 	const more = !!query.value?.cursor;
 	const active = filters.type || filters.group || filters.search || filters.status !== "All";
-	const partial = more || needs && attention.value?.more;
-	const unknown = !client || query.error || needs && attention.stale ||
-		query.value && query.value.generation !== client.scope.generation;
-	const count = query.value ? visible.length + (partial ? "+" : "") + (unknown ? "?" : "") : unknown ? "?" : "…";
+	const partial = more || needs && (attention.value?.more || queue?.view?.hasMore);
+	const unknown = !query.verified || needs && (attention.stale || needsQueue && !queue?.query.verified);
+	const total = visible.length + alerts.length;
+	const grouped = project && !active;
+	const totals = query.value?.counts ?? { active: 0, onHold: 0, completed: 0 };
+	if (!query.value?.counts) for (const { row } of visible) totals[section(row)]++;
+	const incomplete = needs && (query.loading || attention.loading || needsQueue &&
+		(queue?.query.loading || queue?.view?.hasMore !== false || queue?.view.queue.error || queue.busy ||
+			queue.query.value?.mutation !== queue.mutation || queue.query.value?.epoch !== queue.epoch));
+	const unverified = needs && rows.some(row => !presentation(row).closed && row.statusReadiness !== "ready");
+	const count = query.value ? total + (partial ? "+" : "") + (unknown || unverified ? "?" : "") : query.error || !client ? "?" : "…";
+	const empty = !total && !unknown && !partial && !incomplete && !unverified;
+	const needsOnly = needs && !filters.type && !filters.group && !filters.search;
+	const inboxOnly = needsOnly && empty && attention.currentRows?.some(e => e.project === project &&
+		(!e.task || !rows.some(row => row.id === e.task && row.createdAt === e.created)));
+	const caughtUp = needsOnly && empty && !inboxOnly;
 	const [batch, setBatch] = useState(0);
 	// Sparse-filter lookahead is passive too. A tap can join that page
 	// and authorize the next batch without skipping a cursor.
@@ -168,7 +215,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			</HeaderOptions>
 			<HeaderOptions more><button className="ghost" disabled={!client} onClick={refresh}>Refresh tasks</button></HeaderOptions>
 		</ScreenHeader>
-		{active && <button className="ghost clear" aria-label="Clear filters" aria-description={summary} onClick={() => update(defaults)}>
+		{active && !caughtUp && <button className="ghost clear" aria-label="Clear filters" aria-description={summary} onClick={() => update(defaults)}>
 			<XIcon /><span>{summary}</span></button>}
 
 		<ReadingPane key={JSON.stringify(filters)} scope={listScope} label="Task list" ordered>
@@ -177,7 +224,9 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{client && query.error && !query.error.unsupported && <p>Use More → Refresh tasks to check again.</p>}
 			{needsQueue && queue && <QueryState query={queue.query} name="queue alerts" />}
 			{needsQueue && queue?.view?.queue.error && <p role="alert">Queue · {queue.view.queue.error}</p>}
-			{alerts?.map(item => <QueueRow key={item.id} nav={nav} item={item} />)}
+			{needsQueue && queue?.view?.hasMore && <p role="status">Partial queue · Only listed alerts are included.</p>}
+			{needs && !total && unverified && <p role="status">Some task statuses are unconfirmed.</p>}
+			{alerts.map(item => <QueueRow key={JSON.stringify([item.id, item.createdAt])} nav={nav} item={item} />)}
 			{needs && <QueryState query={attention} name="Inbox" />}
 			{needs && attention.previous && <button className="secondary"
 				data-destination={JSON.stringify(["requests", project, "previous", attention.value?.pages])}
@@ -185,15 +234,27 @@ export function TaskList({ project, client, nav, attention }: Props) {
 			{needs && attention.value?.more && <button className="secondary"
 				data-destination={JSON.stringify(["requests", project, "more", attention.value?.pages])}
 				disabled={!attention.verified || attention.paging} onClick={attention.more}>Check more requests</button>}
-			{query.value && !visible.length && !alerts?.length && !unknown && query.verified &&
-				(!needs || attention.verified && !attention.value?.more && (!needsQueue || queue?.state && !queue.query.error)) &&
+			{inboxOnly && <p role="status">Check Inbox for other open requests in this project.</p>}
+			{caughtUp && <section className="tasks-clear" role="status">
+				<CheckIcon />
+				<h2>You’re all caught up</h2>
+				<p>No tasks need your attention.</p>
+				<button className="secondary" onClick={() => update(defaults)}>
+					<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+						<path d="M3 5h2m3 0h13M3 12h2m3 0h13M3 19h2m3 0h13" />
+					</svg>All tasks
+				</button>
+			</section>}
+			{query.value && !total && !unknown && !caughtUp && !inboxOnly && (empty || more) &&
 				(!project && !active && !more ? <section className="empty-chats">
 					<h2>Start a conversation</h2>
 					<p>Chat directly on this host without a project.</p>
 					<button onClick={newChat}><PlusIcon />New chat</button>
 				</section> : <p role="status">{more ? "No matches in these pages." : active ? "No matching tasks." :
 					"No tasks in this project. Use New task to get started."}</p>)}
-			{visible.map(({ row, id, status, entry }) => {
+			{visible.map(({ row, id, status, entry }, index) => {
+				const bucket = section(row);
+				const start = grouped && (!index || section(visible[index - 1].row) !== bucket);
 				const unread = !!baseline && Date.parse(row.updatedAt) > (read[readKey(row)] ?? baseline);
 				const action = entry && (decision(entry) ? "Review in Run" : labels[entry.kind]);
 				const name = title(row);
@@ -201,18 +262,25 @@ export function TaskList({ project, client, nav, attention }: Props) {
 				const group = row.taskGroupId && !filters.group && names?.get(row.taskGroupId);
 				const cue = prCue(row.prs, action || label, entry?.number) || group || types[row.taskType] || "Chat";
 				const color = action ? "attention" : tone === "merged" && label !== "Merged" ? "" : tone;
-				return <button className="task-row" key={id} data-anchor={id} onClick={event => open(row, entry, event.currentTarget)}
-					aria-pressed={selected?.kind === "task" && selected.instance === id}>
-					<span className="task-copy">
-						<strong title={name}>{name}</strong>
-						<small>
-							<span className={"task-status " + color}>{action || label}</span>
-							{" · "}{cue}
-							{name !== row.id && <span className={duplicates.has(name) ? undefined : "row-id"}> · {row.id}</span>}
-						</small>
-					</span>
-					{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
-				</button>;
+				return <Fragment key={id}>
+					{start && <h2 className="task-bucket">{headings[bucket]} <span>{totals[bucket]}{!query.value?.counts && more && "+"}</span></h2>}
+					<button className="task-row" data-anchor={id}
+						onPointerDown={event => {
+							if (grouped && event.isPrimary) setPress({ id: event.pointerId, rows });
+						}}
+						onClick={event => open(row, entry, event.currentTarget)}
+						aria-pressed={selected?.kind === "task" && selected.instance === id}>
+						<span className="task-copy">
+							<strong title={name}>{name}</strong>
+							<small>
+								<span className={"task-status " + color}>{action || label}</span>
+								{" · "}{cue}
+								{name !== row.id && <span className={duplicates.has(name) ? undefined : "row-id"}> · {row.id}</span>}
+							</small>
+						</span>
+						{unread ? <span className="unread" role="img" aria-label="Unread" /> : <ChevronIcon direction="right" />}
+					</button>
+				</Fragment>;
 			})}
 			{more && <button className="secondary" data-destination={JSON.stringify(["more", listScope, query.value?.pages])}
 				disabled={!query.verified || paging} aria-busy={paging} onClick={() => {

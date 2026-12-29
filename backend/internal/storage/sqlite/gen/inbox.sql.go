@@ -195,7 +195,12 @@ WITH interactions AS (
  SELECT s.id,CASE WHEN s.provision_state='failed' THEN 'setup' ELSE s.activity_state END,s.id,'',0
  FROM sessions s WHERE (s.activity_state IN ('waiting_input','blocked') OR s.provision_state='failed')
  AND NOT EXISTS(SELECT 1 FROM interactions i WHERE i.agent=s.id)
- AND NOT EXISTS(SELECT 1 FROM work_queue_items w WHERE w.lead_session_id<>'' AND w.lead_session_id=s.id AND w.phase='blocked')
+ -- A retained activity flag is weaker than a settled cancellation of
+ -- this assignment. Independent live interactions and decisions stay above.
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items w WHERE w.project_id=s.project_id AND w.lead_session_id<>'' AND w.lead_session_id=s.id
+   AND s.client_request_id='work:queue-lead-'||w.id AND w.created_at<=s.created_at
+   AND (w.phase='blocked' OR (w.state='completed' AND w.outcome='cancelled'
+   AND s.created_at<=w.completed_at AND s.activity_last_at<=w.completed_at)))
  UNION ALL
  SELECT task_id,'cost',task_id,'',revision FROM task_cost_limits WHERE reached=1
  UNION ALL
@@ -228,7 +233,8 @@ WHERE j.archived_at IS NULL AND s.is_terminated=0 AND root.is_terminated=0 AND s
  AND NOT EXISTS(SELECT 1 FROM cooperative_pauses cp WHERE cp.target_session_id IN (s.id,root.id)
   AND (cp.state NOT IN ('resumed','cancelled') OR cp.published_state<>cp.state))
  AND NOT EXISTS(SELECT 1 FROM work_queue_items w JOIN project_work_queues queue ON queue.project_id=w.project_id
-  WHERE w.lead_session_id<>'' AND w.lead_session_id=root.id AND w.state='in_progress'
+  WHERE w.project_id=root.project_id AND w.lead_session_id<>'' AND w.lead_session_id=root.id AND w.state='in_progress'
+  AND w.created_at<=root.created_at AND (root.client_request_id='' OR root.client_request_id='work:queue-lead-'||w.id)
   AND (w.phase IN ('paused','stopping') OR w.cancel_requested=1 OR queue.running=0))
  AND NOT EXISTS(SELECT 1 FROM coordination_work_requests job JOIN workflow_commands cmd ON cmd.agent_request=job.id
   WHERE job.target_session_id=s.id AND job.caller_session_id=s.task_parent_id AND job.wake_suppressed)))
@@ -302,12 +308,16 @@ func (q *Queries) InboxAttention(ctx context.Context, arg InboxAttentionParams) 
 const inboxBlockers = `-- name: InboxBlockers :many
 WITH blocked AS (
  SELECT w.id FROM work_queue_items w WHERE (w.error<>'' OR w.phase='blocked') AND w.draft=0
- AND (w.phase IN ('pending','blocked') OR (w.phase='stopping' AND w.runtime_failures>=3)
- OR (w.outcome='completed' AND w.followup_failure_revision>0))
+ AND ((w.state='pending' AND w.phase='pending')
+ OR (w.state='in_progress' AND (w.phase='blocked' OR (w.phase='stopping' AND
+     (w.runtime_failures>=3 OR w.error LIKE 'Manual intervention required:%'))))
+ OR (w.state='completed' AND w.outcome='completed' AND w.followup_failure_revision>0
+     AND w.error LIKE 'Manual intervention required:%'
+     AND (w.cancel_requested=0 OR EXISTS(SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=w.id))))
  UNION
  SELECT d.item_id FROM work_queue_dependencies d JOIN work_queue_items required ON required.id=d.dependency_id
  JOIN work_queue_items pending ON pending.id=d.item_id
- WHERE required.outcome='cancelled' AND pending.state='pending' AND pending.draft=0
+ WHERE required.project_id=pending.project_id AND required.state='completed' AND required.outcome='cancelled' AND pending.state='pending' AND pending.draft=0
 )
 SELECT w.project_id,w.id,w.title,w.revision,w.created_at,'item' AS category
 FROM blocked b JOIN work_queue_items w ON w.id=b.id JOIN projects j ON j.id=w.project_id
@@ -318,7 +328,7 @@ JOIN projects j ON j.id=g.project_id WHERE j.archived_at IS NULL AND g.retired=0
 UNION ALL
 SELECT q.project_id,q.project_id,'Queue',q.revision,q.created_at,'queue' FROM project_work_queues q
 JOIN projects j ON j.id=q.project_id WHERE j.archived_at IS NULL AND q.error<>''
-ORDER BY 1,2 LIMIT ?2 OFFSET ?1
+ORDER BY 1,2,6 LIMIT ?2 OFFSET ?1
 `
 
 type InboxBlockersParams struct {

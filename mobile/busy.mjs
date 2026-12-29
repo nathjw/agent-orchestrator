@@ -269,6 +269,24 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	await settle(page);
 	await observeControl(second);
 	await hold("listSessions");
+	const original = await second.boundingBox();
+	await page.evaluate(() => window.finishFirst(true));
+	await held("listSessions");
+	await dispatchTouch(page, async () => {
+		await release("listSessions");
+		await settle(page);
+		assert.deepEqual(await second.boundingBox(), original);
+	});
+	await button(/^Choose view · Add elevation profiles/).waitFor();
+	await touch(button("Back"), () => {});
+	await second.waitFor();
+	const firstTitle = page.locator(".task-row strong").first();
+	await firstTitle.filter({ hasText: "Add elevation profiles" }).waitFor();
+	await page.evaluate(() => window.finishFirst(false));
+	await firstTitle.filter({ hasText: "Survey creek crossings" }).waitFor();
+	await settle(page);
+	await observeControl(second);
+	await hold("listSessions");
 	const prior = await details();
 	await page.evaluate(() => window.removeFirst());
 	await held("listSessions");

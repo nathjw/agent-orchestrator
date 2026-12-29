@@ -66,8 +66,8 @@ export async function checkScan({ page, button, capture, before }, name) {
 		if (!before) {
 			assert.equal(await rows.count(), 2);
 			const labels = await rows.locator("small").allInnerTexts();
-			assert.match(labels[0], /river-198/);
-			assert.match(labels[1], /river-193/);
+			assert.match(labels[1], /river-198/);
+			assert.match(labels[0], /river-193/);
 			await button("Clear search").click();
 		}
 		await button("Close search").click();

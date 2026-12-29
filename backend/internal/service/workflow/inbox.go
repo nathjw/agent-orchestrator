@@ -60,14 +60,17 @@ func (c *Coordinator) Inbox(ctx context.Context, activity bool, project string, 
 					entry.AgentCreated = &a.AgentCreated.Time
 				}
 				prefix, id, _ := strings.Cut(a.SourceKey.String, ":")
-				id, _, _ = strings.Cut(id, ":")
+				id, suffix, _ := strings.Cut(id, ":")
 				switch prefix {
 				case "work-queue-start", "work-queue-manual":
 					w, err := q.GetWorkQueueItem(ctx, id)
 					if err != nil && !errors.Is(err, sql.ErrNoRows) {
 						return err
 					}
-					if err == nil && w.ProjectID == project && !w.CreatedAt.After(a.Stamp) {
+					// Delayed notifications still belong in Activity. Never point an
+					// old attempt at a replacement work item with the same ID.
+					attempt, _, _ := strings.Cut(suffix, ":")
+					if err == nil && w.ProjectID == project && !w.CreatedAt.After(a.Stamp) && attempt != "" && attempt == w.Attempt {
 						entry.Item = id
 						entry.Created = &w.CreatedAt
 						entry.Revision = w.Revision

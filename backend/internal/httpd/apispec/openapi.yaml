@@ -9086,6 +9086,16 @@ paths:
     get:
       operationId: listSessions
       parameters:
+      - description: Use tasks for active project worker pages to prioritize live
+          work, then waiting, other open, held and completed tasks.
+        in: query
+        name: sort
+        schema:
+          description: Use tasks for active project worker pages to prioritize live
+            work, then waiting, other open, held and completed tasks.
+          enum:
+          - tasks
+          type: string
       - description: Project id filter.
         in: query
         name: project
@@ -9129,14 +9139,14 @@ paths:
           - worker
           - orchestrator
           type: string
-      - description: Page size. When set, sessions are ordered pinned first, then
-          most recently updated, and nextCursor resumes the list. When omitted, every
-          match is returned.
+      - description: Page size. By default, paged sessions are ordered pinned first,
+          then most recently updated, and nextCursor resumes the list. When omitted,
+          every match is returned.
         in: query
         name: limit
         schema:
-          description: Page size. When set, sessions are ordered pinned first, then
-            most recently updated, and nextCursor resumes the list. When omitted,
+          description: Page size. By default, paged sessions are ordered pinned first,
+            then most recently updated, and nextCursor resumes the list. When omitted,
             every match is returned.
           maximum: 200
           minimum: 1
@@ -9166,7 +9176,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: List sessions with display facts, task-agent activity and fork ancestry
+      summary: List sessions with optional project task ordering, display facts, task-agent
+        activity and fork ancestry
       tags:
       - sessions
     post:
@@ -22244,7 +22255,11 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        queueBlockerId:
+          type: string
         queueOwned:
+          type: boolean
+        queueRequestResolved:
           type: boolean
         requestedOutput:
           enum:
@@ -26139,6 +26154,8 @@ components:
           items:
             $ref: '#/components/schemas/ControllersSessionView'
           type: array
+        taskCounts:
+          $ref: '#/components/schemas/SessionTaskCounts'
       required:
       - sessions
       type: object
@@ -29502,6 +29519,19 @@ components:
       - startedAt
       - failed
       type: object
+    SessionTaskCounts:
+      properties:
+        active:
+          type: integer
+        completed:
+          type: integer
+        onHold:
+          type: integer
+      required:
+      - active
+      - onHold
+      - completed
+      type: object
     SessionTimelineResponse:
       properties:
         hasMore:
@@ -32612,6 +32642,8 @@ components:
           type: boolean
         error:
           type: string
+        followupFailed:
+          type: boolean
         id:
           type: string
         laneId:

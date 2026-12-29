@@ -28,6 +28,7 @@ export type ModelEffort = Schema["ConversationModelEffortResponse"];
 export type Conversation = Schema["ConversationSnapshotResponse"];
 export type Excerpt = Pick<Schema["ConversationExcerptReferenceRequest"], "conversationId" | "messageId" | "revision" | "text">;
 export type AutoMerge = Output<"getTaskAutoMerge">;
+export type TaskCounts = Schema["SessionTaskCounts"];
 export type Session = Schema["ControllersSessionView"];
 export type Group = Schema["TaskGroup"];
 export type Projects = Output<"listProjects">;
@@ -164,7 +165,7 @@ interface Reads {
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
 	previewLocal: { scope: FileScope; file: string; page: number };
-	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & { active: boolean };
+	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & Pick<SessionQuery, "sort"> & { active: boolean };
 	getSession: Path<"getSession">;
 	listTaskAgents: Path<"listTaskAgents">;
 	listTaskGroups: Path<"listTaskGroups">;

@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { cancelled, type Summary } from "./queue";
+import { useCallback, useRef, useState } from "react";
 import type { components } from "../../frontend/src/api/schema";
 import { HostError, type PairedClient } from "./client";
 import { useLive } from "./discovery";
@@ -83,6 +84,9 @@ function valid(entry: Entry, activity: boolean, project: string) {
 	if (entry.task && (typeof entry.task !== "string" || !entry.agent || typeof entry.agent !== "string" ||
 		!entry.created || !entry.agentCreated || !Number.isFinite(Date.parse(entry.created)) || !Number.isFinite(Date.parse(entry.agentCreated)))) return false;
 	if (activity) return entry.project === project && !!entry.updated && Number.isFinite(Date.parse(entry.updated));
+	if (historical(entry)) return true;
+	if (entry.kind === "item" && (!entry.item || !entry.created || !Number.isFinite(Date.parse(entry.created)) ||
+		!Number.isSafeInteger(entry.revision) || entry.revision! < 1)) return false;
 	if (["gate", "inspection"].includes(entry.kind) && (!entry.run || !entry.evidence || !entry.revision)) return false;
 	if (entry.kind === "planning" && !entry.revision) return false;
 	if (["approval", "user_input"].includes(entry.kind) && !entry.chat) return false;
@@ -90,10 +94,27 @@ function valid(entry: Entry, activity: boolean, project: string) {
 	return !!destination(entry);
 }
 
+// Work item revisions supersede one another only within a single creation.
+// A notice in Activity is never a request, including a late failure notice.
+const historical = (entry: Entry) => !!entry.status || !Object.hasOwn(nextStep, entry.kind);
+const itemKey = (project: string, id: string, created: string) => JSON.stringify([project, id, created]);
+
 // The first request covers all projects, including projects without a loaded
 // session page. Only an explicit request for more can extend the window.
 export function useInbox(client?: PairedClient, project?: string) {
 	const activity = project !== undefined;
+	const [resolved, remember] = useState<{ handle: string; items: Map<string, number> }>();
+	const handle = client?.scope.handle;
+	const observeQueue = useCallback((items: Summary[]) => {
+		if (!handle) return;
+		const proofs = items.filter(cancelled).map(i => [itemKey(i.projectId, i.id, i.createdAt), i.revision] as const);
+		if (!proofs.length) return;
+		remember(old => {
+			const known = new Map(old?.handle === handle ? old.items : []);
+			for (const [key, revision] of proofs) known.set(key, Math.max(known.get(key) ?? 0, revision));
+			return { handle, items: new Map([...known].slice(-1000)) };
+		});
+	}, [handle]);
 	// Cap automatic refresh even after paging deeply through history.
 	const [pages, set] = useState(1);
 	const requested = useRef(1);
@@ -116,7 +137,14 @@ export function useInbox(client?: PairedClient, project?: string) {
 				continue;
 			}
 			page++;
-			for (const entry of body.entries) rows.set(entryKey(entry), entry);
+			for (const entry of body.entries) {
+				if (!activity && historical(entry)) continue;
+				if (!activity && entry.kind === "item" && entry.item && entry.created) {
+					const key = itemKey(entry.project, entry.item, entry.created);
+					if ((rows.get(key)?.revision ?? 0) > entry.revision!) continue;
+					rows.set(key, entry);
+				} else rows.set(entryKey(entry), entry);
+			}
 			more = body.hasMore;
 		}
 		return { rows: [...rows.values()], more: more && page <= 1000, pages: requested.current, first };
@@ -132,7 +160,10 @@ export function useInbox(client?: PairedClient, project?: string) {
 	// A later window has a partial count, but its individual requests can
 	// still be current. Keep cached rows in Inbox without applying them to Tasks.
 	const current = query.verified;
-	return { ...query, paging, currentRows: current ? query.value?.rows : undefined, stale: !current || first > 1,
+	const value = !activity && query.value && resolved && (!handle || resolved.handle === handle) ?
+		{ ...query.value, rows: query.value.rows.filter(e => e.kind !== "item" || !e.item || !e.created || !e.revision ||
+			(resolved.items.get(itemKey(e.project, e.item, e.created)) ?? 0) < e.revision) } : query.value;
+	return { ...query, value, observeQueue, paging, currentRows: current ? value?.rows : undefined, stale: !current || first > 1,
 		previous: first > 1 ? () => move(first - 1) : undefined, more: () => { if (query.value?.more) move(query.value.pages + 1); } };
 }
 

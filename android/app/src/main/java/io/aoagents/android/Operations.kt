@@ -396,7 +396,9 @@ internal class Operation private constructor(
                     Operation(route("projects"))
                 }
                 "listSessions" -> {
-                    fields("project", "active", "kind", "limit", "cursor")
+                    val ordered = "sort" in args
+                    if (ordered) fields("project", "active", "kind", "limit", "cursor", "sort")
+                    else fields("project", "active", "kind", "limit", "cursor")
                     val project = args.text("project")
                     require(project.isEmpty() || segment.matches(project))
                     val active = args["active"] as? Boolean ?: fail(Status.CANCELLED)
@@ -410,6 +412,10 @@ internal class Operation private constructor(
                         .addQueryParameter("active", active.toString())
                         .addQueryParameter("kind", kind)
                         .addQueryParameter("limit", limit.toString())
+                    if (ordered) {
+                        require(active && kind == "worker" && project.isNotEmpty() && args.text("sort") == "tasks")
+                        url.addQueryParameter("sort", "tasks")
+                    }
                     if (project.isNotEmpty()) url.addQueryParameter("project", project)
                     if (cursor.isNotEmpty()) url.addQueryParameter("cursor", cursor)
                     Operation(url.build())

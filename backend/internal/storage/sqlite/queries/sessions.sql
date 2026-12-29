@@ -586,6 +586,36 @@ SELECT EXISTS(
       AND native_transcript_path = ''
 ) AS is_seed;
 
+-- name: ListTaskOrderFacts :many
+-- Lightweight facts for open project leads only. Keep the full PR, review,
+-- artifact and conversation reads confined to the requested page.
+SELECT s.id, s.created_at,
+ CAST(EXISTS(SELECT 1 FROM pr p WHERE p.session_id=s.id AND p.pr_state='open')
+ OR (s.task_type='planning' AND EXISTS(SELECT 1 FROM planning_results d WHERE d.task_id=s.id
+    AND d.epoch=t.epoch AND d.presentation_only=0 AND (t.delivery_after IS NULL OR d.delivered_at>t.delivery_after)))
+ OR EXISTS(SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id=a.conversation_id
+    WHERE c.current_session_id=s.id AND c.scope IN ('session','project') AND a.status='pending'
+      AND a.kind IN ('user_input','approval') AND (a.branch_id='' OR a.branch_id=c.active_branch_id)
+      AND c.id=(SELECT current.id FROM conversations current WHERE current.current_session_id=s.id
+        ORDER BY current.scope='project' DESC,current.created_at DESC,current.id DESC LIMIT 1)
+      AND (a.turn_id IS NULL OR EXISTS (SELECT 1 FROM conversation_turns turn WHERE turn.id=a.turn_id
+        AND turn.state='running' AND turn.rolled_back_at IS NULL AND turn.handled_by_session_id=s.id)))
+ OR EXISTS(SELECT 1 FROM workflow_owners o JOIN workflow_runs r ON r.id=o.run_id
+    JOIN workflow_commands c ON c.run_id=r.id
+    WHERE o.root=s.id AND o.executor='engine' AND r.active=1 AND r.epoch=t.epoch
+      AND (c.status='inspection' OR (c.status='gate' AND c.superseded=0)))
+ AS INTEGER) AS awaiting_review,
+ CAST(CASE WHEN w.phase='blocked' THEN w.id ELSE '' END AS TEXT) AS queue_blocker_id,
+ CAST(CASE WHEN (s.activity_state IN ('blocked','waiting_input') OR s.provision_state='failed')
+      AND w.state='completed' AND w.outcome='cancelled'
+      AND s.created_at<=w.completed_at AND s.activity_last_at<=w.completed_at THEN 1 ELSE 0 END AS INTEGER) AS cancelled_request
+FROM sessions s LEFT JOIN task_workflows t ON t.task_id=s.id
+LEFT JOIN work_queue_items w ON w.id=substr(s.client_request_id,length('work:queue-lead-')+1)
+ AND s.client_request_id GLOB 'work:queue-lead-*' AND w.project_id=s.project_id
+ AND w.lead_session_id=s.id AND w.created_at<=s.created_at
+WHERE s.project_id IS ? AND s.is_terminated=0 AND s.task_parent_id IS NULL AND s.is_task_preparation=0
+ AND (t.lifecycle IS NULL OR t.lifecycle='open');
+
 -- NOTE: the `DELETE FROM sessions WHERE id = ? AND <seed-state predicates>`
 -- statement is intentionally NOT a sqlc query — same sqlc 1.31 SQLite-parser
 -- bug as documented in queries/changelog.sql: trailing string literals (and

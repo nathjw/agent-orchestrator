@@ -34,7 +34,20 @@ export function itemTitle(item: Summary | Item) {
 	return item.title || ("promptPreview" in item ? item.promptPreview : item.prompt)?.slice(0, 100) || item.id;
 }
 
+export const cancelled = (item: Summary | Item) => item.state === "completed" && item.outcome === "cancelled";
+
 export function attention(item: Summary | Item) {
+	// Shutdown intentionally preserves the previous diagnostic for History.
+	// A requested stop and a failed follow-up are still live.
+	if (cancelled(item) || item.draft) return undefined;
+	if (item.state === "completed") {
+		// Older hosts omit the failure marker. Cancellation of a follow-up
+		// retires its action only after confirmed shutdown.
+		const failed = "followupFailed" in item ? item.followupFailed :
+			item.error?.startsWith("Manual intervention required: Follow-up ") &&
+			(!item.cancelRequested || "canCancelFollowup" in item && item.canCancelFollowup);
+		return failed ? item.error : undefined;
+	}
 	// Running/starting diagnostics can describe automatic recovery.
 	if (item.state === "in_progress" && ["starting", "running"].includes(item.phase)) return undefined;
 	if (retryingShutdown(item)) {
@@ -43,7 +56,7 @@ export function attention(item: Summary | Item) {
 	}
 	if (item.error || item.phase === "blocked") return item.error || "Host blocked this item";
 	if (eligibility(item).executable && item.dependencies?.some(d => d.outcome === "cancelled"))
-		return "Prerequisite cancelled. Update dependencies before this can start.";
+		return "Prerequisite cancelled. Update dependencies to start.";
 	return undefined;
 }
 
@@ -66,7 +79,7 @@ export function queueState(view: Queue) {
 	// snapshot exposes no pause receipt and can omit older owners entirely.
 	const followups = view.items.filter(i => i.state === "completed" && i.canCancelFollowup);
 	const followupFailure = view.queue.running ? undefined :
-		followups.find(i => /Follow-up (stop|delivery|cancel) failed:/.test(i.error ?? ""));
+		followups.find(i => !cancelled(i) && /Follow-up (stop|delivery|cancel) failed:/.test(i.error ?? ""));
 	const stopping = !view.queue.running && active.some(i => i.phase !== "paused" || i.cancelRequested);
 	const shutdown = stopping || !!followupFailure;
 	const blocked = !!followupFailure || stopping && active.some(i => i.error && i.phase !== "paused" && !retryingShutdown(i));
@@ -85,7 +98,8 @@ export function queueState(view: Queue) {
 // Describe recorded facts only. The daemon decides which eligible item runs next.
 export function describe(item: Summary | Item, running: boolean, group?: ReturnType<typeof laneState>, compact = false) {
 	const issue = attention(item);
-	const phase = item.state === "completed" && item.outcome !== "cancelled" ? "Completed" :
+	const phase = item.state === "pending" && issue && !item.error ? "Blocked" :
+		item.state === "completed" && item.outcome !== "cancelled" ? "Completed" :
 		workQueuePhase({ ...item, error: issue && item.error }, running);
 	let reason = item.error || issue;
 	if (!reason && eligibility(item).executable) {

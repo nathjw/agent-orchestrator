@@ -3046,7 +3046,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List sessions with display facts, task-agent activity and fork ancestry */
+        /** List sessions with optional project task ordering, display facts, task-agent activity and fork ancestry */
         get: operations["listSessions"];
         put?: never;
         /** Spawn a session with optional memories (task agents default on when configured) */
@@ -7333,7 +7333,9 @@ export interface components {
             provisionState?: "provisioning" | "ready" | "failed";
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
+            queueBlockerId?: string;
             queueOwned?: boolean;
+            queueRequestResolved?: boolean;
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewerConfig?: components["schemas"]["AgentConfig"];
@@ -8823,6 +8825,7 @@ export interface components {
             archived?: components["schemas"]["SessionArchiveSummary"];
             nextCursor?: string;
             sessions: components["schemas"]["ControllersSessionView"][];
+            taskCounts?: components["schemas"]["SessionTaskCounts"];
         };
         ListShellTerminalsResponse: {
             shellTerminals: components["schemas"]["ShellTerminalResponse"][];
@@ -10112,6 +10115,11 @@ export interface components {
             startedAt: string;
             tool: string;
         };
+        SessionTaskCounts: {
+            active: number;
+            completed: number;
+            onHold: number;
+        };
         SessionTimelineResponse: {
             hasMore: boolean;
             items: components["schemas"]["InspectionTimelineItem"][];
@@ -11326,6 +11334,7 @@ export interface components {
             dependents?: components["schemas"]["WorkQueueDependency"][];
             draft?: boolean;
             error?: string;
+            followupFailed?: boolean;
             id: string;
             laneId: string;
             lead: components["schemas"]["RoleOverride"];
@@ -23909,6 +23918,8 @@ export interface operations {
     listSessions: {
         parameters: {
             query?: {
+                /** @description Use tasks for active project worker pages to prioritize live work, then waiting, other open, held and completed tasks. */
+                sort?: "tasks";
                 /** @description Project id filter. */
                 project?: string;
                 /** @description When true, return non-terminated sessions; when false, return terminated sessions. */
@@ -23919,7 +23930,7 @@ export interface operations {
                 fresh?: null | boolean;
                 /** @description Session kind filter. worker keeps every session that is not an orchestrator. */
                 kind?: "worker" | "orchestrator";
-                /** @description Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned. */
+                /** @description Page size. By default, paged sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned. */
                 limit?: number;
                 /** @description Opaque cursor returned by the previous page. Requires limit. */
                 cursor?: string;
