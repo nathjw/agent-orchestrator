@@ -1173,7 +1173,7 @@ it("recovers a deleted queue edit under the original file scope and releases it 
 	expect(screen.queryByText("plan.md")).toBeNull();
 	expect(screen.queryByLabelText("Brief")).toBeNull();
 	header("More");
-	expect(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Manage lanes" })).toBeVisible();
+	expect(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Add lane" })).toBeVisible();
 	back();
 	expect(screen.queryByRole("button", { name: /Open phone copy/ })).toBeNull();
 	expect(calls.every(c => /^(get|list)/.test(c.op))).toBe(true);

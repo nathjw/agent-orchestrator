@@ -145,6 +145,7 @@ node mobile/discovery.mjs --launch
 node mobile/discovery.mjs --general
 node mobile/discovery.mjs --memories
 node mobile/discovery.mjs --queue
+node mobile/discovery.mjs --queue-controls
 node mobile/discovery.mjs --editor
 node mobile/discovery.mjs --drafts
 node mobile/discovery.mjs --management
@@ -400,11 +401,13 @@ selected view in the loaded snapshot of up to 1,000 items, including title,
 ID and the brief preview. **Needs you** in Tasks also lists failed items and
 cancelled prerequisites for the selected project.
 
-Open **More** to refresh, manage lanes or review a queue start or stop.
-**Manage lanes** includes empty lanes. Its header plus adds a lane and each
-lane’s plus opens a draft there. Tap a lane in the manager to edit it.
+The header shows the host queue state. Use **More** to add a lane or review
+a queue start or stop. Pull down to refresh. Expand **empty lanes** below
+the populated lanes to show their controls. When all lanes are empty they
+are already visible. A partial list identifies lanes without listed work.
 
-A lane’s options also open the editor for name, concurrency and pause state.
+The header plus creates a work item. Each lane’s options offer **New draft**
+in that lane and **Edit lane** for its name, concurrency and pause state.
 For an existing lane Android sends one `updateWorkQueueLane`
 request with the reviewed project, lane ID, creation time, name, concurrency
 and pause state. SQLite compares those values inside the write transaction.
@@ -431,7 +434,9 @@ checks, including keeping the final lane and refusing nonempty lanes.
 
 Run `node mobile/discovery.mjs --queue` after the production build for both
 layouts, selection recovery, keyboard and Back navigation, and the lane and
-queue actions. The Go route test uses two disposable device credentials and
+queue actions. Run `node mobile/discovery.mjs --queue-controls` for the
+header, inline lanes, lane limit and delete confirmation across folds.
+The Go route test uses two disposable device credentials and
 an isolated SQLite store. The JVM fixture also exercises the Kotlin bridge.
 
 Use **Work item** or a lane’s **New draft** to capture work privately. An
@@ -483,6 +488,9 @@ The host checks that it still immediately precedes the insertion point in the
 same transaction. Older hosts reject that field. The phone never retries without
 the guard. Desktop requests that omit it keep their existing behaviour.
 **Cancel work** leaves the team in its slot until the daemon confirms shutdown.
+**Delete work item** permanently removes the reviewed revision and its files.
+A confirmed delete returns to the project queue. If the item disappeared
+on the host, open any saved phone copy to recover unsent edits.
 Run `node mobile/discovery.mjs --management` to exercise these actions with
 isolated data at both widths.
 

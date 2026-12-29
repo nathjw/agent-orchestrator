@@ -194,7 +194,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await button(before ? "Close" : "Close New task").click();
 	if (!before) await drawer(button);
 	await button("Queue").click();
-	await button(before ? "New draft" : "New work item").click();
+	await button(before ? "New draft" : "Work item").click();
 	await page.getByLabel("Title", { exact: true }).fill("Verify trail access");
 	await page.getByLabel("Brief", { exact: true }).fill("Read the field report and check the latest route.");
 	await button("Attach files").click();

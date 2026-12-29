@@ -9,6 +9,7 @@ import { PortalSheets, Sheet, sheetPortal } from "./Surface";
 import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, readItem, readQueue, type Queue } from "./queue";
+import type { RemoveItem } from "./queueActions";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
@@ -54,7 +55,21 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const [review, requestReview] = useState<number>();
 	const [reload, resetEditor] = useState(0);
 	const [savedRevision, setSavedRevision] = useState<string>();
-	const latest = query.value?.item;
+	// A stream notification can deliver the 404 before our write reply.
+	// Keep the reviewed copy read-only until this route's exact request settles.
+	const removal = queue?.removal;
+	const observed = query.value?.item;
+	const pending = removal && removal.client === client && removal.target === target ? removal.item : undefined;
+	const latest = observed === null && pending ? pending : observed;
+	useLayoutEffect(() => {
+		if (removal && observed && observed.id === removal.item.id &&
+			(observed.createdAt !== removal.item.createdAt || observed.revision > removal.item.revision))
+			removal.invalidate();
+	}, [observed, removal]);
+	async function remove(change: RemoveItem) {
+		const receipt = await queue?.remove(change, target);
+		if (receipt) nav.removed(receipt);
+	}
 	const deleted = latest === null;
 	const owner = JSON.stringify([target.item, latest?.createdAt]);
 	const revision = latest && String(latest.revision);
@@ -68,7 +83,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	const current = live || revision === target.revision;
 	const item = !replaced && (current || conflict) ? latest : undefined;
 	// A conflicting phone copy blocks edits, but the current host run can still be stopped.
-	const stale = !verified || !current || !latest || !latest.createdAt || !!(editable && conflict);
+	const stale = !!pending || !verified || !current || !latest || !latest.createdAt || !!(editable && conflict);
 	const version = editing?.revision ?? (item ? String(item.revision) : target.revision);
 	const scope = { project, form: "item", instance: target.item, version: target.createdAt || target.revision };
 	const { open, openSaved, viewer } = useEvidence(scope, client, false,
@@ -85,7 +100,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 		refresh={() => Promise.all([query.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 		{!item && <ScreenHeader title="Work item" state={target.item} />}
 		<HeaderOptions more>
-			{(editable && item || editing && latest !== undefined) && <button className="ghost" onClick={() => nav.replace({ ...target, edit: true })}>
+			{(editable && item || editing && latest !== undefined) && <button className="ghost" disabled={!!pending} onClick={() => nav.replace({ ...target, edit: true })}>
 				{editing ? "Continue phone edits" : "Edit work item"}</button>}
 		</HeaderOptions>
 		<QueryState query={query} name="this work item" />
@@ -97,7 +112,7 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 				{editing && <button className="secondary" onClick={() => nav.replace({ ...target, edit: true })}>Recover phone copy</button>}
 			</div>}
 			{item && <>
-				<ItemInfo preview={openSaved} item={item} nav={nav} stale={stale} scope={scope} handle={context.host.handle} open={open}
+				<ItemInfo remove={remove} preview={openSaved} item={item} nav={nav} stale={stale} scope={scope} handle={context.host.handle} open={open}
 					review={() => { requestReview(item.revision); nav.replace({ ...target, edit: true }); }} />
 				{viewer}
 			</>}

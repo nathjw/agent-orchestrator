@@ -37,7 +37,7 @@ export function queueHost({ editor, management }) {
 	proposal.raisedByAgent = { name: "Project orchestrator", sessionId: "lab-1" };
 	proposal.dependencies = [cancelled];
 	if (editor) waiting.dependencies.push(proposal);
-	const lab = window.editorLab = { defaults, proposal, items, lanes, laneWrites: [], writes: [], drafts, actions: [] };
+	const lab = window.editorLab = { queue, defaults, proposal, items, lanes, laneWrites: [], writes: [], drafts, actions: [] };
 	const link = ({ id, title, state, laneId, draft, outcome }) => ({ id, title, state, laneId, draft, outcome });
 	function relations(row) {
 		const dependencies = row.dependencyIds?.map(id => link(items.find(i => i.id === id))) ?? row.dependencies?.map(link);
@@ -54,7 +54,8 @@ export function queueHost({ editor, management }) {
 			};
 			return true;
 		}
-		if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000).map(relations), lanes, hasMore: items.length > 1000 };
+		if (op === "getInbox" && lab.inbox) body = { entries: lab.inbox, hasMore: false };
+		else if (op === "getProjectWorkQueue") body = { defaults, queue, items: items.slice(0, 1000).map(relations), lanes, hasMore: items.length > 1000 };
 		else if (op === "downloadWorkQueueAttachment" && args.mimeType === "text/csv") {
 			body = { kind: "text", text: "Location,Status,Notes\nNorth,Open,Use footbridge", truncated: false };
 		} else if (op === "getWorkQueueItem") {
@@ -130,7 +131,7 @@ export function queueHost({ editor, management }) {
 			if (op === "returnWorkQueueDraft") body = { item };
 			if (lab.fail === "action") { reply({ status: 504, body: {} }); return true; }
 		} else if (op === "createWorkQueueLane") {
-			const created = { id: "added", createdAt: "2026-01-02T00:00:00Z", position: 4, paused: false, projectId, ...args.body };
+			const created = { id: "added", createdAt: "2026-01-02T00:00:00Z", position: lanes.length, paused: false, projectId, ...args.body };
 			lanes.push(created);
 			body = { lane: created };
 		} else if (op === "updateWorkQueueLane") {
@@ -216,8 +217,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await capture("queue-overview");
 	await cover();
 	await button("More").click();
-	await button("Manage lanes").click();
-	await page.getByRole("dialog").getByRole("button", { name: "New lane" }).click();
+	await button("Add lane").click();
 	const label = page.getByLabel("Lane name", { exact: true });
 	await label.fill("Checks");
 	await label.press("Home");
@@ -234,24 +234,23 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	assert(await button("Create lane").isDisabled());
 	await limit.fill("3");
 	await button("Create lane").click();
-	await page.getByRole("dialog").getByText("Checks", { exact: true }).click();
+	await editLane(button, "Checks");
 	await label.fill("Verification");
 	await limit.fill("4");
 	await button("Save changes").click();
-	await page.getByRole("dialog").getByText("Verification", { exact: true }).waitFor();
+	await button("Verification lane options").waitFor();
 	await cover();
-	const options = page.getByRole("dialog").getByText("Verification", { exact: true });
-	await options.click();
+	const options = button("Verification lane options");
+	await editLane(button, "Verification");
 	await button("Pause lane").click();
-	await options.click();
+	await editLane(button, "Verification");
 	await button("Resume lane").click();
-	await options.click();
+	await editLane(button, "Verification");
 	await button("Delete lane").click();
 	await back();
 	await button("Delete lane").click();
 	await page.getByRole("dialog", { name: "Delete Verification?" }).getByRole("button", { name: "Delete lane" }).click();
 	await options.waitFor({ state: "detached" });
-	await back();
 	await button("Build lane options").click();
 	await button("Edit lane").click();
 	assert(await button("Delete lane").isDisabled());
@@ -303,7 +302,16 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await button("More").click();
 	assert(await button("Start queue").isDisabled());
 	await back();
-	await page.evaluate(() => window.finishStop());
+	await page.evaluate(() => { window.editorLab.items[0].error = "Stop failed: manual intervention"; });
+	await pull(page, "queue");
+	await page.locator("header").getByText("Restart blocked").waitFor();
+	await button("More").click();
+	assert.ok(await button("Start queue").isDisabled());
+	await back();
+	await page.evaluate(() => {
+		delete window.editorLab.items[0].error;
+		window.finishStop();
+	});
 	await pull(page, "queue");
 	await page.getByText("Stop unconfirmed", { exact: true }).waitFor();
 	await button("More").click();
@@ -328,6 +336,11 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	console.log("Queue navigation, history, CRUD, draft recreation, keyboard, Back and shutdown passed");
 }
 
+async function editLane(button, name) {
+	await button(name + " lane options").click();
+	await button("Edit lane").click();
+}
+
 async function checkLaneConflict({ page, button, before, capture, row }) {
 	const sizes = [[351, 758], [692, 716]];
 	async function resize(width, height, scale = 1) {
@@ -343,9 +356,9 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await resize(...size);
 		console.log("Queue first item", size.join("×"), Math.round((await row.boundingBox()).y));
 	}
-	await button("More").click();
-	await button("Manage lanes").click();
-	await page.getByRole("dialog").getByText("Design", { exact: true }).click();
+	await button("1 empty lane").click();
+	if (before) await page.getByRole("dialog").getByText("Design", { exact: true }).click();
+	else await editLane(button, "Design");
 	const sheet = page.getByRole("dialog", { name: "Edit lane" });
 	const label = sheet.getByLabel("Lane name", { exact: true });
 	await label.fill("Verification");
@@ -397,7 +410,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		assert.equal((await writes()).length, 0);
 		assert.equal(await label.inputValue(), "Verification");
 		await button("Save changes").click();
-		await page.getByRole("dialog").getByText("Verification", { exact: true }).click();
+		await editLane(button, "Verification");
 		assert.equal((await writes()).length, 1);
 		assert.deepEqual((await writes())[0].body.reviewed, { id: "lane-2", projectId: "lab-0", createdAt: "2026-01-01T00:00:00Z",
 			name: "Field design", maxConcurrency: 3, paused: true });
@@ -421,7 +434,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		await capture("lane-deleted");
 		await button("Close Edit lane").click();
 		await button("Discard").click();
-		await page.getByRole("dialog").getByText("Build", { exact: true }).click();
+		await editLane(button, "Build");
 		await page.evaluate(() => { window.editorLab.fail = "oldHost"; });
 		await button("Pause lane").click();
 		await sheet.getByText(/Update AO on the host/).waitFor();
@@ -430,7 +443,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 		assert.equal((await writes()).length, 3);
 	}
 	await button("Close Edit lane").click();
-	await button("Close Manage lanes").click();
+	if (before) await page.keyboard.press("Escape");
 	await page.waitForFunction(() => !JSON.parse(sessionStorage.view).entries.some(([key, value]) =>
 		key.includes('"lanes"') && value));
 }
@@ -478,7 +491,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 					assert.ok(boxes.every(b => b.hit && b.top === boxes[0].top && b.width >= 416));
 					assert.equal(boxes[1].left - boxes[0].left - boxes[0].width, 18);
 				} else {
-					const inset = width === 351 ? 15 : 20;
+					const inset = width === 351 ? 13 : 19;
 					assert.ok(boxes.every(b => b.hit && b.left === inset && b.width === width - 2 * inset));
 					assert.ok(boxes[1].top > boxes[0].top);
 					if (width === 692 && name === "queue") {
@@ -519,9 +532,10 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	await resize(692, 716);
 	if (!before) {
 		await button("2 empty lanes").click();
-		assert.equal(await page.locator("dialog .task-row").count(), 4);
-		await capture("manage-lanes");
-		await back();
+		assert.equal(await page.locator(".empty-lanes .queue-bar").count(), 2);
+		assert.equal(await page.locator("dialog").count(), 0);
+		await capture("inline-lanes");
+		await button("2 empty lanes").click();
 		await button("Focus Build").focus();
 		for (const next of ["Build lane options", /Survey creek crossings/, "Focus Field"]) {
 			await page.keyboard.press("Tab");
@@ -572,8 +586,8 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	assert.ok(await page.locator(".reading:visible").evaluate(el => el.scrollWidth <= el.clientWidth));
 	await page.getByText(/Showing the first 1000 items/).waitFor();
 	await button("More").click();
-	await button("Manage lanes").click();
-	assert.ok(await button("New lane").isDisabled());
+	assert.ok(await button("Add lane").isDisabled());
+	await page.getByText("Maximum of 16 lanes reached.").waitFor();
 	await back();
 	await resize(920, 780);
 	await capture("queue-16");
@@ -606,8 +620,9 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	assert.ok((await lanes.boundingBox()).width >= 650);
 	await page.evaluate(() => { window.editorLab.items.length = 0; });
 	await refresh();
-	await button("New work item").waitFor();
-	await button("Manage lanes").waitFor();
+	await page.getByText("No work in these lanes.").waitFor();
+	await button("Work item").waitFor();
+	assert.equal(await page.locator(".empty-lanes .queue-bar").count(), 16);
 	assert.equal(await lanes.count(), 0);
 	await capture("empty-queue");
 	assert.deepEqual(await page.evaluate(() => [window.editorLab.actions, window.editorLab.writes, window.editorLab.laneWrites]), [[], [], []]);
@@ -667,10 +682,10 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 			assert.deepEqual(design.ids, ["picker", "theme"]);
 			assert.equal(await lanes.getByText("Awaiting host admission", { exact: true }).count(), 8);
 			assert.equal(await page.locator("header:visible").count(), 1);
-			assert.equal(bounds[0].top, 72);
+			assert.equal(bounds[0].top, 57);
 			assert.ok(bounds[0].first <= 120 && bounds[0].hit);
 			if (width < 920) {
-				assert.ok(bounds.every(b => b.width === (width === 351 ? 321 : 652)));
+				assert.ok(bounds.every(b => b.width === (width === 351 ? 325 : 654)));
 			} else {
 				assert.equal(design.left, platform.left);
 				assert.equal(design.top, platform.bottom);

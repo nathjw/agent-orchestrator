@@ -127,8 +127,8 @@ function SearchField({ scope, label, value, change, close, exclusive }: Search &
 	</>;
 }
 
-export function ScreenHeader({ title, state, info, search, action, children, compact, notice }: {
-	title: string; state?: string; notice?: string; compact?: boolean; info?: ReactNode; search?: Search;
+export function ScreenHeader({ title, state, info, search, action, children, compact, notice, indicator }: {
+	title: string; state?: string; notice?: string; indicator?: ReactNode; compact?: boolean; info?: ReactNode; search?: Search;
 	action?: { label: string; icon?: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
@@ -146,7 +146,9 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 					aria-haspopup="dialog" aria-expanded={!!slots.views} onClick={event => {
 						event.currentTarget.focus({ preventScroll: true });
 						choose("Views");
-					}}>{caption}<ChevronIcon direction="down" />
+					}}>{indicator ? <span className="indicated-title">
+						<span>{caption}<ChevronIcon direction="down" /></span>{indicator}
+					</span> : <>{caption}<ChevronIcon direction="down" /></>}
 				</button> : <div className="context">{caption}</div>}
 				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">
@@ -164,10 +166,10 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	</>;
 }
 
-export function Frame({ host, project, children, dual, drawer, hideMore, preview, badge, count, back, editor, more, searching, search }: {
+export function Frame({ host, project, children, dual, drawer, hideMore, preview, badge, count, back, editor, more, searching, search, dismissPanels }: {
 	host?: Host; project?: string; children: ReactNode; dual?: boolean; drawer?: ReactNode; badge?: ReactNode;
 	preview?: boolean; hideMore?: boolean; count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
-	searching?: boolean; search?: (value: boolean) => void;
+	dismissPanels?: boolean; searching?: boolean; search?: (value: boolean) => void;
 }) {
 	const [panel, choose] = useState<Panel>();
 	const [actions, setActions] = useState(0);
@@ -179,6 +181,9 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	useLayoutEffect(() => {
 		if (!showMore && panel === "More") choose(undefined);
 	}, [showMore, panel]);
+	useLayoutEffect(() => {
+		if (dismissPanels) choose(undefined);
+	}, [dismissPanels]);
 	const reply = useRef<HTMLTextAreaElement | undefined>(undefined);
 	const [title, setTitle] = useState<HTMLDivElement | null>(null);
 	const [meter, setMeter] = useState<HTMLDivElement | null>(null);

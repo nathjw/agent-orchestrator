@@ -1,4 +1,5 @@
 import { drawer } from "./screen-space.mjs";
+import { watchTombstones } from "./queue-controls.mjs";
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
@@ -50,6 +51,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		return;
 	}
 	await page.addInitScript(() => sessionStorage.clear());
+	await checkDeletion({ page, button, openQueue, tap, back, more, row, settle, confirm, capture });
 	await checkLiveApproval({ page, button, enter, tap, back, dialog, settle, capture });
 	await page.reload();
 	await enter();
@@ -282,14 +284,14 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await tap("Move item");
 		await button(/Choose view · Work item .*Revision 7/).waitFor();
 		await back();
-		await tap("More");
-		await tap("Manage lanes");
-		await tap("New lane");
+		await more("Add lane");
 		await field("Lane name").fill("Checks");
 		await tap("Create lane");
-		await dialog("Manage lanes").getByText("Checks", { exact: true }).tap();
+		await tap("Checks lane options");
+		await tap("Edit lane");
 		await tap("Pause lane");
-		await tap("New draft in Checks");
+		await tap("Checks lane options");
+		await tap("New draft");
 		await field("Title").fill("Check route");
 		await page.getByRole("textbox", { name: "Brief", exact: true }).fill("Check the river crossing.");
 		await tap("Attach files");
@@ -365,15 +367,14 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await metrics(false);
 		await tap("Delete work item");
 		await confirm("Delete work item?", "Delete item");
-		await status(/deleted on the host/);
-		await back();
-		await tap("More");
-		await tap("Manage lanes");
-		await dialog("Manage lanes").getByText("Checks", { exact: true }).tap();
+		await page.getByText("Work item deleted", { exact: true }).waitFor();
+		assert.equal(await page.locator(".work-item").count(), 0);
+		assert.equal(await page.evaluate(() => window.editorLab.actions.filter(a => a.op === "deleteWorkQueueItem").length), 1);
+		await tap("Checks lane options");
+		await tap("Edit lane");
 		await tap("Delete lane");
 		await confirm("Delete Checks?", "Delete lane");
-		await dialog("Manage lanes").getByText("Checks", { exact: true }).waitFor({ state: "detached" });
-		await back();
+		await button("Checks lane options").waitFor({ state: "detached" });
 		assert.equal(await page.evaluate(() => window.editorLab.items.some(i => i.title === "Check route")), false);
 	}
 	console.log("Compact and expanded queue management, approval conflict, recovery, keyboard, Back and cancellation passed");
@@ -696,4 +697,161 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 		assert.equal(count, ["unrelated item", "revision", "unknown receipt"].includes(action) ? 1 : 0);
 		console.log(action, "double activation, edit requests", count);
 	}
+}
+
+async function checkDeletion({ page, button, openQueue, tap, back, more, row, settle, confirm, capture }) {
+	const receipt = page.getByText("Work item deleted", { exact: true });
+	const deleted = page.getByText(/This item was deleted on the host/);
+	const writes = () => page.evaluate(() => window.editorLab.actions.filter(a => a.op === "deleteWorkQueueItem"));
+	async function fresh() {
+		await page.reload();
+		await openQueue();
+		await row("tiles").tap();
+		await button(/^Choose view · Work item/).waitFor();
+	}
+	async function remove(failure = "") {
+		await more("Delete work item");
+		await page.evaluate(failure => { window.editorLab.fail = failure; }, failure);
+		await confirm("Delete work item?", "Delete item");
+	}
+
+	// The cached list still has revision 3. Detail and both preflight reads see 4.
+	await page.reload();
+	await openQueue();
+	await row("tiles").waitFor();
+	await page.evaluate(watchTombstones);
+	await page.evaluate(() => window.editorLab.items.find(i => i.id === "tiles").revision++);
+	await row("tiles").tap();
+	await button(/^Choose view · Work item .*Revision 4/).waitFor();
+	await remove();
+	await receipt.waitFor();
+	assert.deepEqual((await writes()).map(a => a.revision), [4]);
+	assert.deepEqual(await page.evaluate(() => window.tombstones), []);
+
+	for (const returnFirst of [true, false]) {
+		await page.reload();
+		await page.evaluate(() => {
+			window.editorLab.items.find(i => i.id === "tiles").dependencyIds = ["contrast"];
+			window.holdNext("deleteWorkQueueItem");
+		});
+		await page.evaluate(watchTombstones);
+		await openQueue();
+		await row("tiles").tap();
+		await remove();
+		await page.waitForFunction(() => window.held.has("deleteWorkQueueItem"));
+		await row("Prerequisites/contrast").tap();
+		const prerequisite = page.getByRole("heading", { name: "Improve contour contrast" });
+		await prerequisite.waitFor();
+		if (returnFirst) {
+			await back();
+			await page.getByRole("heading", { name: "Cache offline map tiles" }).waitFor();
+		}
+		await page.evaluate(() => window.held.get("deleteWorkQueueItem")());
+		if (returnFirst) await receipt.waitFor();
+		else {
+			await row("tiles").waitFor({ state: "detached" });
+			assert.ok(await prerequisite.isVisible());
+			assert.equal(await receipt.count(), 0);
+			await back();
+		}
+		await button(/^Choose view · Work queue/).waitFor();
+		assert.deepEqual(await page.evaluate(() => window.tombstones), []);
+		assert.equal((await writes()).length, 1);
+	}
+
+	await fresh();
+	await remove("conflict");
+	await page.locator(".work-item").getByText(/host state changed/).waitFor();
+	assert.equal(await receipt.count(), 0);
+	assert.equal((await writes()).length, 1);
+	await fresh();
+	await remove("action");
+	await deleted.waitFor();
+	assert.equal(await receipt.count(), 0);
+	assert.equal((await writes()).length, 1);
+
+	// A lost reply or an independent host delete must not consume a phone draft.
+	await fresh();
+	await more("Edit work item");
+	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
+	await brief.fill("My route changes");
+	await back();
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		items.splice(items.findIndex(i => i.id === "tiles"), 1);
+		window.ordered("lab-0");
+	});
+	await deleted.waitFor();
+	await tap("Recover phone copy");
+	assert.equal(await brief.inputValue(), "My route changes");
+	assert.equal(await receipt.count(), 0);
+	assert.deepEqual(await writes(), []);
+	await capture("remote-delete-with-edits");
+	await page.getByRole("dialog", { name: "Edit work item" }).getByRole("button", { name: "More", exact: true }).tap();
+	await tap("Discard");
+	await confirm("Discard phone copy?", "Discard");
+	await button("Work item").waitFor();
+
+	await page.setViewportSize({ width: 692, height: 716 });
+	await fresh();
+	await more("Show list");
+	await page.evaluate(() => window.holdNext("deleteWorkQueueItem"));
+	await remove();
+	await page.waitForFunction(() => window.held.has("deleteWorkQueueItem"));
+	await row("contrast").tap();
+	await button(/^Choose view · Work item/).waitFor();
+	await page.evaluate(() => window.held.get("deleteWorkQueueItem")());
+	await row("tiles").waitFor({ state: "detached" });
+	await page.getByRole("heading", { name: "Improve contour contrast" }).waitFor();
+	assert.equal(await receipt.count(), 0);
+	assert.equal((await writes()).length, 1);
+
+	await page.reload();
+	await page.evaluate(() => {
+		const { items } = window.editorLab;
+		const tile = items.find(i => i.id === "tiles");
+		for (let i = 0; i < 32; i++) items.push({ ...tile, id: "note-" + i, title: "Note " + i, position: i + 2 });
+		tile.position = 34;
+	});
+	await openQueue();
+	await tap("Focus Build");
+	await tap("Search");
+	await page.getByRole("searchbox").fill("Build");
+	await tap("Close search");
+	await tap(/Show more/);
+	await row("tiles").tap();
+	await more("Show list");
+	await remove();
+	await receipt.waitFor();
+	await settle();
+	assert.equal(await page.locator(".dual").count(), 0);
+	await button(/^Choose view · Build/).waitFor();
+	await button("Clear search · Build").waitFor();
+	assert.ok(await row("note-31").evaluate(el => {
+		const box = el.getBoundingClientRect();
+		return document.activeElement === el && box.y >= 54 && box.bottom <= el.closest(".reading").getBoundingClientRect().bottom + 1;
+	}));
+	assert.deepEqual((await writes()).map(a => [a.projectId, a.itemId, a.revision]), [["lab-0", "tiles", 3]]);
+	await back();
+	await button(/^Choose view · Work queue/).waitFor();
+	assert.equal(await deleted.count(), 0);
+
+	await page.reload();
+	await page.evaluate(() => {
+		const lab = window.editorLab;
+		const item = lab.items.find(i => i.id === "tiles");
+		lab.inbox = [{ kind: "item", project: item.projectId, item: item.id, ref: item.id,
+			created: item.createdAt, title: "Check the map", revision: item.revision }];
+	});
+	await tap(/River Atlas/);
+	await tap("Menu");
+	await tap(/^Inbox/);
+	await tap(/Check the map/);
+	await remove();
+	await receipt.waitFor();
+	await button(/^Choose view · Work queue/).waitFor();
+	await back();
+	await button(/^Choose view · Needs you/).waitFor();
+	assert.equal(await deleted.count(), 0);
+	assert.equal((await writes()).length, 1);
 }

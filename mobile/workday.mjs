@@ -218,14 +218,13 @@ async function journey(ref) {
 	await content("Pending item saved");
 	await click("Back to lanes");
 	await click("More");
-	await click("Manage lanes");
-	await click("New lane", "dialog button");
+	await click("Add lane");
 	await fill("dialog input", "Field");
 	await click("Create lane");
-	await click("Field", "dialog .task-row");
+	await click("Field lane options");
+	await click("Edit lane");
 	await click("Pause lane");
 	await content("Lane paused");
-	await click("Close Manage lanes");
 	await click("More");
 	await click("Stop queue");
 	await click("Stop queue", "dialog button");

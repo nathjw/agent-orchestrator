@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Move, Pencil, RotateCw, Square, Trash2 } from "luci
 import { useState } from "react";
 import { HeaderOptions } from "./Header";
 import { eligibility, itemTitle, type Item, type Queue } from "./queue";
-import { canCancelFollowup, placement, sameRequest, type ItemChange } from "./queueActions";
+import { canCancelFollowup, placement, sameRequest, type ItemChange, type RemoveItem } from "./queueActions";
 import { consequence } from "./queueItemForm";
 import { Confirmation, Sheet } from "./Surface";
 import { useQueue } from "./useQueue";
@@ -11,8 +11,8 @@ import { Choice } from "./WorkFields";
 type Move = Omit<Extract<ItemChange, { kind: "move" }>, "snapshot"> & { view: Queue };
 type Request = Move | Exclude<ItemChange, { kind: "move" }>;
 
-export function ItemActions({ item, view, stale }: {
-	item: Item; view: Queue; stale: boolean;
+export function ItemActions({ item, view, stale, remove }: {
+	item: Item; view: Queue; stale: boolean; remove: (change: RemoveItem) => void;
 }) {
 	const { ready, submit, busy, incompatible } = useQueue()!;
 	const [request, ask] = useState<Request>();
@@ -22,7 +22,11 @@ export function ItemActions({ item, view, stale }: {
 		!ready ? "Reconnect or refresh the queue first." : undefined;
 	const disabled = !!unavailable;
 	const close = () => ask(undefined);
-	const send = (change: ItemChange) => { close(); void submit(change); };
+	function send(change: ItemChange) {
+		close();
+		if (change.kind === "remove") remove(change);
+		else void submit(change);
+	}
 	const { editable, retry } = eligibility(item);
 	const { pending, index, partial } = placement(view, item, item.laneId);
 	const next = pending[index + 1];
