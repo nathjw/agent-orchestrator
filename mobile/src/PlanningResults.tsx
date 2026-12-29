@@ -103,6 +103,7 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 	const history = useLive(expanded && !checks ? client : undefined, scope.project,
 		JSON.stringify([result.id, proposalRevisions([result], queue?.view)]),
 		(api, signal) => inspectResults(api, lead, [result], queue?.view, signal), { epoch: queue?.epoch });
+	useRefreshRead(history.refreshIfIdle);
 	const values = checks ?? history.value;
 	const supporting = new Set(result.references.flatMap(ref => ref.supporting ?? []));
 	const label = result.presentationOnly ? "Presentation only" : checks ? "Current delivery" : "Previous delivery";

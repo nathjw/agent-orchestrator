@@ -61,6 +61,7 @@ export function resultsHost(direct) {
 			case "listProjects": lab.syncs++; return false;
 			case "listSessions": body = { sessions: [lead] }; break;
 			case "getSession":
+				if (args.sessionId === "reader" && lab.failEarlier) { reply({ status: 503, body: {} }); return true; }
 				if (args.sessionId === "reader" && lab.missing) { reply({ status: 404, body: { code: "MISSING" } }); return true; }
 				body = { session: args.sessionId === id ? lead : reader }; break;
 			case "listTaskAgents": body = { agents: [reader] }; break;
@@ -372,12 +373,21 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		} else await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), changed ? 0 : 1);
 	}
-	// Restore an expanded earlier card before the queue is available.
+	// An expanded earlier delivery can recover without a new task or queue revision.
 	const previous = page.getByRole("region", { name: "Previous delivery" });
+	const oldFile = previous.getByRole("button", { name: /coverage.csv/ });
+	await page.evaluate(() => { window.resultLab.failEarlier = true; });
 	await previous.getByRole("button", { name: "Inspect evidence" }).click();
+	await previous.getByText(/Original evidence unavailable/).waitFor();
+	await page.evaluate(() => { window.resultLab.failEarlier = false; });
+	await pull(page, "results");
+	await oldFile.waitFor();
+	await previous.getByRole("button", { name: "Hide evidence" }).waitFor();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+
+	// Restore an expanded earlier card before the queue is available.
 	await page.evaluate(() => sessionStorage.setItem("cancelled", "true"));
 	await page.reload();
-	const oldFile = previous.getByRole("button", { name: /coverage.csv/ });
 	await oldFile.waitFor();
 	assert.equal(await previous.getByRole("alert").count(), 0);
 	await page.evaluate(() => window.releaseQueue());
