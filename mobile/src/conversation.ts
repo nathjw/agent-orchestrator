@@ -100,7 +100,7 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 export type ThreadSnapshot = Conversation & {
 	offPage?: Message[]; pendingDepartures?: number[];
 	gaps?: number[]; historyLimited?: boolean;
-	headStart?: number; settledTurn?: string;
+	headStart?: number; headRead?: number; settledTurn?: string;
 };
 
 // Keep both ends and the linked or visible row when reading far back. Never
@@ -247,6 +247,7 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		let next: ThreadSnapshot = await page();
 		let headStart = next.oldestSequence ?? 0;
 		next.headStart = headStart;
+		next.headRead = (previous?.headRead ?? 0) + 1;
 		const same = previous && identity(previous) === identity(next);
 		if (same && (previous.mobilePage && !next.mobilePage || next.latestSequence < previous.latestSequence)) throw new HostError("getSessionConversation", 409);
 		// A replay can predate an in-place completion even at the same
@@ -396,10 +397,14 @@ export function restriction(row: Session) {
 	return undefined;
 }
 
-export function canReply(session: Session) {
-	return !restriction(session) && session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
+export function liveChatSession(session: Session) {
+	return session.mode === "chat" && session.statusReadiness === "ready" && !presentation(session).closed &&
 		!session.taskAgentLocked && !session.taskAgentStopPending && !session.taskCostLimitReached &&
 		!session.needsResume && session.provisionState !== "failed" && session.status !== "exited";
+}
+
+export function canReply(session: Session) {
+	return !restriction(session) && liveChatSession(session);
 }
 
 export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&

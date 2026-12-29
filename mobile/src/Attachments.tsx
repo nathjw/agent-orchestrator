@@ -185,7 +185,7 @@ interface ChatControls {
 	echo: (value?: Echo) => void;
 	interrupt?: ReactNode;
 	interruptStatus?: string;
-	compactRequest: (sequence?: number) => void;
+	compactRequest: (update?: Conversation | "accepted") => void;
 	compacting: boolean;
 	target: string;
 	recipient: string;
@@ -349,10 +349,11 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			await durable();
 			const problem = await requestCompact(client, scope, controls.lead, controls.row, chat, controller.signal, unchanged, verified => {
 				dispatched = true;
-				controls.compactRequest(verified.latestSequence);
+				controls.compactRequest(verified);
 				markCompact({ sequence: verified.latestSequence, compactedAt: verified.compactedAt });
 			});
 			if (problem) { report(problem); return; }
+			controls.compactRequest("accepted");
 			markCompact(undefined);
 			if (unchanged()) {
 				resume.current = false;
@@ -361,6 +362,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				expand(false);
 			}
 		} catch (error) {
+			controls.compactRequest();
 			if (error instanceof HostError && error.operation === "compactSessionConversation" && error.unsupported) {
 				markCompact(undefined);
 				refuse({ client, model: chat.settings?.model, reason: "Update AO on the host to compact this chat." });
@@ -381,7 +383,6 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			// show progress. Never retry on reconnect or infer a token delta.
 		} finally {
 			active.current = null;
-			controls.compactRequest();
 			request(false);
 			if (!client.signal.aborted) client.invalidate();
 		}

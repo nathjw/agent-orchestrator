@@ -17,7 +17,7 @@ import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
-import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
+import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, liveChatSession, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -31,7 +31,7 @@ import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
-import { compactLabel, compaction, currentWork, useWorkSignal, type InlineWork } from "./ChatWork";
+import { compactLabel, compaction, currentWork, useManualCompact, useWorkSignal, type InlineWork } from "./ChatWork";
 import "./chat.css";
 
 interface Props {
@@ -263,10 +263,14 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		}
 	}
 	const interruptPending = locked || posting;
-	const [manual, compactRequest] = useState<number>();
-	const activity = useMemo(() => enabled && !interruptPending && (!reviewer || reviewer.reviewId === chat.reviewId) &&
-		(reviewer || !chat.harness || chat.harness === row.harness) ? currentWork(chat, manual) : undefined,
-		[chat, enabled, interruptPending, manual, reviewer, row.harness]);
+	const { manual, compactRequest } = useManualCompact(chat, enabled);
+	// A workflow assignment owns the composer, but the assigned turn
+	// remains visible to a reader following it from Run.
+	const verified = !stale && readiness === "ready" && !interruptPending && (reviewer ?
+		reviewer.reviewId === chat.reviewId && !reviewReason :
+		liveChatSession(row) && !restriction(lead) && (!chat.harness || chat.harness === row.harness) &&
+		(row.interactionState === "workflow" || !restriction(row)));
+	const activity = useMemo(() => verified ? currentWork(chat, manual) : undefined, [chat, verified, manual]);
 	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);

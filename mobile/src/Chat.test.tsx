@@ -2506,6 +2506,7 @@ it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction onl
 	Object.assign(state.chat, { compactedAt: "2026-01-01T01:00:00Z", usage: { contextUsed: 0, contextWindow: 128000 } });
 	act(() => client.invalidate());
 	expect(await screen.findByText("0 / 128k")).toBeVisible();
+	signal();
 	expect(calls).toHaveLength(1);
 });
 
@@ -3185,4 +3186,70 @@ it.each(["queued", "rolled back", "recovering", "interrupted", "waiting", "idle"
 	render(view(connect()));
 	expect(await screen.findByText(chat.messages[0].text)).toBeVisible();
 	signal();
+});
+
+it("shows a workflow child's stream without granting write access and stops on connection loss", async () => {
+	const child = { ...row, id: "survey", taskParentId: row.id, interactionState: "workflow" as const };
+	const { state, view, connect } = fixture({ turnId: running.id }, child, row);
+	Object.assign(state.chat, { sessionId: child.id, turns: [running], controller: "busy",
+		messages: [{ ...message(1, "Checking the bridge"), streaming: true, turnId: running.id }] });
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Checking the bridge");
+	const pane = within(screen.getByRole("region", { name: "Conversation" }));
+	expect(pane.getByText("Writing…")).toBeVisible();
+	expect(screen.getByText(/Workflow assignment/)).toBeVisible();
+	expect(screen.queryByRole("textbox")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
+	act(() => client.loseContinuity());
+	expect(pane.queryByText("Writing…")).toBeNull();
+	signal();
+});
+
+it("keeps the earlier parallel command live when the later one finishes first", async () => {
+	const command = (sequence: number, file: string) => ({ ...startedCompact, activityKind: "command" as const,
+		id: file, summary: "Read", sequence, detail: { command: "cat " + file } });
+	const first = command(2, "first.md"), second = command(3, "second.md");
+	const { state, client } = await commandFixture({ turns: [running], controller: "busy",
+		activities: [first, second], latestSequence: 3 });
+	signal("Running command…");
+	fireEvent.click(screen.getByText("2 steps"));
+	const summary = document.querySelector(".step-title")!;
+	expect(summary).toHaveTextContent("second.md");
+	expect(summary.querySelector(".chat-lattice")).toBeVisible();
+	state.chat.activities = [first, { ...second, revision: 2, status: "completed" }];
+	act(() => client.invalidate(progress));
+	await waitFor(() => expect(summary).toHaveTextContent("first.md"));
+	expect(summary.querySelector(".chat-lattice")).toBeVisible();
+	expect(document.querySelector(".chat-work")).toBeNull();
+	fireEvent.click(summary);
+	signal("Running command…");
+});
+
+it.each(["started", "idle", "lost"])("retains the accepted compact across a lagging head until %s", async outcome => {
+	const { state, client, calls } = await commandFixture();
+	text("/compact");
+	fireEvent.click(button("Compact conversation"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	const lattice = screen.getByTestId("lattice-loader");
+	const reads = state.limits.length;
+	await act(async () => calls[0].respond(202, {}));
+	expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+	await waitFor(() => expect(state.limits.length).toBeGreaterThan(reads));
+	expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+	if (outcome === "lost") {
+		act(() => client.loseContinuity());
+		signal();
+		return;
+	}
+	if (outcome === "started") Object.assign(state.chat, { controller: "busy", turns: [running],
+		latestSequence: 2, activities: [startedCompact] });
+	const count = state.limits.length;
+	act(() => client.invalidate(progress));
+	await waitFor(() => expect(state.limits.length).toBeGreaterThan(count));
+	if (outcome === "started") {
+		signal("Compacting conversation…");
+		expect(screen.getByTestId("lattice-loader")).toBe(lattice);
+	} else signal();
+	expect(screen.queryByText("Conversation compacted")).toBeNull();
 });
