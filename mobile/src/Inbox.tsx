@@ -1,3 +1,4 @@
+import { Bell, History } from "lucide-react";
 import { HeaderOptions, ScreenHeader } from "./Header";
 import { useEffect, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
@@ -67,11 +68,11 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 		}
 	}
 	return <>
-		<ScreenHeader title="Inbox" state={activity ? activityLabel : needsLabel}>
+		<ScreenHeader title={activity ? activityLabel : needsLabel} state="Inbox">
 			<HeaderOptions>
 				<div role="group" aria-label="Inbox view">
-					<button className="ghost" aria-pressed={!activity} onClick={() => select(false)}>{needsLabel}</button>
-					<button className="ghost" aria-pressed={activity} onClick={() => select(true)}>{activityLabel}</button>
+					<button className="ghost" aria-pressed={!activity} onClick={() => select(false)}><Bell />{needsLabel}</button>
+					<button className="ghost" aria-pressed={activity} onClick={() => select(true)}><History />{activityLabel}</button>
 				</div>
 				{other.length > 0 && <div role="group" aria-label="Other projects"><strong>Other projects</strong>{links("views")}</div>}
 				{query.synced && <LastSync synced={query.synced} stale={query.stale} />}

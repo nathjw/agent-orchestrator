@@ -1,3 +1,5 @@
+import { Maximize2 } from "lucide-react";
+import type { Uploads } from "./PromptFiles";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
 import { ChatArrow } from "./ChatArrow";
@@ -156,7 +158,7 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 		{stack && files.length ? <div className="attachment-stack">{rows}</div> : rows}
 		{pending ? <div className="row"><p role="status">Preparing files…</p>
 			<button className="ghost" onClick={cancel}>Cancel</button></div> :
-			allowPick && <button className="secondary" disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
+			allowPick && <button className="secondary" aria-label={error ? "Retry selection" : "Attach files"} disabled={disabled || checking || expired || files.length >= 8} onClick={pick}>
 				<PaperclipIcon />{error ? "Retry selection" : "Attach files"}{stack && files.length > 1 && <small aria-hidden="true">({files.length})</small>}</button>}
 		{error && <p role="alert">{error}</p>}
 	</section>;
@@ -207,6 +209,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const address = { handle, scope };
 	const view = composerView(scope);
 	const [draft, setDraft] = useDraft(view);
+	const [, rememberUploads, uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
 	const [attempt, save, currentAttempt] = useView<Intent | undefined>(view, "intentId", undefined);
 	const [savedGuidance, saveGuidance] = useView<Intent | undefined>(view, "guidanceReceipt", undefined);
@@ -325,6 +328,10 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			const requestId = retry ? attempt.id : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, files: files.map(f => f.name), queued: !!busy };
 			const remember = async () => {
+				const staged = currentFiles().filter(local).flatMap(({ name, staged, mimeType }) =>
+					staged ? [{ name, path: staged, mimeType }] : []);
+				if (staged.length) rememberUploads([...uploads().filter(entry => entry.id !== requestId).slice(-11),
+					{ id: requestId, length: prompt.length, files: staged }]);
 				committed = { hash, id: requestId };
 				try { await commit(committed, controller.signal); }
 				catch { throw new PhoneSaveError("request ID"); }
@@ -419,9 +426,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			{attempt || savedGuidance ? "Unconfirmed delivery" : "Unsent draft"} · View phone copy
 		</button> : <>
 			<HeaderOptions more>
-				<button className="ghost" onClick={() => expand(true)}>Expand reply</button>
-				{savedGuidance && guidanceReceipt}
 				{controls?.interrupt}
+				<button className="ghost" onClick={() => expand(true)}><Maximize2 />Expand reply</button>
+				{savedGuidance && guidanceReceipt}
 			</HeaderOptions>
 			{expanded ? <Sheet title="Write reply" subtitle={target} close={() => expand(false)}>{composer}</Sheet> : composer}
 		</>}

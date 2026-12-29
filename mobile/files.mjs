@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
 
@@ -191,7 +192,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 		assert.equal(await brief.inputValue(), "Check both crossings against the survey.");
 	}
 	await button(before ? "Close" : "Close New task").click();
-	if (!before) await button("Menu").click();
+	if (!before) await drawer(button);
 	await button("Queue").click();
 	await button(before ? "New draft" : "New work item").click();
 	await page.getByLabel("Title", { exact: true }).fill("Verify trail access");

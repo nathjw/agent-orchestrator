@@ -543,15 +543,15 @@ def launch_candidate(name):
 
 def open_settings(version):
     destination("Settings")
-    label = "Agent Orchestrator · Android " + version
-    find(label, lambda node: label in (node["text"], node["content-desc"]))
+    text("Agent Orchestrator")
+    text("Android " + version)
 
 
 def settings_padding():
     # WebView 124 can report unchecked even for selected checkboxes. The
     # full-width Settings button's left inset tracks --pad directly, without
     # including the height or rounding of intervening text.
-    return bounds(text("Appearance"))[0]
+    return bounds(text("Manage hosts"))[0]
 
 
 def check_upgrade():
@@ -592,9 +592,7 @@ def check_upgrade():
     phone_brief(False)
     open_settings("1.2.3-rc.1")
     regular = settings_padding()
-    tap(text("Appearance"))
-    tap(find("compact spacing", lambda n: n["class"] == "android.widget.CheckBox"))
-    key("BACK")
+    tap(text("Compact spacing"))
     compact = settings_padding()
     if not 0 < compact < regular:
         raise RuntimeError(f"Compact spacing did not take effect ({regular=} {compact=})")
@@ -679,15 +677,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
             raise RuntimeError("Empty message can be sent")
         tap(text("Choose view · Survey creek crossings · Chat"))
         # WebView can expose aria-pressed choices as toggle buttons.
-        tap(find("Summary", lambda n: "Summary" in (n["text"], n["content-desc"])))
+        tap(find("Details", lambda n: "Details" in (n["text"], n["content-desc"])))
+        tap(text("Technical details"))
         text("Interface")
+        key("BACK")
+        find("reply editor", lambda n: n["class"] == "android.widget.EditText")
         key("BACK")
         tap(text("Choose view · Tasks"))
         text("Archived")
         key("BACK")
         key("BACK")
-        tap(control("More"))
-        tap(text("Manage hosts"))
+        tap(control("Manage hosts"))
         tap(text("Pair another host"))
         text("Pair a host")
         key("BACK")

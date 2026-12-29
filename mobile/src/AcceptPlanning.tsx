@@ -1,10 +1,13 @@
+import { CircleCheck } from "lucide-react";
+import { HeaderOptions } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
 import type { Host } from "./hosts";
 import { instance, title, useLive, useWriteState } from "./discovery";
 import { acceptanceBlock, current, impact, inspectResults, readRun, references, reviewKey, runBlocked, teamKey, verifyFiles, type EvidenceCheck } from "./planning";
 import { readQueue } from "./queue";
-import { Sheet } from "./Surface";
+import { TaskFeedback } from "./Shell";
+import { Sheet, sheetPortal } from "./Surface";
 import { refused, useTaskReview } from "./taskReview";
 import { limits, readBudget, readState, stopped } from "./TaskControls";
 import { useQueue } from "./useQueue";
@@ -120,12 +123,17 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 		}
 	}
 	return <>
-		{pending && <p role="status">Checking evidence and waiting for the host…</p>}
-		{error && <p role="alert">{error}</p>}
-		{retry && !pending && <p role="status">An earlier request may have arrived. Check the current result before retrying.</p>}
-		{block ? <p>{block}</p> : <button disabled={!enabled} onClick={() => client && show({ client, key })}>
-			{retry ? "Review acceptance again" : "Review acceptance"}</button>}
-		{confirmation && <Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
+		<TaskFeedback>
+			{pending && <p role="status">Checking evidence and waiting for the host…</p>}
+			{error && <p role="alert">{error}</p>}
+			{retry && !pending && <p role="status">An earlier request may have arrived. Check the current result before retrying.</p>}
+		</TaskFeedback>
+		{block ? <p>{block}</p> : <>
+			<p className="attention">Review acceptance in the task menu.</p>
+			<HeaderOptions more><button className="ghost" disabled={!enabled} onClick={() => client && show({ client, key })}>
+			<CircleCheck />{retry ? "Review acceptance again" : "Review acceptance"}</button></HeaderOptions>
+		</>}
+		{confirmation && sheetPortal(<Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
 			<button className="secondary" onClick={() => show(undefined)}>{pending ? "Close" : "Cancel"}</button>
 			<button disabled={!enabled || changed} onClick={submit}>{pending ? "Checking…" : "Accept result"}</button>
 		</>}>
@@ -155,6 +163,6 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 						{ref.version && " · v" + ref.version}</small>)}
 				</div>)}
 			</section>}
-		</Sheet>}
+		</Sheet>)}
 	</>;
 }

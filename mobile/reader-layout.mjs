@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 
 export async function readerLayout({ page, before, capture }, name, region) {
 	const phase = before ? "before" : "after";
-	for (const [width, height] of [[351, 758], [692, 716]]) {
+	const sizes = [[351, 758], [692, 716]];
+	if (name === "patch") sizes.unshift([320, 680]);
+	for (const [width, height] of sizes) {
 		await page.setViewportSize({ width, height });
 		await page.evaluate(async () => {
 			await document.fonts.ready;
@@ -32,7 +34,12 @@ export async function readerLayout({ page, before, capture }, name, region) {
 		if (!before) {
 			assert.ok(report.visible && !report.overflow);
 			assert.equal(report.width, width);
-			if (name === "patch") assert.ok(report.first <= 145);
+			if (name === "patch") {
+				// The comparison, PR tabs and file now each have a full touch row.
+				assert.ok(report.first <= 222 && report.height >= height - 222);
+				assert.equal(await page.locator(".change-context .review-tabs button").count(), 3);
+				assert.ok(await page.locator(".change-file").getByText(/File list truncated/).isVisible());
+			}
 			else assert.ok(report.height >= height - 56);
 		}
 	}

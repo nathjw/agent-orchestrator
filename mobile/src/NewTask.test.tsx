@@ -490,7 +490,7 @@ it("limits unlisted model IDs to direct-entry defaults and rejects known unavail
 	expect(validateWork(explicit, options, "direct")).toMatch(/Model unavailable/);
 });
 
-it.each([["chat", "Chat"], ["tui", "Summary"]])("recovers a committed %s task across reload without a second spawn", async (mode, tab) => {
+it.each([["chat", "Chat"], ["tui", "Details"]])("recovers a committed %s task across reload without a second spawn", async (mode, tab) => {
 	const first = fixture();
 	first.state.incompatible = true;
 	first.state.receiptOffline = true;
@@ -1010,6 +1010,7 @@ it("retries the identical policy after restoring the switches in reverse order a
 	expect(mergeSwitch()).toHaveAttribute("aria-checked", "true");
 	fireEvent.click(reviewSwitch());
 	fireEvent.click(button("Close Settings"));
+	await waitFor(() => expect(button("Review retry")).toBeEnabled());
 	fireEvent.click(button("Review retry"));
 	await waitFor(() => expect(button("Retry identical request")).toBeEnabled());
 	fireEvent.click(button("Retry identical request"));

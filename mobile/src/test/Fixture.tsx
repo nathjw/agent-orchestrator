@@ -1,3 +1,4 @@
+import { Settings } from "../Destination";
 import { useState } from "react";
 import logo from "../../../frontend/assets/ao-logo.svg";
 import { ImageViewer } from "../ImageViewer";
@@ -63,13 +64,13 @@ function Chat({ task, update = false }: { task: Task; update?: boolean }) {
 function TaskDetail({ task, nav, update }: { task: Task; nav: Navigation; update?: boolean }) {
 	const size = useWindow();
 	return <>
-		<ScreenHeader title={tasks[Number(task.instance)]} state={(nav.foldedReply ? "Chat" : task.tab) + " · Planning · Task " + (Number(task.instance) + 14)} />
+		<ScreenHeader title={tasks[Number(task.instance)]} state={(nav.foldedReply ? "Chat" : task.tab) + " · Planning · Task " + (Number(task.instance) + 14)}>
 		<Views label="Task view" tabs={["Chat", "Changes", "Results"] as const} current={task.tab}
 			select={tab => {
 				if (tab === task.tab) return;
 				if (task.tab === "Chat") nav.open({ ...task, tab });
 				else nav.replace({ ...task, tab });
-			}} />
+			}} /></ScreenHeader>
 		{task.tab === "Chat" ? <Chat task={task} update={update} /> :
 			<ReadingPane label="Evidence" scope={{ ...scope, instance: task.instance, version: task.version, form: task.tab }}>
 				{(size.split || nav.route.compare) && <button className="ghost" onClick={nav.compare}>
@@ -118,11 +119,14 @@ export function Fixture({ port, host = lab, initial, update }: {
 }) {
 	return <Workspace port={port} handle={host.handle} initial={initial}>
 		<Shell host={host} project={project}
-			tools={() => <button className="ghost" onClick={bookPosture}>Test separating fold</button>} screens={{
+			tools={nav => <>
+				<button className="ghost" onClick={bookPosture}>Test separating fold</button>
+				<button className="ghost" onClick={() => nav.open({ kind: "settings", page: "preferences" })}>Settings</button>
+			</>} screens={{
 			Inbox: { list: () => <><ScreenHeader title="Inbox" /><Feedback state="empty">No decisions waiting</Feedback></> },
 			Tasks: {
 				list: nav => <Tasks nav={nav} />,
-				detail: (task, nav) => task.kind === "task" && <TaskDetail task={task} nav={nav} update={update} />,
+				detail: (task, nav) => task.kind === "settings" ? <Settings project={project.id} host={host} manage={() => {}} /> : task.kind === "task" && <TaskDetail task={task} nav={nav} update={update} />,
 				beside: task => task.kind === "task" && <><h2 className="fixture-title">Chat</h2><Chat task={task} update={update} /></>,
 			},
 			Queue: {

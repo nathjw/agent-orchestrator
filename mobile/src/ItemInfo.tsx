@@ -1,3 +1,4 @@
+import { Check, ClipboardCheck, CodeXml, FileText, Files, GitPullRequest, Info, MessagesSquare, type LucideIcon } from "lucide-react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { reviewerName, rolePolicy } from "./queuePolicy";
 import { workflowLabel } from "../../packages/product-ui/src/workflow-default";
@@ -66,7 +67,9 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 	const [, pin] = useView<Anchor | undefined>(scope, "anchor", undefined);
 	const [expanded, expand] = useView(scope, "execution", false);
 	const heading = useRef<HTMLDivElement>(null);
+	const [selected, select] = useView(scope, "section", "title");
 	function jump(anchor: string) {
+		select(anchor);
 		if (anchor === "settings") expand(true);
 		requestAnimationFrame(() => {
 			const section = heading.current?.parentElement?.querySelector<HTMLElement>('[data-anchor="' + anchor + '"]');
@@ -76,8 +79,10 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 			section.scrollIntoView({ block: "start" });
 		});
 	}
-	function shortcut(label: string, count: number | undefined) {
-		return count ? <button className="ghost" onClick={() => jump(label)}>{label} · {count}</button> : null;
+	function shortcut(Icon: LucideIcon, label: string, anchor = label, count?: number) {
+		return <button className="ghost" aria-label={count === undefined ? label : label + " · " + count} aria-pressed={selected === anchor} onClick={() => jump(anchor)}>
+			<Icon />{label}{count !== undefined && <small>{count}</small>}{selected === anchor && <Check className="selected-mark" />}
+		</button>;
 	}
 	const links = (label: string, links: Item["dependencies"]) => links?.length ? <section data-anchor={label} tabIndex={-1}>
 		<h3>{label}</h3>
@@ -100,16 +105,19 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 		})}
 	</section> : null;
 	return <>
-		<ScreenHeader compact title="Work item" state={lane + " · Revision " + item.revision} action={action}
-			info={<small>{title} · {item.id}<br />{lane} · Revision {item.revision}</small>}>
+		<ScreenHeader compact title="Work item" state={lane + " · Revision " + item.revision}>
 			<HeaderOptions>
-				<button className="ghost" onClick={() => jump("title")}>Brief</button>
-				{shortcut("Saved files", item.attachments?.length)}
-				{shortcut("Prerequisites", item.dependencies?.length)}
-				{shortcut("Dependent work", item.dependents?.length)}
-				<button className="ghost" onClick={() => jump("settings")}>Execution details</button>
+				{shortcut(FileText, "Brief", "title")}
+				{shortcut(Files, "Saved files", "Saved files", item.attachments?.length ?? 0)}
+				{shortcut(GitPullRequest, "Prerequisites", "Prerequisites", item.dependencies?.length ?? 0)}
+				{shortcut(Info, "Execution details", "settings")}
 			</HeaderOptions>
-			<HeaderOptions more><button className="ghost" onClick={() => show(true)}>View source</button></HeaderOptions>
+			<HeaderOptions more>
+				{action && <button className="ghost" disabled={action.disabled} onClick={action.run}>
+					{item.draft ? <ClipboardCheck /> : <MessagesSquare />}{action.label}
+				</button>}
+				<button className="ghost" onClick={() => show(true)}><CodeXml />View source</button>
+			</HeaderOptions>
 		</ScreenHeader>
 		<div data-anchor="title" ref={heading} tabIndex={-1}>
 			<h2>{title}</h2>
@@ -127,13 +135,12 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 				{!queue.incompatible && <button className="ghost" aria-label="Dismiss result" onClick={queue.clear}><XIcon /></button>}
 			</div>}
 		<article className="document" data-anchor="brief"><Markdown text={item.prompt} open={visit} explicitLinks /></article>
-		{!!item.attachments?.length && <section data-anchor="Saved files" tabIndex={-1}>
+		{item.attachments?.length ? <section data-anchor="Saved files" tabIndex={-1}>
 			<h3>Saved files</h3>
 			<AttachmentRows files={item.attachments} preview={preview} />
-		</section>}
-		{links("Prerequisites", item.dependencies)}
+		</section> : <small data-anchor="Saved files" tabIndex={-1}>No saved files</small>}
+		{links("Prerequisites", item.dependencies) ?? <small data-anchor="Prerequisites" tabIndex={-1}>No prerequisites</small>}
 		{links("Dependent work", item.dependents)}
-		{!item.dependencies?.length && !item.dependents?.length && <small>No prerequisites or dependent work</small>}
 		<details data-anchor="settings" tabIndex={-1} open={expanded} onToggle={e => expand(e.currentTarget.open)}>
 			<summary>Execution details</summary>
 			{reason && reason !== issue && <p>{reason}</p>}
@@ -154,9 +161,9 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 
 function Settings({ item, lane }: { item: Item; lane: string }) {
 	const s = item.settings;
-	if (!s) return null;
+	if (!s) return <small>Item {item.id} · Revision {item.revision} · {lane}</small>;
 	return <dl>
-		<dt>Item ID</dt><dd>{item.id}</dd>
+		<dt>Item ID</dt><dd>{item.id} · Revision {item.revision}</dd>
 		<dt>Lane</dt><dd>{lane} · {item.laneId}</dd>
 		{item.category && <><dt>Category</dt><dd>{item.category}</dd></>}
 		{item.orchestratorId && <><dt>Orchestrator</dt><dd>{item.orchestratorId}</dd></>}

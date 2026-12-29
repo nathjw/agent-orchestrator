@@ -128,6 +128,7 @@ try {
 	assert.equal(await page.getByText("Tune map contrast").isVisible(), false);
 	await back();
 	await page.getByText("Tune map contrast").waitFor();
+	if (!await page.getByRole("button", { name: "Menu", exact: true }).isVisible()) await tap("More");
 	await tap("Menu");
 	await tap("Queue");
 	const queue = page.getByText("Maps · 1 draft");
@@ -172,9 +173,11 @@ try {
 	await click("Discard");
 	assert.equal(await page.evaluate(() => document.activeElement.textContent), "Edit brief");
 	await change(412, 834);
+	if (!await page.getByRole("button", { name: "Menu", exact: true }).isVisible()) await tap("More");
 	await tap("Menu");
 	await change(861, 834);
 	await tap("Test separating fold");
+	if (!await page.getByRole("button", { name: "Menu", exact: true }).isVisible()) await tap("More");
 	await tap("Menu");
 	await tap("Tasks");
 	await tap(/Compare tile providers/);
@@ -184,9 +187,10 @@ try {
 	assert.ok((await field.boundingBox()).x >= 861 / 2 + 40);
 	await change(920, 760);
 	await click("More");
-	await click("Appearance");
+	await click("Menu");
+	await click("Settings");
 	await page.getByLabel("Light").check();
-	await page.getByLabel("Compact spacing").check();
+	await page.getByRole("switch", { name: "Compact spacing" }).click();
 	await back();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 	assert.deepEqual(commands, new Set(["bootstrap", "ready", "hosts", "checkpoint"]));

@@ -76,9 +76,9 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		await editor.press("Tab");
 		await checkFocus("Queue message");
 		await button("More").press("Enter");
-		await button("Expand reply").press("Tab");
+		await button("Expand reply").press("Shift+Tab");
 		assert.equal(await button("Steer current turn").count(), 0);
-		await checkFocus("Interrupt");
+		await checkFocus("Interrupt response");
 		await page.keyboard.press("Escape");
 	}
 	await cover();
@@ -101,19 +101,23 @@ export async function checkBudget({ page, button, capture, before, cover, unfold
 		const group = page.locator(".step-group");
 		await group.waitFor();
 		assert.ok(await group.locator("*").count() < 12);
-		await button("64 steps · Completed").tap();
+		await button(/^64 steps/).tap();
 		assert.equal(await group.locator(".step").count(), 64);
 		assert.equal(await group.locator("pre").count(), 0);
 		assert.equal(await page.evaluate(() => window.calls.filter(op => op === "getSessionMemoryContext").length), 1);
-		await button("64 steps · Completed").tap();
+		await button(/^64 steps/).tap();
 		assert.equal(await group.locator(".step").count(), 0);
+		await button("More").click();
 		await button("Menu").click();
 	}
 	await button("Queue").click();
-	if (!before) await button("More").click();
-	await button("Appearance").click();
+	if (!before) {
+		await button("Menu").click();
+		await button("Settings").click();
+	} else await button("Appearance").click();
 	await page.getByLabel("Light").check();
-	await page.keyboard.press("Escape");
+	if (before) await page.keyboard.press("Escape");
+	else await page.evaluate(() => window.aoBack());
 	await capture(prefix + "light");
 	if (!before) await button(/^Choose view/).click();
 	await button("History").click();

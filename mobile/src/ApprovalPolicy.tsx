@@ -312,7 +312,7 @@ export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, s
 			focus.current = menu.reply;
 			menu.close?.();
 			show(true);
-		}}><span>Approval policy<small>{reason || view?.current?.label || view?.reason || notice || (view?.confirmationRequired ? "Confirmation required" : "Checking…")}</small></span></button>, menu.target)}
+		}}><ShieldCheck /><span>Approval policy</span><small>{reason || view?.current?.label || view?.reason || notice || (view?.confirmationRequired ? "Confirmation required" : "Checking…")}</small></button>, menu.target)}
 		{open && <Sheet small title="Approval policy" close={close} returnFocus={focus.current} dismissDisabled={saving}
 			actions={<div className="model-actions">
 				<button className="secondary" onClick={close} disabled={saving}>Cancel</button>

@@ -1,7 +1,8 @@
+import { Archive, Bell, Check, Menu, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
-import { Appearance, Sheet } from "./Surface";
+import { Sheet } from "./Surface";
 import { useView, type Scope } from "./Workspace";
 import type { Host } from "./hosts";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -40,15 +41,27 @@ export function HeaderScope({ active, children }: { active: boolean; children: R
 // screen also contributes task actions. Read choices only while visible.
 export function useChatMenu() {
 	const slots = useContext(SlotsContext);
-	return { viewsOpen: !!slots?.views, target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
+	return { moreOpen: !!slots?.more, viewsOpen: !!slots?.views, target: slots?.more?.firstElementChild, reply: slots?.reply, host: slots?.host, close: slots?.choose };
 }
 
-export function HeaderOptions({ children, more = false }: { children: ReactNode; more?: boolean }) {
+export function HeaderOptions({ children, more = false, section = "actions" }: {
+	children: ReactNode; more?: boolean; section?: "settings" | "actions" | "queue" | "links";
+}) {
 	const slots = useContext(SlotsContext);
-	const target = more ? slots?.more : slots?.views;
+	const target = more ? slots?.more?.querySelector(".menu-" + section) : slots?.views;
 	return target && createPortal(<div onClick={event => {
 		if ((event.target as Element).closest("button:enabled")) slots?.choose();
 	}}>{children}</div>, target);
+}
+
+const viewIcons: Record<string, LucideIcon> = {
+	Chat: MessageCircle, Run: Workflow, Changes: FileDiff, Results: FolderOpen, Team: Users, Details: Info,
+	All: ListChecks, Archived: Archive, "Needs you": Bell, Current: ListOrdered, Files: FileText, Inbox,
+};
+
+export function ViewIcon({ name }: { name: string }) {
+	const Icon = viewIcons[name] ?? ListChecks;
+	return <Icon />;
 }
 
 export function Views<T extends string>({ label, tabs, current, select, descriptions, children }: {
@@ -58,7 +71,7 @@ export function Views<T extends string>({ label, tabs, current, select, descript
 	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"}>
 		{tabs.map(tab => <button className="ghost" key={tab} aria-pressed={current === tab}
 			aria-label={descriptions && tab} aria-description={descriptions?.[tab]}
-			onClick={() => select(tab)}>{tab}{descriptions?.[tab] && <small>{descriptions[tab]}</small>}</button>)}
+			onClick={() => select(tab)}><ViewIcon name={tab} />{tab}{descriptions?.[tab] && <small>{descriptions[tab]}</small>}{tab === current && <Check className="selected-mark" />}</button>)}
 		{children}
 	</div></HeaderOptions>;
 }
@@ -88,8 +101,8 @@ function SearchField({ scope, label, value, change, close, exclusive }: Search &
 	</>;
 }
 
-export function ScreenHeader({ title, state, info, search, action, children, compact }: {
-	title: string; state?: string; compact?: boolean; info?: ReactNode; search?: Search;
+export function ScreenHeader({ title, state, info, search, action, children, compact, notice }: {
+	title: string; state?: string; notice?: string; compact?: boolean; info?: ReactNode; search?: Search;
 	action?: { label: string; icon?: ReactNode; disabled?: boolean; run: () => void };
 	children?: ReactNode;
 }) {
@@ -97,18 +110,15 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 	if (!slots) return null;
 	const { project, host, width, choose } = slots;
 	const subtitle = [host.status !== "ONLINE" && connection(host), state, !compact && project !== title && project, !compact && host.label].filter(Boolean);
-	const overflow = width < (search ? 310 : action && !action.icon ? 320 : 265);
+	const overflow = !action?.icon && width < (search ? 310 : 320);
+	const caption = <span><strong role="heading" aria-level={1}>{title}</strong>
+		{(host.status !== "ONLINE" || notice) && <small>{host.status !== "ONLINE" ? connection(host) : notice}</small>}</span>;
 	return <>
 		{createPortal(search && slots.searching ?
 			<SearchField {...search} close={() => slots.search(false)} /> : <>
-				<button className="context" aria-label={"Choose view · " + title + " · " + subtitle.join(" · ")}
-					onClick={() => choose("Views")}>
-					<span>
-						<strong role="heading" aria-level={1}>{title}</strong>
-						<small>{subtitle.map((part, i) => <span key={i}>{i > 0 && " · "}<bdi>{part}</bdi></span>)}</small>
-					</span>
-					<ChevronIcon direction="down" />
-				</button>
+				{children ? <button className="context" aria-label={["Choose view", title, ...subtitle].join(" · ")}
+					onClick={() => choose("Views")}>{caption}<ChevronIcon direction="down" />
+				</button> : <div className="context">{caption}</div>}
 				{search && <button className="ghost" aria-label="Search" onClick={() => slots.search(true)}>
 					<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none">
 						<circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" />
@@ -117,7 +127,7 @@ export function ScreenHeader({ title, state, info, search, action, children, com
 				{action && !overflow && <button className={action.icon ? "ghost" : "ghost text-action"} aria-label={action.label}
 					disabled={action.disabled} onClick={action.run}>{action.icon ?? action.label}</button>}
 			</>, slots.title)}
-		<HeaderOptions><strong>{title}</strong>{info}</HeaderOptions>
+		{info && <HeaderOptions>{info}</HeaderOptions>}
 		{action && (overflow || slots.searching) && <HeaderOptions more>
 			<button className="ghost" disabled={action.disabled} onClick={action.run}>{action.icon}{action.label}</button>
 		</HeaderOptions>}
@@ -130,7 +140,6 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	preview?: boolean; hideMore?: boolean; count?: string; back?: { label: string; run: () => void }; editor?: boolean; more?: ReactNode;
 	searching?: boolean; search?: (value: boolean) => void;
 }) {
-	const [appearance, showAppearance] = useView({ project: "" }, "appearance", false);
 	const [panel, choose] = useState<Panel>();
 	const reply = useRef<HTMLTextAreaElement | undefined>(undefined);
 	const [title, setTitle] = useState<HTMLDivElement | null>(null);
@@ -152,18 +161,18 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	return <div className={"frame" + (drawer || back || search ? " browsing" : "") + (size.short || size.ime ? " short" : "") +
 		(size.ime ? " ime" : "")} style={spanning ? undefined : size.safe}>
 		<header style={bar} className={preview ? "preview-bar" : undefined}>
-			{drawer && !editor && !preview && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
+			{drawer && !back && !editor && !preview && <button className="ghost" aria-label="Menu" aria-description={count} onClick={() => choose("Menu")}>
 				<span className="nav-icon"><svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" strokeWidth="1.7">
 					<path d="M3 6h18M3 12h18M3 18h18" /></svg>{badge}</span>
 			</button>}
 			{back && <button className="ghost" aria-label={back.label} onClick={back.run}>
-				{editor ? <XIcon /> : preview ? <WorkspaceIcon name="back" /> : <ChevronIcon direction="right" style={{ transform: "rotate(180deg)" }} />}
+				{editor ? <XIcon /> : <WorkspaceIcon name="back" />}
 			</button>}
 			<div className="header-slot" ref={setTitle}>
 				{!drawer && !search && <div className="context"><span><strong>{project || host?.label || "Agent Orchestrator"}</strong>
 					{host && <small>{connection(host)}</small>}</span></div>}
 			</div>
-			{!editor && !hideMore && <button className="ghost" aria-label="More"
+			{search && !editor && !hideMore && <button className="ghost" aria-label="More" aria-description={back ? count : undefined}
 				onPointerDown={() => {
 					// A task sheet can return to the reply that had focus before More.
 					const field = document.activeElement;
@@ -171,21 +180,31 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 				}} onClick={event => {
 					if (!event.detail) reply.current = undefined;
 					choose("More");
-				}}><MoreHorizontalIcon /></button>}
+				}}><span className="nav-icon"><MoreHorizontalIcon />{back && badge}</span></button>}
 		</header>
 		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
-		{panel && <Sheet title={panel} panel={panel === "Menu" ? "drawer" : "options"}
+		{panel && <Sheet key={panel} title={panel} panel={panel === "Menu" ? "drawer" : "options"}
 			pending={panel !== "Menu" && !options} close={() => choose(undefined)}>
 			<div className="panel-list" onClick={event => {
 				if ((event.target as Element).closest("button:enabled")) choose(undefined);
 			}}>
 				{panel === "Menu" ? drawer : <>
-					<div ref={setOptions} className="panel-options"><div /></div>
-					{panel === "Views" && host && <small>{project} · {host.label} · {connection(host)}<br />{host.address}</small>}
-					{panel === "More" && <>{more}<button className="ghost" onClick={() => showAppearance(true)}>Appearance</button></>}
+					<div ref={setOptions} className={panel === "More" ? "panel-options more" : "panel-options"}>
+						{panel === "More" && <>
+							<div className="menu-chat" />
+							<div className="menu-settings" />
+							<div className="menu-actions" />
+							<div className="menu-queue" />
+							<div className="menu-links" />
+							{more}
+							{back && drawer && <button className="ghost" aria-label="Menu" aria-description={count}
+								onClick={event => { event.stopPropagation(); choose("Menu"); }}>
+								<Menu />Navigation{badge}
+							</button>}
+						</>}
+					</div>
 				</>}
 			</div>
 		</Sheet>}
-		{appearance && <Appearance close={() => showAppearance(false)} />}
 	</div>;
 }

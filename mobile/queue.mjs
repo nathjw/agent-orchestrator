@@ -178,26 +178,37 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 		return;
 	}
 	await capture("queue-cover");
+	async function checkCounts(prefix) {
+		await button(/^Choose view/).tap();
+		const counts = page.getByText(prefix + "1 active · 3 pending · 1 draft", { exact: true });
+		assert.ok(await counts.isVisible());
+		await back();
+	}
+	await checkCounts("");
 	await row.focus();
 	await page.keyboard.press("Enter");
-	await button("Lead").waitFor();
+	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
 	await capture("queue-detail");
 	await unfold();
 	await capture("queue-expanded");
+	await button("More").click();
 	await button("Lead").click();
 	await page.getByLabel(/^Message /).waitFor();
 	await button(/^Choose view/).click();
 	await button("Results").click();
+	await button("More").click();
 	await button(/View queue item/).click();
-	await button("Lead").waitFor();
+	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
 	await back();
+	await button("More").click();
 	await button(/View queue item/).waitFor();
 	await back();
-	await button("Lead").waitFor();
+	await back();
+	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
 	await button(/Verify trail permissions/).last().click();
 	await page.getByText("Prerequisites", { exact: true }).waitFor();
 	await back();
-	await button("Lead").waitFor();
+	await page.getByRole("heading", { name: "Survey creek crossings" }).waitFor();
 	await back();
 	await row.waitFor();
 	assert.equal(await page.getByRole("heading", { name: "Lane overview" }).count(), 0);
@@ -310,6 +321,7 @@ export async function checkQueue({ page, button, before, back, capture, cover, u
 	await back();
 	await page.evaluate(() => window.fillHistory());
 	await pull(page, "queue");
+	await checkCounts("Listed only · ");
 	await button("Retry queue").click();
 	const retry = page.getByRole("dialog");
 	await retry.getByText(/Unlisted follow-up teams may be affected/).waitFor();
@@ -558,6 +570,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	// visible row. Keep the leading lane's item at the same reading offset.
 	const anchor = page.locator('[data-anchor="extra-70"]');
 	await anchor.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await settle(page);
 	await page.waitForFunction(() => JSON.parse(sessionStorage.view).entries.some(([, v]) => v?.item === "extra-70"));
 	const top = (await anchor.boundingBox()).y;
 	await resize(351, 758);
@@ -570,7 +583,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	for (const vertical of [true, false]) {
 		await resize(692, 716, 1, { vertical, start: 280, end: 300 });
 		const box = await page.locator(".master").boundingBox();
-		assert.equal(vertical ? box.x : box.y, vertical ? 300 : 352);
+		assert.equal(vertical ? box.x : box.y, vertical ? 300 : 300 + (await page.locator('header:visible').boundingBox()).height);
 	}
 	await resize(692, 716);
 	await page.evaluate(() => {
@@ -643,7 +656,7 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 			assert.deepEqual(design.ids, ["picker", "theme"]);
 			assert.equal(await lanes.getByText("Awaiting host admission", { exact: true }).count(), 8);
 			assert.equal(await page.locator("header:visible").count(), 1);
-			assert.equal(bounds[0].top, 52);
+			assert.equal(bounds[0].top, 72);
 			assert.ok(bounds[0].first <= 120 && bounds[0].hit);
 			if (width === 692) {
 				assert.equal(design.left, platform.left);
@@ -678,7 +691,7 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 		el.closest(".reading").scrollTop += 20;
 	});
 	await settle(page);
-	const offset = (await reading.boundingBox()).y - 52;
+	const offset = (await reading.boundingBox()).y - 54;
 	await resize(692, 716, 1, hinge);
 	assert.ok(await focused(nearBottom));
 	assert.equal((await reading.boundingBox()).y - pane.y, offset);
@@ -755,9 +768,9 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	await paged.evaluate(el => el.scrollIntoView({ block: "center" }));
 	await settle(page);
 	await paged.focus();
-	assert.equal(await paged.locator(".queue-index").innerText(), "31");
+	assert.equal(await paged.locator('[aria-label="Position 31"]').count(), 1);
 	await checkSearchReturn("later-29");
-	assert.equal(await paged.locator(".queue-index").innerText(), "31");
+	assert.equal(await paged.locator('[aria-label="Position 31"]').count(), 1);
 	await resize(692, 716, 1.4);
 	await laneBounds(lanes, 1);
 	await resize(692, 716);

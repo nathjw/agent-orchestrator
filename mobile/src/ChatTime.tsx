@@ -67,20 +67,17 @@ export interface Stamp {
 	exact: string;
 }
 
-// As in Desktop's TimelineClockScope, the last *shown* instant sets the
-// cadence. Walk only mounted rows, in sequence order, never wall-clock order.
+// Only conversational messages advance the displayed day. A disclosure or
+// a stream revision must never create a second day heading.
 export function cadence({ clock, date, full }: Clock) {
 	let previousDay: string | undefined;
-	let lastShown: number | undefined;
-	return (at: string | null | undefined, label: string, important = false): Stamp | undefined => {
+	return (at: string | null | undefined, label: string): Stamp | undefined => {
 		const ms = instant(at);
 		if (ms === undefined || !at) return;
 		const day = date.format(ms);
-		const boundary = day !== previousDay;
-		const show = important || boundary || lastShown === undefined || Math.abs(ms - lastShown) >= 30_000;
-		if (show) lastShown = ms;
+		const boundary = previousDay !== undefined && day !== previousDay;
 		previousDay = day;
-		return { at, day: boundary ? day : undefined, short: show ? clock.format(ms) : undefined,
+		return { at, day: boundary ? day : undefined, short: clock.format(ms),
 			exact: label + " " + full.format(ms) };
 	};
 }
@@ -91,10 +88,6 @@ export function Day({ stamp }: { stamp?: Stamp }) {
 
 export function ShortTime({ stamp }: { stamp?: Stamp }) {
 	return stamp?.short ? <time className="chat-time" aria-hidden="true" dateTime={stamp.at}>{stamp.short}</time> : null;
-}
-
-export function ExactTime({ stamp }: { stamp?: Stamp }) {
-	return stamp ? <time className="chat-time exact" dateTime={stamp.at}>{stamp.exact}</time> : null;
 }
 
 export function TimeButton({ stamp, clock, turn }: { stamp?: Stamp; clock: Clock; turn?: Turn }) {

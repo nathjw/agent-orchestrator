@@ -25,7 +25,8 @@ function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
-	if (form === "chat/reply" && (field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
+	if (form === "questions" && field === "answerOpen") return "disclosure";
+	if (form === "chat/reply" && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
 }
@@ -56,6 +57,7 @@ class ViewStore {
 		if (parsed.v !== 1 || parsed.handle !== handle) return;
 		const legacy = new Map<string, unknown>();
 		for (const [name, value] of new Map<string, unknown>(parsed.entries)) {
+			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
 		}
@@ -206,7 +208,11 @@ export function useActivityMarks(project: string) {
 
 export function useClearView() {
 	const store = useStore();
-	return (scope: Scope, name: string) => store.set(key(scope, name), undefined);
+	return <T,>(scope: Scope, name: string, matches?: (value: T) => boolean) => {
+		const id = key(scope, name);
+		const value = store.get(id);
+		if (value !== undefined && (!matches || matches(value as T))) store.set(id, undefined);
+	};
 }
 
 export function useCommitView<T>(scope: Scope, name: string) {
@@ -532,7 +538,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			let low = 0, high = anchors.length;
 			while (low < high) {
 				const mid = (low + high) >>> 1;
-				if (anchors[mid].getBoundingClientRect().bottom > y) high = mid;
+				// scrollTop is rounded to CSS pixels. Ignore a subpixel sliver
+				// of the previous row after scrollIntoView or a fold.
+				if (anchors[mid].getBoundingClientRect().bottom > y + .5) high = mid;
 				else low = mid + 1;
 			}
 			return anchors[low];
@@ -550,8 +558,14 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			width = pane.clientWidth;
 			height = pane.clientHeight;
 			viewportHeight = window.innerHeight;
-			if (target && rows().some(row => row.dataset.anchor === target)) {
-				store.set(id, { item: target, offset: 0, top: 0 });
+			const pinned = target && rows().find(row => row.dataset.anchor === target);
+			if (pinned) {
+				// A collapsed group borrows its first step's anchor. Wait for
+				// useTimeline to reveal that row before consuming the pin.
+				if (pinned.matches(".step-group > button")) return;
+				const step = pinned.closest(".step-group");
+				const offset = step?.querySelector(":scope > button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
+				store.set(id, { item: target, offset, top: 0 });
 				target = undefined;
 			}
 			const saved = store.get(id) as Anchor | undefined;

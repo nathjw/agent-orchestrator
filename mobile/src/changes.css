@@ -58,3 +58,30 @@
 	.change-tools { flex-wrap: wrap; gap: .125rem; }
 	.change-tools label { min-width: 8rem; }
 }
+
+.change-context.pr { display: grid; grid-template-columns: 100%; padding-inline: var(--pad); gap: 0; }
+.change-context.pr .change-source { order: -1; max-width: none; justify-content: start; }
+.change-context.pr .change-source > span { display: flex; gap: .5rem; align-items: center; }
+.change-context.pr .change-source strong { color: var(--muted-foreground); font-size: .8125rem; }
+.change-context .review-tabs { background: var(--card); border-radius: .875rem; padding: .1875rem; }
+.change-context .review-tabs button { font-size: .875rem; gap: .375rem; padding: .25rem; color: inherit; border-radius: .75rem; }
+.change-context .review-tabs svg { width: 1rem; }
+.change-context .review-tabs [aria-pressed=true] { color: var(--blue); }
+.change-context.pr .change-file { justify-content: start; width: 100%; padding-block: .625rem; }
+.change-context .change-file > span:first-of-type { flex: 1; min-width: 0; }
+.change-context .change-file .counts { font-size: .8125rem; font-weight: 400; }
+.change-context .change-file > svg:first-child { color: var(--muted-foreground); width: 1.125rem; }
+.patch { background: var(--sidebar); border-radius: .75rem; }
+.patch .hunk { background: transparent; color: var(--muted-foreground); }
+.patch .add { color: var(--green); }
+.patch .del { color: var(--red); }
+@media (min-height: 501px) {
+	.changes .diff-reader > .reading { border: 0; }
+	.changes .diff-reader > .reading > div { padding-inline: var(--pad); }
+}
+.diff-reader .change-tools .quote-diff { background: var(--card); border-radius: 2rem; padding-inline: 1rem; }
+@media (max-height: 500px) {
+	.change-context.pr { display: flex; }
+	.change-context .change-file > svg:first-child, .change-context.pr .counts { display: none; }
+	.change-context .review-tabs { display: none; }
+}

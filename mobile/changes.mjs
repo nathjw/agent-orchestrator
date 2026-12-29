@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull, touchDriver } from "./pull.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
@@ -52,6 +53,7 @@ export function changesHost(sessionId = "river-199") {
 		sessionStorage.setItem("observed", JSON.stringify(window.observed));
 		const task = tasks.find(t => t.id === sessionId);
 		Object.assign(task, { autoReviewEnabled: !sessionStorage.reviewOff, status: "idle", activity: { state: "idle" }, branch: "trail-filters",
+			taskLifecycle: "open", taskGroupId: undefined,
 			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: "open", ci: "failing", review: "approved" })) });
 		const manifest = { sessionId, files, summary: { files: files.length, additions: 1500004, deletions: 3 }, truncated: true };
 		let body;
@@ -93,6 +95,15 @@ export function changesHost(sessionId = "river-199") {
 			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
 				text: (window.busy ? "The search matches the selected trail and season. ".repeat(50) + "\n\n" : "") +
 					"Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
+		else if (op === "applyTaskCommand") {
+			window.holdWrite = args;
+			reply({ status: 504, body: {} });
+			return true;
+		} else if (op === "getTaskWorkflow" && window.failCheck) {
+			reply({ status: 503, body: {} });
+			return true;
+		} else if (op === "getTaskWorkflow") body = { task: { taskId: sessionId, revision: 1, epoch: 1, lifecycle: task.taskLifecycle } };
+		else if (op === "getTaskCostLimit") body = { taskId: sessionId, revision: 1, reached: false, stopPending: false };
 		else if (op === "getTaskAutoMerge") body = { taskId: sessionId, enabled: false, revision: 0, owner: "task", state: "off", reason: "" };
 		else if (op === "setSessionAutoReview") {
 			sessionStorage.reviewOff = "1";
@@ -113,7 +124,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	const source = button(/Choose comparison and inspect PR details/);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
-		await button("Menu").click();
+		await drawer(button);
 		await button(/^Inbox/).click();
 		await button(/^Choose view/).click();
 		await button(/^Activity/).click();
@@ -133,25 +144,19 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		await button("Copy task reference").tap();
 		assert.match(await page.getByLabel(/Reference · select/).inputValue(), /Changes .*34 .*Checks/);
 		await back();
-		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await source.click();
 		await button(/2. #35/).click();
 		await button(/Choose comparison.*#35 · Route labels/).waitFor();
-		await button(/^Choose view/).click();
 		await button("Reviews").click();
 		await page.reload();
 		await button(/Choose comparison.*#35 · Route labels/).waitFor();
-		await button(/^Choose view/).click();
 		assert.equal(await button("Reviews").getAttribute("aria-pressed"), "true");
-		await back();
 		await back();
 		await checks.click();
 		await source.waitFor();
 		assert.match(await source.getAttribute("aria-label"), /#34/);
-		await button(/^Choose view/).click();
 		assert.equal(await button("Checks").getAttribute("aria-pressed"), "true");
-		await back();
 		await page.getByText("in progress").waitFor();
 		await page.evaluate(() => window.advance());
 		await page.getByText(/New PR revision available/).waitFor();
@@ -164,7 +169,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		assert.match(await source.getAttribute("aria-label"), /7e9812ef/);
 		await page.getByText("in progress").waitFor();
 		await back();
-		await button("Menu").click();
+		await drawer(button);
 		await button("Tasks").click();
 		await page.evaluate(() => sessionStorage.removeItem("advanced"));
 		await page.reload();
@@ -177,8 +182,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await diff.waitFor();
 	await readerLayout({ page, before, capture }, "patch", diff);
 	if (!before) {
-		assert.ok(await page.getByText(/File list truncated/).isVisible());
-		assert.match(await choose.getAttribute("aria-label"), /1 of 304/);
+		assert.match(await choose.getAttribute("aria-label"), /1 of 304.*File list truncated by host/);
 	}
 	await cover();
 	if (before) {
@@ -202,9 +206,9 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 		const conversation = page.locator(".companion").getByRole("region", { name: "Conversation" });
 		await checkJump(page, conversation, button);
 		await page.evaluate(() => { window.companionSteps = true; window.burstEvents(); });
-		const group = conversation.getByRole("button", { name: "2 steps · Completed" });
+		const group = conversation.getByRole("button", { name: /^2 steps/ });
 		await group.tap();
-		await button(/Inspect trail 2/).tap();
+		await button(/^Inspect trail 2/).tap();
 		await button(/65,703 bytes on host/).tap();
 		await conversation.locator(".step-body pre").evaluate(el => el.scrollIntoView({ block: "center" }));
 		await settle(page);
@@ -265,7 +269,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	}
 	assert.deepEqual(await selection(), [true, 22, 23]);
 	await button("More").click();
-	await button("Interrupt").waitFor();
+	await button("Interrupt response").waitFor();
 	await button(/Approval policy.*Auto-approve/).waitFor();
 	assert.equal(await button("Steer current turn").count(), 0);
 	await back();
@@ -307,12 +311,10 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("Changes").click();
 	await unfold();
 	await diff.waitFor();
-	await button(/^Choose view/).click();
 	await button("Checks").press("Enter");
 	await page.getByText("in progress").waitFor();
 	await page.getByText("cancelled").waitFor();
 	await capture("changes-checks");
-	await button(/^Choose view/).click();
 	await button("Reviews").click();
 	await page.getByText(/Supporting · claude-code/).waitFor();
 	await page.getByText("Delivered to lead").waitFor();
@@ -324,7 +326,6 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByText("AO review · needs review").waitFor();
 	await page.getByText(/legacy.ts 4 · Keep older trails searchable/).waitFor();
 	assert.equal(await page.getByText(/How does the filter handle an empty list/).count(), 1);
-	await button(/^Choose view/).click();
 	await button("Files").click();
 	await source.click();
 	await capture("changes-stack");
@@ -400,9 +401,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await button("More").click();
 	await button("Full screen").waitFor();
 	await back();
-	await button(/^Choose view/).click();
 	await button("Reviews").click();
-	await button(/^Choose view/).click();
 	await button("Files").click();
 	await diff.waitFor();
 	assert.equal(await anchor(), saved);
@@ -494,9 +493,58 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "setSessionAutoReview").length), 1);
 	// Only the foreground chat menu reads policy. Changes menus must leave it alone.
 	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "listSessionConversationConfigOptions").length), 1);
-	const allowed = ["getTaskAutoMerge", "setSessionAutoReview", "getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation", "getSessionMemoryContext",
+	await page.setViewportSize({ width: 351, height: 758 });
+	await button("More").tap();
+	await button("Reply in Chat").tap();
+	await editor.waitFor();
+	assert.equal(await diff.isVisible(), false);
+	await button("More").tap();
+	await button("Put on hold").tap();
+	await page.getByRole("dialog", { name: "Put on hold?" }).waitFor();
+	await reach(button("Cancel"), button("Put on hold"));
+	await button("Cancel").tap();
+	await editor.tap();
+	assert.ok(await editor.evaluate(el => el === document.activeElement));
+	assert.equal(await page.evaluate(() => window.observed.includes("applyTaskCommand")), false);
+	const allowed = ["getTaskCostLimit", "getTaskAutoMerge", "setSessionAutoReview", "getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation", "getSessionMemoryContext",
 		"listSessionConversationConfigOptions",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",
 		"getSessionWorkspaceCommitSelection", "getSessionWorkspaceFile", "listReviews", "openPullRequest"];
 	assert.deepEqual(await page.evaluate(ops => window.observed.filter(op => !ops.includes(op)), allowed), []);
+
+	// Companion Chat stays in front through dispatch and a lost hold receipt.
+	await button("More").tap();
+	await button("Put on hold").tap();
+	await page.evaluate(() => window.holdNext("applyTaskCommand"));
+	await page.getByRole("dialog", { name: "Put on hold?" }).getByRole("button", { name: "Put on hold", exact: true }).tap();
+	await page.waitForFunction(() => window.held.has("applyTaskCommand"));
+	assert.equal(await page.evaluate(() => window.holdWrite.command), "hold");
+	assert.ok(await page.getByText("Waiting for the host…", { exact: true }).isVisible());
+	await page.evaluate(() => window.held.get("applyTaskCommand")());
+	const warning = page.getByText(/Receipt unconfirmed/);
+	await warning.waitFor();
+	const check = button("Check task state");
+	await reach(check);
+	for (const [width, height] of [[692, 716], [351, 758]]) {
+		await page.setViewportSize({ width, height });
+		await settle(page);
+		await reach(check);
+	}
+	await page.evaluate(() => window.failCheck = true);
+	await check.tap();
+	await page.getByText(/Receipt unconfirmed.*Couldn’t verify/).waitFor();
+	await page.evaluate(() => { window.failCheck = false; window.holdNext("getTaskWorkflow"); });
+	await check.tap();
+	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
+	await settle(page);
+	assert.ok(await warning.isVisible());
+	assert.ok(await check.isDisabled());
+	await page.evaluate(() => window.held.get("getTaskWorkflow")());
+	await warning.waitFor({ state: "hidden" });
+	await button("More").tap();
+	await button("Put on hold").waitFor();
+	assert.ok(await button("Put on hold").isEnabled());
+	await back();
+	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "applyTaskCommand").length), 1);
+	assert.ok(await editor.isVisible());
 }

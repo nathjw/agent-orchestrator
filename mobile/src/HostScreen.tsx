@@ -329,7 +329,12 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		if (!browse || !origin.current) return;
 		const { handle, opener } = origin.current;
 		origin.current = undefined;
-		if (active === handle) document.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
+		if (active !== handle) return;
+		const focus = () => document.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
+		// The Projects header is portalled after its slots mount.
+		if (document.querySelector(opener)) return focus();
+		const frame = requestAnimationFrame(focus);
+		return () => cancelAnimationFrame(frame);
 	}, [browse]);
 
 	useLayoutEffect(() => {
@@ -424,7 +429,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			{browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} manage={(source, restore) => {
-					const opener = source === "settings" ? ".preferences .manage-hosts" : "header [aria-label=More]";
+					const opener = source === "settings" ? ".preferences .manage-hosts" : 'header [aria-label="Manage hosts"]' ;
 					origin.current = { handle: active, opener, restore };
 					manage(true);
 				}}

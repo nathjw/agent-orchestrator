@@ -80,7 +80,7 @@ export function Diff({ file, source, revision, scope, client, lead, nav }: {
 	}
 	const actions = canReply(lead) ? <div className="change-tools">
 		{picked && <button className="ghost" onClick={() => { window.getSelection()?.removeAllRanges(); remember(undefined); }}>Clear selection</button>}
-		<button className="ghost" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
+		<button className="ghost quote-diff" disabled={busy || !client} onPointerDown={e => e.preventDefault()} onClick={quote}>
 			<MessageSquareIcon />{picked ? "Quote selection in Chat" : pages > 1 ? "Quote page in Chat" : "Quote diff in Chat"}</button>
 	</div> : <small>Lead Chat unavailable. Use Desktop for feedback.</small>;
 	const binary = file.binary || /^(?:Binary files .* differ|GIT binary patch)/m.test(file.diff);

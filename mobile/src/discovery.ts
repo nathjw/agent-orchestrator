@@ -58,7 +58,7 @@ export function taskRoute(lead: Session, target: TaskTarget = {}, child?: Sessio
 	const row = child ?? lead;
 	const tab = target.tab ?? (target.pr ? "Changes" : target.result ? "Results" :
 		target.runId || target.stepId || target.version || target.evidence || target.gateRevision ? "Run" :
-		hasChatPin(target) || row.mode === "chat" ? "Chat" : "Summary");
+		hasChatPin(target) || row.mode === "chat" ? "Chat" : "Details");
 	return { ...target, kind: "task", sessionId: lead.id, instance: instance(lead), agent: row.id,
 		agentInstance: child && instance(child), orchestrator: lead.kind === "orchestrator" || undefined, tab };
 }

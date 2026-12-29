@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { implementationTask, mergeLabels } from "../../packages/product-ui/src/task-automation";
 import { HostError, type AutoMerge, type PairedClient, type Session, type WriteGuard } from "./client";
 import { restriction } from "./conversation";
-import { agent, instance, title, useWriteState, valid } from "./discovery";
-import { itemRoute } from "./QueueRow";
-import { mergeHelp, SettingSwitch } from "./SettingSwitch";
-import type { Navigation } from "./Shell";
+import { instance, title, useWriteState, valid } from "./discovery";
+import { LockKeyhole } from "lucide-react";
+import { SettingSwitch } from "./SettingSwitch";
 import { Sheet } from "./Surface";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
-import { useQueue } from "./useQueue";
 
 interface Target { lead: Session; row: Session }
 
@@ -104,8 +102,8 @@ function useChange<T>(client: PairedClient | undefined, target: Target, intent: 
 		message: unavailable ? "Update AO on the host to change this setting." : error };
 }
 
-export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav, open, reply, switched }: Target & {
-	client?: PairedClient; stale: boolean; refreshTask: () => void; close: () => void; nav: Navigation; open: boolean; reply?: HTMLTextAreaElement; switched?: string;
+export function TaskSettings({ lead, row, client, stale, refreshTask, close, open, reply, switched, onQueueOwner }: Target & {
+	client?: PairedClient; stale: boolean; refreshTask: () => void; close: () => void; onQueueOwner?: (owned: boolean) => void; open: boolean; reply?: HTMLTextAreaElement; switched?: string;
 }) {
 	const api = open ? client : undefined;
 	const project = lead.projectId ?? "";
@@ -137,8 +135,9 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		if (checkedPolicy(body, lead).enabled !== !policy.enabled) throw new Error();
 		return body;
 	}, merge, refreshTask);
-	const queue = useQueue(!!api && !!project && (lead.queueOwned || policy?.owner === "queue"));
-	const item = queue?.view?.items.find(i => i.leadSessionId === lead.id);
+	useEffect(() => {
+		if (merge.verified && policy) onQueueOwner?.(policy.owner === "queue");
+	}, [merge.verified, policy?.owner, onQueueOwner]);
 	// Some policy edits do not produce a session event.
 	useEffect(() => {
 		if (!api) return;
@@ -169,11 +168,11 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		close();
 	}
 	return <Sheet title="Task settings" small close={dismiss} dismissDisabled={saving} returnFocus={reply}>
-		<div className="task-settings"><strong>{title(lead)}</strong><small>Lead · {agent(lead)} · {lead.id}</small></div>
+		{row.taskParentId && <small>Lead · {title(lead)} · {lead.id}</small>}
 		{switched && <p role="status">{switched}. Stop and resume running agents to reload their instructions.</p>}
 		<div className="task-settings">
 			{typeof reviewed === "boolean" ? <SettingSwitch label="Auto Review" enabled={reviewed}
-				help={"Automatically review PRs for lead " + row.id + "."}
+				help="Review new pull requests automatically."
 				disabled={autoReview.disabled} change={autoReview.change} /> :
 				<strong role="status">{review.loading ? "Loading Auto Review…" : "Auto Review unavailable"}</strong>}
 			{reviewReason && <small>{reviewReason}</small>}
@@ -182,14 +181,11 @@ export function TaskSettings({ lead, row, client, stale, refreshTask, close, nav
 		<div className="task-settings">
 			{current ? <>
 				<SettingSwitch label="Auto Merge PRs" enabled={current.enabled} revision={current.revision} disabled={autoMerge.disabled} change={autoMerge.change}
-					help={mergeHelp} />
-				<small role="status"><b className={current.state === "merged" ? "merged" : current.state === "blocked" ? "attention" : ""}>
+					help="Merge eligible PRs when checks pass, even while the task is idle." />
+				{current.state !== "off" && <small role="status"><b className={current.state === "merged" ? "merged" : current.state === "blocked" ? "attention" : ""}>
 					{mergeLabels[current.state]}</b>
-					{current.reason && (current.state !== "off" || current.reason !== "Daemon Auto Merge is off") && " · " + current.reason}</small>
-				{mergeReason && <small>{mergeReason}</small>}
-				{current.owner === "queue" && item && <button className="secondary" disabled={saving} onClick={() => {
-					dismiss(); nav.open(itemRoute(item));
-				}}>View queue item · {item.title || item.id}</button>}
+					{current.reason && !mergeReason && " · " + current.reason}</small>}
+				{mergeReason && <small className="setting-lock"><LockKeyhole />{mergeReason}</small>}
 			</> : <strong role="status">{merge.loading ? "Loading Auto Merge…" : "Auto Merge unavailable"}</strong>}
 			{autoMerge.message && <small role="alert">{autoMerge.message}</small>}
 		</div>

@@ -1,5 +1,6 @@
+import { FileCode2, Files, CircleAlert, Users, Layers, Expand } from "lucide-react";
 import { Pull, useRefreshRead } from "./Pull";
-import { HeaderOptions, Views } from "./Header";
+import { HeaderOptions } from "./Header";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { ArrowUpRightIcon, ChevronIcon, GitBranchIcon, GitPullRequestIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { CompanionChat } from "./Chat";
@@ -148,7 +149,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	const status = summary && prStatus(summary, lead.scmStatus === "mergeable" && lead.prs.length === 1 &&
 		lead.prs[0].url === source.url && !notice && !props.stale);
 	const branch = lead.branchState?.branch || lead.branch;
-	const name = source.url ? "#" + source.number + " · " + (summary?.title || "Pull request") : "Task workspace";
+	const name = source.url ? "PR #" + source.number + " · " + (summary?.title || "Pull request") : "Task workspace";
 	const branches = source.url ? [summary?.sourceBranch, summary?.targetBranch].filter(Boolean).join(" → ") : branch;
 	const hasPatch = tab === "Files" && pin && !headOnly && path;
 	const context = revision ? short(revision) : source.url ? "Head unavailable" : pin?.workspace ? short(pin.workspace) : "Working files";
@@ -156,25 +157,31 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 	const label = [name, branches, context, status].filter(Boolean).join(" · ");
 	return <>
 		{!props.nav.foldedReply && <>
-			{source.url && <Views label="Review view" tabs={tabs} current={tab} select={select} />}
 			<HeaderOptions more>
-				<button className="ghost" onClick={() => show("source")}>Comparisons and PR stack</button>
-				{hasPatch && <button className="ghost" onClick={() => show("full")}>Full screen</button>}
+				<button className="ghost" onClick={() => show("source")}><Layers />Comparisons and PR stack</button>
+				{hasPatch && <button className="ghost" onClick={() => show("full")}><Expand />Full screen</button>}
 			</HeaderOptions>
 		</>}
-		<div className="change-context">
+		<div className={"change-context" + (source.url ? " pr" : "")}>
+			{source.url && <div className="review-tabs" role="group" aria-label="Review view">
+				{tabs.map(value => <button key={value} className="ghost" aria-pressed={value === tab} onClick={() => select(value)}>
+					{value === "Files" ? <Files /> : value === "Checks" ? <CircleAlert /> : <Users />}{value}
+				</button>)}
+			</div>}
 			{hasPatch && <button className="ghost change-file" onClick={() => show(unavailable ? "source" : "files")}
 				aria-label={[unavailable ? "Inspect pinned file" : "Choose changed file", path, file?.previousPath && "from " + file.previousPath, file && (position + 1) + " of " + count,
-					file && "+" + file.additions + " −" + file.deletions, context].filter(Boolean).join(" · ")}>
+					file && "+" + file.additions + " −" + file.deletions, context, list?.truncated && "File list truncated by host"].filter(Boolean).join(" · ")}>
+				<FileCode2 />
 				<span><strong>{path}</strong>
-					<small>{context}{file && <> · <Counts file={file} /> · {position + 1} of {count}</>}</small>
-				</span><ChevronIcon direction="down" />
+					<small>{!source.url && context}{file && <>{!source.url && " · "}{position + 1} of {count}</>}
+						{list?.truncated && <> · <span className="partial">File list truncated</span></>}</small>
+				</span>{file && <Counts file={file} /> }<ChevronIcon direction="down" />
 			</button>}
 			<button className="ghost change-source" onClick={() => show("source")}
 				aria-label={"Choose comparison and inspect PR details · " + label}>
 				{source.url ? <GitPullRequestIcon /> : <GitBranchIcon />}
-				<span><strong>{hasPatch ? source.url ? "#" + source.number : "Workspace" : name}</strong>
-					<small className={status === "Merged" ? "merged" : ""}>{!hasPatch && tab + " · " + context + (status ? " · " : "")}{status}</small></span>
+				<span><strong>{hasPatch ? source.url ? "PR #" + source.number : "Workspace" : name}</strong>
+					<small className={status === "Merged" ? "merged" : ""}>{(source.url || !hasPatch) && context + (status ? " · " : "")}{status}</small></span>
 				<ChevronIcon direction="down" />
 			</button>
 		</div>
@@ -192,7 +199,7 @@ function Comparison(props: Context & { pr?: PR; prs: PR[]; choose: (source: Sour
 			{list?.stale && <small className="partial">Stale file list · Host refreshing</small>}
 			{list?.fallback && <small className="partial">Base unavailable · Compared to HEAD</small>}
 			{list?.degraded && <small className="partial">Partial workspace data</small>}
-			{list?.truncated && <small className="partial">File list truncated by host</small>}
+			{list?.truncated && !hasPatch && <small className="partial">File list truncated by host</small>}
 			{list && !list.files.length && <p>No changes in this comparison.</p>}
 			{hasPatch && pin &&
 				<FileView full={sheet === "full"} close={() => show("")} {...props} key={version + path} revision={pin} path={path} scope={{ ...scope, version: JSON.stringify([version, path]) }}

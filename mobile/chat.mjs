@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 import { checkJump, reach, settle } from "./screen-space.mjs";
@@ -303,7 +304,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	assert.deepEqual(await selection(), saved);
 	await button("More").tap();
 	await menu.tap();
-	await dialog.getByText(/Linux lab.*river-200/).waitFor();
+	assert.equal(await dialog.getByText(/Linux lab|river-200/).count(), 0);
+	assert.equal(await dialog.getByRole("searchbox").count(), 0);
 	await reach(model, effort, button("Cancel"), button("Apply"));
 	await capture("model-cover");
 	await model.press("End");
@@ -355,8 +357,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	// the scroll position without clearing the saved history anchor.
 	await jump.tap();
 	await jump.waitFor({ state: "hidden" });
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -380,8 +382,8 @@ async function checkModelEffort({ page, button, before, capture, back, editor })
 	await resize(351, 758);
 	assert.deepEqual(await selection(), saved);
 	assert.equal(await page.evaluate(() => window.modelWrites.length), 2);
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Dark").check();
 	await back();
 	await page.emulateMedia({ reducedMotion: null });
@@ -593,7 +595,8 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await pane.locator('[data-anchor="m48"]').waitFor();
 	assert.deepEqual(await anchor(), position);
 	await button(/^Choose view/).tap();
-	await button("Summary").tap();
+	await button("Details").tap();
+	await page.getByText("Technical details").click();
 	await page.getByText("Interface").waitFor();
 	await button(/^Choose view/).tap();
 	await button("Chat").tap();
@@ -601,7 +604,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(await anchor(), position);
 	assert.equal(await editor.inputValue(), "Use the bridge and keep the ford marked closed.");
 	await button("Jump to latest").click();
-	const quote = pane.locator('[data-anchor="m177"]').getByText("Quote");
+	const quote = pane.locator('[data-anchor="m177"]').getByRole("button", { name: "Quote" });
 	await page.evaluate(() => window.getSelection().removeAllRanges());
 	await quote.click();
 	await button(/^Quote · /).click();
@@ -615,7 +618,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 		window.getSelection().removeAllRanges();
 		window.getSelection().addRange(range);
 	});
-	const activeQuote = pane.locator('[data-anchor="m179"]').getByText("Quote");
+	const activeQuote = pane.locator('[data-anchor="m179"]').getByRole("button", { name: "Quote" });
 	assert.equal(await activeQuote.count(), 0);
 	await quote.click();
 	await button(/^Quote · /).click();
@@ -677,11 +680,11 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	assert.deepEqual(await arrow("Queue message"), queued);
 	await back();
 	await button("More").click();
-	await button("Interrupt").click();
+	await button("Interrupt response").click();
 	await back();
 	assert.equal(await page.evaluate(() => window.chatWrites.length), 0);
 	await button("More").click();
-	await button("Interrupt").click();
+	await button("Interrupt response").click();
 	await page.getByRole("dialog").getByRole("button", { name: "Interrupt", exact: true }).click();
 	// The conversation can switch to idle before the foreground refresh
 	// re-enables writes. Wait without tapping or scrolling the control.
@@ -726,10 +729,10 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Jump to latest").click();
 	await table.scrollIntoViewIfNeeded();
 	await capture("chat-table");
-	const steps = pane.getByText("64 steps · Completed");
+	const steps = pane.getByText("64 steps");
 	await steps.click();
 	const details = pane.locator(".step-group:has(> button[aria-expanded=true])");
-	await details.getByText("Check waypoint 63", { exact: true }).waitFor();
+	await details.locator("strong").getByText("Check waypoint 63", { exact: true }).waitFor();
 	assert.deepEqual(await details.locator("strong").allTextContents(), Array.from({ length: 64 }, (_, i) => "Check waypoint " + i));
 	assert.equal(await details.locator("pre").count(), 0);
 	await details.getByText("Check waypoint 32").tap();
@@ -781,7 +784,7 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await field.press("Shift+ArrowLeft");
 	await capture(prefix + "single");
 	await button("More").tap();
-	await button("Interrupt").waitFor();
+	await button("Interrupt response").waitFor();
 	assert.equal(await button("Steer current turn").count(), Number(before));
 	await capture(prefix + "more");
 	await back();
@@ -812,8 +815,8 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await page.waitForFunction(() => document.querySelector("dialog[open] .sheet-body").scrollTop > 0);
 	await back();
 	await resize(351, 758);
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
@@ -834,6 +837,7 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await capture("after-list");
 	await button("Steer through message 2").tap();
 	const review = page.getByRole("dialog");
+	await review.locator(".prompt-files summary").tap();
 	assert.match(await review.innerText(), /Codex[\s\S]*western route[\s\S]*ford is closed[\s\S]*sign.jpg[\s\S]*photo/);
 	assert.doesNotMatch(await review.innerText(), /map legend/);
 	await capture("after-prefix");
@@ -842,7 +846,8 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await button("Steer 2 messages").tap();
 	await button("Show 1 queued message · Check the map legend.").waitFor();
 	await pane.getByText("Include a photo of the sign.").waitFor();
-	await pane.getByText("sign.jpg · Saved on host").waitFor();
+	await pane.locator(".prompt-files summary").first().tap();
+	await pane.getByText("sign.jpg").waitFor();
 	await pane.getByText("The ford is closed.").waitFor();
 	await button("Steer").tap();
 	await pane.getByText("Check the map legend.").waitFor();

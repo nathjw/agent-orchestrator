@@ -1,3 +1,4 @@
+import { Bell, History, Kanban, Layers, Pencil, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon, MoreHorizontalIcon, PlusIcon } from "../../packages/product-ui/src/icons";
 import { useCreations } from "./QueueEditor";
@@ -24,7 +25,7 @@ function QueueControl({ view }: { view: Queue }) {
 	const changed = review && impact(review, request.retry) !== impact(view, request.retry);
 	return <>
 		<HeaderOptions more>
-			<button className="ghost" disabled={!ready || state?.shutdown} onClick={() => set({ view })}>{action}</button>
+			<button className="ghost" disabled={!ready || state?.shutdown} onClick={() => set({ view })}><Settings2 />{action}</button>
 		</HeaderOptions>
 		{state?.stopping && <p role="status">Restart waits for the host to finish stopping active teams. Their slots stay occupied.</p>}
 		{state?.followupFailure ? <p role="alert">{itemTitle(state.followupFailure)} · {state.followupFailure.error}
@@ -114,7 +115,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 	const current = options && view?.lanes.find(l => l.id === options.id && l.createdAt === options.createdAt);
 	const scope = { project, form: "queue-" + tab, instance: focus?.id, version: focus?.createdAt };
 	const browsing = tab === "Lanes";
-	const title = focus ? focused?.name ?? "Lane unavailable" : browsing ? "Queue" : tab;
+	const title = focus ? focused?.name ?? "Lane unavailable" : browsing ? "Work queue" : tab;
 	function choose(next: string, lane?: Lane) {
 		focusLane(lane);
 		select(next);
@@ -254,17 +255,17 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				value: search, change: filter }}
 			action={view ? { label: "Work item", icon: <PlusIcon />, disabled: incompatible, run: () => create(focused?.id) } : undefined}>
 			<HeaderOptions><div role="group" className="described-views" aria-label="Queue view">
-				<button className="ghost" aria-pressed={browsing && !focus} onClick={() => choose("Lanes")}>All work</button>
+				<button className="ghost" aria-pressed={browsing && !focus} onClick={() => choose("Lanes")}><Kanban />All work</button>
 				<button className="ghost" aria-pressed={tab === "Needs you"} onClick={() => choose("Needs you")}>
-					Needs you{state && " (" + state.alerts.length + (partial ? " listed" : "") + ")"}</button>
-				<button className="ghost" aria-pressed={tab === "History"} onClick={() => choose("History")}>History</button>
+					<Bell />Needs you{state && " (" + state.alerts.length + (partial ? " listed" : "") + ")"}</button>
+				<button className="ghost" aria-pressed={tab === "History"} onClick={() => choose("History")}><History />History</button>
 				{state && <strong>Focus a lane</strong>}
 				{state?.lanes.map(({ lane, items }) => <button key={lane.id} className="ghost" aria-label={"Focus " + lane.name} aria-pressed={lane === focused}
 					onClick={() => choose("Lanes", lane)}>{lane.name}
 					<small>{items.length}{partial ? " listed" : items.length === 1 ? " item" : " items"}{lane.paused && " · Paused"}</small></button>)}
 			</div></HeaderOptions>
 			<HeaderOptions more>
-				<button className="ghost" disabled={!view} onClick={() => show(true)}>Manage lanes</button>
+				<button className="ghost" disabled={!view} onClick={() => show(true)}><Layers />Manage lanes</button>
 			</HeaderOptions>
 		</ScreenHeader>
 		{search && <button className="ghost clear" onClick={() => filter("")}><span>Clear search · {search}</span></button>}
@@ -280,6 +281,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 					{/* Keep modal confirmations outside size containment. Older Android
 					    WebViews can crash promoting a nested dialog to the top layer. */}
 					<section className="queue-work">
+						<small className={"queue-status" + (state.shutdown ? " attention" : view.queue.running ? " working" : "")}>{state.label}</small>
 						{browsing ? <>
 							{groups.length > 0 && <div className="queue-groups" ref={container}>
 								{groups.map(({ lane, visible, active }) => <section className="queue-lane" key={lane.id} data-anchor-group="">
@@ -299,7 +301,7 @@ export function QueueList({ nav }: { nav: Navigation }) {
 								term ? <p>No matches.</p> : <section className="queue-empty">
 									<p>{partial ? "No active or pending work listed." : "No work in these lanes."}</p>
 									<button disabled={incompatible} onClick={() => create()}><PlusIcon />New work item</button>
-									<button className="ghost" onClick={() => show(true)}>Manage lanes</button>
+									<button className="ghost" onClick={() => show(true)}><Layers />Manage lanes</button>
 								</section>)}
 							{!!groups.length && !focus && !term && !!empty.length &&
 								<button className="task-row" onClick={() => show(true)}>
@@ -316,8 +318,8 @@ export function QueueList({ nav }: { nav: Navigation }) {
 				<strong>{current?.name ?? options.name}</strong>
 				{!current && <p role="alert">Lane unavailable.</p>}
 				<button className="ghost" disabled={!current || incompatible} onClick={() => create(options.id)}><PlusIcon />New draft</button>
-				<button className="ghost" disabled={!current} onClick={() => { openOptions(undefined); edit(current); }}>Edit lane</button>
-				<button className="ghost" onClick={() => { openOptions(undefined); show(true); }}>Manage lanes</button>
+				<button className="ghost" disabled={!current} onClick={() => { openOptions(undefined); edit(current); }}><Pencil />Edit lane</button>
+				<button className="ghost" onClick={() => { openOptions(undefined); show(true); }}><Layers />Manage lanes</button>
 			</div>
 		</Sheet>}
 		<LaneSheets create={create} />

@@ -1,10 +1,11 @@
+import { Check, Folders, Settings, Workflow } from "lucide-react";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Inbox, type InboxSource } from "./Inbox";
 import { inboxCount, useInbox } from "./inboxModel";
 import { QueueList } from "./QueueList";
 import { QueueProvider } from "./useQueue";
-import { BotIcon, FileTextIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { BotIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
 import { Frame, ScreenHeader } from "./Header";
 import { Shell, type Navigation, type Detail, type Route } from "./Shell";
 import { useBack } from "./Surface";
@@ -28,22 +29,23 @@ interface Props {
 	warning: string;
 }
 
-function ProjectTools({ project, nav, general, current }: {
-	project: string; nav: Navigation; general: () => void; current?: string;
+function ProjectTools({ project, nav, general, projects, current }: {
+	project: string; nav: Navigation; general: () => void; projects: () => void; current?: string;
 }) {
 	const guard = useLeaveGuard();
 	function link(page: string, label: string, icon: React.ReactNode) {
 		return <button className="ghost" aria-current={current === page ? "page" : undefined}
-			onClick={() => nav.open({ kind: "settings", page })}>{icon}{label}</button>;
+			onClick={() => nav.open({ kind: "settings", page })}>{icon}{label}{current === page && <Check className="selected-mark" />}</button>;
 	}
 	return <div className="project-tools">
 		{project && <>
 			{link("orchestrator", "Project orchestrator", <BotIcon />)}
 			<button className="ghost" onClick={() => guard ? guard(general) : general()}><MessageSquareIcon />General Chat</button>
-			{link("workflows", "Published workflows", <FileTextIcon />)}
+			{link("workflows", "Published workflows", <Workflow />)}
 			{link("usage", "Usage & limits", <WorkspaceIcon name="usage" />)}
 		</>}
-		{link("preferences", "Settings", <WorkspaceIcon name="settings" />)}
+		<button className="ghost project-switch" onClick={() => guard ? guard(projects) : projects()}><Folders />Projects &amp; hosts</button>
+		{link("preferences", "Settings", <Settings />)}
 	</div>;
 }
 
@@ -75,7 +77,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	useLayoutEffect(() => {
 		if (returnMenu.current) {
 			returnMenu.current = false;
-			document.querySelector<HTMLElement>("header [aria-label=Menu]")?.focus({ preventScroll: true });
+			document.querySelector<HTMLElement>("header [aria-label=Menu], header [aria-label=More]")?.focus({ preventScroll: true });
 		}
 		const opener = returning.current;
 		returning.current = undefined;
@@ -153,7 +155,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 		<span>{warning} Last known data · {new Date(data.synced).toLocaleString()}</span>
 		<button className="ghost" onClick={reconnect}>Reconnect</button>
 	</div>;
-	if (landing) return <Frame host={displayHost} project="Projects & hosts" searching={search.open} search={search.show}>
+	if (landing) return <Frame hideMore host={displayHost} project="Projects & hosts" searching={search.open} search={search.show}>
 		<div className="workspace">{banner}{projects}</div>
 	</Frame>;
 	const detail = (target: Detail, nav: Navigation) =>
@@ -171,7 +173,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 				save(destination?.from !== undefined ? { id: destination.from } : undefined);
 				return true;
 			}}
-			tools={(nav, tool) => <ProjectTools project={id} nav={nav} current={tool} general={openGeneral} />}
+			tools={(nav, tool) => <ProjectTools project={id} nav={nav} current={tool} general={openGeneral} projects={switchProject} />}
 			screens={{
 				Inbox: { list: nav => <Inbox project={id} client={live} nav={nav} attention={inbox}
 					other={other} switchProject={(next, inboxSource) => save({ id: next, from: id, inboxSource })} />, detail },

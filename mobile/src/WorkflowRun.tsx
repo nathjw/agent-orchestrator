@@ -1,3 +1,4 @@
+import { ChevronRight, Circle, CircleAlert, CircleCheck, FolderOpen, GitFork, LoaderCircle } from "lucide-react";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { implementationRef, implementationLabel } from "../../packages/product-ui/src/workflow-default";
 import { Reference } from "./Reference";
@@ -68,19 +69,38 @@ function ResearchDraft({ run, lead, client, nav }: Props & { run: Run }) {
 }
 
 function Sequence({ view, parent = "" }: { view: RunView; parent?: string }) {
-	return view.map.children.get(parent)?.map(card => {
+	const children = view.map.children.get(parent) ?? [];
+	function render(card: Card) {
 		const node = card.node!;
 		const records = view.map.occurrences.get(node.id) ?? [];
 		const last = records.at(-1);
 		return <details key={node.id} className="run-node" data-anchor={card.id}>
-			<summary>{node.kind === "watch" ? "Event · " : node.arm === "branch" ? "Branch · " :
+			<summary>{node.arm === "branch" ? "Branch · " :
 				node.kind === "call" ? "Call · " : node.kind === "parallel" ? "Parallel · " : ""}{card.title}
 				<small>{last?.text ?? card.text}{records.length > 1 && " · " + records.length + " records"}</small></summary>
 			<small>{node.workflow}{node.kind === "call" && " → " + node.name}</small>
 			{records.map(c => <p key={c.id}>{c.step && context(c.step) + " · "}{c.text} {c.step?.agentSession}</p>)}
 			<Sequence view={view} parent={node.id} />
 		</details>;
-	});
+	}
+	return <>{children.map(render)}</>;
+}
+
+// The graph describes all possible paths. Keep the recorded work separate
+// so unselected branches and conditional handlers don't look like progress.
+function Progress({ view }: { view: RunView }) {
+	const cards = view.steps.filter(card => !card.step?.decision && !card.step?.control).slice(-4);
+	if (!cards.length) return null;
+	return <div className="sequence" role="list" aria-label="Recent progress">
+		{cards.map(card => {
+			const Icon = card.tone === "done" || card.tone === "merged" ? CircleCheck :
+				card.tone === "active" ? LoaderCircle : ["failed", "attention", "blocked"].includes(card.tone) ? CircleAlert : Circle;
+			return <div key={card.id} role="listitem">
+				<Icon className={card.tone} />
+				<span>{card.title}<small>{card.text}</small></span>
+			</div>;
+		})}
+	</div>;
 }
 
 function History({ view, tab, scope, ...props }: Props & { view: RunView; tab: string; scope: Scope }) {
@@ -174,12 +194,13 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	const { headline } = current;
 	const focus = current.focus?.step;
 	const owner = !client ? "" : actions.length ? "Waiting for you" : current.ended ? "" :
-		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "Workflow host");
+		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "");
 	const historyOnly = !current.definitions.size || current.partial;
 	const deciding = actions.length > 0 && actions.every(c => c.step?.control === "decide");
 	const description = [actions[0]?.step?.status !== "gate" && headline.reason,
 		(!current.actions.length || actions.length > 0) && headline.next, headline.guidance].filter(Boolean).join(" ");
 	const heading = <div className="run-heading" data-anchor="heading">
+		<small>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef}</small>
 		<h2 className={headline.tone}>{headline.title}</h2>
 		{owner && <strong>{owner}</strong>}
 		{description && <p>{description}</p>}
@@ -260,9 +281,15 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 							<summary>Answered · {c.step!.decision!.choice} · r{c.step!.revision}</summary>
 							<RecordDetails card={c} {...props} />
 						</details>)}
-					{!historyOnly && <div><strong>Pinned sequence</strong><Sequence view={view} /></div>}
-					<details><summary>Run details and files</summary>
-						<p>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef} · Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
+					{!historyOnly && <Progress view={view} />}
+					<h3>Workflow</h3>
+					{!historyOnly && <details className="run-info">
+						<summary><GitFork />Events<small>{view.definitions.size}</small><ChevronRight /></summary>
+						<Sequence view={view} />
+					</details>}
+					<details className="run-info"><summary><FolderOpen />Run details and files<ChevronRight /></summary>
+						{deciding && <p>{run.workflowRef === implementationRef ? implementationLabel : run.workflowRef}</p>}
+						<p>Run {run.run} · Revision {run.revision} · Cycle {run.epoch}</p>
 						<p>Snapshot {run.snapshot}</p>
 						{run.selection?.map((s, i) => <p key={i}>{s}</p>)}
 						<WorkflowFiles row={lead} run={history.run} />

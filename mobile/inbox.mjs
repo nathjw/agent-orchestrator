@@ -1,3 +1,4 @@
+import { reach } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { checkScan } from "./scan.mjs";
 import assert from "node:assert/strict";
@@ -52,6 +53,15 @@ export function inboxHost() {
 		}
 		if (args.sessionId === question.id || args.sessionId === "field" || op === "listTaskGroupCosts") {
 			const body = window.teamReply(op, args, question);
+			if (op === "getSessionConversation" && args.sessionId === question.id && sessionStorage.resolvedQuestion) {
+				const first = body.activities[0];
+				Object.assign(first, { status: "resolved", revision: 2, detail: { action: "cancel" } });
+				for (let i = 0; i < 25; i++) body.activities.push({
+					kind: "activity", activityKind: "command", id: "later-" + i, sequence: ++body.latestSequence,
+					turnId: first.turnId, revision: 1, status: "completed", summary: "Inspect track " + i,
+					detail: { command: "cat track-" + i + ".txt" },
+				});
+			}
 			if (body) return reply({ status: 200, body }), true;
 		}
 		if (op === "listSessions") {
@@ -155,10 +165,11 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await pull(page, "Inbox");
 	await needs(5).waitFor();
 	await button(/Answer question/).click();
+	await button("Choose answer").click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
 	await button("Review answer").click();
 	await button("Send answer").dblclick();
-	await page.getByText(/Question · Resolved/).waitFor();
+	await button("Question · Resolved").waitFor();
 	await back();
 	await needs(4).waitFor();
 	assert.deepEqual(await page.evaluate(() => [window.teamWrites, window.runLab.writes]), [["resolveSessionConversationInput"], []]);
@@ -193,7 +204,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();
 	await button(/Input requested/).click();
-	await page.getByText(/Question · Resolved/).waitFor();
+	await button("Question · Resolved").waitFor();
 	assert.equal(await page.getByText(/Message new-approval/).count(), 0);
 	await back();
 	// The same project is reachable from Views and from a group below the fold.
@@ -230,4 +241,22 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		return el === document.activeElement && box.top >= 52 && box.bottom <= innerHeight;
 	}));
 	assert.equal((await calls()).includes("listSessions"), false);
+
+	// The Inbox pin resolves to the first step of a new group while the app is closed.
+	await page.evaluate(() => sessionStorage.removeItem("view"));
+	await page.setViewportSize({ width: 351, height: 758 });
+	await page.reload();
+	await button(/Answer question/).tap();
+	await page.getByText("Which crossing should I mark?").waitFor();
+	await page.evaluate(() => sessionStorage.resolvedQuestion = "yes");
+	await page.reload();
+	const question = button("Question · Resolved");
+	await question.waitFor();
+	await settle();
+	const heading = thread.locator(".step-group > button").first();
+	const headerBox = await heading.boundingBox();
+	const questionBox = await question.boundingBox();
+	assert.ok(await thread.evaluate(el => el.scrollTop > 0 && el.scrollHeight > 2 * el.clientHeight));
+	assert.ok(questionBox.y >= headerBox.y + headerBox.height - 1, "Pinned question is below the sticky group heading");
+	await reach(question);
 }

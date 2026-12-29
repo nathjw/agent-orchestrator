@@ -128,6 +128,10 @@ async function journey(ref) {
 	}
 	const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
 	async function click(name, selector = "button") {
+		if (name === "Menu") {
+			await wait("navigation", () => visible("header [aria-label=Menu], header [aria-label=More]").length);
+			if (!visible("[aria-label=Menu]").length) await click("More", "header button");
+		}
 		const el = await wait(name, () => visible(selector).find(e => !e.disabled &&
 			[e.innerText.trim().replace(/\s+/g, " "), e.getAttribute("aria-label")].some(s => s === name || s?.startsWith(name + " ") || s?.endsWith(" · " + name))));
 		el.scrollIntoView({ block: "center" });
@@ -175,6 +179,7 @@ async function journey(ref) {
 	if (!launch.useMemories || launch.expectedMemoryKey !== window.launchLab.memories.key) throw new Error("Wrong lead memory choice");
 	await click("Send message");
 	await wait("receipt", () => visible(editor).some(e => !e.value) && document.querySelector('[data-anchor="accepted"]'));
+	await click("Choose answer");
 	await click("Footbridge", "label");
 	await click("Review answer");
 	await click("Send answer");
@@ -211,6 +216,7 @@ async function journey(ref) {
 	await fill("dialog select", "lane-1");
 	await click("Move item");
 	await content("Moved to Research");
+	await click("More");
 	await click("Review");
 	await click("Mark pending");
 	await content("Pending item saved");
@@ -240,7 +246,6 @@ async function journey(ref) {
 	window.aoBack();
 	await click("Menu");
 	await click("Switch project or host");
-	await click("More");
 	await click("Manage hosts");
 	await click("Lab", ".host");
 	await click("River Atlas", ".projects button");
@@ -253,7 +258,6 @@ async function journey(ref) {
 	window.aoBack();
 	await click("Menu");
 	await click("Switch project or host");
-	await click("More");
 	await click("Manage hosts");
 	await click("Linux", ".host");
 	await click("Menu");
@@ -266,7 +270,6 @@ async function journey(ref) {
 	window.unreadable = true;
 	await click("Menu");
 	await click("Switch project or host");
-	await click("More");
 	await click("Manage hosts");
 	await click("Lab", ".host");
 	await content("Couldn’t open phone drafts for Lab");

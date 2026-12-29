@@ -116,7 +116,7 @@ export async function measure(label, locator, before = false, marker) {
 		}
 		if (min) assert.ok(m.visible >= height * min);
 		if (label === "Chat") assert.equal(m.y, m.header);
-		if (label === "Completed") assert.equal(m.header, 52);
+		if (label === "Completed") assert.equal(m.y, m.header);
 		if (["Chat", "Completed", "Reconnecting"].includes(label)) assert.equal(m.width, width);
 	}
 	return { header: m.header, y: m.y, width: m.width, visible: m.visible, font: m.font,
@@ -169,4 +169,11 @@ export async function checkJump(page, pane, button, before = false, capture) {
 	await settle(page);
 	assert.ok(await gap() < 2 && !await jump.isVisible());
 	assert.deepEqual(await pane.boundingBox(), reading);
+}
+
+// List screens have the drawer on the left. A detail keeps Back there.
+export async function drawer(button) {
+	await button("Menu").or(button("More")).first().waitFor();
+	if (!await button("Menu").isVisible()) await button("More").click();
+	await button("Menu").click();
 }

@@ -1,3 +1,4 @@
+import { SlidersHorizontal, Expand } from "lucide-react";
 import { Pull } from "./Pull";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
@@ -25,6 +26,7 @@ interface Props {
 	attachments: ReactNode;
 	sections: SettingSection[];
 	settingsSummary?: string;
+	taskType?: string;
 	issue?: FieldIssue;
 	notices: ReactNode;
 	actions: ReactNode;
@@ -36,7 +38,7 @@ interface Props {
 
 // Keep the writing controls in place. Only the summaries participate in
 // the adaptive split. A single modal owns the actual settings at every size.
-export function BriefEditor({ refresh, title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, issue,
+export function BriefEditor({ refresh, title, subtitle, label, close, heading, brief, attachments, sections, settingsSummary, taskType, issue,
 	notices, actions, more, disabled, edited, children }: Props) {
 	const size = useWindow();
 	const [focused, focus] = useState(false);
@@ -47,7 +49,7 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 	const fields = useRef<HTMLDivElement>(null);
 	const opener = useRef<HTMLButtonElement>(null);
 	const wasOpen = useRef(false);
-	const split = size.split && !size.separated && !size.ime && !size.short && size.scale <= 1.15;
+	const split = !taskType && size.split && !size.separated && !size.ime && !size.short && size.scale <= 1.15;
 	const compact = size.short || size.ime;
 	const fix = (problem: FieldIssue) => {
 		if (problem.section) {
@@ -99,12 +101,14 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 		</div>;
 	});
 	return <Sheet panel="editor" title={focused ? "Brief" : title} subtitle={subtitle} guardEdits={!focused}
-		close={focused ? toggle : close} done={focused} actions={!focused && actions} tools={!focused && <>
-			<button className="ghost" aria-label="Expand brief" onClick={toggle}>
+		close={focused ? toggle : close} done={focused} actions={!focused && !taskType && actions} tools={!focused && <>
+			{taskType ? <button className="ghost" aria-label="Settings" ref={opener} aria-description={settingsSummary} onClick={() => configure("Task")}>
+				<SlidersHorizontal />
+			</button> : <button className="ghost" aria-label="Expand brief" onClick={toggle}>
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
 					<path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7" />
 				</svg>
-			</button>
+			</button>}
 			<button className="ghost" aria-label="More" onClick={() => show(true)}><MoreHorizontalIcon /></button>
 		</>}>
 		<div ref={pane} role="region" aria-label={label} className={"brief-editor" + (focused ? " focused" : compact ? " compact" : "")}>
@@ -113,12 +117,15 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 				<div className={split && !focused ? "writing-area split" : "writing-area"}>
 					<div className="writing-column">
 						{brief}
-						<div hidden={focused} className="brief-files">
+						<div hidden={focused} className={taskType ? "brief-files launch-files" : "brief-files"}>
 							{attachments}
-							<button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
+							{taskType ? <>
+								<button className="ghost" onClick={() => configure("Task")}><ChevronIcon direction="down" />{taskType}</button>
+								{actions}
+							</> : <button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
 								onClick={() => configure(settingsSummary ? "Task" : "")}>
 								{settingsSummary && !split ? <span>Settings<small>{settingsSummary}</small></span> : "Settings"}
-							</button>
+							</button>}
 						</div>
 					</div>
 					{split && !focused && <aside aria-label="Execution settings"><small>Execution</small>{summaries(false)}</aside>}
@@ -134,7 +141,10 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 			</button> : <p role="alert">{issue.message}</p>)}
 		</div>
 		{menu && <Sheet panel="options" title="More" close={() => show(false)}>
-			<div className="panel-list">{more(() => show(false))}</div>
+			<div className="panel-list">
+				{taskType && <button className="ghost" onClick={() => { show(false); toggle(); }}><Expand />Expand brief</button>}
+				{more(() => show(false))}
+			</div>
 		</Sheet>}
 		{settings !== undefined && <Sheet title="Settings" close={() => configure(undefined)}>
 			<div className="brief-settings">{summaries(true)}</div>

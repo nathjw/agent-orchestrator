@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
@@ -13,11 +14,13 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	};
 	const sizes = [[351, 758], [692, 716]];
 	async function panel(name, context, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
+		const nested = name === "Menu" && !await opener.isVisible();
+		if (nested) await button("More").tap();
 		if (dismiss === "Escape") await opener.press("Enter");
 		else await opener.tap();
 		const dialog = page.getByRole("dialog", { name, exact: true });
 		const close = dialog.getByRole("button", { name: "Close " + name, exact: true });
-		const selection = name === "Views" || name === "Lane options";
+		const selection = name === "Lane options";
 		const first = dialog.locator(selection ? ".panel-list strong" : ".panel-list button").first();
 		await first.waitFor();
 		await settle(page);
@@ -31,19 +34,30 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		if (!before) {
 			assert.equal(await dialog.locator(".bar, h2").count(), 0);
 			assert.equal(await dialog.getByText(name, { exact: true }).count(), 0);
-			assert.ok(offset >= 0 && offset <= 12 && closeBox.y === row.y);
-			assert.deepEqual([closeBox.width, closeBox.height], [48, 48]);
-			assert.ok(row.x + row.width <= closeBox.x && box.x + box.width - closeBox.x - closeBox.width <= 12);
+			const visibleClose = await close.evaluate(el => getComputedStyle(el).position !== "absolute");
+			let inset = offset - (visibleClose ? closeBox.height : 0);
+			if (name === "Views" && context === "tasks") {
+				const count = await dialog.getByText("3+ matching tasks", { exact: true }).boundingBox();
+				assert.ok(count && count.y >= box.y && Math.abs(count.y + count.height - row.y) <= 1);
+				inset -= count.height;
+			}
+			assert.ok(inset >= 0 && inset <= 26);
+			assert.equal(closeBox.width, 48);
+			assert.ok(closeBox.height >= 48);
+			assert.ok(row.width >= box.width - 32);
 			assert.ok(await first.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
-			await reach(first, close);
-			if (name === "Menu") assert.match(await first.innerText(), /River Atlas.*Linux lab.*Verified/s);
-			if (name === "Views") assert.equal(await first.innerText(), await opener.locator("strong").innerText());
-			if (context === "hosts") assert.equal(await first.innerText(), "Appearance");
+			await reach(first);
+			if (name === "Menu") {
+				assert.match(await first.innerText(), /River Atlas.*Linux lab/s);
+				assert.doesNotMatch(await first.innerText(), /Verified|https:/);
+			}
+			if (name === "Views") assert.equal(await dialog.locator(".selected-mark").count(), 1);
 			const action = await first.evaluate(el => el.matches("button:enabled:not(.danger)"));
 			await focused(action ? first : close);
 			if (action) {
 				await page.keyboard.press("Shift+Tab");
 				await focused(close);
+				await reach(close);
 			}
 			const next = dialog.locator(".panel-list button:enabled").first();
 			if (await next.count()) {
@@ -65,18 +79,17 @@ export async function checkMenus({ page, button, before, capture, back }) {
 			const left = name === "Menu" ? width - 16 : 20;
 			assert.ok(await dialog.evaluate((el, left) => document.elementFromPoint(left, 24) === el, left));
 			await page.touchscreen.tap(left, 24);
-		} else await close.tap({ position: { x: 3, y: 24 } });
+		} else { await close.focus(); await page.keyboard.press("Enter"); }
 		await dialog.waitFor({ state: "hidden" });
-		await focused(opener);
+		await focused(nested ? button("More") : opener);
 	}
 
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await resize(...sizes[0]);
-	await panel("More", "projects", "Escape");
-	await button("More").tap();
+	assert.equal(await button("More").count(), 0);
 	await button("Manage hosts").tap();
 	await button("Return to workspace").waitFor();
-	await panel("More", "hosts", "Close");
+	assert.equal(await button("More").count(), 0);
 	await back();
 	await button(/River Atlas/).tap();
 	const task = button(/Survey creek crossings/);
@@ -118,8 +131,8 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await panel("More", "task", size[0] === 351 ? "Close" : "outside");
 		assert.equal(await chat.evaluate(el => el.scrollTop), top);
 	}
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	await field.focus();
@@ -138,7 +151,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await panel("Menu", "ime", "Close");
 	assert.equal(await field.inputValue(), "Keep the detour marked!");
 	await resize(...sizes[0]);
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Queue").tap();
 	await panel("Lane options", "queue", "Back", button("Build lane options"));
 	await button("Work item").tap();

@@ -70,7 +70,7 @@ export function destination(e: Entry): Detail | undefined {
 	const gate = e.kind === "gate" || e.kind === "inspection";
 	const pr = e.prUrl && e.number ? { url: e.prUrl, number: e.number, checks: e.kind.startsWith("ci_") } : undefined;
 	const tab: TaskTab = gate ? "Run" : e.kind === "planning" ? "Results" : pr ? "Changes" :
-		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Summary";
+		["cost", "recovery"].includes(e.kind) ? "Details" : e.chat ? "Chat" : "Details";
 	return { kind: "task", sessionId: e.task, instance: JSON.stringify([e.task, e.created]), agent: e.agent,
 		agentInstance: e.agent !== e.task || e.agentCreated !== e.created ? JSON.stringify([e.agent, e.agentCreated]) : undefined, tab, pr,
 		messageId: ["user_input", "approval", "automation"].includes(e.kind) ? e.ref : undefined,

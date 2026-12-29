@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
@@ -59,14 +60,15 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 			await capture((before ? "before-" : "after-") + label + "-" + w);
 		}
 		if (before) continue;
-		assert.equal((await page.locator("header").first().boundingBox()).height, 52);
+		assert.equal((await page.locator("header").first().boundingBox()).height, 54);
 		assert.equal(await batch.locator("p").first().evaluate(el => getComputedStyle(el).fontSize), "16px");
 		assert.doesNotMatch(await pane.innerText(), /feedback \(v1\)|PRRT_|PRRC_|Address the entire|Reading saved revision|Use the included/);
 		assert.match(await pane.innerText(), /2 steps.*casey.*218.*café.md.*sam.*Changes requested.*lee.*CI failed.*Browser checks.*Expected revision 2.*lint/s);
 		assert.equal(await pane.locator("a, img, details[open]").count(), 0);
 		assert.equal(await button("Unsafe").count(), 0);
 		assert.equal(await batch.getByRole("button", { name: "PR #84" }).count(), 1);
-		await reach(log, checks.locator(".pr-line .time-button"));
+		await reach(log);
+		assert.equal(await checks.locator("time, .time-button").count(), 0);
 		await log.tap();
 		await checks.locator("pre").waitFor();
 		await capture("after-log-" + w);
@@ -102,8 +104,8 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 		console.log(w, "px completed Chat: 52px header, 16px prose, 48px targets, refresh drift 0px");
 	}
 	if (before) return;
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	for (const [w, h] of [[351, 425], [692, 457]]) {
@@ -113,7 +115,8 @@ export async function checkFeedback({ page, button, before, capture, back }) {
 		for (const event of [checks, conflict]) {
 			await scroll(event);
 			const line = event.locator(".pr-line").first();
-			await reach(line.getByRole("button", { name: /^PR #/ }), line.locator(".time-button"));
+			await reach(line.getByRole("button", { name: /^PR #/ }));
+			assert.equal(await line.locator(".time-button").count(), 0);
 			assert.ok(await line.evaluate(el => el.scrollWidth <= el.clientWidth));
 			assert.ok(await pane.evaluate(el => el.scrollWidth <= el.clientWidth));
 		}
