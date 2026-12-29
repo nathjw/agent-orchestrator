@@ -919,3 +919,27 @@ it.each([true, false])("joins a blocked lead only to its actual assignment (same
 	expect(screen.getByText((same ? 1 : 2) + " matching tasks · Needs you")).toBeVisible();
 	client.close();
 });
+
+it("shows failed follow-up cleanup in the open item until the host confirms it", async () => {
+	const { snapshot, reply } = fixture();
+	const error = "Manual intervention required: Follow-up stop failed: timeout";
+	const failed = { ...followup, cancelRequested: true, error, followupFailed: true };
+	snapshot.items = [failed];
+	await reply();
+	choose("History");
+	fireEvent.click(button(/Released brief/));
+	const item = { ...failed, canCancelFollowup: undefined, followupFailed: undefined, prompt: "Recorded outcome" };
+	await reply({ item }, 200, "getWorkQueueItem");
+	const detail = within(screen.getByRole("region", { name: "Work item" }));
+	expect(detail.getByText(error)).toBeVisible();
+	const settled = { ...item, revision: item.revision + 1 };
+	more("Refresh item");
+	// The older summary cannot reattach its failure to the new detail revision.
+	await reply({ item: settled }, 200, "getWorkQueueItem");
+	expect(detail.getByText(error)).not.toBeVisible();
+	snapshot.items = [settled];
+	await reply(snapshot, 200, "getProjectWorkQueue");
+	expect(detail.getByText(error)).not.toBeVisible();
+	fireEvent.click(detail.getByText("Execution details"));
+	expect(detail.getByText(error)).toBeVisible();
+});

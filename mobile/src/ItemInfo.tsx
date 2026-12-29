@@ -10,6 +10,7 @@ import { presentation, taskRoute, types, useLive, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, type Artifact } from "./Evidence";
 import type { Saved } from "./files";
 import { HeaderOptions, ScreenHeader } from "./Header";
+import { sameItem } from "./queueActions";
 import { ItemActions } from "./ItemActions";
 import { QueueFeedback } from "./LaneEditor";
 import { Markdown } from "./Markdown";
@@ -33,7 +34,11 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 	const queue = useQueue()!;
 	const group = queue.state?.lanes.find(g => g.lane.id === item.laneId);
 	const lane = group?.lane.name || (item.state === "completed" ? "History" : item.laneId);
-	const { phase, reason, issue } = describe(item, queue.view?.queue.running ?? true, group);
+	const byId = useMemo(() => new Map(queue.view?.items.map(i => [i.id, i])), [queue.view]);
+	// Only the matching queue summary knows whether follow-up cleanup is still outstanding.
+	const summary = byId.get(item.id);
+	const status = item.state === "completed" && summary && sameItem(item, summary) ? summary : item;
+	const { phase, reason, issue } = describe(status, queue.view?.queue.running ?? true, group);
 	const title = itemTitle(item);
 	const duplicate = queue.state?.duplicates.has(title);
 	const s = item.settings;
@@ -72,7 +77,6 @@ export function ItemInfo({ item, nav, scope, stale, review, preview, handle, ope
 	function shortcut(label: string, count: number | undefined) {
 		return count ? <button className="ghost" onClick={() => jump(label)}>{label} · {count}</button> : null;
 	}
-	const byId = useMemo(() => new Map(queue.view?.items.map(i => [i.id, i])), [queue.view]);
 	const links = (label: string, links: Item["dependencies"]) => links?.length ? <section data-anchor={label} tabIndex={-1}>
 		<h3>{label}</h3>
 		{links.map(d => {
