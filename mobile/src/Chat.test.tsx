@@ -8,6 +8,7 @@ import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
+import type { Reviewer } from "./reviewers";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { promptParts } from "./PromptFiles";
@@ -45,7 +46,7 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		else if (!state.policy && request.op === "listSessionConversationConfigOptions") respond(501, {});
 		else if (request.op === "getSessionMemoryContext") respond(200, { directory: "/lab/memories", workspacePath: "/lab" });
 		else if (request.op === "getSession") respond(state.sessionStatus, { session: request.args.sessionId === lead.id && lead !== recipient ? lead : state.session });
-		else if (request.op === "getSessionConversation") {
+		else if (request.op === "getSessionConversation" || request.op === "getReviewerConversation") {
 			const { beforeSequence, limit } = request.args;
 			if (!beforeSequence) state.limits.push(limit);
 			const range = !beforeSequence && state.over ? "LIMIT" : beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
@@ -73,9 +74,9 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 			})));
 		}
 	} };
-	const view = (client?: PairedClient) => <Workspace handle="test" port={storage} initial={state.saved}>
+	const view = (client?: PairedClient, reviewer?: Reviewer) => <Workspace handle="test" port={storage} initial={state.saved}>
 		<Frame drawer={<div />} project="Park" search={() => {}} host={{ handle: "test", label: "Home", status: "ONLINE", address: "https://test.invalid" }}>
-			<Chat {...pin} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
+			<Chat {...pin} reviewer={reviewer} nav={{} as Navigation} handle="test" client={client} row={recipient} lead={lead} stale={false} />
 		</Frame>
 	</Workspace>;
 	return { state, calls, view, connect };
@@ -1589,7 +1590,10 @@ it("translates only authored fields, retains source order and opens the exact co
 	state.chat.messages = [automation(1, feedback)];
 	render(view(connect()));
 	const article = await screen.findByRole("article");
-	expect(article.innerText ?? article.textContent).toMatch(/casey.*screens.mjs:218.*café.*river.*Changes requested.*lee.*Fix the crossing/s);
+	expect(article).toHaveTextContent(/casey.*screens.mjs:218.*café.*river.*View all 3 findings/);
+	fireEvent.click(button("View all 3 findings"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/casey.*river.*Changes requested.*lee.*Fix the crossing/s);
+	fireEvent.click(button("Return to conversation"));
 	expect(article).not.toHaveTextContent(/feedback \(v1\)|hidden-|Address the entire/);
 	expect(article.querySelector("img, a, script")).toBeNull();
 	expect(within(article).getByText("café").tagName).toBe("STRONG");
@@ -1673,8 +1677,14 @@ it("shares one Markdown budget across sparse tables in comments and reviews", as
 	}))];
 	render(view(connect()));
 	const article = await screen.findByRole("article");
-	expect(article.querySelectorAll("td")).toHaveLength(8000);
-	expect([...article.querySelectorAll(".literal")].map(node => node.textContent)).toEqual([finding("third").body, finding("fourth").body]);
+	expect(article.querySelectorAll("td")).toHaveLength(0);
+	fireEvent.click(button("View all 4 findings"));
+	const reader = screen.getByRole("dialog");
+	expect(reader.querySelectorAll("td")).toHaveLength(8000);
+	expect(reader.querySelector(".literal")?.textContent).toBe(finding("third").body);
+	fireEvent.click(button("Next findings"));
+	expect(reader).toHaveTextContent(/Changes requested.*fourth/);
+	expect(reader.querySelectorAll("td")).toHaveLength(4000);
 });
 
 it("keeps the Android summary of promoted user automation as guidance without an authorship flag", async () => {
@@ -2684,6 +2694,228 @@ it.each([403, 504])("keeps a later message failure (%s) visible with an unresolv
 });
 
 const bodyRef = { token: "a".repeat(64), format: "markdown" as const, bytes: 600000, partial: false, truncated: false };
+// Match mobilePage's UTF-8 cuts, including a section that ends just before
+// a four-byte character and a row projected solely due to JSON escaping.
+function projected(body: string, steer = false) {
+	const fixtureState = fixture();
+	const { state, calls } = fixtureState;
+	const raw = new TextEncoder().encode(body);
+	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+	function part(offset: number, limit: number) {
+		let next = Math.min(offset + limit, raw.length);
+		while ((raw[next] & 192) === 128) next--;
+		return { offset, next, token: bodyRef.token, text: decoder.decode(raw.slice(offset, next)) };
+	}
+	const ref = { ...bodyRef, bytes: raw.length };
+	const prefix = part(0, 320).text;
+	const chat = state.chat;
+	chat.mobilePage = true;
+	chat.activeBranchId = "export";
+	chat.messages = steer ? [] : [{ ...automation(1, prefix), origin: "daemon", bodyRef: ref }];
+	if (steer) chat.activities = [{
+		kind: "activity", id: "guide", sequence: 1, revision: 1, createdAt: "", status: "completed",
+		activityKind: "system", summary: "Guidance", detail: { event: "steer", origin: "automation", text: prefix }, bodyRef: ref,
+	}];
+	async function deliver(offset = 0, override?: object, status = 200) {
+		const call = calls.at(-1)!;
+		expect(call).toMatchObject({ op: "getSessionConversationSection", args: { sessionId: row.id, sequence: 1, token: ref.token, offset } });
+		const section = part(offset, 16384);
+		await act(async () => call.respond(status, { ...section, ...override }));
+		return section.next;
+	}
+	async function complete() {
+		let next = 0;
+		while (next < ref.bytes) next = await deliver(next);
+	}
+	return { ...fixtureState, ref, prefix, deliver, complete, part };
+}
+
+const largeFinding = envelope({ pr: prURL, comments: [
+	{ author: "first", path: "a.ts", line: 47, body: "**Preserve this** " + "界".repeat(12000) + "🧭 End of finding" },
+	{ author: "second", body: "Second comment" }, { author: "third", body: "Third comment" },
+], reviews: [{ author: "fourth", body: "Last requested change" }] });
+const largeFailure = ['CI is failing on PR #84 "Export" (route → main).', "", "Failed: Android (failed)", "",
+	"Log tail (last 2 lines):", "```", "x".repeat(35000), "Expected saved route", "```", "", "Failed: Type check (failed)", "",
+	"Log tail (last 1 line):", "```", "Error: no result", "```", "",
+	"Use the included log tail and failure URL first; fetch full CI logs only if you need additional context. Fix the issues and push again.",
+	"PR: " + prURL].join("\n");
+
+it.each([false, true])("reads projected mixed reviews in order and restores cut details, steer=%s", async steer => {
+	const { state, view, connect, complete, calls } = projected(largeFinding, steer);
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Loading feedback…");
+	expect(document.querySelector(".pr-event, .document-link")).toBeNull();
+	await complete();
+	const article = screen.getByRole("article");
+	expect(article).toHaveTextContent(/PR #84.*Review comments.*first.*a.ts:47.*Preserve this.*….*second.*View all 4 findings/);
+	expect(article).not.toHaveTextContent(/Guidance|automation|End of finding|Third|Last requested/);
+	fireEvent.click(button("View all 4 findings"));
+	const reader = screen.getByRole("dialog");
+	expect(reader).toHaveTextContent(/🧭 End of finding.*Second comment.*Third comment.*1–3 of 4/);
+	fireEvent.click(button("Next findings"));
+	expect(reader).toHaveTextContent(/Changes requested.*fourth.*Last requested change.*4–4 of 4/);
+	state.chat.messages.push(message(2, "New response"));
+	state.chat.latestSequence++;
+	act(() => client.invalidate());
+	await screen.findByText("New response", {}, { timeout: 2000 });
+	expect(calls).toHaveLength(3);
+	expect(reader).toHaveTextContent("Last requested change");
+	fireEvent.click(button("Previous findings"));
+	fireEvent.click(button("Return to conversation"));
+	expect(document.querySelector("dialog")).toBeNull();
+});
+
+it.each([false, true])("reads projected CI with only the selected log mounted, steer=%s", async steer => {
+	const { view, connect, complete } = projected(largeFailure, steer);
+	render(view(connect()));
+	await screen.findByText("Loading feedback…");
+	await complete();
+	const article = screen.getByRole("article");
+	expect(article).toHaveTextContent(/CI failed.*Export.*Android.*Expected saved route.*Type check.*Error: no result/);
+	expect(article).not.toHaveTextContent(/Guidance|automation|Use the included|xxxxx/);
+	fireEvent.click(screen.getByText(/truncated tail/));
+	await waitFor(() => expect(article.querySelector("pre")).toHaveTextContent("Expected saved route"));
+	expect(article.querySelector("pre")!.textContent.length).toBe(16384);
+	fireEvent.click(screen.getByText(/truncated tail/));
+	await waitFor(() => expect(article.querySelector("pre")).toBeNull());
+});
+
+it("verifies the encoded-only threshold and a UTF-8 section boundary", async () => {
+	const make = (value: string) => envelope({ pr: prURL, comments: [{ author: "a", body: value }], reviews: [] });
+	const fill = 16383 - make("").indexOf('"body":"') - 8;
+	const body = make("x".repeat(fill) + "🧭" + "\\".repeat(6000) + "complete");
+	expect(Buffer.byteLength(body)).toBeLessThan(32768);
+	expect(Buffer.byteLength(JSON.stringify(body))).toBeGreaterThan(32768);
+	const { view, connect, deliver } = projected(body);
+	render(view(connect()));
+	await screen.findByText("Loading feedback…");
+	expect(await deliver()).toBe(16383);
+	await deliver(16383);
+	fireEvent.click(button("View full feedback"));
+	expect(screen.getByRole("dialog")).toHaveTextContent(/🧭.*complete/);
+});
+
+it.each(["token", "offset", "length", "empty", "unicode", "failure", "prefix"] as const)("rejects %s errors and keeps the original inert and retryable", async error => {
+	const { view, connect, deliver, prefix } = projected(largeFinding);
+	render(view(connect()));
+	await screen.findByText("Loading feedback…");
+	if (error === "prefix") await deliver(0, { text: "X" + prefix.slice(1), next: Buffer.byteLength(prefix) });
+	else {
+		const offset = await deliver();
+		const changes = { token: { token: "b".repeat(64) }, offset: { offset: offset - 1 }, length: { next: offset + 3 },
+			empty: { text: "", next: offset }, unicode: { text: "\ud800", next: offset + 3 }, failure: {} };
+		await deliver(offset, changes[error], error === "failure" ? 503 : 200);
+	}
+	expect(document.querySelector(".pr-event, pre, .document-link")).toBeNull();
+	fireEvent.click(button("Show original"));
+	expect(screen.getByRole("dialog").querySelector("pre")?.textContent).toBe(prefix);
+	fireEvent.click(button("Load more"));
+	await deliver(0, {}, 503);
+	fireEvent.click(button("Retry section"));
+	await deliver();
+	expect(screen.getByRole("dialog").querySelector(".document-link, a, img")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	text("Still usable");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Still usable");
+});
+
+it.each(["branch", "token"])("drops a late response after a %s change", async change => {
+	const { state, view, connect, deliver, calls, part } = projected(largeFinding);
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Loading feedback…");
+	const offset = await deliver();
+	const pending = calls[1];
+	if (change === "branch") state.chat.activeBranchId = "changed";
+	else state.chat.messages[0].bodyRef = { ...bodyRef, token: "b".repeat(64) };
+	act(() => client.invalidate());
+	await waitFor(() => expect(calls).toHaveLength(3), { timeout: 2000 });
+	await act(async () => pending.respond(200, part(offset, 16384)));
+	expect(calls).toHaveLength(3);
+	expect(calls[2].args).toMatchObject({ offset: 0, token: state.chat.messages[0].bodyRef!.token });
+	expect(document.querySelector(".pr-event, .document-link")).toBeNull();
+});
+
+it("waits for visibility, pins every section to the reviewer and avoids duplicate reads during refresh", async () => {
+	const { state, calls, view, connect, part } = projected(largeFinding, true);
+	const client = connect();
+	const reviewer = { reviewId: "panel", sessionId: row.id, pin: "round1", harness: "codex", name: "Reviewer",
+		pr: "#84", role: "Primary", reports: [], status: "completed", readOnly: "Complete" };
+	state.chat.reviewId = reviewer.reviewId;
+	let reveal: () => void;
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+		observe(node: HTMLElement) {
+			if (node.textContent === "Loading feedback…") reveal = () => this.callback([{ isIntersecting: true }]);
+		}
+		disconnect() {}
+	});
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	render(view(client, reviewer));
+	await screen.findByText("Loading feedback…");
+	expect(calls).toHaveLength(0);
+	act(() => reveal());
+	expect(calls).toHaveLength(1);
+	state.chat.messages.push(message(2, "Reviewer response"));
+	state.chat.latestSequence++;
+	act(() => client.invalidate());
+	await screen.findByText("Reviewer response", {}, { timeout: 2000 });
+	expect(calls).toHaveLength(1);
+	let offset = 0;
+	for (let index = 0; index < 3; index++) {
+		const section = part(offset, 16384);
+		expect(calls[index]).toMatchObject({ op: "getReviewerConversationSection", args: { reviewId: "panel", sequence: 1, offset, token: bodyRef.token } });
+		await act(async () => calls[index].respond(200, section));
+		offset = section.next;
+	}
+	expect(button("View all 4 findings")).toBeVisible();
+});
+
+it("never treats a valid-looking prefix as complete when a final section is missing", async () => {
+	const prefix = "Orchestrator review feedback (v1):\n" +
+		JSON.stringify({ pr: prURL, comments: [{ author: "a", body: "premature" }], reviews: [] }) +
+		"\n\nAddress the entire feedback set, including any feedback received while working.";
+	const { view, connect, deliver } = projected(prefix + " ".repeat(33000));
+	render(view(connect()));
+	await screen.findByText("Loading feedback…");
+	const offset = await deliver(await deliver());
+	expect(document.querySelector(".pr-event, .document-link")).toBeNull();
+	await deliver(offset, {}, 404);
+	expect(button("Show original")).toBeVisible();
+	expect(document.querySelector(".pr-event, .document-link")).toBeNull();
+});
+
+it("never hydrates projected lookalikes, omitted provenance or ordinary large entries", async () => {
+	const { state, view, connect, calls, prefix, ref } = projected(largeFinding, true);
+	const steer = state.chat.activities[0];
+	state.chat.activities = [{ sourceTurnId: "queued" }, { origin: "human" }, { senderProjectId: "other" },
+		{ messageMetadata: {} }, { origin: undefined }].map((extra, i) =>
+		({ ...steer, id: "s" + i, sequence: i + 1, detail: { ...steer.detail, ...extra } }));
+	state.chat.messages = [message(6, prefix), message(7, prefix, "human"), { ...automation(8, prefix), desktopDetails: true },
+		{ ...automation(9, prefix), authoredByUser: true }, { ...automation(10, prefix), senderSessionId: "agent" },
+		automation(11, "Ordinary report")].map(item => ({ ...item, bodyRef: ref }));
+	state.chat.latestSequence = 11;
+	render(view(connect()));
+	await screen.findByText(/Ordinary report/);
+	expect(calls).toHaveLength(0);
+	expect(document.querySelector(".pr-event, .pr-more")).toBeNull();
+});
+
+it("keeps incomplete, over-budget, unknown and over-count envelopes behind literal recovery", async () => {
+	const over = envelope({ pr: prURL, comments: Array(257).fill({ author: "a", body: "b".repeat(120) }), reviews: [] });
+	const { state, view, connect, calls, prefix, ref, complete } = projected(over);
+	state.chat.messages.push(...[{ partial: true }, { truncated: true }, { bytes: 800000 }].map((extra, i) =>
+		({ ...automation(i + 2, prefix), bodyRef: { ...ref, ...extra } })), automation(5, feedback.replace("(v1)", "(v2)")));
+	state.chat.latestSequence = 5;
+	render(view(connect()));
+	await screen.findByText("Loading feedback…");
+	expect(calls).toHaveLength(1);
+	await complete();
+	expect(screen.getAllByText("Couldn’t format feedback")).toHaveLength(5);
+	expect(document.querySelector(".pr-event, pre, .document-link")).toBeNull();
+});
+
 function largeMessage(sequence: number) {
 	return { ...message(sequence, "Trail report\n\n## Ford\n\nFirst survey"), bodyRef };
 }

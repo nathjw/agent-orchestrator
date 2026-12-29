@@ -143,3 +143,33 @@ func TestMobileConversationPageCursor(t *testing.T) {
 		before = p.OldestSequence
 	}
 }
+
+func TestMobileSteerProvenance(t *testing.T) {
+	text := "Orchestrator review feedback (v1):\n" + strings.Repeat("界", 12000)
+	snapshot := chatsvc.Snapshot{SessionID: "task", Mode: "chat"}
+	for i, extra := range []string{"", `,"textTruncated":true`, `,"outputMayBePartial":true`, `,"senderSessionId":"other"`, `,"senderProjectId":"other"`,
+		`,"senderDisplayName":"Other"`, `,"messageMetadata":{"sender":{}}`, `,"authoredByUser":true`} {
+		detail := fmt.Sprintf(`{"event":"steer","origin":"automation","text":%q%s}`, text, extra)
+		snapshot.Activities = append(snapshot.Activities, domain.ConversationActivity{
+			ID: fmt.Sprint(i), Sequence: int64(i + 1), Kind: "system", Detail: []byte(detail),
+		})
+	}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: snapshot})
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/task/conversation?mobilePage=true&limit=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var page controllers.ConversationSnapshotResponse
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil || len(page.Activities) != len(snapshot.Activities) {
+		t.Fatalf("mobile page: %v (%d)", err, resp.StatusCode)
+	}
+	for i, a := range page.Activities {
+		prefix, ok := a.Detail["text"].(string)
+		if !ok || len(prefix) < 318 || len(prefix) > 320 || !strings.HasPrefix(text, prefix) ||
+			a.DesktopDetails != (i >= 3) || a.BodyRef == nil || a.BodyRef.Bytes != len(text) ||
+			a.BodyRef.Truncated != (i == 1) || a.BodyRef.Partial != (i == 2) {
+			t.Fatalf("wrong projection for steer %d", i)
+		}
+	}
+}

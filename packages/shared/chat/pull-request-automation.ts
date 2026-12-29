@@ -14,7 +14,7 @@ export type PullRequestAutomation =
 type ReviewFeedbackEvent = Extract<PullRequestAutomation, { kind: "reviewComments" | "changesRequested" | "reviewSnapshot" }>;
 
 const maxEntries = 256;
-const maxText = 256 * 1024;
+export const maxPullRequestText = 256 * 1024;
 
 type Source = {
 	origin?: unknown;
@@ -23,17 +23,18 @@ type Source = {
 	senderSessionId?: unknown;
 	senderProjectId?: unknown;
 	senderDisplayName?: unknown;
+	messageMetadata?: unknown;
 };
 type TimelineItem = (
-	| (Source & { kind: "message"; role: string; messageMetadata?: unknown })
+	| (Source & { kind: "message"; role: string })
 	| { kind: "activity"; activityKind: string; detail?: Source & { event?: unknown; sourceTurnId?: unknown } }
-) & { presentation?: { metadata?: unknown } };
+) & { desktopDetails?: boolean; presentation?: { metadata?: unknown } };
 
 // Check provenance before inspecting the template. In particular, a promoted
 // reply and automation from another session can both appear as system steers.
 export function pullRequestText(item: TimelineItem): string | undefined {
 	const source = item.kind === "message" ? item : item.detail;
-	if (!source || source.authoredByUser || source.senderSessionId || source.senderProjectId || source.senderDisplayName) return;
+	if (item.desktopDetails || !source || source.authoredByUser || source.senderSessionId || source.senderProjectId || source.senderDisplayName) return;
 	if (item.kind === "message") {
 		if (item.role !== "user" || (item.origin !== "automation" && item.origin !== "daemon")) return;
 	} else {
@@ -43,22 +44,23 @@ export function pullRequestText(item: TimelineItem): string | undefined {
 			item.detail.sourceTurnId || source.origin !== "automation") return;
 	}
 	// Typed coordination posts have a distinct producer even without a sender label.
-	if (item.presentation?.metadata || (item.kind === "message" && item.messageMetadata)) return;
+	if (item.presentation?.metadata || source.messageMetadata) return;
 	if (typeof source.text !== "string" || /^\s*\[from /.test(source.text.slice(0, 128))) return;
 	return source.text;
 }
 
 export function readPullRequestAutomation(text: string): PullRequestAutomation | null {
-	if (text.length > maxText) return null;
+	if (text.length > maxPullRequestText) return null;
 	const trimmed = text.trim();
 	return readReviewFeedback(trimmed) ?? readPullRequestNudge(trimmed);
 }
 
 // Only a known envelope or a check list warrants a literal recovery view.
 // Leave ordinary conversation (including unfamiliar automation) alone.
-export function hasPullRequestEnvelope(text: string): boolean {
+export function hasPullRequestEnvelope(text: string, clipped = false): boolean {
 	const prefix = text.slice(0, 4096).trimStart();
-	return prefix.startsWith("Orchestrator review feedback (v1):") ||
+	return /^Orchestrator review feedback \(v\d+\):/.test(prefix) ||
+		clipped && /^(?:CI is failing on (?:PR #\d+|your PR)|\[AO reviewer\] AO's internal code reviewer submitted (?:a review\.|1 review\(s\) requesting changes\.))/.test(prefix) ||
 		/^CI is failing on (?:PR #\d+|your PR).*\.\n\n(?:Failed:|Cancelled job in a failed workflow:)/.test(prefix) ||
 		/^The following \d+ unresolved review comment\(s\) are on PR #\d+/.test(prefix) ||
 		/^This feedback snapshot contains \d+ unresolved review comment\(s\) for your PR\./.test(prefix) ||

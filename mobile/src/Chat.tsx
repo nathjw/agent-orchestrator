@@ -12,7 +12,7 @@ import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { string } from "./interaction";
-import { pullRequestEvent } from "./PullRequestEvent";
+import { FeedbackSource, pullRequestEvent } from "./PullRequestEvent";
 import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
@@ -64,7 +64,7 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 	const author = human ? "You" : message.senderDisplayName || (assistant ? name : message.origin);
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
 	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
-	if (feedback && !message.bodyRef) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
+	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
 	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
 	function selected() {
 		const selection = window.getSelection();
@@ -341,7 +341,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
 		}
 		const feedback = steer && pullRequestEvent(item, visit);
-		if (feedback && !item.bodyRef) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
+		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
 		if (item.activityKind === "system" && !item.bodyRef) {
 			if (compaction(item)) {
 				const owner = turns.get(item.turnId ?? "");
@@ -393,7 +393,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
-		<div className="thread document">
+		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document">
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
@@ -437,7 +437,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
 				</article>)}
 			</ReadingPane>
-		</div>
+		</div></FeedbackSource.Provider>
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}

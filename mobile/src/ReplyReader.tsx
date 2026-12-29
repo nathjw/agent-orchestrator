@@ -10,12 +10,30 @@ import { Sheet } from "./Surface";
 type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string };
 export const OpenReply = createContext<(target: Target) => void>(() => {});
 
+export function validBodyRef(ref: Target["ref"]) {
+	return /^[a-f0-9]{64}$/.test(ref.token) && Number.isSafeInteger(ref.bytes) && ref.bytes > 0 &&
+		["markdown", "output", "details"].includes(ref.format);
+}
+
+export async function readSection(api: PairedClient, scope: ChatScope, { sequence, ref }: Target, offset: number, signal: AbortSignal) {
+	const args = { sequence, offset, token: ref.token };
+	const { body } = scope.reviewer ?
+		await api.read("getReviewerConversationSection", { reviewId: scope.owner, ...args }, signal) :
+		await api.read("getSessionConversationSection", { sessionId: scope.owner, ...args }, signal);
+	signal.throwIfAborted();
+	// Reject isolated surrogates. TextEncoder would silently replace them.
+	if (body.token !== ref.token || body.offset !== offset || typeof body.text !== "string" ||
+		!body.text || body.text.length > 16384 || /[\ud800-\udfff]/u.test(body.text) ||
+		body.next !== offset + new TextEncoder().encode(body.text).length ||
+		body.next > ref.bytes || body.next - offset > 16384) throw new HostError("section", 409);
+	return body;
+}
+
 export function ReadBody({ item, author }: { item: Message | Activity; author?: string }) {
 	const open = useContext(OpenReply);
 	const ref = item.bodyRef;
 	if (!ref) return null;
-	if (!/^[a-f0-9]{64}$/.test(ref.token) || !Number.isSafeInteger(ref.bytes) || ref.bytes <= 0 ||
-		!["markdown", "output", "details"].includes(ref.format)) return <small>Open the full entry on Desktop.</small>;
+	if (!validBodyRef(ref)) return <small>Open the full entry on Desktop.</small>;
 	const reply = ref.format === "markdown";
 	return <button className="ghost read-body" data-destination={ref.token}
 		onClick={() => open({ sequence: item.sequence, ref, author })}>
@@ -90,30 +108,27 @@ function continuation(text: string) {
 	return link >= tail.length - 2048 && !tail.slice(link).includes(")") ? tail.slice(link) : "";
 }
 
-export function ReplyReader({ client, scope, target, close, visit, refreshEntry }: {
+export function ReplyReader({ client, scope, target, close, visit, refreshEntry, original }: {
+	original?: string;
 	refreshEntry: (sequence: number, token: string) => void;
 	client?: PairedClient; scope: ChatScope; target: Target; close: () => void; visit: (href: string) => void;
 }) {
 	const { sequence, ref, author } = target;
-	const reply = ref.format === "markdown";
-	const [page, setPage] = useState({ start: 0, next: 0, text: "" });
-	const [request, load] = useState<{ offset: number } | undefined>({ offset: 0 });
+	const literal = original !== undefined;
+	const reply = !literal && ref.format === "markdown";
+	const [page, setPage] = useState({ start: 0, next: 0, text: original ?? "" });
+	const [request, load] = useState<{ offset: number } | undefined>(literal ? undefined : { offset: 0 });
 	const [error, report] = useState<ReactNode>();
 	const article = useRef<HTMLElement>(null);
 	useLayoutEffect(() => {
 		if (!request || !client) return;
 		const controller = new AbortController();
 		const { offset } = request;
-		const args = { sequence, offset, token: ref.token };
 		async function read(api: PairedClient) {
 			try {
-				const { body } = scope.reviewer ?
-					await api.read("getReviewerConversationSection", { reviewId: scope.owner, ...args }, controller.signal) :
-					await api.read("getSessionConversationSection", { sessionId: scope.owner, ...args }, controller.signal);
+				const body = await readSection(api, scope, target, offset, controller.signal);
 				if (controller.signal.aborted) return;
-				if (body.token !== ref.token || body.offset !== offset || typeof body.text !== "string" ||
-					!body.text || body.next !== offset + new TextEncoder().encode(body.text).length ||
-					body.next > ref.bytes || body.next - offset > 16384) throw new HostError("section", 409);
+				if (!offset && original && !body.text.startsWith(original)) throw new HostError("section", 409);
 				// Reparse adjacent sections together so prose, fences and links
 				// can cross a transport boundary. Replace the window at 64 KiB.
 				setPage(previous => {
@@ -141,17 +156,17 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry 
 		}
 		void read(client);
 		return () => controller.abort();
-	}, [client, request, scope.owner, scope.reviewer?.reviewId, sequence, ref]);
+	}, [client, request, scope.owner, scope.reviewer?.reviewId, sequence, ref.token, ref.bytes, original]);
 	useLayoutEffect(() => {
 		if (article.current?.parentElement) article.current.parentElement.scrollTop = 0;
 	}, [page.start]);
-	return <Sheet panel="reply-reader" title={reply ? "Full reply" : "Command output"} close={close}>
-		<article ref={article} className="full-reply document">
-			<div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>
+	return <Sheet panel="reply-reader" title={literal ? "Original feedback" : reply ? "Full reply" : "Command output"} close={close}>
+		<article ref={article} className={literal ? "full-reply document pr-original" : "full-reply document"}>
+			{!literal && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
 			{reply ? <Markdown text={page.text} open={visit} /> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
 			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
-				ref.partial ? "End of stored output. The host may have received only part of it." : reply ? "End of reply" : "End of output"}</small> :
+				ref.partial ? "End of stored output. The host may have received only part of it." : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :
 				request ? <small role="status">Loading section…</small> :
 				error ? <div role="alert">{error}</div> :
