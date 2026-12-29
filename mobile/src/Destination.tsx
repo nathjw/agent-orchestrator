@@ -401,7 +401,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 				target={target} readTask={query.refreshIfIdle} refreshTask={query.refresh} taskVerified={query.verified} />
 		</> : fullView && target.tab === "Chat" ? <PortalSheets.Provider value={{}}>
 			<QueryState query={query} name="task details" />
-			<Chat readOnlyHeader={finished} refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
+			<Chat inbox={inbox} readOnlyHeader={finished} refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
 				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
 				nav={nav} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} requestKind={target.request?.kind} withdrawn={withdrawn} />

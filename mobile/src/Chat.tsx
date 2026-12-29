@@ -1,3 +1,4 @@
+import { useChatRequest, type RequestInbox, type RequestSearch } from "./ChatRequest";
 import { Pull } from "./Pull";
 import { createPortal } from "react-dom";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -44,6 +45,7 @@ interface Props {
 	messageId?: string;
 	requestKind?: "user_input" | "approval";
 	withdrawn?: boolean;
+	inbox?: RequestInbox;
 	turnId?: string;
 	nav: Navigation;
 	stale: boolean;
@@ -122,7 +124,8 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props & {
+function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }: Props & {
+	search: RequestSearch;
 	refreshEntry: (sequence: number, token: string) => void; recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
 	// Keep changing catalogue details out of the composer key and native file address.
@@ -270,12 +273,24 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		reviewer.reviewId === chat.reviewId && !reviewReason :
 		liveChatSession(row) && !restriction(lead) && (!chat.harness || chat.harness === row.harness) &&
 		(row.interactionState === "workflow" || !restriction(row)));
-	const activity = useMemo(() => verified ? currentWork(chat, manual) : undefined, [chat, verified, manual]);
+	const requestOwner = client?.scope.handle === handle && (lead.projectId ?? "") === scope.project &&
+		(row.taskParentId ? row.taskParentId === lead.id : instance(row) === instance(lead)) &&
+		(!reviewer || reviewer.sessionId === lead.id);
+	const requestClient = requestOwner && verified && enabled && !props.readOnlyHeader ? client : undefined;
+	const request = useChatRequest(chat, search, requestClient,
+		lead, row, reviewer ? undefined : props.inbox, props.withdrawn ? messageId : undefined);
+	const activity = useMemo(() => verified && !request.waiting && !request.target ? currentWork(chat, manual, request.withdrawn) :
+		undefined, [chat, verified, manual, request.waiting, request.target, request.withdrawn]);
 	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
-	const { rows, times, runs, save } = useTimeline(chat, queue.hidden, view, clock, client, messageId);
+	const timeline = useMemo(() => {
+		const start = request.boundary;
+		return start ? { ...chat, messages: chat.messages.filter(m => m.sequence >= start),
+			activities: chat.activities.filter(a => a.sequence >= start) } : chat;
+	}, [chat, request.boundary]);
+	const { rows, times, runs, save } = useTimeline(timeline, queue.hidden, view, clock, client, messageId);
 	const [uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	// Attach the daemon's registered changes once, at the end of their
 	// turn. No file discovery or document loads while scrolling.
@@ -374,15 +389,15 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		}
 		// Inbox can confirm a Desktop resolution before this page catches up.
 		// Keep the anchor, but retire even an open confirmation for this pin.
-		if (props.withdrawn && item.id === messageId && item.status === "pending")
+		if (request.withdrawn.has(item.id) && item.status === "pending")
 			return <article data-anchor={item.id} role="status">This request is no longer open.</article>;
 		const decision = ["user_input", "approval"].includes(item.activityKind);
-		return <article data-anchor={item.id} data-sequence={item.sequence}>
+		return <article ref={request.target === item ? request.observe : undefined} data-anchor={item.id} data-sequence={item.sequence}>
 			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small>
 				{sender && <small>{sender}</small>}</div>}
-			{decision && (item.desktopDetails || item.bodyRef) ? <p role="status">Review the complete request on Desktop.</p> :
+			{decision && (item.desktopDetails || item.bodyRef || item.status === "pending" && request.unverified(item)) ? <p role="status">Review the complete request on Desktop.</p> :
 				decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
-				client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
+				client={requestClient} row={row} lead={lead} enabled={!!requestClient} scope={scope} answers={answers} /> : <>
 				{steer && <PromptFiles content={item.content} />}
 				{item.bodyRef ? <><p>{text}</p><ReadBody item={item} author={sender || undefined} /></> : <Markdown text={text} open={visit} />}
 			</>}
@@ -394,8 +409,12 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
 		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document">
-			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
-				{earlier}
+			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
+				{request.boundary ? <div className="earlier">
+					<button className="ghost" onPointerDown={event => event.preventDefault()} onClick={request.reveal}>
+						<ChevronUp aria-hidden />Earlier messages
+					</button>
+				</div> : earlier}
 				{!rows.length && <p>No messages yet.</p>}
 				{rows.map((item, index) => {
 					const first = Array.isArray(item) ? item[0].row : item;
@@ -444,7 +463,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
-		{signal}
+		{request.signal || signal}
 		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ compactRequest, compacting: activity?.label === compactLabel, snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
@@ -523,7 +542,7 @@ export function Chat(props: Props) {
 				<p role="status">{unavailable ?? (messageId ? "The linked message" : "The assigned turn") + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <Thread refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

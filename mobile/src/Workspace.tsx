@@ -563,7 +563,7 @@ function useNavigationTap() {
 
 export function ReadingPane({ scope, label, children, follow, messageId, ordered, refresh, refreshLabel, jumpRef }: {
 	jumpRef?: RefObject<(() => void) | null>;
-	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
+	scope: Scope; label: string; children: ReactNode; follow?: boolean; messageId?: string | { id: string; sequence: number }; refresh?: () => unknown; refreshLabel?: string; ordered?: boolean | "groups";
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const store = useStore();
@@ -624,7 +624,8 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 		let viewportHeight = 0;
 		let previousReplyHeight = 0;
 		let previousWorkHeight = 0;
-		let target = messageId;
+		const request = typeof messageId === "object" ? messageId : undefined;
+		let target = typeof messageId === "string" ? messageId : request?.id;
 		if (!store.get(id)) pane.scrollTop = 0;
 		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
 		function restore() {
@@ -641,7 +642,11 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 				if (pinned.matches(".step-group > button")) return;
 				const step = pinned.closest(".step-group");
 				const offset = step?.querySelector(":scope > button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
-				store.set(id, { item: target, offset, top: 0 });
+				// Keep a little preceding context when there is room. Retain
+				// the exact request and its cursor for folds and Back.
+				const room = height - pinned.offsetHeight - 53;
+				store.set(id, { item: target, sequence: request?.sequence,
+					offset: request ? Math.max(0, Math.min(96, room)) : offset, top: 0 });
 				target = undefined;
 			}
 			const saved = store.get(id) as Anchor | undefined;

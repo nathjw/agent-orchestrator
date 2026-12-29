@@ -333,11 +333,16 @@
 	padding: 2px clamp(17px, 4vw, 1.375rem) 5px;
 	font-size: .875rem; font-weight: 500; color: var(--blue);
 }
+.chat-work:is(.request-link, .request-wait) { min-height: 48px; padding-block: 0; }
+.chat-work.request-link { background: transparent; color: var(--amber); justify-content: flex-start; outline-offset: -3px; }
+.chat-work.request-wait { color: var(--muted-foreground); }
+.chat-work:is(.request-link, .request-wait) svg:last-of-type { width: 1rem; height: 1rem; }
 .compact-event { min-height: 20px; color: var(--muted-foreground); font-size: .8125rem; }
 .compact-event svg { width: .9375rem; height: .9375rem; }
 /* On a short IME resize, let a long draft scroll before it crowds out
    the reading pane. Keep the queue and the jump target in normal reach. */
 .chat:has(> .chat-work) { --work-height: max(33px, 1.27rem + 7px); }
+.chat:has(> .chat-work:is(.request-link, .request-wait)) { --work-height: max(48px, 1.27rem); }
 .chat:has(> .chat-work) > .reply { max-height: min(75%, 100% - 48px - var(--work-height)); }
 .chat:has(> .queued-replies):has(> .chat-work) > .reply { max-height: min(75%, 100% - 96px - var(--work-height)); }
 .short .chat:has(> .chat-work) > .reply textarea {
