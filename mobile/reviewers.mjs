@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
-import { settle } from "./screen-space.mjs";
+import { checkDisclosure } from "./review-layout.mjs";
+import { reach, settle } from "./screen-space.mjs";
+
+const review = `**Boundary case covered.** Trails exactly at the distance limit stay in the results.
+
+I checked the filter against three saved routes. The accessible path and the riverside path both end at 8 km. The ridge trail runs to 8.1 km.
+
+- The two 8 km routes stay visible.
+- The longer route drops out.
+- Removing the filter restores all three routes.
+
+The comparison uses the original distance in metres. Rounding happens only in the label, so switching units does not change which trails appear. The regression test also covers a route with an unknown length.`;
 
 export function reviewerHost() {
 	const sessionId = "river-199";
@@ -107,6 +118,8 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 			await page.setViewportSize({ width, height });
 			await settle(page);
 			await capture([phase, name, width].join("-"));
+			if (name === "15-reviews") console.log("Review height", width,
+				await page.locator(before ? "button.member-row" : ".review-finding").first().evaluate(el => el.offsetHeight));
 			if (!before) {
 				const report = await page.evaluate(() => {
 					const pane = document.querySelector(".primary .reading");
@@ -154,18 +167,29 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 	}
 	await back();
 	assert.equal(await editor.inputValue(), "Keep this lead reply");
-	await page.evaluate(() => {
+	await page.evaluate(text => {
 		const { runs } = window.panel;
+		runs[1].body = text;
 		runs.push({ ...runs[1], id: "cancelled", status: "cancelled", reviewId: "abandoned",
 			body: "", batchId: "", verdict: "", githubReviewId: "", createdAt: "2026-11-03T08:00:00Z" });
-	});
+	}, review);
 	await button(/^Choose view/).click();
 	await button("Changes").click();
 	await button("Reviews").click();
 	await page.getByText(/Boundary case covered/).waitFor();
 	await record("15-reviews");
 	if (!before) {
+		const header = button("Codex Primary Approved");
+		const second = button("Claude Code Supporting Approved");
+		const block = page.locator(".review-finding").filter({ has: header });
+		const collapse = block.getByRole("button", { name: "Collapse review" });
+		assert.equal(await button("Read full review").count(), 1);
 		assert.equal(await button(/Cancelled/).count(), 0);
+		assert.match(await header.getAttribute("aria-description"), /#34 · Round 2 · Primary/);
+		await checkDisclosure({ page, capture, kind: "review", name: "15-reviews", text: review, block, header, height: 145,
+			next: [second, button("Codex Primary Changes requested"), page.locator(".publication summary")],
+			context: page.getByText("Round 1 · Previous revision") });
+		await collapse.focus();
 		await page.setViewportSize({ width: 351, height: 758 });
 		const cancelled = page.locator(".cancelled-review .member-row");
 		await cancelled.locator("small").evaluate(note => note.style.letterSpacing = "1px");
@@ -178,15 +202,53 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		await page.evaluate(() => {
 			const { runs } = window.panel;
 			runs.push({ ...runs[1], id: "draft", parentRunId: "second", batchId: "internal",
-				createdAt: "2026-11-01T22:35:00.001Z", body: "Check southern tracks.", verdict: "changes_requested" });
+				createdAt: "2026-11-01T22:35:00.001Z", body: "Check southern tracks.\n\n[Map](https://example.org/trails) · [Bad](javascript:alert(1))\n\n<img src=x>", verdict: "changes_requested" });
 			window.burstEvents();
 		});
 		await page.getByText(/Independent draft · changes requested/).waitFor();
 		await page.getByText("Check southern tracks.").waitFor();
-		assert.equal(await button(/Codex.*Boundary case.*Approved/).count(), 1);
-		await button(/Codex.*Boundary case/).click();
+		assert.ok(await collapse.evaluate(el => document.activeElement === el));
+		const draft = page.locator(".vote").filter({ hasText: "Independent draft" });
+		await draft.getByRole("button", { name: "Read full review" }).press("Enter");
+		assert.equal(await button("Collapse review").count(), 2);
+		assert.equal(await draft.locator("img, a").count(), 0);
+		assert.equal(await draft.locator(".document-link").count(), 1);
+		const reads = () => page.evaluate(() => window.reviewRequests.filter(r => r.op === "getReviewerConversation").length);
+		const count = await reads();
+		await button("Map").tap();
+		assert.equal(await page.getByLabel("Address · select to copy").inputValue(), "https://example.org/trails");
+		await back();
+		assert.equal(await reads(), count);
+		await draft.getByRole("button", { name: "Collapse review" }).click();
+		// A second Claude slot must have its own disclosure and chat even
+		// though both supporting reviewers share the same harness.
+		await page.evaluate(() => {
+			const { runs, activeReviewers } = window.panel;
+			const other = { ...activeReviewers[1], reviewId: "panel-c" };
+			activeReviewers.push(other);
+			runs.push({ ...runs[2], ...other, id: "other", body: runs[1].body });
+			window.burstEvents();
+		});
+		const other = button("Claude Code 2 Supporting Approved");
+		await other.waitFor();
+		const slot = page.locator(".review-finding").filter({ has: other });
+		await page.locator(".publication summary").tap();
+		await page.getByText("Delivered to lead").waitFor();
+		await slot.getByRole("button", { name: "Read full review" }).tap();
+		await other.tap();
+		await page.getByText(/distance limit for panel-c/).waitFor();
+		await back();
+		await page.getByText("Delivered to lead").waitFor();
+		await page.locator(".publication summary").tap();
+		await slot.getByRole("button", { name: "Collapse review" }).click();
+		await header.click();
 		await page.getByText(/Changing the lead/).waitFor();
 		await back();
+		await collapse.waitFor();
+		await settle(page);
+		assert.ok(await header.evaluate(el => document.activeElement === el));
+		await reach(header);
+		assert.equal(await button("Collapse review").count(), 1);
 		await page.evaluate(() => {
 			window.aoWindow = { scale: 1.45, ime: false };
 			window.dispatchEvent(new Event("ao-window"));
@@ -198,11 +260,18 @@ export async function checkReviewers({ page, button, before, back, capture }) {
 		assert.ok(await page.locator(".member-row").evaluateAll(rows => rows.every(e =>
 			e.getBoundingClientRect().height >= 48 && e.getBoundingClientRect().right <= 320)));
 
+		// Exercise keyboard collapse after the active reader has scrolled away.
+		await collapse.focus();
+		await collapse.evaluate(el => { el.closest(".reading").scrollTop += 640; });
+		await settle(page);
+		await page.keyboard.press("Enter");
+		await settle(page);
+		await reach(block.getByRole("button", { name: "Read full review" }));
 		await page.evaluate(() => {
 			window.panel.runs[1].status = "running";
 			window.burstEvents();
 		});
-		await button(/Codex.*Boundary case.*Reviewing/).click();
+		await button(/Codex.*Primary.*Reviewing/).click();
 		await editor.fill("Keep the southern tracks");
 		await button("Attach images").click();
 		await button(/1 file · map.png/).waitFor();
@@ -317,12 +386,19 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await button(/^Choose view/).click();
 		await button("Changes").click();
 		await button("Reviews").click();
-		const old = button(/Codex.*Include trails/);
+		const old = button("Codex Primary Changes requested");
+		const selected = button("Codex Primary Approved");
+		await page.evaluate(text => {
+			for (const run of window.panel.runs.filter(r => r.reviewId === "panel-a")) run.body = text;
+			window.burstEvents();
+		}, review);
+		await page.locator(".review-finding").filter({ has: old }).getByRole("button", { name: "Read full review" }).click();
 		await old.click();
 		await page.getByText(/Read-only · Superseded review/).waitFor();
 		assert.equal(await editor.count(), 0);
 		await back();
-		const selected = button(/Codex.*Boundary case/);
+		await page.locator(".review-finding").filter({ has: old }).getByRole("button", { name: "Collapse review" }).waitFor();
+		await page.locator(".review-finding").filter({ has: selected }).getByRole("button", { name: "Read full review" }).waitFor();
 		await selected.click();
 		await editor.waitFor();
 		assert.equal(await editor.inputValue(), "Draft pinned to round two");
@@ -341,7 +417,7 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 		await back();
 		await back();
 		await selected.waitFor();
-		await page.waitForFunction(() => document.activeElement?.innerText?.includes("Boundary case"));
+		await page.waitForFunction(() => document.activeElement?.closest(".review-finding")?.innerText.includes("Boundary case"));
 		// The panel restarts the same primary on a fresh provider branch.
 		await page.evaluate(() => { window.reviewerBranch = "next"; });
 		await selected.click();
@@ -373,7 +449,8 @@ export async function checkReviewerActions({ page, button, back, mode }) {
 			await button(retry ? "Retry · Send message" : "Send message").click();
 			await page.getByText(/Read-only · Superseded review/).waitFor();
 			await back();
-			await button(new RegExp("Codex.*Finished " + run)).click();
+			await page.locator(".review-finding").filter({ has: page.getByText("Finished " + run, { exact: true }) })
+				.getByRole("button", { name: /Codex.*Primary/ }).click();
 			const copy = button(/View phone copy/);
 			await copy.waitFor();
 			assert.match(await copy.innerText(), retry ? /Unconfirmed delivery/ : /Unsent draft/);

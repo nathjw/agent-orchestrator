@@ -318,7 +318,7 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	await page.getByText("cancelled").waitFor();
 	await capture("changes-checks");
 	await button("Reviews").click();
-	await page.getByText("Supporting · Distance tests passed.").waitFor();
+	await page.locator(".review-finding").filter({ hasText: "Supporting" }).getByText("Distance tests passed.").waitFor();
 	await page.getByText("Publication and delivery").click();
 	await page.getByText("Delivered to lead").waitFor();
 	await page.getByText("Delivery to lead unconfirmed").first().waitFor();

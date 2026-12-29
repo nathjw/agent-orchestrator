@@ -95,3 +95,50 @@ export const Markdown = memo(function Markdown({ text, open, explicitLinks = fal
 }) {
 	return createMarkdownRenderer(open, explicitLinks)(text);
 });
+
+// Keep just the first block in the accessibility tree. Never put a link,
+// a scrollable table or a focusable code block inside a clipped excerpt.
+export function markdownPreview(text: string) {
+	let more = false;
+	// Bound even a single enormous paragraph. The final two-line fit is
+	// measured in the reader, including the actual type scale and width.
+	let remaining = 384;
+	let nodesLeft = nodeLimit;
+	function inline(tokens: Token[]): ReactNode {
+		const nodes: ReactNode[] = [];
+		for (const raw of tokens) {
+			if (remaining <= 0 || --nodesLeft < 0) { more = true; break; }
+			const token = raw as MarkedToken;
+			const children = () => "tokens" in token && token.tokens && inline(token.tokens);
+			const i = nodes.length;
+			switch (token.type) {
+				case "strong": nodes.push(<strong key={i}>{children()}</strong>); break;
+				case "em": nodes.push(<em key={i}>{children()}</em>); break;
+				case "del": nodes.push(<del key={i}>{children()}</del>); break;
+				case "list": nodes.push(inline(token.items.slice(0, 1))); break;
+				case "table": nodes.push(inline(token.header[0].tokens)); break;
+				case "br": more = true; nodes.push(" "); break;
+				case "html": more = true; break;
+				default:
+					if (token.type === "link" || token.type === "image") more = true;
+					if ("tokens" in token && token.tokens) nodes.push(children());
+					else if ("text" in token) {
+						const value = token.text.slice(0, remaining);
+						nodes.push(token.type === "codespan" ? <code key={i}>{value}</code> : value);
+						remaining -= token.text.length;
+						if (remaining < 0) more = true;
+					}
+			}
+		}
+		return nodes;
+	}
+	if (withinLimits(text, nodeLimit)) {
+		try {
+			const blocks = marked.lexer(text).filter(t => t.type !== "space" && t.type !== "def");
+			more = blocks.length !== 1 || blocks[0].type !== "paragraph";
+			const content = inline(blocks.slice(0, 1));
+			return { content, more };
+		} catch { /* The full renderer handles the literal fallback. */ }
+	}
+	return { content: null, more: true };
+}

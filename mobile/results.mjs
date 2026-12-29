@@ -1,10 +1,20 @@
-import { drawer, reach } from "./screen-space.mjs";
+import { drawer, reach, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
-import { reviewLayout } from "./review-layout.mjs";
+import { checkDisclosure, reviewLayout } from "./review-layout.mjs";
 import assert from "node:assert/strict";
 
 // Production bundle with isolated data-port replies. No daemon or accounts.
+const response = `**Regional pack** · 42 MB for the trial route. Coverage includes the ridge and both crossings.
+
+I downloaded the pack on Wi-Fi, disconnected the phone and followed the saved route. Labels, contours and trail markers remained available at every zoom level.
+
+- Cedar Ridge needs 42 MB.
+- Lake Trail needs 36 MB.
+- Both packs can be replaced independently.
+
+The download can resume after a connection loss. Keep the previous pack available until the replacement is complete. The attached table lists the measurements for both routes.`;
+
 export function resultsHost(direct) {
 	const projectId = "lab-0", id = "river-200", title = "Compare tile providers";
 	const base = { projectId, laneId: "research", revision: 2, position: 1, createdAt: "2026-01-01T00:00:00Z",
@@ -72,7 +82,7 @@ export function resultsHost(direct) {
 				steps: lab.empty ? [{ name: "Reader", kind: "agent", received: true, receipt: "accepted", detail: JSON.stringify({ findings: [], gaps: ["No rural data"] }) }] : [] }; break;
 			case "getSessionConversation": body = { sessionId: id, controller: "ready", mode: "chat", conversationId: "one",
 				activities: [], turns: [{ id: "t1", state: "completed" }], messages: [{ kind: "message", role: "assistant",
-					id: "m1", revision: 1, turnId: "t1", sequence: 1, text: "Regional pack · 42 MB for the trial route." }] }; break;
+					id: "m1", revision: lab.responseRevision ?? 1, turnId: "t1", sequence: 1, text: lab.response ?? "Regional pack · 42 MB for the trial route." }] }; break;
 			case "getProjectWorkQueue": body = { defaults, hasMore: false, queue: { projectId, running: true, revision: 3 },
 				lanes: [{ projectId, id: "research", name: "Research", paused: false, maxConcurrency: 1 }],
 				items: direct ? [proposal] : [origin, proposal, next] }; break;
@@ -120,9 +130,9 @@ export function resultsHost(direct) {
 }
 
 export async function checkResults({ page, button, before, capture, back, cover, unfold }) {
-	const accept = button(before ? "Accept Planning result" : "Review acceptance");
+	const accept = button("Review acceptance");
 	async function menuAction(action) {
-		if (!before) await button("More").click();
+		await button("More").click();
 		await action.click();
 	}
 	async function unavailable(...actions) {
@@ -135,7 +145,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const confirm = button("Accept result");
 	const detail = page.getByRole("region", { name: "Task details" });
 	const evidence = button(/coverage.csv · v2/).first();
-	const proposal = button(/Review proposal in Queue/);
+	const proposal = button(/Tune map contrast.*Separate approval required/);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
 		await drawer(button);
@@ -151,7 +161,24 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await evidence.waitFor();
 		assert.match(await evidence.innerText(), /Supporting evidence/);
 		await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+		assert.equal(await button("Read full response").count(), 0);
 		await unavailable(accept, button("Request changes in Chat"));
+		// A single long token overflows on the cover only. A replacement
+		// revision of the same message must not inherit the open disclosure.
+		await page.setViewportSize({ width: 351, height: 758 });
+		await page.evaluate(() => { window.resultLab.responseRevision = 7; window.resultLab.response = "x".repeat(105); });
+		await pull(page, "results");
+		const read = button("Read full response");
+		await read.waitFor();
+		await page.setViewportSize({ width: 692, height: 716 });
+		await read.waitFor({ state: "hidden" });
+		await page.setViewportSize({ width: 351, height: 758 });
+		await read.click();
+		await button("Collapse response").waitFor();
+		await page.evaluate(() => { window.resultLab.responseRevision = 8; window.resultLab.response = "y".repeat(105); });
+		await pull(page, "results");
+		await read.waitFor();
+		assert.equal(await page.locator(".excerpt").textContent(), "y".repeat(105));
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 1);
 		await page.evaluate(() => {
 			const task = window.resultLab.task;
@@ -188,16 +215,68 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	}
 	// Match the revision reached through the Inbox change above.
 	if (before) await page.evaluate(() => window.resultLab.task.revision++);
-	await button(/Compare tile providers/).press("Enter");
+	await page.evaluate(text => window.resultLab.response = text, response);
+	await button(/Compare tile providers/).tap();
 	if (before && !await accept.count()) {
 		await button(/^Choose view/).click();
 		await button("Results").click();
 	}
 	await evidence.waitFor();
-	await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
+	await page.getByText(/Regional pack/).first().waitFor();
 	const recommendation = page.locator(".delivery").first().getByText(/^Trial regional/);
 	await reviewLayout({ page, before, capture }, "results", recommendation);
 	if (!before) {
+		const header = button("Returned response");
+		const collapse = button("Collapse response");
+		const block = page.locator(".result-response");
+		await checkDisclosure({ page, capture, kind: "response", name: "results", text: response, block, header, height: 137,
+			next: [evidence, proposal, button(/Source agent · Coverage researcher/)],
+			context: page.getByText("Review acceptance in the task menu.") });
+		await collapse.focus();
+		await page.evaluate(() => window.burstEvents());
+		for (const [width, height] of [[758, 351], [320, 405], [351, 758]]) {
+			await page.setViewportSize({ width, height });
+			await page.evaluate(narrow => {
+				window.aoWindow = { scale: narrow ? 1.45 : 1, ime: narrow };
+				window.dispatchEvent(new Event("ao-window"));
+				document.documentElement.dataset.theme = narrow ? "light" : "dark";
+			}, width === 320);
+			await settle(page);
+			assert.ok(await collapse.evaluate(el => document.activeElement === el));
+			assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth));
+			await reach(collapse);
+		}
+		await pull(page, "results");
+		await header.press("Enter");
+		await page.getByRole("region", { name: "Conversation" }).getByText(/Both packs can be replaced/).waitFor();
+		await back();
+		await collapse.waitFor();
+		await settle(page);
+		assert.ok(await header.evaluate(el => document.activeElement === el));
+		// Reuse the same message in a different delivery. Inspection must
+		// preserve its caption, source and independent expansion on Back.
+		await page.evaluate(() => {
+			const [previous, current] = window.resultLab.task.planningResults;
+			previous.references = [{ ...current.references[0], caption: "Field survey", supporting: [] }];
+			window.change();
+		});
+		await button("Inspect evidence").click();
+		const earlier = page.getByRole("region", { name: "Previous delivery" });
+		await earlier.getByText("Field survey").waitFor();
+		await earlier.getByRole("button", { name: "Read full response" }).waitFor();
+		await earlier.getByRole("button", { name: "Returned response" }).click();
+		await page.getByRole("region", { name: "Conversation" }).getByText(/Both packs can be replaced/).waitFor();
+		await back();
+		await earlier.getByText("Field survey").waitFor();
+		await settle(page);
+		assert.ok(await earlier.getByRole("button", { name: "Returned response" }).evaluate(el => el === document.activeElement));
+		await button("Hide evidence").click();
+		await detail.evaluate(el => { el.scrollTop = 0; });
+		await settle(page);
+		await collapse.press("Enter");
+		await settle(page);
+		await reach(button("Read full response"), proposal);
+		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
 		const restricted = button("Switch to Implementation");
 		assert.equal(await restricted.count(), 0);
 		await button("More").click();
@@ -215,7 +294,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await capture("results-overview");
 	await cover();
 	await evidence.press("Enter");
-	await page.getByText(/Cedar Ridge/).waitFor();
+	await page.getByText("Cedar Ridge,42 MB,Yes").waitFor();
 	await unfold();
 	await page.getByRole("region", { name: "Alongside" }).getByText(/Cedar Ridge/).waitFor();
 	await capture("results-expanded");
@@ -241,13 +320,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await button("Cancel").tap();
 	assert.deepEqual(await page.evaluate(() => window.resultLab.writes.map(w => [w.command, w.reason])), [["complete", "accepted"]]);
 	await back();
-	await page.getByText(/Cedar Ridge/).waitFor();
+	await page.getByText("Cedar Ridge,42 MB,Yes").waitFor();
 	assert.ok(await refusal.isVisible());
 	await back();
 	await page.reload();
 	await detail.waitFor();
 	await cover();
-	await button(/Open returned response/).click();
+	await button("Returned response").click();
 	await page.getByRole("region", { name: "Conversation" }).getByText(/Regional pack/).waitFor();
 	await button("More").tap();
 	await button("Copy task reference").tap();

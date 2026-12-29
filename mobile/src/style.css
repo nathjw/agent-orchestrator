@@ -399,18 +399,10 @@ select {
 .prose blockquote { border-left: .25rem solid var(--blue); margin: 0; padding-left: .75rem; }
 .reader article { max-width: 74ch; margin: 0 auto; line-height: 1.5; user-select: text; }
 
-.delivery { gap: .5rem; }
-.delivery > strong { font-size: 1.125rem; line-height: 1.4; }
-.delivery[aria-label="Previous delivery"] { border-top: 1px solid var(--border); padding-top: .625rem; }
-.result-ref button { padding: .375rem .25rem; text-align: start; }
-.result-ref .result-file { background: transparent; border: 0; }
-.result-ref .ghost { font-size: .9375rem; }
 .summary:has(.delivery), .acceptance, .decision-review { gap: .625rem; }
 /* At keyboard heights the review and its actions must scroll together. */
 .short .small .sheet-content:has(.acceptance, .decision-review) { overflow: auto; }
 .short .small .sheet-body:has(.acceptance, .decision-review) { flex: none; overflow: visible; }
-.delivery > strong, .result-ref blockquote { white-space: pre-wrap; }
-.result-ref blockquote { margin: .5rem 0; border-inline-start: 3px solid var(--border); padding-inline-start: .75rem; }
 .result-actions { display: flex; flex-wrap: wrap; gap: .25rem; }
 .result-actions button { padding-inline: .375rem; font-size: .875rem; }
 .result-accepted { color: var(--green); }
@@ -623,17 +615,51 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .technical summary svg { width: 1.25rem; color: var(--muted-foreground); }
 .technical summary::after { content: "›"; margin-inline-start: auto; }
 .technical[open] summary::after { transform: rotate(90deg); }
-.summary .delivery { background: none; border: none; padding: 0; }
-.delivery .outcome { color: inherit; white-space: pre-wrap; font-size: 1rem; line-height: 1.55; }
-.delivery .outcome::first-line { font-size: 1.125rem; font-weight: 600; }
-.delivery .result-ref h3 { font-size: 1rem; margin: 1rem 0 .5rem; }
+.reading > div:has(> .summary > .delivery) { padding-inline: clamp(15px, 4vw, 20px); max-width: 50rem; margin-inline: auto; }
+.summary .delivery { background: none; border: none; padding: 0; gap: 0; }
+.delivery .outcome { color: inherit; white-space: pre-wrap; font-size: 1rem; line-height: 1.54; }
+.delivery .outcome strong { display: block; font-size: 1.125rem; font-weight: 600; }
+.delivery > h3 { font-size: 1rem; margin: 1.125rem 0 .5625rem; }
+.delivery .result-ref + h3 { margin-top: .25rem; }
+.delivery .result-file, .delivery .result-source {
+	width: 100%; min-height: max(48px, 3.9375rem); color: inherit; background: var(--card);
+	border: none; border-radius: .9375rem; padding: .625rem .875rem; gap: .6875rem; font-size: .9375rem;
+}
 .delivery .result-file > span { flex: 1; }
-.delivery .result-file > svg:last-child { width: 1rem; color: var(--muted-foreground); }
-.delivery .result-file > svg:first-child { color: var(--muted-foreground); width: 1.25rem; }
-.delivery .result-ref .ghost { justify-content: start; font-weight: 500; }
-.delivery[aria-label="Previous delivery"] { border-top: 1px solid var(--border); padding-top: 1rem; }
-.delivery[aria-label="Previous delivery"] button[aria-expanded] { align-self: start; padding-inline: .875rem; width: auto; }
+.delivery .result-file > svg, .result-source svg { color: var(--muted-foreground); width: 1.125rem; }
+.delivery .result-file > svg:last-child, .result-source svg:last-child { width: .875rem; margin-inline-start: auto; }
+.delivery .result-source {
+	background: transparent; font-size: .875rem; justify-content: start; text-align: start;
+	font-weight: 500; gap: .5rem; padding: .25rem; min-height: max(48px, 3rem);
+}
+.result-response { background: var(--card); border-radius: .9375rem; padding-inline: .875rem; display: flow-root; }
+.result-response > small { display: block; margin-bottom: .5rem; }
+.result-response .result-file { padding-inline: 0; min-height: max(48px, 3.0625rem); }
+.result-ref:has(+ .result-ref > .result-file) .result-response { border-radius: .9375rem .9375rem 0 0; }
+.result-ref:has(> .result-response) + .result-ref > .result-file { border-radius: 0 0 .9375rem .9375rem; border-top: 1px solid var(--border); }
+.result-reminder {
+	color: var(--amber); display: flex; gap: .75rem; align-items: center; font-size: .875rem; min-height: max(48px, 3rem);
+	margin-top: .375rem; border-top: 1px solid var(--border);
+}
+.result-reminder svg { width: 1rem; }
+.delivery[aria-label="Previous delivery"] { padding-top: .75rem; gap: .5rem; }
+.delivery[aria-label="Previous delivery"] .outcome strong { font-size: .9375rem; }
+.delivery > button[aria-expanded] { justify-self: start; padding-inline: .875rem; width: auto; }
 .preferences .task-row:not(button) { display: flex; align-items: center; }
 .facts .working::before { content: "●"; margin-right: .5rem; font-size: .75rem; }
-.delivery .result-file { color: inherit; background: var(--card); border-radius: .875rem; padding: .875rem; }
 .sequence { padding-block: .5rem; }
+
+.evidence-text { user-select: text; }
+.excerpt {
+	font-size: .875rem; line-height: 1.25rem; color: color-mix(in srgb, var(--foreground) 70%, var(--muted-foreground));
+	display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.excerpt:only-child { margin-bottom: .75rem; }
+.ghost.read-evidence {
+	justify-content: space-between; width: 100%; padding: .25rem 0; font-size: .875rem; font-weight: 500; text-align: start;
+}
+.read-evidence svg { width: .9375rem; }
+.read-evidence[aria-expanded="true"] svg { transform: rotate(180deg); }
+.evidence-text .document { font-size: 1rem; line-height: 1.54; display: flow-root; }
+.evidence-text .document > * { margin: 0 0 .75rem; }
+.evidence-text .document .document-link { display: inline-block; vertical-align: middle; }

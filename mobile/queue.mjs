@@ -445,7 +445,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 async function checkBrowse({ page, button, before, capture, back }) {
 	const side = before ? "before" : "after";
 	const lanes = page.locator(".queue-lane");
-	const sizes = [[351, 758], [692, 716]];
+	const sizes = [[351, 758], [692, 716], [920, 716]];
 	async function resize(width, height, scale = 1, hinge = null) {
 		await page.setViewportSize({ width, height });
 		await page.evaluate(async metrics => {
@@ -480,10 +480,22 @@ async function checkBrowse({ page, button, before, capture, back }) {
 				assert.equal(await page.locator("header:visible").count(), 1);
 				assert.equal(await lanes.count(), ids.length);
 				assert.ok(boxes[0].top <= 120 && boxes[0].top >= 100 && boxes[0].hit);
-				if (width === 692) {
-					assert.ok(boxes.every(b => b.hit && b.top === boxes[0].top && b.width >= 310));
+				if (width === 920) {
+					assert.ok(boxes.every(b => b.hit && b.top === boxes[0].top && b.width >= 416));
 					assert.equal(boxes[1].left - boxes[0].left - boxes[0].width, 18);
-				} else assert.ok(boxes.every(b => b.left >= 14 && b.left <= 16 && b.width === width - 2 * b.left));
+				} else {
+					const inset = width === 351 ? 15 : 20;
+					assert.ok(boxes.every(b => b.hit && b.left === inset && b.width === width - 2 * inset));
+					assert.ok(boxes[1].top > boxes[0].top);
+					if (width === 692 && name === "queue") {
+						for (const id of ["tiles", "licences"]) {
+							const row = page.locator('.queue-row[data-anchor="' + id + '"]');
+							assert.ok(await row.evaluate(el => [...el.querySelectorAll("strong, small")].every(node =>
+								node.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)))));
+						}
+						await button(/Compare winter crossing reports.*Requires Survey creek crossings.*Waiting for dependencies/).waitFor();
+					}
+				}
 			}
 			await capture(side + "-" + name + "-" + width);
 		}
@@ -506,6 +518,7 @@ async function checkBrowse({ page, button, before, capture, back }) {
 	await refresh();
 	await button("Field lane options").waitFor();
 	await measure("distribution", ["crossings", "contrast"]);
+	await resize(692, 716);
 	if (!before) {
 		await button("2 empty lanes").click();
 		assert.equal(await page.locator("dialog .task-row").count(), 4);
@@ -644,10 +657,10 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 		});
 		await refresh();
 		await lanes.first().getByText(mirrored ? "Android" : "Platform", { exact: true }).waitFor();
-		for (const [width, height] of [[351, 758], [692, 716]]) {
+		for (const [width, height] of [[351, 758], [692, 716], [920, 716]]) {
 			await resize(width, height);
 			// Measure before any clicks, focus or Playwright scrolling.
-			const bounds = await laneBounds(lanes, width === 692 ? 2 : 1);
+			const bounds = await laneBounds(lanes, width === 920 ? 2 : 1);
 			assert.deepEqual(bounds.map(lane => lane.name),
 				mirrored ? ["Android", "Platform", "Design"] : ["Platform", "Android", "Design"]);
 			const [platform, mobile, design] = mirrored ? [bounds[1], bounds[0], bounds[2]] : bounds;
@@ -658,7 +671,9 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 			assert.equal(await page.locator("header:visible").count(), 1);
 			assert.equal(bounds[0].top, 72);
 			assert.ok(bounds[0].first <= 120 && bounds[0].hit);
-			if (width === 692) {
+			if (width < 920) {
+				assert.ok(bounds.every(b => b.width === (width === 351 ? 321 : 652)));
+			} else {
 				assert.equal(design.left, platform.left);
 				assert.equal(design.top, platform.bottom);
 				assert.ok(design.bottom < mobile.bottom && design.bottom <= height);
@@ -676,13 +691,13 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	await nearBottom.focus();
 	const initial = await nearBottom.boundingBox();
 	assert.ok(initial.y > 450 && initial.y + initial.height <= 716);
-	await resize(692, 716, 1, hinge);
+	await resize(920, 716, 1, hinge);
 	const pane = await page.getByRole("region", { name: "Queue briefs" }).boundingBox();
 	const folded = await nearBottom.boundingBox();
 	console.log("Horizontal hinge", { initial, pane, folded });
 	assert.ok(await focused(nearBottom));
 	assert.ok(folded.y >= pane.y && folded.y + folded.height <= pane.y + pane.height, JSON.stringify({ initial, pane, folded }));
-	await resize(692, 716);
+	await resize(920, 716);
 	assert.equal((await nearBottom.boundingBox()).y, initial.y);
 	// Once the reader scrolls past focus, preserve the ordinary reading offset.
 	const reading = row("android-10");
@@ -692,10 +707,10 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	});
 	await settle(page);
 	const offset = (await reading.boundingBox()).y - 54;
-	await resize(692, 716, 1, hinge);
+	await resize(920, 716, 1, hinge);
 	assert.ok(await focused(nearBottom));
 	assert.equal((await reading.boundingBox()).y - pane.y, offset);
-	await resize(692, 716);
+	await resize(920, 716);
 	await page.locator(".reading:visible").evaluate(el => { el.scrollTop = 0; });
 	await settle(page);
 	await button("Focus Design").click();
@@ -710,7 +725,7 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 		assert.ok(await focused(button(name)), String(name));
 	}
 	const picker = row("picker");
-	for (const size of [[351, 758], [692, 716]]) {
+	for (const size of [[351, 758], [692, 716], [920, 716]]) {
 		await resize(...size);
 		assert.ok(await focused(picker));
 		const box = await picker.boundingBox();
@@ -726,7 +741,7 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	await lower.click();
 	await button("Back to lanes").waitFor();
 	await back();
-	for (const size of [[692, 716], [351, 758], [692, 716]]) {
+	for (const size of [[920, 716], [351, 758], [692, 716], [920, 716]]) {
 		await resize(...size);
 		assert.ok(await focused(lower));
 		assert.ok(Math.abs((await lower.boundingBox()).y - top) < 2);
@@ -771,9 +786,11 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	assert.equal(await paged.locator('[aria-label="Position 31"]').count(), 1);
 	await checkSearchReturn("later-29");
 	assert.equal(await paged.locator('[aria-label="Position 31"]').count(), 1);
-	await resize(692, 716, 1.4);
+	await resize(920, 716, 1, { vertical: true, start: 430, end: 450 });
 	await laneBounds(lanes, 1);
-	await resize(692, 716);
+	await resize(920, 716, 1.4);
+	await laneBounds(lanes, 1);
+	await resize(920, 716);
 	// Equal-height groups must restart in the leading column.
 	await page.evaluate(() => {
 		const { items, lanes } = window.editorLab;
@@ -818,7 +835,7 @@ async function laneBounds(lanes, columns) {
 	}));
 	const ends = Array(columns).fill(bounds[0].top);
 	for (const lane of bounds) {
-		assert.ok(lane.fits && lane.width >= 310);
+		assert.ok(lane.fits && lane.width >= (columns === 2 ? 416 : 310));
 		const column = ends.indexOf(Math.min(...ends));
 		assert.equal(lane.left, bounds[0].left + column * (bounds[0].width + 18));
 		assert.equal(lane.top, ends[column]);
