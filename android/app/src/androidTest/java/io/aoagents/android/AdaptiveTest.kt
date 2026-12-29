@@ -26,6 +26,7 @@ import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import okhttp3.Headers
 import okio.Buffer
+import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 import org.junit.Test
@@ -296,6 +297,12 @@ class AdaptiveTest {
                 previews.clear("previous")
                 requireNotNull(previews.take(saved["src"] as String)).data.use { check(it.read() == 137) }
             }
+            // Two one-pixel frames played once, without an application loop extension.
+            val gif = ("47494638396101000100800000000000ffffff" +
+                "2c00000000010001000002024401002c00000000010001000002024c01003b").decodeHex()
+            val still = render("once.gif", gif.toByteArray())
+            check(still["frameOnly"] == true)
+            requireNotNull(previews.take(still["src"] as String)).data.use { check(it.read() == 137) }
             check(runCatching { render("bad.pdf", "%PDF-invalid".toByteArray()) }.exceptionOrNull() is Failure)
         } finally {
             previews.clear()

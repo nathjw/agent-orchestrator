@@ -22,25 +22,57 @@ import java.util.concurrent.TimeUnit
 internal const val PREVIEW_LIMIT = 16 * 1024 * 1024
 private const val TEXT_LIMIT = 96 * 1024
 
-// Inspect only the existing bounded prefix. This is an advisory for the
-// still raster, never a substitute for the isolated decoder or MIME checks.
-private fun animation(mime: String, bytes: ByteArray): Boolean {
-    if (mime == "image/webp") return bytes.size > 20 &&
-        String(bytes, 12, 4, Charsets.US_ASCII) == "VP8X" && (bytes[20].toInt() and 2) != 0
-    if (mime == "image/gif") return String(bytes, Charsets.ISO_8859_1).contains("NETSCAPE2.0")
+// Loop extensions are optional. Only a trailer after exactly one image
+// establishes a still GIF. Skip tables and sub-blocks without decoding them.
+private fun singleFrameGif(bytes: ByteArray): Boolean {
+    if (bytes.size < 13) return false
+    fun byte(i: Int) = bytes[i].toInt() and 255
+    fun table(flags: Int) = if (flags and 0x80 == 0) 0 else 3 shl ((flags and 7) + 1)
+    var offset = 13 + table(byte(10))
+    var image = false
+    while (offset < bytes.size) {
+        when (byte(offset++)) {
+            0x3b -> return image
+            0x21 -> offset++ // Extension label
+            0x2c -> {
+                if (image || offset + 9 > bytes.size) return false
+                image = true
+                offset += 9 + table(byte(offset + 8)) + 1 // Descriptor, local palette and LZW code size
+            }
+            else -> return false
+        }
+        while (offset < bytes.size) {
+            val size = byte(offset++)
+            if (size == 0) break
+            offset += size
+        }
+    }
+    return false
+}
+
+// Inspect only the existing bounded prefix. Warn when it cannot rule out
+// animation. The isolated decoder and MIME checks still own validation.
+private fun needsStillWarning(mime: String, bytes: ByteArray): Boolean {
+    if (mime == "image/webp") return bytes.size < 16 || when (String(bytes, 12, 4, Charsets.US_ASCII)) {
+        "VP8 ", "VP8L" -> false
+        "VP8X" -> bytes.size <= 20 || (bytes[20].toInt() and 2) != 0
+        else -> true
+    }
+    if (mime == "image/gif") return !singleFrameGif(bytes)
     if (mime != "image/png") return false
     val header = ByteBuffer.wrap(bytes)
     var offset = 8
-    while (offset <= bytes.size - 12) {
-        val length = header.getInt(offset)
-        if (length !in 0..bytes.size - offset - 12) break
+    while (offset <= bytes.size - 8) {
+        // acTL must precede IDAT. Only the chunk header needs to fit.
         when (String(bytes, offset + 4, 4, Charsets.US_ASCII)) {
             "acTL" -> return true
-            "IDAT" -> break
+            "IDAT" -> return false
         }
+        val length = header.getInt(offset)
+        if (length !in 0..bytes.size - offset - 12) break
         offset += length + 12
     }
-    return false
+    return true
 }
 
 internal data class Preview(val name: String, val page: Int, val fingerprint: String?, val size: Int,
@@ -191,7 +223,7 @@ internal class Previews(private val files: Documents,
                 owner = work.id
                 rendered = output
                 return mapOf("kind" to if (pdf) "pdf" else "image", "pages" to pages, "src" to ticket,
-                    "frameOnly" to animation(mime, bytes))
+                    "frameOnly" to needsStillWarning(mime, bytes))
             }
         } catch (e: Exception) {
             output.close()
