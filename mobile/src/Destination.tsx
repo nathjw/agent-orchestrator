@@ -1,6 +1,6 @@
 import { restriction } from "./conversation";
 import { Reference } from "./Reference";
-import { Sheet, sheetPortal } from "./Surface";
+import { PortalSheets, Sheet, sheetPortal } from "./Surface";
 import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, readItem } from "./queue";
@@ -285,13 +285,13 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			<QueryState query={query} name="task details" />
 			<WorkflowRun key={key} lead={row} agents={agents} nav={nav} host={host} client={client}
 				target={target} readTask={query.refreshIfIdle} refreshTask={query.refresh} taskVerified={query.verified} />
-		</> : fullView && target.tab === "Chat" ? <>
+		</> : fullView && target.tab === "Chat" ? <PortalSheets.Provider value={{}}>
 			<QueryState query={query} name="task details" />
 			<Chat refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
 				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
 				nav={nav} readOnlyHeader={finished} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} />
-		</> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
+		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 			<section className="summary">
 				<QueryState query={query} name="task details" />

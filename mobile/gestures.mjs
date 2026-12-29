@@ -216,6 +216,29 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		}
 	}
 	if (!before) {
+		// The header stays live on the cover even when the preview hides Chat.
+		let text = "Inspect the river";
+		for (const [size, edit] of [[sizes.cover, " today"], [sizes.inner, " at noon"]]) {
+			await resize(size);
+			await button("More").tap();
+			await button("Expand reply").tap();
+			const reply = page.getByRole("dialog", { name: "Write reply" });
+			const editor = reply.getByRole("textbox");
+			assert.equal(await editor.inputValue(), text);
+			await resize(sizes.cover);
+			text += edit;
+			await editor.fill(text);
+			await reply.getByRole("button", { name: "Close Write reply" }).tap();
+			assert.equal(await draft.inputValue(), text);
+			assert.ok(await image.evaluate(img => img.src.endsWith("2222")));
+		}
+		for (const command of ["Model & effort", "Approval policy"]) {
+			await button("More").tap();
+			await button(new RegExp("^" + command)).tap();
+			await page.getByRole("dialog", { name: command }).waitFor();
+			await back();
+		}
+		await resize(sizes.inner);
 		// Fold with larger type and a separating hinge. Keep the active sheet
 		// and the selected image usable without a second native request.
 		await page.evaluate(() => {

@@ -29,9 +29,9 @@ export function sheetPortal(children: ReactNode) {
 	return createPortal(children, document.getElementById("root") ?? document.body);
 }
 
-// A retained companion may become hidden while its modal still owns focus.
-// Keep the outer sheet visible above both panes and nested sheets inside it.
-export const PortalSheets = createContext<(() => () => void) | undefined>(undefined);
+// Either Chat pane may be hidden while its modal owns focus. Only the
+// companion needs a callback to keep its conversation mounted.
+export const PortalSheets = createContext<{ present?: () => () => void } | undefined>(undefined);
 
 interface SheetProps {
 	title: string;
@@ -84,7 +84,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		const previous = opener || returnFocus || document.activeElement;
 		const focused = navigation ? panelFocus(dialog) :
 			dialog.querySelector<HTMLElement>("[data-restore-focus]") ?? dialog.querySelector<HTMLElement>("h2");
-		const release = portal?.();
+		const release = portal?.present?.();
 		window.dispatchEvent(new Event("ao-navigate"));
 		dialog.showModal();
 		focused?.focus({ preventScroll: true });

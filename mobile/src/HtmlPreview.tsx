@@ -30,7 +30,7 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	const { reportBeside } = useWindow();
 	// The native page still owns this reader when the shell sheet disappears
 	// in split view. Retain the companion portal across that entire lifetime.
-	const present = useContext(PortalSheets);
+	const present = useContext(PortalSheets)?.present;
 	useLayoutEffect(() => present?.(), [present]);
 	const [picker, show] = useState(false);
 	const [problem, report] = useState<string>();

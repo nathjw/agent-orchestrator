@@ -442,7 +442,7 @@ export function CompanionChat({ pane, hidden, row, ...props }: Omit<Props, "row"
 	const target = pane ?? (sheets ? retained.current : null);
 	return target && createPortal(<div className="chat">
 		<Companion.Provider value={undefined}>
-			<PortalSheets.Provider value={present}>
+			<PortalSheets.Provider value={{ present }}>
 				<HeaderScope active={!!pane && !hidden}>
 					<Chat row={row ?? props.lead} {...props} client={hidden && !sheets ? undefined : props.client} />
 				</HeaderScope>
