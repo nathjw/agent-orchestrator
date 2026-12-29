@@ -247,7 +247,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const [policyOwner, markOwner] = useState(false);
 	const ownsQueue = !!query.value?.lead.queueOwned || policyOwner;
 	const queue = useQueue(!!project && (target.tab === "Results" && ["planning", "implementation"].includes(row?.taskType ?? "") ||
-		!reviewerRoute && moreOpen && ownsQueue));
+		!reviewerRoute && moreOpen && (ownsQueue || row?.kind === "worker" && !row.taskParentId)));
 	const related = queue?.query.verified && query.value ? owningItem(queue.view, query.value.lead) : undefined;
 	const results = target.tab === "Results";
 	const planning = results && row?.taskType === "planning" && !row.taskParentId;
@@ -330,7 +330,8 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 	const configure = !reviewerRoute && hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const details = fullView && target.tab === "Details";
 	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
-		lead={lead} client={client} stale={!query.verified} details={details} />;
+		lead={lead} client={client} stale={!query.verified} details={details}
+		finish={project && fullView && !target.orchestrator ? { agents, unavailable, nav, related, results, refresh: query.afterAttempt } : undefined} />;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
 		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}

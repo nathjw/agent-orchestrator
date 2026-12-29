@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { changesHost, checkChanges } from "./changes.mjs";
 import { chatHost, checkChat, checkQueued } from "./chat.mjs";
+import { finishHost, checkFinish } from "./finish.mjs";
 import { checkSettings, settingsHost } from "./task-settings.mjs";
 import { checkTeam, teamHost } from "./team.mjs";
 import { launchHost, checkLaunch, checkMemories } from "./new-task.mjs";
@@ -76,7 +77,7 @@ try {
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
-	if (settings) await page.addInitScript(settingsHost);
+	if (settings) { await page.addInitScript(settingsHost); await page.addInitScript(finishHost); }
 	const memories = process.argv.includes("--memories");
 	const general = process.argv.includes("--general");
 	if (general) await page.addInitScript(generalHost);
@@ -285,6 +286,7 @@ try {
 			}
 			if (window.commandReply?.(op, args, tasks, reply)) return;
 			if (window.reviewerReply?.(op, args, tasks, reply, request.handle)) return;
+			if (window.finishReply?.(request, tasks, reply)) return;
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
@@ -376,6 +378,9 @@ try {
 		await checkSwitch({ page, button, before, capture, metrics, back });
 		assert.deepEqual(errors, []);
 	} else if (settings) {
+		await checkFinish({ page, button, before, capture, metrics, back });
+		await page.evaluate(() => sessionStorage.clear());
+		await page.reload();
 		await checkSettings({ page, button, before, capture, metrics, back });
 		assert.deepEqual(errors, []);
 	} else if (refresh) {

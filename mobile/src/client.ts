@@ -131,6 +131,8 @@ interface TaskWrites {
 		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
 	applyTaskCommand: Path<"applyTaskCommand"> & Schema["ControllersTaskCommandRequest"] &
 		({ command: "hold" | "release_hold"; reason?: never } | { command: "complete"; reason: "accepted" });
+	archiveCompletedSession: Path<"archiveCompletedSession"> & Schema["ControllersArchiveCompletedSessionRequest"];
+	killSession: Path<"killSession">;
 	resumeAgent: Path<"resumeAgent"> & Required<NonNullable<operations["resumeAgent"]["parameters"]["query"]>>;
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
@@ -225,7 +227,8 @@ export class HostError extends Error {
 			// Decoding can fail after a write committed. Only an explicit
 			// missing route should disable further guarded edits.
 			this.failure === "INCOMPATIBLE" &&
-			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation"].includes(this.operation);
+			!["compactSessionConversation", "listChatPermissionModes", "updateWorkQueueLane", "setSessionAutoReview", "setTaskAutoMerge", "switchToImplementation",
+					"applyTaskCommand", "archiveCompletedSession", "killSession"].includes(this.operation);
 	}
 }
 
@@ -393,7 +396,8 @@ export class PairedClient {
 				timer = setTimeout(() => {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
-				}, consume ? 40000 : op === "openHtmlArtifact" ? 18 * 60000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
+				}, consume ? 40000 : op === "openHtmlArtifact" ? 18 * 60000 :
+					["resumeAgent", "applyTaskCommand", "archiveCompletedSession", "killSession"].includes(op) ? 690000 :
 					["sendReviewerConversationMessage", "previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {

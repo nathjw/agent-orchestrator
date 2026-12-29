@@ -724,6 +724,59 @@ class OperationTest {
         }
     }
 
+    @Test fun archiveOnlyPostsToTheReviewedRouteAndKeepsArtifacts() {
+        val id = """{"sessionId":"task"}"""
+        val project = """{"sessionId":"task","projectId":"lab"}"""
+        for ((name, args, suffix) in listOf(
+            Triple("archiveCompletedSession", project, "archive-completed"),
+            Triple("killSession", id, "kill")
+        )) {
+            val op = operation(name, args)
+            assertEquals("/api/v1/sessions/task/$suffix", op.url.encodedPath)
+            assertNull(op.url.query)
+            assertFalse(op.delete || op.put || op.patchSettings)
+            assertEquals(if (args == id) "" else """{"projectId":"lab"}""", op.post)
+            assertTrue(op.taskLifecycle)
+            for (bad in listOf(if (args == id) project else id, args.replace("task", ".."),
+                args.replaceFirst("{", """{"deleteArtifacts":false,"""),
+                args.replaceFirst("{", """{"deleteArtifacts":true,"""),
+                args.replaceFirst("{", """{"callerSessionId":"agent","""),
+                args.replaceFirst("{", """{"path":"kill","""))) {
+                assertThrows(Exception::class.java) { operation(name, bad) }
+            }
+        }
+        assertThrows(Exception::class.java) { operation("archiveCompletedSession", project.replace("lab", "../lab")) }
+    }
+
+    @Test fun finishRequestsPostOnceToThePairedHost() {
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("a", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            val accept = """{"command":"complete","reason":"accepted","expectedRevision":2,"requestId":"one"}"""
+            for ((name, suffix, body) in listOf(
+                Triple("applyTaskCommand", "workflow", accept),
+                Triple("archiveCompletedSession", "archive-completed", """{"projectId":"lab"}"""),
+                Triple("killSession", "kill", "")
+            )) {
+                server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+                server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+                server.enqueue(MockResponse().setBody("""{"ok":true,"sessionId":"task","cleanupPending":true}"""))
+                val args = json.fromJson(body.ifEmpty { "{}" }) as Map<*, *>
+                val operation = Operation.from(origin, name, args + ("sessionId" to "task"))
+                Daemon(origin, Work()).use { assertEquals(200, it.execute(host, operation) {}["status"]) }
+                repeat(2) { assertNull(server.takeRequest().getHeader("Authorization")) }
+                val request = server.takeRequest()
+                assertEquals("POST", request.method)
+                assertEquals("/api/v1/sessions/task/$suffix", request.path)
+                assertEquals("lab", request.getHeader("X-AO-Expected-Host-ID"))
+                val payload = request.body.readUtf8()
+                if (body.isEmpty()) assertEquals("", payload) else assertEquals(args, json.fromJson(payload))
+            }
+            assertEquals(9, server.requestCount)
+        }
+    }
+
     @Test fun slowTaskLifecycleResponseSurvivesOrdinaryCallAndReadDeadlines() {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)

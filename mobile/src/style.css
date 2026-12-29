@@ -226,7 +226,7 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 	position: absolute; clip-path: inset(50%); width: 48px; pointer-events: none;
 }
 @media (max-width: 540px) {
-	.sheet.options .sheet-content::before, .sheet.small:has(.policy-actions) .sheet-content::before {
+	.sheet.options .sheet-content::before, .sheet.small:has(.policy-actions, .finish-task) .sheet-content::before {
 		content: ""; margin: .625rem auto 0; width: 2.5rem; height: 4px; border-radius: 4px; background: var(--muted-foreground);
 	}
 }
@@ -683,3 +683,21 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .evidence-text .document { font-size: 1rem; line-height: 1.54; display: flow-root; }
 .evidence-text .document > * { margin: 0 0 .75rem; }
 .evidence-text .document .document-link { display: inline-block; vertical-align: middle; }
+
+.task-notice {
+	position: absolute; inset: 0; pointer-events: none; z-index: 4; display: grid; place-items: end center; padding: 1rem;
+}
+.task-notice span { padding: .625rem 1rem; border-radius: 2rem; background: var(--foreground); color: var(--background); }
+.finish-task { gap: .5rem; }
+.finish-task p { line-height: 1.55; }
+.sheet.small:has(.finish-task) .sheet-content { overflow: auto; }
+.sheet.small:has(.finish-task) .sheet-body { flex: none; padding-block: 1rem .625rem; overflow: visible; }
+.sheet.small:has(.finish-task) .actions { justify-content: end; padding-block: .75rem .625rem; }
+.sheet.small:has(.finish-task) .actions button {
+	flex: 0 1 auto; width: auto; gap: .4375rem; border-radius: 2rem; font-size: .875rem;
+}
+.sheet.small:has(.finish-task) .actions svg { width: 1.0625rem; height: 1.0625rem; }
+.actions .stop-task { color: var(--background); background: var(--red); }
+@media (min-width: 541px) {
+	.sheet.small:has(.finish-task) .sheet-content { border-radius: 1rem; }
+}
