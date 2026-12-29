@@ -558,9 +558,13 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			width = pane.clientWidth;
 			height = pane.clientHeight;
 			viewportHeight = window.innerHeight;
-			if (target && rows().some(row => row.dataset.anchor === target)) {
-				const step = rows().find(row => row.dataset.anchor === target)?.closest(".step-group");
-				const offset = step?.querySelector("button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
+			const pinned = target && rows().find(row => row.dataset.anchor === target);
+			if (pinned) {
+				// A collapsed group borrows its first step's anchor. Wait for
+				// useTimeline to reveal that row before consuming the pin.
+				if (pinned.matches(".step-group > button")) return;
+				const step = pinned.closest(".step-group");
+				const offset = step?.querySelector(":scope > button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
 				store.set(id, { item: target, offset, top: 0 });
 				target = undefined;
 			}
