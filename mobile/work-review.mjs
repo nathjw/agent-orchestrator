@@ -98,6 +98,32 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 		assert.equal(await page.evaluate(() => window.launchLab.writes.length), 0);
 	}
 	if (before) return;
+	// A valid edit can clear the old workflow diagnostic on a free lane.
+	await load();
+	await page.evaluate(() => {
+		const { defaults, items } = window.editorLab;
+		defaults.autoReview = false;
+		const item = items.find(row => row.id === "tiles");
+		Object.assign(item, { phase: "blocked", error: "Implementation workflow approval required" });
+	});
+	await drawer(button);
+	await button("Queue").tap();
+	await page.locator('[data-anchor="tiles"]').tap();
+	await button("More").tap();
+	await button("Edit work item").tap();
+	await button("Review pending").tap();
+	const pending = page.getByRole("dialog", { name: "Keep work pending?" });
+	await button("Save pending").tap({ trial: true });
+	const notice = await pending.locator(".review-notice").innerText();
+	assert.match(notice, /The host can merge when required checks pass/);
+	assert.match(notice, /Can start as soon as it’s eligible/);
+	assert.doesNotMatch(notice, /will wait|approval required/);
+	assert.match(await pending.innerText(), /Previous item error · Implementation workflow approval required/);
+	assert.deepEqual(await pending.locator(".review-automation dd").allTextContents(), ["Off", "On"]);
+	await checkButtons(pending);
+	await capture("pending-update");
+	await back();
+
 	await load();
 	await page.evaluate(() => {
 		const { proposal, items, lanes, queue, defaults } = window.editorLab;

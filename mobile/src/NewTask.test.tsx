@@ -819,6 +819,23 @@ async function automationSettings() {
 	fireEvent.click(sheet().getByRole("button", { name: /^Review/ }));
 }
 
+it.each([true, false])("shows the manual review instruction only when effective Auto Review is off (toggled to %s)", async enabled => {
+	const { view, state } = fixture();
+	state.automation = policies;
+	Object.assign(state.defaults, { workersRequestReview: true, autoReview: !enabled });
+	render(view);
+	await automationSettings();
+	const instruction = "The lead is instructed to request PR reviews.";
+	expect(!!sheet().queryByText(instruction)).toBe(enabled);
+	fireEvent.click(reviewSwitch());
+	expect(!!sheet().queryByText(instruction)).toBe(!enabled);
+	expect(sheet().getByText(/Primary reviewer/)).toBeVisible();
+	fireEvent.click(button("Close Settings"));
+	fireEvent.click(button("Review & start"));
+	await screen.findByText("Start when you confirm");
+	expect(!!screen.queryByText("Request PR reviews")).toBe(!enabled);
+});
+
 it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...policy }))))(
 	"binds project $project, review $autoReview and merge $autoMerge to a single launch", async ({ project, autoReview, autoMerge, key }) => {
 		const { view, state, writes, replace } = fixture();
@@ -843,7 +860,7 @@ it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...p
 		const review = await screen.findByRole("dialog", { name: "Start this task?" });
 		await waitFor(() => expect(review).toHaveTextContent("Auto Review" + (effective ? "On" : "Off") + "Auto Merge" + (autoMerge ? "On" : "Off")));
 		expect(review).toHaveTextContent("need your request or a project rule");
-		expect(review).toHaveTextContent(autoMerge ? "The host can merge" : "Auto Merge is off.");
+		expect(review).toHaveTextContent(autoMerge ? "The host can merge when required checks pass." : "Auto Merge is off.");
 		expect(review).not.toHaveTextContent(/eligible|Prerequisites|Mark pending/);
 		const start = button("Start task");
 		act(() => { start.click(); start.click(); });

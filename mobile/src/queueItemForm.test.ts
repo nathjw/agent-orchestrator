@@ -93,6 +93,13 @@ it("uses explicit queue defaults, current group references and safe Planning aut
 	expect(formFor(view, "", { ...item, settings: future })).toBeUndefined();
 });
 
+it("does not carry the saved admission error forward as a wait condition for an executable edit", () => {
+	const pending = { ...item, draft: false, dependencyIds: [], error: "Implementation workflow approval required" };
+	const edit = formFor(view, "", pending)!;
+	expect(consequence(view, edit, pending, true)).toBe("Can start as soon as it’s eligible");
+	expect(consequence(view, { ...edit, laneId: "b" }, pending, true)).toBe("Pending work will wait · lane paused");
+});
+
 it("detects indirect cycles, shows waits and removes the last cancelled or missing link explicitly", () => {
 	expect([...cycleTargets(view, "base")]).toEqual(["base", "next", "last"]);
 	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)?.message).toMatch(/cycle/);

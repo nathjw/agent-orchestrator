@@ -102,7 +102,7 @@ function Notice({ queue, planning, merge, retry, blocked }: {
 			{planning ? "Planning results require acceptance. PR automation stays off." : <>
 				{queue ? "The lead can push changes and open or update a PR." :
 					"Pushes and PRs need your request or a project rule."}{" "}
-				{merge ? "The host can merge after review and checks pass." : "Auto Merge is off."}
+				{merge ? "The host can merge when required checks pass." : "Auto Merge is off."}
 			</>}
 			{blocked && queue && <div>After resolution · {queue.effect}</div>}
 		</div>
@@ -157,6 +157,7 @@ export function WorkSummary(props: ReviewProps) {
 		</div>
 		{!!brief.files.length && <section className="review-files"><strong>Files to send to {project}</strong>{attachments}</section>}
 		<Notice queue={queue} planning={planning} merge={!!autoMerge} retry={retry} blocked={!!review.issues.length} />
+		{source?.error && <p>Previous item error · {source.error}</p>}
 		{!!preview?.humanSteps?.length && <strong>Requires a later human decision · {preview.humanSteps.join(", ")}</strong>}
 		{queue && !!groupCost?.pendingStops && <p role="alert">Group cost stops pending · Check the group on Desktop.</p>}
 		{children}
@@ -178,7 +179,7 @@ export function WorkSummary(props: ReviewProps) {
 			</Fact>)}
 			{!planning && reviewers.map(r => (r.memories || !r.access.fixed && r.access.selected !== "default") &&
 				<Fact key={r.name} name={r.name} icon={ShieldCheck}>{join(r.agent, r.access.summary, r.memories && "Memories requested")}</Fact>)}
-			{!planning && defaults.workersRequestReview && <Fact name="Lead instruction" icon={UserCheck}>Request PR reviews</Fact>}
+			{!planning && !autoReview && defaults.workersRequestReview && <Fact name="Lead instruction" icon={UserCheck}>Request PR reviews</Fact>}
 		</dl>
 		<dl className="review-automation">
 			<Automation name="Auto Review" enabled={!planning && autoReview} icon={UserCheck} />

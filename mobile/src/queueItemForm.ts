@@ -149,7 +149,7 @@ export function consequence(view: Queue, form: Pick<QueueForm, "laneId" | "depen
 		!view.queue.running && "queue stopped", lane?.paused && "lane paused",
 		lane && active && active.length >= lane.maxConcurrency && "lane full",
 		active && !form.parallelisable && active.some(i => !i.parallelisable) && "serial work active",
-		review && view.queue.error, review && item?.error,
+		review && view.queue.error,
 		waiting.length && (review ? "unfinished prerequisites" : waiting.map(id => dependencyLabel(view, id, item)).join(", ")),
 	].filter(Boolean);
 	if (reasons.length) return "Pending work will wait · " + reasons.join(" · ");
@@ -182,7 +182,7 @@ export interface QueueReview extends LaunchReview {
 	lane: string;
 	dependencies: string[];
 	prerequisites: string[];
-	source?: Pick<Item, "id" | "revision" | "draft" | "raisedByAgent">;
+	source?: Pick<Item, "id" | "revision" | "draft" | "raisedByAgent" | "error">;
 	inheritedPolicy: boolean;
 	effect: string;
 }
@@ -258,7 +258,9 @@ export async function reviewQueue(api: PairedClient, address: Address, form: Que
 		return prerequisites[index] + " · " + id + (revision ? " · Revision " + revision : "");
 	});
 	const effect = consequence(view, form, current ?? undefined, true);
-	const source = current && [current.createdAt, current.revision, itemContent(current), current.dependencies, current.dependents];
+	// An executable edit can clear an admission error. Keep the old diagnostic
+	// bound to this review without predicting that it will still block the edit.
+	const source = current && [current.createdAt, current.revision, itemContent(current), current.dependencies, current.dependents, current.error];
 	const links = form.dependencyIds.map(id => view.items.find(row => row.id === id)?.createdAt);
 	const identity = JSON.stringify([review.identity, body, panelKey(review), source, group?.revision, lane, dependencies, links, effect, !!review.groupCost?.pendingStops]);
 	return { ...review, body, brief, identity, dependencies, prerequisites, lane: lane?.name ?? "", effect,

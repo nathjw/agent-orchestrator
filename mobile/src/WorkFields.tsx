@@ -221,7 +221,7 @@ export function launchSections(props: Controls): SettingSection[] {
 function ReviewerInfo({ options, autoReview }: { options: WorkOptions; autoReview: boolean }) {
 	const { defaults } = options;
 	return <>
-		{defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
+		{!autoReview && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
 		{(autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) =>
 			r.harness && <p key={i}>{[reviewerName(i), label(r.harness), r.agentConfig?.model,
 				r.agentConfig?.effort, options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>)}
