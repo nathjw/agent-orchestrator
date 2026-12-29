@@ -2,15 +2,14 @@ import { effectiveWorkflow, implementationLabel, implementationRef, workflowLabe
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { useFieldFocus, useView, type Scope } from "./Workspace";
-import type { GroupCost } from "./client";
 import type { SettingSection } from "./BriefEditor";
 import { types } from "./discovery";
-import { rolePolicy } from "./queuePolicy";
+import { reviewerName } from "./queuePolicy";
 import { LaunchApproval } from "./LaunchApproval";
 import type { LaunchPolicy } from "./launchPolicy";
 import { MemorySwitch, type MemoryChoice } from "./LaunchMemories";
 import { mergeHelp, SettingSwitch } from "./SettingSwitch";
-import { automationKey, launchAutomation, outputs, purpose, requirements, selection, workflowName, type Brief, type Definition,
+import { automationKey, launchAutomation, outputs, purpose, requirements, selection, workflowName, type Definition,
 	type Preview, type WorkOptions, type WorkSettings } from "./workSettings";
 
 export function WorkflowInfo({ definition }: { definition: Definition }) {
@@ -219,63 +218,13 @@ export function launchSections(props: Controls): SettingSection[] {
 	];
 }
 
-export function WorkSummary({ policy, memory, attachments, brief, options, host, preview, groupCost, queuePolicy }: {
-	policy?: LaunchPolicy; memory?: MemoryChoice; attachments?: ReactNode; brief: Brief; options: WorkOptions; host: string; preview?: Preview; groupCost?: GroupCost;
-	queuePolicy?: { autoMerge: boolean; autoReview: boolean };
-}) {
-	const { settings: s, files } = brief;
-	const { account, agent, model, modelId, effort, group, workflow } = selection(s, options);
-	const { defaults } = options;
-	const { autoReview, autoMerge } = queuePolicy ?? launchAutomation(s, options);
-	return <section className="summary launch-summary">
-		<h2>{brief.title.trim() || types[s.taskType] + " task"}</h2>
-		<small>{host} · {options.project} · Chat</small>
-		<p className="launch-brief" tabIndex={0} aria-label="Brief to send">{brief.prompt}</p>
-		{files.length > 0 && <section><strong>Files to send to {options.project}</strong>
-			{attachments ?? files.map((f, i) => <bdi key={i}>{f.name} · {f.bytes.toLocaleString()} bytes</bdi>)}</section>}
-		<dl>
-			<dt>Task</dt><dd>{types[s.taskType]}{group && " · " + group.name}</dd>
-			<dt>Workflow</dt><dd>{workflowLabel(s)}{effectiveWorkflow(s) && !workflow && " · Unavailable"}</dd>
-			{s.output && <><dt>Output</dt><dd>{outputs[s.output]}</dd></>}
-			<dt>Lead</dt><dd>{label(defaults.worker)} · {account?.email || account?.id || agent?.authentication.account?.email || "Host account"}</dd>
-			<dt>Model</dt><dd>{model?.label || model?.id || modelId || "Provider default"} · {effort || model?.defaultEffort || "Default effort"}</dd>
-			{memory && <><dt>Memories</dt><dd>{s.useMemories === true ? "On" : "Off"} · {memory.note}</dd></>}
-			<dt>Approval policy</dt><dd>{queuePolicy ? rolePolicy(defaults.worker, defaults.config.permissions).summary : policy?.summary || "Unconfirmed"}</dd>
-			<dt>Max cost</dt><dd>{s.budget ? "$" + s.budget + " USD" : "Unlimited"} · Whole task</dd>
-			{groupCost?.maxCostUsd != null && <><dt>Group limit</dt><dd>${groupCost.maxCostUsd} USD · Shared</dd></>}
-		</dl>
-		{workflow && <p>{purpose(workflow)} {requirements(workflow)}</p>}
-		{preview && <>
-			<p>Up to {preview.maxTurns} initial agent turns. Later events can add work.</p>
-			{!!preview.humanSteps?.length && <p>Requires a later human decision · {preview.humanSteps.join(", ")}</p>}
-			{preview.readers?.map((r, i) => <p key={i}>{[r.role, label(r.harness), r.model, r.effort, r.account].filter(Boolean).join(" · ")}</p>)}
-			{!!preview.actions?.length && <p>Possible actions · {[...new Set(preview.actions)].join(", ")}</p>}
-		</>}
-		{s.taskType === "implementation" ? <>
-			<strong>{queuePolicy ? "Auto Review " + (autoReview ? "on" : "off") + " · " + (autoMerge ? "Auto Merge on" : "Manual merge") :
-				automationSummary({ autoReview, autoMerge })}</strong>
-			<ReviewerInfo options={options} preview={preview} autoReview={autoReview} queued={!!queuePolicy} />
-		</> : <>
-			{planningReview}
-			{queuePolicy && <ReviewerInfo options={options} autoReview={false} queued inactive />}
-		</>}
-	</section>;
-}
-
-function ReviewerInfo({ options, preview, autoReview, queued, inactive }: {
-	queued?: boolean; inactive?: boolean;
-	options: WorkOptions; preview?: Preview; autoReview: boolean;
-}) {
+function ReviewerInfo({ options, autoReview }: { options: WorkOptions; autoReview: boolean }) {
 	const { defaults } = options;
 	return <>
-		{!inactive && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
-		{(queued || autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) => {
-			if (!r.harness) return null;
-			const row = preview?.panel?.rows?.[i]?.current;
-			return <p key={i}>{[i ? "Supporting reviewer " + i : "Primary reviewer", label(r.harness), row?.model || r.agentConfig?.model,
-				row?.effort || r.agentConfig?.effort, row?.account || options.agents.find(a => a.id === r.harness)?.authentication.account?.email,
-				queued && rolePolicy(r.harness, r.agentConfig?.permissions, true).summary, inactive && "Inactive"].filter(Boolean).join(" · ")}</p>;
-		})}
+		{!autoReview && defaults.workersRequestReview && <p>The lead is instructed to request PR reviews.</p>}
+		{(autoReview || defaults.workersRequestReview) && defaults.reviewers.map((r, i) =>
+			r.harness && <p key={i}>{[reviewerName(i), label(r.harness), r.agentConfig?.model,
+				r.agentConfig?.effort, options.agents.find(a => a.id === r.harness)?.authentication.account?.email].filter(Boolean).join(" · ")}</p>)}
 	</>;
 }
 
@@ -283,6 +232,7 @@ export function WorkReadiness({ issues, preview, checked, consent, disabled }: {
 	issues: string[]; preview?: Preview; checked: boolean; disabled?: boolean; consent: (value: boolean) => void;
 }) {
 	const publisher = preview?.workflowPublisher;
+	if (!issues.length && !(preview?.panel?.active && publisher)) return null;
 	return <section>
 		{issues.map((issue, i) => <p role="alert" key={i}>{issue}</p>)}
 		{!issues.length && preview?.panel?.active && publisher && <label className="choice publisher">

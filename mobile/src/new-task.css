@@ -1,4 +1,4 @@
-.new-task, .review-layout { width: min(100%, 44rem); margin-inline: auto; }
+.new-task { width: min(100%, 44rem); margin-inline: auto; }
 .new-task { gap: .5rem; }
 .work-fields { gap: .875rem; }
 .work-fields .draft { padding: 0; }
@@ -11,8 +11,6 @@
 	padding: .875rem; gap: .375rem;
 }
 .workflow-info code { color: var(--blue); font-size: .875rem; }
-.launch-brief { white-space: pre-wrap; color: inherit; max-height: 30dvh; overflow: auto; }
-.review-layout, .launch-summary { display: grid; gap: .75rem; }
 .publisher { background: var(--selected); }
 .publisher input { flex: none; width: 1.4rem; height: 1.4rem; min-height: 0; }
 

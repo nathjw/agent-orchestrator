@@ -50,7 +50,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "reply-reader" | "drawer" | "options" | "editor" | "media" | "files";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "files";
 	pending?: boolean;
 	dismissDisabled?: boolean;
 	done?: boolean;

@@ -38,7 +38,7 @@ const guard: WriteGuard = { signal, continuity: 0, current: () => true, dispose:
 const form = formFor(view, "b", item)!;
 const brief = { title: "Retitled", prompt: item.prompt, files: [file], settings: workFields(form) };
 const body = bodyFor(form, brief, options, item);
-const review: QueueReview = { body, identity: "checked", issues: [], options, brief, lane: "Field", dependencies: [], effect: "" };
+const review: QueueReview = { body, identity: "checked", issues: [], options, brief, lane: "Field", dependencies: [], prerequisites: [], inheritedPolicy: false, effect: "" };
 const readerKey = "b".repeat(64);
 const submission = { review, item, consent: "" };
 
@@ -93,6 +93,13 @@ it("uses explicit queue defaults, current group references and safe Planning aut
 	expect(formFor(view, "", { ...item, settings: future })).toBeUndefined();
 });
 
+it("does not carry the saved admission error forward as a wait condition for an executable edit", () => {
+	const pending = { ...item, draft: false, dependencyIds: [], error: "Implementation workflow approval required" };
+	const edit = formFor(view, "", pending)!;
+	expect(consequence(view, edit, pending, true)).toBe("Can start as soon as it’s eligible");
+	expect(consequence(view, { ...edit, laneId: "b" }, pending, true)).toBe("Pending work will wait · lane paused");
+});
+
 it("detects indirect cycles, shows waits and removes the last cancelled or missing link explicitly", () => {
 	expect([...cycleTargets(view, "base")]).toEqual(["base", "next", "last"]);
 	expect(queueFieldIssue({ ...form, dependencyIds: ["last"] }, view, item)?.message).toMatch(/cycle/);
@@ -101,6 +108,9 @@ it("detects indirect cycles, shows waits and removes the last cancelled or missi
 	const cleared = { ...form, dependencyIds: [] };
 	expect(bodyFor(cleared, brief, options, item).dependencyIds).toEqual([]);
 	expect(consequence(view, cleared, item)).toMatch(/immediately/);
+	expect(consequence(view, cleared, item, true)).toBe("Can start as soon as it’s eligible");
+	expect(consequence({ ...view, queue: { ...view.queue, running: false, error: "Project hold" } },
+		{ ...form, laneId: "b" }, item, true)).toMatch(/queue stopped · lane paused · Project hold · unfinished prerequisites/);
 	expect(consequence(view, { ...cleared, laneId: "b" })).toMatch(/paused/);
 	expect(queueProblem(new HostError("editWorkQueueItem", 400, { code: "INVALID_WORK_QUEUE",
 		message: "Link would create a cycle", error: "bad_request" }))).toMatch(/cycle/);
@@ -110,7 +120,7 @@ it("requires current publisher consent for pending, and never carries it into a 
 	const publisher = { id: 4, login: "test" };
 	const prior = { ...settings, workflowPanelKey: "old", workflowPublisher: publisher, workflowSnapshot: "graph" };
 	expect(formFor(view, "", { ...item, settings: prior })!.settings).toEqual(settings);
-	const review = { body: { ...body, draft: false }, identity: "new", issues: [], options, brief, lane: "Field", dependencies: [], effect: "",
+	const review = { body: { ...body, draft: false }, identity: "new", issues: [], options, brief, lane: "Field", dependencies: [], prerequisites: [], inheritedPolicy: false, effect: "",
 		preview: { readerKey, panel: { active: true, key: "new-panel" }, workflowPublisher: publisher } } as unknown as QueueReview;
 	expect(() => reviewedBody(review, "old")).toThrow();
 	expect(reviewedBody(review, "new").settings.workflowPublisher).toEqual(publisher);
