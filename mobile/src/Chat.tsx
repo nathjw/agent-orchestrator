@@ -17,7 +17,7 @@ import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
-import { reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
+import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -81,7 +81,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 						// The host matches visible words. innerText preserves boundaries between rendered blocks.
 						const node = content.current;
 						const text = selected() || (e.detail && picked.current) || (message.bodyRef ?
-							Array.from(node?.querySelectorAll("p, strong") ?? [], el => el.textContent).join("\n\n") :
+							Array.from(node?.querySelectorAll<HTMLElement>("[data-excerpt]") ?? [], el => el.innerText ?? el.textContent).join("\n\n") :
 							node?.innerText ?? node?.textContent)?.trim();
 						picked.current = "";
 						if (text) quote(text);
@@ -118,7 +118,8 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, recent, ...props }: Props & { recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
+function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props & {
+	refreshEntry: (sequence: number, token: string) => void; recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
 	// Keep changing catalogue details out of the composer key and native file address.
 	const { reviewer, ...fileScope } = scope;
@@ -373,8 +374,7 @@ function Thread({ chat, scope, earlier, recent, ...props }: Props & { recent: ()
 				{rows.map((item, index) => {
 					const first = Array.isArray(item) ? item[0].row : item;
 					const previous = rows[index - 1];
-					const gap = chat.gapBefore && first.sequence >= chat.gapBefore && previous &&
-						(Array.isArray(previous) ? previous[0].row : previous).sequence < chat.gapBefore;
+					const gap = previous && crossesGap(chat, (Array.isArray(previous) ? previous.at(-1)!.row : previous).sequence, first.sequence);
 					const id = first.id;
 					const presentation = !Array.isArray(item) ? item.presentation : undefined;
 					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
@@ -419,7 +419,7 @@ function Thread({ chat, scope, earlier, recent, ...props }: Props & { recent: ()
 				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>
 					<Square />{retry ? "Retry interrupt" : "Interrupt response"}</button> }} />
-		{reading && <ReplyReader client={client} target={reading} scope={scope} close={() => read(undefined)} visit={visit} />}
+		{reading && <ReplyReader refreshEntry={refreshEntry} client={client} target={reading} scope={scope} close={() => read(undefined)} visit={visit} />}
 		{viewer}
 		{confirm && <Confirmation title="Interrupt this turn?" disabled={!enabled || waiting} cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
 			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.
@@ -476,7 +476,7 @@ export function Chat(props: Props) {
 				<p role="status">{unavailable ?? (messageId ? "The linked message" : "The assigned turn") + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <Thread earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <Thread refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

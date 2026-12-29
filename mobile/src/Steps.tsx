@@ -12,7 +12,7 @@ import { activityOrchestratorCommands } from "../../frontend/src/renderer/compon
 import { aoToolView, mcpToolArguments, mcpToolLabel } from "../../frontend/src/renderer/lib/mcp-tool";
 import type { ConversationActivity } from "../../frontend/src/renderer/types/conversation";
 import type { PairedClient } from "./client";
-import type { Activity, Message, ThreadSnapshot } from "./conversation";
+import { crossesGap, type Activity, type Message, type ThreadSnapshot } from "./conversation";
 import { Layers } from "lucide-react";
 import { cadence, type Clock, type Stamp } from "./ChatTime";
 import { ReadBody } from "./ReplyReader";
@@ -158,7 +158,7 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 			const step = cache.get(item) ?? describe(item, context);
 			cache.set(item, step);
 			const last = rows.at(-1);
-			if (!boundary && !step.separate && Array.isArray(last) && !(chat.gapBefore && item.sequence >= chat.gapBefore && last[0].row.sequence < chat.gapBefore) && !last[0].separate && recipient(last[0].row) === recipient(item))
+			if (!boundary && !step.separate && Array.isArray(last) && !crossesGap(chat, last[0].row.sequence, item.sequence) && !last[0].separate && recipient(last[0].row) === recipient(item))
 				last.push(step);
 			else rows.push([step]);
 			boundary = false;

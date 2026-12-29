@@ -14,6 +14,7 @@ func TestSourceContainsExcerptSelection(t *testing.T) {
 		name, source, selection string
 		want                    bool
 	}{
+		{"mobile projected quote", "Use **bold** text\n\nOpen [the docs](https://example.com) now. [Next](https://example.org)\n\n" + strings.Repeat("x", 40960), "Use bold text\n\nOpen the docs now. Next", true},
 		{"emphasis", "Use **bold** text here.", "Use bold text", true},
 		{"link", "Open [the docs](https://example.com) now.", "the docs now", true},
 		{"escaped punctuation", `Type \* literally.`, "Type * literally", true},

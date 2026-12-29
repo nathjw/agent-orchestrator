@@ -3,7 +3,7 @@ import { BookOpen, ChevronDown, ChevronRight, Terminal } from "lucide-react";
 import { BotIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type PairedClient } from "./client";
 import type { Activity, ChatScope, Message } from "./conversation";
-import { Markdown } from "./Markdown";
+import { createMarkdownRenderer, Markdown } from "./Markdown";
 import { Sheet } from "./Surface";
 
 type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string };
@@ -23,13 +23,14 @@ export function ReadBody({ item, author }: { item: Message | Activity; author?: 
 }
 
 export function ReplyExcerpt({ item, author }: { item: Message; author: string }) {
-	// A cut Markdown link is never a valid navigation destination.
-	const [intro, ...rest] = item.text.trim().split(/\r?\n\r?\n/);
+	// The host matches rendered words. Exclude a cut link destination and
+	// keep the excerpt inert even when a complete link fits.
+	const render = createMarkdownRenderer();
+	const [intro, ...rest] = item.text.replace(/!?\[([^\[\]]*)\]\([^)]*$/, "$1").trim().split(/\r?\n\r?\n/);
 	return <>
-		{rest.length > 0 && <p>{intro}</p>}
+		{rest.length > 0 && <div data-excerpt>{render(intro)}</div>}
 		<div className="reply-excerpt">
-			{(rest.length ? rest : [intro]).map((line, i) => /^#{1,6} /.test(line) ?
-				<strong key={i}>{line.replace(/^#+ /, "")}</strong> : <p key={i}>{line}</p>)}
+			{(rest.length ? rest : [intro]).map((line, i) => <div key={i} data-excerpt>{render(line)}</div>)}
 			<ReadBody item={item} author={author} />
 		</div>
 	</>;
@@ -60,7 +61,8 @@ function continuation(text: string) {
 	return link >= tail.length - 2048 && !tail.slice(link).includes(")") ? tail.slice(link) : "";
 }
 
-export function ReplyReader({ client, scope, target, close, visit }: {
+export function ReplyReader({ client, scope, target, close, visit, refreshEntry }: {
+	refreshEntry: (sequence: number, token: string) => void;
 	client?: PairedClient; scope: ChatScope; target: Target; close: () => void; visit: (href: string) => void;
 }) {
 	const { sequence, ref, author } = target;
@@ -95,6 +97,11 @@ export function ReplyReader({ client, scope, target, close, visit }: {
 				report(undefined);
 			} catch (cause) {
 				if (controller.signal.aborted) return;
+				if (cause instanceof HostError && cause.status === 409 && cause.body?.code === "CHAT_SECTION_CHANGED") {
+					refreshEntry(sequence, ref.token);
+					report("Entry changed. Return to the conversation and reopen the updated entry.");
+					return;
+				}
 				report(cause instanceof HostError && (cause.unsupported || cause.failure === "LIMIT") ? "Update AO on the host or read this entry on Desktop." :
 					cause instanceof HostError && [403, 404, 409].includes(cause.status) ?
 						"Entry changed or unavailable. Return to the conversation and refresh." :

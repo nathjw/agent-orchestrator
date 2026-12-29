@@ -2804,7 +2804,13 @@ it("bounds retained turns and rows and identifies the exact unloaded range", () 
 	expect(recent.hasMoreBefore).toBe(true);
 	const both = retainHistory(chat, true);
 	expect(both.messages[599].sequence).toBe(600);
-	expect(both.gapBefore).toBe(901);
+	expect(both.gaps).toEqual([901]);
+	const pinned = retainHistory(chat, true, "750");
+	expect(pinned.messages).toHaveLength(1200);
+	expect(pinned.messages).toContain(messages[749]);
+	expect(pinned.turns).toContain(turns[749]);
+	expect(pinned.gaps).toEqual([738, 901]);
+	expect(retainHistory(chat, true, undefined, "749").messages).toEqual(pinned.messages);
 	expect(both.messages[600].sequence).toBe(901);
 });
 
@@ -2845,5 +2851,64 @@ it("bounds the reader across a long code fence, then explains host truncation", 
 	expect(within(dialog).queryByRole("button", { name: "not a link" })).toBeNull();
 	expect(dialog).toHaveTextContent("The host truncated this entry");
 	expect(screen.queryByText("Load more")).toBeNull();
+	client.close();
+});
+
+it("quotes rendered excerpt words once and keeps complete and cut links inert", async () => {
+	const { calls, state, view, connect } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1),
+		text: "Use **bold** text\n\nOpen [the docs](https://example.com) now. [Next](https://exa" }] };
+	render(view(client));
+	fireEvent.click(await screen.findByLabelText("Quote excerpt"));
+	text("Check");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(calls[0].args).toMatchObject({ excerpts: [{ text: "Use bold text\n\nOpen the docs now. Next" }] });
+	expect(document.querySelector(".message-text button:not(.read-body)")).toBeNull();
+	client.close();
+});
+
+it("keeps a linked target and composer across a prepend that trims the middle", async () => {
+	const { state, view, connect } = fixture({ messageId: "90" });
+	const client = connect();
+	const messages = Array.from({ length: 180 }, (_, i) => message(i + 1, i === 89 ? "Linked row" : "x".repeat(32000)));
+	state.chat = { ...snapshot(), messages: messages.slice(80), hasMoreBefore: true, oldestSequence: 81, latestSequence: 180 };
+	state.page = { ...snapshot(), messages: messages.slice(0, 80), latestSequence: 180 };
+	render(view(client));
+	await screen.findByText("Linked row");
+	text("Keep my draft");
+	await act(async () => fireEvent.click(screen.getByText("Earlier messages")));
+	expect(screen.queryByText("Linked row")).not.toBeNull();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep my draft");
+	expect(document.querySelector('[data-sequence="1"]')).not.toBeNull();
+	expect(document.querySelector('[data-sequence="180"]')).not.toBeNull();
+	expect(screen.getAllByText(/between these entries are unloaded/)).toHaveLength(2);
+	client.close();
+});
+
+it.each([false, true])("rechecks only the stale off-page command on its original branch (changed branch %s)", async changed => {
+	const { state, view, calls, connect } = fixture({ messageId: "cmd" });
+	const client = connect();
+	const command = { id: "cmd", sequence: 1, kind: "activity" as const, activityKind: "command" as const,
+		createdAt: "", summary: "npm test", detail: { command: "npm test" }, revision: 1, status: "running" as const,
+		bodyRef: { ...bodyRef, format: "output" as const } };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [], activities: [command] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full output"));
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 3, text: "Old" }));
+	fireEvent.click(button("Load more"));
+	const token = "b".repeat(64);
+	const earlier = vi.fn(() => ({ ...state.page!, activeBranchId: changed ? "other" : undefined,
+		activities: [{ ...command, revision: 2, status: "completed" as const, bodyRef: { ...command.bodyRef, token } }] }));
+	state.earlier = earlier;
+	await act(async () => calls[1].respond(409, { code: "CHAT_SECTION_CHANGED" }));
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	fireEvent.click(button("Return to conversation"));
+	fireEvent.click(button("Read full output"));
+	expect(calls[2].args).toMatchObject({ sequence: 1, token: changed ? bodyRef.token : token, offset: 0 });
+	expect(screen.queryByText("Old")).toBeNull();
 	client.close();
 });

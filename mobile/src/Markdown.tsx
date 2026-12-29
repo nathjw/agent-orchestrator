@@ -32,7 +32,7 @@ function withinLimits(text: string, remaining: number) {
 // Create one renderer per message and call it synchronously for each body
 // in source order. Both the sparse-table estimate and actual nodes use the
 // remaining allowance. Never share a mutable budget across React renders.
-export function createMarkdownRenderer(open: (href: string) => void, explicit = false) {
+export function createMarkdownRenderer(open?: (href: string) => void, explicit = false) {
 	let remaining = nodeLimit;
 	function charge(count: number) {
 		remaining -= count;
@@ -51,7 +51,7 @@ export function createMarkdownRenderer(open: (href: string) => void, explicit = 
 				case "heading": return <h3 key={i}>{children()}</h3>;
 				case "blockquote": return <blockquote key={i}>{children()}</blockquote>;
 				case "codespan": return <code key={i}>{token.text}</code>;
-				case "code": return <pre tabIndex={0} key={i}><code>{token.text}</code></pre>;
+				case "code": return <pre tabIndex={open ? 0 : undefined} key={i}><code>{token.text}</code></pre>;
 				case "strong": return <strong key={i}>{children()}</strong>;
 				case "em": return <em key={i}>{children()}</em>;
 				case "del": return <del key={i}>{children()}</del>;
@@ -63,13 +63,14 @@ export function createMarkdownRenderer(open: (href: string) => void, explicit = 
 				case "table": {
 					// Each row and cell creates an element even without inline tokens.
 					charge((1 + token.rows.length) * (1 + token.header.length));
-					return <div key={i} className="table-scroll" tabIndex={0}><table>
+					return <div key={i} className="table-scroll" tabIndex={open ? 0 : undefined}><table>
 						<thead><tr>{token.header.map((c, j) => <th key={j}>{render(c.tokens)}</th>)}</tr></thead>
 						<tbody>{token.rows.map((row, j) => <tr key={j}>{row.map((c, k) =>
 							<td key={k}>{render(c.tokens)}</td>)}</tr>)}</tbody>
 					</table></div>;
 				}
 				case "link": case "image": {
+					if (!open) return children() || token.text;
 					if (explicit && (token.type === "image" || !token.raw.startsWith("["))) return token.raw;
 					const href = token.href;
 					return /^(https?|ao):\/\//i.test(href) ? <button key={i} className="ghost document-link" data-destination={href}

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { HostError, StaleWrite, type WriteGuard, type Conversation, type Excerpt, type FileScope, type PairedClient, type Session } from "./client";
 import { readReviews, reviewsApply, type Reviewer } from "./reviewers";
 import { instance, presentation, title, useLive } from "./discovery";
@@ -99,10 +99,10 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & {
 	offPage?: Message[]; pendingDepartures?: number[];
-	gapBefore?: number; historyLimited?: boolean;
+	gaps?: number[]; historyLimited?: boolean;
 };
 
-// Keep two contiguous ends when the user is reading far back. Never
+// Keep both ends and the linked or visible row when reading far back. Never
 // present them as adjacent or let a step group cross the unloaded range.
 const sizes = new WeakMap<object, number>();
 function retainedSize(item: object) {
@@ -111,31 +111,50 @@ function retainedSize(item: object) {
 	return bytes;
 }
 
-export function retainHistory(chat: ThreadSnapshot, keepStart: boolean): ThreadSnapshot {
+export function crossesGap(chat: ThreadSnapshot, previous: number, next: number) {
+	return chat.gaps?.some(first => previous < first && first <= next);
+}
+
+export function retainHistory(chat: ThreadSnapshot, keepStart: boolean, anchor?: string, turnId?: string): ThreadSnapshot {
 	const rows = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
-	let budget = 4 * 1024 * 1024;
-	let first = rows.length;
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
 	const keep = new Set<string>();
-	function cost(item: Message | Activity) {
+	const selected = new Set<Message | Activity>();
+	let budget = 4 * 1024 * 1024;
+	function take(item: Message | Activity) {
+		if (selected.has(item)) return;
+		selected.add(item);
 		const turn = item.turnId && turns.get(item.turnId);
-		const size = retainedSize(item) + (turn && !keep.has(turn.id) ? retainedSize(turn) : 0);
+		budget -= retainedSize(item) + (turn && !keep.has(turn.id) ? retainedSize(turn) : 0);
 		if (item.turnId) keep.add(item.turnId);
-		return size;
 	}
-	const split = keepStart || !!chat.gapBefore;
-	let start = 0;
-	if (split) {
-		while (start < rows.length && start < 600 && budget > 2 * 1024 * 1024 &&
-			(!chat.gapBefore || rows[start].sequence < chat.gapBefore)) budget -= cost(rows[start++]);
+	// Reserve context around the actual target before sharing the rest
+	// between the earlier page and the live tail. A turn link prefers
+	// its first message, just like Chat's destination lookup.
+	const id = anchor || (turnId && (chat.messages.find(m => m.turnId === turnId) ?? chat.activities.find(a => a.turnId === turnId))?.id);
+	const target = id ? rows.findIndex(r => r.id === id) : -1;
+	if (target >= 0) {
+		take(rows[target]);
+		for (let d = 1; d <= 12 && budget > 3 * 1024 * 1024; d++) {
+			if (rows[target - d]) take(rows[target - d]);
+			if (rows[target + d]) take(rows[target + d]);
+		}
 	}
-	while (first > start && rows.length - first + start < 1200 && budget > 0 &&
-		(!chat.gapBefore || rows[first - 1].sequence >= chat.gapBefore)) budget -= cost(rows[--first]);
-	if (first === start) return chat;
-	const floor = rows[first].sequence;
-	const include = (item: Message | Activity) => item.sequence >= floor || start > 0 && item.sequence <= rows[start - 1].sequence;
-	return { ...chat, gapBefore: start ? floor : undefined, oldestSequence: start ? chat.oldestSequence : floor,
-		hasMoreBefore: !start || chat.hasMoreBefore, messages: chat.messages.filter(include), activities: chat.activities.filter(include),
+	if (keepStart || chat.gaps?.length) {
+		for (let i = 0; i < rows.length && selected.size < 600 && budget > 2 * 1024 * 1024; i++) take(rows[i]);
+	}
+	for (let i = rows.length - 1; i >= 0 && selected.size < 1200 && budget > 0; i--) take(rows[i]);
+	if (selected.size === rows.length) return chat;
+	const gaps: number[] = [];
+	let previous = -1, first = -1;
+	rows.forEach((row, i) => {
+		if (!selected.has(row)) return;
+		if (first < 0) first = i;
+		else if (i !== previous + 1 || crossesGap(chat, rows[previous].sequence, row.sequence)) gaps.push(row.sequence);
+		previous = i;
+	});
+	return { ...chat, gaps, oldestSequence: rows[first].sequence, hasMoreBefore: first > 0 || chat.hasMoreBefore,
+		messages: chat.messages.filter(m => selected.has(m)), activities: chat.activities.filter(a => selected.has(a)),
 		turns: chat.turns.filter(t => keep.has(t.id) || t.state === "running" || t.state === "queued"),
 		batchedDeliveries: chat.batchedDeliveries?.filter(d => keep.has(d.turnId)) };
 }
@@ -221,6 +240,7 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 // Only one ordered reader per visible conversation. Coalesce foreground
 // changes and also sample active text revisions that don't advance sequence.
 export function useConversation(api: PairedClient | undefined, scope: ChatScope, anchor?: string, sequence?: number, turnId?: string) {
+	const changed = useRef<{ instance: string; branch: string; sequence: number; token: string }>(undefined);
 	const query = useLive<ThreadSnapshot>(api, scope.project, scope.instance, async (client, signal, previous?: ThreadSnapshot) => {
 		const page = (before?: number) => readPage(client, scope.reviewer?.sessionId ?? scope.owner, signal, before, scope.reviewer);
 		let next: ThreadSnapshot = await page();
@@ -251,8 +271,8 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				const boundary = next.oldestSequence;
 				headStart = boundary ?? 0;
 				next = mergeHistory(previous, next);
-				if (previous.gapBefore && boundary && previous.oldestSequence! < boundary)
-					next.gapBefore = Math.min(previous.gapBefore, boundary);
+				if (previous.gaps?.length && boundary && previous.oldestSequence! < boundary)
+					next.gaps = [...new Set(previous.gaps.map(first => Math.min(first, boundary)))];
 				// A resolution updates the old sequence in place. Refresh retained
 				// gates even when newer queued messages own the entire live page.
 				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
@@ -283,8 +303,34 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 			await prepend();
 		if (same && previous.historyLimited && next.hasMoreBefore && next.oldestSequence === previous.oldestSequence)
 			next.historyLimited = true;
+		// Section conflicts can concern a completed command far behind the
+		// head. Recheck just that row, once, on the ordered conversation read.
+		const stale = changed.current;
+		if (stale && !signal.aborted) {
+			changed.current = undefined;
+			const match = (row: Message | Activity) => row.sequence === stale.sequence && row.bodyRef?.token === stale.token;
+			if (same && stale.instance === scope.instance && stale.branch === identity(next) && stale.sequence < headStart &&
+				(next.messages.some(match) || next.activities.some(match))) {
+				let range: Conversation | undefined;
+				remaining--;
+				try {
+					range = await page(stale.sequence + 1);
+				} catch (error) {
+					if (signal.aborted || error instanceof HostError && [403, 404, 410].includes(error.status)) throw error;
+					// Optional content must not disable the verified live thread.
+				}
+				if (range && range.mobilePage && identity(range) === stale.branch) {
+					function replace<T extends Message | Activity>(rows: T[], fresh: T[]) {
+						return rows.map(row => match(row) ? fresh.find(item => item.sequence === row.sequence &&
+							item.id === row.id && item.revision >= row.revision) ?? row : row);
+					}
+					next.messages = replace(next.messages, range.messages);
+					next.activities = replace(next.activities, range.activities);
+				}
+			}
+		}
 		await refreshQueue(next, same ? previous : undefined, page, remaining, headStart);
-		return retainHistory(next, !!anchor || !!turnId);
+		return retainHistory(next, !!anchor || !!turnId, anchor, turnId);
 	});
 	const restoring = !query.value?.historyLimited && !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
 	const busy = query.value?.controller === "busy" || query.value?.messages.some(m => m.streaming);
@@ -305,11 +351,16 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
-				return current => (current.oldestSequence ?? Infinity) <= cursor ? retainHistory(prependHistory(older, current), true) : current;
+				return current => (current.oldestSequence ?? Infinity) <= cursor ? retainHistory(prependHistory(older, current), true, anchor, turnId) : current;
 			},
 		});
 	}
-	return { ...query, earlier };
+	function refreshEntry(sequence: number, token: string) {
+		if (!query.value) return;
+		changed.current = { instance: scope.instance, branch: identity(query.value), sequence, token };
+		query.refresh();
+	}
+	return { ...query, earlier, refreshEntry };
 }
 
 export function restriction(row: Session) {
