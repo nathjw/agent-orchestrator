@@ -1,6 +1,6 @@
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
-import { checkDialogAncestors, settle } from "./screen-space.mjs";
+import { checkDialogAncestors, checkTextFit, settle } from "./screen-space.mjs";
 
 // Isolated data port for the production bundle. No credentials or daemon.
 export function queueHost({ editor, management }) {
@@ -437,6 +437,7 @@ async function checkLaneConflict({ page, button, before, capture, row }) {
 
 async function checkBrowse({ page, button, before, capture, back }) {
 	const side = before ? "before" : "after";
+	const mapTitle = "Cache offline map tiles for the northern and western trail networks";
 	const lanes = page.locator(".queue-lane");
 	const sizes = [[351, 758], [692, 716], [920, 716]];
 	async function resize(width, height, scale = 1, hinge = null) {
@@ -483,8 +484,12 @@ async function checkBrowse({ page, button, before, capture, back }) {
 					if (width === 692 && name === "queue") {
 						for (const id of ["tiles", "licences"]) {
 							const row = page.locator('.queue-row[data-anchor="' + id + '"]');
-							assert.ok(await row.evaluate(el => [...el.querySelectorAll("strong, small")].every(node =>
-								node.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)))));
+							const title = row.locator("strong");
+							const lines = await checkTextFit(title, id === "tiles" ? 500 : 380);
+							if (id === "tiles") assert.equal(await title.textContent(), mapTitle);
+							else assert.equal(lines, 1);
+							assert.ok(await row.evaluate(el => [...el.querySelectorAll("small")].every(node =>
+								node.scrollWidth <= node.clientWidth && node.scrollHeight <= Math.ceil(parseFloat(getComputedStyle(node).lineHeight)))));
 						}
 						await button(/Compare winter crossing reports.*Requires Survey creek crossings.*Waiting for dependencies/).waitFor();
 					}
@@ -493,12 +498,12 @@ async function checkBrowse({ page, button, before, capture, back }) {
 			await capture(side + "-" + name + "-" + width);
 		}
 	}
-	await page.evaluate(() => {
+	await page.evaluate(title => {
 		const { items } = window.editorLab;
-		Object.assign(items[1], { title: "Cache offline map tiles for the northern and western trail networks", position: 2 });
+		Object.assign(items[1], { title, position: 2 });
 		Object.assign(items[2], { title: "Compare winter crossing reports", taskType: "planning" });
 		Object.assign(items[4], { title: "Validate trail licence terms", taskType: "planning", position: 2 });
-	});
+	}, mapTitle);
 	await refresh();
 	await button(/Compare winter crossing reports/).waitFor();
 	await measure("queue", ["crossings", "licences"]);

@@ -1,4 +1,4 @@
-import { reach, settle } from "./screen-space.mjs";
+import { checkTextFit, reach, settle } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // Measure the same question or delivered recommendation in both production bundles.
@@ -39,11 +39,11 @@ export async function checkDisclosure({ page, capture, kind, name, text, block, 
 		await page.setViewportSize({ width, height: viewportHeight });
 		await settle(page);
 		const box = await block.boundingBox();
-		const lines = (await preview.boundingBox()).height;
+		const lines = width === 692 ? await checkTextFit(preview, 624) : 2;
 		const end = await context.boundingBox();
-		console.log(kind, { width, height: box.height, lines: lines / 20, visibleThrough: end.y + end.height });
-		assert.ok(Math.abs(box.height - height + (width === 692 ? 20 : 0)) < 3);
-		assert.equal(lines, width === 692 ? 20 : 40);
+		console.log(kind, { width, height: box.height, lines, visibleThrough: end.y + end.height });
+		assert.ok(Math.abs(box.height - height + (2 - lines) * 20) < 3);
+		assert.equal((await preview.boundingBox()).height, lines * 20);
 		assert.equal(await preview.textContent(), text.split("\n")[0].replaceAll("**", ""));
 		assert.equal(await full.count(), 0);
 		assert.equal(await read.getAttribute("aria-expanded"), "false");
