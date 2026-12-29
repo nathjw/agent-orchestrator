@@ -1901,3 +1901,18 @@ it("uses project task order on refresh and keeps genuine decisions above a resol
 	expect(screen.getByRole("heading", { name: "Active 4" })).toBeVisible();
 	home.client.close();
 });
+
+it.each([
+	{ active: { value: 1 }, onHold: 0, completed: 0 },
+	{ active: 8, onHold: -1, completed: 0 },
+	{ active: 8, onHold: 0, completed: 1.5 },
+	{ active: 8, onHold: 0 },
+])("keeps the loaded rows usable when task counts are malformed %j", async taskCounts => {
+	const { client, view, respond } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	await respond("listSessions", { sessions: [task], taskCounts });
+	expect(screen.getByRole("heading", { name: "Active 1" })).toBeVisible();
+	expect(button(/Site plan/)).toBeVisible();
+	client.close();
+});

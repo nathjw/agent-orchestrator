@@ -271,7 +271,11 @@ export async function sessions(client: PairedClient, signal: AbortSignal, projec
 	do {
 		const { body } = await client.read("listSessions", { project, active: !history, kind: orchestrator ? "orchestrator" : "worker",
 			limit: orchestrator ? 1 : 40, cursor, ...(tasks && { sort: "tasks" }) }, signal);
-		if (!count && tasks) counts = body.taskCounts;
+		if (!count && tasks) {
+			const totals = body.taskCounts;
+			counts = totals && [totals.active, totals.onHold, totals.completed].every(n => Number.isSafeInteger(n) && n >= 0)
+				? totals : undefined;
+		}
 		if (!Array.isArray(body.sessions) || !body.sessions.every(valid)) throw new HostError("listSessions");
 		for (const row of body.sessions) {
 			if ((row.projectId ?? "") !== project || row.taskParentId || archived(row) !== history ||
