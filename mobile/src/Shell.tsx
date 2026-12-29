@@ -5,7 +5,7 @@ import logo from "../../frontend/assets/ao-logo.svg";
 import { hasChatPin } from "./discovery";
 import { Frame, HeaderScope, connection } from "./Header";
 import type { DeletedItem } from "./queueActions";
-import { useQueueFocus } from "./useQueue";
+import { useQueueFocus, useQueueNotice } from "./useQueue";
 import { useBack } from "./Surface";
 import { useLeaveGuard, useView } from "./Workspace";
 import { useWindow } from "./window";
@@ -169,14 +169,8 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 	}
 	useBack(back);
 	const [notice, announce] = useState<string>();
-	// The acknowledgement belongs to this visit only. Never checkpoint it.
-	const [deletedRoute, showDeletion] = useState<Route>();
-	const deleted = !!deletedRoute && route === deletedRoute && !chooser;
-	useLayoutEffect(() => {
-		if (!deleted) { showDeletion(undefined); return; }
-		const timer = setTimeout(() => showDeletion(undefined), 3400);
-		return () => clearTimeout(timer);
-	}, [deleted]);
+	const { notice: receipt, showDeletion } = useQueueNotice(chooser ? undefined : route);
+	const deleted = receipt?.change.kind === "remove";
 	useLayoutEffect(() => {
 		if (!notice) return;
 		const timer = setTimeout(() => announce(undefined), 3000);
@@ -206,7 +200,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 			setEditing(false);
 			const destination: Route = { page: "Queue" };
 			announce(undefined);
-			showDeletion(destination);
+			showDeletion(destination, item);
 			save([...remaining, destination]);
 		},
 		finished: (instance, archived) => {
@@ -361,7 +355,9 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		more={!chooser && canList && <button className="ghost" onClick={() => collapse(!collapsed)}>
 			<PanelLeft />{collapsed ? "Show list" : "Hide list"}</button>}>
 		<div className="workspace">
-			{deleted && <div className="queue-notice" role="status"><CircleCheck />Work item deleted</div>}
+			{receipt && <div className="queue-notice-area" style={dual && !size.horizontal ? size.safe : undefined}>
+				<div className="queue-notice" role="status"><CircleCheck aria-hidden />{receipt.message}</div>
+			</div>}
 			{notice && <div className="task-notice" role="status" style={size.safe}><span>{notice}</span></div>}
 			<span className="inbox-announce" aria-live="polite" aria-atomic="true">{announcement}</span>
 			{/* Keep the split grid aligned with the physical hinge. */}

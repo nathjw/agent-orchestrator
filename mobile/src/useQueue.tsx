@@ -3,8 +3,17 @@ import { useLive, useWriteState } from "./discovery";
 import type { PairedClient } from "./client";
 import { useView } from "./Workspace";
 import { queueState, readQueue, type Item, type Lane, type Summary } from "./queue";
-import { applyChange, type Outcome, type QueueChange, type RemoveItem } from "./queueActions";
-import type { Detail } from "./Shell";
+import { applyChange, type DeletedItem, type Outcome, type QueueChange, type RemoveItem } from "./queueActions";
+import { matchesQueue, type Receipt } from "./queueNotice";
+import type { Detail, Route } from "./Shell";
+
+interface Notice extends Receipt {
+	route: Route;
+	client: PairedClient;
+	continuity: number;
+	expires: number;
+}
+const noticeDuration = 3400;
 
 type ItemTarget = Extract<Detail, { kind: "item" }>;
 interface Removal {
@@ -16,6 +25,8 @@ interface Removal {
 
 function useProjectQueue(project: string, client?: PairedClient) {
 	const [result, setResult] = useState<Outcome & { item?: Pick<Item, "id" | "createdAt"> }>();
+	const [notice, setNotice] = useState<Notice>();
+	const visit = useRef<{ route: Route }>(undefined);
 	const [busy, setBusy] = useState(false);
 	const [transition, setTransition] = useState<string>();
 	const [removal, setRemoval] = useState<Removal>();
@@ -42,7 +53,23 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	// A pull or passive read shares this signal. Losing the last reader
 	// aborts it even if the paired client stays connected.
 	const confirmed = current && query.value?.epoch === epoch && !query.value.subscription.aborted;
-	const ready = useWriteState(client) === "ready" && !incompatible && current;
+	const connected = useWriteState(client) === "ready";
+	const ready = connected && !incompatible && current;
+	const invalid = notice && (!connected || notice.client !== client || notice.continuity !== client.continuity ||
+		!!query.error || !!view && !matchesQueue(notice, view, reconciled));
+	useLayoutEffect(() => {
+		if (!notice) return;
+		const expire = () => setNotice(current => current === notice ? undefined : current);
+		const remaining = notice.expires - Date.now();
+		if (invalid || remaining <= 0) { expire(); return; }
+		const timer = setTimeout(expire, remaining);
+		const resume = () => { if (Date.now() >= notice.expires) expire(); };
+		document.addEventListener("visibilitychange", resume);
+		return () => {
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", resume);
+		};
+	}, [notice, invalid]);
 	useEffect(() => () => lock.current?.abort(), []);
 	function refresh() {
 		advance(n => n + 1);
@@ -54,6 +81,9 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	async function submit(change: QueueChange) {
 		if (!ready || !client || lock.current) return;
 		const controller = new AbortController();
+		const origin = visit.current;
+		const continuity = client.continuity;
+		setNotice(undefined);
 		lock.current = controller;
 		setBusy(true);
 		setRemoved(undefined);
@@ -65,9 +95,12 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		if ("item" in change) {
 			const { id, createdAt } = change.item;
 			if (outcome.removed) setRemoved(outcome.removed);
-			else setResult({ ...outcome, item: { id, createdAt } });
+			else if (!outcome.ok) setResult({ ...outcome, item: { id, createdAt } });
 			client.invalidate();
-		} else if (change.kind !== "toggle" || !outcome.ok) setResult(outcome);
+		} else if (!outcome.ok) setResult(outcome);
+		if (outcome.ok && change.kind !== "toggle" && change.kind !== "remove" && origin && origin === visit.current)
+			setNotice({ route: origin.route, client, continuity, change, message: outcome.message,
+				destination: outcome.createdLane ?? outcome.movedTo, expires: Date.now() + noticeDuration });
 		if (!outcome.ok) setTransition(undefined);
 		if (outcome.unsupported) setMissing(client);
 		// Never repeat an uncertain request. Only a subsequent successful
@@ -107,8 +140,9 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		setRemoved(undefined);
 	}, [current]);
 	const switching = (busy || !reconciled && !query.error) ? transition : undefined;
-	return { count, switching, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, remove, removal, result, busy, incompatible,
-		clear: () => { if (!incompatible) setResult(undefined); } };
+	return { visit, notice: invalid ? undefined : notice, setNotice, count, switching, epoch, mutation, project, client,
+		query, view, state, ready, confirmed, refresh, afterWrite, submit, remove, removal, result, busy, incompatible,
+		clear: () => { setNotice(undefined); if (!incompatible) setResult(undefined); } };
 }
 
 const Context = createContext<ReturnType<typeof useProjectQueue> | undefined>(undefined);
@@ -133,6 +167,25 @@ export function useQueue(subscribe = false) {
 		return () => count(n => n - 1);
 	}, [count, subscribe]);
 	return queue;
+}
+
+// A Back navigation can reuse the exact Route object. Give each visit
+// a fresh identity, independent of sheets, folds and passive refreshes.
+export function useQueueNotice(route?: Route) {
+	const { visit, notice, setNotice, client } = useQueue() ?? {};
+	useLayoutEffect(() => {
+		if (!visit || !route) return;
+		visit.current = { route };
+		return () => { visit.current = undefined; };
+	}, [visit, route, client]);
+	useLayoutEffect(() => {
+		if (notice && notice.route !== route) setNotice?.(undefined);
+	}, [notice, route, setNotice]);
+	function showDeletion(destination: Route, item: DeletedItem) {
+		if (client) setNotice?.({ route: destination, client, continuity: client.continuity, expires: Date.now() + noticeDuration,
+			change: { kind: "remove", item }, message: "Work item deleted" });
+	}
+	return { notice: notice?.route === route ? notice : undefined, showDeletion };
 }
 
 export function useQueueFocus(project: string) {

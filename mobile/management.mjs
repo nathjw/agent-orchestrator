@@ -101,7 +101,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await more("Retry");
 	await dialog("Retry this operation?").getByText(/continue shutdown/).waitFor();
 	await confirm("Retry this operation?", "Retry");
-	await status(/Retry requested/);
+	await page.getByText("Retry requested", { exact: true }).waitFor();
 	assert.deepEqual(await page.evaluate(() => window.editorLab.actions.map(a => [a.op, a.body.revision])),
 		[["cancelWorkQueueItem", 3], ["retryWorkQueueItem", 4]]);
 	await page.evaluate(() => {
@@ -272,6 +272,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await field("Place before").selectOption("labels");
 		await tap("Move item");
 		await button(/^Choose view · Work item · Research · Revision/).waitFor();
+		await page.getByText("Item moved", { exact: true }).waitFor();
 		await back();
 		await capture("moved-" + layout);
 		assert.ok(await row("contrast").evaluate(el => el === document.activeElement));
@@ -541,7 +542,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await button("More").tap();
 	await button("Cancel follow-up").tap();
 	await page.getByRole("dialog", { name: "Cancel follow-up?" }).getByRole("button", { name: "Cancel follow-up", exact: true }).tap();
-	await detail.getByText(/Cancellation requested/).waitFor();
+	await page.getByText("Cancellation requested", { exact: true }).waitFor();
 	await button(/^Choose view · Work item .*Revision 4/).waitFor();
 	await detail.locator('[data-anchor="title"]').getByText("Completed", { exact: true }).waitFor();
 	await button("More").tap();

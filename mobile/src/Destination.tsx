@@ -9,6 +9,7 @@ import { PortalSheets, Sheet, sheetPortal } from "./Surface";
 import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, readItem, readQueue, type Queue } from "./queue";
+import { matchesItem } from "./queueNotice";
 import type { RemoveItem } from "./queueActions";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
@@ -59,6 +60,11 @@ function QueueItem({ target, nav, ...context }: Context & { nav: Navigation; tar
 	// Keep the reviewed copy read-only until this route's exact request settles.
 	const removal = queue?.removal;
 	const observed = query.value?.item;
+	const receipt = queue?.notice;
+	useLayoutEffect(() => {
+		if (receipt && observed !== undefined && !matchesItem(receipt, observed, verified))
+			queue?.setNotice(undefined);
+	}, [receipt, verified, observed, queue?.setNotice]);
 	const pending = removal && removal.client === client && removal.target === target ? removal.item : undefined;
 	const latest = observed === null && pending ? pending : observed;
 	useLayoutEffect(() => {

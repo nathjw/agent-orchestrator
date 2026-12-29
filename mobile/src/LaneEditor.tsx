@@ -24,7 +24,7 @@ export function QueueFeedback() {
 	const { busy, switching, result } = useQueue()!;
 	if (switching) return null;
 	if (busy) return <p role="status">Checking with host…</p>;
-	return result && <p role={result.ok ? "status" : "alert"}>{result.message}</p>;
+	return result && <p role="alert">{result.message}</p>;
 }
 
 export function LaneSheets({ created }: { created: (lane: Lane) => void }) {

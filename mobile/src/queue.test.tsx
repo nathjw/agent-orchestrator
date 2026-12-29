@@ -1159,3 +1159,151 @@ it.each(["stop", "task", "signal", "partial", "failure"])("withholds All tasks u
 	expect(screen.queryByText("You’re all caught up")).toBeNull();
 	client.close();
 });
+
+const receipt = () => document.querySelector(".queue-notice");
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+async function changeAdmission({ reply, snapshot }: ReturnType<typeof fixture>) {
+	const current = snapshot.lanes[0];
+	fireEvent.click(button("Field lane options"));
+	fireEvent.click(button("Edit lane"));
+	const submit = button(current.paused ? "Resume lane" : "Pause lane");
+	act(() => { fireEvent.click(submit); fireEvent.click(submit); });
+	await reply();
+	expect(receipt()).toBeNull();
+	current.paused = !current.paused;
+	await reply({ ok: true });
+	await reply();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(receipt()).toHaveTextContent(current.paused ? /^Lane paused$/ : /^Lane resumed$/);
+}
+
+it("expires only the latest acknowledgement across refresh, resize and a second write", async () => {
+	vi.useFakeTimers();
+	try {
+		const queue = fixture();
+		queue.snapshot.items = [];
+		await queue.reply();
+		await changeAdmission(queue);
+		await advance(1800);
+		await changeAdmission(queue);
+		const notice = receipt();
+		expect(notice).toHaveAttribute("role", "status");
+		const focus = button("Field lane options");
+		focus.focus();
+		act(() => queue.client.invalidate());
+		await advance(600);
+		await queue.reply(queue.snapshot, 200, "getProjectWorkQueue");
+		fireEvent(window, new Event("resize"));
+		fireEvent(document, new Event("visibilitychange"));
+		await advance(2799);
+		expect(receipt()).toBe(notice);
+		await advance(1);
+		expect(receipt()).toBeNull();
+		expect(focus).toHaveFocus();
+		expect(queue.writes).toHaveLength(2);
+	} finally { vi.useRealTimers(); }
+});
+
+it.each(["resume", "replacement", "disconnect", "project chooser", "detail"])(
+	"retires the local pause on %s without reviving it on return", async reason => {
+		const queue = fixture();
+		const { snapshot, reply, client } = queue;
+		snapshot.lanes[0].maxConcurrency = 2;
+		snapshot.items.push({ ...active, title: "Survey", parallelisable: true });
+		await reply();
+		await changeAdmission(queue);
+		expect(button(/Collect samples/)).toHaveTextContent("Lane paused");
+		if (reason === "disconnect") {
+			act(() => client.loseContinuity());
+			expect(receipt()).toBeNull();
+			act(() => { client.reconciled(client.continuity); });
+		} else if (reason === "project chooser" || reason === "detail") {
+			if (reason === "detail") fireEvent.click(button(/Collect samples/));
+			else menu("Projects & hosts");
+			expect(receipt()).toBeNull();
+			header(reason === "detail" ? "Back to lanes" : "Back");
+		} else {
+			if (reason === "replacement") snapshot.lanes[0].createdAt = "tomorrow";
+			else snapshot.lanes[0].paused = false;
+			pull("queue");
+			await reply();
+			if (reason === "resume") {
+				expect(button("Focus Field")).toHaveTextContent("1/2 active");
+				expect(button(/Collect samples/)).toHaveTextContent("Awaiting host admission");
+			}
+		}
+		expect(receipt()).toBeNull();
+		snapshot.lanes[0] = { ...lane, paused: true };
+		pull("queue");
+		await reply(snapshot, 200, "getProjectWorkQueue");
+		expect(receipt()).toBeNull();
+		expect(queue.writes).toHaveLength(1);
+	});
+
+it.each(["detail", "list", "late", "malformed", "lost"])(
+	"accepts only the reviewed draft receipt on the initiating visit (%s)", async scenario => {
+		vi.useFakeTimers();
+		try {
+			const { calls, snapshot, reply } = fixture();
+			const item = { ...row, prompt: "Check the track" };
+			const draft = { ...item, draft: true, revision: 5 };
+			await reply();
+			fireEvent.click(button(/Collect samples/));
+			await reply({ item });
+			more("Return to draft");
+			fireEvent.click(button("Return to draft"));
+			await reply({ item });
+			await reply();
+			expect(calls.at(-1)).toBe("returnWorkQueueDraft");
+			if (scenario === "late") {
+				header("Back to lanes");
+				fireEvent.click(button(/Collect samples/));
+			}
+			const failed = scenario === "malformed" || scenario === "lost";
+			await reply({ item: scenario === "malformed" ? { ...draft, createdAt: "tomorrow" } : draft },
+				scenario === "lost" ? 504 : 200, "returnWorkQueueDraft");
+			snapshot.items = [draft];
+			await reply(snapshot, 200, "getProjectWorkQueue");
+			await reply({ item: draft }, 200, "getWorkQueueItem");
+			const detail = within(screen.getByRole("region", { name: "Work item" }));
+			expect(detail.getByText("Draft")).toBeVisible();
+			if (failed) {
+				expect(receipt()).toBeNull();
+				await advance(4000);
+				expect(detail.getByRole("alert")).toHaveTextContent("could not be confirmed");
+				expect(button("Dismiss result")).toBeEnabled();
+			} else if (scenario !== "late") {
+				expect(screen.getByText("Returned to draft")).toBe(receipt());
+				expect(document.querySelector(".item-feedback")).toBeNull();
+				pull("item");
+				if (scenario === "detail") await reply({ item: { ...item, revision: 6 } }, 200, "getWorkQueueItem");
+				else await reply({ ...snapshot, items: [{ ...draft, createdAt: "tomorrow" }] }, 200, "getProjectWorkQueue");
+			}
+			expect(receipt()).toBeNull();
+			expect(calls.filter(c => c === "returnWorkQueueDraft")).toHaveLength(1);
+		} finally { vi.useRealTimers(); }
+	});
+
+it("expires a confirmed pause without releasing the outstanding verification lock", async () => {
+	vi.useFakeTimers();
+	try {
+		const { writes, reply, snapshot } = fixture();
+		await reply();
+		fireEvent.click(button("Field lane options"));
+		fireEvent.click(button("Edit lane"));
+		fireEvent.click(button("Pause lane"));
+		await reply();
+		await reply({ ok: true });
+		expect(receipt()).toHaveTextContent("Lane paused");
+		await advance(3500);
+		expect(receipt()).toBeNull();
+		header("More");
+		expect(button("Stop queue")).toBeDisabled();
+		snapshot.lanes[0].paused = true;
+		await reply(snapshot, 200, "getProjectWorkQueue");
+		expect(button("Stop queue")).toBeEnabled();
+		expect(receipt()).toBeNull();
+		expect(writes).toHaveLength(1);
+	} finally { vi.useRealTimers(); }
+});
