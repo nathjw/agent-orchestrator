@@ -12,7 +12,7 @@ import { readLifecycle } from "./taskState";
 import { useCommitView, useTaskDraft, useView } from "./Workspace";
 
 const copy = {
-	complete: ["Mark task complete?", "Accept this work and move the task to Completed. You can still read the conversation and results.", "Mark complete"],
+	complete: ["Mark task complete?", "Accept this work, stop the team and move the task to Completed. You can still read the conversation and results.", "Mark complete"],
 	archive: ["Archive completed task?", "Remove this task from Completed. Its history and artifacts stay in the archive.", "Archive task"],
 	stop: ["Stop and archive task?", "This stops any running agents and archives the task without marking it complete. History and artifacts are kept.", "Stop and archive"],
 };
@@ -60,11 +60,16 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 	const scope = { project, instance: instance(lead), form: "task-finish" };
 	const [receipt, save] = useView<Receipt | undefined>(scope, "receipt", undefined);
 	const commit = useCommitView<Receipt>(scope, "receipt");
-	const [intent, set] = useState<Intent>();
-	const [pending, setPending] = useState(false);
+	const [sheet, setSheet] = useState<Intent>();
+	const [submitted, setSubmitted] = useState<Intent>();
+	const intent = submitted ?? sheet;
+	const pending = !!submitted;
 	const [error, report] = useState("");
 	const [missing, disable] = useState<{ client: PairedClient; action: Finish }>();
 	const active = useRef<AbortController | undefined>(undefined);
+	// Only the originating visit may navigate on settlement. Its callback also
+	// checks that the history has not changed since dispatch.
+	const origin = useRef<{ id: string; finished: Navigation["finished"] } | undefined>(undefined);
 	useLayoutEffect(() => () => active.current?.abort(), []);
 	const agents = context?.agents ?? [];
 	const draft = useTaskDraft(project, [scope.instance, ...agents.map(instance)]);
@@ -79,8 +84,8 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 	const key = intent && !mismatch && verified && verified.key === intent.key ? intent.key : undefined;
 	const guardReview = useTaskReview(client, project, key);
 	function close() {
-		set(undefined);
-		review(false);
+		setSheet(undefined);
+		if (!active.current) review(false);
 	}
 	useLayoutEffect(() => {
 		if (!intent || pending) return;
@@ -89,7 +94,7 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 			report(intent.action === "archive" && lead.taskLifecycle === "open" ?
 				"Task reopened. Nothing archived. Review the active task." :
 				verified?.block ?? (check.error ? problem(check.error, false, intent.action) : changed));
-		} else if (verified?.key && !intent.key) set({ ...intent, key: verified.key });
+		} else if (verified?.key && !intent.key) setSheet({ ...intent, key: verified.key });
 	}, [mismatch, check.error, verified, pending, intent]);
 
 	// Only a read started after the attempt can settle it. A missing task,
@@ -99,14 +104,12 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 	const current = result.verified ? result.value?.task : undefined;
 	const settled = current && !current.operation && !result.value?.lead.taskOperationId;
 	useEffect(() => {
-		if (!settled || !receipt || !context || !current) return;
+		if (!settled || !receipt || !current) return;
 		const same = current.epoch === receipt.epoch;
-		if (same && current.lifecycle === "archived" && receipt.action !== "complete") {
+		const archive = receipt.action !== "complete";
+		if (same && current.lifecycle === (archive ? "archived" : "completed")) {
 			save(undefined);
-			context.nav.finished(scope.instance, true);
-		} else if (same && current.lifecycle === "completed" && receipt.action === "complete") {
-			save(undefined);
-			context.nav.finished(scope.instance, false);
+			if (origin.current?.id === receipt.requestId) origin.current.finished(scope.instance, archive);
 		} else if (!same || current.revision !== receipt.revision) {
 			save(undefined);
 			report(changed);
@@ -117,11 +120,11 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 		if (!available || busy || !base || active.current) return;
 		report("");
 		review(true);
-		set({ client, continuity: client.continuity, action, base, name: title(lead), id: crypto.randomUUID() });
+		setSheet({ client, continuity: client.continuity, action, base, name: title(lead), id: crypto.randomUUID() });
 	}
 
 	async function submit() {
-		if (!intent || !key || !client || !data || busy || active.current) return;
+		if (!intent || !key || !client || !data || !context || busy || active.current) return;
 		const { action } = intent;
 		const { epoch, revision } = data.task;
 		const sessionId = lead.id;
@@ -130,8 +133,11 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 		const controller = active.current = new AbortController();
 		const { signal } = controller;
 		let sent = false;
-		const dispatched = () => { sent = true; };
-		setPending(true);
+		const dispatched = () => {
+			sent = true;
+			origin.current = { id: attempt.requestId, finished: context.nav.finished };
+		};
+		setSubmitted(intent);
 		report("");
 		try {
 			await commit(attempt, signal);
@@ -161,10 +167,10 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 			if (!sent) save(receipt);
 			active.current = undefined;
 			close();
-			setPending(false);
+			setSubmitted(undefined);
 			result.afterAttempt();
 			refresh();
-			context?.refresh();
+			context.refresh();
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
@@ -196,15 +202,15 @@ export function useTaskFinish({ client, lead, data, context, ready, review, refr
 			</>}
 			{error && <p role="alert">{error} <button className="ghost" onClick={() => report("")}>Dismiss</button></p>}
 		</TaskFeedback>
-		{intent && sheetPortal(<Sheet small title={copy[intent.action][0]} close={close} actions={<>
+		{sheet && sheetPortal(<Sheet small title={copy[sheet.action][0]} close={close} actions={<>
 			<button className="secondary" onClick={close}>{pending ? "Close" : "Cancel"}</button>
-			<button className={intent.action === "stop" ? "stop-task" : undefined} disabled={!key || busy} onClick={submit}>
-				{intent.action === "complete" ? <CircleCheck /> : <Archive />}{copy[intent.action][2]}</button>
+			<button className={sheet.action === "stop" ? "stop-task" : undefined} disabled={!key || busy} onClick={submit}>
+				{sheet.action === "complete" ? <CircleCheck /> : <Archive />}{copy[sheet.action][2]}</button>
 		</>}>
 			<section className="finish-task">
-				<strong>{intent.name}</strong>
-				<p>{copy[intent.action][1]}</p>
-				{draft && <p>Unsent replies stay on this phone. Open Tasks → {intent.action === "complete" ? "Completed" : "Archived"} → Chat to view the phone copy.</p>}
+				<strong>{sheet.name}</strong>
+				<p>{copy[sheet.action][1]}</p>
+				{draft && <p>Unsent replies stay on this phone. Open Tasks → {sheet.action === "complete" ? "Completed" : "Archived"} → Chat to view the phone copy.</p>}
 				{pending ? <p role="status">Waiting for the host. Closing won’t withdraw the request.</p> :
 					!key && <p role="status">Checking task state…</p>}
 			</section>

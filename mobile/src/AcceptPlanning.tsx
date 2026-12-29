@@ -25,8 +25,10 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 	const [receipt, save] = useView<Receipt | undefined>(scope, "receipt", undefined);
 	const commit = useCommitView<Receipt>(scope, "receipt");
 	const retry = receipt?.epoch === task.epoch && receipt.revision === task.revision ? receipt : undefined;
-	const [confirmation, show] = useState<{ client: PairedClient; key: string; continuity: number; id: string }>();
-	const [pending, setPending] = useState(false);
+	const [sheet, show] = useState<{ client: PairedClient; key: string; continuity: number; id: string }>();
+	const [submitted, setSubmitted] = useState<typeof sheet>();
+	const confirmation = submitted ?? sheet;
+	const pending = !!submitted;
 	const [error, report] = useState("");
 	const [unsupported, disable] = useState<PairedClient>();
 	const active = useRef<AbortController | null>(null);
@@ -62,7 +64,7 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 		const controller = new AbortController();
 		const { signal } = controller;
 		active.current = controller;
-		setPending(true);
+		setSubmitted(confirmation);
 		report("");
 		const attempt = retry ?? { epoch: task.epoch, revision: task.revision, requestId: crypto.randomUUID() };
 		let saved = false;
@@ -125,7 +127,7 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 			if (saved && !sent) save(receipt);
 			show(undefined);
 			active.current = null;
-			setPending(false);
+			setSubmitted(undefined);
 			if (!client.signal.aborted) { client.invalidate(); refresh(); budget.refresh(); }
 		}
 	}
@@ -141,7 +143,7 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 			<HeaderOptions more><button className="ghost" disabled={!enabled} onClick={() => client && show({ client, key, continuity: client.continuity, id: crypto.randomUUID() })}>
 			<CircleCheck />{retry ? "Review acceptance again" : "Review acceptance"}</button></HeaderOptions>
 		</>}
-		{confirmation && sheetPortal(<Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
+		{sheet && sheetPortal(<Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
 			<button className="secondary" onClick={() => show(undefined)}>{pending ? "Close" : "Cancel"}</button>
 			<button disabled={!enabled || !reviewed} onClick={submit}>{pending ? "Checking…" : "Accept result"}</button>
 		</>}>

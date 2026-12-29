@@ -29,7 +29,7 @@ export function finishHost() {
 				return send({ queue: { projectId: "lab-0", revision: 1, running: true },
 					lanes: [{ id: "survey", projectId: "lab-0", maxConcurrency: 1, name: "Survey", paused: false }],
 					items: [{ id: "work", laneId: "survey", leadSessionId: sessionId, projectId: "lab-0",
-						createdAt: lead.createdAt, revision: 1, state: "in_progress", phase: "running" }] });
+						createdAt: lead.createdAt, revision: 1, state: "in_progress", phase: "running", ...lab.owner }] });
 
 			case "getSessionConversation": {
 				const body = window.teamReply(op, args, lead);
@@ -113,6 +113,7 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await back();
 	await choose("Mark complete");
 	await heading("Mark task complete?").waitFor();
+	await dialog.getByText(/stop the team/).waitFor();
 	await record("finish");
 	await button("Cancel").tap();
 	await choose("Archive task");
@@ -217,6 +218,46 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	const attempts = await writes();
 	assert.equal(attempts.length, 2);
 	assert.deepEqual(attempts[0], attempts[1]);
+	for (const leave of [false, true]) {
+		await start();
+		if (leave) await field.fill("Read this after reconnecting");
+		await choose("Archive task");
+		await page.evaluate(() => window.holdNext("killSession"));
+		await button("Stop and archive").tap();
+		await page.waitForFunction(() => window.held.has("killSession"));
+		await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
+		await button("Check task state").waitFor();
+		assert.equal(await page.getByText("Task archived").count(), 0);
+		if (leave) await back();
+		await page.evaluate(() => {
+			delete sessionStorage.offline;
+			window.savedGeneration = "e".repeat(36);
+			window.dispatchEvent(new Event("ao-network"));
+		});
+		if (leave) {
+			await button(/^Choose view/).tap();
+			await button("Archived").tap();
+			await button(/Survey creek crossings/).tap();
+			await page.getByText(/Waypoint 12/).waitFor();
+			await button("Check task state").waitFor({ state: "hidden" });
+			await settle(page);
+			await button(/View phone copy/).tap();
+			assert.equal(await page.getByLabel("Select to copy").inputValue(), "Read this after reconnecting");
+			assert.equal(await page.getByText("Task archived").count(), 0);
+		} else await page.getByText("Task archived").waitFor();
+		await page.evaluate(() => window.held.get("killSession")());
+		assert.equal((await writes()).length, 1);
+	}
+	await start();
+	await choose("Mark complete");
+	await page.evaluate(() => window.holdNext("getTaskWorkflow"));
+	await confirm.tap();
+	await page.waitForFunction(() => window.held.has("getTaskWorkflow"));
+	await back();
+	await dialog.waitFor({ state: "hidden" });
+	await page.evaluate(() => window.held.get("getTaskWorkflow")());
+	await page.getByText("Task marked complete").waitFor();
+	assert.deepEqual((await writes()).map(w => w.op), ["applyTaskCommand"]);
 	await start();
 	await page.evaluate(() => { window.finish.lead = { queueOwned: true }; window.ordered("lab-0"); });
 	await more();
@@ -224,6 +265,24 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	assert.ok(await button(/^Mark complete/).isDisabled());
 	assert.ok(await button(/^Archive task/).isDisabled());
 	await back();
+	await page.evaluate(() => {
+		window.finish.owner = { state: "completed", outcome: "completed", phase: "completed", canCancelFollowup: true };
+		Object.assign(window.finish.lead, { status: "working", activity: { state: "active" } });
+		window.ordered("lab-0");
+	});
+	await more();
+	await button(/View queue item/).waitFor();
+	assert.ok(await button(/^Archive task.*Open the queue item/).isDisabled());
+	await back();
+	await page.evaluate(() => { window.finish.owner.canCancelFollowup = false; window.ordered("lab-0"); });
+	await more();
+	await button(/View queue item/).waitFor();
+	await button("Archive task").tap();
+	await button("Stop and archive").tap({ trial: true });
+	await page.evaluate(() => window.finish.owner.canCancelFollowup = true);
+	await button("Stop and archive").tap();
+	await page.getByText(/Open the queue item/).first().waitFor();
+	assert.deepEqual(await writes(), []);
 	await page.evaluate(() => { window.finish.lead = {}; window.finish.child = { status: "working" }; window.ordered("lab-0"); });
 	await more();
 	await dialog.getByText(/Wait for the task agent/).waitFor();
@@ -244,22 +303,6 @@ export async function checkFinish({ page, button, before, capture, metrics, back
 	await confirm.tap();
 	await page.getByText(/Resolve the pending question/).first().waitFor();
 	assert.deepEqual(await writes(), []);
-	await start();
-	await choose("Archive task");
-	await page.evaluate(() => window.holdNext("killSession"));
-	await button("Stop and archive").tap();
-	await page.waitForFunction(() => window.held.has("killSession"));
-	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
-	await button("Check task state").waitFor();
-	assert.equal(await page.getByText("Task archived").count(), 0);
-	await page.evaluate(() => {
-		delete sessionStorage.offline;
-		window.savedGeneration = "e".repeat(36);
-		window.dispatchEvent(new Event("ao-network"));
-	});
-	await page.getByText("Task archived").waitFor();
-	await page.evaluate(() => window.held.get("killSession")());
-	assert.equal((await writes()).length, 1);
 	await start();
 	await button("Menu").tap();
 	await button("Settings").tap();

@@ -67,7 +67,7 @@ export function finishBlock(action: Finish, data: Controls, agents: Session[], o
 		"Retry the interrupted task operation on Desktop." : "Wait for the task operation to finish. Check Details.";
 	if (stopped(budget) || group?.value.reached || group?.value.resumeRequired || group?.value.pendingStops)
 		return "Review task and group cost limits on Desktop.";
-	if (owner && owner.state !== "completed" || lead.interactionState === "queue_hold")
+	if (owner && (owner.state !== "completed" || owner.canCancelFollowup) || lead.interactionState === "queue_hold")
 		return "Open the queue item to manage this work.";
 	if (action === "complete" && (task.executor === "engine" && !task.workflowRun ||
 		task.waitReason === "Implementation workflow pending")) return "Wait for the host to attach the workflow.";

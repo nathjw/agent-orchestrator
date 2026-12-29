@@ -41,6 +41,17 @@ it.each(["archive", "complete", "stop"] as const)("requires a verified root, tea
 		expect((await inspect(action, patch)).block).toBeTruthy();
 });
 
+it("keeps a live follow-up under queue control even after the item completes", async () => {
+	const item = { ...owner, state: "completed", outcome: "completed" };
+	const lead = { queueOwned: true, status: "working", activity: { state: "active" } };
+	expect((await inspect("stop", { lead, items: [item] })).key).toBeTruthy();
+	for (const action of ["stop", "complete", "archive"] as const) {
+		const result = await inspect(action, { lead, items: [{ ...item, canCancelFollowup: true }] });
+		expect(result.block).toMatch(/queue item/);
+		expect(result.key).toBeUndefined();
+	}
+});
+
 it("reserves acceptance for settled work and directs Planning to evidence", async () => {
 	for (const patch of [{ lead: { activity: { state: "unknown" } } }, { member: { status: "working" } },
 		{ member: { activity: { state: "waiting_input" } } }, { chat: { turns: [{ id: "one", state: "queued" }] } },

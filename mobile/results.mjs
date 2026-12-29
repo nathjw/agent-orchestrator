@@ -424,7 +424,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	});
 	await pull(page, "results");
 	await menuAction(accept);
+	await page.evaluate(() => window.holdNext("previewVersion"));
 	await confirm.click();
+	await page.waitForFunction(() => window.held.has("previewVersion"));
+	await button("Close").click();
+	await page.getByRole("dialog").waitFor({ state: "hidden" });
+	await page.evaluate(() => window.held.get("previewVersion")());
+	await page.waitForFunction(() => window.resultLab.writes.length === 1);
 	await button("More").click();
 	await button("Review acceptance again").waitFor();
 	await button("Review acceptance again").click();
