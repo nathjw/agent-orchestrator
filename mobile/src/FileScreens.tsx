@@ -32,8 +32,8 @@ export function WorkflowLinks({ refs = [], text }: { refs?: Reference[]; text?: 
 			<p key={i}>File owner unavailable</p>);
 }
 
-export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open, switchAction, query }: Props & {
-	switchAction?: React.ReactNode; query: PlanQuery;
+export function Results({ row, host, client, nav, refreshTask, stale, recovery, teamBlocked, agents, open, query }: Props & {
+	query: PlanQuery;
 	agents: Session[]; teamBlocked?: boolean; recovery?: React.ReactNode; nav: Navigation; refreshTask: () => void; stale: boolean;
 	open: (file: Artifact) => void;
 }) {
@@ -44,7 +44,7 @@ export function Results({ row, host, client, nav, refreshTask, stale, recovery, 
 	const previous = task?.planningResults?.filter(r => !r.current && r.epoch < task.epoch &&
 		(!pin || r.id === pin.id && task.revision > pin.revision)).reverse() ?? [];
 	return <>
-		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, switchAction, query }} />}
+		{planning && <PlanningResults key={instance(row)} lead={row} open={open} {...{ nav, client, host, refreshTask, stale, recovery, teamBlocked, agents, query }} />}
 		{history && <>
 			<QueryState query={query} name="plan history" />
 			{query.error && <button className="secondary" onClick={query.refresh}>Retry plan history</button>}

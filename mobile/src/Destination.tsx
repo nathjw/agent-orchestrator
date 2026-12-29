@@ -1,15 +1,19 @@
+import { Fragment } from "react";
+import { CodeXml, Copy, Info, ListChecks, Moon, Settings2, Sun, Users } from "lucide-react";
+import { localClock } from "./ChatTime";
+import { SettingSwitch } from "./SettingSwitch";
 import { restriction } from "./conversation";
 import { Reference } from "./Reference";
 import { PortalSheets, Sheet, sheetPortal } from "./Surface";
 import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
-import { describe, eligibility, readItem } from "./queue";
+import { describe, eligibility, readItem, readQueue, type Queue } from "./queue";
 import { itemRoute } from "./QueueRow";
 import { ItemInfo } from "./ItemInfo";
 import { NewTask, PublishedWorkflows } from "./NewTask";
 import { useImplementationSwitch } from "./SwitchToImplementation";
 import { useTaskRead } from "./taskReview";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { QueueEditor } from "./QueueEditor";
 import { useEvidence, type Artifact } from "./Evidence";
 import { Team } from "./Team";
@@ -142,19 +146,75 @@ async function readTask(api: PairedClient, signal: AbortSignal, project: string,
 	return { row, lead: session, agents, unavailable };
 }
 
-function Summary({ row }: { row: Session }) {
+function TaskFacts({ row }: { row: Session }) {
+	const time = localClock(undefined, undefined, window.aoWindow?.hour24);
+	const updated = new Date(row.updatedAt);
 	return <>
-		<dl>
+		<h3 data-anchor="title">{row.taskParentId ? "Task agent" : !row.projectId ? "General Chat" :
+			row.kind === "orchestrator" ? "Orchestrator" : "Task"}</h3>
+		<dl className="facts">
+			<dt>Status</dt><dd><TaskStatus row={row} /></dd>
 			<dt>Agent</dt><dd>{agent(row)}{row.model && " · " + row.model}</dd>
-			<dt>Interface</dt><dd>{row.mode === "chat" ? "Chat" : "Terminal"}</dd>
-			{row.taskGroupId && <><dt>Group ID</dt><dd>{row.taskGroupId}</dd></>}
-			{row.branch && <><dt>Branch</dt><dd>{row.branch}</dd></>}
 			{row.workflowRef && <><dt>Workflow</dt><dd>{row.workflowRef}</dd></>}
-			<dt>Updated</dt><dd>{new Date(row.updatedAt).toLocaleString()}</dd>
+			{row.branch && <><dt>Branch</dt><dd>{row.branch}</dd></>}
+			{row.prs.map(pr => <Fragment key={pr.url || pr.number}><dt>Pull request</dt><dd className={pr.state === "merged" ? "merged" : undefined}>
+				#{pr.number} · {pr.state}{pr.review && pr.review !== "none" && " · " + pr.review}{pr.ci && " · " + pr.ci}
+			</dd></Fragment>)}
+			{Number.isFinite(updated.valueOf()) && <><dt>Updated</dt><dd>
+				{updated.toDateString() !== new Date().toDateString() && time.date.format(updated) + " "}
+				{time.clock.format(updated)}</dd></>}
 		</dl>
 		{row.taskAgentStopPending && <p>Agent stop pending</p>}
 		{row.taskAgentLocked && <p>Agent locked</p>}
 		{row.taskCostLimitReached && <p>Cost limit reached</p>}
+	</>;
+}
+
+// A proposal's author isn't its owner. A queue summary names the lead but
+// doesn't carry a session creation time, so bind it to a fresh lead read.
+export function owningItem(queue: Queue | undefined, lead: Session) {
+	if (!lead.projectId || queue?.queue.projectId !== lead.projectId || lead.taskParentId) return;
+	const owners = queue.items.filter(i => i.leadSessionId === lead.id && i.projectId === lead.projectId);
+	if (owners.length !== 1) return;
+	const [item] = owners;
+	const created = Date.parse(lead.createdAt);
+	if (!item.id || item.draft || !Number.isSafeInteger(item.revision) || item.revision < 1 ||
+		!(Date.parse(item.createdAt) <= created) || item.completedAt && !(Date.parse(item.completedAt) >= created)) return;
+	return item;
+}
+
+function QueueLink({ lead, client, nav, target }: { lead: Session; client?: PairedClient; nav: Navigation; target: Task }) {
+	const queue = useQueue();
+	const item = queue?.query.verified && !queue.busy && queue.query.value?.mutation === queue.mutation && owningItem(queue.view, lead);
+	const [error, report] = useState(false);
+	const checking = useRef<AbortController | undefined>(undefined);
+	useLayoutEffect(() => () => { checking.current?.abort(); checking.current = undefined; }, [client, target]);
+	async function open() {
+		const project = lead.projectId;
+		if (!project || !item || !client || checking.current) return;
+		const controller = checking.current = new AbortController();
+		const { signal } = controller;
+		const continuity = client.continuity;
+		report(false);
+		try {
+			const [fresh, task] = await Promise.all([readQueue(client, project, signal), readTask(client, signal, project, target)]);
+			if (signal.aborted || client.signal.aborted) return;
+			const owner = owningItem(fresh, task.lead);
+			if (client.continuity !== continuity || !owner || owner.id !== item.id || owner.createdAt !== item.createdAt ||
+				lead.queueOwned && !task.lead.queueOwned) throw new Error();
+			nav.open(itemRoute(owner));
+		} catch {
+			if (!signal.aborted) { report(true); queue?.refresh(); }
+		} finally {
+			if (checking.current === controller) checking.current = undefined;
+		}
+	}
+	return <>
+		{item && <HeaderOptions more section="queue">
+			<button className="ghost" onClick={open}><ListChecks />View queue item
+				<small>{describe(item, !!queue?.view?.queue.running).phase}</small></button>
+		</HeaderOptions>}
+		{error && <p role="alert">The linked work item changed or couldn’t be verified. Check the work queue.</p>}
 	</>;
 }
 
@@ -164,12 +224,14 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
 	const row = query.value?.row;
 	const [copy, showCopy] = useState(false);
-	const { reply, viewsOpen } = useChatMenu();
+	const { reply, viewsOpen, moreOpen } = useChatMenu();
 	const [settings, showSettings] = useState<{ owner: string; reply?: HTMLTextAreaElement }>();
 	const owner = JSON.stringify([host.handle, project, key]);
-	const queue = useQueue(!!project && (target.tab === "Results" ||
-		!!query.value?.lead.queueOwned && ["Summary", "Details"].includes(target.tab)));
-	const related = queue?.view?.items.filter(i => i.leadSessionId === target.sessionId || i.raisedByAgent?.sessionId === row?.id && !!row);
+	const [policyOwner, markOwner] = useState(false);
+	const ownsQueue = !!query.value?.lead.queueOwned || policyOwner;
+	const queue = useQueue(!!project && (target.tab === "Results" && ["planning", "implementation"].includes(row?.taskType ?? "") ||
+		moreOpen && ownsQueue));
+	const related = queue?.query.verified && query.value ? owningItem(queue.view, query.value.lead) : undefined;
 	const results = target.tab === "Results";
 	const planning = results && row?.taskType === "planning" && !row.taskParentId;
 	const implementation = row?.kind === "worker" && !row.taskParentId && row.taskType === "implementation";
@@ -177,8 +239,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	// them when choosing a view or restoring a Results link.
 	const change = useImplementationSwitch({ host, client, row, reply, taskRead: query,
 		agents: query.value?.agents ?? [], unavailable: query.value?.unavailable,
-		readPlans: planning || implementation && (viewsOpen || results),
-		queued: !!related?.some(item => item.leadSessionId === target.sessionId) });
+		readPlans: planning || (implementation || row?.taskType === "planning" && !row.taskParentId) && (viewsOpen || results),
+		queued: !!related || ownsQueue });
 	const history = change.plans;
 	const task = history.value;
 	const hasHistory = implementation && task?.planningResults?.some(r => !r.current && r.epoch < task.epoch);
@@ -210,15 +272,17 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const { lead, agents, unavailable } = query.value!;
 	// File-free tasks can still have response-only deliveries. Keep Results
 	// reachable until the host verifies there is no history.
-	const unknownHistory = implementation && !row.artifactFiles?.length && !hasHistory && !history.verified;
+	const planReader = !row.taskParentId && (implementation || row.taskType === "planning" && row.kind === "worker");
+	const unknownHistory = planReader && !row.artifactFiles?.length && !history.verified;
 	const tabs: TaskTab[] = [];
 	if (row.mode === "chat") tabs.push("Chat");
 	if (lead.workflowRef) tabs.push("Run");
 	if (lead.prs.length || lead.branchState || lead.kind === "worker" && lead.taskType === "implementation") tabs.push("Changes");
-	if (row.artifactFiles?.length || row.taskType === "planning" || hasHistory || unknownHistory || implementation && results) tabs.push("Results");
-	if (lead.kind === "worker") tabs.push("Team", "Details");
-	tabs.push("Summary");
-	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" || target.tab === "Details" ? lead : row;
+	if (row.artifactFiles?.length || planReader && (results || hasHistory || unknownHistory ||
+		row.taskType === "planning" && (task?.planningResults?.length || task?.outputReady))) tabs.push("Results");
+	if (lead.kind === "worker") tabs.push("Team");
+	tabs.push("Details");
+	const heading = nav.foldedReply && target.tab !== "Results" || target.tab === "Team" ? lead : row;
 	const fullView = supportsTarget(target, row) && tabs.includes(target.tab) &&
 		!(row.taskParentId && (target.tab === "Changes" || target.tab === "Run"));
 	const status = presentation(heading);
@@ -228,13 +292,9 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		restriction(row) === status.label;
 	const state = current === "Run" ? [current, lead.workflowRef] : planning ? [current, "Planning"] :
 		finished ? [current, status.label, "Read-only"] : [current, heading === row ? recipient : agent(heading), status.label];
-	const descriptions: Record<TaskTab, string | undefined> = {
-		Chat: recipient, Run: row.taskParentId ? "Lead workflow" : lead.workflowRef,
-		Changes: row.taskParentId ? "Lead task" : lead.prs.length === 1 ? "#" + lead.prs[0].number : undefined,
-		Team: unavailable ? "Unavailable" : agents.length ? (agents.length + 1) + " participants" : "Lead only", Details: "Usage and controls",
-		Results: row.taskType === "planning" ? "Deliveries and files" : hasHistory ? "Plan history and files" :
-			!unknownHistory ? "Files" : !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…",
-		Summary: "Task information",
+	const descriptions: Partial<Record<TaskTab, string>> = {
+		Team: unavailable ? "Unavailable" : String(agents.length + 1),
+		Results: unknownHistory ? !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…" : undefined,
 	};
 	function select(tab: TaskTab) {
 		if (nav.foldedReply && tab === target.tab) { nav.back(); return; }
@@ -250,32 +310,33 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));
 	}
 	const configure = hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
-	const tools = <>
-		<button className="ghost" onClick={() => showCopy(true)}>Copy task reference</button>
-	</>;
+	const details = fullView && target.tab === "Details";
+	const controls = lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
+		lead={lead} client={client} stale={!query.verified} details={details} />;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
-		<ScreenHeader compact title={title(heading)} state={state.join(" · ")}
-			info={<small>{row.taskParentId && <>{heading === row ? "Task · " + title(lead) + " · " + lead.id :
-				"Child · " + title(row) + " · " + row.id}<br /></>}
-				{current} · {heading.taskParentId ? "Child" : "Lead"} · {agent(heading)} · {heading.id} · {status.label}</small>}>
+		<ScreenHeader compact title={title(heading)} notice={finished ? status.label + " · Read-only" : undefined} state={state.join(" · ")}>
 			<Views label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
 				{row.taskParentId && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
-					Return to lead<small>{agent(lead)} · {lead.id}</small></button>}
+					<Users />Return to lead<small>{title(lead)}</small></button>}
 			</Views>
-			<HeaderOptions more>
+			<HeaderOptions more section="settings">
+				{configure && <button className="ghost" onClick={configure}><Settings2 />Task settings</button>}
 				{change.action}
-				{configure && <button className="ghost" onClick={configure}>Task settings</button>}
-				{tools}
 			</HeaderOptions>
 		</ScreenHeader>
+		{!details && controls}
+		{(ownsQueue || related) && query.verified && <QueueLink lead={lead} client={client} nav={nav} target={target} />}
+		<HeaderOptions more section="links">
+			<button className="ghost" onClick={() => showCopy(true)}><Copy />Copy task reference</button>
+		</HeaderOptions>
 		{/* Header commands stay available when a cover preview hides the task pane. */}
 		{sheetPortal(<>
 			{change.sheet}
 			{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
 				switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
 				reply={change.intent?.reply ?? settings?.reply} close={() => { showSettings(undefined); change.close(); }}
-				lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
+				lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} onQueueOwner={markOwner} />}
 			{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		</>)}
 		{fullView && target.tab === "Changes" ? <>
@@ -287,54 +348,48 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				target={target} readTask={query.refreshIfIdle} refreshTask={query.refresh} taskVerified={query.verified} />
 		</> : fullView && target.tab === "Chat" ? <PortalSheets.Provider value={{}}>
 			<QueryState query={query} name="task details" />
-			<Chat refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
+			<Chat readOnlyHeader={finished} refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
 				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
-				nav={nav} readOnlyHeader={finished} recovery={recovery} conversationId={target.conversationId}
+				nav={nav} recovery={recovery} conversationId={target.conversationId}
 				messageId={target.messageId} turnId={target.turnId} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 			<section className="summary">
 				<QueryState query={query} name="task details" />
-				{fullView && target.tab === "Summary" && <>
-					<div data-anchor="title">
-						<small>{row.id} · {row.taskParentId ? "Task agent" : !project ? "General Chat" :
-							row.kind === "orchestrator" ? "Orchestrator" : types[row.taskType]} · </small><TaskStatus row={row} />
-					</div>
-					<Summary row={row} />
+				{details && <>
+					<TaskFacts row={row} />
 					{row.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
-				</>}
-				{fullView && target.tab === "Details" && <>
-					<TaskControls configure={configure} key={target.instance} lead={lead} client={client} stale={!query.verified} />
-					{lead.mode !== "chat" && <p>Use Desktop to interact with the terminal.</p>}
-					{lead.taskGroupId && <button className="secondary" onClick={() => nav.open({
-						kind: "settings", page: "usage", group: lead.taskGroupId,
-					})}>Group usage · {lead.taskGroupId}</button>}
-					{lead.workflowRef && <button className="secondary" onClick={() => nav.open(taskRoute(lead, { tab: "Run" }))}>
-						Workflow run · {lead.workflowRef}</button>}
-				</>}
-				{fullView && !planning && ["Details", "Summary", "Results"].includes(target.tab) && related?.map(item =>
-					<button key={item.id} className="secondary" onClick={() => nav.open(itemRoute(item))}>
-						{item.leadSessionId === target.sessionId ? "View queue item" : "Review proposal"} · {item.title || item.id}
-						{target.tab === "Results" && " · " + describe(item, !!queue?.view?.queue.running).phase}
-					</button>)}
-				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
-					target.tab === "Team" ? unavailable ? <p role="alert">Task agents unavailable.</p> :
-						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} /> :
-					target.tab === "Summary" ? <>
-						{row.mode === "chat" && row.status === "needs_input" && <button onClick={() =>
-							nav.open(taskRoute(lead, { tab: "Chat" }, row.taskParentId ? row : undefined))}>Review request in Chat</button>}
+					{row.mode === "chat" && row.status === "needs_input" && <button className="secondary" onClick={() =>
+						nav.open(taskRoute(lead, { tab: "Chat" }, row.taskParentId ? row : undefined))}>Review request in Chat</button>}
+					{controls}
+					{unavailable && <p>Task agents unavailable.</p>}
+					<h3>Reference</h3>
+					<details className="technical"><summary><CodeXml />Technical details</summary>
+						<dl>
+							<dt>Interface</dt><dd>{row.mode === "chat" ? "Chat" : "Terminal"}</dd>
+							<dt>Session</dt><dd>{row.id}</dd>
+							{row.taskType && <><dt>Task type</dt><dd>{types[row.taskType]}</dd></>}
+							{row.taskGroupId && <><dt>Group ID</dt><dd>{row.taskGroupId}</dd></>}
+						</dl>
+						{lead.taskGroupId && <button className="ghost" onClick={() => nav.open({
+							kind: "settings", page: "usage", group: lead.taskGroupId,
+						})}>Group usage · {lead.taskGroupId}</button>}
+						{lead.workflowRef && <button className="ghost" onClick={() => nav.open(taskRoute(lead, { tab: "Run" }))}>
+							Workflow run · {lead.workflowRef}</button>}
 						{!row.taskParentId && agents.map(child =>
-							<button className="secondary" key={instance(child)} data-anchor={instance(child)}
+							<button className="task-row" key={instance(child)} data-anchor={instance(child)}
 								onClick={() => nav.open(taskRoute(row, {}, child))}>
 								{title(child)} · {agent(child)} · <TaskStatus row={child} />
 							</button>)}
-						{unavailable && <p>Task agents unavailable.</p>}
-					</> :
-					target.tab === "Results" ? <Results open={openFile} switchAction={change.action}
+					</details>
+				</>}
+				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
+					target.tab === "Team" ? unavailable ? <p role="alert">Task agents unavailable.</p> :
+						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} /> :
+					target.tab === "Results" ? <Results open={openFile}
 						query={history} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!query.verified} agents={agents}
 						teamBlocked={unavailable || agents.some(a => a.taskAgentLocked || a.taskAgentStopPending)} /> : null}
-				{fullView && (target.tab === "Summary" || target.tab === "Details") && <div className="task-utilities">{tools}</div>}
 			</section>
 		</ReadingPane>}
 		{fullView && target.tab === "Results" && selected &&
@@ -366,30 +421,32 @@ export function Destination({ target, nav, manage, requests, ...context }: Conte
 	return <Settings host={context.host} project={context.project} manage={manage} />;
 }
 
-function Settings({ host, project, manage }: Context & { manage: () => void }) {
-	const [, appearance] = useView({ project: "" }, "appearance", false);
-	const { theme, compact, setCompact } = useAppearance();
+export function Settings({ host, project, manage }: Context & { manage: () => void }) {
+	const { theme, setTheme, compact, setCompact } = useAppearance();
 	const version = document.querySelector<HTMLMetaElement>('meta[name="ao-version"]')?.content;
 	const commit = document.querySelector<HTMLMetaElement>('meta[name="ao-commit"]')?.content;
 	return <ReadingPane scope={{ project, form: "settings" }} label="Settings">
 		<ScreenHeader title="Settings" />
 		<section className="preferences">
 			<h3>Display</h3>
-			<button className="task-row" onClick={() => appearance(true)}>
-				<WorkspaceIcon name="display" /><span><strong>Appearance</strong><small>{theme === "light" ? "Light" : "Dark"}</small></span>
-				<ChevronIcon direction="right" />
-			</button>
-			<label className="choice"><WorkspaceIcon name="settings" /><span>Compact spacing</span>
-				<input type="checkbox" checked={compact} onChange={() => setCompact(!compact)} />
-			</label>
+			<div className="theme-options" role="radiogroup" aria-label="Theme">
+				{(["light", "dark"] as const).map(value => <label key={value}>
+					<input type="radio" name="theme" checked={value === theme} onChange={() => setTheme(value)} />
+					{value === "light" ? <><Sun />Light</> : <><Moon />Dark</>}
+				</label>)}
+			</div>
+			<div className="task-settings">
+				<SettingSwitch label="Compact spacing" enabled={compact} change={setCompact} disabled={false} help="Fit more items on screen." />
+			</div>
 			<h3>Connections</h3>
 			<button className="task-row manage-hosts" onClick={manage}>
-				<WorkspaceIcon name="server" /><span><strong>Manage hosts</strong><small>{host.label} · {connection(host)}</small></span>
+				<WorkspaceIcon name="server" /><span><strong>Manage hosts</strong><small>{host.label} · {host.status === "ONLINE" ? "Connected" : connection(host)}</small></span>
 				<ChevronIcon direction="right" />
 			</button>
 			<h3>About</h3>
-			<p>Agent Orchestrator · Android {version ?? "development build"}</p>
-			{commit && <small>Source commit <code>{commit}</code></small>}
+			<div className="task-row"><Info /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
+				{commit && <small>Source commit <code>{commit}</code></small>}</span>
+			</div>
 		</section>
 	</ReadingPane>;
 }

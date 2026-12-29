@@ -1,3 +1,4 @@
+import { Frame } from "./Header";
 import { choose, header, menu, more, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { delayed, full, phone } from "./test/setup";
@@ -14,8 +15,8 @@ import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { canReply, useConversation } from "./conversation";
 import { ReadingPane, Workspace } from "./Workspace";
 import { instance, listRoute, presentation, sessions, supportsTarget, taskRoute, useLive, type Task } from "./discovery";
-import { Destination } from "./Destination";
-import { Shell, type Detail, type Navigation } from "./Shell";
+import { Destination, owningItem } from "./Destination";
+import { Shell, restoreRoutes, type Detail, type Navigation, type Route } from "./Shell";
 
 const button = (name: RegExp | string) => screen.getByRole("button", { name });
 const back = () => act(() => { expect(window.aoBack?.()).toBe(true); });
@@ -125,10 +126,10 @@ it("isolates colliding projects and tasks, late replies, restored filters and re
 	await b.respond("listTaskAgents", { agents: [] });
 	await a.respond("getSession", { session: task });
 	expect(screen.queryByText("Site plan")).toBeNull();
-	choose("Summary");
+	choose("Details");
 	expect(screen.queryByLabelText(/Reference/)).toBeNull();
-	fireEvent.click(button("Copy task reference"));
-	expect(screen.getByLabelText(/Reference/)).toHaveValue("Office / https://example.invalid / same / same-1 / Summary / " + instance(task));
+	more("Copy task reference");
+	expect(screen.getByLabelText(/Reference/)).toHaveValue("Office / https://example.invalid / same / same-1 / Details / " + instance(task));
 	back();
 	app.rerender(a.view());
 	await a.respond("getSession", { session: { ...task, createdAt: "2026-02-01T00:00:00Z" } });
@@ -299,10 +300,10 @@ it("marks only Project orchestrator current after resolving it from Queue", asyn
 	expect(drawer.getByRole("button", { name: "Project orchestrator" })).toHaveAttribute("aria-current", "page");
 	back();
 	back();
-	expect(button(/^Choose view · Queue/)).toBeVisible();
+	expect(button(/^Choose view · Work queue/)).toBeVisible();
 });
 
-it.each(["same Chat", "different instance", "Summary"])("returns through the right history after two orchestrator lookups from %s", async previous => {
+it.each(["same Chat", "different instance", "Details"])("returns through the right history after two orchestrator lookups from %s", async previous => {
 	const { respond, view, calls } = paired();
 	const lead = { ...task, kind: "orchestrator" as const };
 	render(view());
@@ -315,14 +316,19 @@ it.each(["same Chat", "different instance", "Summary"])("returns through the rig
 		expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
 	}
 	await openLead(lead);
-	if (previous === "Summary") choose("Summary");
+	if (previous === "Details") choose("Details");
 	await openLead(previous === "different instance" ? { ...lead, createdAt: "2026-02-01T00:00:00Z" } : lead);
 	expect(calls.filter(c => c.op === "listSessions" && c.args.kind === "orchestrator")).toHaveLength(2);
 	back();
 	if (previous !== "same Chat") {
 		await respond("getSession", { session: lead });
 		if (previous === "different instance") expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
-		else expect(screen.getByText("Interface")).toBeVisible();
+		else {
+			fireEvent.click(screen.getByText("Technical details"));
+			expect(screen.getByText("Interface")).toBeVisible();
+			back();
+			await respond("getSession", { session: lead });
+		}
 		back();
 	}
 	expect(button(/Site plan/)).toBeVisible();
@@ -340,10 +346,12 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 
 	await respond("getSession", { session: lead });
 	expect(button(/^Choose view · Project orchestrator · Chat/)).toBeVisible();
-	choose("Summary");
+	choose("Details");
+	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 	header(/^Choose view/);
 	expect(screen.queryByRole("button", { name: "Run" })).toBeNull();
+	back();
 	back();
 	back();
 	menu("General Chat");
@@ -353,8 +361,10 @@ it("opens the orchestrator from the drawer and returns through a standalone conv
 	fireEvent.click(button(/Ideas/));
 	await respond("getSession", { session: general });
 	await respond("listTaskAgents", { agents: [] });
-	choose("Summary");
+	choose("Details");
+	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
+	back();
 	back();
 	back();
 	expect(screen.getByRole("heading", { name: "Tasks" })).toBeVisible();
@@ -406,7 +416,7 @@ it.each([
 	["completed", { ...task, taskLifecycle: "completed" }, "Chat"],
 	["archived", { ...task, isTerminated: true }, "Chat"],
 	["locked", { ...task, taskAgentLocked: true }, "Chat"],
-	["terminal history", { ...task, mode: "tui", isTerminated: true }, "Summary"],
+	["terminal history", { ...task, mode: "tui", isTerminated: true }, "Details"],
 ] as const)("opens %s in %s", (_, row, tab) => {
 	expect(taskRoute(row)).toMatchObject({ tab, agent: task.id, instance: instance(task) });
 });
@@ -419,7 +429,7 @@ it.each([
 
 it.each([
 	[{ turnId: "assigned" }, "Chat"], [{ messageId: "input" }, "Chat"],
-	[{ tab: "Summary" }, "Summary"], [{ runId: "run", stepId: "step", version: "v2" }, "Run"],
+	[{ tab: "Details" }, "Details"], [{ runId: "run", stepId: "step", version: "v2" }, "Run"],
 	[{ runId: "run", stepId: "gate", evidence: "digest", gateRevision: 8 }, "Run"],
 	[{ result: { id: "delivery", revision: 7 } }, "Results"],
 	[{ pr: { number: 8, url: "https://example.invalid/pull/8", checks: true } }, "Changes"],
@@ -447,7 +457,7 @@ it.each([
 
 it.each([
 	{ tab: "Chat", version: "v3" }, { tab: "Run", turnId: "t" }, { tab: "Run", evidence: "digest" },
-	{ tab: "Summary", messageId: "m" }, { tab: "Chat", result: { id: "r", revision: 4 } },
+	{ tab: "Details", messageId: "m" }, { tab: "Chat", result: { id: "r", revision: 4 } },
 ] as const)("does not discard changed target %j", pin => {
 	expect(supportsTarget(taskRoute(task, pin), task)).toBe(false);
 });
@@ -460,7 +470,7 @@ async function openAgent() {
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
-	choose("Summary");
+	choose("Details");
 	fireEvent.click(button(/Research agent/));
 	await respond("getSession", { session: task });
 	await respond("listTaskAgents", { agents: [child] });
@@ -480,7 +490,7 @@ it("opens terminal history with Desktop guidance and no chat or automatic refere
 	expect(screen.getByText(/Use Desktop to interact/)).toBeVisible();
 	expect(screen.queryByLabelText(/Reference/)).toBeNull();
 	header(/^Choose view/);
-	expect(button("Summary")).toHaveAttribute("aria-pressed", "true");
+	expect(button("Details")).toHaveAttribute("aria-pressed", "true");
 	expect(screen.queryByRole("button", { name: "Chat" })).toBeNull();
 	expect(calls.some(c => c.op === "getSessionConversation")).toBe(false);
 });
@@ -533,6 +543,67 @@ const draft = { projectId: "same", id: "brief", revision: 7, laneId: "lane", cre
 		taskAgents: [], reviewer: { harness: "codex" }, lead: { agent: "codex", agentConfig: { model: "test", permissions: "auto" } } } };
 
 const queue = { queue: { projectId: project.id, running: false, revision: 1 }, lanes: [{ projectId: project.id, id: "lane", name: "Main lane", paused: false, maxConcurrency: 2 }], items: [] };
+
+it("restores a legacy task and appearance stack without an extra Back or a lost recipient", () => {
+	const child = { ...task, id: "child", taskParentId: task.id };
+	const chat = taskRoute(task, { messageId: "pinned" }, child);
+	const details = taskRoute(task, { tab: "Details" }, child);
+	const stack = JSON.parse(JSON.stringify([
+		{ page: "Tasks", sourceAnchor: "selected" },
+		{ page: "Tasks", detail: chat },
+		{ page: "Tasks", detail: { ...details, tab: "Summary" } },
+		{ page: "Tasks", detail: details },
+		{ page: "Tasks", detail: { kind: "settings", page: "appearance" } },
+	])) as Route[];
+	expect(restoreRoutes(stack)).toEqual([
+		stack[0], stack[1], stack[3], { page: "Tasks", detail: { kind: "settings", page: "preferences" } },
+	]);
+});
+
+it("requires a single queue owner from the same project and task lifetime", () => {
+	const owner = { ...draft, draft: false, state: "in_progress", leadSessionId: task.id, createdAt: task.createdAt };
+	const find = (...items: object[]) => owningItem({ ...queue, items } as Parameters<typeof owningItem>[0], task);
+	expect(find(owner)).toBe(owner);
+	expect(find(owner, { ...owner, id: "other" })).toBeUndefined();
+	for (const patch of [
+		{ projectId: "wrong" }, { draft: true }, { leadSessionId: "", raisedByAgent: { sessionId: task.id } },
+		{ completedAt: "2025-01-01T00:00:00Z" }, { createdAt: "2026-01-02T00:00:00Z" }, { createdAt: "invalid" },
+	]) expect(find({ ...owner, ...patch })).toBeUndefined();
+});
+
+it.each([true, false])("resolves a queue link first from Chat and checks the session instance again (replaced %s)", async replaced => {
+	const { view, client, respond, calls } = paired();
+	client.reconciled(0);
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	const lead = { ...task, queueOwned: true };
+	const owner = { ...draft, draft: false, state: "in_progress", leadSessionId: lead.id, createdAt: lead.createdAt };
+	const read = () => respond("getProjectWorkQueue", { ...queue, items: [owner] });
+	await respond("listSessions", { sessions: [lead] });
+	fireEvent.click(button(/Site plan/));
+	await respond("getSession", { session: lead });
+	await respond("listTaskAgents", { agents: [] });
+	expect(button(/^Choose view · Site plan · Chat/)).toBeVisible();
+	await respond("getSessionConversation", { sessionId: lead.id, mode: "chat", conversationId: "initial", controller: "ready",
+		messages: [], turns: [], activities: [], settings: {}, hasMoreBefore: false });
+	expect(calls.some(c => c.op === "getProjectWorkQueue")).toBe(false);
+	fireEvent.click(button("More"));
+	await respond("getTaskWorkflow", {}, 404);
+	await respond("getTaskCostLimit", {}, 404);
+	await waitFor(() => expect(calls.filter(c => c.op === "getProjectWorkQueue")).toHaveLength(1));
+	await read();
+	fireEvent.click(button(/^View queue item/));
+	await waitFor(() => expect(calls.filter(c => c.op === "getProjectWorkQueue")).toHaveLength(2));
+	await read();
+	await respond("getSession", { session: replaced ? { ...lead, createdAt: "2026-03-01T00:00:00Z" } : lead });
+	if (replaced) {
+		expect(await screen.findByText(/linked work item changed/)).toBeVisible();
+		expect(calls.some(c => c.op === "getWorkQueueItem")).toBe(false);
+	} else {
+		await respond("listTaskAgents", { agents: [] });
+		await waitFor(() => expect(calls.find(c => c.op === "getWorkQueueItem")?.args.itemId).toBe(owner.id));
+	}
+});
 
 async function openQueue(initial = "") {
 	const api = paired("Home", true, initial);
@@ -1352,12 +1423,12 @@ it.each([undefined, null, 0, 12, -1, 0.5, "10", Number.MAX_SAFE_INTEGER + 1])(
 	});
 
 it("rechecks the task revision, prevents offline holds and keeps incompatible host errors visible", async () => {
-	const { client, port, calls, respond } = paired();
+	const { client, port, calls, respond, host } = paired();
 	const lead: Session = { ...task, taskLifecycle: "open" };
 	const view = (online: boolean) => <Workspace port={port} handle="Home">
-		<ReadingPane scope={{ project: "p" }} label="details" refresh={() => {}}>
+		<Frame host={host} project="p" search={vi.fn()}><ReadingPane scope={{ project: "p" }} label="details" refresh={() => {}}>
 			<TaskControls client={online ? client : undefined} lead={lead} stale={false} />
-		</ReadingPane>
+		</ReadingPane></Frame>
 	</Workspace>;
 	const read = async (revision: number, reached = false) => {
 		await respond("getSession", { session: lead });
@@ -1371,7 +1442,10 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	expect(screen.queryByText("Put on hold")).toBeNull();
 	pull("details");
 	await read(1);
-	const hold = () => fireEvent.click(screen.getAllByRole("button", { name: "Put on hold" }).at(-1)!);
+	function hold() {
+		if (!screen.queryByRole("dialog")) header("More");
+		fireEvent.click(button("Put on hold"));
+	}
 	hold();
 	const dialog = screen.getByRole("dialog");
 	expect(dialog).toHaveTextContent("lane slot");
@@ -1384,9 +1458,11 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	fireEvent.click(confirm);
 	expect(calls.some(c => c.op === "applyTaskCommand")).toBe(false);
 	app.rerender(view(false));
-	expect(button("Put on hold")).toBeDisabled();
 	expect(screen.queryByRole("dialog")).toBeNull();
+	header("More");
+	expect(button("Put on hold")).toBeDisabled();
 	hold();
+	fireEvent.click(button("Close More"));
 	client.reconciled(client.continuity);
 	app.rerender(view(true));
 	await read(1);
@@ -1439,7 +1515,7 @@ it("restores a legacy More detail on its own host with explicit panes and appear
 	const initial = JSON.stringify({ v: 1, handle: "Home", entries: [
 		entry("", "destination", { id: project.id }), entry("", "theme", "light"), entry("", "compact", true),
 		entry(project.id, "collapsed", false),
-		entry(project.id, "history", [{ page: "More" }, { page: "More", detail: taskRoute(task, { tab: "Summary" }) }]),
+		entry(project.id, "history", [{ page: "More" }, { page: "More", detail: taskRoute(task, { tab: "Details" }) }]),
 	] });
 	const { view, respond, saved } = paired("Home", false, initial);
 	const width = window.innerWidth;
@@ -1448,7 +1524,8 @@ it("restores a legacy More detail on its own host with explicit panes and appear
 		render(view());
 		await respond("getSession", { session: task });
 		await respond("listTaskAgents", { agents: [] });
-		expect(screen.getByText("Interface")).toBeVisible();
+		if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
+	expect(screen.getByText("Interface")).toBeVisible();
 		expect(screen.getByRole("region", { name: "Task list" })).toBeVisible();
 		expect(document.documentElement.dataset).toMatchObject({ theme: "light", density: "compact" });
 		more("Hide list");
@@ -1470,23 +1547,25 @@ it("keeps a bookmarked task behind the project chooser and returns focus to Menu
 	fireEvent.click(button(/Site plan/));
 	await home.respond("getSession", { session: task });
 	await home.respond("listTaskAgents", { agents: [] });
-	choose("Summary");
+	choose("Details");
 	menu(/Switch project or host/);
-	expect(button("Atlas · same")).toHaveAttribute("aria-pressed", "true");
+	expect(button(/Atlas · same/)).toHaveAttribute("aria-pressed", "true");
 	header("Search");
 	fireEvent.change(screen.getByLabelText("Search projects"), { target: { value: "SECOND" } });
 	expect(button(/Atlas · second/)).toHaveTextContent("Folder missing");
 	expect(screen.queryByRole("button", { name: "Atlas · same" })).toBeNull();
 	back();
-	expect(button("Atlas · same")).toHaveAttribute("aria-pressed", "true");
+	expect(button(/Atlas · same/)).toHaveAttribute("aria-pressed", "true");
 	back();
+	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
-	expect(button("Menu")).toHaveFocus();
+	expect(button("More")).toHaveFocus();
 	menu("Settings");
 	back();
 	await home.respond("getSession", { session: task });
 	await home.respond("listTaskAgents", { agents: [] });
-	expect(button("Menu")).toHaveFocus();
+	expect(button("More")).toHaveFocus();
+	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 });
 
@@ -1560,16 +1639,16 @@ it("restarts session pages from the head when an ordered event crossed the first
 
 it.each(["unchanged", "epoch", "budget", "authority", "replacement", "lock"])(
 	"checks the original task during a held status refresh (%s)", async change => {
-	const { client, port, calls, respond } = paired();
+	const { client, port, calls, respond, host } = paired();
 	const lead: Session = { ...task, taskLifecycle: "on_hold", interactionState: "blocked" };
 	const workflow = { taskId: lead.id, lifecycle: "on_hold", revision: 4, epoch: 1, executor: "worker" };
 	const budget = { taskId: lead.id, reached: false, stopPending: false, maxCostUsd: 8, revision: 1 };
 	client.reconciled(0);
-	render(<Workspace port={port} handle="Home"><TaskControls client={client} lead={lead} stale={false} /></Workspace>);
+	render(<Workspace port={port} handle="Home"><Frame host={host} project="p" search={vi.fn()}><TaskControls client={client} lead={lead} stale={false} /></Frame></Workspace>);
 	await respond("getSession", { session: lead });
 	await respond("getTaskWorkflow", { task: workflow });
 	await respond("getTaskCostLimit", budget);
-	fireEvent.click(button("Move to active"));
+	more("Move to active");
 	const dialog = screen.getByRole("dialog");
 	const confirm = within(dialog).getByRole("button", { name: "Move to active" });
 	confirm.focus();
@@ -1595,6 +1674,7 @@ it.each(["unchanged", "epoch", "budget", "authority", "replacement", "lock"])(
 		expect(writes.map(c => c.args)).toEqual([{ sessionId: lead.id, expectedRevision: 4,
 			command: "release_hold", requestId: expect.any(String) }]);
 		await respond("applyTaskCommand", { task: { ...workflow, lifecycle: "open", revision: 5 } });
+		header("More");
 		expect(button("Move to active")).toBeDisabled();
 	} else {
 		expect(writes).toEqual([]);
@@ -1773,7 +1853,7 @@ async function settings(lead = implementation, merge = {}, review = {}) {
 	const phone = paired();
 	phone.client.reconciled(0, [project]);
 	render(<TaskSettings lead={lead} row={lead} client={phone.client} open close={vi.fn()}
-		stale={false} refreshTask={vi.fn()} nav={{} as Navigation} />);
+		stale={false} refreshTask={vi.fn()} />);
 	await phone.respond("getSession", { session: { ...lead, ...review } });
 	await phone.respond("getTaskAutoMerge", { ...policy, ...merge });
 	return phone;
@@ -1883,7 +1963,10 @@ it.each([
 	fireEvent.click(button(/Site plan/));
 	await respond("getSession", { session: lead });
 	await respond("listTaskAgents", { agents: [] });
-	choose("Summary");
+	choose("Details");
+	await respond("getSession", { session: lead });
+	await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, reached: false, stopPending: false });
+	await respond("getTaskWorkflow", { task: { taskId: lead.id, revision: 8, epoch: 1, lifecycle: "open" } });
 	more("Switch to Implementation");
 	fireEvent.click(button("Switch to Implementation"));
 	await respond("getSession", { session: { ...lead, ...patch } });

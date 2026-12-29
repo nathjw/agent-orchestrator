@@ -32,10 +32,8 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	}
 	if (!before) {
 		await resize(320, 680, 1.4);
-		assert.equal(await button("New task").count(), 0);
-		await button("More").click();
+		assert.equal(await button("More").count(), 0);
 		await button("New task").click({ trial: true });
-		await back();
 		await button("Search").click();
 		await page.getByLabel("Search tasks").fill("Survey");
 		await back();
@@ -93,33 +91,35 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 		assert.equal(await input.inputValue(), "Use the footbridge.!");
 		await resize(351, 758);
 		await button(/^Choose view/).click();
-		await button("Summary").waitFor();
+		await button("Details").waitFor();
 		await screenshot("views");
 		await page.keyboard.press("Escape");
 		assert.ok(await button(/^Choose view/).evaluate(el => el === document.activeElement));
-		const menu = button("Menu");
+		const opener = button("More");
+		const showDrawer = async () => { await opener.click(); await button("Menu").click(); };
 		for (const [width, height] of sizes) {
 			await resize(width, height);
-			await menu.click();
+			await showDrawer();
 			const drawer = page.getByRole("dialog", { name: "Menu" }).locator(".sheet-content");
 			const rect = await drawer.boundingBox();
-			assert.ok(Math.abs(rect.width - Math.min(330, width * .86)) <= 1);
+			assert.ok(Math.abs(rect.width - (width <= 540 ? width : 352)) <= 1);
 			await screenshot("drawer");
-			await page.mouse.click(width - 4, 100);
+			await page.mouse.click(width - 4, 2);
 			await drawer.waitFor({ state: "hidden" });
-			assert.ok(await menu.evaluate(el => el === document.activeElement));
+			assert.ok(await opener.evaluate(el => el === document.activeElement));
 		}
 		await resize(920, 780, 1, false, { vertical: true, start: 390, end: 420 });
-		await menu.click();
-		assert.equal((await page.locator(".drawer .sheet-content").boundingBox()).x, 420);
+		await showDrawer();
+		assert.equal((await page.locator(".drawer .sheet-content").boundingBox()).x, 430);
 		await back();
 		await resize(692, 716, 1, false, { vertical: false, start: 300, end: 320 });
 		assert.equal((await page.locator("header").boundingBox()).y, 320);
-		await menu.click();
-		await button("Close Menu").click();
-		assert.ok(await menu.evaluate(el => el === document.activeElement));
+		await showDrawer();
+		await button("Close Menu").focus();
+		await page.keyboard.press("Enter");
+		assert.ok(await opener.evaluate(el => el === document.activeElement));
 		await resize(351, 758);
-		await menu.click();
+		await showDrawer();
 	} else await button("Menu").click();
 	await button("Queue").click();
 	const item = page.locator('[data-anchor="crossings"]');

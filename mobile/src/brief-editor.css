@@ -79,3 +79,21 @@
 	.brief-files:has(> button small) { grid-template-columns: 1fr; }
 	.brief-files > button:has(small) { justify-self: start; text-align: left; }
 }
+
+.brief-editor:has(.launch-files) .writing-column textarea {
+	background: transparent; padding: .25rem 0; border: none;
+}
+.brief-files.launch-files { grid-template-columns: 48px 1fr auto; border-top: 1px solid var(--border); }
+.launch-files .attachments > button { font-size: 0; gap: 0; min-width: 48px; }
+.launch-files .attachments > button svg { height: 1.25rem; width: 1.25rem; }
+.launch-files .attachments > :is(p, .row), .launch-files .attachments .attachment-stack { grid-column: 1 / -1; }
+.launch-files > .ghost { color: var(--foreground); padding-inline: 0; gap: .25rem; font-weight: 500; }
+.launch-files > button:not(.ghost) { border-radius: 2rem; background: var(--blue); color: var(--on-blue); padding-inline: .875rem; }
+
+.compact.brief-editor:has(.launch-files) { --gap: .25rem; }
+.compact .writing-column:has(.launch-files) .draft { min-height: 84px; }
+
+@container (width < 17rem) {
+	.launch-files > button:not(.ghost) { padding-inline: .5rem; }
+	.launch-files > button:not(.ghost) svg { display: none; }
+}

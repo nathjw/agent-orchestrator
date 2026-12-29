@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 import assert from "node:assert/strict";
 
@@ -98,7 +99,7 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	for (const size of [[351, 758], [692, 716]]) {
 		await resize(...size);
 		await capture("general-" + (before ? "before-" : "after-") + size[0]);
-		assert.equal((await page.locator("header").boundingBox()).height, 52);
+		assert.equal((await page.locator("header").boundingBox()).height, 54);
 		if (!before) await target(plus);
 	}
 	await resize(351, 758);
@@ -195,12 +196,11 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await button(/^Compare the routes/).waitFor();
 	await resize(351, 758);
 	await capture("general-populated");
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Settings").tap();
-	await button(/^Appearance/).tap();
 	await page.getByLabel("Light").check();
 	await back();
-	await button("Menu").tap();
+	await drawer(button);
 	await button("General Chat").tap();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 	await button("Search").tap();
@@ -223,7 +223,6 @@ export async function checkGeneral({ page, button, before, capture, back }) {
 	await button("Reconnect").tap();
 	await page.waitForFunction(() => document.querySelector(".chat-arrow:enabled"));
 	await page.evaluate(() => { window.launchLab.modes = ["default"]; });
-	await button("More").tap();
 	await button("Chat settings").tap();
 	await page.getByLabel("Agent", { exact: true }).selectOption("claude-code");
 	await button(/^Approval policy.*Use agent permissions/).tap();
@@ -265,8 +264,8 @@ async function checkRecovery({ page, button, before, capture, back, resize, targ
 	await page.reload();
 	await button("General Chat").tap();
 	await button(/^Another idea/).tap();
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	await resize(351, 758);

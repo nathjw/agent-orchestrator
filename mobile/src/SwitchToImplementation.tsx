@@ -1,3 +1,4 @@
+import { ArrowRightLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { planningLead, switchWait } from "../../packages/product-ui/src/task-automation";
 import { HostError, type PairedClient, type Session, type Workflow } from "./client";
@@ -131,7 +132,7 @@ export function useImplementationSwitch({ host, client, row, agents, unavailable
 	}
 
 	const action = visible && <button className="ghost task-settings" aria-label={label} aria-description={reason} disabled={!!reason || pending || !!receipt}
-		onClick={() => show({ client, name: title(row), reply })}><span>{label}{reason && <small>{reason}</small>}</span></button>;
+		onClick={() => show({ client, name: title(row), reply })}><ArrowRightLeft /><span>{label}{reason && <small>{reason}</small>}</span></button>;
 	const sheet = intent && row && !switched && <Sheet title={receipt ? "Switched to Implementation" : "Switch to Implementation?"} small close={close}
 		returnFocus={intent.reply} dismissDisabled={pending} actions={<>
 			<button className="secondary" disabled={pending} onClick={close}>{finished ? "Close" : "Cancel"}</button>

@@ -9,6 +9,8 @@ import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
 import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
+import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import { promptParts } from "./PromptFiles";
 import { mergeHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
 import { Workspace } from "./Workspace";
@@ -199,7 +201,7 @@ it.each([false, true])("keeps the quoted send across a live page and turn transi
 	}
 	working(busy);
 	await act(async () => { render(view(client)); });
-	fireEvent.click(await screen.findByText("Quote"));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
 	text("Check the crossing");
 	const send = button(busy ? "Queue message" : "Send message");
 	let release: (() => void) | undefined;
@@ -234,14 +236,14 @@ it.each(["progress", "branch", "recipient", "access", "quote", "cancel", "interr
 		addQueue(state.chat);
 		const client = connect();
 		await act(async () => { render(view(client)); });
-		fireEvent.click(await screen.findByText("Quote"));
+		fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
 		text("Stay here");
 		let release: (() => void) | undefined;
 		state.holdPage = done => { release = done; };
 		if (change === "interrupt") {
 			fireEvent.click(button("More"));
-			fireEvent.click(button("Interrupt"));
-			fireEvent.click(button("Interrupt"));
+			fireEvent.click(button("Interrupt response"));
+			fireEvent.click(button(/^Interrupt( response)?$/));
 		} else if (change === "approval") {
 			fireEvent.click(button("Allow once"));
 			fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
@@ -539,7 +541,7 @@ it("refuses a replaced turn between interrupt confirmation and dispatch", async 
 	render(view(connect()));
 	await screen.findByText("First reply");
 	fireEvent.click(button("More"));
-	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button("Interrupt response"));
 	state.chat.turns = [{ ...running, id: "replacement" }];
 	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
 	await screen.findByText(/active turn changed/);
@@ -564,7 +566,8 @@ it("keeps diagnostics collapsed, never executes markup and isolates drafts by co
 	const app = render(view(client));
 	await screen.findByText("First reply");
 	expect(screen.queryByText("One result")).toBeNull();
-	fireEvent.click(button(/Check.*Completed/));
+	fireEvent.click(button(/^1 step/));
+	fireEvent.click(button("Check"));
 	expect(screen.queryByText("One result")).toBeNull();
 	fireEvent.click(button("Output"));
 	expect(screen.getByText("One result")).toBeVisible();
@@ -589,9 +592,11 @@ it("shows queued sources and their guidance once each after a steer batch", asyn
 	state.chat.batchedDeliveries = [{ turnId: "a", deliveredWithTurnId: "live", steerActivityId: "b" }];
 	render(view(connect()));
 	await screen.findByText("Guidance B");
-	expect(screen.getByText("north.png · Saved on host")).toBeVisible();
+	fireEvent.click(screen.getByText("1 image"));
+	expect(screen.getByText("north.png")).toBeVisible();
+	expect(screen.getByText("Saved on host")).toBeVisible();
 	expect(screen.getAllByRole("article").map(el => el.dataset.anchor)).toEqual(["1", "2", "b"]);
-	expect(screen.getByText("Queued A")).toBeVisible();
+	expect(screen.getByText(/Queued A/)).toBeVisible();
 	expect(screen.getByText(/attachment-a.md/)).toBeVisible();
 });
 
@@ -605,7 +610,7 @@ it("warns about queued messages from other clients even when none are visible", 
 	fireEvent.click(button("More"));
 	expect(screen.queryByText("Steer current turn")).toBeNull();
 	expect(screen.queryByText("Steer")).toBeNull();
-	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button(/^Interrupt( response)?$/));
 	expect(screen.getByRole("dialog")).toHaveTextContent(/cancel.*queued.*Desktop/i);
 });
 
@@ -618,7 +623,7 @@ it("only quotes settled responses from completed, retained turns or outside a tu
 	state.chat.messages.push({ ...message(7, "Partial"), streaming: true });
 	render(view(connect()));
 	await screen.findByText("Partial");
-	expect(screen.getAllByText("Quote").map(el => el.closest("article")?.dataset.anchor)).toEqual(["1", "3"]);
+	expect(screen.getAllByRole("button", { name: "Quote" }).map(el => el.closest("article")?.dataset.anchor)).toEqual(["1", "3"]);
 });
 
 it.each(["preflight", "host"])("keeps the draft when %s detects a stale quote", async stage => {
@@ -688,7 +693,7 @@ it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconn
 	await screen.findByText("First reply");
 	text("Continue");
 	fireEvent.click(button("More"));
-	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button("Interrupt response"));
 	fireEvent.click(screen.getAllByText("Interrupt").at(-1)!);
 	await waitFor(() => expect(calls).toHaveLength(1));
 	if (outcome !== "disconnect") await act(async () => calls[0].respond(500, {}));
@@ -701,7 +706,7 @@ it.each(["failure", "disconnect", "successor"])("rechecks an interrupt on reconn
 	fireEvent.click(button("More"));
 	fireEvent.click(button("Retry interrupt"));
 	if (outcome === "successor") state.chat.turns = [{ ...running, id: "replacement" }];
-	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button(/^Interrupt( response)?$/));
 	if (outcome === "successor") {
 		await screen.findByText(/active turn changed/);
 		expect(calls).toHaveLength(1);
@@ -756,6 +761,8 @@ function pending(approval = false) {
 	return f;
 }
 function answer() {
+	const show = screen.queryByText("Choose answer");
+	if (show) fireEvent.click(show);
 	fireEvent.click(screen.getByLabelText("North"));
 	fireEvent.click(screen.getByLabelText("Coast"));
 	fireEvent.click(screen.getByLabelText("Ridge"));
@@ -769,7 +776,8 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	const { view, calls, state, connect } = pending();
 	const first = connect();
 	const app = render(view(first));
-	fireEvent.click(await screen.findByText("Review answer"));
+	fireEvent.click(await screen.findByText("Choose answer"));
+	fireEvent.click(button("Review answer"));
 	expect(screen.getByRole("alert")).toHaveTextContent("Instructions is required");
 	answer();
 	expect(calls).toHaveLength(0);
@@ -790,7 +798,10 @@ it("validates structured answers, guards duplicate submission and retains lost r
 	state.chat.activities[0].detail = { ...form, resolvedBy: "provider" };
 	restored.rerender(view());
 	restored.rerender(view(next));
-	await screen.findByText(/resolved · provider/);
+	fireEvent.click(await screen.findByText("1 step"));
+	fireEvent.click(button(/^Question · Resolved/));
+	fireEvent.click(button("Decision source"));
+	expect(screen.getByText("provider")).toBeVisible();
 	expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
 	expect(calls).toHaveLength(1);
 });
@@ -815,6 +826,7 @@ it("isolates a replacement request, even when Desktop wins during preflight", as
 	expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
 	await refresh();
 	expect(screen.getByText(/Earlier answer/)).toBeVisible();
+	fireEvent.click(button("Choose answer"));
 	expect(screen.getByLabelText("Instructions")).toHaveValue("");
 	expect(screen.getByLabelText("North")).not.toBeChecked();
 	app.rerender(view());
@@ -906,13 +918,14 @@ it.each([true, false])("rechecks a paged-out question at its sequence and compar
 		state.page.activities[0].revision++;
 		await act(async () => calls[0].respond(204, {}));
 		await refresh();
-		expect(screen.getByText(/Question · Resolved/)).toBeVisible();
+		expect(button(/^1 step.*Question · Resolved/)).toBeVisible();
 		expect(screen.queryByText("Send answer")).toBeNull();
 	} else {
 		expect(screen.getByRole("alert")).toHaveTextContent("Request changed or refused");
 		await refresh();
 		expect(screen.getByText(/Earlier answer/)).toBeVisible();
 		expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
+		fireEvent.click(button("Choose answer"));
 		expect(screen.getByLabelText("Instructions")).toHaveValue("");
 		expect(calls).toHaveLength(0);
 	}
@@ -956,17 +969,18 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	await screen.findByText("First reply");
 	text("Keep this reply");
 	fireEvent.click(button("More"));
-	fireEvent.click(button("Interrupt"));
-	fireEvent.click(button("Interrupt"));
+	fireEvent.click(button("Interrupt response"));
+	fireEvent.click(button(/^Interrupt( response)?$/));
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(500, {}));
 	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
 	state.sessionStatus = 500;
 	fireEvent.click(button("More"));
 	fireEvent.click(button("Retry interrupt"));
-	await act(async () => { fireEvent.click(button("Interrupt")); });
+	await act(async () => { fireEvent.click(button(/^Interrupt( response)?$/)); });
 	expect(screen.getByText(/Interrupt unconfirmed. Review the turn in More/)).toBeVisible();
 	expect(state.saved).toContain("interruptPending");
+	if (!approval) fireEvent.click(button("Choose answer"));
 	expect(button(approval ? "Allow once" : "Review answer")).toBeDisabled();
 	expect(button("Queue message")).toBeDisabled();
 	fireEvent.keyDown(screen.getByLabelText(/^Message Codex/), { key: "Enter", ctrlKey: true });
@@ -974,7 +988,7 @@ it.each([false, true])("blocks a pending request during an unconfirmed interrupt
 	expect(calls.map(call => call.op)).toEqual(["interruptSessionConversationTurn"]);
 });
 
-it.each(["Steer through message 2", "Interrupt", "Review answer"])("drops %s review across reconnect without replay", async action => {
+it.each(["Steer through message 2", "Interrupt response", "Review answer"])("drops %s review across reconnect without replay", async action => {
 	const { view, connect, calls, state } = pending();
 	addQueue(state.chat);
 	const client = connect();
@@ -1025,7 +1039,7 @@ it("keeps the original message time distinct from queue, turn start and failure 
 	const client = connect();
 	render(view(client));
 	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
-	expect(screen.getByText(/^Queued .*:10 /)).toBeVisible();
+	expect(screen.getByText(/^Queued \d/)).toHaveAttribute("datetime", createdAt);
 	expect(document.querySelector(".thread time")).toBeNull();
 	fireEvent.click(button("Close Queued messages"));
 	state.chat.turns = [{ id: "phone", state: "failed", requestedAt, startedAt, completedAt }];
@@ -1033,7 +1047,8 @@ it("keeps the original message time distinct from queue, turn start and failure 
 	act(() => client.invalidate());
 	const recorded = await screen.findByRole("button", { name: /^Show time · Recorded/ }, { timeout: 2000 });
 	expect(recorded.querySelector("time")).toHaveAttribute("datetime", createdAt);
-	expect(button(/^Show time · Turn ended/).querySelector("time")).toHaveAttribute("datetime", completedAt);
+	expect(screen.queryByRole("button", { name: /^Show time · Turn ended/ })).toBeNull();
+	expect(screen.getByText("Turn failed")).toBeVisible();
 	fireEvent.click(recorded);
 	expect(screen.getByRole("dialog")).toHaveTextContent(/Recorded .*:10 .*Turn started .*:12 .*Turn ended .*:13 /);
 });
@@ -1051,10 +1066,13 @@ it("keeps enqueue times with verified messages when Desktop swaps the turn order
 	render(view(client));
 	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued/ }));
 	const list = screen.getByRole("dialog");
-	expect(list).toHaveTextContent(/Queued .*:11 .*From Desktop.*Queued .*:22 .*From phone/);
+	const instants = () => Array.from(list.querySelectorAll("time"), el => el.dateTime);
+	expect(instants()).toEqual([early, late]);
+	expect(list).toHaveTextContent(/From Desktop.*From phone/);
 	state.chat.turns = [active, { ...phone, requestedAt: early }, { ...desk, requestedAt: late }];
 	act(() => client.invalidate());
-	await waitFor(() => expect(list).toHaveTextContent(/Queued .*:22 .*From phone.*Queued .*:11 .*From Desktop/), { timeout: 2500 });
+	await waitFor(() => expect(instants()).toEqual([late, early]), { timeout: 2500 });
+	expect(list).toHaveTextContent(/From phone.*From Desktop/);
 	state.chat.turns[1].queuedPrompt!.revision++;
 	delete state.chat.turns[2].queuedPrompt;
 	act(() => client.invalidate());
@@ -1262,6 +1280,43 @@ it("never resends unchanged guidance as a separate reply", async () => {
 	expect(await screen.findByText(/Edit the message to send a separate reply/)).toBeVisible();
 	expect(calls).toHaveLength(0);
 	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Go north");
+});
+
+it.each([false, true])("uses one human bubble for steer files and keeps automated guidance distinct (promoted %s)", async promoted => {
+	const { state, view, connect } = fixture();
+	const createdAt = "2026-01-01T09:10:00Z";
+	const text = "Please read /work/report.md";
+	if (promoted) state.chat.messages.push({ ...message(2, text, "queued"), turnId: "later", createdAt });
+	const steer = { kind: "activity" as const, activityKind: "system" as const, id: "accepted", turnId: "live",
+		sequence: 3, revision: 1, createdAt, status: "completed" as const, summary: "Steered",
+		content: [{ type: "image", name: "photo.png" }], detail: { event: "steer", text, origin: "human",
+			clientMessageId: "queued", sourceTurnId: promoted ? "later" : undefined } };
+	state.chat.activities = [steer, { ...steer, id: "automated", sequence: 4,
+		detail: { event: "steer", origin: "automation", text: "Automated notice" } }];
+	state.chat.latestSequence = 4;
+	render(view(connect()));
+	const bubble = (await screen.findByText(text)).closest("article")!;
+	expect(bubble).toHaveClass("human");
+	expect(bubble).toHaveAttribute("data-anchor", "accepted");
+	expect(bubble.querySelector("time")).toHaveAttribute("dateTime", createdAt);
+	expect(bubble.querySelector("summary")).toHaveTextContent("1 image");
+	expect(bubble.querySelector("details")).not.toHaveAttribute("open");
+	fireEvent.click(bubble.querySelector("summary")!);
+	expect(within(bubble).getByText("photo.png")).toBeVisible();
+	const automated = screen.getByText("Automated notice").closest("article")!;
+	expect(automated).not.toHaveClass("human");
+	expect(automated.querySelector("time")).toBeNull();
+	expect(screen.getAllByText(text)).toHaveLength(1);
+});
+
+it("only compacts file references appended by this send and keeps identical authored paths", () => {
+	const file = { path: "/work/map.png", name: "map.png", mimeType: "image/png" };
+	const body = withAttachmentReferences("Here is an example", [file.path]);
+	const sent = withAttachmentReferences(body, [file.path]);
+	const uploads = [{ id: "sent", files: [file], length: body.length }];
+	expect(promptParts(sent, undefined, "sent", uploads).body).toBe(body);
+	expect(promptParts(sent, undefined, "other", uploads).body).toBe(sent);
+	expect(promptParts(body, undefined, "sent", uploads).body).toBe(body);
 });
 
 function acceptGuidance(chat: Conversation) {
@@ -1565,10 +1620,12 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	add("reasoning", "Reasoning", { text: "Reading notes." }, "running");
 	state.chat.messages.push(message(12, "Reasoning is part of my own prose."));
 	render(view(connect()));
+	fireEvent.click(await screen.findByText("5 steps"));
 	await screen.findByText("Read memory map.md");
-	expect(screen.getByText("2 steps · Completed")).toBeVisible();
+	expect(screen.queryByText("Completed")).toBeNull();
+	fireEvent.click(screen.getByText("2 steps"));
 	expect(screen.getByText(/Messaged session trail/)).toBeVisible();
-	expect(screen.getByText("Created a pull request")).toBeVisible();
+	expect(screen.getAllByText("Created a pull request").at(-1)).toBeVisible();
 	expect(screen.getByText("#12 Footbridge")).toBeVisible();
 	expect(screen.getByText("Failed · Exit 2")).toBeVisible();
 	expect(screen.getByText("Cancelled")).toBeVisible();
@@ -1579,10 +1636,10 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	fireEvent.click(button("Thought"));
 	expect(screen.getByText("the map")).toBeVisible();
 	expect(screen.queryByText("private")).toBeNull();
-	expect(button("Thinking")).toHaveAttribute("aria-expanded", "true");
+	expect(button(/^Thinking/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelectorAll(".chat-lattice-dot")).toHaveLength(16);
 	expect(Array.from(document.querySelectorAll(".thread [data-anchor]"), e => e.getAttribute("data-sequence")))
-		.toEqual(["1", "2", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+		.toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
 });
 
 it("mounts only selected command, console and structured tool bodies and scopes choices by conversation", async () => {
@@ -1595,11 +1652,11 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	];
 	const client = connect();
 	const app = await act(async () => render(view(client)));
-	fireEvent.click(button(/2 steps · Pending/));
+	fireEvent.click(button(/2 steps/));
 	fireEvent.click(button(/Ran tests/));
 	fireEvent.click(button(/report.*Pending/));
-	expect(document.querySelector("pre")).toBeNull();
-	fireEvent.click(button("Command"));
+	expect(screen.getByLabelText("Command")).toHaveTextContent("npm test");
+	expect(screen.queryByRole("button", { name: "Command" })).toBeNull();
 	expect(screen.getAllByText("npm test")).toHaveLength(1);
 	fireEvent.click(button("Console log"));
 	expect(screen.getByText("logged")).toBeVisible();
@@ -1616,7 +1673,7 @@ it("mounts only selected command, console and structured tool bodies and scopes 
 	client.close();
 	state.chat.conversationId = "different";
 	await act(async () => { render(view(connect())); });
-	expect(screen.getByText("2 steps · Pending")).toBeVisible();
+	expect(screen.getByText("2 steps")).toBeVisible();
 	fireEvent.click(button(/2 steps/));
 	expect(button(/Ran tests/)).toHaveAttribute("aria-expanded", "false");
 	expect(document.querySelector("pre")).toBeNull();
@@ -1664,7 +1721,8 @@ it("keeps a monitor notification folded and renders only the literal paged outpu
 	await screen.findByText("First reply");
 	const pane = screen.getByRole("region", { name: "Conversation" });
 	expect(pane.textContent?.includes("Inspect")).toBe(false);
-	fireEvent.click(button(/Background task/));
+	fireEvent.click(button(/1 step/));
+	fireEvent.click(button("Background task"));
 	expect(pane.querySelector("pre")).toBeNull();
 	expect(screen.queryByText("Details")).toBeNull();
 	fireEvent.click(button(new RegExp(full.length.toLocaleString("en-US") + " bytes on host")));
@@ -1684,8 +1742,8 @@ it("keeps the open result after an earlier step fails and respects an explicit c
 	state.chat.activities = commands(4);
 	state.chat.latestSequence = 5;
 	render(view(client));
-	fireEvent.click(await screen.findByText("4 steps · Completed"));
-	fireEvent.click(button(/Read file-3/));
+	fireEvent.click(await screen.findByText("4 steps"));
+	fireEvent.click(button(/^Read file-3/));
 	fireEvent.click(button("Output"));
 	state.chat.activities[1] = { ...state.chat.activities[1], status: "failed", revision: 2 };
 	act(() => client.invalidate());
@@ -1718,7 +1776,7 @@ it("reclaims old disclosure choices for a send receipt after cycling through ste
 	expect(state.saved.length).toBeLessThan(workspaceLimit);
 	state.chat.activities = commands(12);
 	render(view(connect()));
-	const group = await screen.findByText("12 steps · Completed");
+	const group = await screen.findByText("12 steps");
 	fireEvent.click(group);
 	for (const step of document.querySelectorAll<HTMLButtonElement>(".step > button")) {
 		fireEvent.click(step);
@@ -1746,9 +1804,9 @@ it.each([true, false])("respects group collapse (%s) when a running command fail
 	last.status = "running";
 	state.chat.latestSequence = last.sequence;
 	render(view(client));
-	const group = await screen.findByText("2 steps · Running");
+	const group = await screen.findByText("2 steps");
 	fireEvent.click(group);
-	fireEvent.click(button(/Reading file-1/));
+	fireEvent.click(button(/^Reading file-1/));
 	fireEvent.click(button("Output"));
 	expect(screen.getByText("Result 1")).toBeVisible();
 	if (collapse) fireEvent.click(group);
@@ -1771,20 +1829,20 @@ it("opens a group of 900 UUIDs and remembers only the selected result on reopen"
 	state.chat.activities = commands(900).map(item => ({ ...item, id: crypto.randomUUID() }));
 	state.chat.latestSequence = 901;
 	render(view(connect()));
-	const group = (await screen.findByText("900 steps · Completed")).closest("button")!;
+	const group = (await screen.findByText("900 steps")).closest("button")!;
 	fireEvent.click(group);
 	expect(group).toHaveAttribute("aria-expanded", "true");
 	expect(document.querySelectorAll(".step")).toHaveLength(900);
 	expect(document.querySelector("pre")).toBeNull();
 	fireEvent.click(document.querySelectorAll(".step > button")[899]);
 	fireEvent.click(within(document.querySelector<HTMLElement>(".step-body")!).getByRole("button", { name: "Output" }));
-	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+	expect(document.querySelector("pre:not([aria-label])")?.textContent).toBe("Result 899");
 	expect(state.saved.length).toBeLessThan(2048);
 	fireEvent.click(group);
 	expect(document.querySelector(".step")).toBeNull();
 	fireEvent.click(group);
-	expect(document.querySelectorAll("pre")).toHaveLength(1);
-	expect(document.querySelector("pre")?.textContent).toBe("Result 899");
+	expect(document.querySelectorAll("pre")).toHaveLength(2);
+	expect(document.querySelector("pre:not([aria-label])")?.textContent).toBe("Result 899");
 }, 15000);
 
 const liveChoices = {
@@ -1883,10 +1941,10 @@ it.each(["team-a", "team-b"])("distinguishes duplicate provider routes and submi
 	fireEvent.click(button(/^Model & effort/));
 	const model = screen.getByRole("combobox", { name: "Model" });
 	for (const id of ["one", "two"]) expect(within(model).getByRole("option", { name: "Other (" + id + ")" })).toHaveValue(id);
-	fireEvent.change(screen.getByRole("searchbox"), { target: { value: team } });
+	expect(screen.queryByRole("searchbox")).toBeNull();
 	const label = "Flash (LiteLLM · " + team + ")";
 	expect(within(model).getByRole("option", { name: label })).toHaveValue(route(team));
-	expect(within(model).getAllByRole("option")).toHaveLength(2);
+	expect(within(model).getAllByRole("option")).toHaveLength(choices.length);
 	fireEvent.change(model, { target: { value: route(team) } });
 	fireEvent.click(button("Apply"));
 	await waitFor(() => expect(calls[1]?.op).toBe("changeSessionConversationModelEffort"));

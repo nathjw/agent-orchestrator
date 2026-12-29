@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
@@ -25,7 +26,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	};
 	const openQueue = async () => {
 		await tap(/River Atlas/);
-		await button("Menu").click();
+		await drawer(button);
 		await tap("Queue");
 	};
 	const enter = async (anchor, focus = false) => {
@@ -57,7 +58,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await capture("proposal-" + size);
 	}
 	await cover();
-	await tap("Review");
+	await more("Review");
 	await dialog("Approve this work?").waitFor();
 	await capture("approval-compact");
 	await unfold();
@@ -74,7 +75,9 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await cover();
 	await back();
 	await row("crossings").tap();
+	await button("More").tap();
 	await button("Lead").waitFor();
+	await back();
 	await detail.getByText("Input needed", { exact: true }).filter({ visible: true }).waitFor();
 	await capture("running");
 	await more("Cancel work");
@@ -184,7 +187,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await back();
 		await row(id).waitFor();
 		await settle();
-		assert.equal(await row(id).locator(".queue-index").innerText(), "31");
+		assert.equal(await row(id).locator('[aria-label="Position 31"]').count(), 1);
 		await checkReturnedRow(row(id), move ? "new draft moved before Back" : "new draft");
 	}
 	// Move into the old anchor's position without changing the scroll offset.
@@ -203,11 +206,11 @@ export async function checkManagement({ page, button, before, capture, back, cov
 	await back();
 	await row("tiles").waitFor();
 	await settle();
-	assert.equal(await row("contrast").locator(".queue-index").innerText(), "3");
+	assert.equal(await row("contrast").locator('[aria-label="Position 3"]').count(), 1);
 	await page.evaluate(() => window.editorLab.release());
 	await page.locator('[data-anchor="contrast"][data-revision="4"]').waitFor();
 	await settle();
-	assert.equal(await row("contrast").locator(".queue-index").innerText(), "2");
+	assert.equal(await row("contrast").locator('[aria-label="Position 2"]').count(), 1);
 	await checkReturnedRow(row("contrast"), "same lane");
 	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 1);
 	await capture("moved-up-after-refresh");
@@ -235,7 +238,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		if (scenario === "moved on") {
 			assert.ok(await field("Search lanes").evaluate(el => el === document.activeElement));
 		} else {
-			if (scenario.endsWith("page two")) assert.equal(await moved.locator(".queue-index").innerText(), "31");
+			if (scenario.endsWith("page two")) assert.equal(await moved.locator('[aria-label="Position 31"]').count(), 1);
 			if (focused) {
 				assert.equal(await page.locator(".queue-lane").count(), 1);
 				await button(/^Choose view · Research/).waitFor();
@@ -249,7 +252,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		await resize();
 		await page.reload();
 		await enter();
-		await tap("Review");
+		await more("Review");
 		await dialog("Approve this work?").waitFor();
 		await button("Mark pending").evaluate(el => { el.click(); el.click(); });
 		await status(/Pending item saved/);
@@ -323,7 +326,7 @@ export async function checkManagement({ page, button, before, capture, back, cov
 		assert.equal(await page.evaluate(() => window.editorLab.items.filter(i => i.title === "Publish route").length), 1);
 		await back();
 		await row(id).tap();
-		await tap("Review");
+		await more("Review");
 		const approval = dialog("Approve this work?");
 		await approval.getByText(/lane paused/).waitFor();
 		await approval.getByText("Verify seasonal river closures.").waitFor();
@@ -418,6 +421,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 		await button("View source").tap();
 		assert.equal(await page.getByRole("dialog").locator(".literal").textContent(), prompt);
 		await back();
+		await button("More").tap();
 		await button("Review").tap();
 		const review = page.getByRole("dialog", { name: "Approve this work?" });
 		await review.waitFor();
@@ -473,7 +477,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await page.evaluate(() => { window.editorLab.fail = ""; });
 	const dependency = button(/Verify trail permissions/);
 	for (const opener of [saved, dependency]) {
-		if (opener === dependency) await jump("Dependent work · 1");
+		if (opener === dependency) await jump(/^Prerequisites · \d+/);
 		const top = (await opener.boundingBox()).y;
 		assert.ok(top >= 52 && top < 710);
 		await opener.tap();
@@ -497,7 +501,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await back();
 	await page.evaluate(large => { window.editorLab.items[0].prompt = large; }, large);
 	await row("crossings").tap();
-	await jump("Dependent work · 1");
+	await jump(/^Prerequisites · \d+/);
 	await dependency.tap();
 	await detail.getByRole("heading", { name: "Verify trail permissions" }).waitFor();
 	await back();
@@ -505,6 +509,7 @@ async function checkBrief({ page, button, row, detail, capture, before, back, se
 	await settle();
 	assert.ok(await dependency.evaluate(el => el === document.activeElement));
 	await jump("Brief");
+	await button("More").tap();
 	await button("Lead").tap();
 	await page.getByLabel(/^Message /).waitFor();
 	await back();
@@ -573,6 +578,7 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 	}
 	// The event stream can publish our own commit before its write reply.
 	await fresh();
+	await tap("More");
 	await tap("Review");
 	await page.evaluate(() => window.holdNext("editWorkQueueItem"));
 	await tap("Mark pending");
@@ -599,6 +605,7 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 	await dialog("Move work item").waitFor();
 	assert.equal(await page.evaluate(() => window.editorLab.actions.length), 0);
 	await back();
+	await tap("More");
 	await refresh("Review", "getProjectWorkQueue");
 	await review.waitFor();
 	assert.match(await brief.textContent(), /^Check each crossing against the field notes/);
@@ -617,6 +624,7 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 
 	for (const op of ["getProjectWorkQueue", "getWorkQueueItem"]) {
 		await fresh();
+		await tap("More");
 		await tap("Review");
 		await review.waitFor();
 		await refresh("Mark pending", op);
@@ -627,6 +635,7 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 		assert.deepEqual((await edits()).map(w => [w.scope.owner, w.body.revision, w.body.draft]), [["contrast", 3, false]]);
 	}
 	await fresh();
+	await tap("More");
 	await tap("Review");
 	await review.waitFor();
 	await page.evaluate(() => { window.editorLab.lanes[0].paused = true; });
@@ -637,6 +646,7 @@ async function checkLiveApproval({ page, button, enter, tap, back, dialog, settl
 
 	for (const action of ["unrelated item", "approved", "started", "edited", "disconnect", "revision", "unknown receipt"]) {
 		await fresh();
+		await tap("More");
 		await tap("Review");
 		const original = await brief.textContent();
 		await page.evaluate(action => {

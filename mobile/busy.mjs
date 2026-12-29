@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, dispatchTouch, observeControl } from "./refresh.mjs";
 import { settle } from "./screen-space.mjs";
@@ -12,7 +13,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	const draft = "Keep the ford closed.";
 	const pages = () => page.evaluate(() => window.requests.filter(r => r.op === "getSessionConversation" && r.args.beforeSequence).map(r => r.args));
 	await page.setViewportSize({ width: 351, height: 758 });
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Tasks").tap();
 	await page.locator(".master .task-row").filter({ hasText: "Survey creek crossings" }).tap();
 	await field.fill(draft);
@@ -37,7 +38,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 		await back();
 		for (const [op, control] of [["listSessions", button("Load more")], ["attention", button(/Load more requests/)]]) {
 			if (op === "attention") {
-				await button("Menu").tap();
+				await drawer(button);
 				await button(/^Inbox ·/).tap();
 			}
 			await observeControl(control);
@@ -117,11 +118,12 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	await metrics(false);
 	await page.setViewportSize({ width: 351, height: 758 });
 	await settle(page);
+	if (!await button("Menu").isVisible()) await touch(button("More"));
 	await touch(button("Menu"));
 	await touch(button("Queue"));
 	await touch(page.locator('[data-anchor="contrast"]'));
-	await button("Review").waitFor();
 	await touch(button("More"));
+	await button("Review").waitFor();
 	const move = button("Move to lane or position");
 	await move.focus();
 	await observeControl(move);
@@ -138,6 +140,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	});
 	await page.getByRole("dialog", { name: "Move work item" }).waitFor();
 	await back();
+	await touch(button("More"));
 	await touch(button("Review"));
 	const review = page.getByRole("dialog", { name: "Approve this work?" });
 	await review.waitFor();
@@ -150,6 +153,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	await release(item);
 	await button(/^Choose view · Work item .*Revision 4/).waitFor();
 	await release(queue);
+	if (!await button("Menu").isVisible()) await touch(button("More"));
 	await touch(button("Menu"));
 	await touch(button("Tasks"));
 	await touch(page.locator(".master .task-row").filter({ hasText: "Survey creek crossings" }));
@@ -176,6 +180,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	await page.getByText("Survey route 79", { exact: true }).waitFor();
 	assert.equal(await page.locator(".master .task-row").count(), 80);
 	assert.equal(await page.evaluate(() => window.requests.filter(r => r.op === "listSessions" && r.args.cursor === "40").length), 1);
+	if (!await button("Menu").isVisible()) await touch(button("More"));
 	await touch(button("Menu"));
 	await touch(button(/^Inbox ·/));
 	const requests = button(/Load more requests/);
@@ -232,6 +237,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	assert.deepEqual(await details(), priorDetails);
 	console.log("Tasks 80 rows, moved Inbox paging opened page 2 once, removed paging opened no detail, Enter shared the Inbox read");
 	await page.evaluate(() => window.extraRequests = 1);
+	if (!await button("Menu").isVisible()) await touch(button("More"));
 	await touch(button("Menu"));
 	await touch(button("Tasks"));
 	await touch(button(/^Choose view/));
@@ -314,7 +320,7 @@ export async function checkBusy({ page, button, before, capture, metrics, back }
 	// the new host, even with the same task ID and conversation.
 	await page.evaluate(() => sessionStorage.clear());
 	await page.reload();
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Tasks").tap();
 	await page.locator(".master .task-row").filter({ hasText: "Survey creek crossings" }).tap();
 	await field.fill(draft);

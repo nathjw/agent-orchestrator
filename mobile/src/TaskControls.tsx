@@ -1,14 +1,15 @@
+import { Pause, Play } from "lucide-react";
 import { useRefreshRead } from "./Pull";
 import { WorkflowSummary } from "./WorkflowSummary";
 import { destination, entryKey, type Entry } from "./inboxModel";
-import { ScreenHeader } from "./Header";
+import { HeaderOptions, ScreenHeader, useChatMenu } from "./Header";
 import { useEffect, useRef, useState } from "react";
 import { HostError, type Budget, type GroupCost, type PairedClient, type Session, type Workflow } from "./client";
 import { restriction } from "./conversation";
-import { agent, archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
+import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
 import type { Navigation } from "./Shell";
 import { Confirmation } from "./Surface";
-import { QueryState, TaskStatus } from "./TaskList";
+import { QueryState } from "./TaskList";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 import { useView } from "./Workspace";
 
@@ -151,26 +152,28 @@ async function readControls(api: PairedClient, signal: AbortSignal, expected: Se
 	return { ...state, group, action, key, budgetKey };
 }
 
-export function TaskControls({ client, lead, stale, configure }: { configure?: () => void; client?: PairedClient; lead: Session; stale: boolean }) {
+export function TaskControls({ client, lead, stale, details = true }: { details?: boolean; client?: PairedClient; lead: Session; stale: boolean }) {
 	const project = lead.projectId ?? "";
-	const state = useTaskRead(client, project, instance(lead), (api, signal) => readControls(api, signal, lead));
+	const { moreOpen } = useChatMenu();
 	const [confirm, ask] = useState<{ key: string; client: PairedClient }>();
 	const [unsupported, disable] = useState<{ client: PairedClient; action: Command }>();
 	const [pending, setPending] = useState(false);
 	const [error, fail] = useState("");
 	const [uncertain, setUncertain] = useView<boolean>({ project, instance: instance(lead), form: "task-controls" }, "uncertain", false);
+	const api = details || moreOpen || confirm || pending || uncertain || error ? client : undefined;
+	const state = useTaskRead(api, project, instance(lead), (api, signal) => readControls(api, signal, lead));
 	const readiness = useWriteState(client);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
-	useRefreshRead(() => !pending && state.refreshIfIdle());
+	useRefreshRead(() => details && !pending && state.refreshIfIdle());
 	const data = state.value;
 	const action = data?.action;
 	const refreshing = data?.task.operation || data?.budget.stopPending || data?.lead.taskOperationId;
 	useEffect(() => {
-		if (!client || state.loading || state.error) return;
+		if (!api || state.loading || state.error) return;
 		const timer = setTimeout(state.refresh, refreshing ? 3000 : 15000);
 		return () => clearTimeout(timer);
-	}, [client, state.loading, state.error, state.synced, refreshing]);
+	}, [api, state.loading, state.error, state.synced, refreshing]);
 	const eligible = readiness === "ready" && state.verified && !stale && !!action &&
 		!(unsupported?.client === client && unsupported?.action === action);
 	const enabled = eligible && !pending && !uncertain;
@@ -232,30 +235,30 @@ export function TaskControls({ client, lead, stale, configure }: { configure?: (
 	}
 	const group = data?.group;
 	return <>
-		<div data-anchor="task">
-			<strong>Lead · {agent(lead)} · {lead.id}</strong>
-			<div><TaskStatus row={data?.lead ?? lead} /></div>
-		</div>
-		<QueryState query={state} name="task controls and budget" />
-		{data && <>
-			{data.lead.queueOwned && <small>Queue-owned task · Queue stops must be released from Queue.</small>}
+		<HeaderOptions more>
+			{action && <button className="ghost" disabled={!enabled} onClick={() => client && ask({ key: data.key, client })}>
+				{action === "hold" ? <Pause /> : <Play />}{labels[action]}</button>}
+			{!details && state.error && <button className="ghost" onClick={state.refreshIfIdle}>Retry task state</button>}
+		</HeaderOptions>
+		{details && <QueryState query={state} name="task controls and budget" />}
+		{details && data && <>
+			{data.lead.interactionState === "queue_hold" && <small>Release the stop in the work queue.</small>}
 			{data.task.waitReason && <WorkflowSummary task={data.task} showLifecycle={false} />}
-			<strong data-anchor="usage">Usage and limits</strong>
-			<Spend name="Task spend · USD" value={data.budget} />
+			<h3 data-anchor="usage">Usage and limits</h3>
+			<dl className="facts">
+				<dt>Task spend</dt><dd>{cost(data.budget.reportedCostUsd)} USD</dd>
+				<dt>Cost limit</dt><dd>{data.budget.maxCostUsd == null ? "Unlimited" : cost(data.budget.maxCostUsd)}</dd>
+			</dl>
 			{group && <Spend {...group} />}
-		</>}
-		<strong data-anchor="controls">Task controls</strong>
-		{configure && <button className="secondary" onClick={configure}>Task settings</button>}
-		{data && <>
 			{refreshing && <p role="status">Shutdown or task change in progress · {data.task.operation?.phase.replaceAll("_", " ")}
 				{" "}Wait for the host to confirm.</p>}
 			{(stopped(data.budget) || data.lead.taskCostLimitReached || group?.value.reached || group?.value.resumeRequired) && <p>
 				{data.budget.groupReached || data.budget.groupResumeRequired || group?.value.reached || group?.value.resumeRequired ? "Group budget stop" : "Task budget stop"} · Review limits on Desktop.
 			</p>}
 			{restriction(data.lead) && !refreshing && !action && <p>{restriction(data.lead)}</p>}
-			{action && <button disabled={!enabled} onClick={() => client &&
-				ask({ key: data.key, client })}>{labels[action]}</button>}
 			{action === "release_hold" && <p>Releasing a hold does not resume the agent.</p>}
+		</>}
+		{data && <>
 			{pending && <p role="status">Waiting for the host…</p>}
 			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Check task state before acting.</p>}
 			{error && <p role="alert">{error}</p>}
@@ -266,7 +269,7 @@ export function TaskControls({ client, lead, stale, configure }: { configure?: (
 		</>}
 		{uncertain && <button disabled={!client || pending || state.loading && !state.verified} className="secondary"
 			onClick={() => { state.afterAttempt(); setUncertain(undefined); }}>Check task state</button>}
-		{!uncertain && (state.error || error) && <button className="secondary" disabled={!client || pending}
+		{!uncertain && (details && state.error || error) && <button className="secondary" disabled={!client || pending}
 			onClick={state.refreshIfIdle}>Retry task state</button>}
 	</>;
 }

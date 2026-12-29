@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { settle } from "./screen-space.mjs";
 
@@ -56,9 +57,12 @@ export async function checkRefresh({ page, button, before, capture, metrics }) {
 	const draft = "Keep the ford closed.";
 	async function open(queue = false) {
 		await page.setViewportSize({ width: 351, height: 758 });
-		await button("Menu").tap();
+		await drawer(button);
 		await button(queue ? "Queue" : "Tasks").tap();
-		if (queue) await page.locator('[data-anchor="contrast"]').tap();
+		if (queue) {
+			await page.locator('[data-anchor="contrast"]').tap();
+			if (!before) await button("More").tap();
+		}
 		else await page.locator(".master .task-row").filter({ hasText: "Survey creek crossings" }).tap();
 	}
 	async function reset() {

@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // A different client saved this proposal. No device picker or task session
@@ -83,7 +84,7 @@ export async function checkSavedFiles({ page, before, button, metrics, capture, 
 	};
 	await resize(...sizes[0]);
 	await button(/River Atlas/).tap();
-	if (!before) await button("Menu").click();
+	if (!before) await drawer(button);
 	await button("Queue").tap();
 	await page.locator('[data-anchor="contrast"]').tap();
 	const returnTo = async (row, close = back) => {

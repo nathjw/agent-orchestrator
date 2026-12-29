@@ -4,7 +4,8 @@ import { distinctRouteLabels } from "../../frontend/src/renderer/lib/model-label
 import { groupBy } from "../../frontend/src/renderer/lib/workflow-activity";
 import { HostError, type Conversation, type FileScope, type ModelEffort, type PairedClient, type Session } from "./client";
 import { acceptsMessages, chatWrite, checkDestination } from "./conversation";
-import { agent, useWriteState } from "./discovery";
+import { SlidersHorizontal, Check } from "lucide-react";
+import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
 import { Sheet } from "./Surface";
 
@@ -59,16 +60,10 @@ function summary(view: ModelEffort) {
 function Selector({ label, values, chosen, change, disabled }: {
 	label: string; values: Choice[]; chosen: string; change: (value: string) => void; disabled: boolean;
 }) {
-	const [search, filter] = useState("");
-	const searchable = label === "Model" && values.length >= 10;
-	const matches = searchable && search ? values.filter(v => v.value === chosen ||
-		(v.name || v.value).toLocaleLowerCase().includes(search.toLocaleLowerCase())) : values;
 	return <>
-		{searchable && <input type="search" aria-label="Search models" placeholder="Search models" disabled={disabled}
-			value={search} onChange={e => filter(e.target.value)} />}
 		<label>{label}<select value={chosen} disabled={disabled || !values.length} onChange={e => change(e.target.value)}>
 			{!values.some(v => v.value === chosen) && <option disabled value={chosen}>{chosen || (values.length ? "Choose…" : "Unavailable")}</option>}
-			{matches.map(v => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
+			{values.map(v => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
 		</select></label>
 	</>;
 }
@@ -195,13 +190,13 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const close = () => { if (!pending.current) show(false); };
 	return <>
 		{menu.target && createPortal(<button className="ghost model-action" onClick={() => { menu.close?.(); show(true); }}>
-			<span>Model &amp; effort<small>{[agent(row), short || reason || notice || (view ? "Unavailable" : "Checking…")].join(" · ")}</small></span>
+			<SlidersHorizontal /><span>Model &amp; effort</span><small>{short || reason || notice || (view ? "Unavailable" : "Checking…")}</small>
 		</button>, menu.target)}
 		{open && <Sheet small title="Model & effort" close={close} actions={<div className="model-actions">
 			<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
-			<button disabled={!canApply} onClick={apply}>Apply</button>
+			<button disabled={!canApply} onClick={apply}><Check />Apply</button>
 		</div>}>
-			<p><bdi>{menu.host?.label}</bdi> · <bdi>{target}</bdi></p>
+			{row.taskParentId && <p><bdi>{target}</bdi></p>}
 			{!reason && view && selection && available && <>
 				<Selector label="Model" values={available.models} chosen={selection.model} disabled={disabled || view.fixedModel}
 					change={model => {
@@ -216,7 +211,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 				{available.dependent ? <p>Apply the model first to see its effort choices.</p> :
 					!available.efforts.length && <p>{available.models.length ? "No effort choices for this model." :
 						"This agent doesn’t offer model or effort changes."}</p>}
-				<p>A reply in progress keeps its settings. Changes apply when the next reply starts, even if it’s already queued.</p>
+				<p>Applies to the next reply, including one already queued.</p>
 			</>}
 			<p role="status">{reason || (saving ? "Checking settings…" : notice || (!view ? "Loading choices…" : readiness !== "ready" ? "Checking connection…" : ""))}</p>
 			{!reason && !view && notice && <button className="secondary" onClick={() => refresh(retry + 1)}>Retry</button>}

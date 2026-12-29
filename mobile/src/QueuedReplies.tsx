@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import { promptParts, PromptFiles, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
 import { acceptsMessages, activeTurn, chatWrite, checkDestination, matchesPrompt, waitingTurns, type Message, type ThreadSnapshot, type Turn } from "./conversation";
-import type { Clock } from "./ChatTime";
+import { cadence, type Clock } from "./ChatTime";
 import { Sheet } from "./Surface";
 import { useCommitView, useView, type Scope } from "./Workspace";
 
@@ -70,28 +70,24 @@ function refusal(error: unknown) {
 function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 	// Reordering reassigns requestedAt. Only the verified prompt owns its enqueue time.
 	if (!turn.queuedPrompt || !message || !matchesPrompt(turn, message)) return null;
-	const queued = clock.exact(message.createdAt);
-	return queued ? <small className="chat-time">Queued {queued}</small> : null;
+	const queued = owned(message) && cadence(clock)(message.createdAt, "Queued")?.short;
+	return queued ? <time className="chat-time" dateTime={message?.createdAt}>Queued {queued}</time> : null;
 }
 
-function Content({ message }: { message: Message }) {
-	const { body, attachments } = stagedAttachmentParts(message.text);
-	return <>
-		{message.content?.map((part, i) => part.type === "excerpt" ? <blockquote key={i}>{part.text}{part.comment && <small>{part.comment}</small>}</blockquote> :
-			<small key={i}>{part.fileReference?.path || part.name || part.mimeType || part.type} · Saved on host{part.fileReference?.comment && " · " + part.fileReference.comment}</small>)}
-		{body}
-		{attachments.map((path, i) => <small key={i}>{attachmentName(path)} · Saved on host</small>)}
-	</>;
+function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
+	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
+	return <><PromptFiles content={content} />{body}</>;
 }
 
 interface Props {
+	uploads: Uploads[];
 	clock: Clock;
 	client?: PairedClient; scope: FileScope; view: Scope; row: Session; lead: Session; target: string;
 	chat: ThreadSnapshot; entries: Entry[]; pending: Echo[]; enabled: boolean; eligible: boolean;
 	report: (value: string) => void;
 }
 
-export function QueuedReplies({ clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
+export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, target, chat, entries, pending, enabled, eligible, report }: Props) {
 	const [open, show] = useState(false);
 	const [review, select] = useState<Review>();
 	const [attempt, save, current] = useView<Attempt | undefined>(view, "promotion", undefined);
@@ -183,8 +179,8 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 		else select({ body, client, target });
 	}
 	if (!count || !pending.length && entries.every(e => e.message && !owned(e.message))) return null;
-	const parts = first && stagedAttachmentParts(first.text);
-	const preview = (first ? parts?.body || parts?.attachments.map(attachmentName).join(", ") || first.content?.[0]?.name || "Attachment" :
+	const parts = first && promptParts(first.text, first.content, first.clientMessageId, uploads);
+	const preview = (first ? parts?.body || parts?.content?.[0]?.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
 	const label = count === 1 ? "Queued" : count + " queued";
 	const sending = pending.some(e => e.status === "Sending…");
@@ -206,7 +202,7 @@ export function QueuedReplies({ clock, client, scope, view, row, lead, target, c
 				<section key={turn.id} className="queued-entry">
 					<strong>{i + 1}. {message && owned(message) ? "You" : message?.senderDisplayName || message?.origin || "Unconfirmed"}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
-					{message && matchesPrompt(turn, message) ? <Content message={message} /> : "Waiting for message details…"}
+					{message && matchesPrompt(turn, message) ? <Content uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}
 					{!valid && allowed(i) && <button className="secondary" disabled={blocked} onClick={() => choose(i + 1)}>
 						{i ? "Steer through message " + (i + 1) : "Steer"}</button>}

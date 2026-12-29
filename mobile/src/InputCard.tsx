@@ -1,3 +1,4 @@
+import { CircleHelp, ListChecks, ShieldQuestion } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { acceptsMessages, activeTurn, chatWrite, checkDestination, identity, readPage, type Activity } from "./conversation";
@@ -107,6 +108,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	const approval = item.activityKind === "approval";
 	const fields = approval ? undefined : question(detail);
 	const access = approval ? permission(detail) : undefined;
+	const [expanded, expand] = useView({ ...answers.scope, version: key }, "answerOpen", false);
 	const draft = answers.drafts[key] ?? { values: {} };
 	const [review, setReview] = useState<{ id?: string; client: PairedClient; detail: string; answer?: Answers }>();
 	const [error, report] = useState("");
@@ -206,12 +208,14 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 		{!!detail?.content && <details><summary>View answer</summary><pre>{JSON.stringify(detail.content, null, 2)}</pre></details>}
 	</section>;
 	return <section className="request pending" aria-label={approval ? "Permission request" : "Agent question"}>
-		{context}
+		<small className="attention">{approval ? <><ShieldQuestion />Permission needed</> : <><CircleHelp />Answer needed</>}</small>
+		{row.taskParentId && context}
 		<strong>{prompt}</strong>
 		{!current ? <p>This request can’t be verified. Check Desktop.</p> :
 			!fields && !access ? <p>{approval ? "Unsupported permission or incomplete scope." :
 				"Unsupported question format."} Review on Desktop. This request stays pending.</p> : <>
-				{fields && <>
+				{fields && !expanded && !receipt && <button onClick={() => expand(true)}><ListChecks />Choose answer</button>}
+				{fields && (expanded || !!receipt) && <>
 					<fieldset className="answer-fields" disabled={busy || !!receipt}>
 						{fields.map(field => <AnswerField key={field.name} field={field} draft={draft} prompt={prompt} scope={{ ...answers.scope, version: key }}
 							edit={next => { answers.update(key, next); report(""); }} />)}

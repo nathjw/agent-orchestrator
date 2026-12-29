@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 export async function checkDrafts({ page, button, before, back, capture, metrics }) {
@@ -12,7 +13,7 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	};
 	await resize(351, 758);
 	await button(/River Atlas/).click();
-	if (!before) await button("Menu").click();
+	if (!before) await drawer(button);
 	await button("Queue").click();
 	await button("Work item").click();
 	await field("Title").fill("West trail");
@@ -89,10 +90,10 @@ export async function checkDrafts({ page, button, before, back, capture, metrics
 	await check(2);
 	assert.deepEqual(await brief.evaluate(el => [el.selectionStart, el.selectionEnd]), [0, 1]);
 	await back();
-	if (!before) await button("Menu").click();
+	if (!before) await drawer(button);
 	await button(/Switch project or host/).click();
 	await button(before ? /^Project 1 / : "Project 1").click();
-	if (!before) await button("Menu").click();
+	if (!before) await drawer(button);
 	await button(/Switch project or host/).click();
 	await button(/River Atlas/).click();
 	await button("Work item").click();

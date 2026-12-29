@@ -1,3 +1,4 @@
+import { ArrowRight, Trash2 } from "lucide-react";
 import { effectiveWorkflow, implementationRef, workflowLabel } from "../../packages/product-ui/src/workflow-default";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
@@ -97,7 +98,7 @@ async function confirmAutomation(api: PairedClient, row: Session, expected: Auto
 	}
 }
 
-export function NewTask({ project, projectLabel = project, host, client, nav, origin }: Props & { origin?: string }) {
+export function NewTask({ project, host, client, nav, origin }: Props & { origin?: string }) {
 	const scope = launchEditor(project, origin);
 	const address: Address = { handle: host.handle,
 		scope: { project, owner: project, instance: project, draft: origin ?? "new", version: "1", kind: "launch" } };
@@ -408,9 +409,9 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		{error && !reviewing && <p role="alert">{error}</p>}
 	</>;
 	return <BriefEditor refresh={() => Promise.all([config.refreshIfIdle(), modes.refreshIfIdle()])} title="New task" label="Task editor" close={nav.back} disabled={sending} notices={notices}
-		subtitle={[!client && connection(host), projectLabel, host.label].filter(Boolean).join(" · ")}
+		subtitle={client ? "" : connection(host)} taskType={types[settings.taskType]}
 		heading={<WorkTitle mode="direct" scope={scope} title={title} rename={rename} />}
-		brief={<DraftField scope={scope} label="Brief" />}
+		brief={<DraftField scope={scope} label="Brief" placeholder="What should the agent do?" />}
 		attachments={<AttachmentList stack files={files} address={address} disabled={sending} checking={access === "checking"}
 			expired={access === "expired"} preview={open} pending={picking} status={pick}
 			change={next => { setFiles(next); report(""); }} />}
@@ -419,13 +420,10 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 		edited={() => report("")}
 		issue={invalid?.section || draft.text.trim() || settings.workflowRef || settings.budget ? invalid : undefined}
 		more={hide => <>
-			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}>Discard</button>
-			<strong>{projectLabel} · {project}</strong>
-			<small>{host.label} · {host.address} · {connection(host)}</small>
-			<small>{taskSummary} · Chat</small>
+			<button className="ghost danger" disabled={!!attempt || picking || sending} onClick={() => { hide(); discard(true); }}><Trash2 />Discard</button>
 			<small>Close keeps this draft on your phone.</small>
 		</>}
-		actions={!receiptOnly && <button disabled={blocked || sending || waiting} onClick={event => {
+		actions={!receiptOnly && <button aria-label={attempt ? "Review retry" : "Review & start"} disabled={blocked || sending || waiting} onClick={event => {
 			protect(event.detail > 0);
 			report("");
 			confirm("");
@@ -433,7 +431,7 @@ export function NewTask({ project, projectLabel = project, host, client, nav, or
 			nextReview(n => n + 1);
 			review(true);
 		}}>
-			{attempt ? "Review retry" : "Review & start"}
+			<ArrowRight />{attempt ? "Review retry" : "Review"}
 		</button>}>
 		{fix => <>
 			{editorOpen && !reviewing && viewer}

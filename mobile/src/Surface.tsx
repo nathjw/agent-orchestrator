@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { XIcon } from "../../packages/product-ui/src/icons";
-import { useLeaveGuard, useAppearance } from "./Workspace";
+import { useLeaveGuard } from "./Workspace";
 import { useWindow } from "./window";
 
 // Native Back and hardware Escape share one path. Modal dialogs own the
@@ -135,18 +135,4 @@ export function Feedback({ state, children }: {
 	state: "loading" | "empty" | "stale" | "error" | "success"; children: ReactNode;
 }) {
 	return <p className={"feedback " + state} role={state === "error" ? "alert" : "status"}>{children}</p>;
-}
-
-export function Appearance({ close }: { close: () => void }) {
-	const { theme, setTheme, compact, setCompact } = useAppearance();
-	return <Sheet title="Appearance" close={close}>
-		<fieldset className="theme-options"><legend>Theme</legend>
-			{(["light", "dark"] as const).map(value => <label className="choice" key={value}>
-				<input type="radio" name="theme" checked={value === theme} onChange={() => setTheme(value)} />
-				{value === "light" ? "Light" : "Dark"}
-			</label>)}
-		</fieldset>
-		<label className="choice"><input type="checkbox" checked={compact} onChange={() => setCompact(!compact)} />
-			Compact spacing</label>
-	</Sheet>;
 }

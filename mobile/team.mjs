@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
 import { measure } from "./screen-space.mjs";
@@ -120,8 +121,8 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await metrics(false);
 	await views.tap();
 	const chooser = page.getByRole("dialog", { name: "Views" });
-	await chooser.getByText("Survey creek crossings").waitFor();
-	await chooser.getByText(/River Atlas · Linux lab · Verified/).waitFor();
+	assert.equal(await chooser.getByText(/Survey creek crossings|Linux lab|Verified/).count(), 0);
+	assert.equal(await button("Summary").count(), 0);
 	assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
 	await record("views");
 	if (!before) await page.evaluate(() => { window.failReports = true; });
@@ -159,7 +160,7 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await pull(page, "conversation");
 	await page.getByRole("heading", { name: /autumn field trip/ }).waitFor();
 	await views.tap();
-	await chooser.getByText(/autumn field trip/).waitFor();
+	assert.equal(await chooser.getByText(/autumn field trip/).count(), 0);
 	await record("long-title", [[320, 680]]);
 	assert.equal(await chooser.evaluate(el => el.scrollWidth <= el.clientWidth), true);
 	await back();
@@ -172,15 +173,18 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	}
 	await message.fill("");
 	await views.tap();
-	await button("Summary").tap();
+	await button("Details").tap();
+	await page.getByText("Technical details").click();
 	await page.getByText("Interface").waitFor();
 	await record("summary");
 	if (!before) {
+		await button("More").tap();
 		await button("Copy task reference").tap();
 		await page.getByLabel(/Reference · select/).waitFor();
 		await back();
 	}
 	await back();
+	if (!before) await back();
 	assert.ok(await row.evaluate(el => el === document.activeElement));
 	await page.evaluate(() => { window.sampleTitle = ""; window.finished = true; });
 	await row.tap();
@@ -201,6 +205,7 @@ export async function checkTeam(context) {
 	await button(/Survey creek/).click();
 	const message = page.getByRole("textbox", { name: before ? "Message" : /^Message / });
 	await message.fill("Keep this lead draft");
+	await button("Choose answer").click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
 	const note = page.getByRole("textbox", { name: "Field notes" });
 	await note.fill("Check trail access");
@@ -271,7 +276,8 @@ export async function checkTeam(context) {
 	await button(/Approval policy.*Ask for approval/).waitFor();
 	await button(/Model & effort.*River.*Quick/).tap();
 	const sheet = page.getByRole("dialog", { name: "Model & effort" });
-	await sheet.getByText(/Linux lab.*Child.*field/).waitFor();
+	await sheet.getByText(/Child.*field/).waitFor();
+	assert.equal(await sheet.getByText(/Linux lab/).count(), 0);
 	await sheet.getByRole("combobox", { name: "Model" }).selectOption("atlas");
 	assert.ok(await sheet.getByRole("combobox", { name: "Effort" }).isDisabled());
 	await button("Apply").tap();
@@ -301,7 +307,7 @@ export async function checkTeam(context) {
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput"]);
 	await button("Allow once").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Allow once" }).click();
-	await page.getByText(/Permission · Resolved/).waitFor();
+	await button("Permission · Resolved").waitFor();
 	await unfold();
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
@@ -354,32 +360,42 @@ export async function checkTeam(context) {
 	await button(/^Choose view/).click();
 	await button("Details").click();
 	await page.getByText(/Group budget stop/).waitFor();
+	await button("More").click();
 	assert.equal(await button("Put on hold").count(), 0);
 	assert.equal(await button("Resume agent").count(), 0);
+	await back();
 	await page.evaluate(() => { window.overBudget = false; });
 	await pull(page, "details");
+	await button("More").click();
 	await button("Put on hold").click();
 	await back();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow"]);
+	await button("More").click();
 	await button("Put on hold").click();
 	await tapDuringRefresh(page, page.getByRole("dialog").getByRole("button", { exact: true, name: "Put on hold" }),
 		["getTaskCostLimit"], "getTaskWorkflow");
 	await page.getByText(/recovery required/).waitFor();
+	await button("More").click();
 	assert.equal(await button("Move to active").count(), 0);
+	await back();
 	await capture("stopping-expanded");
 	await page.evaluate(() => window.finishStop());
 	await pull(page, "details");
 	await page.getByText("Releasing a hold does not resume the agent.").waitFor();
+	await button("More").click();
 	assert.equal(await button("Resume agent").count(), 0);
 	await button("Move to active").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Move to active" }).click();
+	await button("More").click();
 	await button("Resume agent").waitFor();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold"]);
 	await button("Resume agent").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Resume agent" }).click();
+	await button("More").click();
 	await button("Put on hold").waitFor();
+	await back();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold", "resumeAgent"]);
-	await button("Menu").click();
+	await drawer(button);
 	await button("Usage & limits").click();
 	await page.getByText(/3 of 4 tasks reporting/).waitFor();
 	await button(/35,600 tokens/).waitFor();

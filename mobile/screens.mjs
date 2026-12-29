@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
@@ -39,7 +40,7 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	await rows.first().waitFor();
 	const legacy = before && await page.locator(".frame > nav").count() > 0;
 	const go = async name => {
-		if (!legacy) await button("Menu").click();
+		if (!legacy) await drawer(button);
 		await button(name).click();
 	};
 	const open = async row => {
@@ -114,13 +115,13 @@ export async function checkScreens({ page, button, capture, back, before }) {
 	assert.equal(await field.count(), 0);
 	if (!before) {
 		await page.evaluate(() => { window.completedSteps = true; window.burstEvents(); });
-		const group = button("4 steps · Completed");
+		const group = button(/^4 steps/);
 		await group.tap();
 		await button(/Read notes.md/).tap();
 		await button(/65,703 bytes on host/).tap();
 		for (const size of sizes) {
 			await resize(...size);
-			await pane.locator(".step-body pre").evaluate(el => el.scrollIntoView({ block: "center" }));
+			await pane.locator(".step-body pre").last().evaluate(el => el.scrollIntoView({ block: "center" }));
 			await settle(page);
 			await reach(group);
 			assert.ok(Math.abs((await group.boundingBox()).y - (await pane.boundingBox()).y) < 1);
@@ -194,8 +195,8 @@ async function stress({ page, button, back, field, send, pane, draft, resize, ca
 	await field.press("Backspace");
 	await resize(320, 680, 1.4);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await button("More").click();
-	await button("Appearance").click();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
@@ -219,14 +220,14 @@ async function stress({ page, button, back, field, send, pane, draft, resize, ca
 	await settle(page);
 	assert.deepEqual(await readingPosition(), position);
 	await capture("large-light-table");
-	await button("More").click();
-	await button("Appearance").click();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Dark").check();
 	await back();
 	await field.focus();
 	for (const vertical of [true, false]) {
 		await resize(920, 780, 1, { vertical, start: 350, end: 380 });
-		await reach(field, send, button("Attach files"), button("Menu"));
+		await reach(field, send, button("Attach files"), button("More"));
 		await field.press("Control+End");
 		await field.press("x");
 		assert.equal(await field.inputValue(), draft + "x");

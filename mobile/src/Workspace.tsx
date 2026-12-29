@@ -25,7 +25,7 @@ function cacheKind(name: string) {
 	if (!name.startsWith("[")) return;
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
-	if (form === "chat/reply" && (field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
+	if (form === "chat/reply" && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
 }
@@ -56,6 +56,7 @@ class ViewStore {
 		if (parsed.v !== 1 || parsed.handle !== handle) return;
 		const legacy = new Map<string, unknown>();
 		for (const [name, value] of new Map<string, unknown>(parsed.entries)) {
+			if (name === key({ project: "" }, "appearance")) continue;
 			if (draftField(name)) legacy.set(name, value);
 			else this.write(name, value);
 		}
@@ -532,7 +533,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			let low = 0, high = anchors.length;
 			while (low < high) {
 				const mid = (low + high) >>> 1;
-				if (anchors[mid].getBoundingClientRect().bottom > y) high = mid;
+				// scrollTop is rounded to CSS pixels. Ignore a subpixel sliver
+				// of the previous row after scrollIntoView or a fold.
+				if (anchors[mid].getBoundingClientRect().bottom > y + .5) high = mid;
 				else low = mid + 1;
 			}
 			return anchors[low];
@@ -551,7 +554,9 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			height = pane.clientHeight;
 			viewportHeight = window.innerHeight;
 			if (target && rows().some(row => row.dataset.anchor === target)) {
-				store.set(id, { item: target, offset: 0, top: 0 });
+				const step = rows().find(row => row.dataset.anchor === target)?.closest(".step-group");
+				const offset = step?.querySelector("button[aria-expanded=true]")?.getBoundingClientRect().height ?? 0;
+				store.set(id, { item: target, offset, top: 0 });
 				target = undefined;
 			}
 			const saved = store.get(id) as Anchor | undefined;

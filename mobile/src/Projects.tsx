@@ -1,6 +1,6 @@
 import { WorkspaceIcon } from "./WorkspaceIcon";
-import { CheckIcon, ChevronIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
-import { HeaderOptions, ScreenHeader, connection } from "./Header";
+import { ChevronIcon, MessageSquareIcon } from "../../packages/product-ui/src/icons";
+import { ScreenHeader } from "./Header";
 import { ReadingPane, useClearView, useView } from "./Workspace";
 import { inboxCount, type InboxQuery } from "./inboxModel";
 import type { SnapshotData } from "./foreground";
@@ -56,22 +56,20 @@ export function Projects({ host, counts, active, name, selected, missing, choose
 				{count && <small className="task-status attention">{inboxCount(inbox, count)} {count === 1 && !inbox.value?.more ? "request" : "requests"}</small>}
 				{missingFolder && <small>Folder missing</small>}
 			</span>
-			{current ? <CheckIcon /> : <ChevronIcon direction="right" />}
+			{current && <small>Current</small>}<ChevronIcon direction="right" />
 		</button>;
 	}
 	return <main className="catalog">
-		<ScreenHeader title="Projects &amp; hosts" compact state={host.label + (host.status === "ONLINE" ? " · " + connection(host) : "")}
+		<ScreenHeader title="Projects &amp; hosts" compact
 			search={{ scope, label: "Search projects", value: search.query, change: search.set, exclusive: true }}
-			info={<small>Search by project name or ID</small>}>
-			<HeaderOptions more>
-				<button className="ghost" onClick={manage}>Manage hosts</button>
-			</HeaderOptions>
-		</ScreenHeader>
+			action={{ label: "Manage hosts", icon: <WorkspaceIcon name="server" />, run: manage }} />
 		<ReadingPane scope={scope} label="Projects" refresh={refresh}>
 			{missing && selected && <Reference host={host} project={selected} reason="This project was removed or archived. Choose another project." />}
 			<div className="projects">
 				{(!matches.length || !term && !active.length) && <p role="status">{active.length ? "No matching projects." : "No active projects on this host."}</p>}
-				{matches.map(p => row(p.id, p.label, p.missingFolder))}
+				{matches.some(p => p.id) && <><h3>{host.label}</h3>
+					<div className="row-panel">{matches.filter(p => p.id).map(p => row(p.id, p.label, p.missingFolder))}</div></>}
+				{matches.some(p => !p.id) && <><h3>Standalone</h3><div className="row-panel">{row("", "General Chat")}</div></>}
 			</div>
 		</ReadingPane>
 	</main>;

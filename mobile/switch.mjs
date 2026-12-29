@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
 import { settle } from "./screen-space.mjs";
@@ -61,11 +62,11 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	}
 	await back();
 	await select("Results");
-	await button("Review acceptance").waitFor();
+	await page.getByText("Review acceptance in the task menu.").waitFor();
 	await record("results");
 	if (before) return;
 	await writes([]);
-	await button(name).tap();
+	await openMenu();
 	await page.evaluate(() => { window.resultLab.task.revision = 13; window.holdNext("switchToImplementation"); });
 	await observeControl(submit);
 	await coordinateTap(page, () => page.evaluate(() => window.ordered("lab-0", "other")));
@@ -105,9 +106,10 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 		Object.assign(window.resultLab.task, { planningResults: [], outputReady: false });
 		window.resultLab.lost = true;
 	});
-	await select("Results");
-	await page.getByText("No current delivery").waitFor();
-	await button(name).tap();
+	await button(/^Choose view/).tap();
+	assert.equal(await button("Results").count(), 0);
+	await back();
+	await openMenu();
 	await submit.tap();
 	await both(false, false);
 	await page.getByText(/This task is now Implementation/).waitFor();
@@ -127,6 +129,7 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 
 	await reset();
 	await select("Results");
+	await button("More").tap();
 	for (const [patch, message] of [[{ queueOwned: true }, /original workflow/],
 		[{ hasActiveTaskAgent: true }, /agents to be idle/], [{ taskCostLimitReached: true }, /Cost limit reached/]]) {
 		await page.evaluate(patch => { window.resultLab.patch = patch; window.ordered("lab-0"); }, patch);
@@ -138,6 +141,7 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	const attempts = [];
 	for (const [code, message] of [["WORK_QUEUE_CONFLICT", /original workflow/],
 		["TASK_UNSETTLED", /pending work/], ["TASK_CHANGED", /task changed/]]) {
+		if (attempts.length) await button("More").tap();
 		await button(name).tap();
 		await page.evaluate(code => { window.resultLab.reject = code; }, code);
 		await submit.tap();
@@ -189,9 +193,10 @@ export async function checkSwitch({ page, button, before, capture, metrics, back
 	// competing Desktop conversion also retires an open acceptance sheet.
 	await reset();
 	await page.evaluate(() => { window.resultLab.pin = true; window.ordered("lab-0"); });
-	await button("Menu").tap();
+	await drawer(button);
 	await button(/^Inbox ·/).tap();
 	await button(/Review Planning result/).tap();
+	await button("More").tap();
 	await button("Review acceptance").tap();
 	await page.evaluate(() => { window.resultLab.convert(); window.ordered("lab-0"); });
 	await page.getByText("Plan history").waitFor();

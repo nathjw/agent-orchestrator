@@ -1,6 +1,11 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 
 export function header(name: string | RegExp) {
+	if (name === "Menu" && !screen.queryByRole("button", { name })) {
+		header("More");
+		fireEvent.click(screen.getByRole("button", { name }));
+		return;
+	}
 	fireEvent.click(within(screen.getByRole("banner")).getByRole("button", { name }));
 }
 

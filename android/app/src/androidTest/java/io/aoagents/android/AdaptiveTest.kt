@@ -130,6 +130,9 @@ class AdaptiveTest {
         resize("reset")
         val context = test.targetContext
         val activity = test.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // A prior fixture phase can restore an open task instead of the list.
+        val navigation = node(By.clazz("android.widget.Button").text(Regex("Menu|More").toPattern()), "Navigation")
+        if (navigation.text == "More") navigation.click()
         button("Menu").click()
         button("Tasks").click()
         text("Compare tile providers")
@@ -412,15 +415,17 @@ class AdaptiveTest {
         button("Edit brief")
         resize(expanded)
         check(button("More").visibleBounds.right > 1400)
+        button("More").click()
         button("Menu").click()
         button("Test separating fold").click()
         // The header and the drawer must stay entirely on one safe side.
         val folded = Condition<UiDevice, Boolean> { screen ->
-            val menu = screen.findObject(By.clazz("android.widget.Button").text("Menu"))?.visibleBounds
+            val menu = screen.findObject(By.clazz("android.widget.Button").text("Back to lanes"))?.visibleBounds
             val more = screen.findObject(By.clazz("android.widget.Button").text("More"))?.visibleBounds
             menu != null && more != null && (more.right in 1..1090 || menu.left >= 1170)
         }
         check(device.wait(folded, 10_000)) { "Header did not move into the folded pane" }
+        button("More").click()
         button("Menu").click()
         val tasks = button("Tasks")
         check(tasks.visibleBounds.right <= 1090 || tasks.visibleBounds.left >= 1170)

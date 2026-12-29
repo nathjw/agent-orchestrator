@@ -5,7 +5,8 @@ import { BotIcon, FileTextIcon } from "../../packages/product-ui/src/icons";
 import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../frontend/src/renderer/lib/render-frame";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
-import { attachmentName, stagedAttachmentParts } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
+import { Quote, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -25,7 +26,7 @@ import { QueryState } from "./TaskList";
 import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./Workspace";
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
-import { activityLabel, Steps, useTimeline } from "./Steps";
+import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
 import "./chat.css";
 
 interface Props {
@@ -44,13 +45,8 @@ interface Props {
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
-function ContentSummary({ content }: { content: Message["content"] }) {
-	return content?.map((entry, i) => entry.type === "excerpt" ? <blockquote key={i}>{entry.text}</blockquote> :
-		<small key={i}>{entry.name || entry.mimeType || entry.type} · Saved on host</small>);
-}
-
-function Bubble({ message, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
-	message: Message; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -58,9 +54,9 @@ function Bubble({ message, turn, stamp, clock, name, receipt, quote, open, handl
 	const human = message.origin === "human" || message.authoredByUser;
 	const assistant = message.role === "assistant";
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
-	const feedback = useMemo(() => pullRequestEvent(message, open, time), [message, open, time]);
+	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
 	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
-	const { body, attachments } = stagedAttachmentParts(message.text);
+	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
 	function selected() {
 		const selection = window.getSelection();
 		if (selection?.rangeCount && content.current?.contains(selection.getRangeAt(0).commonAncestorContainer))
@@ -73,21 +69,20 @@ function Bubble({ message, turn, stamp, clock, name, receipt, quote, open, handl
 				{assistant && <BotIcon />}<strong>{message.senderDisplayName || (assistant ? name : message.origin)}</strong>
 				{time}
 				{message.streaming && <small>Writing…</small>}
-				{quote && canQuote(message, turn) && !!body.trim() && <button className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
+				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label="Quote" className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
 						// The host matches visible words. innerText preserves boundaries between rendered blocks.
 						const node = content.current;
 						const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
 						picked.current = "";
 						if (text) quote(text);
-					}}>Quote</button>}
+					}}><Quote /></button>}
 				{capture && assistant && !message.streaming && !!body.trim() &&
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
 			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
-			<ContentSummary content={message.content} />
-			<div ref={content}><Markdown text={body} open={open} /></div>
-			{attachments.map(path => <small key={path}><FileTextIcon /> {attachmentName(path)} · Saved on host</small>)}
+			<PromptFiles content={parts} />
+			<div ref={content} className="message-text"><Markdown text={body} open={open} /></div>
 			{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
 				handle={handle} open={preview} />}
 		</div>
@@ -240,7 +235,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const answers = useAnswers(lead, row, chat);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
-	const { rows, times, runs, save, outcome } = useTimeline(chat, queue.hidden, view, clock, client);
+	const { rows, times, runs, save } = useTimeline(chat, queue.hidden, view, clock, client, messageId);
+	const [uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	// Attach the daemon's registered changes once, at the end of their
 	// turn. No file discovery or document loads while scrolling.
 	const turnFiles = useMemo(() => {
@@ -266,14 +262,14 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
 	const reason = closed && !props.readOnlyHeader && (restriction(lead) || restriction(row) ||
-		(row.needsResume ? "Resume from task details" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
+		(row.needsResume ? "Resume from the task menu" : chat.threadState?.status === "closed" || chat.threadState?.archivedAt ||
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
 	function entry(item: typeof rows[number]) {
 		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
-			times={times} runs={runs} save={save} />;
+			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -289,9 +285,17 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				setQuote({ text, sequence: item.sequence, messageId: item.id, revision: item.revision, conversationId: chat.conversationId });
 				editor.current?.focus({ preventScroll: true });
 			}} />;
-		const time = stamp && <TimeButton stamp={stamp} clock={clock} />;
 		const steer = item.detail?.event === "steer";
-		const feedback = steer && pullRequestEvent(item, visit, time);
+		const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
+		if (humanSteer(item)) {
+			const id = item.detail?.clientMessageId;
+			const message: Message = { ...item, kind: "message", text, role: "user", origin: "human",
+				streaming: false, editAvailable: false, clientMessageId: typeof id === "string" ? id : undefined };
+			return <Bubble uploads={uploads} message={message} stamp={stamp} clock={clock} name={name}
+				turn={turns.get(item.turnId ?? "")} open={visit} handle={handle} preview={open}
+				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
+		}
+		const feedback = steer && pullRequestEvent(item, visit);
 		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
 		if (item.activityKind === "system") {
 			const saved = readArtifactRef(item.detail);
@@ -309,19 +313,15 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 					fingerprint: saved?.fingerprint ?? (typeof rendered?.fingerprint === "string" ? rendered.fingerprint : undefined) })}>
 					<FileTextIcon /><span>{saved?.name || file.path}</span>
 					{isHtmlArtifact(file) && <small> · Preview HTML{version && " · v" + version}</small>}
-				</button>{time}
+				</button>
 			</article>;
 		}
 		const decision = ["user_input", "approval"].includes(item.activityKind);
-		const request = decision && item.status === "pending";
-		const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
 		return <article data-anchor={item.id} data-sequence={item.sequence}>
-			<div className="activity-line">{request ? <small className="attention">{item.activityKind === "approval" ? "Permission needed" : "Answer needed"}</small> :
-				<small>{steer ? item.detail?.origin === "human" ? "You · Guidance" : "Guidance" :
-					activityLabel(item)}</small>}{time}</div>
+			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small></div>}
 			{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
-				{steer && <ContentSummary content={item.content} />}
+				{steer && <PromptFiles content={item.content} />}
 				<Markdown text={text} open={visit} />
 			</>}
 		</article>;
@@ -355,8 +355,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				})}
 				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <>
-					<Day stamp={outcome} />
-					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p><TimeButton stamp={outcome} clock={clock} /></div>
+					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p></div>
 				</>}
 				{unconfirmed.map(echo => !echo.queued && <article key={echo.id} className="human" data-anchor={echo.id}>
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}{echo.text}
@@ -365,15 +364,15 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		</div>
 		{closed && problem && <p role="alert">{problem}</p>}
 		<EarlierDraft scope={{ ...view, version: "1" }} />
-		<QueuedReplies clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
+		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
 		<FileComposer scope={scope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ snapshot: chat, lead, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
-				interrupt: canInterrupt && <button className="danger"
+				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>
-					{retry ? "Retry interrupt" : "Interrupt"}</button> }} />
+					<Square />{retry ? "Retry interrupt" : "Interrupt response"}</button> }} />
 		{viewer}
 		{confirm && <Confirmation title="Interrupt this turn?" disabled={!enabled || waiting} cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
 			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.

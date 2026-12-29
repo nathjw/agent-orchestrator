@@ -1,4 +1,4 @@
-import { header, more } from "./test/navigation";
+import { header } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -91,7 +91,7 @@ it("displays live projects, protects offline edits and rechecks on network chang
 	expect(probes()).toHaveLength(2);
 	await connected("Second");
 	expect(screen.queryByText("First")).toBeNull();
-	more("Manage hosts");
+	header("Manage hosts");
 	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByLabelText("Settings for Lab"));
 	fireEvent.change(screen.getByLabelText("Host name"), { target: { value: "Unsent" } });
@@ -135,7 +135,7 @@ it("retires the previous pairing before opening an identically named project thr
 	const switcher = screen.getByRole("button", { name: /Switch project or host · Atlas · Lab · Verified/ });
 	expect(switcher).toHaveFocus();
 	fireEvent.click(switcher);
-	more("Manage hosts");
+	header("Manage hosts");
 	expect(screen.getByText(/Last synced/)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: /Office Verified/ }));
 	expect(api.onmessage).toBeNull();

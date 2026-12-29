@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import assert from "node:assert/strict";
@@ -130,7 +131,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		assert.equal(await page.getByRole("combobox").count(), 0);
 		assert.equal(await button("Save draft").count(), 0);
 		assert.equal(await page.getByText(/survey@example/).count(), 0);
-		assert.match(await settings.innerText(), /Implementation v1 \(Default\)/);
+		assert.match(await settings.getAttribute("aria-description"), /Implementation v1 \(Default\)/);
 		await brief.fill("Assess flood risks along the route.");
 		await submit.click({ trial: true });
 		const rect = await submit.boundingBox();
@@ -156,8 +157,9 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 			sessionStorage.setItem("created", JSON.stringify(saved));
 		});
 		await page.reload();
+		await page.getByText("Technical details").click();
 		await page.getByText("Terminal", { exact: true }).waitFor();
-		await page.getByText(/lab-alias ·/).waitFor();
+		await page.getByText(/lab-alias/).first().waitFor();
 		assert.deepEqual(await writes(), []);
 		assert.ok(!await page.evaluate(() => sessionStorage.getItem("view").includes("intentId")));
 		await capture("recovered-summary");
@@ -272,11 +274,13 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await capture("task-" + (before ? "before-" : "after-") + (ime ? "ime" : width));
 		if (!before) {
 			assert.ok(visible.edges && visible.height >= (ime ? 96 : .4 * height));
-			assert.equal(await page.getByLabel("Execution settings").isVisible(), width === 692 && !ime);
+			assert.equal(await page.getByLabel("Execution settings").isVisible(), false);
+			assert.ok(await settings.isVisible() && visible.width > width * .8);
 			assert.ok(await brief.evaluate(el => document.activeElement === el && el.selectionEnd === el.selectionStart + 1));
 		}
 	}
 	if (!before) {
+		await button("More").click();
 		await button("Expand brief").click();
 		for (const [width, height] of [[692, 716], [320, 275]]) {
 			await page.setViewportSize({ width, height });
@@ -301,7 +305,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		for (const vertical of [true, false]) {
 			const hinge = { vertical, start: 336, end: 356 };
 			await metrics(false, hinge);
-			for (const target of [brief, settings, submit, button("Expand brief")]) {
+			for (const target of [brief, settings, submit, button("More")]) {
 				const { x, y, width, height } = await target.boundingBox();
 				assert.ok(vertical ? x >= hinge.end || x + width <= hinge.start : y >= hinge.end || y + height <= hinge.start);
 			}
@@ -318,8 +322,8 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	});
 	await page.setViewportSize({ width: 390, height: 445 });
 	assert.ok(await brief.evaluate(el => document.activeElement === el && el.selectionEnd === el.selectionStart + 1));
-	assert.ok(await submit.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
 	await capture(before ? "task-before-scale" : "task-after-scale");
+	assert.ok(await submit.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
 	await page.reload();
 	await button(/Preview Field report/).waitFor();
 	assert.equal(await brief.inputValue(), question);
@@ -363,7 +367,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		await back();
 		await back();
 		await unfold();
-		await button("Menu").click();
+		await drawer(button);
 		await button("Published workflows").click();
 		await button("Use field.design@2").waitFor();
 		await capture("task-before-published");
@@ -403,7 +407,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 		effort: "medium", accountId: "survey", maxCostUsd: 24, taskGroup: { group: { id: "map", revision: 1 } },
 		workflowRef: "field.documents@2", workflowReaderKey: "b".repeat(64), clientRequestId: first.body.clientRequestId });
 	await cover();
-	await button("Menu").click();
+	await drawer(button);
 	await button("Published workflows").click();
 	await button("Use field.design@2").waitFor();
 	await unfold();
@@ -432,7 +436,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	await back();
 	await button("Use field.documents@3").click();
 	assert.equal(await brief.inputValue(), "");
-	assert.match(await settings.innerText(), /field.documents@3/);
+	assert.match(await settings.getAttribute("aria-description"), /field.documents@3/);
 	await back();
 	await button("Use field.design@2").click();
 	await brief.fill("Design and implement a crossing alert.");
@@ -517,7 +521,7 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	await brief.pressSequentially(question);
 	await submit.tap({ trial: true });
 	await shot("cover");
-	if (!before) assert.match(await settings.innerText(), /Memories On/);
+	if (!before) assert.match(await settings.getAttribute("aria-description"), /Memories On/);
 	await openAgent();
 	await lead.waitFor();
 	if (!before) await check(true);
@@ -525,8 +529,10 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	await back();
 	await resize(692, 716);
 	if (!before) {
+		await openAgent();
 		const box = await check(true);
 		console.log("Unfolded memory switch", box.width, box.height);
+		await back();
 	}
 	await shot("inner");
 	await submit.tap();
@@ -536,8 +542,10 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	await back();
 	if (before) return;
 
+	await openAgent();
 	await toggle.tap();
 	await check(false);
+	await back();
 	await brief.tap();
 	await brief.press("End");
 	await brief.press("Shift+ArrowLeft");
@@ -545,14 +553,14 @@ export async function checkMemories({ page, button, before, capture, back, metri
 		await resize(w, h, h < 500);
 		assert.ok(await brief.evaluate(el => el === document.activeElement && el.selectionEnd === el.selectionStart + 1));
 		assert.equal(await brief.inputValue(), question);
-		assert.match(await settings.innerText(), /Memories Off/);
+		assert.match(await settings.getAttribute("aria-description"), /Memories Off/);
 	}
 	await button("Attach files").tap();
 	await button(/Preview Field report/).waitFor();
 	await page.reload();
 	await button(/Preview Field report/).waitFor();
 	assert.equal(await brief.inputValue(), question);
-	assert.match(await settings.innerText(), /Memories Off/);
+	assert.match(await settings.getAttribute("aria-description"), /Memories Off/);
 	await openAgent();
 	await check(false);
 	await toggle.press("Space");
@@ -574,27 +582,26 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	await back();
 	await back();
 	const switchProject = async name => {
-		await button("Menu").tap();
+		await drawer(button);
 		await button(/Switch project or host/).tap();
 		await button(name).tap();
 	};
 	await switchProject("Project 1");
 	await button("New task").tap();
 	await submit.waitFor();
-	await page.getByText(/Memories On/).waitFor();
+	assert.match(await settings.getAttribute("aria-description"), /Memories On/);
 	assert.equal(await brief.inputValue(), "");
 	await back();
 	await switchProject(/River Atlas/);
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Settings").tap();
-	await button(/^Appearance/).tap();
 	await page.getByLabel("Light").check();
 	await back();
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Tasks").tap();
 	await button("New task").tap();
 	assert.equal(await brief.inputValue(), question);
-	assert.match(await settings.innerText(), /Memories Off/);
+	assert.match(await settings.getAttribute("aria-description"), /Memories Off/);
 	await page.evaluate(() => {
 		window.aoWindow = { scale: 1.5, ime: true };
 		window.dispatchEvent(new Event("ao-window"));

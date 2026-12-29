@@ -29,7 +29,7 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await menu.click();
 		await shot("drawer", size);
 		const drawer = page.getByRole("dialog", { name: "Menu" });
-		assert.equal(await drawer.getByRole("button").count(), 10); // Close, switcher and eight destinations.
+		assert.equal(await drawer.getByRole("button").count(), before ? 10 : 11); // Includes Projects & hosts.
 		await button(/Switch project or host · River Atlas · Linux lab · Verified/).click();
 		await shot("chooser", size);
 		const selected = button(/^River Atlas/);
@@ -46,9 +46,14 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		if (!before) assert.ok(await menu.evaluate(el => el === document.activeElement));
 		await open("Settings");
 		await shot("settings", size);
-		await button(before ? "Appearance and spacing" : /^Appearance Dark/).click();
-		await shot("appearance", size);
-		await back();
+		if (before) {
+			await button("Appearance and spacing").click();
+			await shot("appearance", size);
+			await back();
+		} else {
+			assert.equal(await button(/Appearance/).count(), 0);
+			assert.ok(await page.getByLabel("Dark").isChecked());
+		}
 		await back();
 		await open("Usage & limits");
 		await button(/35,600 tokens/).waitFor();
@@ -63,7 +68,7 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		for (const size of [[320, 680, 1.6], [320, 275, 1.4, true], [920, 780, 1, false, { vertical: true, start: 390, end: 420 }]]) {
 			await resize(...size);
 			await open("Settings");
-			await button(/^Appearance Dark/).click({ trial: true });
+			await page.getByLabel("Dark").check({ trial: true });
 			await back();
 			assert.ok(await menu.evaluate(el => el === document.activeElement));
 		}
@@ -86,15 +91,15 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		const reads = await page.evaluate(() => window.calls.filter(op => op === "listProjects").length);
 		await pull(page, "Projects");
 		await page.waitForFunction(n => window.calls.filter(op => op === "listProjects").length === n + 1, reads);
-		await button("More").click();
+		assert.equal(await button("More").count(), 0);
 	}
 	await button("Manage hosts").click();
 	await page.getByText(/Last synced/).waitFor();
 	for (const size of sizes) await shot("hosts", size);
 	await back();
 	if (!before) {
-		await button(/^Choose view · Projects & hosts/).waitFor();
-		assert.ok(await button("More").evaluate(el => el === document.activeElement));
+		await page.getByRole("heading", { name: "Projects & hosts" }).waitFor();
+		assert.ok(await button("Manage hosts").evaluate(el => el === document.activeElement));
 		await back();
 	}
 	await button(/^Choose view · Tasks/).waitFor();
@@ -102,7 +107,7 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await resize(351, 758);
 		await choose();
 		const pane = page.getByRole("region", { name: "Projects" });
-		const target = button("Project 40");
+		const target = button(/^Project 40/);
 		await target.evaluate(el => el.scrollIntoView({ block: "end" }));
 		const offset = await pane.evaluate(el => el.scrollTop);
 		assert.ok(offset > 0);
@@ -131,13 +136,12 @@ export async function checkProjects({ page, button, back, before, capture }) {
 		await manage.click();
 		await button("Return to workspace").click();
 		assert.ok(await manage.evaluate(el => el === document.activeElement));
-		await button(/^Appearance Dark/).click();
+		assert.ok(await page.getByLabel("Dark").isChecked());
 		await page.getByLabel("Light").check();
-		await back();
-		await page.getByLabel("Compact spacing").check();
+		await page.getByRole("switch", { name: "Compact spacing" }).click();
 		await page.reload();
-		await button(/^Appearance Light/).waitFor();
-		assert.ok(await page.getByLabel("Compact spacing").isChecked());
+		await page.getByRole("radio", { name: "Light", checked: true }).waitFor();
+		await page.getByRole("switch", { name: "Compact spacing", checked: true }).waitFor();
 		assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
 		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
 	}

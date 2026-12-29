@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, Move, Pencil, RotateCw, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { HeaderOptions } from "./Header";
 import { eligibility, itemTitle, type Item, type Queue } from "./queue";
@@ -35,9 +36,11 @@ export function ItemActions({ item, view, stale }: {
 	}
 	function option(label: string, run: () => void, reason?: string) {
 		const why = reason || unavailable;
+		const Icon = label === "Move up" ? ArrowUp : label === "Move down" ? ArrowDown : label.startsWith("Move") ? Move :
+			label === "Retry" ? RotateCw : label === "Delete work item" ? Trash2 : label === "Return to draft" ? Pencil : Square;
 		return <button className={"ghost" + (label === "Delete work item" ? " danger" : "")} aria-label={label}
 			disabled={!!why} aria-description={why} onClick={run}>
-			<span>{label}{why && <small>{why}</small>}</span>
+			<Icon /><span>{label}{why && <small>{why}</small>}</span>
 		</button>;
 	}
 	const missing = "Position unavailable. Refresh the queue or choose a destination.";

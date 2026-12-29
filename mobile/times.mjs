@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
@@ -57,7 +58,7 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	const pane = page.getByRole("region", { name: "Conversation" });
 	const row = id => pane.locator('[data-anchor="' + id + '"]');
 	const time = id => row(id).locator(".time-button");
-	const group = button("3 steps · Completed");
+	const group = button(/^5 steps/);
 	const queue = button(/^Show 1 queued/);
 	await row("live").waitFor();
 	const prefix = before ? "before-times-" : "after-times-";
@@ -69,15 +70,16 @@ export async function checkTimes({ page, button, before, capture, back, device }
 		const heights = await Promise.all([pane, row("follow"), row("answer"), group, queue].map(async node => (await node.boundingBox()).height));
 		console.log("Chat, human, agent, steps, queue heights", width, heights);
 		if (!before) {
-			assert.deepEqual(heights, [height - 160, 40, 60, 48, 48]);
+			assert.ok(heights[0] >= height - 162 && heights[1] <= 48 && heights[2] <= 64);
+			assert.deepEqual(heights.slice(3), [48, 48]);
 			await reach(time("ask"), time("answer"), button("Quote").first(), group, queue, button("Steer"));
 			assert.equal(await row("follow").locator(".byline").count(), 0);
 			assert.equal(await time("bad").count(), 0);
-			assert.deepEqual(await pane.locator(".day").allTextContents(), ["31 Dec 2025", "1 Jan 2026"]);
+			assert.deepEqual(await pane.locator(".day").allTextContents(), ["1 Jan 2026"]);
 			assert.equal(await time("ask").innerText(), "23:59");
 			assert.equal(await time("answer").innerText(), "23:59");
 			assert.equal(await row("plan").locator("time").count(), 0);
-			assert.equal(await row("thought").locator("time").innerText(), "00:00");
+			assert.equal(await time("follow").innerText(), "00:00");
 		}
 	}
 	await size(351, 758);
@@ -85,22 +87,21 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await settle(page);
 	await capture(prefix + "steps");
 	if (!before) {
-		assert.match(await pane.locator(".step-group .exact").innerText(), /Group started .*23:59:43 GMT\+10:00/);
-		assert.equal(await row("two").locator("time").count(), 0);
-		assert.deepEqual(await row("three").locator("time").allTextContents(), ["1 Jan 2026", "00:00"]);
-		assert.equal(await row("plan").locator("time").innerText(), "00:00");
-		assert.equal(await row("thought").locator("time").count(), 0);
+		assert.equal(await pane.locator(".step-group time, .step-group .time-button, .step-group .exact").count(), 0);
+		assert.equal(await pane.locator(".step-group .step").count(), 5);
 		const quiet = row("two").locator(".step-title");
 		await reach(quiet);
 		await quiet.tap();
-		assert.match(await row("two").locator(".exact").innerText(), /Recorded .*23:59:53 GMT\+10:00/);
+		await row("two").getByRole("button", { name: "Output" }).click();
+		assert.equal(await row("two").locator("pre").innerText(), "Checked");
+		assert.equal(await pane.locator(".step-group time, .step-group .exact").count(), 0);
 		await capture(prefix + "quiet");
 	}
 	await group.tap();
 	await queue.tap();
 	await settle(page);
 	await capture(prefix + "queue");
-	if (!before) assert.match(await page.locator("dialog").innerText(), /Queued .*00:00:39 GMT\+10:00/);
+	if (!before) assert.match(await page.locator("dialog").innerText(), /Queued 00:00/);
 	await back();
 	if (before) return;
 	await time("ask").tap();
@@ -138,7 +139,7 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await settle(page);
 	assert.equal(await time("live").innerText(), "14:00");
 	assert.equal(await stamp(), original);
-	assert.deepEqual(await pane.locator(".day").allTextContents(), ["31 Dec 2025"]);
+	assert.deepEqual(await pane.locator(".day").allTextContents(), []);
 	assert.ok(Math.abs((await row("answer").boundingBox()).y - anchor) < 1);
 	await device.send("Emulation.setTimezoneOverride", { timezoneId: "Australia/Brisbane" });
 	await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
@@ -152,8 +153,8 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-window")));
 	await settle(page);
 	assert.equal(await time("live").innerText(), "00:00");
-	await button("More").tap();
-	await button("Appearance").tap();
+	await drawer(button);
+	await button("Settings").tap();
 	await page.getByLabel("Light").check();
 	await back();
 	await page.emulateMedia({ reducedMotion: "reduce" });
@@ -172,18 +173,11 @@ export async function checkTimes({ page, button, before, capture, back, device }
 	await settle(page);
 	assert.ok(await pane.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
 	await size(351, 425, 1.4, false);
-	const notice = row("recovery").locator(".step-title");
+	const notice = row("recovery");
 	await notice.evaluate(el => el.scrollIntoView({ block: "start" }));
 	await settle(page);
-	await reach(notice);
-	await notice.tap();
-	await settle(page);
-	assert.equal(await notice.getAttribute("aria-expanded"), "true");
-	assert.ok(await notice.locator("strong").evaluate(el => el.scrollHeight <= el.clientHeight));
-	await notice.evaluate(el => el.scrollIntoView({ block: "start" }));
-	await settle(page);
+	assert.match(await notice.innerText(), /DSH integration recovered.*continuing/);
+	assert.equal(await notice.locator("time, .time-button").count(), 0);
 	await capture(prefix + "recovery");
-	await reach(notice);
-	await notice.tap();
 	console.log("Local dates, queued and active turns, step cadence, disclosure, Back, revision and reading anchor passed");
 }

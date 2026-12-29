@@ -155,10 +155,11 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await pull(page, "Inbox");
 	await needs(5).waitFor();
 	await button(/Answer question/).click();
+	await button("Choose answer").click();
 	await page.getByRole("radio", { name: "Footbridge" }).check();
 	await button("Review answer").click();
 	await button("Send answer").dblclick();
-	await page.getByText(/Question · Resolved/).waitFor();
+	await button("Question · Resolved").waitFor();
 	await back();
 	await needs(4).waitFor();
 	assert.deepEqual(await page.evaluate(() => [window.teamWrites, window.runLab.writes]), [["resolveSessionConversationInput"], []]);
@@ -193,7 +194,7 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 	await button(/^Choose view/).click();
 	await button("Activity · 3 unread").click();
 	await button(/Input requested/).click();
-	await page.getByText(/Question · Resolved/).waitFor();
+	await button("Question · Resolved").waitFor();
 	assert.equal(await page.getByText(/Message new-approval/).count(), 0);
 	await back();
 	// The same project is reachable from Views and from a group below the fold.

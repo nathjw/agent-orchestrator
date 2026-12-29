@@ -32,7 +32,11 @@ export async function readerLayout({ page, before, capture }, name, region) {
 		if (!before) {
 			assert.ok(report.visible && !report.overflow);
 			assert.equal(report.width, width);
-			if (name === "patch") assert.ok(report.first <= 145);
+			if (name === "patch") {
+				// The comparison, PR tabs and file now each have a full touch row.
+				assert.ok(report.first <= 222 && report.height >= height - 222);
+				assert.equal(await page.locator(".change-context .review-tabs button").count(), 3);
+			}
 			else assert.ok(report.height >= height - 56);
 		}
 	}

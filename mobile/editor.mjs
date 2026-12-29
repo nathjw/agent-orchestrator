@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import assert from "node:assert/strict";
 import { coordinateTap, observeControl } from "./refresh.mjs";
@@ -8,7 +9,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.reload();
 	await cover();
 	await button(/River Atlas/).click();
-	await button("Menu").click();
+	await drawer(button);
 	await button("Queue").click();
 	const proposal = page.locator('[data-anchor="contrast"]');
 	const field = name => page.getByLabel(name, { exact: true });
@@ -63,7 +64,9 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 		// Back pins the row itself even when it was visible without scrolling.
 		const first = pane.locator(".queue-row").first();
 		await first.click();
+		await button("More").click();
 		await button("Lead").waitFor();
+		await back();
 		await back();
 		await settle();
 		assert.ok(await first.evaluate(el => el === document.activeElement));
@@ -225,7 +228,7 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await copy.waitFor();
 	await settle();
 	assert.equal(await page.evaluate(() => document.activeElement.dataset.anchor), copyId);
-	assert.equal(await copy.locator(".queue-index").innerText(), "31");
+	assert.equal(await copy.locator('[aria-label="Position 31"]').count(), 1);
 	assert.ok(await copy.evaluate(el => {
 		const row = el.getBoundingClientRect(), pane = el.closest(".reading").getBoundingClientRect();
 		return row.top >= pane.top - 1 && row.bottom <= pane.bottom + 1;
@@ -405,7 +408,6 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	await page.locator("dialog.editor").getByRole("button", { name: "More" }).click();
 	await button("Discard").click();
 	await page.getByRole("dialog", { name: "Discard phone copy?" }).getByText("Discard", { exact: true }).click();
-	await button("More").click();
 	await button("Work item").click();
 	assert.equal(await field("Title").inputValue(), "");
 	// A local refusal after the recovery checkpoint must compare the exact
@@ -443,7 +445,6 @@ export async function checkEditor({ page, button, before, back, capture, cover, 
 	assert.deepEqual(resent.body, lost.body);
 	console.log("Changed draft panel, 0 stale creates, unchanged retry reused the checkpointed request ID");
 	await back();
-	await button("More").click();
 	await button("Work item").click();
 	// A definitive reader conflict permits fresh review of the same brief and files.
 	await field("Title").fill("Review evidence");
@@ -608,7 +609,7 @@ async function checkRolePolicies({ page, button, before, back, capture, cover, u
 	}));
 	await cover();
 	await button(/River Atlas/).click();
-	await button("Menu").click();
+	await drawer(button);
 	await button("Queue").click();
 	await button("Work item").click();
 	await page.getByLabel("Title", { exact: true }).fill("Check the trail colours");

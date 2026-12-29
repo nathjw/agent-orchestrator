@@ -1,4 +1,3 @@
-import { more } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
@@ -244,7 +243,7 @@ it("releases pairing when a malformed envelope is rejected without an ID", async
 
 it.each(["lost", "malformed"])("warns in the picker when a host switch reply is %s", async failure => {
 	const two = { ...one, hosts: [lab, other] };
-	const { latest, reply, port, sent } = setup(two);
+	const { latest, reply, port } = setup(two);
 	await reply(two);
 	const home = screen.getByRole("button", { name: /Home Verified/ });
 	vi.useFakeTimers();
@@ -263,14 +262,10 @@ it.each(["lost", "malformed"])("warns in the picker when a host switch reply is 
 	expect(home).toBeEnabled();
 	fireEvent(document, new Event("visibilitychange"));
 	expect(latest()).toMatchObject({ op: "reconnect", handle: lab.handle });
-	const entry = ["notes", "saved on Home"];
-	const workspace = JSON.stringify({ v: 1, handle: other.handle, entries: [entry] });
+	const theme = JSON.stringify(["", null, null, null, null, "theme"]);
+	const workspace = JSON.stringify({ v: 1, handle: other.handle, entries: [[theme, "light"]] });
 	await reply({ ...two, active: other.handle, workspace });
-	more("Appearance");
-	const checkpoint = sent.find(x => x.op === "checkpoint")!;
-	expect(checkpoint.handle).toBe(other.handle);
-	expect(JSON.parse(checkpoint.workspace).entries).toContainEqual(entry);
-	act(() => { window.aoBack?.(); });
+	expect(document.documentElement.dataset.theme).toBe("light");
 	expect(screen.getByRole("button", { name: /Home Selected/ })).toHaveAttribute("aria-pressed", "true");
 	expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -739,8 +739,8 @@ it("keeps Review and an open More action through separate queue and item reads",
 	await reply();
 	fireEvent.click(button(/Collect samples/));
 	await reply({ item });
-	const review = button("Review");
 	header("More");
+	const review = button("Review");
 	const move = button("Move to lane or position");
 	move.focus();
 	vi.useFakeTimers();

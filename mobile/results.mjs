@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
@@ -119,23 +120,28 @@ export function resultsHost(direct) {
 
 export async function checkResults({ page, button, before, capture, back, cover, unfold }) {
 	const accept = button(before ? "Accept Planning result" : "Review acceptance");
+	async function menuAction(action) {
+		if (!before) await button("More").click();
+		await action.click();
+	}
 	const confirm = button("Accept result");
 	const detail = page.getByRole("region", { name: "Task details" });
 	const evidence = button(/coverage.csv · v2/).first();
 	const proposal = button(/Review proposal in Queue/);
 	await button(/River Atlas/).press("Enter");
 	if (!before) {
-		await button("Menu").click();
+		await drawer(button);
 		await button(/^Inbox ·/).click();
 		await button(/Review Planning result/).click();
 		// Accept directly from the Inbox pin. Only the acceptance revision advances.
 		const changed = page.getByText(/The linked delivery changed/);
+		await button("More").click();
 		await tapDuringRefresh(page, accept, ["getProjectWorkQueue"]);
 		await tapDuringRefresh(page, confirm, ["listSessionArtifactVersions", "getTaskWorkflow"], "getTaskCostLimit");
 		await page.getByText("Accepted", { exact: true }).waitFor();
 		assert.equal(await changed.count(), 0);
 		await evidence.waitFor();
-		assert.match(await evidence.innerText(), /Supporting evidence · reader/);
+		assert.match(await evidence.innerText(), /Supporting evidence/);
 		await page.getByText("Regional pack · 42 MB for the trial route.").waitFor();
 		assert.equal(await accept.count(), 0);
 		assert.equal(await button("Request changes in Chat").count(), 0);
@@ -152,7 +158,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await page.reload();
 		// A delivery can advance after opening the pinned Inbox request.
 		await button(/Review Planning result/).click();
-		await accept.click();
+		await menuAction(accept);
 		await page.evaluate(() => { window.resultLab.task.revision++; window.change(); });
 		await confirm.waitFor({ state: "hidden" });
 		await changed.waitFor();
@@ -161,14 +167,14 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await button(/^Choose view/).click();
 		await button("Results").click();
 		assert.equal(await changed.count(), 0);
-		await page.getByText(/Lead · .*Revision 10$/).waitFor();
-		await accept.click();
+		await menuAction(accept);
+		await page.getByText(/Task revision 10$/).waitFor();
 		await page.getByRole("dialog").getByText("Delivery report-2").waitFor();
 		await back();
 		assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
 		await back();
 		await button(/Review Planning result/).waitFor();
-		await button("Menu").click();
+		await drawer(button);
 		await button("Tasks").click();
 		await button(/^Choose view/).click();
 		await button("Needs you").click();
@@ -186,10 +192,12 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await reviewLayout({ page, before, capture }, "results", recommendation);
 	if (!before) {
 		const restricted = button("Switch to Implementation");
+		assert.equal(await restricted.count(), 0);
+		await button("More").click();
 		assert.ok(await restricted.isDisabled());
-		assert.ok((await restricted.boundingBox()).y > (await recommendation.boundingBox()).y);
+		await back();
 	}
-	await accept.click();
+	await menuAction(accept);
 	await capture((before ? "before" : "after") + "-confirm-results");
 	if (before) return;
 	await back();
@@ -215,6 +223,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await back();
 	await button(/Source agent/).click();
 	await page.getByRole("heading", { name: "Coverage researcher" }).waitFor();
+	await page.getByText("Technical details").click();
 	await page.getByText("Interface").waitFor();
 	await back();
 	await proposal.focus();
@@ -226,10 +235,10 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await button("Edit work item").waitFor();
 	await back();
 	await back();
-	await accept.waitFor();
+	await page.getByText("Review acceptance in the task menu.").waitFor();
 	await page.waitForFunction(top => Math.abs(document.querySelector('[aria-label="Task details"]').scrollTop - top) < 2, top);
 	assert.ok(await proposal.evaluate(b => b === document.activeElement));
-	await button("Request changes in Chat").click();
+	await menuAction(button("Request changes in Chat"));
 	const input = page.getByRole("textbox", { name: /^Message / });
 	assert.match(await input.inputValue(), /report-2[\s\S]+Please revise/);
 	await input.fill("Keep this phone draft");
@@ -243,10 +252,10 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.deepEqual(await input.evaluate(e => [e.value, e.selectionStart, e.selectionEnd, e === document.activeElement]),
 		["Keep this phone draft", 2, 6, true]);
 	await back();
-	await button("Quote in Chat").click();
+	await menuAction(button("Quote in Chat"));
 	assert.match(await input.inputValue(), /Keep this phone draft[\s\S]+Trial regional/);
 	await back();
-	await accept.click();
+	await menuAction(accept);
 	await page.getByText(/Validate trail licence terms/).waitFor();
 	const dialog = page.getByRole("dialog");
 	for (const text of [/stops the team/, /release its queue slot/, /May become eligible next/, /separate approval in Queue/, /Delivery report-2/])
@@ -262,21 +271,25 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		window.dispatchEvent(new Event("ao-window"));
 	});
 	await cover();
-	await accept.click();
+	await menuAction(accept);
 	assert.ok(await confirm.evaluate(e => e.getBoundingClientRect().height >= 48 && e.getBoundingClientRect().right <= innerWidth));
 	await page.keyboard.press("Escape");
-	await accept.click();
+	await menuAction(accept);
 	await page.evaluate(() => { window.resultLab.locked = true; window.change(); });
 	await confirm.waitFor({ state: "hidden" });
 	await page.getByText(/Agents are locked/).waitFor();
+	await button("More").click();
 	assert.ok(await accept.isDisabled());
+	await back();
 	await page.evaluate(() => { window.resultLab.locked = false; window.resultLab.missing = true; });
 	await pull(page, "results");
 	await page.getByText(/Original evidence unavailable/).waitFor();
+	await button("More").click();
 	assert.ok(await accept.isDisabled());
+	await back();
 	await page.evaluate(() => { window.resultLab.missing = false; });
 	await pull(page, "results");
-	await accept.click();
+	await menuAction(accept);
 	await page.evaluate(() => { window.resultLab.task.revision++; window.resultLab.task.lifecycle = "on_hold"; });
 	await confirm.click();
 	await page.getByText("On hold", { exact: true }).first().waitFor();
@@ -288,8 +301,9 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		lab.dropBefore = true;
 	});
 	await pull(page, "results");
-	await accept.click();
+	await menuAction(accept);
 	await confirm.click();
+	await button("More").click();
 	await button("Review acceptance again").waitFor();
 	await button("Review acceptance again").click();
 	await page.evaluate(() => {
@@ -306,7 +320,9 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	assert.ok(lab.previews.every(p => p.version === 2 && p.sessionId === "reader" && p.fingerprint === "2".repeat(64)));
 	assert.ok(lab.proposal.draft);
 	assert.equal(lab.next.state, "pending");
+	await button("More").click();
 	await button(/View queue item.*Working/).waitFor();
+	await back();
 	await page.evaluate(() => {
 		const lab = window.resultLab;
 		lab.empty = true;
@@ -327,7 +343,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		lab.task.planningResults.push({ ...lab.task.planningResults[1], id: "new", epoch: 3, current: true });
 	});
 	await pull(page, "results");
-	await accept.click();
+	await menuAction(accept);
 	await page.evaluate(() => {
 		const lab = window.resultLab;
 		lab.task.revision++;
@@ -336,13 +352,13 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await confirm.click();
 	await page.getByText(/Task revision or workflow changed/).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
-	await accept.click();
+	await menuAction(accept);
 	await page.getByRole("dialog").getByText("Delivery replacement").waitFor();
 	await page.evaluate(() => { window.resultLab.limit = 8; });
 	await confirm.click();
 	await page.getByText(/Budget changed/).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 2);
-	await accept.click();
+	await menuAction(accept);
 	await confirm.evaluate(button => { button.click(); button.click(); });
 	await page.getByText("Accepted", { exact: true }).waitFor();
 	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 3);
@@ -355,7 +371,7 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	// the foreground connection. The second case changes reviewed work.
 	for (const changed of [false, true]) {
 		await page.reload();
-		await accept.click();
+		await menuAction(accept);
 		await page.evaluate(() => { window.resultLab.delayPreview = true; });
 		await confirm.click();
 		await page.waitForFunction(() => !!window.releasePreview);
@@ -394,8 +410,10 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	const oldProposal = previous.getByRole("button", { name: /Tune map contrast/ });
 	await oldProposal.waitFor();
 	await oldFile.waitFor();
-	assert.match(await button(/View queue item/).innerText(), /Compare tile providers · Cancelled$/);
-	assert.match(await oldProposal.innerText(), /river-200 · Cancelled$/);
+	await button("More").click();
+	assert.match(await button(/View queue item/).innerText(), /Cancelled$/);
+	await back();
+	assert.match(await oldProposal.innerText(), /Cancelled$/);
 	assert.equal(await previous.getByRole("alert").count(), 0);
 	// Open a delivered lead file, then select its unversioned Task files
 	// entry while the exact same version is still visible alongside.

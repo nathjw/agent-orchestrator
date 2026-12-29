@@ -1,3 +1,4 @@
+import { drawer } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // Production shell, synthetic paired port. The AVD checks the actual document
@@ -127,7 +128,7 @@ export async function checkHtmlRoutes({ page, button, before, capture }) {
 	await page.evaluate(() => {
 		window.editorLab.items[0].prompt = "[Survey in brief](ao://sessions/lab-0/river-200/artifacts/survey/Bridge%20%231.HtM)";
 	});
-	await button("Menu").tap();
+	await drawer(button);
 	await button("Queue").tap();
 	await page.locator('[data-anchor="crossings"]').tap();
 	await open(button("Survey in brief"), lead, 2);

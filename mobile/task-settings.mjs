@@ -116,11 +116,13 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 		assert.equal(await anchor(), top);
 	}
 	await select("Details");
+	await button("More").tap();
 	await button("Put on hold").waitFor();
+	await back();
 	await record("details");
 	assert.deepEqual(await writes(), []);
 	if (before) return;
-	await button("Task settings").tap();
+	await open();
 	await both(false, false);
 	await review.focus();
 	await observeControl(review);
@@ -222,7 +224,7 @@ export async function checkSettings({ page, button, before, capture, metrics, ba
 		window.ordered("lab-0");
 	});
 	await page.getByText("Managed by work queue").waitFor();
-	await button("View queue item · Survey crossings").waitFor();
+	assert.equal(await page.locator("dialog").getByText(/View queue item/).count(), 0);
 	assert.ok(await merge.isDisabled() && await review.isEnabled());
 	await record("queue");
 	await page.evaluate(() => { sessionStorage.offline = "1"; window.disconnect(); });
