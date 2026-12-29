@@ -30,7 +30,7 @@ import { ResultReader, Results, useQueueEdits } from "./FileScreens";
 import { HostError, type PairedClient, type Session } from "./client";
 import { agent, archived, hasChatPin, instance, presentation, supportsTarget, taskRoute, title, types, useLive, valid, type Task } from "./discovery";
 import type { Host } from "./hosts";
-import type { Entry } from "./inboxModel";
+import { entryKey, type InboxQuery } from "./inboxModel";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ChevronIcon } from "../../packages/product-ui/src/icons";
 import { HeaderOptions, ScreenHeader, Views, connection, useChatMenu } from "./Header";
@@ -221,7 +221,7 @@ function QueueLink({ lead, client, nav, target }: { lead: Session; client?: Pair
 	</>;
 }
 
-function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: Navigation }) {
+function TaskDetail({ target, nav, withdrawn, ...context }: Context & { target: Task; nav: Navigation; withdrawn?: boolean }) {
 	const { project, client, host } = context;
 	const key = JSON.stringify([target.sessionId, target.instance, target.agent, target.agentInstance]);
 	const query = useTaskRead(client, project, key, (api, signal) => readTask(api, signal, project, target));
@@ -373,7 +373,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			<Chat readOnlyHeader={finished} refreshTask={query.refreshIfIdle} key={JSON.stringify([key, target.messageId, target.turnId, target.conversationId])}
 				row={row} lead={lead} handle={host.handle} client={client} stale={!query.verified}
 				nav={nav} recovery={recovery} conversationId={target.conversationId}
-				messageId={target.messageId} turnId={target.turnId} />
+				messageId={target.messageId} turnId={target.turnId} requestKind={target.request?.kind} withdrawn={withdrawn} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
 			<section className={target.tab === "Team" ? "summary team-list" : "summary"}>
@@ -420,11 +420,12 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	</>;
 }
 
-export function Destination({ target, nav, manage, requests, ...context }: Context & {
-	target: Detail; nav: Navigation; manage: () => void; requests?: Entry[];
+export function Destination({ target, nav, manage, inbox, ...context }: Context & {
+	target: Detail; nav: Navigation; manage: () => void; inbox?: InboxQuery;
 }) {
 	if (target.kind === "newChat") return context.project === "" ? <NewChat host={context.host} client={context.client} nav={nav} /> : null;
 	if (target.kind === "task") return <TaskDetail key={JSON.stringify([context.host.handle, context.project, target.instance, target.agent, target.agentInstance])}
+		withdrawn={!!target.request && inbox?.complete && !inbox.currentRows?.some(e => entryKey(e) === target.request?.key)}
 		{...context} target={target} nav={nav} />;
 	if (target.kind === "brief") {
 		const project = context.project;
@@ -438,7 +439,7 @@ export function Destination({ target, nav, manage, requests, ...context }: Conte
 	if (target.page === "queue") return <QueueList nav={nav} />;
 	if (target.page === "workflows") return <PublishedWorkflows {...context} nav={nav} />;
 	if (target.page === "usage") return <ReadingPane scope={{ project: context.project, form: "usage", version: target.group }} label="Usage & limits">
-		<Usage requests={requests} group={target.group} client={context.client} project={context.project} nav={nav} />
+		<Usage requests={inbox?.currentRows} group={target.group} client={context.client} project={context.project} nav={nav} />
 	</ReadingPane>;
 	return <Settings host={context.host} project={context.project} manage={manage} />;
 }

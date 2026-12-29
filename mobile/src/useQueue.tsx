@@ -19,8 +19,9 @@ function useProjectQueue(project: string, client?: PairedClient) {
 	const view = query.value?.view;
 	const state = useMemo(() => view && queueState(view), [view]);
 	const incompatible = !!client && client === missing || !!query.error?.unsupported;
-	const ready = useWriteState(client) === "ready" && !incompatible && !busy && query.verified &&
-		query.value?.mutation === mutation;
+	const current = !busy && query.verified && query.value?.mutation === mutation;
+	const confirmed = current && query.value?.epoch === epoch;
+	const ready = useWriteState(client) === "ready" && !incompatible && current;
 	useEffect(() => () => lock.current?.abort(), []);
 	function refresh() {
 		advance(n => n + 1);
@@ -50,7 +51,7 @@ function useProjectQueue(project: string, client?: PairedClient) {
 		afterWrite();
 		return outcome.ok;
 	}
-	return { count, epoch, mutation, project, client, query, view, state, ready, refresh, afterWrite, submit, result, busy, incompatible,
+	return { count, epoch, mutation, project, client, query, view, state, ready, confirmed, refresh, afterWrite, submit, result, busy, incompatible,
 		clear: () => { if (!incompatible) setResult(undefined); } };
 }
 
@@ -60,8 +61,8 @@ export function QueueProvider({ project, client, children, observe }: {
 }) {
 	const queue = useProjectQueue(project, client);
 	useEffect(() => {
-		if (queue.query.verified && queue.view) observe(queue.view.items);
-	}, [queue.query.verified, queue.view, observe]);
+		if (queue.confirmed && queue.view) observe(queue.view.items);
+	}, [queue.confirmed, queue.view, observe]);
 	return <Context.Provider value={queue}>{children}</Context.Provider>;
 }
 
