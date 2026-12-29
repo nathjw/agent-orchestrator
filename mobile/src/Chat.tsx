@@ -147,9 +147,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const jump = useRef<(() => void) | null>(null);
 	const { open: preview, viewer } = useEvidence({ ...view, form: "chat-evidence" }, client, true);
-	function open(target: Parameters<typeof preview>[0]) {
+	function open(target: Parameters<typeof preview>[0], display = preview) {
 		const owner = "sessionId" in target && [row, lead].find(s => s.id === target.sessionId && (s.projectId ?? "") === target.project);
-		preview(owner ? { ...target, instance: instance(owner) } : target);
+		display(owner ? { ...target, instance: instance(owner) } : target);
 	}
 	const turn = activeTurn(chat);
 	const turns = new Map(chat.turns.map(t => [t.id, t]));
@@ -185,9 +185,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 	// Keep Markdown memoized while routing taps through the current pane layout.
 	const openFile = useRef(open);
 	openFile.current = open;
-	const visit = useCallback((href: string) => {
+	const visit = useCallback((href: string, display?: typeof preview) => {
 		const target = artifactReference(handle, href);
-		if (target) openFile.current(target);
+		if (target) openFile.current(target, display);
 		else inspect(href);
 	}, [handle]);
 	const session = parseSessionLink(link);

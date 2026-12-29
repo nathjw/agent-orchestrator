@@ -7,11 +7,13 @@ import {
 } from "../../packages/shared/chat/pull-request-automation";
 import { HostError, type PairedClient } from "./client";
 import type { Activity, Message } from "./conversation";
+import { Evidence } from "./Evidence";
 import { createMarkdownRenderer, markdownPreview } from "./Markdown";
 import { readSection, ReplyReader, validBodyRef } from "./ReplyReader";
 import { Sheet } from "./Surface";
 
-type Open = (href: string) => void;
+type FileTarget = Parameters<typeof Evidence>[0]["target"];
+type Open = (href: string, display?: (file: FileTarget) => void) => void;
 type Source = Pick<Parameters<typeof ReplyReader>[0], "client" | "scope" | "refreshEntry">;
 type Target = Parameters<typeof ReplyReader>[0]["target"];
 export const FeedbackSource = createContext<Source | null>(null);
@@ -132,6 +134,11 @@ function findingsPage(items: Finding[], start: number, preview: boolean, open: O
 
 function Findings({ items, heading, open }: { items: Finding[]; heading: string; open: Open }) {
 	const [start, move] = useState<number>();
+	const source = useContext(FeedbackSource);
+	const [file, select] = useState<FileTarget>();
+	// Keep the normal link and owner checks, but open files above the
+	// reader. The companion pane is inert while this sheet is modal.
+	const visit = (href: string) => open(href, select);
 	const page = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		if (page.current?.parentElement) {
@@ -148,11 +155,12 @@ function Findings({ items, heading, open }: { items: Finding[]; heading: string;
 		</button>}
 		{start !== undefined && (<Sheet panel="reply-reader" title={heading} close={() => move(undefined)}>
 			<div className="full-reply document pr-page" ref={page}>
-				<div className="pr-event">{findingsPage(items, start, false, open)}</div>
+				<div className="pr-event">{findingsPage(items, start, false, visit)}</div>
 				<div aria-live="polite">{start + 1}–{Math.min(start + findingsPerPage, count)} of {count}</div>
 				{start > 0 && <button className="ghost" onClick={() => move(start - findingsPerPage)}><ChevronLeft />Previous {noun}</button>}
 				{start + findingsPerPage < count && <button className="ghost" onClick={() => move(start + findingsPerPage)}>Next {noun}<ChevronRight /></button>}
 			</div>
+			{file && <Evidence client={source?.client} target={file} select={select} />}
 		</Sheet>)}
 	</>;
 }

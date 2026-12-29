@@ -24,7 +24,8 @@ const largeReview = "Orchestrator review feedback (v1):\n" + JSON.stringify({ pr
 	path: ["mobile/Export.ts", "mobile/Export.test.ts"][i] ?? "mobile/Route.ts", line: [218, 54][i] ?? i + 1,
 	author: ["casey", "sam"][i] ?? "lee", url: pr + "#discussion_r" + (i + 1), threadId: "PRRT_" + i, id: "PRRC_" + i,
 	body: ["Keep the **last good file** if the transfer stops. Write to a temporary file first.",
-		"Cover the retry with a saved route and an interrupted connection."][i] ??
+		"Cover the retry with a saved route and an interrupted connection.", undefined,
+		"Check route export when a map update interrupts the transfer. See details [View report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)"][i] ??
 		(i === 2 ? "Check the route export" : "Check route export") +
 		" and keep the last known good file if the map connection changes before the export can be verified. Include coverage for case " + (i + 1) + ".",
 })), reviews: [] }) + review.slice(review.indexOf("\n\nAddress"));
@@ -115,6 +116,22 @@ async function checkProjected({ page, button, before, capture, back }) {
 				await show("comments");
 				await button("Next comments").tap();
 				await reader.getByText("4–6 of 118").waitFor();
+				if (width === 692) {
+					await page.setViewportSize({ width: 920, height: 780 });
+					await settle(page);
+					const report = reader.getByRole("button", { name: "View report" });
+					await report.tap();
+					await page.getByText(/Revision 3/).first().waitFor();
+					await settle(page);
+					await capture("split-artifact");
+					const preview = page.getByRole("dialog", { name: /Field report.md/ });
+					await preview.getByText(/Revision 3/).waitFor();
+					await reach(button("Close Field report.md"));
+					await back();
+					await reader.getByText("4–6 of 118").waitFor();
+					await reach(report);
+					await page.setViewportSize({ width, height });
+				}
 				await button("Previous comments").tap();
 				await reader.getByText("1–3 of 118").waitFor();
 				if (width === 351) {
