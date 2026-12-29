@@ -23,6 +23,12 @@ export function useBack(back: () => boolean, enabled = true) {
 	});
 }
 
+// Reuse the app's event root. Registering a second event boundary on body
+// can hide the Chat controls from Android WebView accessibility.
+export function sheetPortal(children: ReactNode) {
+	return createPortal(children, document.getElementById("root") ?? document.body);
+}
+
 // A retained companion may become hidden while its modal still owns focus.
 // Keep the outer sheet visible above both panes and nested sheets inside it.
 export const PortalSheets = createContext<(() => () => void) | undefined>(undefined);
@@ -113,7 +119,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 				confirmLabel="Discard" confirm={() => { discard?.(); close(); }}>Unsent edits will be lost.</Confirmation>}
 		</div>
 	</dialog>;
-	return portal || panel === "media" ? createPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>, document.body) : dialog;
+	return portal || panel === "media" ? sheetPortal(<PortalSheets.Provider value={undefined}>{dialog}</PortalSheets.Provider>) : dialog;
 }
 
 export function Confirmation({ title, cancelLabel = "Cancel", cancel, confirmLabel, confirm, disabled, children }: {

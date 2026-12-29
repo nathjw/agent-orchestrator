@@ -1,7 +1,6 @@
-import { createPortal } from "react-dom";
 import { restriction } from "./conversation";
 import { Reference } from "./Reference";
-import { Sheet } from "./Surface";
+import { Sheet, sheetPortal } from "./Surface";
 import { QueueList } from "./QueueList";
 import { useQueue } from "./useQueue";
 import { describe, eligibility, readItem } from "./queue";
@@ -271,14 +270,14 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 			</HeaderOptions>
 		</ScreenHeader>
 		{/* Header commands stay available when a cover preview hides the task pane. */}
-		{createPortal(<>
+		{sheetPortal(<>
 			{change.sheet}
 			{configure && <TaskSettings key={owner} open={change.switched || settings?.owner === owner}
 				switched={change.switched ? change.receipt ? "Switched to Implementation" : "This task is now Implementation" : undefined}
 				reply={change.intent?.reply ?? settings?.reply} close={() => { showSettings(undefined); change.close(); }}
 				lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} nav={nav} />}
 			{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
-		</>, document.body)}
+		</>)}
 		{fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refreshIfIdle} />
