@@ -615,10 +615,18 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			return anchors[low];
 		}
 		const top = () => pane.getBoundingClientRect().top;
+		const chat = follow ? pane.closest(".chat") : null;
+		// A hinge or the Writing indicator can release space after the
+		// viewport resize. Only a reply resize keeps the combined height.
+		function availableHeight() {
+			const reply = chat?.querySelector(":scope > .reply");
+			return reply ? pane.clientHeight + reply.clientHeight : 0;
+		}
 		let lastTop: number | undefined;
 		let width = 0;
 		let height = 0;
 		let viewportHeight = 0;
+		let available = 0;
 		let target = messageId;
 		if (!store.get(id)) pane.scrollTop = 0;
 		const atBottom = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2;
@@ -627,6 +635,7 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			width = pane.clientWidth;
 			height = pane.clientHeight;
 			viewportHeight = window.innerHeight;
+			available = availableHeight();
 			const pinned = target && rows().find(row => row.dataset.anchor === target);
 			if (pinned) {
 				// A collapsed group borrows its first step's anchor. Wait for
@@ -665,10 +674,12 @@ export function ReadingPane({ scope, label, children, follow, messageId, ordered
 			// before ResizeObserver runs. When only the reply shrinks, scrolling
 			// past the new bottom into history is a deliberate reading action.
 			const resized = width !== pane.clientWidth || height !== pane.clientHeight;
-			const reflow = follow && (width !== pane.clientWidth || viewportHeight !== window.innerHeight);
+			// Each clientHeight is rounded separately.
+			const reflow = follow && resized && (width !== pane.clientWidth || viewportHeight !== window.innerHeight ||
+				Math.abs(available - availableHeight()) > 1);
 			const clamped = lastTop !== undefined && pane.scrollTop < lastTop &&
 				pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
-			if (resized && (reflow || clamped)) {
+			if (reflow || resized && clamped) {
 				restore();
 				return;
 			}

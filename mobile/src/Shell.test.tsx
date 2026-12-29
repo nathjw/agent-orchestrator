@@ -301,17 +301,52 @@ it("keeps the first manual scroll when a wider pane clamps it before resize obse
 	expect(pane.scrollTop).toBe(650);
 });
 
-it("accepts an immediate history scroll when only the reply shrinks before resize observation", async () => {
+function renderConversation() {
 	const { port } = device();
-	let height = 300;
-	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
-	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
 	render(<Workspace port={port} handle={lab.handle}>
-		<ReadingPane follow label="Conversation" scope={{ project: "atlas", instance: "one", form: "chat" }}>
-			<div data-anchor="first">First message</div>
-		</ReadingPane>
+		<div className="chat">
+			<ReadingPane follow label="Conversation" scope={{ project: "atlas", instance: "one", form: "chat" }}>
+				<div data-anchor="first">First message</div>
+			</ReadingPane>
+			<section className="reply" />
+		</div>
 	</Workspace>);
-	const pane = screen.getByRole("region", { name: "Conversation" });
+	return screen.getByRole("region", { name: "Conversation" });
+}
+
+it.each([
+	["the hinge clears", 286, 57],
+	["Writing moves inline", 310, 33],
+] as const)("keeps following when %s immediately before the reply grows", (_, initial, freed) => {
+	let readingHeight: number = initial, replyHeight = 60;
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+		return this.classList.contains("reply") ? replyHeight : readingHeight;
+	});
+	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1202);
+	const pane = renderConversation();
+	let scrollTop = pane.scrollHeight - readingHeight;
+	Object.defineProperty(pane, "scrollTop", {
+		get: () => scrollTop,
+		set: value => { scrollTop = Math.min(value, pane.scrollHeight - readingHeight); },
+	});
+	// Chromium clamps to the bottom of the taller pane. The reply then
+	// grows by one line before the scroll event reaches the reading pane.
+	readingHeight += freed;
+	pane.scrollTop = pane.scrollHeight - readingHeight;
+	replyHeight += 24;
+	readingHeight -= 24;
+	fireEvent.scroll(pane);
+	expect(pane.scrollTop).toBe(pane.scrollHeight - readingHeight);
+	expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
+it("accepts an immediate history scroll when only the reply shrinks before resize observation", async () => {
+	let height = 300;
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+		return this.classList.contains("reply") ? Math.max(60, 510 - height) : height;
+	});
+	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
+	const pane = renderConversation();
 	// A shorter reply gives the transcript room. The reader scrolls farther
 	// than the new bottom before ResizeObserver delivers that size change.
 	height = 450;
