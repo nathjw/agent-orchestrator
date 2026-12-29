@@ -3565,8 +3565,7 @@ type ResolveConversationInputRequest struct {
 	Content map[string]any `json:"content,omitempty"`
 }
 
-// Expected pins an optional session resolution to the reviewed activity.
-// Other owners and older clients keep their existing request contracts.
+// Expected pins a session or reviewer resolution to the reviewed activity.
 type SessionApprovalRequest struct {
 	ResolveConversationApprovalRequest
 	Expected *chatsvc.InteractionReference `json:"expected,omitempty"`
@@ -3802,6 +3801,9 @@ type ConversationActivityResponse struct {
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
+	// Only reviewer snapshots carry this owner. Its presence also identifies
+	// hosts that check Expected on reviewer input and approval requests.
+	ReviewID string `json:"reviewId,omitempty"`
 	// Goal is the current provider-reported objective, independent of history pagination.
 	Goal                       *domain.ConversationGoal `json:"goal,omitempty"`
 	ContinueTurnID             string                   `json:"continueTurnId"`

@@ -1,5 +1,6 @@
 import type { components } from "../../frontend/src/api/schema";
 import { isStagedAttachmentPath, withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
+import type { Reviewer } from "./reviewers";
 import type { NativePort } from "./bridge";
 import { HostError, type WriteGuard, type Session, type FileScope, type PairedClient, type Conversation } from "./client";
 import { acceptsMessages, chatWrite, ChatChanged, checkDestination, checkQuote, recorded, type DraftQuote } from "./conversation";
@@ -22,7 +23,9 @@ export function tooLong(prompt: string, chat: boolean, files: FileEntry[]) {
 	return overLimit(chat ? withAttachmentReferences(prompt, files.filter(local).map(f => f.staged ?? reservedPath)) : prompt);
 }
 
-export function checkLimits(files: FileEntry[]) {
+export function checkLimits(files: FileEntry[], images = false) {
+	if (images && (files.some(f => !/^image\/(png|jpeg|webp|gif)$/.test(f.mimeType) || f.bytes > 10 * 1048576) ||
+		files.reduce((sum, f) => sum + f.bytes, 0) > 25 * 1048576)) throw new Error("IMAGES");
 	if (files.length > 8 || files.some(f => !Number.isSafeInteger(f.bytes) || f.bytes < 1 || f.bytes > 50 * 1048576) ||
 		files.reduce((sum, file) => sum + file.bytes, 0) > 100 * 1048576) throw new Error("LIMIT");
 }
@@ -73,7 +76,7 @@ export function documents(address: Address, op: "pick" | "remove" | "check", fil
 }
 
 export async function validateSelection(address: Address, files: FileEntry[]) {
-	checkLimits(files);
+	checkLimits(files, address.scope.kind === "review");
 	await Promise.all(files.filter(local).map(async file => {
 		const [actual] = await documents(address, "check", file.id);
 		if (actual.name !== file.name || actual.bytes !== file.bytes || actual.mimeType !== file.mimeType) throw new Error("STALE");
@@ -81,7 +84,7 @@ export async function validateSelection(address: Address, files: FileEntry[]) {
 }
 
 export interface Submission extends Address {
-	chat?: Conversation; lead?: Session; quote?: DraftQuote; beforeDelivery?: () => Promise<void>; dispatched?: () => void;
+	chat?: Conversation; lead?: Session; reviewer?: Reviewer; quote?: DraftQuote; beforeDelivery?: () => Promise<void>; dispatched?: () => void;
 	files: FileEntry[]; prompt: string; requestId: string;
 }
 
@@ -95,7 +98,24 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 	if (!api.writable || checked.signal !== api.signal || handle !== api.scope.handle) throw stale;
 	if (tooLong(prompt, scope.kind === "chat", files)) throw new Error("LENGTH");
 	const selected = files.filter(local);
-	if (selected.length !== files.length || scope.kind !== "chat") throw stale;
+	if (selected.length !== files.length) throw stale;
+	if (scope.kind === "review") {
+		const { reviewer, chat, lead } = input;
+		if (!reviewer || !chat || !lead || input.quote || selected.some(f => f.staged)) throw stale;
+		await input.beforeDelivery?.();
+		return chatWrite(api, scope, lead, signal, checked, "sendReviewerConversationMessage", async guard => {
+			await validateSelection({ handle, scope }, selected);
+			const current = await checkDestination(api, { ...scope, reviewer }, signal, chat, lead);
+			if (recorded(current, requestId)) return { notice: "Message recorded" };
+			if (files.length && !current.capabilities?.includes("images")) throw new ChatChanged("access");
+			const { body } = await api.write("sendReviewerConversationMessage", {
+				reviewId: reviewer.reviewId, text: prompt, clientMessageId: requestId,
+				images: selected.length ? { scope, ids: selected.map(f => f.id) } : undefined,
+			}, guard, signal, input.dispatched);
+			return receipt(body);
+		});
+	}
+	if (scope.kind !== "chat" || input.reviewer) throw stale;
 	if (selected.some(file => file.staged && !isStagedAttachmentPath(file.staged))) throw new Error("STALE");
 	let expected = input.chat;
 	const quote = input.quote;
@@ -135,7 +155,11 @@ export async function submitFiles(api: PairedClient, input: Submission, staged: 
 			sessionId, text, clientMessageId: requestId,
 			excerpts: quote ? [{ messageId: quote.messageId, conversationId: quote.conversationId, revision: quote.revision, text: quote.text }] : undefined,
 		}, guard, signal, input.dispatched);
-		if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
-		return { turnId: body.turnId, queued: body.state === "queued", notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
+		return receipt(body);
 	});
+}
+
+function receipt(body: components["schemas"]["SendConversationMessageResponse"]) {
+	if (typeof body.duplicate !== "boolean") throw new Error("UNCERTAIN");
+	return { turnId: body.turnId, queued: body.state === "queued", notice: body.state === "queued" ? "Queued for the next turn" : body.duplicate ? "Message recorded" : "Message accepted" };
 }

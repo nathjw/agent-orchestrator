@@ -52,7 +52,7 @@ export function presentation(row: Session) {
 export type Task = Extract<Detail, { kind: "task" }>;
 type TaskTarget = Partial<Omit<Task, "kind" | "sessionId" | "instance" | "agent" | "agentInstance" | "orchestrator">>;
 
-export const hasChatPin = (target: TaskTarget) => !!(target.conversationId || target.turnId || target.messageId);
+export const hasChatPin = (target: TaskTarget) => !!(target.reviewer || target.conversationId || target.turnId || target.messageId);
 
 export function taskRoute(lead: Session, target: TaskTarget = {}, child?: Session): Task {
 	const row = child ?? lead;
@@ -71,6 +71,7 @@ export function listRoute(row: Session, decision: boolean, delivered: boolean) {
 // an incompatible pin and open the latest conversation or review instead.
 export function supportsTarget(target: Task, row: Session) {
 	const { tab, runId, stepId, version, evidence, gateRevision, result, pr } = target;
+	if (target.reviewer !== undefined && (!target.reviewer || row.taskParentId || target.conversationId || target.turnId || target.messageId)) return false;
 	if (hasChatPin(target) && tab !== "Chat") return false;
 	if ((runId || stepId || version || evidence || gateRevision) && tab !== "Run") return false;
 	if ((evidence || gateRevision) && !(runId && stepId && evidence && gateRevision && !version)) return false;

@@ -51,6 +51,27 @@ func (s *Service) ResolveReviewed(ctx context.Context, id domain.SessionID, requ
 	if state != "available" {
 		return domain.ErrTaskAgentReadOnly
 	}
+	return resolveInteraction(ctx, ctrl, reader, request, expected, decision, input)
+}
+
+// ResolveReviewedForReview pins the callback to a live review controller.
+// A provider can reuse a request ID across rounds, even in the same thread.
+func (s *Service) ResolveReviewedForReview(ctx context.Context, reviewID, request string, expected InteractionReference, decision string, input *ports.ChatInputResponse) error {
+	ctrl, err := s.ControllerForOwner(domain.ReviewConversationOwner(reviewID))
+	if err != nil {
+		return err
+	}
+	reader, ok := s.store.(interactionReader)
+	if !ok {
+		return ports.ErrChatUnsupported
+	}
+	if expected.ConversationID == "" || expected.ConversationID != ctrl.ConversationID() {
+		return ports.ErrChatRequestNotPending
+	}
+	return resolveInteraction(ctx, ctrl, reader, request, expected, decision, input)
+}
+
+func resolveInteraction(ctx context.Context, ctrl *Controller, reader interactionReader, request string, expected InteractionReference, decision string, input *ports.ChatInputResponse) error {
 	a, err := reader.PendingInteraction(ctx, expected.ConversationID, request)
 	if err != nil {
 		return err

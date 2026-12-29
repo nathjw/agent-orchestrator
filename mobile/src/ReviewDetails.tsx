@@ -3,9 +3,13 @@ import { useMemo } from "react";
 import { CheckStateIcon } from "../../packages/product-ui/src/icons";
 import { projectRun } from "../../frontend/src/renderer/lib/workflow-run";
 import { confirmed } from "../../frontend/src/renderer/lib/workflow-activity";
-import { checkRows, rounds, short, unthreadedFindings, type PR, type Review } from "./changeModel";
+import { checkRows, short, unthreadedFindings, type PR, type Review } from "./changeModel";
 import type { PairedClient, Session } from "./client";
 import { instance, useLive } from "./discovery";
+import { ChevronRight, Send } from "lucide-react";
+import { ReviewerRow } from "./ReviewerRows";
+import { useReviews } from "./reviewers";
+import type { Navigation } from "./Shell";
 import { inspect } from "./run";
 import { QueryState } from "./TaskList";
 
@@ -26,26 +30,23 @@ export function Checks({ pr }: { pr: PR }) {
 	</>;
 }
 
-function Vote({ run }: { run: Review }) {
-	const complete = ["complete", "delivered"].includes(run.status);
+function Publication({ run, number }: { run: Review; number: number }) {
 	return <div className="vote">
-		<strong>{run.parentRunId ? "Supporting" : "Primary"} · {run.harness} · {words(complete && run.verdict || run.status)}</strong>
-		{run.body && <p>{run.body}</p>}
-		{!run.parentRunId && <>
-			<small>{run.githubReviewId ? "Published to provider" : "Publication unconfirmed"}</small>
-			<small>{run.deliveredAt || run.status === "delivered" ? "Delivered to lead" :
-				complete && run.autoInjectReview ? "Delivery pending confirmation" : "Delivery to lead unconfirmed"}</small>
-		</>}
+		<strong>Round {number} · {observed(run.createdAt)}</strong>
+		<small>Review revision · {run.targetSha || "Unverified"}</small>
+		<small>{run.githubReviewId ? "Published to provider" : "Publication unconfirmed"}</small>
+		<small>{run.deliveredAt || run.status === "delivered" ? "Delivered to lead" :
+			run.status === "complete" && run.autoInjectReview ? "Delivery pending confirmation" : "Delivery to lead unconfirmed"}</small>
 	</div>;
 }
 
-export function Reviews({ lead, client, url, head, pr, epoch }: {
+export function Reviews({ lead, client, url, head, pr, epoch, nav }: {
+	nav: Navigation;
 	lead: Session; client?: PairedClient; url: string; head?: string; pr?: PR; epoch: number;
 }) {
 	const project = lead.projectId ?? "";
 	const key = instance(lead);
-	const query = useLive(client, project, key, async (api, signal) =>
-		(await api.read("listReviews", { sessionId: lead.id }, signal)).body, { epoch });
+	const query = useReviews(client, lead, epoch);
 	const workflow = useLive(lead.workflowRef ? client : undefined, project, key,
 		(api, signal) => inspect(api, lead, signal), { epoch });
 	useRefreshRead(() => Promise.all([query.refreshIfIdle(), workflow.refreshIfIdle()]));
@@ -53,8 +54,10 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 	const stale = !client || !!workflow.error;
 	const view = useMemo(() => run && projectRun(run, stale), [run, stale]);
 	const selected = view?.prs.find(row => row.pr.url === url && head && row.pr.head === head);
-	const reports = rounds((query.value?.runs ?? []).filter(r => r.sessionId === lead.id), url);
-	const state = query.value?.reviews?.find(r => r.prUrl === url && r.targetSha === head);
+	const reports = query.value?.groups.get(url) ?? [];
+	const activeHead = reports.find(r => r.primary.targetSha === head);
+	const current = reports.find(r => r.primary.status !== "cancelled") ?? reports[0];
+	const state = query.value?.states.find(r => r.prUrl === url && r.targetSha === head);
 	const review = pr?.review;
 	const threads = pr?.threads ?? [];
 	return <>
@@ -66,20 +69,24 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 				<small>Workflow feedback delivered for {short(head)}. Delivery can combine multiple reviews.</small>}
 		</div>}
 		<QueryState query={query} name="review rounds" />
-		{state && <strong>AO review · {words(state.status)}</strong>}
-		{!review && <p>Provider findings unavailable for this revision.</p>}
 		{query.value && !reports.length && <p>No recorded review rounds for this PR.</p>}
-		{reports.map(({ primary, supporting }, i) => {
+		{reports.map(({ primary, members, number }) => {
 			const panel = [...view?.panels.values() ?? []].find(p => p.split.review?.id === primary.id &&
 				p.split.review.pr === url && p.split.review.head === primary.targetSha);
 			const superseded = selected?.reviews.some(review => review.id === primary.id && review.comparison === "superseded");
-			return <section className="round" key={primary.id} data-anchor={primary.id}>
-				<small>Round {reports.length - i} · {head && primary.targetSha ? primary.targetSha === head ? "Selected head" : "Other head" :
-					"Revision unverified"} · {short(primary.targetSha)} · {observed(primary.createdAt)}</small>
+			const cancelled = primary.status === "cancelled";
+			return <section className="review-round" key={primary.id} data-anchor={primary.id}>
+				{!cancelled && <h3>Round {number} · {head && primary.targetSha ? primary.targetSha === head ?
+					"Selected revision" : activeHead && number < activeHead.number ? "Previous revision" : "Other revision" : "Revision unverified"}</h3>}
 				{superseded && <small className="partial">Superseded feedback</small>}
-				{primary.targetSha && <details><summary>Review revision</summary>{primary.targetSha}</details>}
-				<Vote run={primary} />
-				{supporting.map(r => <Vote run={r} key={r.id} />)}
+				<div className="review-panel">
+					{members.map(member => <ReviewerRow key={member.pin} {...{ member, nav, lead }} findings panel={members.length > 1} />)}
+				</div>
+				{current.primary === primary && <details className="publication">
+					<summary className="review-disclosure"><Send />Publication and delivery<ChevronRight /></summary>
+					{state && <strong>AO review · {words(state.status)}</strong>}
+					{reports.map(r => <Publication key={r.primary.id} run={r.primary} number={r.number} />)}
+				</details>}
 				{panel?.branches.map(card => {
 					const step = card.step;
 					const report = step?.report;
@@ -92,6 +99,11 @@ export function Reviews({ lead, client, url, head, pr, epoch }: {
 				})}
 			</section>;
 		})}
+		{!current && state && <strong>AO review · {words(state.status)}</strong>}
+		{query.value?.unmatched.filter(m => m.run?.prUrl === url).map(member =>
+			<div className="review-panel" key={member.pin}><small>Round unverified</small>
+				<ReviewerRow {...{ member, nav, lead }} findings /></div>)}
+		{!review && <p>Provider findings unavailable for this revision.</p>}
 		<QueryState query={workflow} name="workflow reports" />
 		{run?.truncated && <p>Partial panel history. Open Run for earlier activity.</p>}
 		{review && <>

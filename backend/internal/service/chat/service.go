@@ -3295,7 +3295,9 @@ func (s *Service) SetTurnSettingsForOwner(ctx context.Context, owner domain.Conv
 	if err != nil {
 		return domain.ConversationSettings{}, err
 	}
-	return s.setTurnSettings(ctx, controller, owner, settings, false)
+	// A model-only reviewer edit must retain the fixed policy under the
+	// same settings lock. An explicit different policy still fails.
+	return s.setTurnSettings(ctx, controller, owner, settings, owner.Kind == domain.ConversationOwnerReview && settings.ApprovalMode == "")
 }
 
 func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, preserveApproval bool) (domain.ConversationSettings, error) {

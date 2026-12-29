@@ -101,7 +101,7 @@ export function unthreadedFindings(pr: PR) {
 // A supporting run points to the first primary of the batch, possibly a sibling PR.
 export function rounds(runs: Review[], url: string) {
 	const roots = runs.filter(r => !r.parentRunId);
-	return roots.filter(r => r.prUrl === url).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(primary => {
+	return roots.filter(r => r.prUrl === url).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).map(primary => {
 		const parents = new Set(roots.filter(r => r.id === primary.id || primary.batchId && r.batchId === primary.batchId).map(r => r.id));
 		return { primary, supporting: runs.filter(r => r.prUrl === url && r.parentRunId &&
 			parents.has(r.parentRunId) && r.targetSha === primary.targetSha) };

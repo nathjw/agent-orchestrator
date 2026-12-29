@@ -15,7 +15,7 @@ export type TaskTab = "Team" | "Details" | "Chat" | "Run" | "Changes" | "Results
 export type Detail =
 	| { kind: "task"; instance: string; agent: string; tab: TaskTab; orchestrator?: true; version?: string;
 		evidence?: string; gateRevision?: number; result?: { id: string; revision: number }; pr?: { url: string; number: number; checks: boolean };
-		sessionId: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
+		sessionId: string; reviewer?: string; agentInstance?: string; conversationId?: string; turnId?: string; messageId?: string; runId?: string; stepId?: string }
 	| { kind: "item"; item: string; revision: string; createdAt?: string; edit?: boolean; fromCreation?: boolean }
 	| { kind: "newChat" }
 	| { kind: "brief"; lane?: string; origin?: string }
@@ -190,7 +190,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 				for (let i = before.length - 1; i >= 0; i--) {
 					const prior = before[i].detail;
 					if (prior?.kind !== "task" || prior.tab !== "Chat" || prior.instance !== next.instance) break;
-					if (prior.agent === next.agent && prior.agentInstance === next.agentInstance) {
+					if (prior.agent === next.agent && prior.agentInstance === next.agentInstance && prior.reviewer === next.reviewer) {
 						setEditing(false);
 						const keepPin = hasChatPin(prior) && (prior.messageId !== next.messageId ||
 							prior.turnId !== next.turnId || prior.conversationId !== next.conversationId);
@@ -226,7 +226,7 @@ export function Shell({ tools, chooser, host, project, screens, switchContext, n
 		const prior = previous.current.detail;
 		const changed = previous.current.page !== route.page || prior?.kind !== detail?.kind ||
 			(prior?.kind === "task" && detail?.kind === "task" &&
-				(prior.instance !== detail.instance || prior.agent !== detail.agent)) ||
+				(prior.instance !== detail.instance || prior.agent !== detail.agent || prior.reviewer !== detail.reviewer)) ||
 			(prior?.kind === "item" && detail?.kind === "item" && prior.item !== detail.item) ||
 			(prior?.kind === "settings" && detail?.kind === "settings" && !sameDrawerTarget(prior, detail)) ||
 			previous.current.compare !== route.compare;

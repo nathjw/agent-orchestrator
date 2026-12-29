@@ -283,7 +283,9 @@ func (c *ConversationsController) reviewSnapshot(w http.ResponseWriter, r *http.
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, conversationSnapshotResponse(snapshot))
+	response := conversationSnapshotResponse(snapshot)
+	response.ReviewID = chi.URLParam(r, "reviewId")
+	envelope.WriteJSON(w, http.StatusOK, response)
 }
 
 func (c *ConversationsController) reviewSend(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +323,7 @@ func (c *ConversationsController) reviewResolve(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	var req ResolveConversationApprovalRequest
+	var req SessionApprovalRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
@@ -331,6 +333,10 @@ func (c *ConversationsController) reviewResolve(w http.ResponseWriter, r *http.R
 	}
 	requestID, ok := conversationRequestID(w, r)
 	if !ok {
+		return
+	}
+	if req.Expected != nil {
+		c.resolveReviewed(w, r, requestID, *req.Expected, req.DecisionID, nil)
 		return
 	}
 	if err := svc.ResolveForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")), requestID, ports.ChatDecision{ID: req.DecisionID}); err != nil {
@@ -345,7 +351,7 @@ func (c *ConversationsController) reviewResolveInput(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
-	var req ResolveConversationInputRequest
+	var req SessionInputRequest
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
@@ -360,6 +366,10 @@ func (c *ConversationsController) reviewResolveInput(w http.ResponseWriter, r *h
 	}
 	requestID, ok := conversationRequestID(w, r)
 	if !ok {
+		return
+	}
+	if req.Expected != nil {
+		c.resolveReviewed(w, r, requestID, *req.Expected, "", &ports.ChatInputResponse{Action: action, Content: req.Content})
 		return
 	}
 	if err := svc.ResolveInputForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")), requestID, ports.ChatInputResponse{Action: action, Content: req.Content}); err != nil {
@@ -1361,14 +1371,27 @@ func (c *ConversationsController) resolveInput(w http.ResponseWriter, r *http.Re
 }
 
 func (c *ConversationsController) resolveReviewed(w http.ResponseWriter, r *http.Request, request string, expected chatsvc.InteractionReference, decision string, input *ports.ChatInputResponse) {
-	svc, ok := c.Svc.(interface {
-		ResolveReviewed(context.Context, domain.SessionID, string, chatsvc.InteractionReference, string, *ports.ChatInputResponse) error
-	})
-	if !ok {
-		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "unsupported", "CHAT_REVIEW_UNAVAILABLE", "Reviewed answers unavailable", nil)
-		return
+	var err error
+	if reviewID := chi.URLParam(r, "reviewId"); reviewID != "" {
+		svc, ok := c.Svc.(interface {
+			ResolveReviewedForReview(context.Context, string, string, chatsvc.InteractionReference, string, *ports.ChatInputResponse) error
+		})
+		if !ok {
+			envelope.WriteAPIError(w, r, http.StatusNotImplemented, "unsupported", "CHAT_REVIEW_UNAVAILABLE", "Reviewed answers unavailable", nil)
+			return
+		}
+		err = svc.ResolveReviewedForReview(r.Context(), reviewID, request, expected, decision, input)
+	} else {
+		svc, ok := c.Svc.(interface {
+			ResolveReviewed(context.Context, domain.SessionID, string, chatsvc.InteractionReference, string, *ports.ChatInputResponse) error
+		})
+		if !ok {
+			envelope.WriteAPIError(w, r, http.StatusNotImplemented, "unsupported", "CHAT_REVIEW_UNAVAILABLE", "Reviewed answers unavailable", nil)
+			return
+		}
+		err = svc.ResolveReviewed(r.Context(), sessionID(r), request, expected, decision, input)
 	}
-	if err := svc.ResolveReviewed(r.Context(), sessionID(r), request, expected, decision, input); err != nil {
+	if err != nil {
 		writeConversationError(w, r, err)
 		return
 	}

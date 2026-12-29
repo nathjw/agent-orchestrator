@@ -39,7 +39,7 @@ type Draft = Required<Pick<Input<"createWorkQueueItem">, "laneId" | "title" | "p
 	{ draft: true; attachments?: [Attachment] };
 type SessionQuery = NonNullable<operations["listSessions"]["parameters"]["query"]>;
 export interface FileScope {
-	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "launch" | "queue" | "standalone";
+	project: string; owner: string; instance: string; draft: string; version: string; kind: "chat" | "review" | "launch" | "queue" | "standalone";
 }
 export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
 	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
@@ -72,6 +72,13 @@ export type StandaloneBody = Pick<LaunchBody, "approvalMode" | "expectedApproval
 	"expectedMemoryKey" | "accountId" | "expectedDefaultAccountId" | "model" | "effort" | "displayName">;
 export type StandaloneScope = FileScope & { project: ""; owner: "standalone"; kind: "standalone"; draft: "first"; version: "1" };
 interface FileWrites {
+	sendReviewerConversationMessage: Path<"sendReviewerConversationMessage"> &
+		Required<Pick<Schema["SendConversationMessageRequest"], "text" | "clientMessageId">> &
+		{ images?: { scope: FileScope; ids: string[] } };
+	setReviewerConversationSettings: Path<"setReviewerConversationSettings"> & {
+		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "model" | "reasoningEffort">>;
+	};
+	interruptReviewerConversationTurn: Path<"interruptReviewerConversationTurn">;
 	setSessionConversationTurnSettings: Path<"setSessionConversationTurnSettings"> & {
 		body: Required<Pick<Schema["ConversationTurnSettingsPayload"], "approvalMode" | "approvalRevision">>;
 	};
@@ -105,6 +112,10 @@ type ProjectPolicyChange = {
 	sourceHarness: string; permissions: ApprovalMode;
 };
 interface TaskWrites {
+	resolveReviewerConversationInput: Path<"resolveReviewerConversationInput"> & Interaction &
+		Required<Pick<Schema["ControllersSessionInputRequest"], "content">>;
+	resolveReviewerConversationApproval: Path<"resolveReviewerConversationApproval"> & Interaction &
+		Pick<Schema["ControllersSessionApprovalRequest"], "decisionId">;
 	setProjectPermissions: ProjectPolicyChange;
 	forgetProjectPermissions: ProjectPolicyChange;
 	switchToImplementation: Path<"switchToImplementation"> & Pick<Schema["ControllersSwitchToImplementationRequest"], "expectedRevision">;
@@ -121,6 +132,9 @@ interface TaskWrites {
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
+	getReviewerConversation: Path<"getReviewerConversation"> &
+		NonNullable<operations["getReviewerConversation"]["parameters"]["query"]>;
+	listReviewerConversationModels: Path<"listReviewerConversationModels">;
 	getTaskAutoMerge: Path<"getTaskAutoMerge">;
 	getInbox: Required<NonNullable<operations["getInbox"]["parameters"]["query"]>>;
 	listSessionPRs: Path<"listSessionPRs">;
@@ -186,7 +200,8 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
-	K extends "interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
+	K extends "interruptReviewerConversationTurn" | "resolveReviewerConversationApproval" | "resolveReviewerConversationInput" |
+		"interruptSessionConversationTurn" | "resolveSessionConversationInput" | "resolveSessionConversationApproval" ? Record<string, never> :
 	K extends "promoteQueuedSessionConversationTurn" ? Output<K> :
 	K extends "steerSessionConversationTurn" ? Schema["SteerConversationResponse"] :
 	K extends "sendSessionConversationMessage" ? Schema["SendConversationMessageResponse"] :
@@ -376,7 +391,7 @@ export class PairedClient {
 					cancel();
 					this.lost(new HostError(op, 0, undefined, undefined, "OFFLINE"));
 				}, consume ? 40000 : op === "openHtmlArtifact" ? 18 * 60000 : op === "resumeAgent" || op === "applyTaskCommand" ? 690000 :
-					["previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
+					["sendReviewerConversationMessage", "previewVersion", "downloadWorkQueueAttachment", "stageSessionAttachments", "spawnStandalone", "spawnSession", "createFileDraft", "createPendingItem", "editWorkQueueItem"].includes(op) ? 140000 : 30000);
 			};
 			const receive = (reply: Record<string, unknown>) => {
 				if (consume && reply.event) {

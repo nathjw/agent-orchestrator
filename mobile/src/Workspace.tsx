@@ -26,7 +26,7 @@ function cacheKind(name: string) {
 	const [, , , form, version, field] = JSON.parse(name);
 	if (form === "inbox" && field === "seen") return "marks";
 	if (form === "questions" && field === "answerOpen") return "disclosure";
-	if (form === "chat/reply" && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
+	if ((form === "chat/reply" || form === "review/reply") && (field === "sentFiles" || field === "expandedSteps" || field === "expandedRuns" || /^\["(?:step|part)",/.test(field))) return "disclosure";
 	if (version && /^(changes\/|files\/|diff\/|Checks$|Reviews$)/.test(form)) return "position";
 	return undefined;
 }

@@ -271,6 +271,7 @@ internal class Operation private constructor(
     val standaloneLaunch: Boolean = false,
     val noContent: Boolean = false,
     val upload: Upload? = null,
+    val reviewerImages: Boolean = false,
     val edit: Boolean = false,
     val preview: Preview? = null,
 ) {
@@ -513,9 +514,11 @@ internal class Operation private constructor(
                     val body = args.filterKeys { it != "sessionId" } + ("expectedRevision" to revision)
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow"), json.toJson(body), taskLifecycle = true)
                 }
+                "resolveReviewerConversationInput", "resolveReviewerConversationApproval",
                 "resolveSessionConversationInput", "resolveSessionConversationApproval" -> {
-                    val approval = name == "resolveSessionConversationApproval"
-                    fields("sessionId", "requestId", "expected", if (approval) "decisionId" else "content")
+                    val approval = name.endsWith("Approval")
+                    val reviewer = name.startsWith("resolveReviewer")
+                    fields(if (reviewer) "reviewId" else "sessionId", "requestId", "expected", if (approval) "decisionId" else "content")
                     val ref = args["expected"] as Map<*, *>
                     require(ref.keys == setOf("conversationId", "activityId", "revision"))
                     for (key in listOf("conversationId", "activityId")) require(ref.text(key).length in 1..512)
@@ -536,7 +539,8 @@ internal class Operation private constructor(
                     require(request.length in 1..512 && request !in setOf(".", "..") &&
                         request.none { it.isISOControl() || it == '\\' })
                     val path = if (approval) "approvals" else "inputs"
-                    val url = route("sessions/${args.identifier("sessionId")}/conversation/$path")
+                    val owner = if (reviewer) "reviews/${args.identifier("reviewId")}" else "sessions/${args.identifier("sessionId")}"
+                    val url = route("$owner/conversation/$path")
                         .newBuilder().addPathSegment(request).addPathSegment("resolve").build()
                     Operation(url, json.toJson(body), noContent = true)
                 }
@@ -583,6 +587,56 @@ internal class Operation private constructor(
                     }
                     Operation(route("sessions/${args.identifier("sessionId")}/conversation/model-effort"),
                         post = json.toJson(body), patchSettings = true)
+                }
+                "getReviewerConversation" -> {
+                    require(args.keys.all { it in setOf("reviewId", "beforeSequence", "limit") })
+                    val limit = if ("limit" in args) args.positive("limit") else 12L
+                    require(limit <= 24)
+                    val url = route("reviews/${args.identifier("reviewId")}/conversation").newBuilder()
+                        .addQueryParameter("limit", limit.toString())
+                    if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
+                    // Reviewer history includes tool output without a separate outputLimit.
+                    Operation(url.build(), largeRead = true)
+                }
+                "listReviewerConversationModels", "interruptReviewerConversationTurn" -> {
+                    fields("reviewId")
+                    val base = "reviews/${args.identifier("reviewId")}/conversation"
+                    if (name == "listReviewerConversationModels") Operation(route("$base/models"))
+                    else Operation(route("$base/interrupt"), "", noContent = true)
+                }
+                "setReviewerConversationSettings" -> {
+                    fields("reviewId", "body")
+                    val body = args["body"] as Map<*, *>
+                    require(body.keys == setOf("model", "reasoningEffort"))
+                    for (key in listOf("model", "reasoningEffort")) {
+                        val value = body.text(key)
+                        require(value.length <= 512 && value == value.trim() && value.none { it.isISOControl() })
+                    }
+                    Operation(route("reviews/${args.identifier("reviewId")}/conversation/settings"),
+                        post = json.toJson(body), patchSettings = true)
+                }
+                "sendReviewerConversationMessage" -> {
+                    if ("images" in args) fields("reviewId", "clientMessageId", "text", "images")
+                    else fields("reviewId", "clientMessageId", "text")
+                    val owner = args.identifier("reviewId")
+                    val url = route("reviews/$owner/conversation/messages")
+                    val text = args.text("text")
+                    require(text.toByteArray().size <= 102400 && (text.isNotBlank() || "images" in args))
+                    val id = args.text("clientMessageId")
+                    require(creationId.matches(id))
+                    val body = mapOf("clientMessageId" to id, "text" to text)
+                    if ("images" !in args) return Operation(url, json.toJson(body))
+                    val images = args["images"] as Map<*, *>
+                    require(images.keys == setOf("scope", "ids"))
+                    val scope = FileScope.parse(host, images["scope"])
+                    require(scope.kind == "review" && scope.owner == owner)
+                    val ids = images["ids"] as List<*>
+                    require(ids.size in 1..8 && ids.distinct() == ids)
+                    val selected = ids.map { requireNotNull(files).get(scope, it as String) }
+                    require(selected.all { it.bytes in 1..10 * 1048576 &&
+                        it.mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp") })
+                    require(selected.sumOf { it.bytes } <= 25 * 1048576)
+                    Operation(url, upload = Upload(body, selected, emptyList(), false), reviewerImages = true)
                 }
                 "getSessionConversation" -> {
                     require(args.keys.all { it in setOf("sessionId", "beforeSequence", "limit") })

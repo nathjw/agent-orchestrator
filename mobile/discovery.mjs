@@ -1,3 +1,4 @@
+import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.mjs";
 import { drawer } from "./screen-space.mjs";
 import { checkHtmlRoutes, htmlHost } from "./html-routes.mjs";
 import { checkTimes, timeHost } from "./times.mjs";
@@ -36,7 +37,8 @@ import { chromium } from "playwright";
 const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
-	...(times && { locale: "en-AU" }) });
+	...(times && { locale: "en-AU" }),
+	...(process.argv.includes("--reviewers") && { locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
 	const errors = [];
@@ -45,7 +47,10 @@ try {
 	const origin = "https://appassets.androidplatform.net";
 	const inbox = process.argv.includes("--inbox");
 	if (inbox) await page.addInitScript(inboxHost);
-	const changes = process.argv.includes("--changes");
+	const mode = process.argv[2];
+	const reviewers = mode === "--reviewers";
+	if (reviewers) await page.addInitScript(reviewerHost);
+	const changes = reviewers || process.argv.includes("--changes");
 	if (changes) await page.addInitScript(changesHost);
 	const busy = process.argv.includes("--busy");
 	const refresh = busy || process.argv.includes("--refresh");
@@ -281,6 +286,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.reviewerReply?.(op, args, tasks, reply, request.handle)) return;
 			if (window.settingsReply?.(request, tasks[0], reply)) return;
 			if (window.htmlReply?.(op, args, tasks, reply)) return;
 			if (window.generalReply?.(op, args, reply)) return;
@@ -306,6 +312,7 @@ try {
 					return;
 				}
 			} else if (op === "getSession") body = { session: [...tasks, past].find(row => row.id === args.sessionId) };
+			else if (op === "listReviews") body = { runs: [], reviews: [], activeReviewers: [] };
 			else if (op === "listTaskAgents") body = { agents: [] };
 			else if (op === "getTaskWorkflow") body = { task: { taskId: tasks[0].id } };
 			else if (op === "getSessionMemoryContext") body = { directory: "/lab/memories", workspacePath: "/lab" };
@@ -386,7 +393,14 @@ try {
 		await (navigation ? checkNavigation : checkBudget)({ page, button, before, capture, back, cover, unfold });
 		assert.deepEqual(errors, []);
 	} else if (files) {
-		await (routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		await (reviewers ? checkReviewers : routes ? checkHtmlRoutes : html ? checkHtml : inbox ? checkInbox : changes ? checkChanges : run ? checkRun : results ? checkResults : management ? checkManagement : drafts ? checkDrafts : saved ? checkSavedFiles : editor ? checkEditor : queue ? checkQueue : launch ? checkLaunch : team ? checkTeam : queued ? checkQueued : chat ? checkChat : checkFiles)({ page, button, before, capture, back, cover, unfold, metrics });
+		if (!before && ["--changes", "--chat", "--team"].includes(mode)) {
+			if (!changes) await page.addInitScript(changesHost);
+			await page.addInitScript(reviewerHost);
+			await page.evaluate(() => sessionStorage.clear());
+			await page.reload();
+			await checkReviewerActions({ page, button, back, mode });
+		}
 		assert.deepEqual(errors, []);
 	} else if (before) {
 		await button(/River Atlas/).click();

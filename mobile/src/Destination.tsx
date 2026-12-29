@@ -17,6 +17,8 @@ import { useTaskRead } from "./taskReview";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { QueueEditor } from "./QueueEditor";
 import { useEvidence, type Artifact } from "./Evidence";
+import { ReviewerLine } from "./ReviewerRows";
+import { reviewsApply, useReviews } from "./reviewers";
 import { Team } from "./Team";
 import { hasTaskSettings, TaskSettings } from "./TaskSettings";
 import { TaskControls, Usage } from "./TaskControls";
@@ -226,12 +228,17 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const row = query.value?.row;
 	const [copy, showCopy] = useState(false);
 	const { reply, viewsOpen, moreOpen } = useChatMenu();
+	const reviewerRoute = target.reviewer !== undefined;
+	const reviewLead = query.value?.lead;
+	const relevant = reviewsApply(reviewLead);
+	const reviews = useReviews(relevant && (viewsOpen || reviewerRoute || target.tab === "Team") ? client : undefined, reviewLead);
+	const reviewer = target.reviewer && reviews.value?.members.get(target.reviewer);
 	const [settings, showSettings] = useState<{ owner: string; reply?: HTMLTextAreaElement }>();
 	const owner = JSON.stringify([host.handle, project, key]);
 	const [policyOwner, markOwner] = useState(false);
 	const ownsQueue = !!query.value?.lead.queueOwned || policyOwner;
 	const queue = useQueue(!!project && (target.tab === "Results" && ["planning", "implementation"].includes(row?.taskType ?? "") ||
-		moreOpen && ownsQueue));
+		!reviewerRoute && moreOpen && ownsQueue));
 	const related = queue?.query.verified && query.value ? owningItem(queue.view, query.value.lead) : undefined;
 	const results = target.tab === "Results";
 	const planning = results && row?.taskType === "planning" && !row.taskParentId;
@@ -276,7 +283,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const planReader = !row.taskParentId && (implementation || row.taskType === "planning" && row.kind === "worker");
 	const unknownHistory = planReader && !row.artifactFiles?.length && !history.verified;
 	const tabs: TaskTab[] = [];
-	if (row.mode === "chat") tabs.push("Chat");
+	if (row.mode === "chat" || reviewerRoute) tabs.push("Chat");
 	if (lead.workflowRef) tabs.push("Run");
 	if (lead.prs.length || lead.branchState || lead.kind === "worker" && lead.taskType === "implementation") tabs.push("Changes");
 	if (row.artifactFiles?.length || planReader && (results || hasHistory || unknownHistory ||
@@ -294,7 +301,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 	const state = current === "Run" ? [current, lead.workflowRef] : planning ? [current, "Planning"] :
 		finished ? [current, status.label, "Read-only"] : [current, heading === row ? recipient : agent(heading), status.label];
 	const descriptions: Partial<Record<TaskTab, string>> = {
-		Team: unavailable ? "Unavailable" : String(agents.length + 1),
+		Team: unavailable || relevant && reviews.error ? "Incomplete" : relevant && !reviews.value ? "Checking…" :
+			String(agents.length + 1 + (relevant ? reviews.value?.count ?? 0 : 0)),
 		Results: unknownHistory ? !client ? "Offline" : history.error ? "Retry plan history" : "Checking plan history…" : undefined,
 	};
 	function select(tab: TaskTab) {
@@ -302,7 +310,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		if (tab === "Results" && history.error) history.refresh();
 		// Only a deliberate selection can release a deep link.
 		const chatPin = hasChatPin(target);
-		if (tab === current && (nav.foldedReply || fullView && !target.result && !chatPin)) return;
+		if (tab === current && (reviewerRoute || nav.foldedReply || fullView && !target.result && !chatPin)) return;
 		const pinned = target.pr || target.result || target.runId || target.stepId || target.version;
 		const leadView = row?.taskParentId && (tab === "Run" || tab === "Changes");
 		const keepSource = chatPin || leadView || tab === "Team" || tab === "Details" ||
@@ -310,27 +318,29 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 		const go = keepSource ? nav.open : nav.replace;
 		go(taskRoute(lead, { tab }, row?.taskParentId && !leadView ? row : undefined));
 	}
-	const configure = hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
+	const configure = !reviewerRoute && hasTaskSettings({ lead, row }) ? () => showSettings({ owner, reply }) : undefined;
 	const details = fullView && target.tab === "Details";
-	const controls = lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
+	const controls = !reviewerRoute && lead.kind === "worker" && !row.taskParentId && <TaskControls key={target.instance}
 		lead={lead} client={client} stale={!query.verified} details={details} />;
 	const recovery = <Reference {...context} target={target} />;
 	return <>
-		<ScreenHeader compact title={title(heading)} notice={finished ? status.label + " · Read-only" : undefined} state={state.join(" · ")}>
+		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
+			notice={!reviewerRoute && finished ? status.label + " · Read-only" : undefined}
+			state={reviewerRoute ? "Reviewer chat" : state.join(" · ")}>
 			<Views label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
-				{row.taskParentId && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
+				{(row.taskParentId || reviewerRoute) && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
 					<Users />Return to lead<small>{title(lead)}</small></button>}
 			</Views>
 			<HeaderOptions more section="settings">
 				{configure && <button className="ghost" onClick={configure}><Settings2 />Task settings</button>}
-				{change.action}
+				{!reviewerRoute && change.action}
 			</HeaderOptions>
 		</ScreenHeader>
 		{!details && controls}
-		{(ownsQueue || related) && query.verified && <QueueLink lead={lead} client={client} nav={nav} target={target} />}
-		<HeaderOptions more section="links">
+		{!reviewerRoute && (ownsQueue || related) && query.verified && <QueueLink lead={lead} client={client} nav={nav} target={target} />}
+		{!reviewerRoute && <HeaderOptions more section="links">
 			<button className="ghost" onClick={() => showCopy(true)}><Copy />Copy task reference</button>
-		</HeaderOptions>
+		</HeaderOptions>}
 		{/* Header commands stay available when a cover preview hides the task pane. */}
 		{sheetPortal(<>
 			{change.sheet}
@@ -340,7 +350,17 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				lead={lead} row={row} client={client} stale={!query.verified} refreshTask={query.refresh} onQueueOwner={markOwner} />}
 			{copy && <Sheet title="Copy task reference" small close={() => showCopy(false)}>{recovery}</Sheet>}
 		</>)}
-		{fullView && target.tab === "Changes" ? <>
+		{reviewerRoute ? <PortalSheets.Provider value={{}}>
+			<QueryState query={query} name="task details" />
+			<QueryState query={reviews} name="reviewers" />
+			{fullView && reviewer && !reviewer.unavailable ? <>
+				<ReviewerLine member={reviewer} />
+				<Chat key={reviewer.pin} reviewer={reviewer} lead={lead} row={lead} client={client} nav={nav}
+					handle={host.handle} stale={!query.verified || !reviews.verified}
+					refreshTask={() => Promise.all([query.refreshIfIdle(), reviews.refreshIfIdle()])} />
+			</> : !reviews.loading && <p role="status">{reviewer && reviewer.unavailable || "This review is unavailable. Return to the original round."}</p>}
+			{reviews.error && <button className="ghost" onClick={reviews.refresh}>Retry reviewers</button>}
+		</PortalSheets.Provider> : fullView && target.tab === "Changes" ? <>
 			<QueryState query={query} name="task details" />
 			<Changes recovery={recovery} key={key} lead={row} client={client} nav={nav} handle={host.handle} stale={!query.verified} refreshTask={query.refreshIfIdle} />
 		</> : fullView && target.tab === "Run" ? <>
@@ -355,7 +375,7 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 				messageId={target.messageId} turnId={target.turnId} />
 		</PortalSheets.Provider> : <ReadingPane scope={scope} label="Task details" refreshLabel={results ? "results" : "details"}
 		refresh={() => Promise.all([query.refreshIfIdle(), results && history.refreshIfIdle(), queue?.query.refreshIfIdle()])}>
-			<section className="summary">
+			<section className={target.tab === "Team" ? "summary team-list" : "summary"}>
 				<QueryState query={query} name="task details" />
 				{details && <>
 					<TaskFacts row={row} />
@@ -385,8 +405,8 @@ function TaskDetail({ target, nav, ...context }: Context & { target: Task; nav: 
 					</details>
 				</>}
 				{!fullView ? <Reference {...context} target={target} reason="Open this reference on Desktop to see the requested view." /> :
-					target.tab === "Team" ? unavailable ? <p role="alert">Task agents unavailable.</p> :
-						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} /> :
+					target.tab === "Team" ? <>{unavailable && <p role="alert">Some task agents are unavailable.</p>}
+						<Team handle={host.handle} lead={lead} agents={agents} nav={nav} client={client} reviews={relevant ? reviews : undefined} /></> :
 					target.tab === "Results" ? <Results open={openFile}
 						query={history} recovery={recovery} row={row} host={host} client={client} nav={nav}
 						refreshTask={query.refresh} stale={!query.verified} agents={agents}

@@ -154,6 +154,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             }
         }
         operation.upload?.let {
+            if (operation.reviewerImages) request.header("X-AO-Attachment-Upload", "1")
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
             if (operation.edit) request.put(it) else request.post(it)
         }

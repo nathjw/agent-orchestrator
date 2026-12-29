@@ -7820,6 +7820,7 @@ export interface components {
             /** Format: int64 */
             oldestSequence?: number;
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
+            reviewId?: string;
             sessionId: string;
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
@@ -23080,7 +23081,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationApprovalRequest"];
+                "application/json": components["schemas"]["ControllersSessionApprovalRequest"];
             };
         };
         responses: {
@@ -23211,7 +23212,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ResolveConversationInputRequest"];
+                "application/json": components["schemas"]["ControllersSessionInputRequest"];
             };
         };
         responses: {

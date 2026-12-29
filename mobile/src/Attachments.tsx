@@ -1,4 +1,5 @@
 import { Maximize2 } from "lucide-react";
+import type { Reviewer } from "./reviewers";
 import type { Uploads } from "./PromptFiles";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from "react";
 import { ChevronIcon, FileTextIcon, PaperclipIcon, PlusIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -129,12 +130,12 @@ function usePicker(address: Address, files: FileEntry[], change: (files: FileEnt
 		try {
 			const batch = await documents(address, "pick", undefined, active.signal);
 			const next = [...files, ...batch];
-			try { checkLimits(next); } catch (error) { dispose(address, batch); throw error; }
+			try { checkLimits(next, address.scope.kind === "review"); } catch (error) { dispose(address, batch); throw error; }
 			if (active.signal.aborted) dispose(address, batch);
 			else change(next);
 		} catch (error) {
 			if (error instanceof Error && error.message !== "CANCELLED")
-				report(error.message === "LIMIT" ? failure(error) :
+				report(error.message === "IMAGES" ? "Attach PNG, JPEG, GIF or WebP images up to 10 MiB each and 25 MiB in total." : error.message === "LIMIT" ? failure(error) :
 					"Couldn’t read this selection. Check permissions, empty files and file types. SVG is unsupported.");
 		} finally {
 			controller.current = null;
@@ -166,6 +167,7 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 
 export interface Echo { id: string; activityId?: string; turnId?: string; text: string; queued?: boolean; files?: string[]; quote?: Excerpt; status: string }
 interface ChatControls {
+	reviewer?: Reviewer;
 	snapshot: Conversation;
 	lead: Session;
 	quote?: DraftQuote;
@@ -279,8 +281,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	}, [controls?.snapshot, sending, attempt, savedGuidance, payload]);
 	if (closed && !quote && !prompt && !files.length && !pending && !sending && !attempt && !savedGuidance) return null;
 	const readOnly = !!closed;
-	const oversized = tooLong(prompt, !opening, files);
-	const blocked = oversized || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
+	const imagesUnavailable = scope.kind === "review" && !controls?.snapshot.capabilities?.includes("images");
+	const oversized = tooLong(prompt, !opening && scope.kind !== "review", files);
+	const blocked = oversized || imagesUnavailable && !!files.length || readOnly || disabled || sending || pending || state !== "ready" || !writable ||
 		!prompt.trim() && (!!opening || !files.length);
 	async function send(checkReceipt = false) {
 		if (opening) {
@@ -313,6 +316,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			if (controller.signal.aborted) return;
 			const retry = attempt?.hash === hash;
 			if (recovery) {
+				if (scope.kind === "review") return;
 				const { body } = await client.write("steerSessionConversationTurn",
 					{ sessionId: scope.owner, clientMessageId: recovery.id, text: "", recoverOnly: true }, guard, controller.signal);
 				if (!body.providerTurnId) throw new Error("UNCERTAIN");
@@ -338,7 +342,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, {
-				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, quote,
+				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, reviewer: controls?.reviewer, quote,
 				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId,
 			}, entries => {
 				if (!controller.signal.aborted) change(entries);
@@ -412,8 +416,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 			{pending && <button className="secondary" onClick={picker.cancel}>Preparing files… Cancel</button>}
 		</div>
 		<div className="reply-line">
-			<button className="ghost" aria-label={picker.error ? "Retry selection" : "Attach files"}
-				disabled={sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
+			<button className="ghost" aria-label={picker.error ? "Retry selection" : scope.kind === "review" ? "Attach images" : "Attach files"}
+				aria-description={imagesUnavailable ? "This reviewer does not accept images." : undefined}
+				disabled={imagesUnavailable || sending || opening?.locked || pending || state !== "ready" || files.length >= 8} onClick={picker.pick}><PlusIcon /></button>
 			<DraftField scope={view} editor={opening?.editor ?? controls?.editor} submit={() => send()} label={opening ? "First message" : "Message " + target}
 				placeholder={opening ? "Message" : "Message " + recipient} expanded={expanded} />
 			<button className="chat-arrow" aria-label={(error && !attempt?.steer ? "Retry · " : "") + label}

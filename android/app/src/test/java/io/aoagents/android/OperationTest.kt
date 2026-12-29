@@ -14,6 +14,53 @@ class OperationTest {
     private val move = """{"projectId":"lab","itemId":"item","body":{"revision":3,"laneId":"one"}}"""
     private val download = """{"sessionId":"task","version":2,"path":"results/a.txt"}"""
 
+    @Test fun reviewerOperationsAreOwnerSpecificAndBounded() {
+        val base = "/api/v1/reviews/panel-b/conversation"
+        val owner = """{"reviewId":"panel-b"}"""
+        val read = operation("getReviewerConversation", """{"reviewId":"panel-b","beforeSequence":22,"limit":4}""")
+        assertEquals(base, read.url.encodedPath)
+        assertEquals("limit=4&beforeSequence=22", read.url.query)
+        assertTrue(read.largeRead)
+        val send = """{"reviewId":"panel-b","text":"Which trail?","clientMessageId":"once"}"""
+        val message = operation("sendReviewerConversationMessage", send)
+        assertEquals("$base/messages", message.url.encodedPath)
+        assertFalse(message.post!!.contains("reviewId"))
+        val model = """{"reviewId":"panel-b","body":{"model":"river","reasoningEffort":"high"}}"""
+        assertEquals("$base/models", operation("listReviewerConversationModels", owner).url.encodedPath)
+        assertTrue(operation("setReviewerConversationSettings", model).patchSettings)
+        assertEquals("$base/settings", operation("setReviewerConversationSettings", model).url.encodedPath)
+        val interrupt = operation("interruptReviewerConversationTurn", owner)
+        assertEquals("$base/interrupt", interrupt.url.encodedPath)
+        assertTrue(interrupt.noContent)
+        val target = """"reviewId":"panel-b","requestId":"0","expected":{"conversationId":"c","activityId":"a","revision":0}"""
+        val decision = """{$target,"decisionId":"deny"}"""
+        val input = """{$target,"content":{"path":"upper"}}"""
+        assertEquals("$base/approvals/0/resolve", operation("resolveReviewerConversationApproval", decision).url.encodedPath)
+        assertEquals("$base/inputs/0/resolve", operation("resolveReviewerConversationInput", input).url.encodedPath)
+        for ((name, good) in listOf("getReviewerConversation" to owner, "sendReviewerConversationMessage" to send,
+            "setReviewerConversationSettings" to model, "listReviewerConversationModels" to owner,
+            "resolveReviewerConversationApproval" to decision, "resolveReviewerConversationInput" to input,
+            "interruptReviewerConversationTurn" to owner)) {
+            for (bad in listOf(good.replace("reviewId", "sessionId"), good.replace("panel-b", "../lead"),
+                good.dropLast(1) + ""","url":"https://example.invalid"}""")) {
+                assertThrows(Exception::class.java) { operation(name, bad) }
+            }
+        }
+        for ((name, bad) in listOf(
+            "getReviewerConversation" to """{"reviewId":"a","limit":25}""",
+            "getReviewerConversation" to """{"reviewId":"a","outputLimit":1}""",
+            "getReviewerConversation" to """{"reviewId":"a","beforeSequence":0}""",
+            "sendReviewerConversationMessage" to send.replace("once", ""),
+            "sendReviewerConversationMessage" to send.replace("Which trail?", "x".repeat(102401)),
+            "sendReviewerConversationMessage" to send.dropLast(1) + ""","attachments":[]}""",
+            "setReviewerConversationSettings" to model.replace("model", "approvalMode"),
+            "resolveReviewerConversationInput" to input.replace("revision", "decisionId"),
+            "resolveReviewerConversationApproval" to decision.replace("expected", "policy"),
+            "steerReviewerConversationTurn" to send, "resumeReviewer" to owner)) {
+            assertThrows(Exception::class.java) { operation(name, bad) }
+        }
+    }
+
     @Test fun switchOnlyPostsThePositiveWorkflowRevision() {
         val name = "switchToImplementation"
         val request = """{"sessionId":"lead","expectedRevision":7}"""

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { distinctRouteLabels } from "../../frontend/src/renderer/lib/model-labels";
 import { groupBy } from "../../frontend/src/renderer/lib/workflow-activity";
-import { HostError, type Conversation, type FileScope, type ModelEffort, type PairedClient, type Session } from "./client";
-import { acceptsMessages, chatWrite, checkDestination } from "./conversation";
+import { HostError, type Conversation, type ModelEffort, type PairedClient, type Session } from "./client";
+import { type ChatScope, acceptsMessages, chatWrite, checkDestination } from "./conversation";
 import { SlidersHorizontal, Check } from "lucide-react";
 import { useWriteState } from "./discovery";
 import { useChatMenu } from "./Header";
@@ -12,7 +12,7 @@ import { Sheet } from "./Surface";
 type Choice = { value: string; name: string };
 type Selection = { model: string; reasoningEffort: string };
 type Props = {
-	client?: PairedClient; scope: FileScope; chat: Conversation; row: Session; lead: Session;
+	client?: PairedClient; scope: ChatScope; chat: Conversation; row: Session; lead: Session;
 	target: string; stale: boolean; closed: boolean;
 };
 
@@ -68,11 +68,12 @@ function Selector({ label, values, chosen, change, disabled }: {
 	</>;
 }
 
-function unavailable(chat: Conversation, row: Session, closed: boolean) {
+function unavailable(chat: Conversation, row: Session, closed: boolean, scope: ChatScope) {
 	if (["connecting", "recovering"].includes(chat.controller)) return "The agent is starting. Try again when it’s ready.";
 	if (chat.controller === "hibernated") return "The agent is asleep. Check again after it wakes.";
 	if (closed || !acceptsMessages(chat)) return "This conversation is read-only.";
-	if (chat.harness && chat.harness !== row.harness) return "The agent changed. Refresh the conversation.";
+	if (scope.kind === "review" && !chat.capabilities?.includes("models")) return "This reviewer doesn’t offer model or effort changes.";
+	if (chat.harness && chat.harness !== (scope.reviewer?.harness ?? row.harness)) return "The agent changed. Refresh the conversation.";
 	if (!chat.capabilities?.some(cap => cap === "models" || cap === "config_options")) return "This agent doesn’t offer model or effort changes.";
 	return "";
 }
@@ -88,7 +89,7 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const menu = useChatMenu();
 	const readiness = useWriteState(client);
 	const reason = readiness === "offline" ? "Offline. Reconnect to change settings." : stale ? "Refresh the conversation before changing settings." :
-		unavailable(chat, row, closed);
+		unavailable(chat, row, closed, scope);
 	const [open, show] = useState(false);
 	const [view, confirm] = useState<ModelEffort>();
 	const [draft, select] = useState<Selection>();
@@ -96,6 +97,17 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 	const [saving, save] = useState(false);
 	const pending = useRef(false);
 	const sessionId = row.id;
+	const reviewer = scope.reviewer;
+	async function read(api: PairedClient, signal: AbortSignal): Promise<ModelEffort> {
+		if (!reviewer) return checked((await api.read("getSessionConversationModelEffort", { sessionId }, signal)).body, chat);
+		const { body } = await api.read("listReviewerConversationModels", { reviewId: reviewer.reviewId }, signal);
+		if (!Array.isArray(body.models) || !body.selected) throw new Error();
+		// Review settings replace the pair. Compare the live catalogue and
+		// both selections again before sending either value.
+		return { models: body.models, options: [], model: body.selected.model ?? "", fixedModel: false,
+			reasoningEffort: body.selected.reasoningEffort ?? "", conversationId: chat.conversationId,
+			activeBranchId: chat.activeBranchId, revision: JSON.stringify(body) };
+	}
 	const visible = open || !!menu.target;
 	const [retry, refresh] = useState(0);
 	const connection = useRef(client);
@@ -111,9 +123,9 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 		if (!visible || reason || !client) return;
 		const controller = new AbortController();
 		lifetime.current = controller;
-		void client.read("getSessionConversationModelEffort", { sessionId }, controller.signal).then(({ body }) => {
+		void read(client, controller.signal).then(body => {
 			if (controller.signal.aborted) return;
-			confirm(checked(body, chat));
+			confirm(body);
 			if (uncertain.current) {
 				report("Previous change unconfirmed. Current settings · " + summary(body));
 				uncertain.current = false;
@@ -143,16 +155,25 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 		const body = { revision: view.revision, ...(modelChanged && { model: selection.model }),
 			...(effortChanged && !available.dependent && available.efforts.length && { reasoningEffort: selection.reasoningEffort }) };
 		try {
-			const operation = "changeSessionConversationModelEffort";
-			const { result, latest } = await chatWrite(client, scope, lead, signal, guard, operation, async checkedGuard => {
+			const operation = reviewer ? "setReviewerConversationSettings" : "changeSessionConversationModelEffort";
+			const current = await chatWrite(client, scope, lead, signal, guard, operation, async checkedGuard => {
 				const latest = await checkDestination(client, scope, signal, chat, lead, row);
-				if (unavailable(latest, row, false) || latest.harness !== chat.harness ||
+				if (unavailable(latest, row, false, scope) || latest.harness !== chat.harness ||
 					["config_options", "models"].some(cap => latest.capabilities?.includes(cap) !== chat.capabilities?.includes(cap))) throw new Error();
-				const result = await client.write(operation, { sessionId, body }, checkedGuard, signal, () => { uncertain.current = true; });
-				return { result, latest };
+				const sent = () => { uncertain.current = true; };
+				if (reviewer) {
+					const fresh = await read(client, signal);
+					if (fresh.revision !== view.revision) throw new Error();
+					const { model, reasoningEffort } = selection;
+					await client.write("setReviewerConversationSettings", {
+						reviewId: reviewer.reviewId, body: { model, reasoningEffort },
+					}, checkedGuard, signal, sent);
+					return read(client, signal);
+				}
+				const result = await client.write("changeSessionConversationModelEffort", { sessionId, body }, checkedGuard, signal, sent);
+				return checked(result.body, latest);
 			});
 			if (signal.aborted) return;
-			const current = checked(result.body, latest);
 			if (current.model !== selection.model || !available.dependent && current.reasoningEffort !== selection.reasoningEffort) throw new Error();
 			confirm(current);
 			select(undefined);
@@ -168,9 +189,8 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 			confirm(undefined);
 			select(undefined);
 			try {
-				const result = await client.read("getSessionConversationModelEffort", { sessionId }, signal);
+				const current = await read(client, signal);
 				if (signal.aborted) return;
-				const current = checked(result.body, chat);
 				confirm(current);
 				report(problem + " Current settings · " + (summary(current) || "Default"));
 				uncertain.current = false;
@@ -196,7 +216,8 @@ export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed
 			<button className="secondary" onClick={close} disabled={saving}>Cancel</button>
 			<button disabled={!canApply} onClick={apply}><Check />Apply</button>
 		</div>}>
-			{row.taskParentId && <p><bdi>{target}</bdi></p>}
+			{(row.taskParentId || reviewer) && <p><bdi>{target}</bdi></p>}
+			{reviewer && <p>Reviewer permissions are fixed.</p>}
 			{!reason && view && selection && available && <>
 				<Selector label="Model" values={available.models} chosen={selection.model} disabled={disabled || view.fixedModel}
 					change={model => {

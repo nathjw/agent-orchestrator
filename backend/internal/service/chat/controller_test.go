@@ -850,6 +850,8 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	if err != nil || len(models) != 1 || models[0].ID != "review-model" {
 		t.Fatalf("models=%+v err=%v", models, err)
 	}
+	fixed := settings.ApprovalMode
+	settings.ApprovalMode = ""
 	settings.Model = "review-model"
 	settings.ReasoningEffort = "high"
 	if _, err := svc.SetTurnSettingsForOwner(ctx, owner, settings); err != nil {
@@ -859,7 +861,7 @@ func TestReviewerModelSettingsStayWithReviewOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reviewConversation.Settings.Model != "review-model" || reviewConversation.Settings.ReasoningEffort != "high" {
+	if reviewConversation.Settings.ApprovalMode != fixed || reviewConversation.Settings.Model != "review-model" || reviewConversation.Settings.ReasoningEffort != "high" {
 		t.Fatalf("review settings=%+v", reviewConversation.Settings)
 	}
 	workerAfter, err := st.LoadConversationSnapshot(ctx, worker.ID)

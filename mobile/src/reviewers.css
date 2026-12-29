@@ -1,0 +1,76 @@
+.reading > div:has(> .team-list, > .reviews) {
+	container-type: inline-size;
+	padding: 0 clamp(15px, 4vw, 20px) var(--pad);
+	max-width: 50rem;
+	margin-inline: auto;
+}
+.summary.team-list, .review-details.reviews, .review-round { gap: 0; }
+.team-list > :is(p, small), .reviews > :is(p, small, .vote, strong, .round) { margin-block: .5rem; }
+.summary.team-list h3, .review-round h3, .reviews .review-source {
+	display: flex; align-items: center; color: var(--muted-foreground); font-size: .8125rem; font-weight: 500;
+	min-height: max(46px, 2.875rem); padding: .625rem 0 0; margin: 0; gap: .375rem;
+}
+.review-panel {
+	background: var(--card); border-radius: .9375rem; padding: 2px .875rem;
+}
+.review-panel > * + * { border-top: 1px solid var(--border); }
+.review-panel > .team-member { background: transparent; border: none; border-radius: 0; padding: 0; }
+.review-panel > .team-member + .team-member { border-top: 1px solid var(--border); }
+.review-panel .member-row, .team-group > .review-disclosure, .review-details .review-disclosure {
+	color: inherit; width: 100%; justify-content: start; display: flex; align-items: center; text-align: start; gap: .8125rem;
+	min-height: max(48px, 3.875rem); padding: .6875rem .1875rem;
+	font-size: .9375rem; font-weight: 500; border-radius: 0;
+}
+.member-row > svg, .review-disclosure svg, .review-source svg, .review-line svg {
+	width: 1.125rem; height: 1.125rem; color: var(--muted-foreground);
+}
+.member-row > svg:last-child, .review-disclosure svg:last-child, .review-source svg { width: .9375rem; }
+.review-icon {
+	display: grid; place-items: center; width: 2.125rem; height: 2.125rem; flex: none; border-radius: .6875rem;
+	color: var(--color-status-merged); background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.review-icon.lead-icon { color: var(--blue); background: var(--selected); }
+.review-icon svg { width: 1.125rem; height: 1.125rem; }
+.member-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.member-copy strong { font-weight: 500; }
+.member-row small, .review-disclosure small, .review-line {
+	font-size: .8125rem; font-weight: 400; line-height: 1.45;
+}
+.member-copy small { display: block; white-space: pre-wrap; }
+.member-row > small { max-width: 44%; text-align: right; }
+.review-status.approved, .member-row .working { color: var(--green); }
+.review-status.requested, .member-row .attention { color: var(--amber); }
+.team-group > .review-disclosure, .review-details .review-disclosure {
+	min-height: max(48px, 3.25rem); padding: .5rem .1875rem; cursor: pointer;
+}
+.review-disclosure small, .review-disclosure svg:last-child { margin-left: auto; }
+.review-disclosure small + svg:last-child { margin-left: 0; }
+details[open] > :is(.member-row, .review-disclosure) > svg:last-child { transform: rotate(90deg); }
+.publication .vote { margin-block: .625rem; }
+.review-line {
+	display: flex; align-items: center; gap: .75rem; min-height: 2.5rem; padding: .375rem 1rem;
+	border-bottom: 1px solid var(--border); color: var(--muted-foreground);
+}
+.review-line > span { flex: 1; }
+.review-line small { font-size: inherit; }
+@container (max-width: 19rem) {
+	.review-panel .member-row { gap: .5rem; }
+}
+.reviews .review-source { min-height: max(48px, 3rem); }
+.review-line + .chat .reply:not(.writing) { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.review-line + .chat .reply:not(.writing) .reply-line { min-height: 3.25rem; }
+.review-line + .chat .byline .time-button { margin-block: -.875rem -.5rem; }
+.review-line + .chat .thread article { font-size: .96875rem; line-height: 1.55; }
+.review-panel + .review-panel { margin-top: .5rem; }
+
+@container (max-width: 16rem) {
+	.review-panel .member-row { display: grid; grid-template-columns: auto 1fr auto; }
+	.member-row > :first-child, .member-row > svg:last-child { grid-row: 1 / span 2; }
+	.member-row > svg:last-child { grid-column: 3; }
+	.member-row > small { grid-column: 2; max-width: none; text-align: left; }
+}
+@container (min-width: 32rem) {
+	.summary.team-list h3, .review-round h3, .reviews .review-source { min-height: max(49px, 3rem); }
+	.review-panel .member-row { min-height: max(63px, 3.9375rem); }
+	.review-line + .chat .thread .reading > div { gap: 1.125rem; }
+}

@@ -8380,7 +8380,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationApprovalRequest'
+              $ref: '#/components/schemas/ControllersSessionApprovalRequest'
         required: true
       responses:
         "204":
@@ -8486,7 +8486,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ResolveConversationInputRequest'
+              $ref: '#/components/schemas/ControllersSessionInputRequest'
         required: true
       responses:
         "204":
@@ -23559,6 +23559,8 @@ components:
           type: integer
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
+        reviewId:
+          type: string
         sessionId:
           type: string
         settings:
