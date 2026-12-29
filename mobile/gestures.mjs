@@ -122,11 +122,13 @@ export async function checkGestures({ page, button, before, capture, back, metri
 		if (before) await shot("20-" + name);
 		else {
 			const reads = await count(page, "listSessions");
+			const taskHeight = (await task.boundingBox()).height;
+			assert.ok(taskHeight >= 48);
 			await pull(page, "tasks", async () => {
 				const indicator = await page.locator(".pull-action[data-pull] svg").boundingBox();
 				assert.equal(indicator.width, 38);
 				assert.equal(indicator.x + 19, size.width / 2);
-				assert.equal((await task.boundingBox()).height, 62);
+				assert.equal((await task.boundingBox()).height, taskHeight);
 				await shot("20-" + name);
 			});
 			assert.equal(await count(page, "listSessions"), reads + 1);

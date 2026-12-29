@@ -99,19 +99,21 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				const owner = e.task ?? e.item ?? e.group;
 				const actor = e.agent !== e.task ? e.agent : undefined;
 				const cue = [actor, duplicates.has(subject) && owner, e.number && "PR #" + e.number, e.revision && "r" + e.revision,
-					activity && e.updated && new Date(e.updated).toLocaleString(), !detail && "History only"].filter(Boolean).join(" · ");
-				return <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)} className="task-row inbox-row" disabled={!detail && !activity}
+					activity && e.updated && new Date(e.updated).toLocaleString(), activity && !detail && "History only"].filter(Boolean).join(" · ");
+				const copy = <span className="task-copy">
+					<strong title={subject}>{subject}</strong>
+					<small>
+						<span className={"task-status " + (activity ? "" : "attention")}>{labels[e.kind]}</span>
+						{cue && " · " + cue}
+						{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
+						{owner && !duplicates.has(subject) && <span className="row-id"> · {owner}</span>}
+					</small>
+				</span>;
+				if (!detail && !activity) return <div key={key} data-anchor={key} className="task-row inbox-row">{copy}</div>;
+				return <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)} className="task-row inbox-row"
 					aria-pressed={!!detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail)}
 					onClick={event => open(e, event.currentTarget)}>
-					<span className="task-copy">
-						<strong title={subject}>{subject}</strong>
-						<small>
-							<span className={"task-status " + (activity ? "" : "attention")}>{labels[e.kind]}</span>
-							{cue && " · " + cue}
-							{!activity && nextStep[e.kind] && <span className="consequence">{nextStep[e.kind]}</span>}
-							{owner && !duplicates.has(subject) && <span className="row-id"> · {owner}</span>}
-						</small>
-					</span>
+					{copy}
 					{activity && unread(e) ? <span className="unread" role="img" aria-label="Unread" /> : detail && <ChevronIcon direction="right" />}
 				</button>;
 			})}

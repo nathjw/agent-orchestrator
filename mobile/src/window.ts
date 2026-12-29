@@ -26,7 +26,10 @@ export function measure(width: number, height: number, ratio: number, metrics?: 
 		[horizontal ? "gridTemplateRows" : "gridTemplateColumns"]: horizontal ? "calc(" + start + "px - var(--bar)) 1fr" : start + "px 1fr",
 		gap: end - start,
 	} : {};
-	return { safe, grid, reportBeside: !!metrics?.reportBeside, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
+	// A book can have a wider trailing pane. Anchor navigation on the
+	// leading side whenever both panes are usable.
+	const drawerSafe = separated && split && !horizontal ? { left: 0, width: start } : safe;
+	return { safe, drawerSafe, grid, reportBeside: !!metrics?.reportBeside, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
 		short: (Number(safe.height) || height) < 410 * scale };
 }
 

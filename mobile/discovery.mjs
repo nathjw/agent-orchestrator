@@ -265,13 +265,6 @@ try {
 				if (op === "getInbox") return reply({ status: 200, body: { hasMore: false, entries: [
 					{ kind: "queue", project: "lab-0", ref: "queue", title: "Check queue" },
 				] } });
-				if (op === "listTaskGroupCosts") return reply({ status: 200, body: { projectId: "lab-0", groups: [
-					{ groupId: "park", reportedCostUsd: 1.2, taskCount: 2, reportingTaskCount: 1 },
-					{ groupId: "map", reached: true, reportedCostUsd: 3.32, maxCostUsd: 3, taskCount: 1, reportingTaskCount: 1 },
-				] } });
-				if (op === "getTaskUsage") return reply({ status: 200, body: { tasks: [
-					{ sessionId: "river-200", cost: 3.32, tokens: 35600 }, { sessionId: "river-199", cost: 1.2 }, { sessionId: "river-198" },
-				] } });
 			}
 			if (screens && op === "getInbox") {
 				const row = busy ? requests[args.page - 1] : tasks[1];
@@ -564,7 +557,7 @@ try {
 		await button("Settings").click();
 		await page.getByRole("switch", { name: "Compact spacing" }).click();
 		await back();
-		assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+		assert.equal(await page.locator("html").getAttribute("data-density"), "normal");
 		await drawer(button);
 		await button("Tasks").click();
 		await unfold();

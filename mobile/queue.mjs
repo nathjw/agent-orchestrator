@@ -685,7 +685,7 @@ async function checkUneven({ page, button, back, capture, refresh, resize }) {
 	const focused = el => el.evaluate(node => node === document.activeElement);
 	// A horizontal hinge shortens the pane without changing the column widths.
 	const hinge = { vertical: false, start: 280, end: 300 };
-	const nearBottom = row("android-4");
+	const nearBottom = row("android-5");
 	await nearBottom.focus();
 	const initial = await nearBottom.boundingBox();
 	assert.ok(initial.y > 450 && initial.y + initial.height <= 716);

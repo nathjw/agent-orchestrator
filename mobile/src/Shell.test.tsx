@@ -1,4 +1,4 @@
-import { Shell } from "./Shell";
+import { restoreRoutes, Shell } from "./Shell";
 import { choose, header, menu } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -211,22 +211,34 @@ it("restores the lead draft and recent diff position after scrolling hundreds of
 	expect(screen.getByRole("region", { name: "Patch" }).scrollTop).toBe(399);
 });
 
-it("keeps group usage in history when opening project usage from the drawer", () => {
+it("skips retired project and group usage routes without losing a return path", () => {
+	const usage = { kind: "settings", page: "usage", group: "maps" } as const;
+	const root = { page: "Queue" } as const;
+	const item = { ...root, detail: { kind: "item", item: "bridges", revision: "3" } } as const;
+	expect(restoreRoutes([root, item, { ...root, detail: usage }])).toEqual([root, item]);
+	expect(restoreRoutes([{ page: "Inbox", detail: { kind: "settings", page: "usage" } }])).toEqual([{ page: "Tasks" }]);
+	expect(restoreRoutes([root, { ...root, detail: usage }, { ...root, detail: { kind: "settings", page: "appearance" } }]))
+		.toEqual([root, { ...root, detail: { kind: "settings", page: "preferences" } }]);
+});
+
+it.each([
+	[undefined, undefined, "dark", "compact"],
+	["light", undefined, "light", "compact"],
+	[undefined, false, "dark", "normal"],
+	["light", false, "light", "normal"],
+	["dark", true, "dark", "compact"],
+] as const)("hydrates theme %s and Compact %s per host", (theme, compact, expected, density) => {
 	const { port } = device();
-	const usage = { kind: "settings", page: "usage" } as const;
-	render(<Workspace port={port} handle={lab.handle}>
-		<Shell host={lab} project={{ id: "atlas", label: "Atlas" }}
-			tools={nav => <button onClick={() => nav.open(usage)}>Usage</button>}
-			screens={{ Inbox: {
-				list: nav => <button onClick={() => nav.open({ ...usage, group: "maps" })}>Group budget</button>,
-				detail: target => target.kind === "settings" && <p>{target.group ?? "All groups"}</p>,
-			} }} />
-	</Workspace>);
-	fireEvent.click(button("Group budget"));
-	menu("Usage");
-	expect(screen.getByText("All groups")).toBeVisible();
-	back();
-	expect(screen.getByText("maps")).toBeVisible();
+	const entries = Object.entries({ theme, compact }).filter(([, v]) => v !== undefined)
+		.map(([key, value]) => [JSON.stringify(["", null, null, null, null, key]), value]);
+	const initial = JSON.stringify({ v: 1, handle: lab.handle, entries });
+	const home = <Fixture port={port} initial={initial} />;
+	const app = render(home);
+	expect(document.documentElement.dataset).toMatchObject({ theme: expected, density });
+	app.rerender(<Fixture port={port} host={{ ...lab, handle: "other" }} initial={initial} />);
+	expect(document.documentElement.dataset).toMatchObject({ theme: "dark", density: "compact" });
+	app.rerender(home);
+	expect(document.documentElement.dataset).toMatchObject({ theme: expected, density });
 });
 
 it("distinguishes unknown, partial, other-project and clear counts without moving an open task", () => {
@@ -246,14 +258,14 @@ it("distinguishes unknown, partial, other-project and clear counts without movin
 	fireEvent.click(button("Open"));
 	const prior = saved();
 	app.rerender(renderCount(0, 0, true));
-	expect(button("More")).toHaveTextContent("?");
+	expect(button("Menu")).toHaveTextContent("?");
 	header("Menu");
 	expect(button(/Inbox · count unavailable/)).not.toHaveTextContent("0");
 	app.rerender(renderCount(0, 3));
-	expect(button("More")).toHaveTextContent("•");
+	expect(button("Menu")).toHaveTextContent("•");
 	expect(button(/Inbox · 3 open in other projects/)).not.toHaveTextContent("0");
 	app.rerender(renderCount(0, 0));
-	expect(button("More")).toHaveTextContent(/^$/);
+	expect(button("Menu")).toHaveTextContent(/^$/);
 	expect(button(/Inbox · 0 open in Atlas/)).toHaveTextContent(/^Inbox$/);
 	back();
 	expect(screen.getByText("Still here")).toBeVisible();

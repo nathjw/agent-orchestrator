@@ -106,7 +106,7 @@ type Props = {
 };
 
 export function ApprovalMenu({ client, scope, chat, row, lead, target, closed, stale }: Props) {
-	const menu = useChatMenu();
+	const menu = useChatMenu(true);
 	const readiness = useWriteState(client);
 	const reason = row.taskType === "pr_review" ? "Reviewer permissions are fixed." :
 		readiness === "offline" ? "Offline. Reconnect to check the policy." :

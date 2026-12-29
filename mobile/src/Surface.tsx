@@ -65,7 +65,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 	const titleId = useId();
 	const navigation = panel === "drawer" || panel === "options" || panel === "files";
 	const [confirm, setConfirm] = useState(false);
-	const { safe } = useWindow();
+	const { safe, drawerSafe } = useWindow();
 	const guard = useLeaveGuard();
 	function dismiss() {
 		if (dismissDisabled) return;
@@ -101,9 +101,17 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		};
 	}, [pending]);
 	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
-	const dialog = <dialog ref={ref} style={safe} aria-label={navigation ? title : undefined}
+	const dialog = <dialog ref={ref} style={panel === "drawer" ? drawerSafe : safe} aria-label={navigation ? title : undefined}
 		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
+		onKeyDown={event => {
+			if (panel !== "drawer" || event.key !== "Tab") return;
+			const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
+			const first = buttons[0], last = buttons[buttons.length - 1];
+			if (event.target !== (event.shiftKey ? first : last)) return;
+			event.preventDefault();
+			(event.shiftKey ? last : first).focus();
+		}}
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">

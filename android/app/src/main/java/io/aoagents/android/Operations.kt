@@ -474,14 +474,11 @@ internal class Operation private constructor(
                     body["revision"] = args.positive("revision")
                     Operation(route("sessions/${args.identifier("sessionId")}/workflow/run"), json.toJson(body))
                 }
-                "listTaskGroupCosts", "listReports", "getTaskUsage" -> {
+                "listTaskGroupCosts", "listReports" -> {
                     fields("projectId")
                     val project = args.identifier("projectId")
                     if (name == "listTaskGroupCosts") Operation(route("projects/$project/task-groups/costs"))
-                    else {
-                        val path = if (name == "listReports") "reports" else "usage/tasks"
-                        Operation(route(path).newBuilder().addQueryParameter("projectId", project).build())
-                    }
+                    else Operation(route("reports").newBuilder().addQueryParameter("projectId", project).build())
                 }
                 "listCoordinationWork" -> {
                     fields("callerSessionId")

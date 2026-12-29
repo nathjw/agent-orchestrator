@@ -128,10 +128,6 @@ async function journey(ref) {
 	}
 	const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.getClientRects().length);
 	async function click(name, selector = "button") {
-		if (name === "Menu") {
-			await wait("navigation", () => visible("header [aria-label=Menu], header [aria-label=More]").length);
-			if (!visible("[aria-label=Menu]").length) await click("More", "header button");
-		}
 		const el = await wait(name, () => visible(selector).find(e => !e.disabled &&
 			[e.innerText.trim().replace(/\s+/g, " "), e.getAttribute("aria-label")].some(s => s === name || s?.startsWith(name + " ") || s?.endsWith(" · " + name))));
 		el.scrollIntoView({ block: "center" });

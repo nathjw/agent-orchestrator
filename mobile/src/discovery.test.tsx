@@ -95,7 +95,7 @@ function paired(label = "Home", editor = false, saved = "") {
 }
 
 afterEach(() => vi.useRealTimers());
-it.each(["Settings", "Published workflows", "Usage & limits"])("keeps one Back step when reopening %s", async name => {
+it.each(["Settings", "Published workflows"])("keeps one Back step when reopening %s", async name => {
 	const { view, respond } = paired();
 	render(view());
 	fireEvent.click(button(/Atlas/));
@@ -1559,17 +1559,17 @@ it("keeps a bookmarked task behind the project chooser and returns focus to Menu
 	back();
 	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
-	expect(button("More")).toHaveFocus();
+	expect(button("Menu")).toHaveFocus();
 	menu("Settings");
 	back();
 	await home.respond("getSession", { session: task });
 	await home.respond("listTaskAgents", { agents: [] });
-	expect(button("More")).toHaveFocus();
+	expect(button("Menu")).toHaveFocus();
 	if (!document.querySelector("details.technical[open]")) fireEvent.click(screen.getByText("Technical details"));
 	expect(screen.getByText("Interface")).toBeVisible();
 });
 
-it("shows only verified task stops for this project and never treats missing spend as zero", async () => {
+it("opens a task budget stop from Inbox only for the pinned task instance", async () => {
 	const home = paired();
 	home.inbox.manual = true;
 	render(home.view());
@@ -1579,9 +1579,8 @@ it("shows only verified task stops for this project and never treats missing spe
 	fireEvent.click(button(/Atlas.*1 request/));
 	await home.respond("listSessions", { sessions: [task] });
 	await home.respond("listTaskGroups", { groups: [] });
-	menu("Usage & limits");
-	await home.respond("getTaskUsage", { tasks: [{ sessionId: task.id, cost: null }] });
-	expect(screen.getByText("Project estimate · Not reported")).toBeVisible();
+	menu(/^Inbox/);
+	expect(home.calls.some(call => call.op === "getTaskUsage")).toBe(false);
 	expect(screen.queryByText("Other stop")).toBeNull();
 	fireEvent.click(button(/Check options.*Task budget stop/));
 	expect(home.calls.at(-1)).toMatchObject({ op: "getSession", args: { sessionId: task.id } });

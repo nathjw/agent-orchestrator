@@ -40,6 +40,7 @@ export function inboxHost() {
 				!state.accepted && { ...task(tasks[4], "planning", "result", "Compare tile providers"), revision: 8 },
 				{ project, title: item.title, created: item.createdAt, kind: "item", ref: item.id, item: item.id, revision: 3 },
 				task(tasks[6], "cost", tasks[6].id, "Photo storage audit"),
+				state.held && { project, kind: "group_cost", group: "field", ref: "field", title: "Survey team", revision: 4 },
 				{ ...task(lead, "cost", "cost", "API budget"), project: "lab-1" },
 				state.multiple && { ...task(lead, "cost", "cost", "Survey budget"), project: "lab-2" },
 			].filter(Boolean);
@@ -241,6 +242,18 @@ export async function checkInbox({ page, button, before, capture, back, cover, u
 		return el === document.activeElement && box.top >= 52 && box.bottom <= innerHeight;
 	}));
 	assert.equal((await calls()).includes("listSessions"), false);
+
+	await page.evaluate(() => window.inbox.held = true);
+	await requests.evaluate(el => el.scrollTop = 0);
+	await pull(page, "Inbox");
+	await needs(6).waitFor();
+	const stop = requests.locator(".inbox-row").filter({ hasText: "Group budget stop" });
+	assert.match(await stop.innerText(), /Survey team.*on hold.*Desktop/s);
+	assert.equal(await stop.evaluate(el => el.matches("button") || !!el.querySelector("button,a,svg")), false);
+	await stop.tap();
+	await needs(6).waitFor();
+	assert.equal((await calls()).includes("getTaskUsage"), false);
+	await capture("inbox-group-stop");
 
 	// The Inbox pin resolves to the first step of a new group while the app is closed.
 	await page.evaluate(() => sessionStorage.removeItem("view"));

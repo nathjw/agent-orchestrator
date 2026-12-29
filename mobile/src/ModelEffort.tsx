@@ -86,7 +86,7 @@ function checked(view: ModelEffort, chat: Conversation) {
 }
 
 export function ModelEffortMenu({ client, scope, chat, row, lead, target, closed, stale }: Props) {
-	const menu = useChatMenu();
+	const menu = useChatMenu(true);
 	const readiness = useWriteState(client);
 	const reason = readiness === "offline" ? "Offline. Reconnect to change settings." : stale ? "Refresh the conversation before changing settings." :
 		unavailable(chat, row, closed, scope);

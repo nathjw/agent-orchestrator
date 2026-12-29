@@ -1,5 +1,4 @@
 import { Check, Folders, Settings, Workflow } from "lucide-react";
-import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Inbox, type InboxSource } from "./Inbox";
 import { inboxCount, useInbox } from "./inboxModel";
@@ -37,16 +36,17 @@ function ProjectTools({ project, nav, general, projects, current }: {
 		return <button className="ghost" aria-current={current === page ? "page" : undefined}
 			onClick={() => nav.open({ kind: "settings", page })}>{icon}{label}{current === page && <Check className="selected-mark" />}</button>;
 	}
-	return <div className="project-tools">
-		{project && <>
+	return <>
+		{project && <div className="project-tools">
 			{link("orchestrator", "Project orchestrator", <BotIcon />)}
 			<button className="ghost" onClick={() => guard ? guard(general) : general()}><MessageSquareIcon />General Chat</button>
 			{link("workflows", "Published workflows", <Workflow />)}
-			{link("usage", "Usage & limits", <WorkspaceIcon name="usage" />)}
-		</>}
-		<button className="ghost project-switch" onClick={() => guard ? guard(projects) : projects()}><Folders />Projects &amp; hosts</button>
-		{link("preferences", "Settings", <Settings />)}
-	</div>;
+		</div>}
+		<div className="project-tools">
+			<button className="ghost" onClick={() => guard ? guard(projects) : projects()}><Folders />Projects &amp; hosts</button>
+			{link("preferences", "Settings", <Settings />)}
+		</div>
+	</>;
 }
 
 // Opening the drawer must not subscribe to another list or fetch a project lead.
@@ -77,7 +77,7 @@ export function ProjectHome({ host, data, client, manage, reconnect, warning, co
 	useLayoutEffect(() => {
 		if (returnMenu.current) {
 			returnMenu.current = false;
-			document.querySelector<HTMLElement>("header [aria-label=Menu], header [aria-label=More]")?.focus({ preventScroll: true });
+			document.querySelector<HTMLElement>("header [aria-label=Menu]")?.focus({ preventScroll: true });
 		}
 		const opener = returning.current;
 		returning.current = undefined;

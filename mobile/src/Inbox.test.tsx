@@ -162,11 +162,17 @@ it("distinguishes same-named queue blockers and budget stops by visible item or 
 	const home = fixture("Home", [...items, ...groups]);
 	render(home.view());
 	await screen.findAllByText("Retry downloads");
-	for (const entry of [...items, ...groups]) {
+	for (const entry of items) {
 		const row = button(new RegExp(entry.title + ".*" + entry.ref));
 		expect(row.querySelector(".row-id")).toBeNull();
-		expect(row).toHaveTextContent(entry.ref);
-		expect(destination(entry)).toMatchObject(entry.item ? { item: entry.item } : { group: entry.group });
+		expect(destination(entry)).toMatchObject({ item: entry.item });
+	}
+	expect(button("Menu")).toHaveTextContent("4");
+	for (const entry of groups) {
+		const cue = screen.getByText(new RegExp("· " + entry.ref)).closest(".task-row")!;
+		expect(cue).toHaveTextContent(/Operations.*Group budget stop.*on hold.*Desktop/);
+		expect(cue.closest("button")).toBeNull();
+		expect(destination(entry)).toBeUndefined();
 	}
 	home.client.close();
 });
@@ -178,7 +184,7 @@ it("pins each route to the owner, message, inspection, delivery, group, item or 
 	expect(destination(gate)).toMatchObject({ tab: "Run", runId: "survey", stepId: "key", evidence: "digest", gateRevision: 2 });
 	expect(destination(result)).toMatchObject({ tab: "Results", result: { revision: 2, id: "delivery" } });
 	expect(destination({ ...result, kind: "cost" })).toMatchObject({ tab: "Details" });
-	expect(destination({ ...result, kind: "group_cost", group: "g" })).toMatchObject({ page: "usage", group: "g" });
+	expect(destination({ ...result, kind: "group_cost", group: "g" })).toMatchObject({ kind: "task", sessionId: "lead", tab: "Details" });
 	expect(destination({ ...result, kind: "item", item: "q" })).toMatchObject({ item: "q", revision: "2", createdAt: time });
 	expect(destination({ ...result, kind: "ci_passing", prUrl: "pr", number: 7 })).toMatchObject({
 		tab: "Changes", pr: { url: "pr", number: 7, checks: true },
