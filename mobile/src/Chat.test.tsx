@@ -1833,12 +1833,15 @@ it("keeps a monitor notification folded and renders only the literal paged outpu
 	state.chat.activities = [{ kind: "activity", id: "watch", sequence: 2, revision: 1, createdAt: "", status: "completed",
 		activityKind: "system", summary: "Background task", detail: { event: "claude.background_task",
 			backgroundTask: { id: "watch" }, text: full, output, outputBytes: full.length } }];
-	render(view(connect()));
-	await screen.findByText("First reply");
+	// Flush the paired snapshot and the disclosure's store subscription before the first tap.
+	await act(async () => { render(view(connect())); });
 	const pane = screen.getByRole("region", { name: "Conversation" });
+	const group = within(pane).getByRole("button", { name: "1 step Background task", expanded: false });
 	expect(pane.textContent?.includes("Inspect")).toBe(false);
-	fireEvent.click(button(/1 step/));
-	fireEvent.click(button("Background task"));
+	fireEvent.click(group);
+	const task = await within(pane).findByRole("button", { name: "Background task", expanded: false });
+	expect(group).toHaveAttribute("aria-expanded", "true");
+	fireEvent.click(task);
 	expect(pane.querySelector("pre")).toBeNull();
 	expect(screen.queryByText("Details")).toBeNull();
 	fireEvent.click(button(new RegExp(full.length.toLocaleString("en-US") + " bytes on host")));
