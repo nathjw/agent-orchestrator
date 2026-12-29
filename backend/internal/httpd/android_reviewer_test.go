@@ -35,6 +35,11 @@ type androidReviewer struct {
 }
 
 func (a *androidReviewer) SnapshotPageForReview(ctx context.Context, id string, before, limit int64) (chat.Snapshot, error) {
+	if id == "large" && (before == 0 && limit == 12 || before == 2 && limit == 1) {
+		return chat.Snapshot{SessionID: "lab-1", Mode: domain.SessionModeChat, Controller: ports.ChatControllerReady,
+			Conversation: domain.ConversationRecord{ID: "large-thread", ActiveBranchID: "main", LatestSequence: 1},
+			Messages:     []domain.ConversationMessage{{ID: "report", Sequence: 1, Revision: 7, Role: "assistant", Text: strings.Repeat("🌊", 900000)}}}, nil
+	}
 	if id != "panel-b" || before != 0 || limit != 12 {
 		return chat.Snapshot{}, ports.ErrSessionNotFound
 	}

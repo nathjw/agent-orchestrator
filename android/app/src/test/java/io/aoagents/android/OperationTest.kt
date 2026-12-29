@@ -19,7 +19,7 @@ class OperationTest {
         val owner = """{"reviewId":"panel-b"}"""
         val read = operation("getReviewerConversation", """{"reviewId":"panel-b","beforeSequence":22,"limit":4}""")
         assertEquals(base, read.url.encodedPath)
-        assertEquals("limit=4&beforeSequence=22", read.url.query)
+        assertEquals("mobilePage=true&limit=4&beforeSequence=22", read.url.query)
         assertTrue(read.largeRead)
         val pass = """"reviewId":"panel-b","expectedRunId":"run-b","expectedConversationId":"panel-thread","expectedActiveBranchId":"panel-thread:root""""
         val send = """{$pass,"text":"Which trail?","clientMessageId":"once"}"""
@@ -654,6 +654,7 @@ class OperationTest {
         val read = operation("getSessionConversation", page)
         assertEquals("9", read.url.queryParameter("beforeSequence"))
         assertEquals("8", read.url.queryParameter("limit"))
+        assertEquals("true", read.url.queryParameter("mobilePage"))
         assertEquals("true", read.url.queryParameter("steerSummaries"))
         for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
             page.replace("limit", "url"))) {

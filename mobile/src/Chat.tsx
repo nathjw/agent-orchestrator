@@ -6,7 +6,8 @@ import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../front
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
-import { Quote, Square } from "lucide-react";
+import { OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
+import { ChevronUp, Quote, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -16,7 +17,7 @@ import { Markdown } from "./Markdown";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
 import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
-import { reviewInstance, reviewerLive, type ChatScope, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
+import { reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
 import { ArtifactLinks, artifactReference, ReportChip, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
@@ -61,7 +62,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 	const assistant = message.role === "assistant";
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
 	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
-	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
+	if (feedback && !message.bodyRef) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}</article>;
 	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, uploads);
 	function selected() {
 		const selection = window.getSelection();
@@ -75,21 +76,25 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 				{assistant && <BotIcon />}<strong>{message.senderDisplayName || (assistant ? name : message.origin)}</strong>
 				{time}
 				{message.streaming && <small>Writing…</small>}
-				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label="Quote" className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
+				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
 						// The host matches visible words. innerText preserves boundaries between rendered blocks.
 						const node = content.current;
-						const text = selected() || (e.detail && picked.current) || (node?.innerText ?? node?.textContent)?.trim();
+						const text = selected() || (e.detail && picked.current) || (message.bodyRef ?
+							Array.from(node?.querySelectorAll("p, strong") ?? [], el => el.textContent).join("\n\n") :
+							node?.innerText ?? node?.textContent)?.trim();
 						picked.current = "";
 						if (text) quote(text);
 					}}><Quote /></button>}
-				{capture && assistant && !message.streaming && !!body.trim() &&
+				{capture && assistant && !message.bodyRef && !message.streaming && !!body.trim() &&
 					<button className="ghost" onClick={() => capture(selected() || body)}>Work item</button>}
 			</div>}
 			{human && (turn?.state === "queued" ? <small>Queued</small> : receipt && <small role="status">{receipt}</small>)}
 			<PromptFiles content={parts} />
-			<div ref={content} className="message-text"><Markdown text={body} open={open} /></div>
-			{body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
+			<div ref={content} className="message-text">{message.bodyRef ?
+				<ReplyExcerpt item={message} author={[human ? "You" : message.senderDisplayName || name, stamp?.short].filter(Boolean).join(" · ")} /> :
+				<Markdown text={body} open={open} />}</div>
+			{!message.bodyRef && body.includes("ao://sessions/") && <ArtifactLinks text={body.replace(/\]\(ao:\/\/sessions\/[^\s]+\)/g, "")}
 				handle={handle} open={preview} />}
 		</div>
 		{human && time}
@@ -113,7 +118,7 @@ function EarlierDraft({ scope }: { scope: Scope }) {
 	</>;
 }
 
-function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation; scope: ChatScope; earlier?: ReactNode }) {
+function Thread({ chat, scope, earlier, recent, ...props }: Props & { recent: () => void; chat: ThreadSnapshot; scope: ChatScope; earlier?: ReactNode }) {
 	const { client, handle, row, lead, messageId, nav, stale, inputCard } = props;
 	// Keep changing catalogue details out of the composer key and native file address.
 	const { reviewer, ...fileScope } = scope;
@@ -130,6 +135,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 	}
 	const [recordedId, markRecorded] = useState<string>();
 	const [link, inspect] = useState("");
+	const [reading, read] = useState<Parameters<typeof ReplyReader>[0]["target"]>();
 	const [problem, report] = useState("");
 	const [confirm, ask] = useState<{ turn: string; provider?: string; client: PairedClient }>();
 	const [stopping, stop] = useView<string | undefined>(view, "interruptPending", undefined);
@@ -319,8 +325,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
 		}
 		const feedback = steer && pullRequestEvent(item, visit);
-		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
-		if (item.activityKind === "system") {
+		if (feedback && !item.bodyRef) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
+		if (item.activityKind === "system" && !item.bodyRef) {
 			const saved = readArtifactRef(item.detail);
 			const render = readRenderRef(item.detail);
 			const rendered = render?.artifact;
@@ -347,14 +353,15 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		return <article data-anchor={item.id} data-sequence={item.sequence}>
 			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small>
 				{sender && <small>{sender}</small>}</div>}
-			{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
+			{decision && (item.desktopDetails || item.bodyRef) ? <p role="status">Review the complete request on Desktop.</p> :
+				decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
 				{steer && <PromptFiles content={item.content} />}
-				<Markdown text={text} open={visit} />
+				{item.bodyRef ? <><p>{text}</p><ReadBody item={item} author={sender || undefined} /></> : <Markdown text={text} open={visit} />}
 			</>}
 		</article>;
 	}
-	return <>
+	return <OpenReply.Provider value={read}>
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!completedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!completedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
@@ -363,11 +370,19 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			<ReadingPane scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={messageId}>
 				{earlier}
 				{!rows.length && <p>No messages yet.</p>}
-				{rows.map(item => {
-					const id = Array.isArray(item) ? item[0].row.id : item.id;
+				{rows.map((item, index) => {
+					const first = Array.isArray(item) ? item[0].row : item;
+					const previous = rows[index - 1];
+					const gap = chat.gapBefore && first.sequence >= chat.gapBefore && previous &&
+						(Array.isArray(previous) ? previous[0].row : previous).sequence < chat.gapBefore;
+					const id = first.id;
 					const presentation = !Array.isArray(item) ? item.presentation : undefined;
 					const metadata = presentation?.metadata ?? (!Array.isArray(item) && item.kind === "message" ? item.messageMetadata : undefined);
-					return <Fragment key={id}><Day stamp={times.get(id)} />{entry(item)}
+					return <Fragment key={id}>{gap && <div>
+						<small>Some messages between these entries are unloaded.</small>
+						<button className="ghost" onClick={recent}>Return to recent history</button>
+					</div>}<Day stamp={times.get(id)} />{entry(item)}
+						{!Array.isArray(item) && item.desktopDetails && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
 						{turnFiles.get(id)?.map(path => <ReportChip key={path} reference={path}
 							handle={handle} project={scope.project} sessionId={row.id} open={open} />)}
 						{metadata && (metadata.sources?.length ? metadata.sources : [metadata]).map((source, index) => {
@@ -382,6 +397,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 						})}
 					</Fragment>;
 				})}
+				{chat.desktopDetails && <small>Additional conversation details are available on Desktop.</small>}
 				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <>
 					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p></div>
@@ -403,6 +419,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>
 					<Square />{retry ? "Retry interrupt" : "Interrupt response"}</button> }} />
+		{reading && <ReplyReader client={client} target={reading} scope={scope} close={() => read(undefined)} visit={visit} />}
 		{viewer}
 		{confirm && <Confirmation title="Interrupt this turn?" disabled={!enabled || waiting} cancel={() => ask(undefined)} confirm={interrupt} confirmLabel="Interrupt">
 			Stop the current response and cancel messages queued behind it, including those from Desktop or other devices.
@@ -413,7 +430,7 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 			{session && (session.projectId === "__standalone__" ? "" : session.projectId) === scope.project ?
 				<button disabled={!client || opening} aria-busy={opening} onClick={follow}>Open conversation</button> : <p>Open this link outside AO.</p>}
 		</Sheet>}
-	</>;
+	</OpenReply.Provider>;
 }
 
 const readingScope = (scope: FileScope): Scope => ({ project: scope.project, instance: scope.instance, form: "conversation" });
@@ -440,24 +457,26 @@ export function Chat(props: Props) {
 		replaced ? "This request has changed. Go back to choose again." : undefined;
 	const earlier = !unavailable && chat?.hasMoreBefore && <>
 		<button className={missing ? undefined : "ghost earlier"} data-destination={JSON.stringify(["earlier", identity(chat), chat.oldestSequence])}
-			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}>Earlier messages</button>
-		{query.pageError && <small role="alert">This page is too large for the phone. Tap Earlier messages to retry.</small>}
+			disabled={!query.verified || query.prepending} aria-busy={query.prepending} onClick={query.earlier}><ChevronUp />Earlier messages</button>
+		{(query.pageError || query.value?.historyLimited) && <small role="alert">Update AO on the host if this page stays unavailable. Tap Earlier messages to retry.</small>}
 	</>;
+	const limited = query.error?.failure === "LIMIT" || query.error?.body?.code === "CHAT_PAGE_METADATA_LIMIT";
 	const read = () => Promise.all([query.refreshIfIdle(), props.refreshTask?.()]);
 	return <div className="chat">
-		{absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
+		{limited ? <p role="alert">Update AO on the host to read large conversations, or open this task on Desktop.</p> :
+			absent ? <p role="status">No saved conversation for this review.</p> : terminal ?
 			<p role="status">Terminal only · Use Desktop to inspect this reviewer.</p> :
 			<QueryState query={query} name={reviewer ? "reviewer history" : "conversation"} />}
-		{query.error && !terminal && <button disabled={!client} onClick={query.refresh}>Retry conversation</button>}
-		{(query.error || absent) && !chat && props.recovery}
+		{query.error && !terminal && <button className="ghost" disabled={!client} onClick={query.refresh}>Retry conversation</button>}
+		{!limited && (query.error || absent) && !chat && props.recovery}
 		{(!chat || unavailable || missing) && <Pull name="conversation" read={read} />}
 		{chat && <>
-			{!changed && !props.messageId && turnId && <small>Assigned turn · {turnId} · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
+			{!changed && !props.messageId && turnId && <small>Assigned turn · {messageId ? chat.turns.find(t => t.id === turnId)?.state : "Outside this page"}</small>}
 			{unavailable || missing ? <section className="missing-target">
-				<p role="status">{unavailable ?? (messageId ? "Message " + messageId : "Assigned turn " + turnId) + " isn’t in this page."}</p>
+				<p role="status">{unavailable ?? (messageId ? "The linked message" : "The assigned turn") + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <Thread earlier={earlier} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+			</section> : <Thread earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
 				scope={{ ...scope, version: identity(chat) }} />}
 		</>}
 	</div>;

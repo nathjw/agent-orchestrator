@@ -117,6 +117,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		const signal = controller.signal;
 		let running: Promise<void> | undefined;
 		let pending = false;
+		let limited = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		// Keep reading anchors and history for the same pairing. Reuse of a
 		// paging cursor additionally requires the original live connection.
@@ -167,6 +168,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 		async function update(fromHead = false) {
 			if (!client || signal.aborted || client.signal.aborted) return;
 			pending = false;
+			limited = false;
 			set(old => ({ ...(old.project === project && old.key === key && old.handle === handle && old), handle, project, key, loading: true, error: undefined }));
 			try {
 				const head = await latest.current(client, signal, fromHead ? undefined : previous);
@@ -183,6 +185,10 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 					previous = undefined;
 					if (readingPage) cancelPage();
 				}
+				// An older host may not support bounded conversation pages.
+				// Recheck only on explicit refresh or a new connection.
+				limited = error.failure === "LIMIT" &&
+					(error.operation === "getSessionConversation" || error.operation === "getReviewerConversation");
 				const retained = previous;
 				set(old => ({ handle, project, key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
 			} finally {
@@ -192,6 +198,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			}
 		}
 		function schedule() {
+			if (limited) return;
 			if (running) pending = true;
 			else timer ??= setTimeout(() => { timer = undefined; running = update(); }, 600);
 		}

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ReadBody } from "./ReplyReader";
 import { promptParts, PromptFiles, type Uploads } from "./PromptFiles";
 import type { Echo } from "./Attachments";
 import { HostError, type Conversation, type FileScope, type PairedClient, type Promotion, type Session } from "./client";
@@ -43,7 +44,7 @@ function reviewFor(chat: Conversation, count: number): Promotion | undefined {
 		const ref = turn.queuedPrompt;
 		if (!ref?.messageId || !Number.isSafeInteger(ref.revision) || ref.revision < 0) return;
 		const prompt = chat.messages.find(message => message.id === ref.messageId);
-		if (prompt && (!matchesPrompt(turn, prompt) || prefix.length === count - 1 && !owned(prompt))) return;
+		if (prompt && (prompt.bodyRef || prompt.desktopDetails || !matchesPrompt(turn, prompt) || prefix.length === count - 1 && !owned(prompt))) return;
 		prefix.push({ turnId: turn.id, messageId: ref.messageId, revision: ref.revision });
 	}
 	if (prefix.length === count) return { conversationId: chat.conversationId, activeTurnId: active.id,
@@ -76,7 +77,7 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads }: { message: Message; uploads: Uploads[] }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, uploads);
-	return <><PromptFiles content={content} />{body}</>;
+	return <><PromptFiles content={content} />{body}<ReadBody item={message} author="You" /></>;
 }
 
 interface Props {
@@ -97,7 +98,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	useLayoutEffect(() => () => request.current?.abort(), [client, eligible]);
 	const count = entries.length + pending.length;
 	const through = review?.body.prefix.length ?? 0;
-	const unknown = entries.findIndex(({ turn, message }) => !turn.queuedPrompt || !matchesPrompt(turn, message));
+	const unknown = entries.findIndex(({ turn, message }) => message?.bodyRef || message?.desktopDetails || !turn.queuedPrompt || !matchesPrompt(turn, message));
 	const valid = review && (unknown < 0 || unknown >= through) && client === review.client &&
 		eligible && target === review.target &&
 		JSON.stringify(review.body) === JSON.stringify(reviewFor(chat, through));

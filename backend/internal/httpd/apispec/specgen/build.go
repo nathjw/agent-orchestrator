@@ -1251,12 +1251,20 @@ type reviewInterruptQuery struct {
 	ExpectedProviderTurnID *string `query:"expectedProviderTurnId,omitempty"`
 }
 
+type conversationSectionQuery struct {
+	Sequence int64  `query:"sequence" required:"true" minimum:"1" description:"Sequence carrying this body reference."`
+	Token    string `query:"token" required:"true" description:"Opaque body reference from a mobile page."`
+	Offset   int64  `query:"offset" required:"true" minimum:"0" description:"UTF-8 byte offset, initially zero."`
+}
+
 type conversationSnapshotQuery struct {
+	MobilePage     *bool  `query:"mobilePage,omitempty" description:"Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
 }
 
 type sessionConversationSnapshotQuery struct {
+	MobilePage     *bool  `query:"mobilePage,omitempty" description:"Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit."`
 	SteerSummaries *bool  `query:"steerSummaries,omitempty" description:"Return guidance receipts and attachment summaries without embedded attachments or provider replay input."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`
 	Limit          *int64 `query:"limit,omitempty" minimum:"1" maximum:"500" description:"Maximum messages to return; tool activity between them comes along without counting. Defaults to 200."`
@@ -1460,6 +1468,10 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation/section", id: "getSessionConversationSection", tag: "conversations",
+			summary: "Read one section of a stored timeline entry", pathParams: []any{controllers.SessionIDParam{}, conversationSectionQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.ConversationSectionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		}, {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/conversation", id: "getSessionConversation", tag: "conversations",
 			summary:    "Read a chat session's durable conversation",
 			pathParams: []any{controllers.SessionIDParam{}, sessionConversationSnapshotQuery{}},
@@ -1838,6 +1850,10 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{{http.StatusOK, controllers.ConversationTurnSettingsPayload{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/reviews/{reviewId}/conversation/section", id: "getReviewerConversationSection", tag: "conversations",
+			summary: "Read one section of a stored timeline entry", pathParams: []any{controllers.ReviewIDParam{}, conversationSectionQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.ConversationSectionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		}, {
 			method: http.MethodGet, path: "/api/v1/reviews/{reviewId}/conversation", id: "getReviewerConversation", tag: "conversations",
 			summary: "Read a reviewer's durable Chat conversation", pathParams: []any{controllers.ReviewIDParam{}, conversationSnapshotQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.ConversationSnapshotResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},

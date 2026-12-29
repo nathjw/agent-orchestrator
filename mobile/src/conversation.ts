@@ -25,7 +25,7 @@ export async function checkQuote(api: PairedClient, chat: Conversation, signal: 
 	const { sequence } = quote;
 	const page = sequence && chat.hasMoreBefore && sequence < (chat.oldestSequence ?? 0)
 		? await readPage(api, chat.sessionId, signal, sequence + 1) : chat;
-	if (identity(page) !== identity(chat)) throw new ChatChanged("branch");
+	if (chat.mobilePage && !page.mobilePage || identity(page) !== identity(chat)) throw new ChatChanged("branch");
 	if (!acceptsMessages(page)) throw new ChatChanged("closed");
 	const source = page.messages.find(m => m.id === quote.messageId);
 	// The host still validates an older off-page excerpt with no cursor.
@@ -43,7 +43,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 				await api.read("getReviewerConversation", { reviewId: reviewer.reviewId, beforeSequence, limit }, signal) :
 				await api.read("getSessionConversation", { sessionId, beforeSequence, limit }, signal);
 			// sessionId in a reviewer snapshot is the worker, never the review ID.
-			if (reviewer && (body.reviewId && body.reviewId !== reviewer.reviewId ||
+			if (reviewer && (body.mobilePage && !body.reviewId || body.reviewId && body.reviewId !== reviewer.reviewId ||
 				body.harness && body.harness !== reviewer.harness)) throw new HostError(operation, 409);
 			if (!reviewer && body.reviewId || body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
 				(body.activeBranchId != null && typeof body.activeBranchId !== "string") ||
@@ -51,6 +51,7 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 				!body.messages.every(m => m?.kind === "message" && m.id && typeof m.text === "string") ||
 				!body.activities.every(a => a?.kind === "activity" && a.id && typeof a.activityKind === "string") ||
 				!body.turns.every(t => t?.id && typeof t.state === "string") ||
+				!body.mobilePage && (body.messages.some(m => m.bodyRef) || body.activities.some(a => a.bodyRef)) ||
 				body.hasMoreBefore && (!body.oldestSequence || body.oldestSequence >= (beforeSequence ?? Infinity)))
 				throw new HostError(operation, 409);
 			return body;
@@ -96,7 +97,48 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // read fills a page of missing or edited prompts, cached by exact revision.
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
-export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepartures?: number[] };
+export type ThreadSnapshot = Conversation & {
+	offPage?: Message[]; pendingDepartures?: number[];
+	gapBefore?: number; historyLimited?: boolean;
+};
+
+// Keep two contiguous ends when the user is reading far back. Never
+// present them as adjacent or let a step group cross the unloaded range.
+const sizes = new WeakMap<object, number>();
+function retainedSize(item: object) {
+	const bytes = sizes.get(item) ?? new TextEncoder().encode(JSON.stringify(item)).length;
+	sizes.set(item, bytes);
+	return bytes;
+}
+
+export function retainHistory(chat: ThreadSnapshot, keepStart: boolean): ThreadSnapshot {
+	const rows = [...chat.messages, ...chat.activities].sort((a, b) => a.sequence - b.sequence);
+	let budget = 4 * 1024 * 1024;
+	let first = rows.length;
+	const turns = new Map(chat.turns.map(t => [t.id, t]));
+	const keep = new Set<string>();
+	function cost(item: Message | Activity) {
+		const turn = item.turnId && turns.get(item.turnId);
+		const size = retainedSize(item) + (turn && !keep.has(turn.id) ? retainedSize(turn) : 0);
+		if (item.turnId) keep.add(item.turnId);
+		return size;
+	}
+	const split = keepStart || !!chat.gapBefore;
+	let start = 0;
+	if (split) {
+		while (start < rows.length && start < 600 && budget > 2 * 1024 * 1024 &&
+			(!chat.gapBefore || rows[start].sequence < chat.gapBefore)) budget -= cost(rows[start++]);
+	}
+	while (first > start && rows.length - first + start < 1200 && budget > 0 &&
+		(!chat.gapBefore || rows[first - 1].sequence >= chat.gapBefore)) budget -= cost(rows[--first]);
+	if (first === start) return chat;
+	const floor = rows[first].sequence;
+	const include = (item: Message | Activity) => item.sequence >= floor || start > 0 && item.sequence <= rows[start - 1].sequence;
+	return { ...chat, gapBefore: start ? floor : undefined, oldestSequence: start ? chat.oldestSequence : floor,
+		hasMoreBefore: !start || chat.hasMoreBefore, messages: chat.messages.filter(include), activities: chat.activities.filter(include),
+		turns: chat.turns.filter(t => keep.has(t.id) || t.state === "running" || t.state === "queued"),
+		batchedDeliveries: chat.batchedDeliveries?.filter(d => keep.has(d.turnId)) };
+}
 
 // The poll may have observed a cancellation before this page was retained.
 // Check again on prefix replay too. Keep departures out of the transcript
@@ -104,6 +146,7 @@ export type ThreadSnapshot = Conversation & { offPage?: Message[]; pendingDepart
 function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSnapshot {
 	const merged: ThreadSnapshot = mergeHistory(older, current);
 	if (merged === current) return current;
+	merged.historyLimited = false;
 	const queued = new Set(waitingTurns(older).map(t => t.id));
 	if (!queued.size) return merged;
 	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
@@ -170,7 +213,9 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 	}
 	next.pendingDepartures = [...departures].filter(n => needed.has(n));
 	next.messages = [...messages.values()].filter(m => m.sequence >= floor).sort((a, b) => a.sequence - b.sequence);
-	next.offPage = [...messages.values()].filter(m => m.sequence < floor && live.has(m.turnId ?? ""));
+	let allowance = 2 * 1024 * 1024;
+	next.offPage = [...messages.values()].filter(m => m.sequence < floor && live.has(m.turnId ?? "") &&
+		(allowance -= retainedSize(m)) >= 0);
 }
 
 // Only one ordered reader per visible conversation. Coalesce foreground
@@ -181,12 +226,20 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		let next: ThreadSnapshot = await page();
 		let headStart = next.oldestSequence ?? 0;
 		const same = previous && identity(previous) === identity(next);
-		if (same && next.latestSequence < previous.latestSequence) return previous;
+		if (same && (previous.mobilePage && !next.mobilePage || next.latestSequence < previous.latestSequence)) throw new HostError("getSessionConversation", 409);
 		// Stitch a burst larger than one page back to the retained history.
 		// Cursors must decrease. Keep recovery bounded even on a busy host.
 		let remaining = 8;
 		async function prepend() {
-			const older = await page(next.oldestSequence);
+			let older: Conversation;
+			try {
+				older = await page(next.oldestSequence);
+			} catch (cause) {
+				if (!(cause instanceof HostError && cause.failure === "LIMIT")) throw cause;
+				next.historyLimited = true;
+				remaining = 0;
+				return;
+			}
 			if (identity(older) !== identity(next)) throw new HostError("getSessionConversation", 409);
 			next = mergeHistory(older, next);
 			remaining--;
@@ -198,12 +251,23 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				const boundary = next.oldestSequence;
 				headStart = boundary ?? 0;
 				next = mergeHistory(previous, next);
+				if (previous.gapBefore && boundary && previous.oldestSequence! < boundary)
+					next.gapBefore = Math.min(previous.gapBefore, boundary);
 				// A resolution updates the old sequence in place. Refresh retained
 				// gates even when newer queued messages own the entire live page.
 				const retained = next.activities.filter(a => boundary && a.sequence < boundary &&
 					a.status === "pending" && (a.activityKind === "user_input" || a.activityKind === "approval"));
 				for (const item of retained.slice(0, remaining)) {
-					const refreshed = await page(item.sequence + 1);
+					remaining--;
+					let refreshed: Conversation;
+					try {
+						refreshed = await page(item.sequence + 1);
+					} catch (cause) {
+						if (!(cause instanceof HostError && cause.failure === "LIMIT")) throw cause;
+						// Preserve the request, but retire its actionable copy until verified.
+						next.activities = next.activities.map(a => a === item ? { ...a, desktopDetails: true } : a);
+						continue;
+					}
 					if (identity(refreshed) !== identity(next)) throw new HostError("getSessionConversation", 409);
 					const current = refreshed.activities.filter(a => a.sequence === item.sequence);
 					next.activities = next.activities.flatMap(a => a === item ? current : [a]);
@@ -214,13 +278,15 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		// message from the same turn is already on this page.
 		const matches = (item: Message | Activity) => anchor ? item.id === anchor : item.turnId === turnId;
 		while (remaining > 0 && next.hasMoreBefore && (anchor || turnId) &&
-			(!previous || sequence && next.oldestSequence! > sequence) &&
+			(!previous || sequence && !previous.historyLimited && next.oldestSequence! > sequence) &&
 			!next.messages.some(matches) && !next.activities.some(matches))
 			await prepend();
+		if (same && previous.historyLimited && next.hasMoreBefore && next.oldestSequence === previous.oldestSequence)
+			next.historyLimited = true;
 		await refreshQueue(next, same ? previous : undefined, page, remaining, headStart);
-		return next;
+		return retainHistory(next, !!anchor || !!turnId);
 	});
-	const restoring = !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
+	const restoring = !query.value?.historyLimited && !!sequence && !!query.value?.hasMoreBefore && query.value.oldestSequence! > sequence;
 	const busy = query.value?.controller === "busy" || query.value?.messages.some(m => m.streaming);
 	useEffect(() => {
 		if (!api || query.loading || query.error) return;
@@ -239,7 +305,7 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 				if (identity(older) !== branch) throw new HostError("getSessionConversation", 409);
 				// The live snapshot owns overlapping sequences, removals and turns.
 				// Never join across a branch change or an unfilled gap.
-				return current => (current.oldestSequence ?? Infinity) <= cursor ? prependHistory(older, current) : current;
+				return current => (current.oldestSequence ?? Infinity) <= cursor ? retainHistory(prependHistory(older, current), true) : current;
 			},
 		});
 	}
@@ -305,7 +371,7 @@ export async function checkDestination(api: PairedClient, scope: ChatScope, sign
 		const selected = (await readReviews(api, session, signal)).members.get(reviewer.pin);
 		if (!selected || selected.reviewId !== reviewer.reviewId || selected.readOnly) throw new ChatChanged("recipient");
 		const current = await readPage(api, sessionId, signal, undefined, selected);
-		if (identity(current) !== identity(expected) || current.reviewId !== expected.reviewId) throw new ChatChanged("branch");
+		if (expected.mobilePage && !current.mobilePage || identity(current) !== identity(expected) || current.reviewId !== expected.reviewId) throw new ChatChanged("branch");
 		if (!reviewerLive(current)) throw new ChatChanged("closed");
 		return current;
 	}
@@ -317,7 +383,7 @@ export async function checkDestination(api: PairedClient, scope: ChatScope, sign
 		checkAccess(lead, true);
 	} else if (expectedLead && instance(session) !== instance(expectedLead)) throw new ChatChanged("recipient");
 	const current = await readPage(api, sessionId, signal);
-	if (expected && (expected.sessionId !== sessionId || identity(current) !== identity(expected))) throw new ChatChanged("branch");
+	if (expected && (expected.mobilePage && !current.mobilePage || expected.sessionId !== sessionId || identity(current) !== identity(expected))) throw new ChatChanged("branch");
 	return current;
 }
 

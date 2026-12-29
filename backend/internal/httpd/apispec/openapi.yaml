@@ -8294,6 +8294,16 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
+      - description: Return a byte-bounded timeline with revision-bound body references,
+          steer summaries and a cursor for remaining entries. Supersedes outputLimit.
+        in: query
+        name: mobilePage
+        schema:
+          description: Return a byte-bounded timeline with revision-bound body references,
+            steer summaries and a cursor for remaining entries. Supersedes outputLimit.
+          type:
+          - "null"
+          - boolean
       - description: Read items older than this conversation sequence. Omit for the
           newest page.
         in: query
@@ -8733,6 +8743,82 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: List the models offered for a Chat reviewer
+      tags:
+      - conversations
+  /api/v1/reviews/{reviewId}/conversation/section:
+    get:
+      operationId: getReviewerConversationSection
+      parameters:
+      - description: Reviewer conversation identifier.
+        in: path
+        name: reviewId
+        required: true
+        schema:
+          description: Reviewer conversation identifier.
+          type: string
+      - description: Sequence carrying this body reference.
+        in: query
+        name: sequence
+        required: true
+        schema:
+          description: Sequence carrying this body reference.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Opaque body reference from a mobile page.
+        in: query
+        name: token
+        required: true
+        schema:
+          description: Opaque body reference from a mobile page.
+          type: string
+      - description: UTF-8 byte offset, initially zero.
+        in: query
+        name: offset
+        required: true
+        schema:
+          description: UTF-8 byte offset, initially zero.
+          format: int64
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationSectionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one section of a stored timeline entry
       tags:
       - conversations
   /api/v1/reviews/{reviewId}/conversation/settings:
@@ -10444,6 +10530,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Return a byte-bounded timeline with revision-bound body references,
+          steer summaries and a cursor for remaining entries. Supersedes outputLimit.
+        in: query
+        name: mobilePage
+        schema:
+          description: Return a byte-bounded timeline with revision-bound body references,
+            steer summaries and a cursor for remaining entries. Supersedes outputLimit.
+          type:
+          - "null"
+          - boolean
       - description: Return guidance receipts and attachment summaries without embedded
           attachments or provider replay input.
         in: query
@@ -11296,6 +11392,82 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Rewrite the durable queue order for undispatched turns
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/conversation/section:
+    get:
+      operationId: getSessionConversationSection
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Sequence carrying this body reference.
+        in: query
+        name: sequence
+        required: true
+        schema:
+          description: Sequence carrying this body reference.
+          format: int64
+          minimum: 1
+          type: integer
+      - description: Opaque body reference from a mobile page.
+        in: query
+        name: token
+        required: true
+        schema:
+          description: Opaque body reference from a mobile page.
+          type: string
+      - description: UTF-8 byte offset, initially zero.
+        in: query
+        name: offset
+        required: true
+        schema:
+          description: UTF-8 byte offset, initially zero.
+          format: int64
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersConversationSectionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read one section of a stored timeline entry
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/settings:
@@ -21720,6 +21892,45 @@ components:
       required:
       - projectId
       type: object
+    ControllersConversationBodyRef:
+      properties:
+        bytes:
+          type: integer
+        format:
+          enum:
+          - markdown
+          - output
+          - details
+          type: string
+        partial:
+          type: boolean
+        token:
+          type: string
+        truncated:
+          type: boolean
+      required:
+      - token
+      - format
+      - bytes
+      - truncated
+      - partial
+      type: object
+    ControllersConversationSectionResponse:
+      properties:
+        next:
+          type: integer
+        offset:
+          type: integer
+        text:
+          type: string
+        token:
+          type: string
+      required:
+      - token
+      - offset
+      - text
+      - next
+      type: object
     ControllersConversationTurnArtifactResponse:
       properties:
         path:
@@ -22863,12 +23074,16 @@ components:
           - user_input
           - ao_action
           type: string
+        bodyRef:
+          $ref: '#/components/schemas/ControllersConversationBodyRef'
         content:
           items:
             $ref: '#/components/schemas/ConversationContentSummaryResponse'
           type: array
         createdAt:
           type: string
+        desktopDetails:
+          type: boolean
         detail:
           additionalProperties: {}
           type: object
@@ -23331,6 +23546,8 @@ components:
       properties:
         authoredByUser:
           type: boolean
+        bodyRef:
+          $ref: '#/components/schemas/ControllersConversationBodyRef'
         clientMessageId:
           type: string
         content:
@@ -23341,6 +23558,8 @@ components:
           type: boolean
         createdAt:
           type: string
+        desktopDetails:
+          type: boolean
         editAvailable:
           type: boolean
         id:
@@ -23649,6 +23868,8 @@ components:
           type: string
         conversationId:
           type: string
+        desktopDetails:
+          type: boolean
         goal:
           $ref: '#/components/schemas/ConversationGoal'
         harness:
@@ -23666,6 +23887,8 @@ components:
           items:
             $ref: '#/components/schemas/ConversationMessageResponse'
           type: array
+        mobilePage:
+          type: boolean
         mode:
           enum:
           - chat

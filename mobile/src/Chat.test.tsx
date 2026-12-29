@@ -11,7 +11,7 @@ import { Chat } from "./Chat";
 import { PairedClient, type Conversation, type Session } from "./client";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { promptParts } from "./PromptFiles";
-import { mergeHistory, type Message } from "./conversation";
+import { mergeHistory, retainHistory, type Message } from "./conversation";
 import type { Navigation } from "./Shell";
 import { Workspace } from "./Workspace";
 
@@ -29,7 +29,7 @@ function snapshot(id = "main"): Conversation {
 }
 
 function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: string }, recipient = row, lead = recipient) {
-	const state = { policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
+	const state = { limits: [] as number[], over: false, policy: false, chat: snapshot(), session: recipient, sessionStatus: 200, holdPage: undefined as ((deliver: () => void) => void) | undefined,
 		checkpoint: undefined as (() => void) | undefined, saved: "", full: false, page: undefined as Conversation | undefined,
 		earlier: undefined as ((before: number, limit: number) => Conversation | "LIMIT") | undefined };
 	const calls: { op: string; args: { clientMessageId: string; text: string; recoverOnly?: boolean };
@@ -47,7 +47,8 @@ function fixture(pin?: { messageId?: string; turnId?: string; conversationId?: s
 		else if (request.op === "getSession") respond(state.sessionStatus, { session: request.args.sessionId === lead.id && lead !== recipient ? lead : state.session });
 		else if (request.op === "getSessionConversation") {
 			const { beforeSequence, limit } = request.args;
-			const range = beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
+			if (!beforeSequence) state.limits.push(limit);
+			const range = !beforeSequence && state.over ? "LIMIT" : beforeSequence ? state.earlier?.(beforeSequence, limit) ?? state.page : state.chat;
 			if (range === "LIMIT") respond(0, {}, range);
 			else if (state.holdPage) {
 				const saved = structuredClone(range ?? state.chat);
@@ -2669,4 +2670,180 @@ it.each([403, 504])("keeps a later message failure (%s) visible with an unresolv
 	expect(screen.getByRole("alert")).toHaveTextContent(status === 403 ? /Permission denied/ : /Delivery uncertain/);
 	expect(field).toHaveValue("Check the trail");
 	expect(calls.map(c => c.op)).toEqual(["compactSessionConversation", "sendSessionConversationMessage"]);
+});
+
+const bodyRef = { token: "a".repeat(64), format: "markdown" as const, bytes: 600000, partial: false, truncated: false };
+function largeMessage(sequence: number) {
+	return { ...message(sequence, "Trail report\n\n## Ford\n\nFirst survey"), bodyRef };
+}
+
+it("opens a projected first page, quotes only the excerpt, verifies once and follows a new reply", async () => {
+	const { calls, state, view, connect } = fixture();
+	const client = connect();
+	Object.assign(state.chat, { mobilePage: true, activeBranchId: "trail", messages: [largeMessage(1)] });
+	render(view(client));
+	await screen.findByText("First survey");
+	expect(state.limits).toEqual([12]);
+	expect(calls).toHaveLength(0);
+	fireEvent.click(button("Quote excerpt"));
+	text("Check again");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(1));
+	expect(state.limits.length).toBeGreaterThan(1);
+	expect(calls[0]).toMatchObject({ op: "sendSessionConversationMessage", args: {
+		sessionId: row.id, text: "Check again", excerpts: [{ messageId: "1", revision: 1, text: "Trail report\n\nFord\n\nFirst survey" }],
+	} });
+	state.chat.messages.push(message(2, "Check again", calls[0].args.clientMessageId), message(3, "Bridge open"));
+	state.chat.latestSequence = 3;
+	await act(async () => { calls[0].respond(202, { duplicate: false }); client.invalidate(); });
+	await screen.findByText("Bridge open", {}, { timeout: 2500 });
+	expect(calls).toHaveLength(1);
+	client.close();
+});
+
+it("reads the pinned revision by UTF-8 offset, retries locally and keeps a live decision and draft", async () => {
+	const { state, view, calls, connect } = pending(true);
+	const client = connect();
+	state.chat.mobilePage = true;
+	state.chat.messages = [largeMessage(1)];
+	render(view(client));
+	await screen.findByText("First survey");
+	text("Draft on phone");
+	expect(button("Allow once")).toBeEnabled();
+	fireEvent.click(button("Read full reply"));
+	const first = "Trail 🧭\n\n~~~ts\nconst note = ";
+	const offset = new TextEncoder().encode(first).length;
+	expect(calls[0]).toMatchObject({ op: "getSessionConversationSection", args: { token: bodyRef.token, sessionId: row.id, sequence: 1, offset: 0 } });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, text: first, offset: 0, next: offset }));
+	fireEvent.click(button("Load more"));
+	expect(calls[1].args).toMatchObject({ offset });
+	await act(async () => calls[1].respond(503, {}));
+	fireEvent.click(button("Retry section"));
+	expect(calls[2].args).toEqual(calls[1].args);
+	const second = "1;\n~~~\n\n[Map](https://example.invalid)";
+	await act(async () => calls[2].respond(200, { token: bodyRef.token, text: second, offset, next: offset + second.length }));
+	expect(screen.getByRole("dialog").querySelector("code")).toHaveTextContent("const note = 1;");
+	expect(button("Map")).toBeVisible();
+	fireEvent.click(button("Load more"));
+	await act(async () => calls[3].respond(200, { token: "changed", text: "Wrong revision", offset: 1, next: 15 }));
+	expect(screen.queryByText("Wrong revision")).toBeNull();
+	expect(screen.queryByText("Load more")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Draft on phone");
+	expect(button("Allow once")).toBeEnabled();
+	client.close();
+});
+
+it("keeps partial approvals inert and partial queued prompts readable without promotion", async () => {
+	const { state, view, connect } = pending(true);
+	const client = connect();
+	state.chat.mobilePage = true;
+	state.chat.activities[0].desktopDetails = true;
+	Object.assign(state.chat.turns[0], { providerTurnId: "provider" });
+	state.chat.capabilities = ["steer"];
+	state.chat.turns.push({ id: "next", state: "queued", requestedAt: "", queuedPrompt: { messageId: "3", sequence: 3, revision: 1 } });
+	state.chat.messages.push({ ...message(3, "Large input", "from-desk"), bodyRef, turnId: "next" });
+	state.chat.latestSequence = 3;
+	render(view(client));
+	await screen.findByText(/complete request on Desktop/);
+	expect(screen.queryByText("Allow once")).toBeNull();
+	fireEvent.click(button(/^Show 1 queued/));
+	expect(within(screen.getByRole("dialog")).getByText("Read full reply")).toBeVisible();
+	expect(screen.queryByText("Steer")).toBeNull();
+	client.close();
+});
+
+it("recovers a legacy one-entry LIMIT on reconnect and refuses an oversized preflight", async () => {
+	const { state, view, connect, calls } = fixture();
+	state.over = true;
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText(/Update AO on the host to read/);
+	expect(state.limits).toEqual([12, 4, 1]);
+	expect(screen.queryByText(/Reference ·/)).toBeNull();
+	act(() => client.close());
+	state.over = false;
+	const next = connect();
+	app.rerender(view(next));
+	await screen.findByText("First reply");
+	text("Unsent");
+	state.over = true;
+	fireEvent.click(button("Send message"));
+	await screen.findByText(/Update AO on the host and refresh/);
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Unsent");
+	expect(calls).toHaveLength(0);
+	next.close();
+});
+
+it("cancels an open section on branch replacement and never carries late content across", async () => {
+	const { state, view, connect, calls } = fixture({ messageId: "1" });
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, hasMoreBefore: true, oldestSequence: 2, latestSequence: 2, messages: [message(2, "Latest")] };
+	state.page = { ...snapshot(), mobilePage: true, messages: [largeMessage(1)] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	expect(calls).toHaveLength(1);
+	state.chat = { ...snapshot(), activeBranchId: "replacement" };
+	act(() => client.invalidate());
+	await screen.findByText("First reply", {}, { timeout: 2000 });
+	await act(async () => calls[0].respond(200, { token: bodyRef.token, offset: 0, next: 4, text: "Late" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByText("Late")).toBeNull();
+	client.close();
+});
+
+it("bounds retained turns and rows and identifies the exact unloaded range", () => {
+	const messages = Array.from({ length: 1500 }, (_, index) => ({ ...largeMessage(index + 1), turnId: String(index) }));
+	const turns = messages.map(m => ({ id: m.turnId, state: "completed" as const, requestedAt: "" }));
+	const chat = { ...snapshot(), messages, turns, latestSequence: messages.length };
+	const recent = retainHistory(chat, false);
+	expect(recent.messages).toHaveLength(1200);
+	expect(recent.turns).toHaveLength(1200);
+	expect(recent.oldestSequence).toBe(301);
+	expect(recent.hasMoreBefore).toBe(true);
+	const both = retainHistory(chat, true);
+	expect(both.messages[599].sequence).toBe(600);
+	expect(both.gapBefore).toBe(901);
+	expect(both.messages[600].sequence).toBe(901);
+});
+
+it.each([501, 409, 413])("leaves the conversation usable after a section returns %i", async status => {
+	const { state, view, connect, calls } = fixture();
+	const client = connect();
+	state.chat = { ...snapshot(), mobilePage: true, messages: [largeMessage(1)] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	await act(async () => calls[0].respond(status, {}));
+	expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeVisible();
+	expect(screen.queryByText("Load more")).toBeNull();
+	fireEvent.click(button("Return to conversation"));
+	text("Still writable");
+	expect(button("Send message")).toBeEnabled();
+	expect(calls).toHaveLength(1);
+	client.close();
+});
+
+it("bounds the reader across a long code fence, then explains host truncation", async () => {
+	const { state, view, calls, connect } = fixture();
+	const client = connect();
+	const parts = ["~~~\n" + "z".repeat(16380), ...Array(3).fill("y".repeat(16384)), "[not a link](https://example.invalid)\n~~~"];
+	const ref = { ...bodyRef, bytes: parts.join("").length, truncated: true };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [{ ...largeMessage(1), bodyRef: ref }] };
+	render(view(client));
+	fireEvent.click(await screen.findByText("Read full reply"));
+	let offset = 0;
+	for (const [i, text] of parts.entries()) {
+		if (i) fireEvent.click(button("Load more"));
+		expect(calls[i].args).toMatchObject({ offset });
+		await act(async () => calls[i].respond(200, { token: ref.token, offset, text, next: offset + text.length }));
+		offset += text.length;
+	}
+	const dialog = screen.getByRole("dialog");
+	expect(dialog.querySelector("code")).toHaveTextContent("not a link");
+	expect(dialog.textContent!.length).toBeLessThan(1000);
+	expect(within(dialog).queryByRole("button", { name: "not a link" })).toBeNull();
+	expect(dialog).toHaveTextContent("The host truncated this entry");
+	expect(screen.queryByText("Load more")).toBeNull();
+	client.close();
 });

@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
 import { XIcon } from "../../packages/product-ui/src/icons";
 import { useLeaveGuard } from "./Workspace";
 import { useWindow } from "./window";
@@ -49,7 +50,7 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "drawer" | "options" | "editor" | "media" | "files";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "media" | "files";
 	pending?: boolean;
 	dismissDisabled?: boolean;
 	done?: boolean;
@@ -104,7 +105,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 			}
 		};
 	}, [pending]);
-	const exit = <button className="ghost" aria-label={done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{done ? "Done" : <XIcon />}</button>;
+	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
 	const dialog = <dialog ref={ref} style={panel === "drawer" ? drawerSafe : safe} aria-label={navigation ? title : undefined}
 		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
@@ -120,10 +121,10 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
 			{!navigation && <div className={subtitle ? "bar file-heading" : "bar"}>
-				{(panel === "editor" || panel === "media") && exit}
+				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}
-				{panel !== "editor" && panel !== "media" && exit}
+				{panel !== "editor" && panel !== "media" && panel !== "reply-reader" && exit}
 			</div>}
 			<div className="sheet-body">{navigation && panel !== "files" && exit}{children}</div>
 			{actions && <div className="actions">{actions}</div>}

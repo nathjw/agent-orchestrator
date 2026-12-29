@@ -228,13 +228,22 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, session=plan)
         if self.path == "/api/v1/sessions/lab-1/conversation/skills":
             return self.reply(200, skills=[])
+        if self.path.startswith("/api/v1/sessions/lab-1/conversation/section?"):
+            cursor = parse_qs(urlsplit(self.path).query)
+            if cursor != {"sequence": ["1"], "token": ["e" * 64], "offset": ["0"]}:
+                return self.reply(409)
+            return self.reply(200, token="e" * 64, offset=0, text="First survey section", next=20)
         if self.path.startswith("/api/v1/sessions/lab-1/conversation?"):
             conversation_read.set()
-            return self.reply(200, sessionId=task["id"], conversationId="survey", mode="chat", controller="ready",
+            compact = "mobilePage=true" in self.path
+            large = dict(kind="message", id="survey", sequence=1, revision=1, role="assistant",
+                         text="Survey excerpt" if compact else "s" * 600000,
+                         bodyRef=dict(token="e" * 64, format="markdown", bytes=600000, truncated=False, partial=False))
+            return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
                               activeBranchId="survey:root", latestSequence=1, compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),
                               messages=[dict(kind="message", id="report", sequence=1, revision=1, role="assistant",
-                                  text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [],
+                                  text="[Saved survey](ao://sessions/lab/lab-1/artifacts/Crossings.html)")] if report else [large],
                               turns=[], activities=[], hasMoreBefore=False)
         if self.path in ("/api/v1/sessions/lab-1/task-agents", "/api/v1/sessions/lab-2/task-agents"):
             return self.reply(200, agents=[])
@@ -685,14 +694,20 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Listener) as server:
         text("Compare trail maps")
         text("Review Planning result")
         tap(text("Survey creek crossings"))
-        # The WebView accessibility tree can omit static text inside the
-        # Conversation region. Check the authenticated read and its real
-        # editor here. The browser journey checks the empty-state copy.
+        # Exercise the paired section operation and native Back before
+        # starting the keyboard journey.
         if not conversation_read.wait(10):
             raise RuntimeError("Missing authenticated conversation read")
         def field(n):
             return n["class"] == "android.widget.EditText"
 
+        find("unfocused chat", field, focused="false")
+        tap(control("Read full reply"))
+        text("First survey section")
+        control("Load more")
+        key("BACK")
+        control("Read full reply")
+        print("WebView large reply, section and Android Back passed")
         initial = find("unfocused chat", field, focused="false")
         if control("Send message")["enabled"] != "false":
             raise RuntimeError("Empty message can be sent")
