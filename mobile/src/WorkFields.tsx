@@ -139,13 +139,13 @@ export function ProviderFields({ settings: s, options, showAccount, model, patch
 	</>;
 }
 
-export function AgentFields(props: Controls & { queueApproval?: ReactNode }) {
+export function AgentFields(props: Controls & { children?: ReactNode }) {
 	const { mode, scope, settings: s, change, options } = props;
 	const patch = (next: Partial<WorkSettings>) => change({ ...s, ...next });
 	const selected = options && selection(s, options);
 	const { defaults } = options ?? {};
 	return <div className="work-grid">
-		<Choice label="Lead agent" value={s.worker}
+		<Choice label="Lead agent" wide value={s.worker}
 			rows={[["", "Project · " + label(defaults?.defaultWorker ?? "")], ...(options?.agents ?? []).map(a =>
 				[a.id, label(a.id) + (a.installation.state === "not_installed" ? " · Install on Desktop" : ""),
 					a.installation.state === "not_installed"] as [string, string, boolean])]}
@@ -153,9 +153,9 @@ export function AgentFields(props: Controls & { queueApproval?: ReactNode }) {
 		<ProviderFields settings={s} patch={patch} options={options} showAccount={mode === "direct"}
 			defaultModel={defaults?.config.model} model={selected?.model} />
 		{mode === "direct" && props.policy && props.refresh && <LaunchApproval policy={props.policy} recipient="Lead agent"
+			model={selected?.modelId || selected?.model?.id || s.model}
 			change={approval => patch({ approval })} refresh={props.refresh} />}
-		{props.queueApproval}
-		{memorySwitch(props)}
+		{props.children ?? memorySwitch(props)}
 		<TextField scope={scope} label="Max cost · USD" numeric maxLength={12} value={s.budget} change={budget => patch({ budget })} />
 	</div>;
 }

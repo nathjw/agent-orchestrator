@@ -936,7 +936,11 @@ it("restores read-only after switching a DeepSeek reviewer to Codex and keeps an
 	}
 	expect(primary()).toHaveTextContent("Read-only (default)");
 	for (const role of [/Approval policy.*Primary reviewer/, /Approval policy.*Supporting reviewer/]) {
-		fireEvent.click(button(role));
+		const field = button(role);
+		expect(field).toHaveAttribute("aria-haspopup", "dialog");
+		expect(field).not.toHaveAttribute("aria-expanded");
+		expect(field).toHaveAccessibleName(/Read-only/);
+		fireEvent.click(field);
 		const selected = await screen.findByRole("radio", { name: /Read-only/ });
 		expect(selected).toBeChecked();
 		expect(selected.closest("label")).not.toHaveClass("warning");

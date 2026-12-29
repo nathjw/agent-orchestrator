@@ -103,7 +103,7 @@ export async function checkLaunch({ page, button, before, capture, back, cover, 
 	const submit = button("Review & start");
 	const start = button("Start task");
 	const retryTask = button("Retry identical request");
-	const settings = button("Settings");
+	const settings = button(before ? "Settings" : /^Settings · /);
 	const agent = page.getByRole("dialog", { name: "Settings", exact: true }).getByRole("button", { name: /USD|Unlimited/ });
 	const writes = () => page.evaluate(() => window.launchLab.writes);
 	const question = "Compare the two creek crossings and recommend a route for the field team.";
@@ -496,7 +496,7 @@ export async function checkMemories({ page, button, before, capture, back, metri
 	};
 	const shot = name => capture("memories-" + (before ? "before-" : "after-") + name);
 	const brief = page.getByRole("textbox", { name: "Brief", exact: true });
-	const settings = button("Settings");
+	const settings = button(before ? "Settings" : /^Settings · /);
 	const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
 	const toggle = page.getByRole("switch", { name: "Use memories" });
 	const submit = button("Review & start");
@@ -672,7 +672,7 @@ async function checkAutomation({ page, button, back, before, metrics, capture })
 		if (!before) await button("New task").tap();
 		assert.equal(await brief.inputValue(), "");
 		await brief.fill(prompt);
-		await button("Settings").tap();
+		await button(before ? "Settings" : /^Settings · /).tap();
 		if (!r && m) {
 			const agent = sheet.getByRole("button", { name: /Unlimited/ });
 			await agent.tap();

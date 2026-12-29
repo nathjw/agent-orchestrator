@@ -96,8 +96,9 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await back();
 	await page.getByText(/Revision 2 · Northern/).waitFor();
 	assert.equal(await reply.isVisible(), false);
-	assert.equal(await anchor(), line);
+	// Back reveals the report before ResizeObserver restores its saved position.
 	await page.waitForFunction(() => document.querySelector(".reader .reading").scrollTop > 0);
+	assert.equal(await anchor(), line);
 	await back();
 
 	// Android consumes each raster URL on its first read.

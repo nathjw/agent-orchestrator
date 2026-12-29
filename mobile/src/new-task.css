@@ -27,3 +27,29 @@
 
 .automation-summary { display: block; text-wrap: balance; }
 .memory-choice { grid-column: 1 / -1; }
+
+.setting-fields .work-grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, max(8.5rem, 40%)), 1fr));
+	align-items: end;
+}
+.setting-fields .work-grid > label:has(input) { grid-column: 1 / -1; }
+.setting-fields .work-grid > label, .setting-fields .memory-choice, .approval-field { font-size: .875rem; }
+.setting-fields .memory-choice small { display: block; font-size: .8125rem; }
+.setting-fields .memory-choice button { min-height: 48px; font-weight: 400; }
+.setting-fields :is(select, input:not([type="checkbox"], [type="radio"])), .approval-field > button {
+	background: var(--background); border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+	border-radius: .6875rem; padding-inline: .75rem;
+}
+.approval-field > button {
+	margin-top: .375rem; min-height: 48px; font-weight: 400; text-align: left; gap: .5rem; color: inherit;
+}
+.approval-field > button span { flex: 1; }
+.approval-field > button small { display: block; font-size: .8125rem; }
+.approval-field > button svg { color: var(--blue); width: 1.125rem; height: 1.125rem; stroke-width: 1.6; }
+.approval-field > button svg:last-child { color: var(--muted-foreground); width: 1rem; height: 1rem; }
+.approval-field .sheet-body { gap: .625rem; padding: .75rem .625rem 1.25rem; }
+.approval-field .policy-recipient { display: flex; align-items: center; gap: .375rem; }
+.approval-field .policy-recipient bdi { color: inherit; }
+.approval-field .policy-options label { padding-block: .5rem; }
+.approval-field .policy-options svg, .approval-field .policy-recipient svg { width: 1.125rem; height: 1.125rem; }
+.approval-field .sheet-body :is(small, p) { font-size: .8125rem; }

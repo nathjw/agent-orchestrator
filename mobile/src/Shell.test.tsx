@@ -301,20 +301,83 @@ it("keeps the first manual scroll when a wider pane clamps it before resize obse
 	expect(pane.scrollTop).toBe(650);
 });
 
-it("accepts an immediate history scroll when only the reply shrinks before resize observation", async () => {
+function renderConversation(size: { chat: number; reply: number; work: number }, scrollHeight = 1202) {
+	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+		if (this.classList.contains("chat-work")) return size.work;
+		if (this.classList.contains("reply")) return size.reply;
+		return size.chat - size.reply - size.work;
+	});
+	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
 	const { port } = device();
-	let height = 300;
-	vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(() => height);
-	vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(1200);
 	render(<Workspace port={port} handle={lab.handle}>
-		<ReadingPane follow label="Conversation" scope={{ project: "atlas", instance: "one", form: "chat" }}>
-			<div data-anchor="first">First message</div>
-		</ReadingPane>
+		<div className="chat">
+			<ReadingPane follow label="Conversation" scope={{ project: "atlas", instance: "one", form: "chat" }}>
+				<div data-anchor="first">First message</div>
+			</ReadingPane>
+			<div className="chat-work" />
+			<section className="reply" />
+		</div>
 	</Workspace>);
-	const pane = screen.getByRole("region", { name: "Conversation" });
+	return screen.getByRole("region", { name: "Conversation" });
+}
+
+it.each([
+	{ change: "the hinge clears before the reply grows", chat: 346, work: 0, replyGrowth: 24, workGrowth: 0 },
+	{ change: "Writing moves inline before the reply grows", chat: 403, work: 33, replyGrowth: 24, workGrowth: 0 },
+	{ change: "the hinge clears before Writing moves below chat", chat: 346, work: 0, replyGrowth: 0, workGrowth: 33 },
+	{ change: "a short transcript temporarily fits", chat: 346, work: 0, replyGrowth: 24, workGrowth: 0, transcript: 330 },
+	{ change: "both rows consume all the space released by the hinge", chat: 346, work: 0, replyGrowth: 24, workGrowth: 33 },
+])("keeps following when $change", async ({ chat, work, replyGrowth, workGrowth, transcript }) => {
+	const size = { chat, work, reply: 60 };
+	const pane = renderConversation(size, transcript);
+	const bottom = () => Math.max(0, pane.scrollHeight - pane.clientHeight);
+	let scrollTop = bottom();
+	Object.defineProperty(pane, "scrollTop", {
+		get: () => scrollTop,
+		set: value => { scrollTop = Math.max(0, Math.min(value, bottom())); },
+	});
+	// Chromium clamps to the bottom of the taller pane. The reply or
+	// Writing row then takes space before the scroll event arrives.
+	size.chat = 403;
+	size.work = 0;
+	pane.scrollTop = scrollTop;
+	size.reply += replyGrowth;
+	size.work += workGrowth;
+	fireEvent.scroll(pane);
+	expect(pane.scrollTop).toBe(bottom());
+	Object.defineProperty(pane, "scrollHeight", { value: pane.scrollHeight + 48 });
+	await act(async () => { pane.firstElementChild!.append("Next message"); });
+	expect(pane.scrollTop).toBe(bottom());
+	expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
+});
+
+it.each([
+	[400, 300, 0],
+	[880, 845, 24],
+	[900, 845, 33],
+])("keeps a history scroll from %i to %i when Writing moves inline", async (from, to, replyGrowth) => {
+	const size = { chat: 403, work: 33, reply: 60 };
+	const pane = renderConversation(size);
+	pane.scrollTop = from;
+	fireEvent.scroll(pane);
+	// The indicator releases 33px. Even before the reply grows, the
+	// browser could only clamp to 859, never to the reader's new position.
+	size.work = 0;
+	size.reply += replyGrowth;
+	pane.scrollTop = to;
+	fireEvent.scroll(pane);
+	expect(pane.scrollTop).toBe(to);
+	await act(async () => { pane.firstElementChild!.firstElementChild!.textContent = "Updated"; });
+	expect(pane.scrollTop).toBe(to);
+	expect(button("Jump to latest")).toBeVisible();
+});
+
+it("accepts an immediate history scroll when only the reply shrinks before resize observation", async () => {
+	const size = { chat: 510, work: 0, reply: 210 };
+	const pane = renderConversation(size, 1200);
 	// A shorter reply gives the transcript room. The reader scrolls farther
 	// than the new bottom before ResizeObserver delivers that size change.
-	height = 450;
+	size.reply = 60;
 	pane.scrollTop = 0;
 	fireEvent.scroll(pane);
 	expect(pane.scrollTop).toBe(0);
@@ -324,10 +387,10 @@ it("accepts an immediate history scroll when only the reply shrinks before resiz
 	// live edge. Hide the arrow there without forgetting the anchor.
 	pane.scrollTop = 150;
 	fireEvent.scroll(pane);
-	height = 1050;
+	size.chat = 1110;
 	await act(async () => { pane.firstElementChild!.firstElementChild!.textContent = "Updated"; });
 	expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
-	height = 300;
+	size.chat = 360;
 	await act(async () => { pane.firstElementChild!.firstElementChild!.textContent = "Updated again"; });
 	expect(button("Jump to latest")).toBeVisible();
 });

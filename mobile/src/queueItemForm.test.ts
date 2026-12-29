@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { HostError, type PairedClient, type WriteGuard } from "./client";
 import type { Address } from "./files";
 import type { Item, Queue } from "./queue";
+import { queueSections } from "./QueueFields";
 import { checkOffers, rolePolicy } from "./queuePolicy";
 import { approvalIssue, bodyFor, checkReviewedItem, consequence, cycleTargets, formFor, queueFieldIssue, queueProblem, reviewedBody,
 	updateFields, workFields, writeQueueItem, type QueueReview } from "./queueItemForm";
@@ -56,6 +57,20 @@ it("round trips proposal settings, file references and group on a title-only edi
 	}
 	await expect(writeQueueItem(client, address, { review, consent: "", requestId: "id" }, guard, signal)).rejects.toMatchObject({ status: 409 });
 	expect(write).toHaveBeenCalledTimes(1);
+});
+
+it("shows the queue model default after clearing an explicit effort, independent of the project worker", () => {
+	const catalogue = { ...options, agents: [], accounts: [], workflows: [],
+		defaults: { ...options.defaults, config: { effort: "high" } },
+		models: [{ id: "lab", label: "Lab", efforts: ["low", "medium", "high"], defaultEffort: "medium" }] };
+	const detail = (value: typeof form) => queueSections({ form: value, view, item, options: catalogue,
+		scope: { project: "p" }, change: vi.fn(), switchTask: vi.fn() }).find(section => section.name === "Agent")?.detail;
+	const explicit = updateFields(form, { ...brief.settings, effort: "low" });
+	expect(detail(explicit)).toMatch(/^low · /);
+	const cleared = updateFields(explicit, { ...workFields(explicit), effort: "" });
+	const saved = bodyFor(cleared, { ...brief, settings: workFields(cleared) }, catalogue, item);
+	expect(saved.settings.lead.agentConfig.effort).toBeUndefined();
+	expect(detail(cleared)).toMatch(/^medium · /);
 });
 
 it("retains lead approval when switching away and back against a different project default", () => {

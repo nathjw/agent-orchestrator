@@ -227,7 +227,8 @@ textarea { resize: vertical; font-weight: 400; display: block; }
 	position: absolute; clip-path: inset(50%); width: 48px; pointer-events: none;
 }
 @media (max-width: 540px) {
-	.sheet.options .sheet-content::before, .sheet.small:has(.policy-actions, .finish-task) .sheet-content::before {
+	.sheet.options .sheet-content::before, .sheet.small:has(.policy-actions, .finish-task) .sheet-content::before,
+	.approval-field .sheet-content::before {
 		content: ""; margin: .625rem auto 0; width: 2.5rem; height: 4px; border-radius: 4px; background: var(--muted-foreground);
 	}
 }

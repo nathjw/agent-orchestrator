@@ -809,6 +809,8 @@ it("validates structured answers, guards duplicate submission and retains lost r
 });
 
 it.each(["refresh", "restore"])("retires only settled receipts under collapsed steps on %s", async update => {
+	// The step count renders before useAnswers clears settled receipts in its effect.
+	const refresh = controlConversationRefresh();
 	const { view, calls, state, connect } = pending();
 	const request = state.chat.activities[0];
 	const approval = { ...request, id: "second", sequence: 3, requestId: "permit", activityKind: "approval" as const, detail: permission };
@@ -816,14 +818,14 @@ it.each(["refresh", "restore"])("retires only settled receipts under collapsed s
 	state.chat.latestSequence = 3;
 	const client = connect();
 	const app = render(view(client));
-	await screen.findByText("Choose answer");
+	await act(() => vi.advanceTimersByTimeAsync(0));
 	answer();
-	fireEvent.click(button("Send answer"));
-	await waitFor(() => expect(calls[0]?.op).toBe("resolveSessionConversationInput"));
+	await act(async () => { fireEvent.click(button("Send answer")); });
+	expect(calls[0]?.op).toBe("resolveSessionConversationInput");
 	await act(async () => calls[0].respond(504, {}));
 	fireEvent.click(button("Allow once"));
-	fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once"));
-	await waitFor(() => expect(calls[1]?.op).toBe("resolveSessionConversationApproval"));
+	await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByText("Allow once")); });
+	expect(calls[1]?.op).toBe("resolveSessionConversationApproval");
 	await act(async () => calls[1].respond(504, {}));
 	const receipts = () => JSON.parse(state.saved).entries.flatMap(([key]: [string]) => {
 		if (!key.startsWith("[")) return [];
@@ -838,16 +840,20 @@ it.each(["refresh", "restore"])("retires only settled receipts under collapsed s
 		act(() => client.close());
 		app.unmount();
 		next = connect();
-		render(view(next));
-	} else act(() => client.invalidate());
-	expect(await screen.findByRole("button", { name: /^1 step.*Question · Resolved/ })).toHaveAttribute("aria-expanded", "false");
+		await act(async () => { render(view(next)); });
+	} else {
+		act(() => client.invalidate());
+		await refresh();
+	}
+	expect(button(/^1 step.*Question · Resolved/)).toHaveAttribute("aria-expanded", "false");
 	expect(receipts()).toEqual(["second"]);
 	expect(button("Allow once")).toBeDisabled();
 	expect((screen.getByLabelText("Select to copy") as HTMLTextAreaElement).value).toContain("Save both");
 	approval.status = "resolved";
 	approval.revision++;
 	act(() => next.invalidate());
-	expect(await screen.findByRole("button", { name: /^2 steps/ })).toHaveAttribute("aria-expanded", "false");
+	await refresh();
+	expect(button(/^2 steps/)).toHaveAttribute("aria-expanded", "false");
 	expect(receipts()).toEqual([]);
 	expect(calls).toHaveLength(2);
 });

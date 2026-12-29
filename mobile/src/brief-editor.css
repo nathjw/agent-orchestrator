@@ -54,19 +54,32 @@
 .compact .attachment-stack { max-height: 4rem; scroll-snap-type: y proximity; }
 .compact .file-chip { scroll-snap-align: start; }
 @container (min-width: 38rem) {
-	.compact .brief-files:has(.attachment-stack) { grid-template-columns: 1fr auto auto; gap: .75rem; }
-	.compact .brief-files .attachment-stack { grid-column: 1; }
+	.compact .brief-files:not(.launch-files):has(.attachment-stack) { grid-template-columns: 1fr auto auto; gap: .75rem; }
+	.compact .brief-files:not(.launch-files) .attachment-stack { grid-column: 1; }
 }
 .writing-area aside { overflow: auto; padding: .125rem .25rem; }
-.brief-settings { max-width: 44rem; margin: 0 auto; width: 100%; }
-.setting-summary.ghost {
-	width: 100%; border-bottom: 1px solid var(--border); border-radius: 0;
-	padding: calc(.625 * var(--pad)) 0; text-align: left; justify-content: space-between; gap: .25rem;
-	color: inherit; font-size: .9375rem;
+.sheet-body:has(> .brief-settings) { padding: max(14px, var(--pad)); }
+.sheet-content:has(> .sheet-body > .brief-settings) > .bar {
+	padding-inline: 20px 6px; background: var(--sidebar);
 }
+.brief-settings { max-width: 44rem; margin: 0 auto; width: 100%; }
+@media (max-width: 540px) {
+	.brief-settings:has(.setting-fields) { padding-bottom: 2rem; }
+}
+.setting-group { border-radius: .875rem; background: var(--card); overflow: clip; }
+.setting-group + .setting-group { margin-top: var(--pad); }
+.setting-group > div { scroll-margin-block: .625rem; }
+.setting-group > div + div { border-top: 1px solid var(--border); }
+.setting-summary.ghost {
+	width: 100%; border-radius: 0; padding: max(.75rem, var(--pad)) .875rem; gap: .875rem;
+	color: inherit; font-size: .9375rem; text-align: left; outline-offset: -3px;
+}
+.setting-summary[aria-expanded="true"] { background: var(--selected); }
+.setting-summary > span { flex: 1; }
 .setting-summary small { display: block; font-size: .8125rem; line-height: 1.125rem; font-weight: 400; }
-.setting-summary svg { width: 1rem; color: var(--muted-foreground); }
-.setting-fields { display: grid; padding-block: .75rem; gap: .875rem; }
+.setting-summary svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.setting-summary svg:first-child { width: 1.25rem; height: 1.25rem; color: var(--blue); stroke-width: 1.6; }
+.setting-fields { display: grid; padding: .8125rem; gap: .875rem; }
 .editor-notices:not(:empty) {
 	display: grid; gap: .5rem; max-height: 40%; overflow: auto; padding: .375rem var(--pad); flex: none;
 	background: var(--sidebar);
@@ -80,20 +93,36 @@
 	.brief-files > button:has(small) { justify-self: start; text-align: left; }
 }
 
+.editor > .sheet-content:has(> .sheet-body .launch-files:not([hidden])) > .bar {
+	padding-inline: 6px; background: var(--sidebar);
+}
+.editor > .sheet-content:has(> .sheet-body .launch-files) > .bar h2 { flex: 1; margin-inline: .5rem; }
+.editor > .sheet-content:has(> .sheet-body .launch-files) > .bar button { color: var(--muted-foreground); }
 .brief-editor:has(.launch-files) .writing-column textarea {
 	background: transparent; padding: .25rem 0; border: none;
 }
-.brief-files.launch-files { grid-template-columns: 48px 1fr auto; border-top: 1px solid var(--border); }
-.launch-files .attachments > button { font-size: 0; gap: 0; min-width: 48px; }
+.brief-editor:has(.launch-files) textarea::placeholder { color: var(--muted-foreground); }
+.brief-files.launch-files {
+	grid-template-columns: 40px minmax(48px, 1fr) auto; column-gap: 4px; border-top: 1px solid var(--border); padding-top: 10px;
+}
+.launch-files .attachments > button { margin-left: -8px; font-size: 0; gap: 0; min-width: 48px; }
 .launch-files .attachments > button svg { height: 1.25rem; width: 1.25rem; }
-.launch-files .attachments > :is(p, .row), .launch-files .attachments .attachment-stack { grid-column: 1 / -1; }
-.launch-files > .ghost { color: var(--foreground); padding-inline: 0; gap: .25rem; font-weight: 500; }
-.launch-files > button:not(.ghost) { border-radius: 2rem; background: var(--blue); color: var(--on-blue); padding-inline: .875rem; }
-
-.compact.brief-editor:has(.launch-files) { --gap: .25rem; }
+.launch-files .attachments > :is(p, .row, .attachment-stack) { grid-column: 1 / -1; }
+/* The full-width import status temporarily replaces the paperclip. */
+.launch-files > .ghost {
+	grid-column: 2;
+	color: var(--foreground); padding-inline: 0; gap: .5rem; font-weight: 500; max-width: 100%; text-align: start;
+}
+.launch-files > .ghost svg { color: var(--blue); }
+.launch-files > button svg { width: 1rem; height: 1rem; }
+.launch-files > button:not(.ghost) {
+	grid-column: 3;
+	border-radius: 2rem; background: var(--blue); color: var(--on-blue); padding-inline: 1.0625rem;
+}
+.compact.brief-editor:has(.launch-files) { --gap: .25rem; padding-bottom: 10px; }
 .compact .writing-column:has(.launch-files) .draft { min-height: 84px; }
 
-@container (width < 17rem) {
-	.launch-files > button:not(.ghost) { padding-inline: .5rem; }
-	.launch-files > button:not(.ghost) svg { display: none; }
+@container (width < 20rem) {
+	.launch-files > button:not(.ghost) { padding-inline: .5rem; max-width: 40cqi; }
+	.launch-files > .ghost { gap: .25rem; }
 }

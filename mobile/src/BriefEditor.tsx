@@ -1,4 +1,4 @@
-import { SlidersHorizontal, Expand } from "lucide-react";
+import { Bot, Expand, Layers, ListChecks, SlidersHorizontal, UserRoundCheck, Workflow } from "lucide-react";
 import { Pull } from "./Pull";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
@@ -14,6 +14,8 @@ export interface SettingSection {
 	fields: ReactNode;
 	inline?: ReactNode;
 }
+
+const sectionIcons = { Lane: Layers, Task: Workflow, Agent: Bot, Prerequisites: ListChecks, Reviewers: UserRoundCheck };
 
 interface Props {
 	refresh: () => unknown;
@@ -79,32 +81,43 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 			Array.from(section.querySelectorAll<HTMLElement>("[data-anchor]")).find(el => el.dataset.anchor === problem.field) : undefined;
 		const input = target?.querySelector<HTMLElement>("input:enabled, select:enabled, button:enabled") ??
 			section.querySelector<HTMLElement>("select:enabled, input:enabled, button:enabled, [tabindex]");
-		input?.focus({ preventScroll: true });
-		(target ?? section).scrollIntoView?.({ block: "start" });
+		// A tap can keep focus on the disclosure. Keyboard and validation jumps enter the field.
+		if (target || !section.previousElementSibling?.matches(":focus:not(:focus-visible)"))
+			input?.focus({ preventScroll: true });
+		// Keep the active heading in view unless jumping to a validation error.
+		(target ?? section.parentElement)?.scrollIntoView?.({ block: target || size.width < 541 ? "start" : "nearest" });
+		input?.scrollIntoView?.({ block: "nearest" });
 	}, [settings]);
 	useLayoutEffect(() => {
 		const active = document.activeElement;
 		if (active && (fields.current?.contains(active) || pane.current?.contains(active)))
 			active.scrollIntoView?.({ block: "nearest" });
 	}, [size, focused]);
-	const summaries = (sheet: boolean) => sections.map(({ name, summary, detail, inline, fields: controls }) => {
+	const summaryRow = (sheet: boolean, { name, summary, detail, inline, fields: controls }: SettingSection) => {
+		const Icon = sectionIcons[name];
 		const open = sheet && settings === name;
 		return <div key={name}>
-			<button className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
+			<button type="button" className="ghost setting-summary" disabled={disabled} aria-expanded={sheet ? open : undefined}
 				onClick={() => configure(open ? "" : name)}>
-				<span>{summary}<small>{detail}</small>
+				<Icon aria-hidden="true" />
+				<span>{name === "Lane" && <span className="sr-only">Lane · </span>}{summary}<small>{detail}</small>
 					{(sheet || !settingsSummary) && issue?.section === name && <small role="alert">{issue.message}</small>}</span>
 				<ChevronIcon direction={open ? "down" : "right"} />
 			</button>
 			{!sheet && inline}
 			{open && <div className="setting-fields" ref={fields}>{controls}</div>}
 		</div>;
-	});
+	};
+	const summaries = (sheet: boolean) => {
+		const boundary = sections.findIndex(s => s.name === "Prerequisites" || s.name === "Reviewers");
+		const groups = boundary > 0 ? [sections.slice(0, boundary), sections.slice(boundary)] : [sections];
+		return groups.map(group => <div className="setting-group" key={group[0]?.name}>
+			{group.map(section => summaryRow(sheet, section))}
+		</div>);
+	};
 	return <Sheet panel="editor" title={focused ? "Brief" : title} subtitle={subtitle} guardEdits={!focused}
 		close={focused ? toggle : close} done={focused} actions={!focused && !taskType && actions} tools={!focused && <>
-			{taskType ? <button className="ghost" aria-label="Settings" ref={opener} aria-description={settingsSummary} onClick={() => configure("Task")}>
-				<SlidersHorizontal />
-			</button> : <button className="ghost" aria-label="Expand brief" onClick={toggle}>
+			{!taskType && <button className="ghost" aria-label="Expand brief" onClick={toggle}>
 				<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
 					<path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7" />
 				</svg>
@@ -120,7 +133,15 @@ export function BriefEditor({ refresh, title, subtitle, label, close, heading, b
 						<div hidden={focused} className={taskType ? "brief-files launch-files" : "brief-files"}>
 							{attachments}
 							{taskType ? <>
-								<button className="ghost" onClick={() => configure("Task")}><ChevronIcon direction="down" />{taskType}</button>
+								<button type="button" className="ghost" ref={opener} aria-label={"Settings · " + taskType}
+									aria-description={settingsSummary} aria-haspopup="dialog"
+									onMouseDown={event => {
+										// Let Sheet restore a typing target on touch. Tab still focuses the opener.
+										if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault();
+									}}
+									onClick={() => configure("Task")}>
+									<span>{taskType}</span><SlidersHorizontal aria-hidden="true" />
+								</button>
 								{actions}
 							</> : <button className="ghost" ref={opener} aria-label="Settings" aria-description={settingsSummary}
 								onClick={() => configure(settingsSummary ? "Task" : "")}>
