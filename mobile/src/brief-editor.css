@@ -108,12 +108,15 @@
 .launch-files .attachments > button { margin-left: -8px; font-size: 0; gap: 0; min-width: 48px; }
 .launch-files .attachments > button svg { height: 1.25rem; width: 1.25rem; }
 .launch-files .attachments > :is(p, .row, .attachment-stack) { grid-column: 1 / -1; }
+/* The full-width import status temporarily replaces the paperclip. */
 .launch-files > .ghost {
+	grid-column: 2;
 	color: var(--foreground); padding-inline: 0; gap: .5rem; font-weight: 500; max-width: 100%; text-align: start;
 }
 .launch-files > .ghost svg { color: var(--blue); }
 .launch-files > button svg { width: 1rem; height: 1rem; }
 .launch-files > button:not(.ghost) {
+	grid-column: 3;
 	border-radius: 2rem; background: var(--blue); color: var(--on-blue); padding-inline: 1.0625rem;
 }
 .compact.brief-editor:has(.launch-files) { --gap: .25rem; padding-bottom: 10px; }

@@ -216,7 +216,7 @@ try {
 			if (request.op === "remove") return;
 			const files = window.editorLab?.selection ?? selection;
 			const result = request.op === "pick" ? files : files.find(f => f.id === request.file);
-			queueMicrotask(() => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
+			deliver(request.op, () => this.onmessage({ data: JSON.stringify({ ...request, result }) }));
 		} };
 		const requests = tasks.slice(1, 6);
 		const past = { ...tasks[0], id: "river-2", displayName: "Retire paper maps", isTerminated: true,

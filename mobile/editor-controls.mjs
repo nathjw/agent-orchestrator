@@ -64,7 +64,15 @@ export async function checkEditorControls({ page, button, before, capture, back,
 			assert.ok(await settings.getByLabel("Task type", { exact: true }).evaluate(focused));
 			await page.keyboard.press("Escape");
 			assert.ok(await opener.evaluate(focused));
+			await page.evaluate(() => window.holdNext("pick"));
 			await button("Attach files").tap();
+			await page.getByText("Preparing files…", { exact: true }).waitFor();
+			await shot("import");
+			const pendingType = await opener.boundingBox();
+			const pendingReview = await button("Review & start").boundingBox();
+			assert.ok(pendingType.x + pendingType.width < pendingReview.x, JSON.stringify({ pendingType, pendingReview }));
+			assert.deepEqual([pendingType.x, pendingType.width, pendingReview.x], [type.x, type.width, review.x]);
+			await page.evaluate(() => window.held.get("pick")());
 			const files = page.locator(".launch-files .file-chip");
 			await files.first().waitFor();
 			const count = await files.count();
