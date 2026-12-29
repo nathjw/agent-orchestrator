@@ -126,7 +126,7 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const visible = rows.flatMap(row => {
 		const status = presentation(row);
 		const id = instance(row);
-		const entry = !status.closed ? pending.get(id) : undefined;
+		const entry = row.statusReadiness === "ready" && !status.closed ? pending.get(id) : undefined;
 		// A queue blocker can also leave a generic activity flag on its lead.
 		// Keep any independent request and never infer absence from a partial Inbox.
 		const blocker = row.queueBlockerId && blockers.get(row.queueBlockerId);

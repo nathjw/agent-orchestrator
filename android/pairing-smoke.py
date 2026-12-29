@@ -212,6 +212,8 @@ class Listener(BaseHTTPRequestHandler):
             return self.reply(200, entries=[pending] if "view=attention" in self.path else [], hasMore=False)
         if self.path == "/api/v1/projects/lab/task-groups":
             return self.reply(200, groups=[dict(projectId="lab", id="park", name="Parks", revision=1)])
+        if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&sort=tasks&project=lab":
+            return self.reply(200, sessions=[plan, task], taskCounts=dict(active=2, onHold=0, completed=0))
         if self.path == "/api/v1/sessions?active=true&kind=worker&limit=40&project=lab":
             return self.reply(200, sessions=[task, plan])
         if self.path == "/api/v1/sessions?active=true&kind=orchestrator&limit=1&project=lab":
