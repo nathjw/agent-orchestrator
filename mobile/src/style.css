@@ -77,6 +77,7 @@ bdi { color: var(--foreground); }
 	--red-bg: #402527;
 	--selected: #24364c;
 	--pad: 1rem;
+	--list-gutter: clamp(13px, 3.7vw, 19px);
 }
 :root:not([data-theme="light"]) {
 	--background: #18191b;
@@ -454,7 +455,19 @@ select {
 	container-type: inline-size;
 	padding: 0 clamp(15px, 4vw, 19px) var(--pad);
 }
-.master .task-row:has(> .task-copy) {
+.master > .reading > div:has(> .task-row.project-task) { padding-inline: var(--list-gutter); }
+.dual:not(.vertical) .master > .reading > div:has(> .project-task) { padding-inline: 10px; }
+.task-bucket {
+	display: flex;
+	align-items: center;
+	gap: .5rem;
+	margin: 0;
+	min-height: 42px;
+	font-size: 1rem;
+	font-weight: 600;
+}
+.task-bucket span { font-size: .8125rem; font-weight: 400; color: var(--muted-foreground); }
+.master :is(.chat-row, .inbox-row) {
 	border-radius: 0;
 	min-height: max(48px, 3.875rem);
 	padding: .625rem 0;
@@ -462,8 +475,16 @@ select {
 }
 .task-copy { display: block; flex: 1; }
 .task-copy + .unread { width: .4375rem; height: .4375rem; align-self: start; margin-top: .375rem; }
-[data-density="compact"] .master .task-row:has(> .task-copy) { min-height: 48px; padding-block: .375rem; }
+[data-density="compact"] .master :is(.chat-row, .inbox-row) { min-height: 48px; padding-block: .375rem; }
+.task-row.project-task { padding-block: calc(.8 * var(--pad)); }
+.task-row.project-task[aria-pressed="true"] { border-radius: 10px; }
+.project-task svg:first-child { height: 1.125rem; }
+.project-task svg.merged { color: var(--color-status-merged); }
+.project-task .review { color: var(--amber); }
+.project-task[aria-pressed="true"] svg.idle { color: var(--blue); }
+.project-task .unread { align-self: center; margin-top: 0; }
 .task-copy strong { font-weight: 500; line-height: 1.25rem; }
+.project-task strong { font-weight: 600; }
 .task-copy .task-status { font-weight: 400; }
 .task-copy small { line-height: 1.125rem; }
 .consequence { display: block; }
@@ -477,9 +498,17 @@ select {
 	}
 	.task-copy small { margin: 0; text-align: end; }
 	.task-copy + .unread { align-self: center; margin-top: 0; }
+	.task-row.project-task { min-height: max(49px, 3rem); padding-inline: .8125rem; gap: .625rem; }
+	.project-task strong { font-size: .96875rem; line-height: 1.3125rem; }
+	.project-task .task-copy { grid-template-columns: minmax(0, 1fr) fit-content(35%); column-gap: .625rem; }
+}
+@container (max-width: 20rem) {
+	.task-row.project-task { padding-block: calc(.7 * var(--pad)); }
+	.project-task strong { line-height: 1.2rem; }
+	.task-bucket { min-height: 40px; font-size: .9375rem; }
 }
 @container (max-width: 18rem) {
-	.task-copy strong { display: block; overflow: visible; }
+	:is(.chat-row, .inbox-row) strong { display: block; overflow: visible; }
 }
 .inbox-other { color: var(--blue); width: 100%; }
 .inbox-empty { padding: 2rem var(--pad); text-align: center; }
@@ -497,18 +526,6 @@ select {
 .document blockquote { margin: .35rem 0; padding-left: .75rem; border-left: 3px solid var(--blue); color: var(--muted-foreground); }
 .document .document-link { display: inline; padding: 0; font: inherit; text-align: left; text-decoration: underline; max-width: 100%; }
 
-.task-bucket {
-	display: flex;
-	align-items: center;
-	gap: .5rem;
-	margin: 0;
-	padding: 1rem 0 .25rem;
-	font-size: .8125rem;
-	font-weight: 600;
-	color: var(--muted-foreground);
-}
-.task-bucket span { font-weight: 400; }
-.task-bucket::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
 .tasks-clear { justify-items: center; gap: .625rem; padding-top: calc(25dvh - 1px); text-align: center; }
 .tasks-clear > svg { width: 2rem; height: 2rem; padding: .2rem; color: var(--green); border: 2px solid; border-radius: 50%; }
 .tasks-clear h2 { margin: 0; font-size: 1.125rem; font-weight: 600; }
@@ -550,10 +567,8 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 }
 
 /* Image previews keep the same fitted raster on both sides of a fold. */
-.frame:has(.master:not([hidden]) .task-bucket):not(:has(.primary:not([hidden]))),
 .frame:has(> .preview-bar) { --bar: max(53px, 3.25rem); }
 @media (min-width: 660px) {
-	.frame:has(.master:not([hidden]) .task-bucket):not(:has(.primary:not([hidden]))),
 	.frame:has(> .preview-bar) { --bar: max(55px, 3.25rem); }
 }
 .preview-bar .context small { display: none; }

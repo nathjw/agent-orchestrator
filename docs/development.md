@@ -126,6 +126,7 @@ node mobile/discovery.mjs --refresh
 node mobile/discovery.mjs --busy
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
+node mobile/discovery.mjs --task-rows
 node mobile/discovery.mjs --menus
 node mobile/discovery.mjs
 node mobile/discovery.mjs --files

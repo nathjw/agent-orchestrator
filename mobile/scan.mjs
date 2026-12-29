@@ -32,7 +32,10 @@ export async function checkScan({ page, button, capture, before }, name) {
 				overflow: rows.some(row => row.scrollWidth > row.clientWidth),
 				clipped: visible.slice(0, 5).some(row => {
 					const title = row.querySelector("strong");
-					return title.scrollHeight > title.clientHeight + 1;
+					if (title.scrollHeight <= title.clientHeight + 1) return false;
+					// Long project titles may clamp after two complete lines.
+					return !row.matches(".project-task") || title.title !== title.textContent ||
+						Math.abs(title.clientHeight - 2 * parseFloat(getComputedStyle(title).lineHeight)) > 1;
 				}),
 			};
 		});
@@ -42,7 +45,9 @@ export async function checkScan({ page, button, capture, before }, name) {
 		assert.ok(report.first && !report.overflow && !report.clipped);
 		if (scale === 1) {
 			assert.ok(report.top <= 96);
-			assert.ok(report.title >= (width === 351 ? 279 : 380));
+			// Tasks reserves space for both a state icon and a chevron.
+			const minimum = width === 351 ? (inbox ? 279 : 254) : 380;
+			assert.ok(report.title >= minimum);
 			assert.ok(report.visible >= 5);
 		}
 	}

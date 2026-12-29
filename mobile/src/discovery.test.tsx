@@ -189,6 +189,39 @@ it.each(["open", "draft"])("pairs the task state with its %s PR ahead of a merge
 	home.client.close();
 });
 
+it("keeps one heading and the same task button across a page boundary within a bucket", async () => {
+	const { view, respond, client, calls } = paired();
+	render(view());
+	fireEvent.click(button(/Atlas/));
+	const taskCounts = { active: 3, onHold: 0, completed: 2 };
+	const done = { ...task, taskLifecycle: "completed", prs: [{ state: "merged", number: 84, review: "approved" }] };
+	const rows = [
+		{ ...task, id: "a", displayName: "Mapping", hasActiveTaskAgent: true },
+		{ ...task, id: "b", displayName: "Survey", status: "needs_input" },
+		{ ...task, id: "c", displayName: "Deferred", status: "needs_input", queueRequestResolved: true },
+		done,
+	];
+	await respond("listSessions", { sessions: rows, taskCounts, nextCursor: "rest" });
+	const first = button(/Site plan.*Completed.*Merged #84/);
+	expect(first).toHaveAttribute("data-anchor", instance(task));
+	expect(first.querySelector("strong")).toHaveAttribute("title", task.displayName);
+	expect(first.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2);
+	expect(first.querySelector("svg.merged")).toBeInTheDocument();
+	expect(button(/Mapping.*Agent working/).querySelector("svg.working")).toBeInTheDocument();
+	expect(button(/Survey/).querySelector("svg.attention")).toBeInTheDocument();
+	expect(button(/Deferred.*Queue item cancelled/).querySelector("svg.attention")).toBeNull();
+	fireEvent.click(button("Load more"));
+	await respond("listSessions", { sessions: [{ ...done, id: "d", displayName: "Other maps",
+		prs: [...done.prs, { ...done.prs[0], number: 85 }] }], taskCounts });
+	expect(screen.getAllByRole("heading", { level: 2 }).map(el => el.textContent)).toEqual(["Active 3", "Completed 2"]);
+	expect(button(/Site plan/)).toBe(first);
+	expect(first.nextElementSibling).toBe(button(/Other maps.*2 PRs/));
+	expect(first.nextElementSibling?.querySelector(".merged")).toBeNull();
+	expect(calls.filter(c => c.op === "listSessions").map(c => c.args.cursor)).toEqual(["", "rest"]);
+	expect(calls.some(c => c.op === "getSession")).toBe(false);
+	client.close();
+});
+
 it("drops a cached manual merge when the session refresh succeeds but Inbox fails", async () => {
 	vi.useFakeTimers();
 	const home = paired();
@@ -259,17 +292,20 @@ it("distinguishes empty, stale, removed and access-denied data and follows a ren
 	expect(screen.getByText("Loading tasks…")).toBeVisible();
 	await respond("listSessions", { sessions: [] });
 	expect(screen.getByText(/No tasks/)).toBeVisible();
+	expect(app.container.querySelector(".task-bucket")).toBeNull();
 	async function refresh() {
 		client.invalidate();
 		await act(() => vi.advanceTimersByTimeAsync(600));
 	}
 	await refresh();
 	await respond("listSessions", { sessions: [task] });
+	const active = screen.getByRole("heading", { name: "Active 1" });
 	app.rerender(view([{ ...project, name: "New name" }]));
 	expect(button("Menu")).toHaveAccessibleDescription(/New name/);
 	await refresh();
 	await respond("listSessions", {}, 500);
 	expect(screen.getByRole("alert")).toHaveTextContent("Last synced");
+	expect(active).toBeVisible();
 	expect(button(/Site plan/)).toBeVisible();
 	app.rerender(view(undefined, false));
 	expect(screen.getByText(/Last known data/)).toBeVisible();
@@ -1996,6 +2032,7 @@ it("uses project task order on refresh and keeps genuine decisions above a resol
 	expect(home.calls.find(c => c.op === "listSessions")?.args).toMatchObject({ sort: "tasks", limit: 40 });
 	expect(screen.getByRole("heading", { name: "Active 3" })).toBeVisible();
 	expect(button(/Site plan/)).toHaveTextContent("Review tool request");
+	expect(button(/Site plan/).querySelector("svg.attention")).toBeInTheDocument();
 	fireEvent.click(button(/Delegated/));
 	await home.respond("getSession", { session: active });
 	back();
