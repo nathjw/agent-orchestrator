@@ -33,7 +33,8 @@ type Memory = { directory: string; workspacePath: string };
 type Step = { row: Activity; memory?: string; separate: boolean };
 export function humanSteer(item: Activity) {
 	return item.detail?.event === "steer" && item.detail.origin === "human" &&
-		!item.detail.senderSessionId && !item.presentation?.metadata?.sender;
+		!item.detail.senderSessionId && !item.detail.senderProjectId && !item.detail.senderDisplayName &&
+		!item.presentation?.metadata?.sender;
 }
 
 function ordinaryProgress(item: Activity) {
@@ -221,15 +222,15 @@ function title({ row, memory }: Step) {
 	return { Icon: icon ? stepIcon[icon] : Icon, label: [label, path].filter(Boolean).join(" ") || kinds[row.activityKind] };
 }
 
-type Part = { id: string; name: string; value: unknown; note?: string };
+type Part = { id: string; name: string; value: unknown; note?: string; shortNote?: string };
 function parts(row: Activity, label: string): Part[] {
 	const d = row.detail ?? {};
 	const result: Part[] = [];
 	const seen = new Set<unknown>([undefined, null, ""]);
-	function add(id: string, name: string, value: unknown, note?: string) {
+	function add(id: string, name: string, value: unknown, note?: string, shortNote?: string) {
 		if (seen.has(value)) return;
 		seen.add(value);
-		result.push({ id, name, value, note });
+		result.push({ id, name, value, note, shortNote });
 	}
 	const args = row.activityKind === "mcp_tool" ? mcpToolArguments(row) : undefined;
 	const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
@@ -257,9 +258,13 @@ function parts(row: Activity, label: string): Part[] {
 	add("progress", "Progress", d.progress, d.progressTruncated ? "Truncated" : undefined);
 	add("log", "Console log", d.consoleLog);
 	seen.delete(d.output);
-	if (d.output != null && d.output !== "") add("output", "Output", d.output, typeof d.outputBytes === "number" && d.outputBytes > 0 ?
-		"Partial output · " + d.outputBytes.toLocaleString("en-US") + " bytes on host" :
-		d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" : d.outputMayBePartial ? "May be partial" : undefined);
+	if (d.output != null && d.output !== "") {
+		const bytes = typeof d.outputBytes === "number" && d.outputBytes > 0 ? d.outputBytes.toLocaleString("en-US") : "";
+		const note = bytes ? "Partial output · " + bytes + " bytes on host" :
+			d.outputTruncated || monitorOutput(row) && d.textTruncated ? "Partial output · Truncated" :
+				d.outputMayBePartial ? "May be partial" : undefined;
+		add("output", "Output", d.output, note, bytes ? "Partial · " + bytes + " bytes" : undefined);
+	}
 	add("result", command && !d.output ? "Output" : "Result", d.result);
 	add("content", "Tool response", d.content);
 	return result;
@@ -275,12 +280,12 @@ function payload({ id, value }: Part) {
 	return formatJson(value);
 }
 
-function Disclosure({ scope, item, name, children }: {
-	scope: Scope; item: string; name: ReactNode; children: () => ReactNode;
+function Disclosure({ scope, item, name, label, children }: {
+	scope: Scope; item: string; name: ReactNode; label?: string; children: () => ReactNode;
 }) {
 	const [open, set] = useView(scope, item, false);
 	return <>
-		<button className="step-part" aria-expanded={open} onClick={() => set(open ? undefined : true)}>
+		<button className="step-part" aria-label={label} aria-expanded={open} onClick={() => set(open ? undefined : true)}>
 			{name}<ChevronDown />
 		</button>
 		{open && children()}
@@ -331,7 +336,8 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 			{fields.map(part => part.id === "command" ?
 				<pre tabIndex={0} key={part.id} aria-label="Command">{string(part.value)}</pre> :
 				<Disclosure key={part.id} scope={scope} item={JSON.stringify(["part", row.id, part.id])}
-					name={<span>{part.name}{part.note && <small>{part.note}</small>}</span>}>
+					label={part.shortNote ? part.name + " · " + part.note : undefined}
+					name={<span>{part.name}{part.note && <small>{part.shortNote ?? part.note}</small>}</span>}>
 					{() => <pre tabIndex={0}>{payload(part)}</pre>}
 				</Disclosure>)}
 			{d?.exitCode === 0 && <small>Exit 0</small>}

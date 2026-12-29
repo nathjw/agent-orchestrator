@@ -153,7 +153,8 @@ export function DeliveryCard({ lead, nav, result, open, client, checks, feedback
 						} :
 							{ tab: "Details" }, owner.id === lead.id ? undefined : owner));
 					}}>
-						<MessageSquareIcon />{ref.kind === "response" ? "Open returned response" : "Source agent"} · {owner.displayName ? title(owner) : agent(owner)}</button> : null}
+						<MessageSquareIcon />{ref.kind === "response" ? "Open returned response" : "Source agent"}
+						{owner.id !== lead.id && " · " + (owner.displayName ? title(owner) : agent(owner))}</button> : null}
 				{check?.error && !loadingProposal && <p role="alert">{check.error}</p>}
 			</div>;
 		})}

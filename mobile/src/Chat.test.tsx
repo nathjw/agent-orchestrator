@@ -1305,6 +1305,7 @@ it.each([false, true])("uses one human bubble for steer files and keeps automate
 	expect(within(bubble).getByText("photo.png")).toBeVisible();
 	const automated = screen.getByText("Automated notice").closest("article")!;
 	expect(automated).not.toHaveClass("human");
+	expect(automated).toHaveTextContent("Automation");
 	expect(automated.querySelector("time")).toBeNull();
 	expect(screen.getAllByText(text)).toHaveLength(1);
 });

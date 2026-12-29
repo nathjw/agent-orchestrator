@@ -27,7 +27,7 @@ export function PromptFiles({ content }: { content: Message["content"] }) {
 			<summary>{images ? <Images /> : <Paperclip />}{files.length} {images ? "image" : "attachment"}{files.length !== 1 && "s"}<ChevronRight /></summary>
 			{files.map((file, i) => <small key={i}>
 				{file.fileReference?.path || file.name || file.mimeType || file.type}
-				{file.uri && file.uri !== file.name && <bdi> · {file.uri}</bdi>}
+				{file.uri && !file.uri.startsWith("data:") && file.uri !== file.name && <bdi> · {file.uri}</bdi>}
 				{file.fileReference?.comment && " · " + file.fileReference.comment}
 			</small>)}
 			<small>Saved on host</small>

@@ -194,7 +194,7 @@ function RunBody({ inspection, refresh, afterAttempt, decisionStale, ...props }:
 	const { headline } = current;
 	const focus = current.focus?.step;
 	const owner = !client ? "" : actions.length ? "Waiting for you" : current.ended ? "" :
-		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "Workflow host");
+		focus?.agentSession || (focus?.name === "task.lead" ? "Lead" : "");
 	const historyOnly = !current.definitions.size || current.partial;
 	const deciding = actions.length > 0 && actions.every(c => c.step?.control === "decide");
 	const description = [actions[0]?.step?.status !== "gate" && headline.reason,

@@ -286,6 +286,9 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 				editor.current?.focus({ preventScroll: true });
 			}} />;
 		const steer = item.detail?.event === "steer";
+		const sender = steer && (typeof item.detail?.senderDisplayName === "string" ? item.detail.senderDisplayName :
+			typeof item.detail?.senderSessionId === "string" ? item.detail.senderSessionId :
+			item.detail?.origin === "automation" ? "Automation" : undefined);
 		const text = typeof item.detail?.text === "string" ? item.detail.text : item.summary;
 		if (humanSteer(item)) {
 			const id = item.detail?.clientMessageId;
@@ -318,7 +321,8 @@ function Thread({ chat, scope, earlier, ...props }: Props & { chat: Conversation
 		}
 		const decision = ["user_input", "approval"].includes(item.activityKind);
 		return <article data-anchor={item.id} data-sequence={item.sequence}>
-			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small></div>}
+			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small>
+				{sender && <small>{sender}</small>}</div>}
 			{decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={eligible && !interruptPending ? client : undefined} row={row} lead={lead} enabled={enabled && !interruptPending} scope={scope} answers={answers} /> : <>
 				{steer && <PromptFiles content={item.content} />}
