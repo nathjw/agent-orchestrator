@@ -290,6 +290,7 @@ try {
 			if (window.queueReply?.(op, args, reply)) return;
 			if (window.launchReply?.(op, args, tasks, reply)) return;
 			if (op === "getInbox") return reply({ status: 200, body: { entries: [], hasMore: false } });
+			if (window.failReports && op === "listReports") return reply({ status: 503, body: {} });
 			let body = window.teamReply?.(op, args, tasks[0]);
 			if (body) return reply({ status: 200, body });
 			if (op === "listProjects") body = { projects: sessionStorage.noProjects ? [] : projects };

@@ -4,12 +4,14 @@ import type { Assignment, PairedClient, Report, Session } from "./client";
 import { readPage, restriction } from "./conversation";
 import { agent, archived, instance, presentation, taskRoute, title, useLive } from "./discovery";
 import type { Navigation } from "./Shell";
+import { useRefreshRead } from "./Pull";
 import { QueryState, TaskStatus } from "./TaskList";
 
 interface Props { handle: string; lead: Session; client?: PairedClient; nav: Navigation }
 
 function PendingRequests({ client, row, open }: { client?: PairedClient; row: Session; open: (id: string, conversation: string) => void }) {
 	const pending = useLive(client, row.projectId ?? "", instance(row), (api, signal) => readPage(api, row.id, signal));
+	useRefreshRead(pending.refreshIfIdle);
 	const links = pending.value?.activities.filter(a => a.status === "pending" && ["approval", "user_input"].includes(a.activityKind));
 	return <>
 		<QueryState query={pending} name="pending requests" />
@@ -75,6 +77,8 @@ export function Team({ agents, ...props }: Props & { agents: Session[] }) {
 		const { body } = await api.read("listReports", { projectId: project }, signal);
 		return body.reports.filter(r => r.projectId === project);
 	});
+	useRefreshRead(work.refreshIfIdle);
+	useRefreshRead(reports.refreshIfIdle);
 	return <>
 		<QueryState query={work} name="assigned turns" />
 		<QueryState query={reports} name="reports" />

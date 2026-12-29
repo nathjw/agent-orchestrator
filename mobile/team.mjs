@@ -124,8 +124,23 @@ async function taskViews({ page, button, before, capture, back, metrics }) {
 	await chooser.getByText(/River Atlas · Linux lab · Verified/).waitFor();
 	assert.equal(await button("Chat").getAttribute("aria-pressed"), "true");
 	await record("views");
+	if (!before) await page.evaluate(() => { window.failReports = true; });
 	await button("Team").tap();
 	await page.getByText(/survey · finished · completed/).waitFor();
+	if (!before) {
+		const error = page.getByText("Couldn’t load reports.");
+		await error.waitFor();
+		await button(/Review permission · Check trail markers/).waitFor();
+		await button(/Answer question · Which crossing/).waitFor();
+		const reads = () => page.evaluate(() => ["listReports", "listCoordinationWork", "getSessionConversation"]
+			.map(op => window.calls.filter(call => call === op).length));
+		const prior = await reads();
+		await page.evaluate(() => { window.failReports = false; });
+		await pull(page, "details");
+		await page.getByText("Reports · 2").waitFor();
+		assert.equal(await error.count(), 0);
+		assert.deepEqual(await reads(), [prior[0] + 1, prior[1] + 1, prior[2] + 2]);
+	}
 	await record("team");
 	await back();
 	assert.equal(await message.inputValue(), "Keep this lead draft");
