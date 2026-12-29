@@ -8,7 +8,7 @@ import { HostError, type Budget, type GroupCost, type PairedClient, type Session
 import { restriction } from "./conversation";
 import { archived, instance, taskRoute, title, useLive, useWriteState, valid } from "./discovery";
 import type { Navigation } from "./Shell";
-import { Confirmation } from "./Surface";
+import { Confirmation, sheetPortal } from "./Surface";
 import { QueryState } from "./TaskList";
 import { refused, useTaskRead, useTaskReview } from "./taskReview";
 import { useView } from "./Workspace";
@@ -262,10 +262,10 @@ export function TaskControls({ client, lead, stale, details = true }: { details?
 			{pending && <p role="status">Waiting for the host…</p>}
 			{uncertain && !pending && <p role="alert">Receipt unconfirmed. Check task state before acting.</p>}
 			{error && <p role="alert">{error}</p>}
-			{confirm && confirm.client === client && action && confirm.key === data.key &&
+			{confirm && confirm.client === client && action && confirm.key === data.key && sheetPortal(
 				<Confirmation disabled={!enabled} title={labels[action] + "?"} confirmLabel={labels[action]} cancel={() => ask(undefined)} confirm={apply}>
 					{title(lead)} · {lead.id}. {effects[action]}
-				</Confirmation>}
+				</Confirmation>)}
 		</>}
 		{uncertain && <button disabled={!client || pending || state.loading && !state.verified} className="secondary"
 			onClick={() => { state.afterAttempt(); setUncertain(undefined); }}>Check task state</button>}

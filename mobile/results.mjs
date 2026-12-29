@@ -1,4 +1,4 @@
-import { drawer } from "./screen-space.mjs";
+import { drawer, reach } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { tapDuringRefresh } from "./refresh.mjs";
 import { reviewLayout } from "./review-layout.mjs";
@@ -218,6 +218,20 @@ export async function checkResults({ page, button, before, capture, back, cover,
 	await unfold();
 	await page.getByRole("region", { name: "Alongside" }).getByText(/Cedar Ridge/).waitFor();
 	await capture("results-expanded");
+	await back();
+	await page.setViewportSize({ width: 351, height: 758 });
+	await evidence.tap();
+	await button("Reading controls").tap();
+	await button("Reply in Chat").tap();
+	await button("Back to evidence").waitFor();
+	assert.equal(await detail.isVisible(), false);
+	await menuAction(accept);
+	await page.getByRole("dialog", { name: "Accept this Planning result?" }).waitFor();
+	await reach(button("Cancel"), confirm);
+	await button("Cancel").tap();
+	assert.equal(await page.evaluate(() => window.resultLab.writes.length), 0);
+	await back();
+	await page.getByText(/Cedar Ridge/).waitFor();
 	await back();
 	await cover();
 	await button(/Open returned response/).click();

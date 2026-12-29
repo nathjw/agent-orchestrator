@@ -53,6 +53,7 @@ export function changesHost(sessionId = "river-199") {
 		sessionStorage.setItem("observed", JSON.stringify(window.observed));
 		const task = tasks.find(t => t.id === sessionId);
 		Object.assign(task, { autoReviewEnabled: !sessionStorage.reviewOff, status: "idle", activity: { state: "idle" }, branch: "trail-filters",
+			taskLifecycle: "open", taskGroupId: undefined,
 			displayName: "Trail search filters", prs: prs.map(p => ({ number: p.number, url: p.url, state: "open", ci: "failing", review: "approved" })) });
 		const manifest = { sessionId, files, summary: { files: files.length, additions: 1500004, deletions: 3 }, truncated: true };
 		let body;
@@ -94,6 +95,8 @@ export function changesHost(sessionId = "river-199") {
 			messages: [{ kind: "message", role: "assistant", id: "response", sequence: 1, revision: 1,
 				text: (window.busy ? "The search matches the selected trail and season. ".repeat(50) + "\n\n" : "") +
 					"Both filters are in place. I opened the pull request and sent it for review. [Field report](ao://sessions/lab-0/river-200/artifacts/Field%20report.md)" }] };
+		else if (op === "getTaskWorkflow") body = { task: { taskId: sessionId, revision: 1, epoch: 1, lifecycle: task.taskLifecycle } };
+		else if (op === "getTaskCostLimit") body = { taskId: sessionId, revision: 1, reached: false, stopPending: false };
 		else if (op === "getTaskAutoMerge") body = { taskId: sessionId, enabled: false, revision: 0, owner: "task", state: "off", reason: "" };
 		else if (op === "setSessionAutoReview") {
 			sessionStorage.reviewOff = "1";
@@ -483,6 +486,19 @@ export async function checkChanges({ page, button, before, capture, back, cover,
 	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "setSessionAutoReview").length), 1);
 	// Only the foreground chat menu reads policy. Changes menus must leave it alone.
 	assert.equal(await page.evaluate(() => window.observed.filter(op => op === "listSessionConversationConfigOptions").length), 1);
+	await page.setViewportSize({ width: 351, height: 758 });
+	await button("More").tap();
+	await button("Reply in Chat").tap();
+	await editor.waitFor();
+	assert.equal(await diff.isVisible(), false);
+	await button("More").tap();
+	await button("Put on hold").tap();
+	await page.getByRole("dialog", { name: "Put on hold?" }).waitFor();
+	await reach(button("Cancel"), button("Put on hold"));
+	await button("Cancel").tap();
+	await editor.tap();
+	assert.ok(await editor.evaluate(el => el === document.activeElement));
+	assert.equal(await page.evaluate(() => window.observed.includes("applyTaskCommand")), false);
 	const allowed = ["getTaskCostLimit", "getTaskAutoMerge", "setSessionAutoReview", "getInbox", "listSessionArtifactVersions", "previewVersion", "listProjects", "listSessions", "listTaskGroups", "getSession", "listTaskAgents", "getSessionConversation", "getSessionMemoryContext",
 		"listSessionConversationConfigOptions",
 		"getProjectWorkQueue", "getTaskWorkflow", "listSessionPRs", "getPRStack", "getSessionWorkspaceManifest",

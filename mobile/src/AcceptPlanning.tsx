@@ -6,7 +6,7 @@ import type { Host } from "./hosts";
 import { instance, title, useLive, useWriteState } from "./discovery";
 import { acceptanceBlock, current, impact, inspectResults, readRun, references, reviewKey, runBlocked, teamKey, verifyFiles, type EvidenceCheck } from "./planning";
 import { readQueue } from "./queue";
-import { Sheet } from "./Surface";
+import { Sheet, sheetPortal } from "./Surface";
 import { refused, useTaskReview } from "./taskReview";
 import { limits, readBudget, readState, stopped } from "./TaskControls";
 import { useQueue } from "./useQueue";
@@ -130,7 +130,7 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 			<HeaderOptions more><button className="ghost" disabled={!enabled} onClick={() => client && show({ client, key })}>
 			<CircleCheck />{retry ? "Review acceptance again" : "Review acceptance"}</button></HeaderOptions>
 		</>}
-		{confirmation && <Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
+		{confirmation && sheetPortal(<Sheet small title="Accept this Planning result?" close={() => show(undefined)} actions={<>
 			<button className="secondary" onClick={() => show(undefined)}>{pending ? "Close" : "Cancel"}</button>
 			<button disabled={!enabled || changed} onClick={submit}>{pending ? "Checking…" : "Accept result"}</button>
 		</>}>
@@ -160,6 +160,6 @@ export function AcceptPlanning({ agents, teamBlocked, host, lead, task, checks, 
 						{ref.version && " · v" + ref.version}</small>)}
 				</div>)}
 			</section>}
-		</Sheet>}
+		</Sheet>)}
 	</>;
 }
