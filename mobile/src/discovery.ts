@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
 import { toSessionActivity, toSessionStatus } from "../../packages/product-ui/src/session-models";
 import { getAgentActivityView, getSessionStatusView } from "../../packages/product-ui/src/session-presentation";
-import { HostError, type PairedClient, type Session, type TaskCounts } from "./client";
+import { conversationPageLimit, HostError, type PairedClient, type Session, type TaskCounts } from "./client";
 import type { Detail } from "./Shell";
 
 const offline = () => () => {};
@@ -139,13 +139,13 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 			const pageController = new AbortController();
 			readingPage = { ...request, controller: pageController };
 			setPrepending(true);
-			setFailedPage(undefined);
 			try {
 				const prepend = await request.read(client, pageController.signal);
 				if (!active() || pageController.signal.aborted || previous === undefined) return;
 				const value = prepend(previous);
 				if (running) prefixes.push(prepend);
 				previous = value;
+				setFailedPage(undefined);
 				set(old => ({ ...old, value }));
 			} catch (cause) {
 				if (!active() || pageController.signal.aborted) return;
@@ -154,7 +154,7 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 					controller.abort();
 					set({ handle, project, key, error });
 					setPrepending(false);
-				} else if (error.failure === "LIMIT") {
+				} else if (conversationPageLimit(error)) {
 					// A response size limit says nothing about the live connection.
 					setFailedPage({ error, matches: request.matches });
 				} else set(old => ({ ...old, error, verifiedOn: undefined }));
@@ -185,10 +185,8 @@ export function useLive<T>(client: PairedClient | undefined, project: string, ke
 					previous = undefined;
 					if (readingPage) cancelPage();
 				}
-				// An older host may not support bounded conversation pages.
-				// Recheck only on explicit refresh or a new connection.
-				limited = error.failure === "LIMIT" &&
-					(error.operation === "getSessionConversation" || error.operation === "getReviewerConversation");
+				// An exhausted head read needs an explicit retry or a new connection.
+				limited = conversationPageLimit(error);
 				const retained = previous;
 				set(old => ({ handle, project, key, error, value: retained, synced: retained === undefined ? undefined : old.synced }));
 			} finally {

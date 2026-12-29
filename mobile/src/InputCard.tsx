@@ -1,6 +1,6 @@
 import { CircleHelp, ListChecks, ShieldQuestion } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { HostError, type Conversation, type PairedClient, type Session } from "./client";
+import { conversationPageLimit, HostError, type Conversation, type PairedClient, type Session } from "./client";
 import { reviewTarget } from "./reviewers";
 import { type ChatScope, acceptsMessages, activeTurn, chatWrite, checkDestination, identity, readPage, type Activity } from "./conversation";
 import { agent, instance, title } from "./discovery";
@@ -220,7 +220,10 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 			setReceipt("Host accepted your response. Refreshing…");
 			if (result) answers.update(key);
 		} catch (cause) {
-			if (cause instanceof HostError && (cause.unsupported || cause.status >= 400 && cause.status < 500 || cause.failure === "STALE")) {
+			if (!dispatched && conversationPageLimit(cause)) {
+				setReceipt(undefined);
+				report("Couldn’t verify this request. Refresh and review it again.");
+			} else if (cause instanceof HostError && (cause.unsupported || cause.status >= 400 && cause.status < 500 || cause.failure === "STALE")) {
 				setReceipt(undefined);
 				report(cause.unsupported ? "Host can’t resolve this request. Update AO or use Desktop." :
 					cause.status === 403 ? "Permission denied by host." : "Request changed or refused. Check the current conversation.");

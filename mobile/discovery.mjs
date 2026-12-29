@@ -48,7 +48,8 @@ const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
 	...((times || commands) && { locale: "en-AU" }),
-	...((process.argv.includes("--reviewers") || process.argv.includes("--feedback")) && { locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
+	...(["--reviewers", "--feedback", "--large-chat"].some(flag => process.argv.includes(flag)) &&
+		{ locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
 	const errors = [];
@@ -80,7 +81,7 @@ try {
 	}
 	if (commands) await page.addInitScript(commandHost);
 	const large = process.argv.includes("--large-chat");
-	if (large) await page.addInitScript(largeHost, process.argv.includes("--baseline"));
+	if (large) await page.addInitScript(largeHost);
 	const activity = mode === "--activity";
 	if (activity) await page.addInitScript(activityHost);
 	const chat = activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
