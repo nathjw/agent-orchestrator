@@ -420,7 +420,8 @@ def secondary(emulator):
                     tap(button())
                     text("Start the queue?" if running else "Stop the queue?")
                     tap(button())
-                    text("Queue start requested." if running else "Queue stop requested.")
+                    # Wait for the refreshed queue state in the view picker.
+                    text("Choose view · Work queue · " + ("Running" if running else "Stopped"))
                 else:
                     revision = api(phone, queue)["queue"]["revision"]
                     if running:
