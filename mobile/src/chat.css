@@ -12,6 +12,7 @@
 .byline strong, .byline .time-button { align-self: baseline; }
 .byline strong { font-weight: 500; }
 .byline small { font-size: inherit; }
+.byline .offscreen-writing { visibility: hidden; }
 .byline svg { width: 1rem; height: 1rem; }
 /* Use the bubble's padding and the space above it for the touch target. */
 .human .message-content { display: contents; }
@@ -302,3 +303,20 @@
 .full-reply .byline + h3 { margin-top: 0; }
 .full-reply .read-body, .full-reply > small { display: flex; justify-content: center; margin: .75rem auto; }
 .full-reply > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.chat-work, .compact-event { display: flex; align-items: center; gap: 9px; }
+.chat-work {
+	flex: none; width: min(100%, 50rem); min-height: 33px; margin-inline: auto;
+	padding: 2px clamp(17px, 4vw, 1.375rem) 5px;
+	font-size: .875rem; font-weight: 500; color: var(--blue);
+}
+.compact-event { min-height: 20px; color: var(--muted-foreground); font-size: .8125rem; }
+.compact-event svg { width: .9375rem; height: .9375rem; }
+/* On a short IME resize, let a long draft scroll before it crowds out
+   the reading pane. Keep the queue and the jump target in normal reach. */
+.chat:has(> .chat-work) { --work-height: max(33px, 1.27rem + 7px); }
+.chat:has(> .chat-work) > .reply { max-height: min(75%, 100% - 48px - var(--work-height)); }
+.chat:has(> .queued-replies):has(> .chat-work) > .reply { max-height: min(75%, 100% - 96px - var(--work-height)); }
+.short .chat:has(> .chat-work) > .reply textarea {
+	max-height: min(6rem + 24px, 40cqh, 100cqh - 112px - var(--work-height));
+}

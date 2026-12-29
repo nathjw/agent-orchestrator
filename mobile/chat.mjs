@@ -563,10 +563,14 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await pane.evaluate(el => { el.scrollTop = 0; });
 	const jump = button("Jump to latest");
 	await jump.waitFor();
+	const fallback = page.locator(".chat-work");
+	await fallback.getByText("Writing…").waitFor();
 	await reach(jump);
 	const latest = await jump.boundingBox();
-	assert.deepEqual(await pane.boundingBox(), reading);
-	assert.ok(latest.y >= reading.y && latest.y + latest.height <= reading.y + reading.height &&
+	const away = await pane.boundingBox();
+	assert.deepEqual(away, { ...reading, height: reading.height - 33 });
+	assert.equal((await fallback.boundingBox()).y, away.y + away.height);
+	assert.ok(latest.y >= reading.y && latest.y + latest.height <= away.y + away.height &&
 		reading.y + reading.height <= (await editor.boundingBox()).y);
 	const initial = await anchor();
 	await button("Earlier messages").click();
@@ -835,6 +839,9 @@ export async function checkQueued({ page, button, before, capture, back }) {
 	await capture("after-attachments");
 	await resize(351, 425, 1.4);
 	await reach(files, field, list, button("Steer"), button("Jump to latest"));
+	const working = await page.locator(".chat-work").boundingBox();
+	const queued = await page.locator(".queued-replies").boundingBox();
+	assert.ok(working.y >= queued.y + queued.height && working.y + working.height <= (await files.boundingBox()).y);
 	await resize(351, 758);
 	await button("Jump to latest").tap();
 	await list.tap();

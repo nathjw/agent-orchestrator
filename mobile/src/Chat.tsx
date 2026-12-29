@@ -7,7 +7,7 @@ import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
 import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
-import { ChevronUp, Quote, Square } from "lucide-react";
+import { ChevronUp, CircleCheck, Quote, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
@@ -31,6 +31,7 @@ import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
+import { compactLabel, compaction, currentWork, useWorkSignal, type InlineWork } from "./ChatWork";
 import "./chat.css";
 
 interface Props {
@@ -52,8 +53,8 @@ interface Props {
 	inputCard?: (activity: Activity, chat: Conversation) => ReactNode;
 }
 
-function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
-	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; inline?: InlineWork; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -78,7 +79,7 @@ function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, op
 			{!human && <div className="byline">
 				{assistant && <BotIcon />}<strong>{author}</strong>
 				{time}
-				{message.streaming && <small>Writing…</small>}
+				{inline?.id === message.id && <small ref={inline.observe} aria-hidden="true" className={inline.visible ? undefined : "offscreen-writing"}>Writing…</small>}
 				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
 						const selection = selected() || (e.detail ? picked.current : "");
@@ -261,6 +262,12 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 			if (!client.signal.aborted) client.invalidate();
 		}
 	}
+	const interruptPending = locked || posting;
+	const [manual, compactRequest] = useState<number>();
+	const activity = useMemo(() => enabled && !interruptPending && (!reviewer || reviewer.reviewId === chat.reviewId) &&
+		(reviewer || !chat.harness || chat.harness === row.harness) ? currentWork(chat, manual) : undefined,
+		[chat, enabled, interruptPending, manual, reviewer, row.harness]);
+	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
@@ -287,7 +294,6 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 	const name = reviewer?.name || agent(row);
 	const completedLead = !reviewer && !!row.projectId && row.kind === "worker" && !row.taskParentId && row.taskLifecycle === "completed";
 	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
-	const interruptPending = locked || posting;
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
@@ -296,10 +302,10 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
 	function entry(item: typeof rows[number]) {
-		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
+		if (Array.isArray(item)) return <Steps rows={item} inline={inline} scope={view} visit={visit}
 			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble inline={inline} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -333,6 +339,17 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		const feedback = steer && pullRequestEvent(item, visit);
 		if (feedback && !item.bodyRef) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
 		if (item.activityKind === "system" && !item.bodyRef) {
+			if (compaction(item)) {
+				const owner = turns.get(item.turnId ?? "");
+				if (owner?.rolledBack) return null;
+				const done = item.detail?.event === "compaction" && item.status === "completed" &&
+					!item.detail.error && item.detail.success !== false;
+				const failure = item.status === "failed" || item.detail?.error || item.detail?.success === false;
+				if (!done && !failure && item.status !== "cancelled") return null;
+				return <div className="compact-event" data-anchor={item.id} data-sequence={item.sequence}>
+					{done ? <><CircleCheck />Conversation compacted</> : failure ? "Compaction failed" : "Compaction cancelled"}
+				</div>;
+			}
 			const saved = readArtifactRef(item.detail);
 			const render = readRenderRef(item.detail);
 			const rendered = render?.artifact;
@@ -423,8 +440,9 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, ...props }: Props 
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
+		{signal}
 		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
-			controls={{ snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
+			controls={{ compactRequest, compacting: activity?.label === compactLabel, snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
 				interrupt: canInterrupt && <button className="ghost"
 					disabled={!enabled || waiting} onClick={() => client && ask({ turn: turn.id, provider: turn.providerTurnId, client })}>

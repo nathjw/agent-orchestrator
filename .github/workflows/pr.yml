@@ -111,6 +111,7 @@ jobs:
           node mobile/discovery.mjs --commands
           node mobile/discovery.mjs --times
           node mobile/discovery.mjs --steps
+          node mobile/discovery.mjs --activity
           node mobile/discovery.mjs --feedback
           node mobile/discovery.mjs --queued
           node mobile/adaptive.mjs

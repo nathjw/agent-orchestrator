@@ -65,6 +65,18 @@ export async function checkMenus({ page, button, before, capture, back }) {
 				assert.match(await first.innerText(), /River Atlas.*Linux lab/s);
 				assert.doesNotMatch(await first.innerText(), /Verified|https:/);
 			}
+			if (context === "task" && name === "Views") {
+				assert.equal(box.x, 10);
+				assert.equal(box.width, Math.min(352, width - 20));
+				const header = await page.locator("header").first().boundingBox();
+				assert.equal(box.y, header.y + header.height + 2);
+				assert.equal(offset, 7);
+				assert.equal(await dialog.getByRole("button", { name: "Chat", pressed: true }).count(), 1);
+				assert.ok(await dialog.getByRole("button", { name: "Team" }).getAttribute("aria-description"));
+			} else if (context === "task" && name === "More" || context === "tasks" && name === "Views" || context === "queue") {
+				if (width > 540) assert.deepEqual([box.x, box.y], [width - 362, 10]);
+				else assert.deepEqual([box.x, box.width, box.y + box.height], [0, width, height]);
+			}
 			if (name === "Views") assert.equal(await dialog.locator(".selected-mark").count(), 1);
 			const action = await first.evaluate(el => el.matches("button:enabled:not(.danger)"));
 			await focused(action ? first : close);

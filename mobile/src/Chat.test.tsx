@@ -1716,6 +1716,8 @@ it("keeps memory, AO operations, faults and visible provider thoughts in sequenc
 	add("system", "Report", { event: "artifact", artifact: { path: "map.html", name: "Map preview", url: "/api/v1/sessions/one/artifact-files/map.html" } });
 	add("reasoning", "Reasoning", { text: "Checking **the map**.", raw: "private" });
 	add("reasoning", "Reasoning", { text: "Reading notes." }, "running");
+	state.chat.turns = [running];
+	for (const step of state.chat.activities) step.turnId = running.id;
 	state.chat.messages.push(message(12, "Reasoning is part of my own prose."));
 	render(view(connect()));
 	fireEvent.click(await screen.findByText("5 steps"));
@@ -2496,6 +2498,7 @@ it.each(["lead", "general", "orchestrator"])("dispatches bodyless compaction onl
 	expect(calls[0].args).toEqual({ sessionId: "one", expectedConversationId: "main", expectedActiveBranchId: "main:root" });
 	expect(screen.getByRole("region", { name: "Conversation" })).not.toHaveTextContent("/compact");
 	expect(screen.getByText("Compacting conversation…")).toBeVisible();
+	signal("Compacting conversation…");
 	act(() => client.invalidate(progress));
 	await act(async () => calls[0].respond(202, { tokensAfter: 5 }));
 	expect(field).toHaveValue("");
@@ -2570,6 +2573,7 @@ it.each([
 	await waitFor(() => expect(calls).toHaveLength(1));
 	await act(async () => calls[0].respond(status, { code, message: "No history to summarise" }));
 	expect(await screen.findByText(reason)).toBeVisible();
+	signal();
 	expect(field).toHaveValue("/compact");
 	if (status === 504) {
 		act(() => client.close());
@@ -3076,4 +3080,109 @@ it.each(["Survey agent", undefined])("keeps the sender of an off-page projected 
 	expect(queue).toBeVisible();
 	expect(screen.queryByText("Steer through message 2")).toBeNull();
 	client.close();
+});
+
+const startedCompact: Conversation["activities"][number] = {
+	kind: "activity", activityKind: "system", id: "compact", turnId: running.id, sequence: 2, revision: 1,
+	createdAt: "", status: "running", summary: "Compacting conversation history", detail: { event: "compaction.started" },
+};
+
+function signal(label?: string) {
+	const line = document.querySelector(".chat-work");
+	expect(line?.textContent).toBe(label);
+	expect(document.querySelectorAll(".chat-lattice")).toHaveLength(label ? 1 : 0);
+	expect(screen.queryByText("Update · Running")).toBeNull();
+}
+
+it("reopens an automatic compact, settles in place and ignores an older start in a continuing turn", async () => {
+	const { state, client, app, view, connect } = await commandFixture({ controller: "busy", turns: [running],
+		latestSequence: 2, activities: [startedCompact] });
+	signal("Compacting conversation…");
+	const original = screen.getByTestId("lattice-loader");
+	const refresh = async () => {
+		const reads = state.limits.length;
+		act(() => client.invalidate(progress));
+		await waitFor(() => expect(state.limits.length).toBeGreaterThan(reads));
+	};
+	await refresh();
+	expect(screen.getByTestId("lattice-loader")).toBe(original);
+	state.chat.activities = [{ ...startedCompact, status: "completed", revision: 2, detail: { event: "compaction" } }];
+	await refresh();
+	expect(screen.getByText("Conversation compacted")).toBeVisible();
+	signal("Working…");
+	state.chat.activities = [startedCompact];
+	await refresh();
+	signal("Working…");
+	expect(screen.getAllByText("Conversation compacted")).toHaveLength(1);
+	state.chat.turns = [{ ...running, state: "completed" }];
+	await refresh();
+	signal();
+	state.chat.turns = [running];
+	await refresh();
+	signal();
+	state.chat.activeBranchId = "replacement";
+	await refresh();
+	signal("Compacting conversation…");
+	act(() => client.close());
+	app.rerender(view());
+	signal();
+	state.chat.turns = [];
+	state.chat.controller = "ready";
+	app.rerender(view(connect()));
+	await screen.findByRole("button", { name: "Send message" });
+	signal();
+});
+
+it.each(["failed", "cancelled"] as const)("never reports success for a %s automatic compact", async status => {
+	const { state, client } = await commandFixture({ controller: "busy", turns: [running],
+		latestSequence: 2, activities: [startedCompact] });
+	signal("Compacting conversation…");
+	state.chat.activities = [{ ...startedCompact, status, revision: 2 }];
+	state.chat.turns = [{ ...running, state: status === "cancelled" ? "interrupted" : "failed" }];
+	act(() => client.invalidate());
+	expect(await screen.findByText("Compaction " + status)).toBeVisible();
+	expect(screen.queryByText("Conversation compacted")).toBeNull();
+	signal();
+});
+
+it.each([true, false])("gives the pending request priority over live steps (approval %s)", async approval => {
+	const { state, connect, view } = pending(approval);
+	state.chat.activities.push({ ...startedCompact, sequence: 3 });
+	state.chat.latestSequence = 3;
+	render(view(connect()));
+	expect(await screen.findByText(approval ? "Permission needed" : "Answer needed")).toBeVisible();
+	expect(button(approval ? "Allow once" : "Choose answer")).toBeEnabled();
+	signal();
+});
+
+it("keeps quiet work and empty streams visible alongside queue actions and clears them on a gap", async () => {
+	const { state, connect, view } = fixture();
+	addQueue(state.chat);
+	state.chat.messages.push({ ...message(++state.chat.latestSequence, ""), streaming: true, turnId: running.id });
+	state.chat.activities = [{ ...startedCompact, turnId: "past" }];
+	const client = connect();
+	render(view(client));
+	await screen.findByText("Working…");
+	signal("Working…");
+	text("Next survey");
+	expect(button("Queue message")).toBeEnabled();
+	expect(button("Steer")).toBeEnabled();
+	fireEvent.click(button("More"));
+	expect(button("Interrupt response")).toBeEnabled();
+	act(() => client.loseContinuity());
+	signal();
+});
+
+it.each(["queued", "rolled back", "recovering", "interrupted", "waiting", "idle"])("has no activity line for %s evidence", async state => {
+	const { state: { chat }, view, connect } = fixture();
+	Object.assign(chat, {
+		controller: state === "recovering" ? "recovering" : "busy", latestSequence: 2,
+		turns: state === "idle" ? [] : [{ ...running, rolledBack: state === "rolled back",
+			state: state === "queued" || state === "interrupted" ? state : "running" }],
+		threadState: state === "waiting" ? { waitingOn: ["waiting_on_approval"] } : undefined,
+		activities: [startedCompact],
+	});
+	render(view(connect()));
+	expect(await screen.findByText(chat.messages[0].text)).toBeVisible();
+	signal();
 });

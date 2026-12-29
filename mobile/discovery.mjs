@@ -1,3 +1,4 @@
+import { activityHost, checkActivity } from "./activity.mjs";
 import { commandHost, checkCommands } from "./commands.mjs";
 import { reviewerHost, checkReviewers, checkReviewerActions } from "./reviewers.mjs";
 import { drawer } from "./screen-space.mjs";
@@ -76,7 +77,9 @@ try {
 	if (commands) await page.addInitScript(commandHost);
 	const large = process.argv.includes("--large-chat");
 	if (large) await page.addInitScript(largeHost, process.argv.includes("--baseline"));
-	const chat = large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
+	const activity = mode === "--activity";
+	if (activity) await page.addInitScript(activityHost);
+	const chat = activity || large || commands || times || steps || feedback || queued || screens || menus || navigation || budget || process.argv.includes("--chat");
 	const settings = process.argv.includes("--task-settings");
 	const team = settings || process.argv.includes("--team");
 	if (team || inbox) await page.addInitScript(teamHost);
@@ -368,6 +371,9 @@ try {
 		assert.deepEqual(errors, []);
 	} else if (large) {
 		await checkLarge({ page, button, before, capture, back });
+		assert.deepEqual(errors, []);
+	} else if (activity) {
+		await checkActivity({ page, button, before, capture, back });
 		assert.deepEqual(errors, []);
 	} else if (steps || times) {
 		await (times ? checkTimes : checkSteps)({ page, button, before, capture, back, device });

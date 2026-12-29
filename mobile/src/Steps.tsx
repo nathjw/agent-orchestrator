@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Activity as ActivityIcon, BookOpen, ChevronDown } from "../../frontend/src/renderer/components/app-icons";
-import { LatticeLoader } from "../../frontend/src/renderer/components/chat/LatticeLoader";
+import { type InlineWork, Working } from "./ChatWork";
 import { actionDetailLines, describeConversationActivity } from "../../frontend/src/renderer/components/chat/activity-action";
 import { caretNotation, stripAnsi } from "../../packages/shared/chat/ansi";
 import { commandOutputText, formatJson, normalizeToolCode, toolContentText, truncationNote } from "../../frontend/src/renderer/components/chat/activity-payload";
@@ -18,7 +18,6 @@ import { cadence, type Clock, type Stamp } from "./ChatTime";
 import { ReadBody } from "./ReplyReader";
 import { Markdown } from "./Markdown";
 import { useView, type Scope } from "./Workspace";
-import "../../frontend/src/renderer/components/chat/lattice.css";
 
 const states = { running: "Running", pending: "Pending", completed: "Completed", resolved: "Resolved",
 	failed: "Failed", recovered: "Recovered", cancelled: "Cancelled" };
@@ -190,19 +189,6 @@ export function useTimeline(chat: ThreadSnapshot, hidden: Set<string>, scope: Sc
 	return { rows, times, runs, save };
 }
 
-function Working() {
-	const ref = useRef<HTMLSpanElement>(null);
-	useEffect(() => {
-		if (typeof IntersectionObserver !== "function") return;
-		const observer = new IntersectionObserver(([entry]) => {
-			entry.target.classList.toggle("in-view", entry.isIntersecting);
-		});
-		observer.observe(ref.current!);
-		return () => observer.disconnect();
-	}, []);
-	return <span ref={ref} className="working"><LatticeLoader /></span>;
-}
-
 function title({ row, memory }: Step) {
 	const activity: ConversationActivity = row;
 	if (memory) return { Icon: BookOpen, label: memory };
@@ -296,15 +282,15 @@ function Disclosure({ scope, item, name, label, children }: {
 	</>;
 }
 
-type Props = { scope: Scope; visit: (href: string) => void };
-function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
+type Props = { inline?: InlineWork; scope: Scope; visit: (href: string) => void };
+function StepRow({ step, scope, visit, single, restore, onToggle, inline }: Props & {
 	step: Step; single?: boolean; restore: boolean; onToggle: (open: boolean) => void;
 }) {
 	const { row } = step;
 	const { Icon, label, action, ao } = useMemo(() => title(step), [step]);
 	const thinking = row.activityKind === "reasoning";
 	const d = row.detail;
-	const live = stepInProgress(row) && !d?.error && d?.success !== false;
+	const live = inline?.id === row.id ? inline : undefined;
 	const summary = thinking && (string(d?.text) || string(d?.reason));
 	const fields = parts(row, label).filter(field => !row.bodyRef || field.id !== "output");
 	const long = label.length > 80 || label.includes("\n");
@@ -323,8 +309,8 @@ function StepRow({ step, scope, visit, single, restore, onToggle }: Props & {
 		typeof d?.exitCode === "number" && d.exitCode !== 0;
 	const status = failed ? "Failed" : states[row.status];
 	const heading = <>
-		<Icon /><strong>{short}</strong>
-		{live && single && <Working />}
+		<Icon /><strong ref={single ? live?.observe : undefined}>{short}</strong>
+		{live?.visible && single && <Working />}
 		{!["Completed", "Resolved"].includes(status) && <small className={status === "Failed" ? "attention" : undefined}>
 			{status}{typeof d?.exitCode === "number" && d.exitCode !== 0 && " · Exit " + d.exitCode}
 		</small>}
@@ -395,17 +381,18 @@ export function Steps({ rows, runs, save, ...props }: Props & { rows: Step[] } &
 		return <div className="single-step"><StepRow single step={rows[0]} {...props} restore={expanded}
 			onToggle={next => save(setRun(runs, start, end, next))} /></div>;
 	}
-	const live = rows.findLast(({ row }) => stepInProgress(row));
+	const live = rows.find(({ row }) => row.id === props.inline?.id);
 	const recent = live ?? rows.findLast(step => step.row.activityKind !== "reasoning") ?? rows[0];
 	const summary = title(recent).label;
+	const indicator = live && summary && (expanded || live.row.activityKind === "reasoning") ? props.inline : undefined;
 	const recovered = rows.some(({ row }) => row.status === "recovered");
 	return <div className="step-group" data-start={first.id} data-start-sequence={first.sequence}>
 		<button data-anchor={expanded ? undefined : first.id} data-sequence={expanded ? undefined : first.sequence}
 			className="step-title" data-disclosure={first.id} aria-expanded={expanded} onClick={() => save(setRun(runs, start, end, !expanded))}>
-			{live ? <Working /> : <Layers />}
+			{indicator?.visible ? <Working /> : <Layers />}
 			<span>{rows.length} {rows.length === 1 ? "step" : "steps"}</span>{" "}
 			{recovered && <small className="attention">Recovered</small>}
-			<span className="step-summary">{summary}</span><ChevronDown />
+			<span ref={indicator?.observe} className="step-summary">{summary}</span><ChevronDown />
 		</button>
 		{expanded && rows.map(step => {
 			const seq = step.row.sequence;
