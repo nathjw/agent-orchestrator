@@ -3615,13 +3615,13 @@ func (m *Manager) ExitAgent(ctx context.Context, id domain.SessionID) (domain.Se
 }
 
 func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExited bool) (domain.SessionRecord, error) {
-	exited, _, err := m.exitAgentWithValidation(ctx, id, allowExited)
+	exited, _, err := m.exitAgentWithValidation(ctx, id, allowExited, nil)
 	return exited, err
 }
 
 // The second result distinguishes a failure to validate ownership under
 // the operation lease from a shutdown failure for a verified owner.
-func (m *Manager) exitAgentWithValidation(ctx context.Context, id domain.SessionID, allowExited bool) (domain.SessionRecord, bool, error) {
+func (m *Manager) exitAgentWithValidation(ctx context.Context, id domain.SessionID, allowExited bool, listed *domain.SessionRecord) (domain.SessionRecord, bool, error) {
 	if err := m.beginAgentOperation(ctx, id, agentOperationExit); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrAgentExitInProgress
@@ -3648,6 +3648,14 @@ func (m *Manager) exitAgentWithValidation(ctx context.Context, id domain.Session
 	}
 	if rec.IsTerminated {
 		return domain.SessionRecord{}, false, fmt.Errorf("exit agent %s: %w", id, ErrTerminated)
+	}
+	// Only a guarded group member may use a retained shutdown instead of
+	// exiting. Queue holds are projected on GetSession, not ListAllSessions.
+	if listed != nil && (listed.ExecutionBlocked() || rec.ExecutionBlocked() || listed.WorkQueueCancelled || rec.WorkQueueCancelled) {
+		if err := m.checkRetainedStop(ctx, *listed, rec); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		return rec, true, nil
 	}
 	if ExpectedAgentRevision(ctx) != "" && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		var release func()

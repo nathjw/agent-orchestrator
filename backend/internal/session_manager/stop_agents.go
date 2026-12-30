@@ -136,21 +136,20 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 			result := StopAgentResult{SessionID: rec.ID, AlreadyStopped: rec.IsTerminated || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil}
 			if !rec.IsTerminated {
 				stopCtx := ctx
-				if guarded && rec.ID != selection.SessionID && rec.Kind != domain.KindOrchestrator {
+				var member *domain.SessionRecord
+				if guarded && rec.ID != rootID && rec.Kind != domain.KindOrchestrator {
 					stopCtx = WithAgentRevision(ctx, AgentRevision(rec))
+					member = &rec
 				}
 				var validated bool
-				if guarded && (rec.TaskAgentArchived || rec.TaskLifecycle == domain.TaskOnHold || rec.TaskLifecycle == domain.TaskCompleted) {
-					result.Err = m.checkRetainedStop(ctx, rec)
-					validated = result.Err == nil
-				} else if guarded && ExpectedAgentRevision(stopCtx) == "" {
+				if guarded && ExpectedAgentRevision(stopCtx) == "" {
 					// Missing runtime identity must not disable the lease check.
 					result.Err = domain.ErrTaskChanged
 				} else {
 					// The list can predate another stop. A restart needs proof
 					// that this call stopped the selected running generation.
 					single := guarded && selection.Scope == "agent"
-					_, validated, result.Err = m.exitAgentWithValidation(stopCtx, rec.ID, !single)
+					_, validated, result.Err = m.exitAgentWithValidation(stopCtx, rec.ID, !single, member)
 					if single && errors.Is(result.Err, ErrAgentExited) {
 						result.AlreadyStopped, result.Err = true, nil
 					}
@@ -181,27 +180,75 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 	return results, nil
 }
 
-// A hold, completion or member archive retains the exited generation. Verify
-// that it is still settled without trying to exit a blocked or reopened task.
-func (m *Manager) checkRetainedStop(ctx context.Context, listed domain.SessionRecord) error {
+// Called under the agent lease. An execution fence alone is not evidence
+// that the retained generation finished shutting down.
+func (m *Manager) checkRetainedStop(ctx context.Context, listed, current domain.SessionRecord) error {
 	settled := func(r domain.SessionRecord) bool {
 		return !r.IsTerminated && r.Activity.State == domain.ActivityExited && r.HibernatedAt == nil &&
 			!r.TaskAgentStopPending && r.TaskOperationID == "" && !r.ProvisionState.IsProvisioning()
 	}
-	revision := AgentRevision(listed)
-	if revision == "" || !settled(listed) {
+	if !settled(listed) || !settled(current) || ExpectedAgentRevision(ctx) == "" || AgentRevision(current) != ExpectedAgentRevision(ctx) ||
+		current.TaskLifecycle != listed.TaskLifecycle || current.TaskAgentArchived != listed.TaskAgentArchived ||
+		current.TaskAgentLocked != listed.TaskAgentLocked || current.TaskCostLimitReached != listed.TaskCostLimitReached ||
+		listed.WorkQueueHeld && !current.WorkQueueHeld || listed.WorkQueueCancelled && !current.WorkQueueCancelled {
 		return domain.ErrTaskChanged
 	}
-	if err := m.beginAgentOperation(ctx, listed.ID, agentOperationExit); err != nil {
-		return err
+	switch current.TaskLifecycle {
+	case "", domain.TaskOpen, domain.TaskOnHold, domain.TaskCompleted, domain.TaskArchived:
+	default:
+		return domain.ErrTaskChanged
 	}
-	defer m.endAgentOperation(listed.ID, agentOperationExit)
-	current, err := m.getRecord(ctx, listed.ID)
+	lead := current.ID
+	if current.TaskParentID != "" {
+		lead = current.TaskParentID
+	}
+	if current.TaskCostLimitReached {
+		store, ok := m.store.(interface {
+			ShutdownBudget(context.Context, domain.SessionID) (domain.TaskCostLimit, error)
+		})
+		if !ok {
+			return domain.ErrTaskChanged
+		}
+		budget, err := store.ShutdownBudget(ctx, lead)
+		if err != nil {
+			return err
+		}
+		if budget.TaskID != lead || budget.StopPending || budget.GroupStopID != "" ||
+			!(budget.Reached || budget.GroupReached || budget.GroupResumeRequired) {
+			return domain.ErrTaskChanged
+		}
+	}
+	if current.WorkQueueHeld || current.WorkQueueCancelled {
+		return m.checkQueueStop(ctx, current, lead)
+	}
+	return nil
+}
+
+func (m *Manager) checkQueueStop(ctx context.Context, current domain.SessionRecord, lead domain.SessionID) error {
+	store, ok := m.store.(interface {
+		WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error)
+		GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error)
+	})
+	if !ok || !current.WorkQueueOwned {
+		return domain.ErrTaskChanged
+	}
+	item, found, err := store.WorkQueueItemForSession(ctx, current.ID)
 	if err != nil {
 		return err
 	}
-	if !settled(current) || current.TaskLifecycle != listed.TaskLifecycle ||
-		current.TaskAgentArchived != listed.TaskAgentArchived || AgentRevision(current) != revision {
+	if !found || item.ID == "" || item.ProjectID != current.ProjectID || item.LeadSessionID != lead {
+		return domain.ErrTaskChanged
+	}
+	if item.CancelRequested && item.State == "completed" && item.Phase == "completed" && item.Outcome == "cancelled" {
+		return nil
+	}
+	// A pause captures only previously active controllers, but Stopped
+	// confirms the entire team, including members that were already idle.
+	pause, found, err := store.GetWorkQueuePause(ctx, item.ID)
+	if err != nil {
+		return err
+	}
+	if !found || !pause.Stopped || current.WorkQueueCancelled || item.CancelRequested && !pause.Cancelled {
 		return domain.ErrTaskChanged
 	}
 	return nil

@@ -557,3 +557,167 @@ func TestStopAgentsGuardedProjectRetainedTeam(t *testing.T) {
 		})
 	}
 }
+
+type retainedTeamStore struct {
+	*taskAgentTestStore
+	budget domain.TaskCostLimit
+	item   domain.WorkQueueItem
+	pause  domain.WorkQueuePause
+}
+
+func (s *retainedTeamStore) ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	// SQLite projects queue ownership and holds only on the individual read.
+	rows, err := s.fakeStore.ListAllSessions(ctx)
+	for i := range rows {
+		rows[i].WorkQueueOwned, rows[i].WorkQueueHeld, rows[i].WorkQueueCancelled = false, false, false
+	}
+	return rows, err
+}
+
+func (s *retainedTeamStore) ShutdownBudget(_ context.Context, id domain.SessionID) (domain.TaskCostLimit, error) {
+	if id != "lead" {
+		return domain.TaskCostLimit{}, ErrNotFound
+	}
+	return s.budget, nil
+}
+
+func (s *retainedTeamStore) WorkQueueItemForSession(context.Context, domain.SessionID) (domain.WorkQueueItem, bool, error) {
+	return s.item, s.item.ID != "", nil
+}
+
+func (s *retainedTeamStore) GetWorkQueuePause(_ context.Context, id string) (domain.WorkQueuePause, bool, error) {
+	return s.pause, id == "item" && s.pause.Generation != 0, nil
+}
+
+func TestStopAgentsGuardedProjectRetainedShutdownProof(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   string
+		change func(*retainedTeamStore)
+	}{
+		{"archived task", "archive", nil},
+		{"locked member", "lock", nil},
+		{"pending lock", "lock", func(s *retainedTeamStore) {
+			r := s.sessions["child"]
+			r.TaskAgentStopPending = true
+			s.sessions[r.ID] = r
+		}},
+		{"unlocked", "lock", func(s *retainedTeamStore) {
+			r := s.sessions["child"]
+			r.TaskAgentLocked = false
+			s.sessions[r.ID] = r
+		}},
+		{"budget", "budget", nil},
+		{"budget pending", "budget", func(s *retainedTeamStore) { s.budget.StopPending = true }},
+		{"budget released", "budget", func(s *retainedTeamStore) { s.budget.Reached = false }},
+		{"shared budget", "group", nil},
+		{"shared budget pending", "group", func(s *retainedTeamStore) { s.budget.GroupStopID = "pending" }},
+		{"queue stopped", "queue", nil},
+		{"queue pending", "queue", func(s *retainedTeamStore) { s.pause.Stopped = false }},
+		{"queue missing receipt", "queue", func(s *retainedTeamStore) { s.pause = domain.WorkQueuePause{} }},
+		{"queue changed owner", "queue", func(s *retainedTeamStore) { s.item.LeadSessionID = "other" }},
+		{"queue cancelled", "cancel", nil},
+		{"queue cancellation pending", "cancel", func(s *retainedTeamStore) {
+			s.item.State = "in_progress"
+			s.item.Phase = "stopping"
+			s.item.Outcome = ""
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := stopFixture(t)
+			store := &retainedTeamStore{taskAgentTestStore: &taskAgentTestStore{st}}
+			m.store = store
+			lead, child := st.sessions["lead"], st.sessions["child"]
+			lead.TaskLifecycle, child.TaskLifecycle = domain.TaskOpen, domain.TaskOpen
+			lead.Activity.State, child.Activity.State = domain.ActivityExited, domain.ActivityExited
+			rt.aliveByHandle["lead"], rt.aliveByHandle["child"] = false, false
+			want := []string{"orch"}
+			switch tc.kind {
+			case "archive":
+				lead.TaskLifecycle, child.TaskLifecycle = domain.TaskArchived, domain.TaskArchived
+				lead.IsTerminated = true
+			case "lock":
+				lead.Activity.State = domain.ActivityActive
+				rt.aliveByHandle["lead"] = true
+				want = append(want, "lead")
+				child.TaskAgentLocked = true
+			case "budget", "group":
+				lead.TaskCostLimitReached, child.TaskCostLimitReached = true, true
+				store.budget = domain.TaskCostLimit{TaskID: lead.ID, Reached: tc.kind == "budget", GroupReached: tc.kind == "group"}
+			case "queue", "cancel":
+				lead.WorkQueueOwned, child.WorkQueueOwned = true, true
+				lead.WorkQueueHeld, child.WorkQueueHeld = true, true
+				store.item = domain.WorkQueueItem{ID: "item", ProjectID: lead.ProjectID, LeadSessionID: lead.ID, State: "in_progress", Phase: "paused"}
+				store.pause = domain.WorkQueuePause{Generation: 2, Stopped: true}
+				if tc.kind == "cancel" {
+					lead.WorkQueueCancelled = true
+					store.item.CancelRequested = true
+					store.item.State, store.item.Phase, store.item.Outcome = "completed", "completed", "cancelled"
+					store.pause = domain.WorkQueuePause{}
+				}
+			}
+			st.sessions["lead"], st.sessions["child"] = lead, child
+			rt.onDestroy = func(_ int, h ports.RuntimeHandle) {
+				if h.ID == "orch" && tc.change != nil {
+					tc.change(store)
+				}
+			}
+			ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["orch"]))
+			results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+			if err != nil || len(results) != 3 || results[0].Err != nil || !reflect.DeepEqual(rt.destroyedIDs, want) {
+				t.Fatalf("results=%+v err=%v destroyed=%v", results, err, rt.destroyedIDs)
+			}
+			for _, r := range results[1:] {
+				active := tc.kind == "lock" && r.SessionID == "lead"
+				if r.AlreadyStopped == active || (r.Err != nil) != (tc.change != nil && !active) {
+					t.Errorf("unexpected stop: %+v", r)
+				}
+			}
+		})
+	}
+}
+
+func TestStopAgentsGuardedProjectSQLiteBudgetReceipt(t *testing.T) {
+	m, st, chat, ids, _ := archiveChatFixture(t)
+	ctx := t.Context()
+	orch, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindOrchestrator, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := int64(0)
+	budget, err := st.SetTaskCostLimit(ctx, ids[0], &zero)
+	if err != nil || !budget.StopPending {
+		t.Fatal(budget, err)
+	}
+	stops, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: ids[0]})
+	if err != nil || len(stops) != 2 {
+		t.Fatal(stops, err)
+	}
+	for _, stop := range stops {
+		if stop.Err != nil || chat.HasLiveChatController(stop.SessionID) {
+			t.Fatal(stop)
+		}
+	}
+	// The real Chat sessions have exited, but the budget stop still needs
+	// its durable acknowledgement before a project stop can trust it.
+	for _, confirmed := range []bool{false, true} {
+		if confirmed {
+			if err := st.ConfirmTaskCostStop(ctx, budget); err != nil {
+				t.Fatal(err)
+			}
+		}
+		current, err := m.getRecord(ctx, orch.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		results, err := m.StopAgents(WithAgentRevision(ctx, AgentRevision(current)), StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+		if err != nil || len(results) != 3 || results[0].Err != nil {
+			t.Fatalf("project: %+v %v", results, err)
+		}
+		for _, row := range results[1:] {
+			if !row.AlreadyStopped || (row.Err == nil) != confirmed {
+				t.Fatalf("confirmed=%t row=%+v", confirmed, row)
+			}
+		}
+	}
+}
