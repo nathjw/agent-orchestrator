@@ -255,10 +255,10 @@ async function continuity({ page, button, field, draft, send, resize, capture })
 	await button("Read the field report").tap();
 	const companion = page.locator(".companion");
 	await companion.getByText(/Revision 3 · Northern track/).waitFor();
-	await button("Reading controls").click();
-	await companion.getByRole("combobox", { name: "Saved version" }).selectOption("2");
+	await button("File actions").click();
+	await button(/^Saved versions/).click();
+	await button(/^v2 /).click();
 	await companion.getByText(/Revision 2 · Northern track/).waitFor();
-	await button("Reading controls").click();
 	await field.focus();
 	await field.press("Control+Home");
 	for (let i = 0; i < 5; i++) await field.press("ArrowRight");

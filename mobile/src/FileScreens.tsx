@@ -1,16 +1,17 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useRef } from "react";
 import { CompanionChat } from "./Chat";
 import { HeaderOptions } from "./Header";
-import { FileTextIcon, MoreHorizontalIcon } from "../../packages/product-ui/src/icons";
+import { FileTextIcon } from "../../packages/product-ui/src/icons";
 import type { components } from "../../frontend/src/api/schema";
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import type { PairedClient, Session } from "./client";
 import { instance } from "./discovery";
-import { ArtifactLinks, Evidence, PreviewContents, sizeLabel, type Artifact } from "./Evidence";
+import { ArtifactLinks, Evidence, sizeLabel, type Artifact } from "./Evidence";
 import type { Host } from "./hosts";
 import { Companion, type Navigation } from "./Shell";
 import { QueryState } from "./TaskList";
 import { DeliveryCard, PlanningResults, type PlanQuery } from "./PlanningResults";
+import { MarkdownReader } from "./MarkdownReader";
 import { Sheet } from "./Surface";
 import { useView } from "./Workspace";
 
@@ -130,7 +131,6 @@ export function WorkflowFiles({ row, run }: Pick<Props, "row"> & { run: componen
 	const project = row.projectId ?? "";
 	const scope = { project, instance: instance(row), form: "workflow-files" };
 	const [key, inspect] = useView<string | undefined>(scope, "document", undefined);
-	const [tools, showTools] = useState(false);
 	const docs = run?.steps.flatMap(step => (["candidate", "previous", "plan"] as const).flatMap(field => {
 		const doc = step[field];
 		return doc ? [{ ...doc, title: step.name + " · " + field,
@@ -142,19 +142,14 @@ export function WorkflowFiles({ row, run }: Pick<Props, "row"> & { run: componen
 		{docs.map((doc, i) => <button className="secondary" key={i} onClick={() => inspect(doc.id)}>
 			<FileTextIcon />{doc.title} · {doc.version}</button>)}
 		<WorkflowLinks refs={run?.steps.flatMap(step => step.presented ?? [])} />
-		{key && <Sheet title={selected?.title || "Workflow document"} subtitle={selected?.version}
-			close={() => { inspect(undefined); showTools(false); }}
-			tools={selected && <button className="ghost" aria-label="Reading controls" aria-expanded={tools}
-				onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button>}>
-			<div className="reader">
-				{selected ? <>
-					{run?.truncated && <p role="alert">Partial evidence. Check Desktop before deciding.</p>}
-					<WorkflowLinks text={selected.content} />
-					<PreviewContents scope={{ ...scope, version: key }} name={selected.title} markdown tools={tools}
-						content={{ kind: "text", text: selected.content, truncated: false }} />
-				</> : <p role="status">This workflow version is unavailable.</p>}
-			</div>
-		</Sheet>}
+		{key && (selected ? <MarkdownReader name={selected.title} scope={{ ...scope, version: key }}
+			close={() => inspect(undefined)} content={{ kind: "text", text: selected.content, truncated: false }}
+			status={selected.version} details={<><bdi>{selected.title}</bdi><small>{selected.version} · {sizeLabel(new TextEncoder().encode(selected.content).byteLength)}</small>
+				<WorkflowLinks text={selected.content} /></>}>
+			{run?.truncated && <p role="alert">Partial evidence. Check Desktop before deciding.</p>}
+		</MarkdownReader> : <Sheet title="Workflow document" close={() => inspect(undefined)}>
+			<p role="status">This workflow version is unavailable.</p>
+		</Sheet>)}
 	</>;
 }
 

@@ -22,7 +22,7 @@ export async function readerLayout({ page, before, capture }, name, region) {
 				}
 				if (node.matches("dialog:modal")) break;
 			}
-			const first = el.querySelector(".hunk, article h3");
+			const first = el.querySelector(".hunk, article h1, article h3");
 			const row = first.getBoundingClientRect();
 			return { width: right - left, height: bottom - top, first: row.top,
 				visible: [left + 2, right - 2].every(x => [top + 2, bottom - 2].every(y =>

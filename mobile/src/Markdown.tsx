@@ -1,5 +1,5 @@
 import { Marked, marked, type MarkedToken, type Token } from "marked";
-import { memo, type ReactNode } from "react";
+import { createElement, memo, type ReactNode } from "react";
 
 const nodeLimit = 12000;
 
@@ -44,12 +44,23 @@ function withinLimits(text: string, remaining: number) {
 // in source order. Both the sparse-table estimate and actual nodes use the
 // remaining allowance. Never share a mutable budget across React renders.
 export function createMarkdownRenderer(open?: (href: string) => void, explicit = false) {
+	return boundedRenderer(open, explicit, false);
+}
+
+// Files use the same limits and allowlist, with semantic headings, scroll
+// targets and no destination handler. Keep chat and excerpts unchanged.
+export const FileMarkdown = memo(function FileMarkdown({ text }: { text: string }) {
+	if (!text) return <p>Empty file</p>;
+	return boundedRenderer(undefined, false, true)(text);
+});
+
+function boundedRenderer(open: ((href: string) => void) | undefined, explicit: boolean, file: boolean) {
 	let remaining = nodeLimit;
 	function charge(count: number) {
 		remaining -= count;
 		if (remaining < 0) throw new RangeError();
 	}
-	function render(tokens: Token[]): ReactNode {
+	function render(tokens: Token[], listAnchor?: string, root = false): ReactNode[] {
 		charge(tokens.length);
 		return tokens.map((raw, i) => {
 			const token = raw as MarkedToken;
@@ -59,22 +70,24 @@ export function createMarkdownRenderer(open?: (href: string) => void, explicit =
 				case "hr": return <hr key={i} />;
 				case "br": return <br key={i} />;
 				case "paragraph": return <p key={i}>{children()}</p>;
-				case "heading": return <h3 key={i}>{children()}</h3>;
+				case "heading": return file ? createElement("h" + token.depth, { key: i }, children()) : <h3 key={i}>{children()}</h3>;
 				case "blockquote": return <blockquote key={i}>{children()}</blockquote>;
 				case "codespan": return <code key={i}>{token.text}</code>;
-				case "code": return <pre tabIndex={open ? 0 : undefined} key={i}><code>{token.text}</code></pre>;
+				case "code": return <pre tabIndex={open || file ? 0 : undefined} key={i}><code>{token.text}</code></pre>;
 				case "strong": return <strong key={i}>{children()}</strong>;
 				case "em": return <em key={i}>{children()}</em>;
 				case "del": return <del key={i}>{children()}</del>;
 				case "list": {
 					const List = token.ordered ? "ol" : "ul";
-					return <List key={i} start={token.start || undefined}>{render(token.items)}</List>;
+					return <List key={i} start={token.start || undefined}>{render(token.items, root ? "line-" + i : undefined)}</List>;
 				}
-				case "list_item": return <li key={i}>{token.task && (token.checked ? "☑ " : "☐ ")}{children()}</li>;
+				case "list_item": return <li key={i} data-anchor={listAnchor && listAnchor + "-" + i}>
+					{token.task && (token.checked ? "☑ " : "☐ ")}{children()}
+				</li>;
 				case "table": {
 					// Each row and cell creates an element even without inline tokens.
 					charge((1 + token.rows.length) * (1 + token.header.length));
-					return <div key={i} className="table-scroll" tabIndex={open ? 0 : undefined}><table>
+					return <div key={i} className="table-scroll" tabIndex={open || file ? 0 : undefined}><table>
 						<thead><tr>{token.header.map((c, j) => <th key={j}>{render(c.tokens)}</th>)}</tr></thead>
 						<tbody>{token.rows.map((row, j) => <tr key={j}>{row.map((c, k) =>
 							<td key={k}>{render(c.tokens)}</td>)}</tr>)}</tbody>
@@ -95,8 +108,15 @@ export function createMarkdownRenderer(open?: (href: string) => void, explicit =
 	}
 	return (text: string) => {
 		// Keep pathological markup selectable without building a huge element tree.
-		if (withinLimits(text, remaining)) {
-			try { return render(open ? marked.lexer(text) : excerptMarkdown.lexer(text)); } catch { /* literal fallback */ }
+		if (withinLimits(text, remaining) && (!file || text.split("**", 1001).length <= 1000)) {
+			try {
+				const tokens = open || file ? marked.lexer(text) : excerptMarkdown.lexer(text);
+				if (!file) return render(tokens);
+				// Keep the ordered anchor set flat. Long lists reflow item by item.
+				charge(tokens.length);
+				return render(tokens, undefined, true).map((node, i) => node != null &&
+					<div data-anchor={tokens[i].type === "list" ? undefined : "line-" + i} key={i}>{node}</div>);
+			} catch { /* literal fallback */ }
 		}
 		return <p className="literal">{text}</p>;
 	};

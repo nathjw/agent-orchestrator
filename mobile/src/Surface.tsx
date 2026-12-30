@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { ArrowLeft } from "lucide-react";
 import { XIcon } from "../../packages/product-ui/src/icons";
 import { useLeaveGuard } from "./Workspace";
@@ -50,8 +50,9 @@ interface SheetProps {
 	dirty?: boolean;
 	discard?: () => void;
 	small?: boolean;
-	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "files";
+	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "files" | "markdown";
 	titlePane?: CSSProperties;
+	anchorBar?: RefObject<HTMLElement | null>;
 	pending?: boolean;
 	dismissDisabled?: boolean;
 	done?: boolean;
@@ -65,11 +66,12 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, anchorBar, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
 	const navigation = panel === "drawer" || panel === "options" || panel === "files";
+	const header = !navigation && panel !== "markdown";
 	const [confirm, setConfirm] = useState(false);
 	const { safe, drawerSafe } = useWindow();
 	const guard = useLeaveGuard();
@@ -110,11 +112,29 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		// Reveal the focused row once the header portal is ready and after pane changes.
 		if (titlePane && !pending) ref.current?.querySelector<HTMLElement>(":focus")?.scrollIntoView?.({ block: "nearest" });
 	}, [pending, titlePane]);
+	useLayoutEffect(() => {
+		const target = anchorBar?.current;
+		if (!target) return;
+		const dialog = ref.current!;
+		const position = () => {
+			const bar = target.getBoundingClientRect();
+			const box = dialog.getBoundingClientRect();
+			dialog.style.setProperty("--menu-top", Math.min(bar.bottom - box.top - 2, box.height / 3) + "px");
+			// An asymmetric hinge can put the bar wholly outside the safe dialog.
+			const right = bar.right <= box.left ? 8 : Math.max(8, box.right - bar.right + 8);
+			dialog.style.setProperty("--menu-right", right + "px");
+		};
+		position();
+		const observer = typeof ResizeObserver === "function" ? new ResizeObserver(position) : undefined;
+		observer?.observe(target);
+		observer?.observe(dialog);
+		return () => observer?.disconnect();
+	}, [anchorBar, safe]);
 	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
 	const dialog = <dialog ref={ref} data-title-menu={titlePane && ""}
-		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={navigation ? title : undefined}
-		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
-		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
+		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={header ? undefined : title}
+		aria-labelledby={header ? titleId : undefined} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
+		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "") + (anchorBar ? " anchored" : "")}
 		onKeyDown={event => {
 			if (panel !== "drawer" || event.key !== "Tab") return;
 			const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
@@ -126,7 +146,7 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 		onClick={event => { if (event.target === event.currentTarget) dismiss(); }}
 		onCancel={e => { e.preventDefault(); e.stopPropagation(); dismiss(); }}>
 		<div className="sheet-content">
-			{!navigation && <div className={subtitle ? "bar file-heading" : "bar"}>
+			{header && <div className={subtitle ? "bar file-heading" : "bar"}>
 				{(panel === "editor" || panel === "media" || panel === "reply-reader") && exit}
 				<h2 tabIndex={-1} id={titleId} aria-label={panel === "editor" ? title : undefined}>{subtitle ? <><bdi>{title}</bdi><small id={titleId + "-state"}>{subtitle}</small></> : title}</h2>
 				{tools}

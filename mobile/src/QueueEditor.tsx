@@ -113,7 +113,7 @@ function PhoneCopy({ address, scope, close, lane, deleted }: Pick<Props, "addres
 			{title && <label>Title<input readOnly value={title} /></label>}
 			<DraftField label="Brief" scope={scope} readOnly />
 			{files.map(file => local(file) ?
-				<button key={file.id} className="secondary" onClick={() => open({ ...address, file: file.id, name: file.name })}>
+				<button key={file.id} className="secondary" onClick={() => open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType })}>
 					Preview {file.name} · {sizeLabel(file.bytes)}</button> :
 				<small key={file.path}>{file.name} · {sizeLabel(file.bytes)} · {deleted ? "Original host file unavailable" : "Host file · Check on Desktop"}</small>)}
 		</section>
@@ -453,7 +453,7 @@ function Editor({ host, address, latest, lane, stale, reviewOnOpen, close, saved
 			</>}>
 			<WorkSummary review={review} host={host} attachments={
 				<AttachmentRows files={review.brief.files} disabled={busy} preview={file =>
-					local(file) ? open({ ...address, file: file.id, name: file.name }) : openSaved(file)} />
+					local(file) ? open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : openSaved(file)} />
 			}>
 				{busy && <small role="status">Checking with host…</small>}
 				{!busy && (error || unavailable) && <p role="alert" ref={warning}>

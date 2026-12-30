@@ -538,8 +538,9 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await button("Read the field report").tap();
 	const companion = page.locator(".companion");
 	await companion.getByText(/Revision 3/).waitFor();
-	await button("Reading controls").click();
-	await companion.getByRole("combobox").selectOption("2");
+	await button("File actions").click();
+	await button(/^Saved versions/).click();
+	await button(/^v2 /).click();
 	await companion.getByText(/Revision 2/).waitFor();
 	await editor.focus();
 	await cover();

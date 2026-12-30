@@ -158,7 +158,7 @@ export function AttachmentList({ files, address, preview, saved, change, disable
 	disabled: boolean; checking: boolean; expired: boolean; pending: boolean; status: (value: boolean) => void; allowPick?: boolean; stack?: boolean;
 }) {
 	const { pick, error, cancel } = usePicker(address, files, change, status);
-	const rows = <AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name }) : saved?.(file)}
+	const rows = <AttachmentRows files={files} preview={file => local(file) ? preview({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType }) : saved?.(file)}
 		disabled={disabled || pending} checking={checking} expired={expired} remove={file => {
 			change(files.filter(f => f !== file));
 			dispose(address, [file]);
@@ -503,7 +503,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		{quote && <div className="row quoted"><blockquote>{quote.text}</blockquote>
 			<button className="ghost" disabled={sending} aria-label="Remove quote" onClick={controls?.removeQuote}><XIcon /></button></div>}
 		<AttachmentRows files={files} preview={file => {
-			if (local(file)) open({ ...address, file: file.id, name: file.name });
+			if (local(file)) open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType });
 		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={opening?.locked ? undefined : file => {
 			change(files.filter(f => f !== file));
 			dispose(address, [file]);

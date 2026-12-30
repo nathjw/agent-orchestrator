@@ -1,11 +1,125 @@
-import { drawer } from "./screen-space.mjs";
+import { drawer, reach } from "./screen-space.mjs";
 import { readerLayout } from "./reader-layout.mjs";
 import assert from "node:assert/strict";
+
+async function markdownPane({ page, button, before, capture, back, metrics }) {
+	const link = button("Read the field report");
+	const sizes = [[351, 758], [692, 716]];
+	for (const [width, height] of sizes) {
+		await page.setViewportSize({ width, height });
+		await metrics(false);
+		await link.tap();
+		await page.getByRole("heading", { name: "Creek crossings", exact: true }).waitFor();
+		await metrics(false);
+		const shot = state => capture([before ? "before" : "after", state, width].join("-"));
+		if (!before) {
+			const title = page.getByRole("heading", { name: "northern-footbridge-survey-notes.md" });
+			assert.ok(await title.evaluate(el => {
+				const stem = el.querySelector("bdi");
+				return document.activeElement === el && stem.scrollWidth > stem.clientWidth &&
+					el.scrollWidth <= el.clientWidth && el.lastChild.textContent === ".md";
+			}));
+		}
+		await shot("pane");
+		await button(before ? "Reading controls" : "File actions").tap();
+		await shot("actions");
+		if (before) {
+			await back();
+			continue;
+		}
+		const reader = page.getByRole("region", { name: "File contents" });
+		const bar = page.locator(".markdown-heading");
+		const controls = async () => {
+			assert.equal(await bar.count(), 1);
+			assert.equal(await bar.getByRole("button").count(), 3);
+			assert.equal(await page.locator(".reader-tools").count(), 0);
+			assert.ok((await bar.boundingBox()).height <= 54);
+			assert.ok(await bar.locator("button").evaluateAll(rows => rows.every(el => el.offsetWidth >= 48 && el.offsetHeight >= 48)));
+		};
+		assert.equal(await button("Copy").evaluate(el => el === document.activeElement), true);
+		await button(/^Saved versions.*v3.*Latest/).tap();
+		await shot("versions");
+		assert.equal(await button(/^v3 /).getAttribute("aria-pressed"), "true");
+		await back();
+		await button("File details").tap();
+		await page.getByText(/lab-0 .* river-200 .* reports\/northern-footbridge-survey-notes.md/).waitFor();
+		await back();
+		await back();
+		assert.ok(await button("File actions").evaluate(el => el === document.activeElement));
+		await controls();
+		await page.keyboard.press("Shift+Tab");
+		assert.ok(await button("Expand document").evaluate(el => el === document.activeElement));
+		await page.keyboard.press("Tab");
+		assert.ok(await button("File actions").evaluate(el => el === document.activeElement));
+		await page.keyboard.press("Tab");
+		assert.ok(await button(/^Close northern/).evaluate(el => el === document.activeElement));
+		const conversation = page.locator(".primary .thread .reading");
+		const top = () => conversation.evaluate(el => el.scrollTop);
+		if (width === 692) {
+			await conversation.evaluate(el => el.scrollTop -= 140);
+			await metrics(false);
+			assert.ok(await top() > 0);
+		}
+		const chat = await top();
+		await button("Expand document").tap();
+		await metrics(false);
+		await shot("full");
+		await controls();
+		assert.ok(await button("Return to pane").evaluate(el => el === document.activeElement));
+		const box = await reader.boundingBox();
+		assert.equal(box.width, width);
+		assert.equal(box.height, height - box.y);
+		assert.ok(box.y <= 54);
+		await reader.evaluate(el => { el.scrollTop = 1250; });
+		await metrics(false);
+		const position = () => reader.evaluate(el => {
+			const y = el.getBoundingClientRect().top;
+			const row = [...el.querySelectorAll("[data-anchor]")].find(row => row.getBoundingClientRect().bottom > y + .5);
+			return [row.dataset.anchor, Math.round(row.getBoundingClientRect().top - y)];
+		});
+		const anchor = await position();
+		await button("File actions").tap();
+		await back();
+		await button("Return to pane").waitFor();
+		await back();
+		await metrics(false);
+		const restored = await position();
+		assert.equal(restored[0], anchor[0]);
+		assert.ok(Math.abs(restored[1] - anchor[1]) <= 1);
+		assert.ok(await button("Expand document").evaluate(el => el === document.activeElement));
+		assert.equal(await top(), chat);
+		await reader.evaluate(el => { el.scrollTop = 0; });
+		await metrics(false);
+		await back();
+		await link.waitFor();
+		assert.ok(await link.evaluate(el => document.activeElement === el));
+
+		await link.press("Enter");
+		await reader.waitFor();
+		await button("Expand document").tap();
+		await button(/^Close northern/).tap();
+		await link.waitFor();
+		assert.ok(await link.evaluate(el => document.activeElement === el), "Direct Close returns focus to the Chat link");
+	}
+	if (before) return;
+	await page.setViewportSize({ width: 850, height: 700 });
+	await metrics(false, { vertical: true, start: 400, end: 420 });
+	await link.tap();
+	await page.getByRole("region", { name: "File contents" }).waitFor();
+	await button("File actions").tap();
+	await reach(button("Copy"), button("View source"), button(/^Saved versions/), button("File details"));
+	await capture("hinge-actions");
+	await button("View source").tap();
+	await page.locator(".source").getByText("# Creek crossings").waitFor();
+	await back();
+	await metrics(false);
+}
 
 // Real production screens, synthetic paired replies. Never issue a host write.
 export async function checkFiles({ page, button, before, capture, back, cover, unfold, metrics }) {
 	await button(/River Atlas/).press("Enter");
 	await button(/Survey creek/).click();
+	await markdownPane({ page, button, before, capture, back, metrics });
 	await button(/^Choose view/).click();
 	await button("Results").click();
 	await page.getByText(/Field report.md/).waitFor();
@@ -15,7 +129,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 		await capture("files-before-expanded");
 	}
 	await button(/Field report.md/).click();
-	const viewer = page.getByRole("dialog", { name: before ? "File preview" : /Field report.md/ });
+	const viewer = page.getByRole("dialog", { name: /Field report.md/ });
 	const contents = viewer.getByRole("region", { name: "File contents" });
 	await contents.getByText(/Revision 3/).waitFor();
 	await readerLayout({ page, before, capture }, "report", contents);
@@ -24,10 +138,11 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await capture("files-cover");
 	await unfold();
 	await capture("files-expanded");
-	await button("Reading controls").click();
-	await viewer.getByRole("combobox").selectOption("2");
+	await button("File actions").click();
+	await button(/^Saved versions/).click();
+	await button(/^v2 /).click();
 	await contents.getByText(/Revision 2/).waitFor();
-	await button("Zoom in").click();
+	assert.equal(await button(/Zoom/).count(), 0);
 	const anchor = () => page.getByRole("region", { name: "File contents" }).evaluate(el => {
 		const y = el.getBoundingClientRect().top;
 		return [...el.querySelectorAll("[data-anchor]")].find(row => row.getBoundingClientRect().bottom > y)?.dataset.anchor;
@@ -35,7 +150,7 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	// A reflow can clamp a manual scroll before the first ResizeObserver callback.
 	await page.setViewportSize({ width: 320, height: 758 });
 	await metrics(false);
-	await contents.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 50; });
+	await contents.evaluate(el => { el.scrollTop = el.scrollHeight - el.clientHeight - 12; });
 	await metrics(false);
 	const nearEnd = await anchor();
 	await unfold();
@@ -58,12 +173,30 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 		["listSessionArtifactVersions", "previewVersion"].includes(op)));
 	const original = await reads();
 	const reply = page.getByRole("textbox", { name: /^Message / });
-	await button("Reading controls").click();
+	await button("File actions").click();
 	await button("Copy").click();
 	assert.match(await page.getByLabel("Select to copy").inputValue(), /^# Creek crossings\nRevision 2/);
 	await back();
+	await button("File actions").click();
+	await button("File details").click();
 	await button("Beside chat").click();
 	await reply.fill("Still checking the older file.");
+	await button("File actions").tap();
+	await button("View source").tap();
+	await button("Expand document").tap();
+	await page.setViewportSize({ width: 351, height: 758 });
+	await metrics(false);
+	await page.locator(".source").getByText("# Creek crossings").waitFor();
+	await button("File actions").tap();
+	await page.setViewportSize({ width: 692, height: 716 });
+	await metrics(false);
+	await button("Show Markdown").tap();
+	await page.getByText(/Revision 2 · Northern/).waitFor();
+	await button("Return to pane").tap();
+	await metrics(false);
+	assert.equal(await anchor(), line);
+	assert.equal(await reply.inputValue(), "Still checking the older file.");
+	await reply.focus();
 	await reply.press("Control+Home");
 	for (let i = 0; i < 9; i++) await reply.press("ArrowRight");
 	for (let i = 0; i < 7; i++) await reply.press("Shift+ArrowLeft");
@@ -152,13 +285,36 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await unfold();
 	await capture("chat-expanded");
 	await button(/2 files/).click();
+	const requestsOutside = [];
+	page.on("request", request => {
+		if (request.url().startsWith("https://invalid.example")) requestsOutside.push(request.url());
+	});
 	await opener.press("Enter");
 	await contents.waitFor();
 	await page.evaluate(() => {
+		document.documentElement.dataset.theme = "light";
+		document.documentElement.dataset.density = "normal";
 		window.aoWindow = { scale: 1.5, ime: true };
 		window.dispatchEvent(new Event("ao-window"));
 	});
-	await cover();
+	await page.setViewportSize({ width: 351, height: 758 });
+	await contents.getByRole("table").waitFor();
+	assert.equal(await button("Expand document").count(), 0);
+	assert.equal(await contents.locator("script,img,a,iframe,button").count(), 0);
+	assert.equal(await page.evaluate(() => window.previewScript), undefined);
+	assert.deepEqual(requestsOutside, []);
+	assert.ok(await contents.evaluate(el => {
+		const wide = [...el.querySelectorAll("pre, .table-scroll")];
+		return getComputedStyle(el.querySelector("article")).fontSize === "24px" && el.scrollWidth <= el.clientWidth &&
+			wide.length === 2 && wide.every(row => row.scrollWidth > row.clientWidth);
+	}));
+	await capture("large-light");
+	await button("File actions").tap();
+	assert.equal(await button(/^Saved versions/).count(), 0);
+	await button("File details").tap();
+	await page.getByText(/On this device · 1.8 KiB/).waitFor();
+	await back();
+	await back();
 	await back();
 	assert.deepEqual(await selection(), ["Please compare both crossings.", 1, 2]);
 	assert.equal(await opener.evaluate(el => el === document.activeElement), true);
@@ -167,6 +323,8 @@ export async function checkFiles({ page, button, before, capture, back, cover, u
 	await page.keyboard.press("Enter");
 	assert.equal(await opener.count(), 0);
 	await page.evaluate(() => {
+		document.documentElement.dataset.theme = "dark";
+		document.documentElement.dataset.density = "compact";
 		window.aoWindow = { scale: 1, ime: false };
 		window.dispatchEvent(new Event("ao-window"));
 	});

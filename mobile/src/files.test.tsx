@@ -483,10 +483,20 @@ it("keeps a delivered report pinned across reader modes without loading a replac
 	</Workspace>;
 	const app = render(view(false));
 	await screen.findByText("home v2");
-	expect(screen.getByRole("dialog")).toHaveAccessibleName(/a #%2F.md.*Delivered version · v2/);
-	fireEvent.click(screen.getByRole("button", { name: "Reading controls" }));
-	expect(screen.queryByRole("combobox")).toBeNull();
-	fireEvent.click(screen.getByText("Source"));
+	expect(screen.getByRole("dialog")).toHaveAccessibleName("a #%2F.md");
+	expect(screen.getByText(/A newer saved version is available/)).toHaveTextContent("Still showing v2");
+	fireEvent.click(screen.getByRole("button", { name: "File actions" }));
+	expect(screen.queryByText("Saved versions")).toBeNull();
+	fireEvent.click(screen.getByText("File details"));
+	expect(screen.getByText(/Delivered · Pinned/)).toHaveTextContent("v2 · Delivered · Pinned · 10 B");
+	expect(screen.getByText(/lab \/ archived/)).toHaveTextContent("docs/a #%2F.md");
+	fireEvent.click(screen.getByText("Back to actions"));
+	fireEvent.click(screen.getByText("Copy partial preview"));
+	const copy = screen.getByLabelText(/Select to copy · Partial preview/);
+	expect(copy).toHaveValue("# home v2\n<script>throw 1</script><svg onload=alert(1)></svg><img src='https://example.invalid'>[go](javascript:alert(1))");
+	fireEvent.click(screen.getByLabelText("Close Copy preview"));
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByText("View source"));
 	for (const inline of [true, false, true]) {
 		app.rerender(view(inline));
 		expect(screen.getByText("# home v2")).toBeVisible();
@@ -510,8 +520,64 @@ it("resolves the same delivered version again when Task files omits its version"
 	expect(select).toHaveBeenCalledWith({ ...delivered, pinned: undefined });
 	app.rerender(view(select.mock.calls[0][0]));
 	await screen.findByText("home v3");
-	expect(screen.getByRole("dialog")).toHaveAccessibleName(/Saved · v3/);
+	fireEvent.click(screen.getByLabelText("File actions"));
+	fireEvent.click(screen.getByText("Saved versions"));
+	expect(screen.getByRole("button", { name: /v3 · Latest/ })).toHaveAttribute("aria-pressed", "true");
 	expect(calls.filter(c => c.op === "listSessionArtifactVersions")).toHaveLength(1);
+});
+
+it("renders a local document safely at system scale and copies only its literal bytes", async () => {
+	const text = "# Summary\n\n## Route\n\n- `ford`\n- **bridge**\n\n|Site|Level|\n|---|---|\n|Ford|High|\n\n" +
+		"```html\n<script>throw 1</script>\n```\n\n[go](https://example.invalid) ![map](https://example.invalid/pic)";
+	const { client, calls } = paired(() => ({ body: { kind: "text", text, truncated: false } }));
+	const name = "Survey details ".repeat(8) + "notes.markdown";
+	const zoom = JSON.stringify(["lab", "one", null, "preview", null, "zoom"]);
+	const initial = JSON.stringify({ v: 1, handle, entries: [[zoom, 300]] });
+	render(<Workspace handle={handle} port={checkpoint} initial={initial}>
+		<Evidence target={{ handle, scope, file: "one", name, bytes: text.length }} client={client} inline select={vi.fn()} />
+	</Workspace>);
+	await screen.findByRole("heading", { level: 1, name: "Summary" });
+	expect(screen.getByRole("heading", { level: 2, name: "Route" })).toBeVisible();
+	expect(screen.getByRole("list").querySelector("code")).toHaveTextContent("ford");
+	expect(screen.getByRole("table")).toHaveTextContent("FordHigh");
+	expect(screen.getByRole("region").querySelector("pre code")).toHaveTextContent("<script>throw 1</script>");
+	for (const action of ["Expand document", "Return to pane"]) {
+		expect(screen.getByRole("heading", { name })).toHaveAttribute("title", name);
+		expect(screen.getByRole("region").querySelector("img,script,a,button,iframe")).toBeNull();
+		expect(screen.getByRole("article").style.fontSize).toBe("");
+		expect(screen.queryByRole("button", { name: /zoom/i })).toBeNull();
+		expect(document.querySelectorAll(".file-heading")).toHaveLength(1);
+		fireEvent.click(screen.getByLabelText(action));
+	}
+	fireEvent.click(screen.getByLabelText("File actions"));
+	expect(screen.queryByText("Saved versions")).toBeNull();
+	fireEvent.click(screen.getByText("Copy"));
+	expect(screen.getByLabelText("Select to copy")).toHaveValue(text);
+	expect(calls.map(call => call.op)).toEqual(["previewLocal"]);
+});
+
+it("bounds sparse tables and keeps the literal fallback selectable", async () => {
+	const text = "|x".repeat(200) + "|\n" + "|-".repeat(200) + "|\n" + "|x|\n".repeat(100);
+	const { client } = paired(() => ({ body: { kind: "text", text, truncated: false } }));
+	render(<Workspace handle={handle} port={checkpoint}><QueuePreview client={client} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	const content = await screen.findByRole("region");
+	expect(content.querySelector(".literal")?.textContent).toBe(text);
+	expect(content.querySelector("table")).toBeNull();
+});
+
+it("does not offer copy or quietly substitute a saved version when latest is missing", async () => {
+	const { client, calls } = viewer(handle, [2]);
+	const target = { ...artifactReference(handle, link)!, fingerprint: "3".repeat(64) };
+	render(<Workspace handle={handle} port={checkpoint}><View client={client} target={target} /></Workspace>);
+	fireEvent.click(screen.getByText("Read"));
+	await screen.findByText(/This revision is unavailable/);
+	fireEvent.click(screen.getByLabelText("File actions"));
+	expect(screen.queryByText(/Copy|View source/)).toBeNull();
+	fireEvent.click(screen.getByText("Saved versions"));
+	fireEvent.click(screen.getByRole("button", { name: /^v2 / }));
+	await screen.findByText("home v2");
+	expect(calls.filter(call => call.op === "previewVersion").map(call => call.args.version)).toEqual([2]);
 });
 
 it("moves a single raster between a sheet, inline reader and companion portal", async () => {
