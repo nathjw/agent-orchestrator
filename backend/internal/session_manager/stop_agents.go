@@ -139,31 +139,33 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 				if guarded && rec.ID != selection.SessionID && rec.Kind != domain.KindOrchestrator {
 					stopCtx = WithAgentRevision(ctx, AgentRevision(rec))
 				}
-				if guarded && rec.TaskAgentArchived && result.AlreadyStopped {
-					// Archived members retain their generation and history. They
-					// cannot accept exitAgent, and require no new stop.
-					latest, err := m.getRecord(ctx, rec.ID)
-					if err != nil || rec.TaskAgentStopPending || AgentRevision(latest) != AgentRevision(rec) || !latest.TaskAgentArchived ||
-						latest.TaskAgentStopPending || latest.Activity.State != domain.ActivityExited || latest.HibernatedAt != nil {
-						result.Err = domain.ErrTaskChanged
-					}
+				var validated bool
+				if guarded && (rec.TaskAgentArchived || rec.TaskLifecycle == domain.TaskOnHold || rec.TaskLifecycle == domain.TaskCompleted) {
+					result.Err = m.checkRetainedStop(ctx, rec)
+					validated = result.Err == nil
 				} else if guarded && ExpectedAgentRevision(stopCtx) == "" {
 					// Missing runtime identity must not disable the lease check.
-					if !result.AlreadyStopped {
-						result.Err = domain.ErrTaskChanged
-					}
+					result.Err = domain.ErrTaskChanged
 				} else {
 					// The list can predate another stop. A restart needs proof
 					// that this call stopped the selected running generation.
 					single := guarded && selection.Scope == "agent"
-					_, result.Err = m.exitAgent(stopCtx, rec.ID, !single)
+					_, validated, result.Err = m.exitAgentWithValidation(stopCtx, rec.ID, !single)
 					if single && errors.Is(result.Err, ErrAgentExited) {
 						result.AlreadyStopped, result.Err = true, nil
 					}
 				}
-				if guarded && rec.ID == rootID && (errors.Is(result.Err, domain.ErrTaskChanged) ||
-					errors.Is(result.Err, ErrTerminated) || errors.Is(result.Err, ErrNotFound)) {
-					return nil, domain.ErrTaskChanged
+				if guarded && !validated {
+					if rec.ID == rootID && (errors.Is(result.Err, domain.ErrTaskChanged) ||
+						errors.Is(result.Err, ErrTerminated) || errors.Is(result.Err, ErrNotFound)) {
+						return nil, domain.ErrTaskChanged
+					}
+					if rec.ID == rootID && selection.Scope != "agent" {
+						return nil, result.Err
+					}
+					// A stale lead cannot authorize stopping its reviewer.
+					results = append(results, result)
+					continue
 				}
 			}
 			// A reviewer is independently owned; an exited lead does not prove
@@ -177,6 +179,32 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 		}
 	}
 	return results, nil
+}
+
+// A hold, completion or member archive retains the exited generation. Verify
+// that it is still settled without trying to exit a blocked or reopened task.
+func (m *Manager) checkRetainedStop(ctx context.Context, listed domain.SessionRecord) error {
+	settled := func(r domain.SessionRecord) bool {
+		return !r.IsTerminated && r.Activity.State == domain.ActivityExited && r.HibernatedAt == nil &&
+			!r.TaskAgentStopPending && r.TaskOperationID == "" && !r.ProvisionState.IsProvisioning()
+	}
+	revision := AgentRevision(listed)
+	if revision == "" || !settled(listed) {
+		return domain.ErrTaskChanged
+	}
+	if err := m.beginAgentOperation(ctx, listed.ID, agentOperationExit); err != nil {
+		return err
+	}
+	defer m.endAgentOperation(listed.ID, agentOperationExit)
+	current, err := m.getRecord(ctx, listed.ID)
+	if err != nil {
+		return err
+	}
+	if !settled(current) || current.TaskLifecycle != listed.TaskLifecycle ||
+		current.TaskAgentArchived != listed.TaskAgentArchived || AgentRevision(current) != revision {
+		return domain.ErrTaskChanged
+	}
+	return nil
 }
 
 func (m *Manager) checkLaunchBudget(ctx context.Context, id domain.SessionID) error {

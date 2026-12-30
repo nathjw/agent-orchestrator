@@ -456,3 +456,104 @@ func TestStopAgentsGuardedArchivedMember(t *testing.T) {
 		}
 	}
 }
+
+type staleProjectList struct {
+	*taskAgentTestStore
+	rows []domain.SessionRecord
+}
+
+func (s *staleProjectList) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+	return append([]domain.SessionRecord(nil), s.rows...), nil
+}
+
+type retiringWorkspace struct {
+	*fakeWorkspace
+	duringTeardown func()
+}
+
+func (w *retiringWorkspace) ForceDestroy(ctx context.Context, info ports.WorkspaceInfo) error {
+	w.duringTeardown()
+	return w.fakeWorkspace.ForceDestroy(ctx, info)
+}
+
+func TestStopAgentsGuardedProjectDuringRetirement(t *testing.T) {
+	m, st, rt, ws := stopFixture(t)
+	orch := st.sessions["orch"]
+	orch.Metadata.Branch = "orch"
+	st.sessions[orch.ID] = orch
+	rows, err := st.ListAllSessions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.store = &staleProjectList{&taskAgentTestStore{st}, rows}
+	reviewer := &fakeReviewerTerminator{}
+	m.SetReviewerTerminator(reviewer)
+	ctx := WithAgentRevision(t.Context(), AgentRevision(orch))
+	checked := false
+	m.workspace = &retiringWorkspace{ws, func() {
+		checked = true
+		if !st.sessions[orch.ID].IsTerminated {
+			t.Fatal("expected retirement before teardown")
+		}
+		results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+		if !errors.Is(err, ErrAgentExitInProgress) || len(results) != 0 || !reflect.DeepEqual(rt.destroyedIDs, []string{"orch"}) || len(reviewer.calls) != 0 {
+			t.Fatalf("busy root: results=%+v err=%v destroyed=%v reviewers=%v", results, err, rt.destroyedIDs, reviewer.calls)
+		}
+	}}
+	if err := m.RetireForReplacement(ctx, orch.ID); err != nil || !checked {
+		t.Fatalf("retirement: %v checked=%t", err, checked)
+	}
+}
+
+func TestStopAgentsGuardedProjectValidatedRootShutdownFailure(t *testing.T) {
+	m, st, rt, _ := stopFixture(t)
+	reviewer := &fakeReviewerTerminator{}
+	m.SetReviewerTerminator(reviewer)
+	rt.destroyErrSequence = []error{errors.New("runtime did not stop"), errors.New("runtime did not stop")}
+	rt.fencedResult = ports.FencedProbeResult{Liveness: ports.FencedUnknown, Reason: "probe unavailable"}
+	ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["orch"]))
+	results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+	if err != nil || len(results) != 3 || results[0].Err == nil || results[1].Err != nil || results[2].Err != nil ||
+		!reflect.DeepEqual(reviewer.calls, []domain.SessionID{"lead"}) || st.sessions["child"].Activity.State != domain.ActivityExited {
+		t.Fatalf("validated root: results=%+v err=%v destroyed=%v reviewers=%v", results, err, rt.destroyedIDs, reviewer.calls)
+	}
+}
+
+func TestStopAgentsGuardedProjectRetainedTeam(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		state  domain.TaskLifecycle
+		change func(*domain.SessionRecord)
+	}{
+		{"held", domain.TaskOnHold, nil},
+		{"completed", domain.TaskCompleted, nil},
+		{"pending", domain.TaskOnHold, func(r *domain.SessionRecord) { r.TaskAgentStopPending = true }},
+		{"in progress", domain.TaskCompleted, func(r *domain.SessionRecord) { r.TaskOperationID = "reopen" }},
+		{"reopened", domain.TaskCompleted, func(r *domain.SessionRecord) { r.TaskLifecycle = domain.TaskOpen }},
+		{"missing generation", domain.TaskOnHold, func(r *domain.SessionRecord) { r.Metadata.RuntimeLaunchID = "" }},
+		{"replacement", domain.TaskOnHold, func(r *domain.SessionRecord) { r.Metadata.RuntimeLaunchID = "replacement" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, st, rt, _ := stopFixture(t)
+			for _, id := range []domain.SessionID{"lead", "child"} {
+				r := st.sessions[id]
+				r.TaskLifecycle, r.Activity.State = tc.state, domain.ActivityExited
+				st.sessions[id] = r
+				rt.aliveByHandle[string(id)] = false
+			}
+			rt.onDestroy = func(_ int, h ports.RuntimeHandle) {
+				if h.ID == "orch" && tc.change != nil {
+					r := st.sessions["child"]
+					tc.change(&r)
+					st.sessions["child"] = r
+				}
+			}
+			ctx := WithAgentRevision(t.Context(), AgentRevision(st.sessions["orch"]))
+			results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "project", ProjectID: "mer"})
+			if err != nil || len(results) != 3 || results[0].Err != nil || results[1].Err != nil || !results[1].AlreadyStopped ||
+				!results[2].AlreadyStopped || (results[2].Err != nil) != (tc.change != nil) || !reflect.DeepEqual(rt.destroyedIDs, []string{"orch"}) {
+				t.Fatalf("results=%+v err=%v destroyed=%v", results, err, rt.destroyedIDs)
+			}
+		})
+	}
+}
