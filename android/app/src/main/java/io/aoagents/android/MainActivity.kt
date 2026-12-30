@@ -43,9 +43,39 @@ private val headers = mapOf(
     "Cache-Control" to "no-store",
 )
 
+internal class LaunchSurface(context: Context) : FrameLayout(context) {
+    val surfaceColor get() = context.getColor(if (appearance.light) R.color.surface_light else R.color.surface_dark)
+    private val messageColor get() = if (appearance.light) Color.BLACK else Color.WHITE
+    var appearance = Appearance()
+        set(value) {
+            field = value
+            setBackgroundColor(surfaceColor)
+            // A late registry read can arrive after WebView startup failed.
+            findViewById<TextView>(android.R.id.message)?.setTextColor(messageColor)
+        }
+
+    fun showError(retry: () -> Unit) {
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(48, 48, 48, 48)
+            addView(TextView(context).apply {
+                id = android.R.id.message
+                setText(R.string.boot_error)
+                setTextColor(messageColor)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+            })
+            addView(Button(context).apply {
+                setText(R.string.retry)
+                setOnClickListener { retry() }
+            })
+        })
+    }
+}
+
 class MainActivity : Activity() {
     private var dialog: AlertDialog? = null
-    private lateinit var root: FrameLayout
+    private lateinit var root: LaunchSurface
     private lateinit var geometry: WindowGeometry
     private var viewer: IsolatedHtmlViewer? = null
     private var browser: WebView? = null
@@ -88,8 +118,7 @@ class MainActivity : Activity() {
     private val displayChanged = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
         if (key == "light" && prefs.contains(key)) applyAppearance()
     }
-    private var appearance = Appearance()
-    private val background get() = getColor(if (appearance.light) R.color.surface_light else R.color.surface_dark)
+    private val appearance get() = root.appearance
 
     private fun reveal() {
         firstFrame = true
@@ -101,10 +130,9 @@ class MainActivity : Activity() {
     private fun applyAppearance() {
         val hint = Appearance(display.getBoolean("light", false), display.getBoolean("compact", true))
         if (browser != null && hint == appearance) return
-        appearance = hint
-        window.setBackgroundDrawable(ColorDrawable(background))
-        root.setBackgroundColor(background)
-        browser?.setBackgroundColor(background)
+        root.appearance = hint
+        window.setBackgroundDrawable(ColorDrawable(root.surfaceColor))
+        browser?.setBackgroundColor(root.surfaceColor)
         if (Build.VERSION.SDK_INT < 35) {
             window.statusBarColor = Color.TRANSPARENT
             window.navigationBarColor = Color.TRANSPARENT
@@ -122,7 +150,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         coldLaunch = savedInstanceState == null && lastNonConfigurationInstance == null
-        root = FrameLayout(this)
+        root = LaunchSurface(this)
         geometry = WindowGeometry(this, root)
         setContentView(root)
         // Let WebView draw under the system splash. Blocking traversal until
@@ -337,7 +365,7 @@ class MainActivity : Activity() {
             // React applies Android font scale to rem units and pane thresholds together.
             view.settings.textZoom = 100
             geometry.attach(view)
-            view.setBackgroundColor(background)
+            view.setBackgroundColor(root.surfaceColor)
             view.settings.apply {
                 setSupportZoom(false)
                 builtInZoomControls = false
@@ -543,20 +571,7 @@ class MainActivity : Activity() {
     private fun showError() {
         reveal()
         dispose()
-        root.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply {
-                setText(R.string.boot_error)
-                setTextColor(if (appearance.light) Color.BLACK else Color.WHITE)
-                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            })
-            addView(Button(context).apply {
-                setText(R.string.retry)
-                setOnClickListener { launch() }
-            })
-        })
+        root.showError(::launch)
     }
 
     override fun onDestroy() {
