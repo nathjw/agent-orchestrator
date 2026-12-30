@@ -203,6 +203,9 @@ export function TaskList({ project, client, nav, attention }: Props) {
 		const target = entry?.kind === "user_input" || entry?.kind === "approval"
 			? destination(entry) : listRoute(row, decision(entry), entry?.kind === "planning");
 		if (!target) return;
+		// The click has its destination. Back can restore the list before
+		// the next frame, so release any order held for this press now.
+		setPress(undefined);
 		const id = readKey(row);
 		const updated = Date.parse(row.updatedAt);
 		if (Number.isFinite(updated)) {

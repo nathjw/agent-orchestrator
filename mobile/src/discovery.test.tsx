@@ -2186,6 +2186,30 @@ it.each([
 	expect(calls.map(call => call.op).filter(op => !/^(get|list)/.test(op))).toEqual([]);
 });
 
+it("releases the pressed list order on activation before Back", async () => {
+	const home = paired();
+	const app = render(home.view());
+	fireEvent.click(button(/Atlas/));
+	const other = { ...task, id: "second", displayName: "Other plan" };
+	const names = () => [...app.container.querySelectorAll(".task-row strong")].map(el => el.textContent);
+	await home.respond("listSessions", { sessions: [task, other] });
+	const reads = () => home.calls.filter(c => c.op === "listSessions").length;
+	const before = reads();
+	pull("tasks");
+	await waitFor(() => expect(reads()).toBeGreaterThan(before));
+	const row = button(/Site plan/);
+	fireEvent.pointerDown(row, { pointerId: 1, isPrimary: true });
+	await home.respond("listSessions", { sessions: [other, task], taskCounts: { active: 2, onHold: 0, completed: 0 } });
+	expect(names()).toEqual(["Site plan", "Other plan"]);
+	// The click can commit while the pointer release is still deferred.
+	fireEvent.click(row);
+	await home.respond("getSession", { session: task });
+	back();
+	expect(names()).toEqual(["Other plan", "Site plan"]);
+	expect(button(/Site plan/)).toHaveFocus();
+	home.client.close();
+});
+
 it("uses project task order on refresh and keeps genuine decisions above a resolved queue interruption", async () => {
 	const home = paired();
 	home.inbox.manual = true;
