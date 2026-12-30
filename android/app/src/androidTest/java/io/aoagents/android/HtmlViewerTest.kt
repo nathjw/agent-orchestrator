@@ -60,9 +60,8 @@ class HtmlViewerTest {
             result.poll(2, TimeUnit.SECONDS) == "true"
         }, 15000))
         test.runOnMainSync { browser().evaluateJavascript("dispatchEvent(new Event('fixture-report'))", null) }
+        text("Choose view · Tasks")
         text("Review Planning result")
-        text("Menu").click()
-        text("Tasks").click()
         text("Survey creek crossings").click()
         checkImageDetail(browser())
         val draft = By.clazz("android.widget.EditText")
