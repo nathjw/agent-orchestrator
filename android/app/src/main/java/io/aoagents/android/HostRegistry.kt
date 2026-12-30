@@ -105,8 +105,11 @@ internal class HostRegistry(private val store: HostStore, private val publish: (
     }
 
     private fun persist(next: RegistryState, previous: RegistryState = state) {
-        val changed = previous.active != next.active || previous.selected()?.workspace !== next.selected()?.workspace
-        val appearance = if (changed) next.appearance() else hint
+        // Revocation clears the in-memory workspace even when its write
+        // fails. The next successful write must also retire the old hint.
+        val selected = next.selected()
+        val changed = previous.active != next.active || previous.selected()?.workspace !== selected?.workspace
+        val appearance = if (changed || selected?.status == Status.REVOKED) next.appearance() else hint
         // A process stop between the two writes must leave either a matching
         // hint or a cache miss. A miss is rebuilt from the encrypted registry.
         if (appearance != hint) publish(null)

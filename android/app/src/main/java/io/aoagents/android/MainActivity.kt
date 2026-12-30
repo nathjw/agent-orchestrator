@@ -146,14 +146,11 @@ class MainActivity : Activity() {
             val hold = ViewTreeObserver.OnPreDrawListener { false }
             root.viewTreeObserver.addOnPreDrawListener(hold)
             val context = applicationContext
-            worker.draft {
-                runCatching { registry(context) }
-                runOnUiThread {
-                    if (!isDestroyed && !isFinishing) {
-                        applyAppearance()
-                        root.viewTreeObserver.removeOnPreDrawListener(hold)
-                        launch()
-                    }
+            worker.loadAppearance(context.mainExecutor, root::postDelayed, read = { registry(context) }) {
+                if (!isDestroyed && !isFinishing) {
+                    root.viewTreeObserver.removeOnPreDrawListener(hold)
+                    applyAppearance()
+                    launch()
                 }
             }
         }

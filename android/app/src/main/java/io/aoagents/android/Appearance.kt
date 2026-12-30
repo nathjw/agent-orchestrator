@@ -1,5 +1,7 @@
 package io.aoagents.android
 
+import java.util.concurrent.Executor
+
 // The only projection of the active workspace used by the launch window.
 // Never put a handle, a workspace string or arbitrary CSS in the entry document.
 internal data class Appearance(val light: Boolean = false, val compact: Boolean = true) {
@@ -35,5 +37,26 @@ internal data class Appearance(val light: Boolean = false, val compact: Boolean 
                 Appearance()
             }
         }
+    }
+}
+
+// Both callbacks run on the main thread. Release the Activity reference
+// even if the local registry stays blocked after the deadline.
+internal fun RegistryWorker.loadAppearance(
+    main: Executor,
+    schedule: (Runnable, Long) -> Unit,
+    read: () -> Unit,
+    launch: () -> Unit,
+) {
+    var pending: (() -> Unit)? = launch
+    val start = Runnable {
+        val action = pending
+        pending = null
+        action?.invoke()
+    }
+    schedule(start, 2_000L)
+    draft {
+        runCatching(read)
+        main.execute(start)
     }
 }
