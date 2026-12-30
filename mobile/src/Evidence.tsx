@@ -314,6 +314,12 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 			else previous.focus({ preventScroll: true });
 		};
 	}, [pane, preview.image, preview.markdown]);
+	// A fold can replace the retained image pane with a modal on the same
+	// commit that opens File actions. Let the reader enter the top layer first.
+	const modal = !pane && !inline;
+	const [sheetReady, setSheetReady] = useState(modal);
+	useLayoutEffect(() => setSheetReady(modal), [modal]);
+	const showDialogs = !modal || sheetReady;
 	const [info, showInfo] = useState(false);
 	if (html && file) return <HtmlPreview api={api} file={file} record={record} error={history.error}
 		refresh={() => reload(n => n + 1)} select={select} />;
@@ -351,7 +357,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const controls = <>{preview.expand}<button className="ghost" aria-label={preview.image ? "File actions" : "Reading controls"}
 		aria-expanded={tools} onClick={() => showTools(!tools)}><MoreHorizontalIcon /></button></>;
 	const content = <div className="reader">
-		{preview.image && tools && <Sheet panel="files" title="File actions" close={() => showTools(false)}>
+		{showDialogs && preview.image && tools && <Sheet panel="files" title="File actions" close={() => showTools(false)}>
 			<div className="panel-list">
 				{file && !file.pinned && rows.map((row, index) => <button className="ghost" key={row.version}
 					aria-pressed={pinned === row} disabled={!api} onClick={() => { showTools(false); choose(row); }}>
@@ -362,7 +368,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 				<button className="ghost" onClick={() => { showTools(false); showInfo(true); }}><WorkspaceIcon name="info" />File information</button>
 			</div>
 		</Sheet>}
-		{info && <Sheet small title="File information" close={() => showInfo(false)}>
+		{showDialogs && info && <Sheet small title="File information" close={() => showInfo(false)}>
 			<bdi>{name}</bdi><small>{subtitle}{pinned && " · " + sizeLabel(pinned.size)}</small>
 			{file && <small>{file.project || "General Chat"} / {file.sessionId}</small>}
 		</Sheet>}

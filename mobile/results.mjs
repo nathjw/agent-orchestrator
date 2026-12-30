@@ -90,6 +90,11 @@ export function resultsHost(direct) {
 			case "getWorkQueueItem": body = { item: { ...proposal, settings: defaults } }; break;
 			case "previewVersion":
 				lab.previews.push(args);
+				if (args.path === "coverage.png") {
+					body = { kind: "image", pages: 1, frameOnly: false,
+						src: "https://appassets.androidplatform.net/preview/" + "2".repeat(36) };
+					break;
+				}
 				body = { kind: "text", text: "Region,Size,Offline\nCedar Ridge,42 MB,Yes\nLake Trail,36 MB,Yes", truncated: false }; break;
 			case "getTaskAutoMerge": body = policy; break;
 			case "setSessionAutoReview":
@@ -188,6 +193,31 @@ export async function checkResults({ page, button, before, capture, back, cover,
 		await capture("paired-markdown");
 		await composer.fill("");
 		await button("Close coverage.md").tap();
+		// The expanded image retains its companion until File actions closes
+		// the viewer. Folding first creates the modal reader and menu together.
+		await page.evaluate(() => {
+			window.resultLab.task.planningResults[1].references[0].supporting[0].reference = "coverage.png";
+		});
+		await pull(page, "results");
+		const png = await page.screenshot();
+		await page.route("https://appassets.androidplatform.net/preview/**", route =>
+			route.fulfill({ contentType: "image/png", body: png }), { times: 1 });
+		await button(/coverage.png · v2/).first().tap();
+		await page.locator(".beside-reader img.page-image").evaluate(img => img.decode());
+		await button("Expand image").tap();
+		await page.setViewportSize({ width: 351, height: 758 });
+		await settle(page);
+		await button("File actions").tap();
+		const information = button("File information");
+		await reach(information);
+		await back();
+		assert.equal(await page.locator("dialog.files[open]").count(), 0);
+		await reach(button("File actions"), button("Close coverage.png"));
+		await button("File actions").tap();
+		await information.tap();
+		await page.getByRole("dialog", { name: "File information" }).waitFor();
+		await back();
+		await button("Close coverage.png").tap();
 		await cover();
 		await page.reload();
 		await evidence.waitFor();
