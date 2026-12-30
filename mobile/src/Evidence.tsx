@@ -4,7 +4,7 @@ import { Connection } from "./Header";
 import { createPortal } from "react-dom";
 import { HtmlPreview } from "./HtmlPreview";
 import { Companion } from "./Shell";
-import { useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useEffect, useState, type ReactNode } from "react";
 import { CopyPreview, LiteralText, MarkdownReader, PartialPreview } from "./MarkdownReader";
 import { ImageViewer } from "./ImageViewer";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -34,6 +34,7 @@ interface QueueSelection {
 	files?: FileEntry[];
 	refresh: () => void;
 }
+export const PromptRefresh = createContext<((sequence: number, token: string) => void) | undefined>(undefined);
 export interface PromptTarget { handle: string; project: string; prompt: PromptImage }
 type Target = Artifact | LocalFile | QueueFile | PromptTarget;
 
@@ -166,7 +167,7 @@ function errorLabel(error: unknown, saved = false) {
 	if (error instanceof HostError) {
 		if ([401, 403].includes(error.status)) return "Access revoked or denied. Check the pairing.";
 		if (error.operation === "downloadConversationImage" && (error.status === 409 || error.status === 404 || error.failure === "STALE"))
-			return "Original image unavailable or changed. Refresh the conversation and select it again.";
+			return "Original image unavailable or changed. Return to the conversation and select the image again.";
 		if (saved) {
 			if (error.unsupported) return "This host doesn’t support saved attachment previews. Update AO on the host or check Desktop.";
 			if (error.status === 409 || error.failure === "STALE") return changed;
@@ -229,6 +230,8 @@ function useSnapshot(api: PairedClient | undefined, key: string,
 			if (signal.aborted || api.signal.aborted) return;
 			if (options.onConflict && error instanceof HostError && error.status === 409) {
 				options.onConflict();
+				if (error.operation === "downloadConversationImage")
+					set({ generation, key, error: previewError(error, options), permanent: true });
 				return;
 			}
 			const permanent = options.memberPage !== undefined || error instanceof HostError && (error.failure === "MALFORMED" ||
@@ -355,6 +358,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	const checking = useContext(Connection).phase === "checking";
 	const api = client?.scope.handle === target.handle && !client.signal.aborted ? client : undefined;
 	const prompt = "prompt" in target && target.prompt;
+	const refreshEntry = useContext(PromptRefresh);
 	const file = "path" in target ? target : undefined;
 	const connection = useRef(client?.scope);
 	if (client) connection.current = client.scope;
@@ -380,6 +384,7 @@ function FilePreview({ client, target, select, alongside, inline, action }: {
 	}, [record, pinned, file?.version, file?.fingerprint, file?.instance]);
 	const ready = !file || !!(pinned && file.fingerprint && file.version && file.instance);
 	const preview = usePreview({ api: ready && !html ? api : undefined,
+		onConflict: prompt && refreshEntry ? () => refreshEntry(prompt.sequence, prompt.token) : undefined,
 		target: file && record ? { ...file, path: record.path } : target, version: pinned, tools, actions: () => showTools(true) });
 	const slot = useContext(Companion);
 	// Don't mount a new top-layer sheet over the full-screen viewer on fold.

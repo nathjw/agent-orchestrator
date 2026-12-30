@@ -677,6 +677,7 @@ class OperationTest {
         assertEquals("8", read.url.queryParameter("limit"))
         assertEquals("true", read.url.queryParameter("mobilePage"))
         assertEquals("true", read.url.queryParameter("steerSummaries"))
+        assertEquals("true", read.url.queryParameter("promptFiles"))
         for (bad in listOf(page.replace("9", "0"), page.replace("9", "1.5"), page.replace("8", "25"),
             page.replace("limit", "url"))) {
             assertThrows(Exception::class.java) { operation("getSessionConversation", bad) }

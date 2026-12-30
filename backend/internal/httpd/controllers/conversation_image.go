@@ -116,6 +116,10 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 				opening = len(files) > 0
 			}
 			original = text
+			if len(files) > 0 && files[0].BriefBytes > 0 && files[0].BriefBytes <= len(text) {
+				opening = true
+				original = text[:files[0].BriefBytes]
+			}
 		}
 		var out []PromptFileResponse
 		add := func(src promptSource, index int) {
@@ -170,6 +174,7 @@ func (c *ConversationsController) promptFiles(ctx context.Context, s chatsvc.Sna
 		}
 		row := &p.Messages[i]
 		row.Text, row.PromptFiles = project(m, "message", &row.Content)
+		row.HasStoredText = len(row.PromptFiles) > 0 && strings.TrimSpace(m.Text) != ""
 	}
 	for i, a := range s.Activities {
 		row := &p.Activities[i]
@@ -207,7 +212,14 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 	ctx, id := r.Context(), sessionID(r)
 	lookup := func() *promptSource {
 		s, err := svc.SnapshotPage(ctx, id, seq+1, 0, 1)
-		if err != nil || s.SessionID != id || len(s.Messages)+len(s.Activities) != 1 || len(s.Messages) == 1 && s.Messages[0].Sequence != seq || len(s.Activities) == 1 && s.Activities[0].Sequence != seq {
+		if err != nil || s.SessionID != id {
+			return nil
+		}
+		// The page limit counts messages, not activities or extra turn prompts.
+		// Check only this sequence on both sides of the attachment read.
+		s.Messages = atSequence(s.Messages, seq, func(m domain.ConversationMessage) int64 { return m.Sequence })
+		s.Activities = atSequence(s.Activities, seq, func(a domain.ConversationActivity) int64 { return a.Sequence })
+		if len(s.Messages)+len(s.Activities) != 1 {
 			return nil
 		}
 		p := conversationPageResponse(s, true)
@@ -235,4 +247,15 @@ func (c *ConversationsController) image(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeAttachment(w, r, workqueuesvc.AttachmentSnapshot{Content: data, Fingerprint: fingerprint})
+}
+
+// Keep the service's backing slices intact, including any cached neighbours.
+func atSequence[T any](rows []T, seq int64, sequence func(T) int64) []T {
+	var out []T
+	for _, row := range rows {
+		if sequence(row) == seq {
+			out = append(out, row)
+		}
+	}
+	return out
 }

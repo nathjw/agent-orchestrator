@@ -10559,6 +10559,16 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
+      - description: Opt into verified prompt files on mobile pages. Replaces corresponding
+          attachment footers and inline image summaries.
+        in: query
+        name: promptFiles
+        schema:
+          description: Opt into verified prompt files on mobile pages. Replaces corresponding
+            attachment footers and inline image summaries.
+          type:
+          - "null"
+          - boolean
       - description: Return a byte-bounded timeline with revision-bound body references,
           steer summaries and a cursor for remaining entries. Supersedes outputLimit.
         in: query
@@ -23743,6 +23753,8 @@ components:
         desktopDetails:
           type: boolean
         editAvailable:
+          type: boolean
+        hasStoredText:
           type: boolean
         id:
           type: string

@@ -1213,7 +1213,9 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	response := conversationPageResponse(snapshot, query.Get("steerSummaries") == "true" || query.Get("mobilePage") == "true")
 	response.CompactionBranchGuard = true
 	if query.Get("mobilePage") == "true" {
-		c.promptFiles(r.Context(), snapshot, &response, "")
+		if query.Get("promptFiles") == "true" {
+			c.promptFiles(r.Context(), snapshot, &response, "")
+		}
 		writeMobilePage(w, r, response)
 		return
 	}

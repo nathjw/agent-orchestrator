@@ -1,9 +1,9 @@
 import { ChevronRight, ImageOff, Images, Paperclip } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileIcon } from "./ActionRow";
-import { rasterUrl, type PairedClient, type PromptImage, type Session } from "./client";
-import { sizeLabel, type PromptTarget } from "./Evidence";
+import { HostError, rasterUrl, type PairedClient, type PromptImage, type Session } from "./client";
+import { PromptRefresh, sizeLabel, type PromptTarget } from "./Evidence";
 import type { Message } from "./conversation";
 
 // Older hosts put workspace uploads in the prompt text alone. The sending
@@ -37,6 +37,7 @@ function Thumbnail({ gallery, request, label, position }: {
 }) {
 	const { client, handle, open, row } = gallery;
 	const tile = useRef<HTMLButtonElement>(null);
+	const refreshEntry = useContext(PromptRefresh);
 	const [src, show] = useState<string>();
 	const [failed, fail] = useState(false);
 	useEffect(() => {
@@ -58,10 +59,11 @@ function Thumbnail({ gallery, request, label, position }: {
 				observer.disconnect();
 				if (body.kind !== "image" || !rasterUrl(body.src)) throw new Error("Invalid thumbnail");
 				show(body.src);
-			}).catch(() => {
+			}).catch(error => {
 				if (!signal.aborted && !client.signal.aborted) {
 					observer.disconnect();
 					fail(true);
+					if (error instanceof HostError && error.status === 409) refreshEntry?.(request.sequence, request.token);
 				}
 			});
 		});

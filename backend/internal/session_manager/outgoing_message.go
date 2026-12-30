@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -151,17 +152,48 @@ func (m *Manager) initialChatPrompt(ctx context.Context, cfg ports.SpawnConfig, 
 	}
 	// A human launch has no client message ID. Bind its canonical uploads to
 	// the accepted turn, never to an ordinal extracted from conversation text.
-	if err == nil && turn != "" && len(cfg.Attachments) > 0 && cfg.CoordinationRequestID == "" && m.attachments != nil {
-		refs := spawnAttachmentRefs(cfg.Attachments)
-		if strings.HasSuffix(text, appendAttachmentReferences("", refs)) {
-			files := make([]attachmentstore.PromptFile, len(refs))
-			for i, a := range cfg.Attachments {
-				files[i] = attachmentstore.Uploaded(refs[i], "", "", a.Ext, a.Data)
-			}
-			if saveErr := m.attachments.SavePrompt(ctx, target, "turn:"+turn, text, files); saveErr != nil {
-				m.logger.Warn("save opening attachment references", "err", saveErr)
-			}
-		}
+	if err == nil && turn != "" && cfg.CoordinationRequestID == "" {
+		m.recordOpeningUploads(ctx, target, "turn:"+turn, text, cfg.Attachments)
 	}
 	return turn, err
+}
+
+func (m *Manager) recordOpeningUploads(ctx context.Context, target domain.SessionRecord, key, text string, uploads []ports.SpawnAttachment) {
+	if len(uploads) == 0 || m.attachments == nil {
+		return
+	}
+	refs := spawnAttachmentRefs(uploads)
+	if !strings.HasSuffix(text, appendAttachmentReferences("", refs)) {
+		return
+	}
+	files := make([]attachmentstore.PromptFile, len(refs))
+	for i, a := range uploads {
+		files[i] = attachmentstore.Uploaded(refs[i], "", "", a.Ext, a.Data)
+	}
+	if err := m.attachments.SavePrompt(ctx, target, key, text, files); err != nil {
+		m.logger.Warn("save opening attachment references", "err", err)
+	}
+}
+
+// The workflow reserves the opening before it assigns a delivery key. Join
+// the saved upload to that key and the complete text, including any plan.
+func (m *Manager) bindWorkflowUploads(ctx context.Context, target domain.SessionRecord, key, text string) {
+	store, ok := m.store.(interface {
+		DirectWorkflowBrief(context.Context, domain.SessionID) (string, error)
+	})
+	if !ok || key == "" || m.attachments == nil || !strings.Contains(text, attachmentsDir+"/") {
+		return
+	}
+	original, err := store.DirectWorkflowBrief(ctx, target.ID)
+	if err != nil || original == "" || !strings.HasPrefix(text, original) {
+		return
+	}
+	files := m.attachments.Prompt(ctx, target, "workflow", original)
+	if len(files) == 0 {
+		return
+	}
+	files[0].BriefBytes = len(original)
+	if err := m.attachments.SavePrompt(ctx, target, "send:"+key, text, files); err != nil && !errors.Is(err, attachmentstore.ErrExists) {
+		m.logger.Warn("bind workflow opening attachments", "err", err)
+	}
 }

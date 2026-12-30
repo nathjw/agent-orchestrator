@@ -3725,7 +3725,9 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
-	PromptFiles []PromptFileResponse `json:"promptFiles,omitempty"`
+	// HasStoredText distinguishes a hidden staged-file footer from a native image-only prompt for queued steering.
+	HasStoredText bool                 `json:"hasStoredText,omitempty"`
+	PromptFiles   []PromptFileResponse `json:"promptFiles,omitempty"`
 	// BodyRef identifies the full stored body when this row contains an excerpt.
 	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
 	DesktopDetails bool                 `json:"desktopDetails,omitempty"`

@@ -1264,6 +1264,7 @@ type conversationSnapshotQuery struct {
 }
 
 type sessionConversationSnapshotQuery struct {
+	PromptFiles    *bool  `query:"promptFiles,omitempty" description:"Opt into verified prompt files on mobile pages. Replaces corresponding attachment footers and inline image summaries."`
 	MobilePage     *bool  `query:"mobilePage,omitempty" description:"Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit."`
 	SteerSummaries *bool  `query:"steerSummaries,omitempty" description:"Return guidance receipts and attachment summaries without embedded attachments or provider replay input."`
 	BeforeSequence *int64 `query:"beforeSequence,omitempty" minimum:"1" description:"Read items older than this conversation sequence. Omit for the newest page."`

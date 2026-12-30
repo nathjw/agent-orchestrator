@@ -63,12 +63,13 @@ func TestMobilePromptImages(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	page := func() controllers.ConversationSnapshotResponse {
+	read := func(options string) controllers.ConversationSnapshotResponse {
 		t.Helper()
 		var p controllers.ConversationSnapshotResponse
-		require.NoError(t, json.Unmarshal([]byte(request("conversation?mobilePage=true&steerSummaries=true", "", 200)), &p))
+		require.NoError(t, json.Unmarshal([]byte(request("conversation?mobilePage=true&steerSummaries=true"+options, "", 200)), &p))
 		return p
 	}
+	page := func() controllers.ConversationSnapshotResponse { return read("&promptFiles=true") }
 	image := func(token string) string { return "conversation/image?sequence=1&token=" + token }
 	const png = "\x89PNG\r\n\x1a\n"
 	const name = "attachment-ab12cd34ef.png"
@@ -85,6 +86,7 @@ func TestMobilePromptImages(t *testing.T) {
 		require.Contains(t, request("attachments", body, 201), `"bound":true`)
 		row := page().Messages[0]
 		require.Equal(t, "Go", row.Text)
+		require.True(t, row.HasStoredText)
 		require.Len(t, row.PromptFiles, 1)
 		require.Equal(t, "Map.png", row.PromptFiles[0].Name)
 		path := image(row.PromptFiles[0].Token)
@@ -93,6 +95,36 @@ func TestMobilePromptImages(t *testing.T) {
 	}
 	sent := stage(png + "A")
 	request(sent+"&path=/etc/passwd", "", 400)
+	// An old and a new phone can follow their respective body cursors
+	// without changing the strict section query accepted by earlier hosts.
+	saved := attachmentstore.Uploaded(sessions.stagedPaths[0], "Map.png", "image/png", ".png", []byte(png+"A"))
+	for _, prose := range []string{"", strings.Repeat("x", 35000)} {
+		full := strings.TrimPrefix(text, "Go\n\n")
+		if prose != "" {
+			full = prose + "\n\n" + full
+		}
+		require.NoError(t, store.SavePrompt(t.Context(), owner, "send:send", full, []attachmentstore.PromptFile{saved}))
+		chat.snapshot.Messages[0].Text = full
+		current, old := page().Messages[0], read("").Messages[0]
+		require.True(t, current.HasStoredText)
+		require.Empty(t, old.PromptFiles)
+		if prose == "" {
+			require.Empty(t, current.Text)
+			require.Equal(t, full, old.Text)
+			continue
+		}
+		for _, view := range []struct {
+			row  controllers.ConversationMessageResponse
+			want string
+		}{{current, prose}, {old, full}} {
+			require.NotNil(t, view.row.BodyRef)
+			var section controllers.ConversationSectionResponse
+			path := "conversation/section?sequence=1&offset=34999&token=" + view.row.BodyRef.Token
+			require.NoError(t, json.Unmarshal([]byte(request(path, "", 200)), &section))
+			require.Equal(t, view.want[34999:], section.Text)
+		}
+	}
+	chat.snapshot.Messages[0] = msg
 	for _, edit := range []func(*domain.ConversationMessage){
 		func(m *domain.ConversationMessage) { m.Text = "edited " + text },
 		func(m *domain.ConversationMessage) { m.Revision++ },
@@ -104,14 +136,21 @@ func TestMobilePromptImages(t *testing.T) {
 		require.Empty(t, page().Messages[0].PromptFiles)
 		request(sent, "", 409)
 	}
-	chat.snapshot.Messages = nil
+	chat.snapshot.Messages = []domain.ConversationMessage{msg}
 	detail, _ := json.Marshal(map[string]string{"event": "steer", "origin": "human", "text": text, "clientMessageId": "send"})
-	chat.snapshot.Activities = []domain.ConversationActivity{{Kind: domain.ActivityKindSystem, ID: "steered", Sequence: 1, Detail: detail}}
+	chat.snapshot.Activities = []domain.ConversationActivity{{Kind: domain.ActivityKindSystem, ID: "steered", Sequence: 2, Detail: detail}}
 	steer := page().Activities[0]
 	require.Len(t, steer.PromptFiles, 1)
 	require.Equal(t, "Go", steer.Detail["text"])
-	require.Equal(t, png+"A", request(image(steer.PromptFiles[0].Token), "", 200))
-	request(sent, "", 409)
+	second := func(path string) string { return strings.Replace(path, "sequence=1", "sequence=2", 1) }
+	steerPath := image(steer.PromptFiles[0].Token)
+	require.Equal(t, png+"A", request(second(steerPath), "", 200))
+	request(steerPath, "", 409)
+	request(second(sent), "", 409)
+	legacy := read("")
+	require.Equal(t, text, legacy.Messages[0].Text)
+	require.Equal(t, text, legacy.Activities[0].Detail["text"])
+	require.Empty(t, legacy.Messages[0].PromptFiles)
 	chat.snapshot.Activities = nil
 	chat.snapshot.Messages = []domain.ConversationMessage{msg}
 	chat.snapshot.Conversation.ActiveBranchID = "changed"
@@ -120,11 +159,15 @@ func TestMobilePromptImages(t *testing.T) {
 	// Inline delivery data is independently verifiable. A URI (including a
 	// valid-looking staged path) must never enter the attachment reader.
 	inline := msg
-	inline.Text = "Inline"
+	inline.Text = ""
 	inline.DeliveryContentJSON = fmt.Sprintf(`[{"type":"image","mimeType":"image/png","data":"%s"},{"type":"image","mimeType":"image/png","uri":"https://example.invalid/image.png"},{"type":"file_reference","fileReference":{"path":"notes.md","comment":"keep"}}]`, base64.StdEncoding.EncodeToString([]byte(png+"C")))
 	chat.snapshot.Messages[0] = inline
+	legacyInline := read("").Messages[0]
+	require.Len(t, legacyInline.Content, 3)
+	require.Empty(t, legacyInline.PromptFiles)
 	native := page().Messages[0]
 	require.Len(t, native.PromptFiles, 1)
+	require.False(t, native.HasStoredText)
 	require.Len(t, native.Content, 2)
 	require.Equal(t, "keep", native.Content[1].FileReference.Comment)
 	require.Equal(t, png+"C", request(image(native.PromptFiles[0].Token), "", 200))

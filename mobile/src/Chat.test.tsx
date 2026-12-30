@@ -1490,11 +1490,12 @@ it("keeps a separate send and its retry ID when old guidance lands mid-flight", 
 	await act(async () => calls[1].respond(202, { state: "queued", turnId: "fresh" }));
 });
 
-it("leaves a Desktop image-only edit queued for normal delivery", async () => {
+it.each([false, true])("leaves a Desktop image-only edit queued for normal delivery (projected %s)", async projected => {
 	const { state, view, connect } = fixture();
 	addQueue(state.chat);
 	state.chat.messages[1].text = "";
-	state.chat.messages[1].content = [{ type: "image", name: "map.png" }];
+	if (projected) state.chat.messages[1].promptFiles = [{ ...promptImage, name: "map.png" }];
+	else state.chat.messages[1].content = [{ type: "image", name: "map.png" }];
 	render(view(connect()));
 	const queue = await screen.findByRole("button", { name: /^Show 2 queued.*map.png/ });
 	expect(screen.queryByText("Steer")).toBeNull();
@@ -4222,4 +4223,56 @@ it("uses the accepted steer sequence and declines remote preview URLs", async ()
 	await act(async () => calls[0].respond(200, { kind: "image", src: "https://example.org/file.png" }));
 	expect(await screen.findByText(/Couldn’t load this preview/)).toBeVisible();
 	expect(document.querySelector('img[src*="example.org"]')).toBeNull();
+});
+
+it.each([false, true])("refreshes a stale off-page opening image only on the same branch (changed %s)", async changed => {
+	const { state, view, calls, connect } = fixture({ messageId: "1" });
+	const client = connect();
+	const opening = { ...message(1, "Brief", "work"), promptFiles: [{ ...promptImage, opening: true }] };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [opening] };
+	render(view(client));
+	const tile = /^Open Shared name.png/;
+	fireEvent.click(await screen.findByRole("button", { name: tile }));
+	const token = "d".repeat(64);
+	const earlier = vi.fn(() => ({ ...state.page!, activeBranchId: changed ? "other" : undefined,
+		messages: [{ ...opening, promptFiles: [{ ...promptImage, opening: true, token }] }] }));
+	state.earlier = earlier;
+	await act(async () => calls[0].respond(409, { code: "CHAT_IMAGE_CHANGED" }));
+	expect(earlier).toHaveBeenCalledExactlyOnceWith(2, 12);
+	expect(screen.queryByText("Retry preview")).toBeNull();
+	fireEvent.click(button("Close Shared name.png"));
+	fireEvent.click(await screen.findByRole("button", { name: tile }));
+	expect(calls[1].args).toMatchObject({ sequence: 1, token: changed ? promptImage.token : token });
+	client.close();
+});
+
+it("keeps a staged attachment-only queued message steerable using its stored footer", async () => {
+	const { state, view, connect } = fixture();
+	addQueue(state.chat);
+	Object.assign(state.chat.messages[1], { text: "", promptFiles: [promptImage], hasStoredText: true });
+	render(view(connect()));
+	fireEvent.click(await screen.findByRole("button", { name: /^Show 2 queued.*Shared name.png/ }));
+	expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Steer" })).toBeEnabled();
+	expect(screen.queryByText(/requires text/)).toBeNull();
+});
+
+it("refreshes a conflicted thumbnail without opening an original", async () => {
+	const { state, view, calls, connect } = fixture({ messageId: "1" });
+	const opening = { ...message(1, "Brief", "work"), promptFiles: [promptImage] };
+	state.chat = { ...snapshot(), mobilePage: true, messages: [message(2, "Latest")], oldestSequence: 2, latestSequence: 2, hasMoreBefore: true };
+	state.page = { ...snapshot(), mobilePage: true, messages: [opening] };
+	vi.stubGlobal("IntersectionObserver", class {
+		constructor(private notify: (entries: { isIntersecting: boolean }[]) => void) {}
+		observe(node: Element) { if (node.matches(".prompt-tile")) this.notify([{ isIntersecting: true }]); }
+		disconnect() {}
+	});
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	render(view(connect()));
+	await waitFor(() => expect(calls[0]?.args).toMatchObject({ sequence: 1, token: promptImage.token, thumbnail: true }));
+	const token = "e".repeat(64);
+	state.page.messages = [{ ...opening, promptFiles: [{ ...promptImage, token }] }];
+	await act(async () => calls[0].respond(409, { code: "CHAT_IMAGE_CHANGED" }));
+	await waitFor(() => expect(calls[1]?.args).toMatchObject({ sequence: 1, token, thumbnail: true }));
+	expect(calls).toHaveLength(2);
 });

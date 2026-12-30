@@ -139,7 +139,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	// A single native image supplies no steer text. File references, excerpts
 	// and a reviewed multi-message batch are formatted by the host.
 	const first = entries[0] && matchesPrompt(entries[0].turn, entries[0].message) ? entries[0].message : undefined;
-	const needsText = first && !first.text.trim() && !first.promptFiles?.length && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
+	const needsText = first && !first.text.trim() && !first.hasStoredText && !first.content?.some(p => p.type === "excerpt" || p.fileReference);
 	const blocked = !enabled || posting || !!attempt;
 	function allowed(i: number) {
 		const message = entries[i]?.message;

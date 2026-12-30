@@ -2,6 +2,7 @@ package httpd
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -731,4 +732,29 @@ func TestAndroidProjectPolicy(t *testing.T) {
 	}
 	require.Equal(t, before.Config, get(h, "other").Config)
 	require.Equal(t, before.Config, get(second, "lab").Config)
+}
+
+func TestAndroidLaunchPromptImage(t *testing.T) {
+	h := newLaunchHost(t, "lab")
+	project := domain.ProjectRecord{ID: "lab", Path: t.TempDir(), RegisteredAt: time.Now(), Config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}, AgentConfig: domain.AgentConfig{Permissions: "accept-edits"}}}
+	require.NoError(t, h.store.UpsertProject(t.Context(), project))
+	before, _, err := h.store.GetProject(t.Context(), "lab")
+	require.NoError(t, err)
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+	data, err := base64.StdEncoding.DecodeString(png)
+	require.NoError(t, err)
+	body := fmt.Sprintf(`{"mode":"chat","projectId":"lab","clientRequestId":"first","harness":"codex","branch":"lab-task","taskType":"implementation","prompt":"Compare","useMemories":false,"expectedLaunchKey":%q,"expectedApprovalMode":"accept-edits","attachments":[{"mimeType":"image/png","data":%q}]}`, before.WorkerLaunchDefaults("codex").Key, png)
+	h.check(t, "sessions", body, 201)
+	var receipt controllers.TaskReceiptResponse
+	require.NoError(t, json.Unmarshal([]byte(h.check(t, "projects/lab/task-receipts/first", "", 200)), &receipt))
+	h.deliverOpening(t, receipt.SessionID)
+	route := "sessions/" + string(receipt.SessionID) + "/conversation"
+	var snapshot controllers.ConversationSnapshotResponse
+	require.NoError(t, json.Unmarshal([]byte(h.check(t, route+"?mobilePage=true&promptFiles=true", "", 200)), &snapshot))
+	require.Len(t, snapshot.Messages, 1)
+	row := snapshot.Messages[0]
+	require.Equal(t, "Compare", row.Text)
+	require.Len(t, row.PromptFiles, 1)
+	require.True(t, row.PromptFiles[0].Opening)
+	require.Equal(t, string(data), h.check(t, fmt.Sprintf("%s/image?sequence=%d&token=%s", route, row.Sequence, row.PromptFiles[0].Token), "", 200))
 }

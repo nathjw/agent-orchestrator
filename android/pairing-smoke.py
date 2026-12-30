@@ -344,7 +344,7 @@ class Listener(BaseHTTPRequestHandler):
             sent = dict(kind="message", id="photo", sequence=2, revision=0, role="user", origin="human", text="Verify this map",
                         promptFiles=[dict(identity=f"attachment-{photo_key}.png", token="a" * 64, name="Map.png",
                                           mimeType="image/png", bytes=len(photo), projectId="lab", createdAt=task["createdAt"])])
-            rows = [large, sent] if variant == "debug" else [large]
+            rows = [large, sent] if variant == "debug" and "promptFiles=true" in self.path else [large]
             return self.reply(200, sessionId=task["id"], conversationId="survey", mobilePage=compact, mode="chat", controller="ready",
                               activeBranchId="survey:root", latestSequence=1 if report else len(rows), compactionBranchGuard=True, capabilities=["compaction"],
                               usage=dict(contextUsed=8000 if compacted.is_set() else 32000, contextWindow=128000),

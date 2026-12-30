@@ -18,8 +18,10 @@ const MaxPreviewBytes = 16 << 20
 // PromptFile is captured from the upload, never imported from a worktree.
 // Saved binds the original name, type and bytes using the queue's fingerprint format.
 type PromptFile struct {
-	Path  string
-	Saved domain.WorkQueueAttachment
+	// On the first workflow file, the end of the launch brief before appended instructions.
+	BriefBytes int `json:",omitempty"`
+	Path       string
+	Saved      domain.WorkQueueAttachment
 }
 
 func Uploaded(path, name, mime, ext string, data []byte) PromptFile {

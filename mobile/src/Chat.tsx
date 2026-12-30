@@ -22,7 +22,7 @@ import { ReviewCopies } from "./ReviewerRows";
 import { reviewTarget, type Reviewer } from "./reviewers";
 import { crossesGap, reviewInstance, reviewerLive, type ChatScope, type ThreadSnapshot, acceptsMessages, activeTurn, canQuote, canReply, liveChatSession, chatWrite, checkDestination, reviewWriteTarget, identity, recorded, restriction, useConversation, type Activity, type DraftQuote, type Message, type Turn } from "./conversation";
 import { agent, instance, presentation, taskRoute, title, useWriteState, valid } from "./discovery";
-import { ArtifactLinks, artifactReference, type ReportLink, useEvidence } from "./Evidence";
+import { ArtifactLinks, artifactReference, PromptRefresh, type ReportLink, useEvidence } from "./Evidence";
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
@@ -571,8 +571,8 @@ export function Chat(props: Props) {
 				<p role="status">{unavailable ?? (messageId ? "The linked message" : "The assigned turn") + " isn’t in this page."}</p>
 				{earlier}
 				{props.recovery}
-			</section> : <Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
-				scope={{ ...scope, version: identity(chat) }} />}
+			</section> : <PromptRefresh.Provider value={query.refreshEntry}><Thread search={query} refreshEntry={query.refreshEntry} earlier={earlier} recent={query.refreshFromHead} {...props} refreshTask={read} messageId={messageId} key={JSON.stringify([props.handle, instance(props.lead), scope.instance, identity(chat)])} chat={chat} stale={props.stale || !query.verified}
+				scope={{ ...scope, version: identity(chat) }} /></PromptRefresh.Provider>}
 		</>}
 	</div>;
 }

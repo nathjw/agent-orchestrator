@@ -7772,6 +7772,7 @@ export interface components {
             createdAt: string;
             desktopDetails?: boolean;
             editAvailable: boolean;
+            hasStoredText?: boolean;
             id: string;
             /** @enum {string} */
             kind: "message";
@@ -25606,6 +25607,8 @@ export interface operations {
     getSessionConversation: {
         parameters: {
             query?: {
+                /** @description Opt into verified prompt files on mobile pages. Replaces corresponding attachment footers and inline image summaries. */
+                promptFiles?: null | boolean;
                 /** @description Return a byte-bounded timeline with revision-bound body references, steer summaries and a cursor for remaining entries. Supersedes outputLimit. */
                 mobilePage?: null | boolean;
                 /** @description Return guidance receipts and attachment summaries without embedded attachments or provider replay input. */

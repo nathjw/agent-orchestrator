@@ -727,6 +727,7 @@ internal class Operation private constructor(
                         .addQueryParameter("mobilePage", "true")
                         .addQueryParameter("limit", limit.toString()).addQueryParameter("outputLimit", "1024")
                         .addQueryParameter("steerSummaries", "true")
+                        .addQueryParameter("promptFiles", "true")
                     if ("beforeSequence" in args) url.addQueryParameter("beforeSequence", args.positive("beforeSequence").toString())
                     Operation(url.build())
                 }

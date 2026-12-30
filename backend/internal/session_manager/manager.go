@@ -1528,6 +1528,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	if cfg.WorkflowRef != "" {
 		brief = appendAttachmentReferences(prompt, initialAttachmentRefs)
+		if mode == domain.SessionModeChat && cfg.WorkflowLaunch.RequestID == "" && len(initialAttachmentRefs) > 0 {
+			m.recordOpeningUploads(ctx, rec, "workflow", brief, cfg.Attachments)
+		}
 		prompt = ""
 		initialAttachmentRefs = nil
 	}
@@ -5734,9 +5737,12 @@ func (m *Manager) SendWorkflowBrief(ctx context.Context, id domain.SessionID, br
 	if !ok {
 		return domain.ErrTaskChanged
 	}
-	sender, _, err := openings.WorkflowChatOpening(ctx, id)
+	sender, pending, err := openings.WorkflowChatOpening(ctx, id)
 	if err != nil {
 		return err
+	}
+	if pending {
+		m.bindWorkflowUploads(ctx, rec, key, brief)
 	}
 	metadata := m.initialMessageMetadata(ctx, ports.SpawnConfig{ParentSessionID: sender}, rec)
 	return m.SendSemanticWithOptions(ctx, id, brief, key, ports.MessageDeliveryOptions{WorkflowOpening: true, MessageMetadata: metadata, SenderSessionID: string(sender)})
