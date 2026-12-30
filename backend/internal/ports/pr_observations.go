@@ -33,8 +33,11 @@ type PRObservation struct {
 	CI           domain.CIState
 	Review       domain.ReviewDecision
 	Mergeability domain.Mergeability
-	Checks       []PRCheckObservation
-	Comments     []PRCommentObservation
+	// ProviderConflictFree is explicit evidence that the branches can be
+	// combined even when checks or branch policy prevent a merge.
+	ProviderConflictFree bool
+	Checks               []PRCheckObservation
+	Comments             []PRCommentObservation
 }
 
 // PRCheckObservation is one SCM check result on the observed PR.

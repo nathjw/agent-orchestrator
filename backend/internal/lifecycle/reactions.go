@@ -68,7 +68,7 @@ func PlanObservation(rec domain.SessionRecord, o ports.PRObservation) ReactionGa
 	eligibility := rec.TaskType.Eligibility()
 	live := !rec.IsTerminated && rec.Activity.State != domain.ActivityExited
 	deliver := live && (eligibility.AutoFixCI || eligibility.AutoFixReviewComments || eligibility.AutoFixConflicts)
-	return ReactionGate{Rearm: mergeabilityClearsConflict(o.Mergeability), Deliver: deliver,
+	return ReactionGate{Rearm: mergeabilityClearsConflict(o), Deliver: deliver,
 		CheckCI: deliver && !rec.Activity.State.NeedsInput() && o.CI == domain.CIFailing}
 }
 
@@ -280,22 +280,11 @@ func SessionComplete(prs []domain.PullRequest) bool {
 // Delivery and receipt inspection share this key.
 func mergeConflictKey(prURL string) string { return "merge-conflict:" + prURL }
 
-// mergeabilityClearsConflict reports whether an observation positively
-// establishes that a PR is no longer conflicting, which is what re-arms its
-// merge-conflict nudge (#4528).
-//
-// Only states the provider actually computed count. `unknown` is the transient
-// GitHub reports while it recomputes mergeability after a push or a retarget;
-// re-arming on it would defeat the dedup entirely, since a conflict that never
-// went away flaps unknown → conflicting and would re-nudge on every poll.
-// `blocked` is excluded on the same grounds even though it is not literally a
-// conflict: the observer synthesizes it locally from draft / failing-CI /
-// changes-requested facts (see mergeabilityFromProviderFacts), so it is reported
-// even while provider mergeability is still unknown and cannot be read as proof
-// the conflict is gone. `mergeable` and `unstable` both require a computed
-// provider rollup that ruled conflicts out first, so both are definitive.
-func mergeabilityClearsConflict(state domain.Mergeability) bool {
-	return state == domain.MergeMergeable || state == domain.MergeUnstable
+// A blocked or unknown rollup alone cannot end a conflict. Checks can block
+// a clean rebase, and the provider may still be recomputing after a push.
+func mergeabilityClearsConflict(o ports.PRObservation) bool {
+	return o.Mergeability == domain.MergeMergeable || o.Mergeability == domain.MergeUnstable ||
+		o.Mergeability != domain.MergeConflicting && o.ProviderConflictFree
 }
 
 // BlockedByOpenParent reports whether the PR at prURL is stacked on top of
@@ -478,6 +467,8 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 		CI:           domain.CIState(o.CI.Summary),
 		Review:       domain.ReviewDecision(o.Review.Decision),
 		Mergeability: domain.Mergeability(o.Mergeability.State),
+		ProviderConflictFree: o.Provider == "github" && o.PR.ProviderMergeable == "MERGEABLE" &&
+			o.PR.ProviderMergeStateStatus != "DIRTY" && !o.Mergeability.Conflict,
 	}
 	if pr.CI == "" {
 		pr.CI = domain.CIUnknown
