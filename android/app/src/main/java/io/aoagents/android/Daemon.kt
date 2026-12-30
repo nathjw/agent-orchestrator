@@ -136,7 +136,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             if (current["status"] != 200) return current
             approval.check(current["body"] as Map<*, *>)
         }
-        verify(host.identity)
+        val verifiedId = verify(host.identity)
         val requestId = java.util.UUID.randomUUID().toString()
         val request = Request.Builder().url(operation.url)
             .header("Authorization", "Bearer ${host.token}")
@@ -151,7 +151,9 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
         }
         if (project != null) request.header("X-AO-Project-Policy", "${approval.session}:${project.live}:${project.revision}")
         if (operation.delete) request.delete()
-        operation.post?.let {
+        val update = operation.daemonUpdate
+        val post = update?.takeIf { it.isNotEmpty() }?.let { json.toJson(it + ("hostId" to verifiedId)) }
+        (post ?: operation.post)?.let {
             request.header("X-AO-Client-Time-Zone", java.util.TimeZone.getDefault().id)
             val body = it.toRequestBody("application/json".toMediaType())
             when {
@@ -232,7 +234,7 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             val body = try {
                 // Native policy checks and HTML ownership need the full result.
                 // Revocation only needs the code in the error envelope.
-                if (large && transfer != null && response.isSuccessful && operation.launchAgent == null && approval == null)
+                if (large && transfer != null && response.isSuccessful && operation.launchAgent == null && approval == null && update == null)
                     return transfer.stream(reader, host.token, status, requestId)
                 val value = if (large && !response.isSuccessful) readErrorEnvelope(reader)
                     else json.fromJson(reader) as? Map<*, *>
@@ -244,7 +246,13 @@ internal class Daemon(private val url: HttpUrl, private val work: Work) : AutoCl
             } catch (_: EOFException) {
                 null
             }
-            if (body == null && response.isSuccessful) fail(if (operation.jsonRead) Status.MALFORMED else Status.INCOMPATIBLE)
+            if (body == null && response.isSuccessful)
+                fail(if (operation.jsonRead || update != null) Status.MALFORMED else Status.INCOMPATIBLE)
+            // Check even oversized statuses before the first chunk reaches the trusted frame.
+            if (update != null && response.isSuccessful) {
+                if (status != 200) fail(Status.INCOMPATIBLE)
+                if (body?.get("hostId") != verifiedId) fail(Status.IDENTITY)
+            }
             if (project != null) return mapOf("status" to status, "body" to project.receipt(status, body), "requestId" to requestId)
             if (response.isSuccessful && operation.launchAgent != null)
                 checkLaunchModes(operation.launchAgent, requireNotNull(body))

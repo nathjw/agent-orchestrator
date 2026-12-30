@@ -17,11 +17,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
@@ -312,13 +315,32 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	services := launchServices(t, store, t.TempDir())
 	attachmentDir := t.TempDir()
 	tasks := &androidSessions{launch: services.sessions, store: store, files: attachmentstore.New(attachmentDir)}
-	router := NewRouterWithControl(config.Config{DataDir: attachmentDir}, discardLogger(), nil, APIDeps{
+	deps := APIDeps{
 		Reviews: &androidPasses{active: "run-b"}, Workflows: workflows, TaskAutoMerge: store, WorkQueue: queue, HostID: bridge.HostID, Conversations: &androidReviewer{androidChat: &androidChat{store: store}}, Projects: projects, Sessions: tasks, TaskGroups: tasks, TaskBudgets: &taskbudget.Service{Store: androidBudget{}}, ArtifactVersions: &androidVersions{}, CDC: projects, Events: live,
 		Mobile: &controllers.MobileController{Bridge: bridge},
-	}, ControlDeps{})
+	}
+	// The test pipe alone advances the fake installer. Reopen its durable
+	// transaction on the same paired listener, without a worker or downloads.
+	var current atomic.Value
+	reopen := func(tag string) {
+		deps.DispatchGate = new(dispatch.Gate)
+		deps.DaemonUpdate, err = daemonupdate.New(t.Context(), daemonupdate.Config{
+			HostID: bridge.HostID, Mode: daemonupdate.Bare, Installer: updatetest.Installer{},
+			Installed: daemonupdate.Offer{Tag: tag}, Store: store, Gate: deps.DispatchGate,
+			Blockers: func(_ context.Context, report func(domain.UpdateBlocker)) {
+				report(domain.UpdateBlocker{Kind: "task-agent", SessionID: "lab-3"})
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		current.Store(NewRouterWithControl(config.Config{DataDir: attachmentDir}, discardLogger(), nil, deps, ControlDeps{}))
+	}
+	reopen("v1.0.0")
 	var mutations atomic.Int64
 	var loseQueueReply, loseMergeReply, loseLaunchReply, losePolicyReply atomic.Bool
 	observed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		router := current.Load().(http.Handler)
 		if r.Method != http.MethodGet && r.URL.Path != devicePairPath {
 			mutations.Add(1)
 		}
@@ -350,6 +372,23 @@ func TestAndroidSecondaryFixture(t *testing.T) {
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		switch scanner.Text() {
+		case "update-step":
+			deps.DaemonUpdate.Step(t.Context())
+		case "update-wait":
+			if err := deps.DaemonUpdate.Request(t.Context(), bridge.HostID, "waiting", "v2.0.0", nil); err != nil {
+				t.Fatal(err)
+			}
+			deps.DaemonUpdate.Step(t.Context())
+		case "update-restart":
+			deps.DaemonUpdate.Step(t.Context())
+			if st := deps.DaemonUpdate.Status(); st.Phase != "switching" || !st.Forced {
+				t.Fatal("expected a forced switch")
+			}
+			for _, device := range devices.List() {
+				lan.DisconnectCredential(device.TokenHash)
+			}
+			reopen("v2.0.0")
+			deps.DaemonUpdate.Step(t.Context())
 		case "second":
 			other, _, err := codes.Issue()
 			if err != nil || os.WriteFile(filepath.Join(dir, "second"), []byte(other), 0600) != nil {

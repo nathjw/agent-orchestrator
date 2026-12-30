@@ -282,8 +282,10 @@ internal class Operation private constructor(
     val preview: Preview? = null,
     val html: HtmlArtifact? = null,
     val original: ArtifactPin? = html,
+    // Empty for status. Only Daemon can complete a decision with its verified host ID.
+    val daemonUpdate: Map<String, String>? = null,
 ) {
-    val jsonRead get() = !stream && preview == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
+    val jsonRead get() = daemonUpdate.isNullOrEmpty() && !stream && preview == null && original == null && !delete && upload == null && (post == null || readOnlyPost)
 
     companion object {
         private fun pin(args: Map<*, *>, saved: Boolean) = ArtifactPin(
@@ -336,6 +338,35 @@ internal class Operation private constructor(
             fun queue() = "projects/${args.identifier("projectId")}/work-queue"
             fun item() = "${queue()}/items/${args.identifier("itemId")}"
             return when (name) {
+                "getDaemonUpdate" -> {
+                    val url = route("daemon-update")
+                    if (args.isEmpty()) Operation(url, daemonUpdate = emptyMap())
+                    else {
+                        fields("inspect")
+                        require(args["inspect"] == "1")
+                        Operation(url.newBuilder().addQueryParameter("inspect", "1").build(), daemonUpdate = emptyMap())
+                    }
+                }
+                "requestDaemonUpdate" -> {
+                    val id = args.text("requestId")
+                    require(Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}").matches(id))
+                    val decision = when (args.text("action")) {
+                        "check" -> {
+                            fields("action", "requestId")
+                            mapOf("action" to "check", "requestId" to id, "offeredTag" to "")
+                        }
+                        "force" -> {
+                            fields("action", "requestId", "offeredTag", "forceToken")
+                            val tag = args.text("offeredTag")
+                            val token = args.text("forceToken")
+                            require(tag.length < 160 && Regex("v(0|[1-9][0-9]*)([.](0|[1-9][0-9]*)){2}").matches(tag))
+                            require(Regex("[!-~]{1,256}").matches(token))
+                            mapOf("action" to "force", "requestId" to id, "offeredTag" to tag, "forceToken" to token)
+                        }
+                        else -> fail(Status.CANCELLED)
+                    }
+                    Operation(route("daemon-update"), daemonUpdate = decision)
+                }
                 "getTaskTypes", "getAgentReadiness", "listAgentAccounts" -> {
                     fields()
                     val path = when (name) {
