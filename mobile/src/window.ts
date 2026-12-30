@@ -29,7 +29,10 @@ export function measure(width: number, height: number, ratio: number, metrics?: 
 	// A book can have a wider trailing pane. Anchor navigation on the
 	// leading side whenever both panes are usable.
 	const drawerSafe = separated && split && !horizontal ? { left: 0, width: start } : safe;
-	return { safe, drawerSafe, grid, reportBeside: !!metrics?.reportBeside, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
+	// A spanning frame keeps its header above a horizontal hinge, even
+	// when the larger region used for ordinary sheets is below it.
+	const spanningHeader = horizontal ? { top: 0, height: start } : safe;
+	return { safe, drawerSafe, spanningHeader, grid, reportBeside: !!metrics?.reportBeside, width: Number(safe.width) || width, split, horizontal, separated, scale, ime: !!metrics?.ime,
 		short: (Number(safe.height) || height) < 410 * scale };
 }
 

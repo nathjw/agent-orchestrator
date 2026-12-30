@@ -358,7 +358,7 @@ function TaskDetail({ target, nav, inbox, ...context }: Context & { target: Task
 		<ScreenHeader compact title={reviewerRoute ? reviewer ? reviewer.name + " · Reviewer" : "Reviewer" : title(heading)}
 			notice={!reviewerRoute && finished ? status.label + " · Read-only" : undefined}
 			state={reviewerRoute ? "Reviewer chat" : state.join(" · ")}>
-			<Views task label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
+			<Views label="Task view" tabs={tabs} current={current} select={select} descriptions={descriptions}>
 				{(row.taskParentId || reviewerRoute) && <button className="ghost" onClick={() => nav.replace(taskRoute(lead))}>
 					<Users />Return to lead<small>{title(lead)}</small></button>}
 			</Views>

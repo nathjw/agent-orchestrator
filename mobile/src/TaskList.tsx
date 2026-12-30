@@ -216,10 +216,11 @@ export function TaskList({ project, client, nav, attention }: Props) {
 	const groupLabel = (id: string) => names?.get(id) ?? id;
 	const newChat = () => nav.open({ kind: "newChat" });
 	const view = filters.status === "All" ? project ? "Tasks" : "General Chat" : filters.status;
+	const noun = project ? "tasks" : count === "1" ? "chat" : "chats";
 	const summary = [filters.status !== "All" && filters.status, types[filters.type as Session["taskType"]],
 		groupLabel(filters.group), filters.search].filter(Boolean).join(" · ");
 	return <>
-		<ScreenHeader compact={!!project} title={view} info={<small>{count} matching tasks{summary && " · " + summary}</small>}
+		<ScreenHeader compact={!!project} title={view} info={<small>{count} matching {noun}{summary && " · " + summary}</small>}
 			search={{ scope, exclusive: true, label: "Search tasks", value: filters.search, change: search => update({ search }) }}
 			action={project ? { label: "New task", icon: <PlusIcon />, run: () => nav.open({ kind: "brief" }) } :
 				{ label: "New chat", icon: <PlusIcon />, run: newChat }}>

@@ -34,7 +34,10 @@ it("keeps both regions clear of a separating feature and falls back when the IME
 	expect(measure(850, 700, 2, book)).toMatchObject({ split: true, grid: { gridTemplateColumns: "400px 1fr", gap: 20 } });
 	expect(measure(620, 700, 2, book)).toMatchObject({ split: false, safe: { width: 400, left: 0 } });
 	const table = { ...book, hinge: { ...book.hinge, vertical: false } };
-	expect(measure(850, 800, 2, table)).toMatchObject({ split: true, horizontal: true, grid: { gap: 20 } });
+	expect(measure(850, 900, 2, table)).toMatchObject({
+		split: true, horizontal: true, grid: { gap: 20 },
+		safe: { top: 420, height: 480 }, spanningHeader: { top: 0, height: 400 },
+	});
 	expect(measure(850, 470, 2, { ...table, ime: true })).toMatchObject({ split: false, safe: { height: 400 } });
 });
 

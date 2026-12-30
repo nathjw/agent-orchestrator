@@ -1,17 +1,65 @@
 import assert from "node:assert/strict";
 import { reach, settle } from "./screen-space.mjs";
 
+export async function checkTitleMenu(page, selected) {
+	const header = page.locator("header:has(button.context[aria-expanded=true])");
+	const menu = page.getByRole("dialog", { name: "Views", exact: true });
+	assert.equal(await page.locator("dialog[open]").count(), 1);
+	assert.equal(await header.locator("button.context").count(), 1);
+	const owner = await header.boundingBox();
+	const box = await menu.locator(".sheet-content").boundingBox();
+	assert.equal(box.x, owner.x + 10);
+	assert.equal(box.width, Math.min(352, owner.width - 20));
+	assert.ok(Math.abs(box.y - owner.y - owner.height - 2) < 1, JSON.stringify({ owner, box }));
+	const hinge = await page.evaluate(() => window.aoWindow?.hinge);
+	const bottom = hinge && !hinge.vertical && owner.y < hinge.start ? hinge.start : page.viewportSize().height;
+	assert.ok(box.y + box.height <= bottom - 10 && box.x + box.width <= page.viewportSize().width - 10);
+	assert.equal(await menu.locator("[aria-pressed=true]").count(), 1);
+	assert.equal(await menu.getByRole("button", { name: selected, exact: true, pressed: true }).locator(".selected-mark").count(), 1);
+	assert.ok(await menu.locator(".sheet-body").evaluate(el => el.scrollWidth === el.clientWidth));
+	assert.ok(await menu.locator("button, select").evaluateAll(nodes => nodes.every(el => el.offsetHeight >= 48 && el.offsetWidth >= 48)));
+}
+
 export async function checkMenus({ page, button, before, capture, back }) {
 	const focused = async target => assert.ok(await target.evaluate(el => el === document.activeElement), String(target));
-	const resize = async (width, height, scale = 1) => {
+	const resize = async (width, height, scale = 1, hinge = null) => {
 		await page.setViewportSize({ width, height });
 		await page.evaluate(metrics => {
 			window.aoWindow = metrics;
 			window.dispatchEvent(new Event("ao-window"));
-		}, { scale, ime: height < 500 });
+		}, { scale, ime: height < 500, hinge });
 		await settle(page);
 	};
 	const sizes = [[351, 758], [692, 716]];
+	const views = page.getByRole("dialog", { name: "Views", exact: true });
+	const title = button(/^Choose view/);
+	const book = { vertical: true, start: 390, end: 420 };
+	async function titleMenus(context, selected) {
+		for (const [width, height] of sizes) {
+			await resize(width, height);
+			await reach(title);
+			await openPanel("Views");
+			await settle(page);
+			await capture(["menus", before ? "before" : "after", context, "Views", width, height].join("-"));
+			if (!before) {
+				await checkTitleMenu(page, selected);
+				if (context === "general") {
+					assert.equal(await views.getByText(/matching chats/).count(), 1);
+					assert.equal(await views.locator("[aria-pressed=false]").count(), 5);
+					assert.equal(await views.locator("select").count(), 0);
+				}
+				if (width === 692) {
+					await resize(920, 780, 1, book);
+					assert.equal((await page.locator("header").boundingBox()).x, book.end);
+					await checkTitleMenu(page, selected);
+				}
+			}
+			await back();
+			await views.waitFor({ state: "hidden" });
+			await focused(title);
+		}
+		await resize(...sizes[0]);
+	}
 	async function openPanel(name, dismiss, opener = button(name === "Views" ? /^Choose view/ : name)) {
 		const nested = before && name === "Menu" && !await opener.isVisible();
 		if (nested) await button("More").tap();
@@ -65,19 +113,17 @@ export async function checkMenus({ page, button, before, capture, back }) {
 				assert.match(await first.innerText(), /River Atlas.*Linux lab/s);
 				assert.doesNotMatch(await first.innerText(), /Verified|https:/);
 			}
-			if (context === "task" && name === "Views") {
-				assert.equal(box.x, 10);
-				assert.equal(box.width, Math.min(352, width - 20));
-				const header = await page.locator("header").first().boundingBox();
-				assert.equal(box.y, header.y + header.height + 2);
-				assert.equal(offset, 7);
-				assert.equal(await dialog.getByRole("button", { name: "Chat", pressed: true }).count(), 1);
-				assert.ok(await dialog.getByRole("button", { name: "Team" }).getAttribute("aria-description"));
-			} else if (context === "task" && name === "More" || context === "tasks" && name === "Views" || context === "queue") {
+			if (name === "Views") {
+				await checkTitleMenu(page, context === "tasks" ? "All" : "Chat");
+				if (context === "task") {
+					assert.equal(offset, 7);
+					assert.ok(await dialog.getByRole("button", { name: "Team" }).getAttribute("aria-description"));
+				}
+			} else if (context === "task" && name === "More" || context === "queue") {
 				if (width > 540) assert.deepEqual([box.x, box.y], [width - 362, 10]);
 				else assert.deepEqual([box.x, box.width, box.y + box.height], [0, width, height]);
 			}
-			if (name === "Views") assert.equal(await dialog.locator(".selected-mark").count(), 1);
+			assert.equal(await page.locator("dialog:is(.options,.drawer)[open]").count(), 1);
 			const action = await first.evaluate(el => el.matches("button:enabled:not(.danger)"));
 			await focused(action ? first : close);
 			if (action) {
@@ -102,7 +148,7 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		else if (dismiss === "Back") await back();
 		else if (dismiss === "outside") {
 			// Tap over the opposite header button. Only the modal should receive it.
-			const left = name === "Menu" ? width - 16 : 20;
+			const left = name === "Menu" ? width - 16 : name === "More" ? 90 : 20;
 			assert.ok(await dialog.evaluate((el, left) => document.elementFromPoint(left, 24) === el, left));
 			await page.touchscreen.tap(left, 24);
 		} else { await close.focus(); await page.keyboard.press("Enter"); }
@@ -117,11 +163,48 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	await button("Return to workspace").waitFor();
 	assert.equal(await button("More").count(), 0);
 	await back();
+	await button("General Chat").tap();
+	await button(/^Choose view · General Chat/).waitFor();
+	await titleMenus("general", "All");
+	await back();
 	await button(/River Atlas/).tap();
 	const task = button(/Survey creek crossings/);
 	await task.waitFor();
 	await panel("Menu", "tasks", "Close");
-	await panel("Views", "tasks", "Back");
+	await titleMenus("tasks", "All");
+	await panel("Views", "tasks", "outside");
+	if (!before) {
+		await openPanel("Views");
+		const group = views.getByLabel("Group");
+		await group.selectOption("park");
+		await group.focus();
+		await resize(320, 275, 2);
+		await checkTitleMenu(page, "All");
+		assert.equal(await group.inputValue(), "park");
+		await focused(group);
+		await reach(group);
+		const last = button("Show tasks");
+		await last.scrollIntoViewIfNeeded();
+		await reach(last);
+		assert.ok(await views.locator(".sheet-body").evaluate(el => el.scrollTop > 0));
+		await last.tap();
+		await focused(title);
+		// Open at the short size with a summary taller than the menu viewport.
+		await button("Search").tap();
+		await page.getByLabel("Search tasks").fill("Survey creek crossings and check the northern footbridge after heavy rain");
+		await back();
+		await openPanel("Views");
+		const summary = views.getByText(/matching tasks .*Survey creek crossings/);
+		assert.ok((await summary.boundingBox()).height > (await views.locator(".sheet-body").boundingBox()).height);
+		const all = button("All");
+		await focused(all);
+		await capture("menus-wrapped-summary");
+		await reach(all);
+		await back();
+		await focused(title);
+		await button("Clear filters").tap();
+		await resize(...sizes[0]);
+	}
 	assert.equal(await button("More").count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
 	await page.getByText(/Last known data/).waitFor();
@@ -157,9 +240,19 @@ export async function checkMenus({ page, button, before, capture, back }) {
 		await panel("More", "task", size[0] === 351 ? "Close" : "outside");
 		assert.equal(await chat.evaluate(el => el.scrollTop), top);
 	}
+	if (!before) {
+		await openPanel("Views");
+		await resize(920, 780, 1, book);
+		await checkTitleMenu(page, "Chat");
+		await resize(692, 716, 1, { vertical: false, start: 300, end: 320 });
+		assert.equal((await page.locator("header").boundingBox()).y, 320);
+		await checkTitleMenu(page, "Chat");
+		await back();
+	}
 	await openPanel("Menu");
 	await button("Settings").tap();
 	await page.getByLabel("Light").check();
+	await page.getByRole("switch", { name: "Compact spacing" }).tap();
 	await back();
 	await field.focus();
 	await resize(351, 425, 1.4);
@@ -178,7 +271,33 @@ export async function checkMenus({ page, button, before, capture, back }) {
 	assert.equal(await field.inputValue(), "Keep the detour marked!");
 	await resize(...sizes[0]);
 	await openPanel("Menu");
+	await button("Settings").tap();
+	await page.getByLabel("Dark").check();
+	await page.getByRole("switch", { name: "Compact spacing" }).tap();
+	await back();
+	await openPanel("Menu");
 	await button("Queue").tap();
+	await button("Build lane options").waitFor();
+	await titleMenus("queue", "All work");
+	await panel("More", "queue", "outside");
+	await openPanel("Views");
+	await views.getByRole("button", { name: "Focus Build" }).tap();
+	await focused(title);
+	await titleMenus("lane", "Focus Build");
+	await button("Search").tap();
+	await page.getByLabel("Search Build").fill("contrast");
+	await back();
+	await focused(button("Search"));
+	await page.locator('[data-anchor="contrast"]').tap();
+	await button(/^Choose view · Work item/).waitFor();
+	await titleMenus("item", "Brief");
+	await openPanel("Views");
+	await button("Execution details").tap();
+	await page.locator('[data-anchor="settings"]:focus').waitFor();
+	await back();
+	await button("Clear search · contrast").tap();
+	await openPanel("Views");
+	await button("All work").tap();
 	await panel("Lane options", "queue", "Back", button("Build lane options"));
 	await button("Work item").tap();
 	const editor = page.getByRole("dialog", { name: "New work item" });

@@ -1,4 +1,4 @@
-import { Archive, Bell, Check, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
+import { Archive, Bell, Check, CirclePause, FileDiff, FileText, FolderOpen, Inbox, Info, ListChecks, ListOrdered, MessageCircle, Users, Workflow, type LucideIcon } from "lucide-react";
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronIcon, MoreHorizontalIcon, XIcon } from "../../packages/product-ui/src/icons";
@@ -82,7 +82,7 @@ export function ChatContext({ usage }: Pick<Conversation, "usage">) {
 
 const viewIcons: Record<string, LucideIcon> = {
 	Chat: MessageCircle, Run: Workflow, Changes: FileDiff, Results: FolderOpen, Team: Users, Details: Info,
-	All: ListChecks, Archived: Archive, "Needs you": Bell, Current: ListOrdered, Files: FileText, Inbox,
+	All: ListChecks, "On hold": CirclePause, Archived: Archive, "Needs you": Bell, Current: ListOrdered, Files: FileText, Inbox,
 };
 
 export function ViewIcon({ name }: { name: string }) {
@@ -90,11 +90,11 @@ export function ViewIcon({ name }: { name: string }) {
 	return <Icon />;
 }
 
-export function Views<T extends string>({ label, tabs, current, select, descriptions, children, task }: {
+export function Views<T extends string>({ label, tabs, current, select, descriptions, children }: {
 	label: string; tabs: readonly T[]; current: T; select: (tab: T) => void;
-	descriptions?: Partial<Record<T, string>>; children?: ReactNode; task?: boolean;
+	descriptions?: Partial<Record<T, string>>; children?: ReactNode;
 }) {
-	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"} data-task-views={task || undefined}>
+	return <HeaderOptions><div role="group" aria-label={label} className={descriptions && "described-views"}>
 		{tabs.map(tab => <button className="ghost" key={tab} aria-pressed={current === tab}
 			aria-label={descriptions && tab} aria-description={descriptions?.[tab]}
 			onClick={() => select(tab)}><ViewIcon name={tab} />{tab}{descriptions?.[tab] && <small>{descriptions[tab]}</small>}{tab === current && <Check className="selected-mark" />}</button>)}
@@ -191,6 +191,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 	const size = useWindow();
 	const spanning = dual && size.split;
 	const bar = spanning && !size.horizontal ? size.safe : undefined;
+	const titlePane = spanning ? size.spanningHeader : size.safe;
 	const wasSearching = useRef(searching);
 	useLayoutEffect(() => {
 		if (wasSearching.current && !searching) {
@@ -232,6 +233,7 @@ export function Frame({ host, project, children, dual, drawer, hideMore, preview
 		</header>
 		<SlotsContext.Provider value={slots}>{children}</SlotsContext.Provider>
 		{panel && <Sheet key={panel} title={panel} panel={panel === "Menu" ? "drawer" : "options"}
+			titlePane={panel === "Views" ? titlePane : undefined}
 			pending={panel !== "Menu" && !options} close={() => choose(undefined)}>
 			<div className="panel-list" onClick={event => {
 				if ((event.target as Element).closest("button:enabled")) choose(undefined);

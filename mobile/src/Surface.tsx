@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { XIcon } from "../../packages/product-ui/src/icons";
 import { useLeaveGuard } from "./Workspace";
@@ -51,6 +51,7 @@ interface SheetProps {
 	discard?: () => void;
 	small?: boolean;
 	panel?: "reply-reader" | "drawer" | "options" | "editor" | "work-review" | "media" | "files";
+	titlePane?: CSSProperties;
 	pending?: boolean;
 	dismissDisabled?: boolean;
 	done?: boolean;
@@ -64,7 +65,7 @@ function panelFocus(dialog: HTMLDialogElement) {
 	return first?.matches("button:enabled:not(.danger)") ? first : dialog.querySelector("button");
 }
 
-export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
+export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, children, actions, close, dirty, discard, small, panel, titlePane, pending = false, dismissDisabled, done, guardEdits }: SheetProps) {
 	const portal = useContext(PortalSheets);
 	const ref = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
@@ -105,8 +106,13 @@ export function Sheet({ title, subtitle, returnAnchor, returnFocus, tools, child
 			}
 		};
 	}, [pending]);
+	useLayoutEffect(() => {
+		// Reveal the focused row once the header portal is ready and after pane changes.
+		if (titlePane && !pending) ref.current?.querySelector<HTMLElement>(":focus")?.scrollIntoView?.({ block: "nearest" });
+	}, [pending, titlePane]);
 	const exit = <button className="ghost" aria-label={panel === "reply-reader" ? "Return to conversation" : done ? "Done" : "Close " + title} disabled={dismissDisabled} onClick={dismiss}>{panel === "reply-reader" ? <ArrowLeft /> : done ? "Done" : <XIcon />}</button>;
-	const dialog = <dialog ref={ref} style={panel === "drawer" ? drawerSafe : safe} aria-label={navigation ? title : undefined}
+	const dialog = <dialog ref={ref} data-title-menu={titlePane && ""}
+		style={titlePane ?? (panel === "drawer" ? drawerSafe : safe)} aria-label={navigation ? title : undefined}
 		aria-labelledby={navigation ? undefined : titleId} aria-describedby={panel === "editor" && subtitle ? titleId + "-state" : undefined}
 		aria-modal="true" className={"sheet" + (small ? " small" : panel ? " " + panel : "")}
 		onKeyDown={event => {

@@ -1,3 +1,4 @@
+import { checkTitleMenu } from "./menus.mjs";
 import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
@@ -167,6 +168,14 @@ export async function checkNavigation({ page, button, before, capture, back }) {
 	await button("More").tap();
 	await button("Show list").tap();
 	await item.waitFor();
+	// The header stays above the tabletop hinge even when the bottom pane is larger.
+	await workItem.tap();
+	await resize(920, 780, 1, false, { vertical: true, start: 390, end: 420 });
+	await checkTitleMenu(page, "Brief");
+	await resize(692, 716, 1, false, { vertical: false, start: 300, end: 320 });
+	await checkTitleMenu(page, "Brief");
+	await back();
+	assert.ok(await workItem.evaluate(el => el === document.activeElement));
 	assert.equal(await menu.count(), 1);
 	await menu.tap();
 	await resize(320, 275, 1.4, true);
