@@ -80,7 +80,8 @@ jobs:
   android-browser:
     name: Android mobile UI and Go contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Allow for Chromium installation and the Go contracts after the browser journeys.
+    timeout-minutes: 30
     steps:
       - *checkout
       - *node
@@ -97,7 +98,7 @@ jobs:
       - &chromium
         run: npx playwright install --with-deps --only-shell chromium
       - name: Check Android reply controls, layouts and journeys in Chromium
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
           npm --prefix mobile run build
           npm --prefix mobile run build -- --mode fixture --outDir .cache/fixture
