@@ -88,12 +88,15 @@ it("blocks expired grants after recreation without losing the draft", async () =
 	expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 });
 
-function attachmentHost(paths: string[]) {
-	return paired(op => {
+function attachmentHost(paths: string[], bound?: boolean) {
+	return paired((op, args) => {
 		if (op === "getSession") return { body: { session: { id: "agent", projectId: "lab", createdAt: "1", mode: "chat",
 			status: "idle", activity: { state: "idle" }, prs: [], interactionState: "available", statusReadiness: "ready" } } };
 		if (op === "getSessionConversation") return { body: { sessionId: "agent", controller: "ready", messages: [], mode: "chat", conversationId: "one", turns: [], activities: [] } };
-		if (op === "stageSessionAttachments") return { body: { sessionId: "agent", paths } };
+		if (op === "stageSessionAttachments") {
+			const staged = bound ? (args.ids as string[]).map(id => ".ao/attachments/attachment-" + id + ".md") : paths;
+			return { body: { sessionId: "agent", paths: staged, bound } };
+		}
 		return { status: 503, body: {} };
 	});
 }
@@ -225,9 +228,9 @@ it.each(["draft", "checkpoint"])("reports what reached the host after a failed %
 	expect(screen.getByLabelText("Message agent")).toHaveValue("Read the map");
 });
 
-it("keeps staged identities on retry and omits the removed same-name file from the message", async () => {
+it.each([true, undefined])("reuses an uncertain send and rechecks edits and same-name selections (bound %s)", async bound => {
 	picker([file("one"), file("two")]);
-	const { client, calls } = attachmentHost([".ao/attachments/attachment-aa.md", ".ao/attachments/attachment-bb.md"]);
+	const { client, calls } = attachmentHost([".ao/attachments/attachment-one.md", ".ao/attachments/attachment-two.md"], bound);
 	render(<Workspace port={checkpoint} handle={handle}><FileComposer client={client} {...address} /></Workspace>);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Attach files" })).toBeEnabled());
 	fireEvent.click(screen.getByRole("button", { name: "Attach files" }));
@@ -244,16 +247,42 @@ it("keeps staged identities on retry and omits the removed same-name file from t
 	}
 	await submit();
 	await submit();
+	fireEvent.change(screen.getByLabelText("Message agent"), { target: { value: "Edited" } });
+	await submit();
 	fireEvent.click(screen.getByRole("button", { name: /2 files/ }));
 	fireEvent.click(screen.getByRole("button", { name: /Remove a.md · 1 of 2/ }));
 	fireEvent.click(screen.getByRole("button", { name: "Close Included in reply" }));
 	await submit();
 	const sends = calls.filter(c => c.op === "sendSessionConversationMessage").map(c => c.args);
-	expect(calls.filter(c => c.op === "stageSessionAttachments")).toHaveLength(1);
+	const stages = calls.filter(c => c.op === "stageSessionAttachments").map(c => c.args);
+	expect(stages).toHaveLength(bound ? 3 : 1);
 	expect(sends[1]).toEqual(sends[0]);
 	expect(sends[2].clientMessageId).not.toBe(sends[0].clientMessageId);
-	expect(sends[2].text).toContain("attachment-bb.md");
-	expect(sends[2].text).not.toContain("attachment-aa.md");
+	expect(sends[3].clientMessageId).not.toBe(sends[2].clientMessageId);
+	if (bound) {
+		expect(stages[1]).toMatchObject({ ids: ["one", "two"], body: { prompt: "Edited", clientMessageId: sends[2].clientMessageId } });
+		expect(stages[2]).toMatchObject({ ids: ["two"], body: { prompt: "Edited", clientMessageId: sends[3].clientMessageId } });
+	}
+	expect(sends[3].text).toContain("attachment-two.md");
+	expect(sends[3].text).not.toContain("attachment-one.md");
+});
+
+it("binds the full selection when adding to a legacy upload and refuses a downgraded receipt", async () => {
+	picker([file("one"), file("two")]);
+	const files = [{ ...file("one"), staged: ".ao/attachments/attachment-legacy.md" }, file("two")];
+	const { client, calls } = attachmentHost([], true);
+	const guard = client.guard(scope.project, [scope.owner]);
+	const input = { ...address, files, prompt: "Read both", requestId: "initial" };
+	await expect(submitFiles(client, input, vi.fn(), new AbortController().signal, guard)).rejects.toMatchObject({ status: 503 });
+	expect(calls.find(c => c.op === "stageSessionAttachments")?.args.ids).toEqual(["one", "two"]);
+	expect(files).toEqual(["one", "two"].map(id => ({ ...file(id), staged: ".ao/attachments/attachment-" + id + ".md", bound: "initial" })));
+	guard.dispose();
+	const old = attachmentHost([".ao/attachments/attachment-new.md", ".ao/attachments/attachment-old.md"]);
+	const checked = old.client.guard(scope.project, [scope.owner]);
+	await expect(submitFiles(old.client, { ...input, requestId: "edited", prompt: "Changed" }, vi.fn(),
+		new AbortController().signal, checked)).rejects.toMatchObject({ operation: "stageSessionAttachments" });
+	checked.dispose();
+	expect(old.calls.some(c => c.op === "sendSessionConversationMessage")).toBe(false);
 });
 
 it("keeps queue writes and unreviewed direct launches out of Chat", async () => {

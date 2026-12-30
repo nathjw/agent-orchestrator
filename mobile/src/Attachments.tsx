@@ -199,7 +199,7 @@ export async function digest(payload: string) {
 	return Array.from(new Uint8Array(bytes)).join("-");
 }
 
-type Intent = { id: string; hash: string; steer?: boolean };
+type Intent = { id: string; hash: string; paths?: string[]; steer?: boolean };
 
 interface Props {
 	opening?: {
@@ -226,6 +226,9 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const [draft, setDraft, currentDraft] = useDraft(view);
 	const [, rememberUploads, uploads] = useView<Uploads[]>(view, "sentFiles", []);
 	const [files, change, currentFiles] = useView<FileEntry[]>(view, "files", []);
+	// Save the reviewed payload hash in the same draft patch as the staged
+	// files. This is not an attempt until the separate intent checkpoint.
+	const [stage, saveStage] = useView<{ stagedHash: string } | undefined>(view, "form", undefined);
 	const [attempt, save, currentAttempt] = useView<Intent | undefined>(view, "intentId", undefined);
 	const [savedGuidance, saveGuidance] = useView<Intent | undefined>(view, "guidanceReceipt", undefined);
 	const guidance = attempt?.steer ? attempt : savedGuidance;
@@ -247,7 +250,11 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		}
 	}, [expanded]);
 	const [reviewing, review] = useState(false);
-	const picker = usePicker(address, files, next => { change(next); report(""); }, picking);
+	function replaceSelection(next: FileEntry[] | undefined) {
+		if (scope.kind === "chat") saveStage(undefined);
+		change(next);
+	}
+	const picker = usePicker(address, files, next => { replaceSelection(next); report(""); }, picking);
 	useEffect(() => {
 		if (!files.length && !controls?.quote && !closed) review(false);
 		if (closed) expand(false);
@@ -298,7 +305,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const label = command ? "Compact conversation" : opening?.retry ? "Retry first message" : busy ? "Queue message" : "Send message";
 	function clearDraft() {
 		dispose(address, files);
-		change(undefined);
+		replaceSelection(undefined);
 		setDraft(undefined);
 		controls?.removeQuote();
 	}
@@ -307,10 +314,16 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 	const payload = JSON.stringify([scope, prompt, "", "planning", "", selection, ...(quote ? [quote] : [])]);
 	const current = useRef(payload);
 	current.current = payload;
+	// A text edit keeps the file selection. Once its send is confirmed,
+	// reverting that edit must start a new send, even after a restart.
+	function retireStage(id: string) {
+		if (currentFiles().some(f => local(f) && f.bound === id)) saveStage(undefined);
+	}
 	// History and explicit lookup confirm the same receipt. Only remove the
 	// matching phone copy, and never retire a separate send's request ID.
 	function confirmReceipt(receipt: Intent, hash: string) {
 		if (receipt.hash === hash && current.current === payload) clearDraft();
+		else retireStage(receipt.id);
 		if (receipt === savedGuidance) saveGuidance(undefined);
 		else save(undefined);
 	}
@@ -444,30 +457,38 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 				report("Edit the message to send a separate reply. Earlier guidance is still unconfirmed.");
 				return;
 			}
-			const requestId = retry ? attempt.id : crypto.randomUUID();
+			const bound = files.length && local(files[0]) ? files[0].bound : undefined;
+			const reuse = bound && stage?.stagedHash === hash && files.every(f => local(f) && f.bound === bound && f.staged);
+			const requestId = retry ? attempt.id : reuse ? bound : crypto.randomUUID();
 			const echo = { id: requestId, text: prompt || "Attached files", quote, queued: !!busy,
 				files: files.map(({ name, mimeType }) => ({ type: "file", name, mimeType })) };
-			const remember = async () => {
-				const staged = currentFiles().filter(local).flatMap(({ name, staged, mimeType }) =>
-					staged ? [{ name, path: staged, mimeType }] : []);
-				if (staged.length) rememberUploads([...uploads().filter(entry => entry.id !== requestId).slice(-11),
-					{ id: requestId, length: prompt.length, files: staged }]);
+			const remember = async (paths: string[]) => {
 				committed = { hash, id: requestId };
+				if (paths.length) {
+					// The preview cache is evictable. Keep the exact ordered footer
+					// with the intent even if a later edit replaces the draft paths.
+					committed.paths = paths;
+					const staged = files.map(({ name, mimeType }, i) => ({ name, path: paths[i], mimeType }));
+					rememberUploads([...uploads().filter(entry => entry.id !== requestId).slice(-11),
+						{ id: requestId, length: prompt.length, files: staged }]);
+				}
 				try { await commit(committed, controller.signal); }
 				catch { throw new PhoneSaveError("request ID"); }
 			};
 			controls?.echo({ ...echo, status: "Sending…" });
 			const result = await submitFiles(client, {
 				...address, files: structuredClone(files), prompt, chat: controls?.snapshot, lead: controls?.lead, reviewer: controls?.reviewer, quote,
-				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId,
+				beforeDelivery: remember, dispatched: () => { dispatched = true; }, requestId, retryPaths: retry ? attempt.paths : undefined,
 			}, entries => {
-				if (!controller.signal.aborted) change(entries);
+				if (controller.signal.aborted) return;
+				if (entries.every(f => local(f) && f.bound === requestId)) saveStage({ stagedHash: hash });
+				change(entries);
 			}, controller.signal, guard);
 			if (controller.signal.aborted) return;
 			if (current.current === payload) {
 				clearDraft();
 				expand(false);
-			}
+			} else retireStage(requestId);
 			if (currentAttempt() === (committed ?? attempt)) save(undefined);
 			controls?.echo({ ...echo, status: result.notice, queued: result.queued, turnId: result.turnId });
 		} catch (error) {
@@ -510,7 +531,7 @@ function Composer({ opening, controls, client, handle, scope, disabled, closed }
 		<AttachmentRows files={files} preview={file => {
 			if (local(file)) open({ ...address, file: file.id, name: file.name, bytes: file.bytes, mimeType: file.mimeType });
 		}} disabled={sending || pending} checking={state === "checking"} expired={state === "expired"} remove={opening?.locked ? undefined : file => {
-			change(files.filter(f => f !== file));
+			replaceSelection(files.filter(f => f !== file));
 			dispose(address, [file]);
 			report("");
 		}} />

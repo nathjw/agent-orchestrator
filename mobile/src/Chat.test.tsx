@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, onTestFinished, vi } from "vitest";
 import type { NativePort } from "./bridge";
 import { busyWorkspace, nearLimit } from "./test/itemHistory";
-import { delayed, phone } from "./test/setup";
+import { delayed, full, phone } from "./test/setup";
 import { digest } from "./Attachments";
 import { workspaceLimit } from "./hosts";
 import { Frame } from "./Header";
@@ -232,22 +232,240 @@ it("never releases a pending Send when local retry saves the quote and text", as
 	await act(async () => calls[0].respond(200, { duplicate: false, state: "accepted" }));
 });
 
-it("checkpoints one attached reply after item browsing and reconciles a lost acknowledgement by ID", async () => {
-	const { state, calls, view, connect } = fixture();
-	const file = { id: "map", name: "map.md", bytes: 128, mimeType: "text/markdown" };
-	const path = ".ao/attachments/attachment-map.md";
-	const prompt = "Check the crossing.";
-	const other = JSON.stringify(["park", "two", "two", "chat/reply", "1", "draft"]);
-	const untouched = JSON.stringify({ text: "Unrelated draft 🌊" });
-	phone.set("test", { [other]: untouched });
+const screenshot = { id: "photo", name: "Screenshot_2026-12-30-22-21-32-65_fc7dae0525afffca7c529b7395a95e62.jpg",
+	bytes: 802708, mimeType: "image/jpeg" };
+const photoPath = ".ao/attachments/attachment-01.jpg";
+function pickReplyFiles(files = [screenshot], ...more: (typeof files)[]) {
+	const batches = [files, ...more];
+	const selected = batches.flat();
 	const documents: NativePort = { onmessage: null, postMessage(raw) {
 		const msg = JSON.parse(raw);
 		if (msg.op === "remove") return;
-		const data = JSON.stringify({ ...msg, result: msg.op === "pick" ? [file] : file });
+		const data = JSON.stringify({ ...msg, result: msg.op === "pick" ? batches.shift() : selected.find(f => f.id === msg.file) });
 		queueMicrotask(() => documents.onmessage?.(new MessageEvent("message", { data })));
 	} };
 	window.aoDocuments = documents;
 	onTestFinished(() => { delete window.aoDocuments; });
+}
+
+async function pendingPhotoReply(bound: boolean | undefined, paths = [photoPath]) {
+	const { state, calls, view, connect } = fixture();
+	pickReplyFiles(paths.map((_, i) => i ? { ...screenshot, id: "other" } : screenshot), [{ ...screenshot, id: "extra" }]);
+	const client = connect();
+	const app = render(view(client));
+	await screen.findByText("First reply");
+	text("Photo A");
+	fireEvent.click(button("Attach files"));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("stageSessionAttachments"));
+	await act(async () => calls[0].respond(201, { sessionId: row.id, paths, bound }));
+	await waitFor(() => expect(calls[1]?.op).toBe("sendSessionConversationMessage"));
+	const first = calls[1].args;
+	expect(first.text).toBe(withAttachmentReferences("Photo A", paths));
+	return { state, calls, view, connect, client, app, first };
+}
+
+it.each(["response", "history"])("retires only the confirmed upload after an in-flight edit (%s)", async confirmation => {
+	const { state, calls, view, connect, client, app, first } = await pendingPhotoReply(true);
+	text("Keep edit B");
+	if (confirmation === "history") await act(async () => calls[1].respond(504, {}));
+	state.chat.messages.push(message(++state.chat.latestSequence, first.text, first.clientMessageId));
+	if (confirmation === "response") await act(async () => calls[1].respond(202, { duplicate: false }));
+	else act(() => client.invalidate());
+	await waitFor(() => expect(state.saved).not.toContain("intentId"));
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Keep edit B");
+	app.unmount();
+	client.close();
+	render(view(connect()));
+	expect(await screen.findByLabelText(/^Message Codex/)).toHaveValue("Keep edit B");
+	expect(button(/^1 file/)).toBeEnabled();
+	text("Photo A");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(calls).toHaveLength(2);
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[2]?.op).toBe("stageSessionAttachments"));
+	const secondPath = ".ao/attachments/attachment-second.jpg";
+	await act(async () => calls[2].respond(201, { sessionId: row.id, paths: [secondPath], bound: true }));
+	await waitFor(() => expect(calls[3]?.op).toBe("sendSessionConversationMessage"));
+	const { clientMessageId } = calls[3].args;
+	expect(clientMessageId).not.toBe(first.clientMessageId);
+	expect(calls[2].args).toMatchObject({ ids: [screenshot.id], body: { clientMessageId, prompt: "Photo A" } });
+	expect(calls[3].args.text).toBe(withAttachmentReferences("Photo A", [secondPath]));
+	await act(async () => calls[3].respond(202, { duplicate: false }));
+	expect(calls).toHaveLength(4);
+	expect(phone.get("test")).toEqual({});
+});
+
+it("preserves a newer staged upload when history confirms an earlier edit", async () => {
+	const { state, calls, client, first } = await pendingPhotoReply(true);
+	await act(async () => calls[1].respond(504, {}));
+	text("Photo B");
+	fireEvent.click(button("Retry · Send message"));
+	await waitFor(() => expect(calls[2]?.op).toBe("stageSessionAttachments"));
+	const paths = [".ao/attachments/attachment-new.jpg"];
+	state.full = true;
+	await act(async () => calls[2].respond(201, { sessionId: row.id, paths, bound: true }));
+	await screen.findByText(/Your message was not sent/);
+	state.full = false;
+	state.chat.messages.push(message(++state.chat.latestSequence, first.text, first.clientMessageId));
+	act(() => client.invalidate());
+	await screen.findByText("Message recorded");
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("Photo B");
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[3]?.op).toBe("sendSessionConversationMessage"));
+	const { clientMessageId } = calls[3].args;
+	expect(clientMessageId).not.toBe(first.clientMessageId);
+	expect(calls[2].args).toMatchObject({ body: { clientMessageId, prompt: "Photo B" } });
+	expect(calls[3].args.text).toBe(withAttachmentReferences("Photo B", paths));
+	await act(async () => calls[3].respond(202, { duplicate: false }));
+	expect(calls).toHaveLength(4);
+});
+
+it.each([
+	{ bound: true, original: [photoPath] },
+	{ bound: true, original: [photoPath, ".ao/attachments/attachment-other.jpg"] },
+	{ bound: undefined, original: [photoPath] },
+])("retries the exact pending footer after another selection fails to commit %j", async ({ bound, original }) => {
+	const { state, calls, view, connect, client, app, first } = await pendingPhotoReply(bound, original);
+	await act(async () => calls[1].respond(504, {}));
+	await screen.findByText(/Delivery uncertain/);
+	fireEvent.click(button("Attach files"));
+	const count = original.length + 1;
+	const selection = new RegExp("^" + count + " files");
+	await screen.findByRole("button", { name: selection });
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[2]?.op).toBe("stageSessionAttachments"));
+	const paths = Array.from({ length: count }, (_, i) => ".ao/attachments/attachment-new-" + i + ".jpg");
+	state.full = true;
+	await act(async () => calls[2].respond(201, { sessionId: row.id, paths, bound }));
+	await screen.findByText(/Your message was not sent/);
+	state.full = false;
+	fireEvent.click(button(selection));
+	fireEvent.click(button(new RegExp("^Remove .* · " + count + " of " + count)));
+	fireEvent.click(button("Close Included in reply"));
+	await screen.findByRole("button", { name: new RegExp("^" + original.length + " file") });
+	app.unmount();
+	client.close();
+	// The original message is outside the current host page. Only the
+	// original ID and byte-for-byte footer can recover its receipt.
+	state.chat = { ...snapshot(), messages: [message(3, "Later")], hasMoreBefore: true, oldestSequence: 3, latestSequence: 3 };
+	render(view(connect()));
+	await screen.findByText("Later");
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(calls).toHaveLength(3);
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(4));
+	expect(calls[3].op).toBe("sendSessionConversationMessage");
+	expect(calls[3].args).toEqual(first);
+	await act(async () => calls[3].respond(202, { duplicate: true }));
+	expect(calls).toHaveLength(4);
+	expect(phone.get("test")).toEqual({});
+});
+
+it.each(["draft", "checkpoint"])("retries a bound General Chat image only on another tap after a failed %s", async failure => {
+	const { state, calls, view, connect } = fixture(undefined, { ...row, projectId: "" });
+	pickReplyFiles();
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Attach files" }));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	const checkpoint = vi.fn();
+	state.checkpoint = checkpoint;
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("stageSessionAttachments"));
+	expect(calls[0].args).toMatchObject({ scope: { project: "", kind: "chat", draft: "reply" }, body: { prompt: "" } });
+	if (failure === "draft") full.add("test");
+	else state.full = true;
+	await act(async () => calls[0].respond(201, { sessionId: row.id, paths: [photoPath], bound: true }));
+	await screen.findByText(/Your message was not sent/);
+	expect(checkpoint).toHaveBeenCalledTimes(failure === "draft" ? 0 : 1);
+	if (failure === "draft") {
+		full.delete("test");
+		fireEvent.click(button("Retry save"));
+		await waitFor(() => expect(screen.queryByText("Brief not saved")).toBeNull());
+	}
+	state.full = false;
+	const key = Object.keys(phone.get("test")!).find(k => k.endsWith('"files"]'))!;
+	const [{ bound }] = JSON.parse(phone.get("test")![key]);
+	expect(bound).toBeTruthy();
+	expect(calls[0].args).toMatchObject({ body: { clientMessageId: bound } });
+	app.unmount();
+	client.close();
+	render(view(connect()));
+	await waitFor(() => expect(button("Send message")).toBeEnabled());
+	expect(calls).toHaveLength(1);
+	expect(screen.queryByText(/Previous attempt unconfirmed/)).toBeNull();
+	fireEvent.click(button("Send message"));
+	await waitFor(() => expect(calls).toHaveLength(2));
+	expect(calls[1]).toMatchObject({ op: "sendSessionConversationMessage",
+		args: { clientMessageId: bound, text: withAttachmentReferences("", [photoPath]) } });
+	expect(checkpoint).toHaveBeenCalledTimes(failure === "draft" ? 1 : 2);
+	await act(async () => calls[1].respond(202, { duplicate: false, state: "running" }));
+	expect(phone.get("test")).toEqual({});
+});
+
+it("saves the entire bound Queue selection before committing and keeps the pinned reply after reconnect", async () => {
+	const { state, calls, view, connect } = fixture();
+	state.chat.controller = "busy";
+	state.chat.turns = [{ ...running, providerTurnId: "provider" }];
+	state.chat.capabilities = ["steer"];
+	const note = { id: "note", name: "report.md", mimeType: "text/markdown", bytes: 95 };
+	const files = [screenshot, note, { ...screenshot, id: "second" }];
+	const paths = [photoPath, ".ao/attachments/attachment-02.md", ".ao/attachments/attachment-03.jpg"];
+	pickReplyFiles(files);
+	const client = connect();
+	const app = render(view(client));
+	fireEvent.click(await screen.findByRole("button", { name: "Quote" }));
+	text("Check these");
+	fireEvent.click(button("Attach files"));
+	await screen.findByText("Quote · 3 files");
+	await waitFor(() => expect(button("Queue message")).toBeEnabled());
+	const checkpoint = vi.fn();
+	state.checkpoint = checkpoint;
+	fireEvent.click(button("Queue message"));
+	await waitFor(() => expect(calls[0]?.op).toBe("stageSessionAttachments"));
+	expect(calls[0].args).toMatchObject({ ids: files.map(f => f.id), body: { prompt: "Check these" } });
+	let release!: () => void;
+	delayed.set("test", new Promise(resolve => { release = () => resolve(); }));
+	await act(async () => calls[0].respond(201, { sessionId: row.id, paths, bound: true }));
+	expect(checkpoint).not.toHaveBeenCalled();
+	expect(calls).toHaveLength(1);
+	await act(async () => release());
+	await waitFor(() => expect(calls[1]?.op).toBe("sendSessionConversationMessage"));
+	expect(checkpoint).toHaveBeenCalledTimes(1);
+	const { clientMessageId } = calls[1].args;
+	expect(calls[0].args).toMatchObject({ body: { clientMessageId } });
+	const key = Object.keys(phone.get("test")!).find(k => k.endsWith('"files"]'))!;
+	expect(JSON.parse(phone.get("test")![key])).toEqual(files.map((file, i) => ({ ...file, staged: paths[i], bound: clientMessageId })));
+	expect(new Map(JSON.parse(state.saved).entries).get(key.replace('"files"]', '"intentId"]'))).toMatchObject({ id: clientMessageId });
+	expect(calls[1].args).toMatchObject({ text: withAttachmentReferences("Check these", paths),
+		excerpts: [{ messageId: "1", text: "First reply" }] });
+	const queued = { ...message(2, calls[1].args.text, clientMessageId), turnId: "next" };
+	state.chat.messages.push(queued);
+	state.chat.latestSequence = 2;
+	state.chat.turns.push({ id: "next", state: "queued", requestedAt: "", queuedPrompt: { messageId: queued.id, sequence: 2, revision: 1 } });
+	await act(async () => calls[1].respond(202, { duplicate: false, state: "queued", turnId: "next" }));
+	await screen.findByRole("button", { name: /^Show 1 queued message/ });
+	client.close();
+	app.unmount();
+	render(view(connect()));
+	expect(await screen.findByRole("button", { name: /^Show 1 queued message/ })).toBeEnabled();
+	expect(button("Steer")).toBeEnabled();
+	expect(screen.getByLabelText(/^Message Codex/)).toHaveValue("");
+	expect(phone.get("test")).toEqual({});
+	expect(calls.map(c => c.op)).toEqual(["stageSessionAttachments", "sendSessionConversationMessage"]);
+});
+
+it("checkpoints one attached reply after item browsing and reconciles a lost acknowledgement by ID", async () => {
+	const { state, calls, view, connect } = fixture();
+	const path = photoPath;
+	const prompt = "Check the crossing.";
+	const other = JSON.stringify(["park", "two", "two", "chat/reply", "1", "draft"]);
+	const untouched = JSON.stringify({ text: "Unrelated draft 🌊" });
+	phone.set("test", { [other]: untouched });
+	pickReplyFiles();
 	// Leave less room for item state than the usual shared cache allows.
 	const recovery = JSON.stringify(["park", "earlier", null, "item", "1", "recovery"]);
 	const record = "x".repeat(115000);
@@ -272,7 +490,8 @@ it("checkpoints one attached reply after item browsing and reconciles a lost ack
 	expect(entries.get(recovery) === record).toBe(true);
 	const intent = JSON.stringify(["park", JSON.stringify(["one", "now"]), "one", "chat/reply", JSON.stringify(["main", null]), "intentId"]);
 	expect(entries.get(intent)).toMatchObject({ id: clientMessageId });
-	expect(JSON.stringify(phone.get("test"))).toContain(path);
+	const files = intent.replace("intentId", "files");
+	expect(JSON.parse(phone.get("test")![files])).toEqual([{ ...screenshot, staged: path, bound: clientMessageId }]);
 	expect(screen.queryByRole("alert")).toBeNull();
 	act(() => client.close());
 	app.unmount();
@@ -280,7 +499,7 @@ it("checkpoints one attached reply after item browsing and reconciles a lost ack
 	const next = render(view(restored));
 	expect(await screen.findByLabelText(/^Message Codex/)).toHaveValue(prompt);
 	expect(state.saved).toContain(clientMessageId);
-	expect(JSON.stringify(phone.get("test"))).toContain(path);
+	expect(JSON.parse(phone.get("test")![files])).toEqual([{ ...screenshot, staged: path, bound: clientMessageId }]);
 	next.rerender(view());
 	state.chat.messages.push(message(2, sent, clientMessageId));
 	state.chat.latestSequence = 2;
