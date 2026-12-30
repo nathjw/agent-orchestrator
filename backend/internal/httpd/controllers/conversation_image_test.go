@@ -248,7 +248,9 @@ func TestMobilePromptImages(t *testing.T) {
 		require.Empty(t, row.Text)
 		require.Len(t, row.PromptFiles, 1)
 		require.Equal(t, 2, row.PromptFiles[0].Ordinal)
-		want := []controllers.ConversationContentSummaryResponse{{Type: "file_reference", Name: "Brief.md"}}
+		require.NotNil(t, row.MetadataRef)
+		require.NotNil(t, steer.MetadataRef)
+		want := []controllers.ConversationContentSummaryResponse{{Type: "excerpt", Text: "Quote"}, {Type: "file_reference", Name: "Brief.md"}}
 		require.Equal(t, want, row.Content)
 		require.True(t, steer.DesktopDetails)
 		require.Equal(t, want, steer.Content)

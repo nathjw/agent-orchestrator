@@ -3,12 +3,12 @@ import { BookOpen, ChevronDown, ChevronRight, Terminal } from "lucide-react";
 import { stripAnsi } from "../../packages/shared/chat/ansi";
 import { BotIcon } from "../../packages/product-ui/src/icons";
 import { HostError, type PairedClient } from "./client";
-import type { Activity, ChatScope, Message } from "./conversation";
+import { identity, readPage, type Activity, type ChatScope, type Message } from "./conversation";
 import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, Markdown } from "./Markdown";
 import { Sheet } from "./Surface";
 
-type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string; stepId?: string };
+type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string; stepId?: string; historyBefore?: number };
 export const OpenReply = createContext<{
 	open: (target: Target) => void;
 	reading?: Target;
@@ -17,15 +17,18 @@ export const OpenReply = createContext<{
 
 export function validBodyRef(ref: Target["ref"]) {
 	return /^[a-f0-9]{64}$/.test(ref.token) && Number.isSafeInteger(ref.bytes) && ref.bytes > 0 &&
-		["markdown", "output", "details"].includes(ref.format);
+		["markdown", "output", "details", "metadata"].includes(ref.format);
 }
 
 export async function readSection(api: PairedClient, scope: ChatScope, { sequence, ref }: Target, offset: number, signal: AbortSignal) {
-	const args = { sequence, offset, token: ref.token };
+	const args = { sequence, offset, token: ref.token, ...(ref.pageLimit !== undefined && {
+		pageLimit: ref.pageLimit, beforeSequence: ref.beforeSequence, afterSequence: ref.afterSequence,
+	}) };
 	const { body } = scope.reviewer ?
 		await api.read("getReviewerConversationSection", { reviewId: scope.owner, ...args }, signal) :
 		await api.read("getSessionConversationSection", { sessionId: scope.owner, ...args }, signal);
 	signal.throwIfAborted();
+	api.signal?.throwIfAborted();
 	// Reject isolated surrogates. TextEncoder would silently replace them.
 	if (body.token !== ref.token || body.offset !== offset || typeof body.text !== "string" ||
 		!body.text || body.text.length > 16384 || /[\ud800-\udfff]/u.test(body.text) ||
@@ -34,24 +37,28 @@ export async function readSection(api: PairedClient, scope: ChatScope, { sequenc
 	return body;
 }
 
-export function ReadBody({ item, author, step }: { item: Message | Activity; author?: string; step?: boolean }) {
+export function ReadBody({ item, author, step, metadata }: {
+	item: Message | Activity; author?: string; step?: boolean; metadata?: string;
+}) {
 	const { open, reading, setOwner } = useContext(OpenReply);
-	const ref = item.bodyRef;
+	const ref = metadata ? item.metadataRef : item.kind === "message" && item.streaming && item.bodyRef ?
+		{ ...item.bodyRef, partial: true } : item.bodyRef;
 	if (!ref) return null;
-	if (!validBodyRef(ref)) return <small>Open the full entry on Desktop.</small>;
+	if (!validBodyRef(ref) || metadata && ref.format !== "metadata") return <small>Open the full entry on Desktop.</small>;
 	const reply = ref.format === "markdown";
+	const label = metadata ?? (reply ? "Read full reply" : "Read full output");
 	if (step) return <button className="step-part read-body" aria-haspopup="dialog" data-destination={ref.token}
-		ref={reading?.stepId === item.id && reading.sequence === item.sequence ? setOwner : undefined}
+		ref={reading?.stepId === item.id && reading.sequence === item.sequence && (reading.ref.format === "metadata") === !!metadata ? setOwner : undefined}
 		onClick={event => {
 			event.currentTarget.focus({ preventScroll: true });
 			setOwner(event.currentTarget);
 			open({ sequence: item.sequence, ref, author, stepId: item.id });
 		}}>
-		{reply ? <BookOpen /> : <Terminal />}<span>{reply ? "Read full reply" : "Read full output"}</span><ChevronDown />
+		{reply ? <BookOpen /> : <Terminal />}<span>{label}</span><ChevronDown />
 	</button>;
-	return <button className="ghost read-body" data-destination={ref.token}
+	return <button className="ghost read-body" aria-haspopup="dialog" data-destination={ref.token}
 		onClick={() => open({ sequence: item.sequence, ref, author })}>
-		{reply ? <BookOpen /> : <Terminal />}{reply ? "Read full reply" : "Read full output"}<ChevronRight />
+		{reply ? <BookOpen /> : <Terminal />}{label}<ChevronRight />
 	</button>;
 }
 
@@ -129,9 +136,13 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 	refreshEntry: (sequence: number, token: string) => void;
 	client?: PairedClient; scope: ChatScope; target: Target; close: () => void; visit: (href: string) => void;
 }) {
-	const { sequence, ref, author } = target;
+	const { sequence, author, historyBefore } = target;
+	const [history, bind] = useState<Target["ref"] | "inline">();
+	const ref = history && history !== "inline" ? history : target.ref;
 	const literal = original !== undefined;
 	const reply = !literal && ref.format === "markdown";
+	const metadata = ref.format === "metadata";
+	const title = literal ? "Original feedback" : reply ? "Full reply" : metadata ? author || "Details" : "Command output";
 	const [page, setPage] = useState({ start: 0, next: 0, text: original ?? "" });
 	const [request, load] = useState<{ offset: number } | undefined>(literal ? undefined : { offset: 0 });
 	const [error, report] = useState<ReactNode>();
@@ -142,8 +153,27 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 		const { offset } = request;
 		async function read(api: PairedClient) {
 			try {
-				const body = await readSection(api, scope, target, offset, controller.signal);
+				// A previous head had no upper cursor. Resolve its retained
+				// range once on open, then pin every chunk to that fresh token.
+				let section = ref;
+				if (historyBefore && !history) {
+					const range = await readPage(api, scope.reviewer?.sessionId ?? scope.owner, controller.signal, historyBefore, scope.reviewer);
+					if (!range.mobilePage || identity(range) !== scope.version || !range.messages.length && !range.activities.length)
+						throw new HostError("section", 409);
+					if (!range.metadataRef) {
+						// The smaller historical state may now fit on the page.
+						const text = JSON.stringify({ ...range, messages: undefined, activities: undefined }, null, 2);
+						bind("inline");
+						setPage({ start: 0, next: 0, text });
+						report(undefined);
+						return;
+					}
+					if (!validBodyRef(range.metadataRef)) throw new HostError("section", 409);
+					section = range.metadataRef;
+				}
+				const body = await readSection(api, scope, { ...target, ref: section }, offset, controller.signal);
 				if (controller.signal.aborted) return;
+				if (historyBefore && !history) bind(section);
 				if (!offset && original && !body.text.startsWith(original)) throw new HostError("section", 409);
 				// Reparse adjacent sections together so prose, fences and links
 				// can cross a transport boundary. Replace the window at 64 KiB.
@@ -158,7 +188,7 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 			} catch (cause) {
 				if (controller.signal.aborted) return;
 				if (cause instanceof HostError && cause.status === 409 && cause.body?.code === "CHAT_SECTION_CHANGED") {
-					refreshEntry(sequence, ref.token);
+					if (!historyBefore) refreshEntry(sequence, ref.token);
 					report("Entry changed. Return to the conversation and reopen the updated entry.");
 					return;
 				}
@@ -172,17 +202,18 @@ export function ReplyReader({ client, scope, target, close, visit, refreshEntry,
 		}
 		void read(client);
 		return () => controller.abort();
-	}, [client, request, scope.owner, scope.reviewer?.reviewId, sequence, ref.token, ref.bytes, original]);
+	}, [client, request, scope.owner, scope.reviewer?.reviewId, scope.version, sequence, target.ref.token, target.ref.bytes, historyBefore, original]);
 	useLayoutEffect(() => {
 		if (article.current?.parentElement) article.current.parentElement.scrollTop = 0;
 	}, [page.start]);
-	return <Sheet panel="reply-reader" title={literal ? "Original feedback" : reply ? "Full reply" : "Command output"} close={close}>
+	return <Sheet panel="reply-reader" title={title} close={close}>
 		<article ref={article} className={literal ? "full-reply document pr-original" : "full-reply document"}>
-			{!literal && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
+			{!literal && !metadata && <div className="byline">{reply ? <BotIcon /> : <Terminal />}{author || (reply ? "Message" : "Command output")}</div>}
 			{page.start > 0 && <button className="ghost" disabled={!!request || !client} onClick={() => load({ offset: 0 })}>Read from start</button>}
 			{reply ? <div onCopy={copyMessage}><Markdown text={page.text} open={visit} /></div> : <pre tabIndex={0}>{ref.format === "output" ? stripAnsi(page.text) : page.text}</pre>}
-			{page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
-				ref.partial ? "End of stored output. The host may have received only part of it." : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
+			{history === "inline" || page.next === ref.bytes ? <small role="status">{ref.truncated ? "The host truncated this entry. No more was stored." :
+				ref.partial && reply ? "End of stored text. This reply may be incomplete." :
+				ref.partial ? "End of stored output. The host may have received only part of it." : metadata ? "End of details" : literal ? "End of feedback" : reply ? "End of reply" : "End of output"}</small> :
 				!client ? <small role="status">Reconnect to continue reading.</small> :
 				request ? <small role="status">Loading section…</small> :
 				error ? <div role="alert">{error}</div> :

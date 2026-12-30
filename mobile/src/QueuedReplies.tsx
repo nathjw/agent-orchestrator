@@ -10,7 +10,7 @@ import { cadence, type Clock } from "./ChatTime";
 import { Sheet } from "./Surface";
 import { useCommitView, useView, type Scope } from "./Workspace";
 
-type Entry = { turn: Turn; message?: Message };
+type Entry = { turn: Pick<Turn, "id" | "queuedPrompt">; message?: Message };
 type Attempt = { source: string; active: string; provider: string; activity?: string };
 type Review = { client: PairedClient; target: string; body: Promotion };
 const changed = "The queue or running turn changed. Choose again.";
@@ -35,7 +35,16 @@ export function queuedReplies(chat: ThreadSnapshot) {
 		if (turn && m.role === "user" && (!turn.queuedPrompt || m.id === turn.queuedPrompt.messageId))
 			byTurn.set(turn.id, m);
 	}
-	const entries = turns.map(turn => ({ turn, message: byTurn.get(turn.id) }));
+	const entries: Entry[] = turns.filter(t => !chat.turnsDeferred || byTurn.has(t.id))
+		.map(turn => ({ turn, message: byTurn.get(turn.id) }));
+	// A deferred prefix cannot establish positions for the other prompts.
+	// Show their verified membership without inventing a steerable turn.
+	if (chat.turnsDeferred) {
+		for (const message of chat.messages) {
+			if (message.queued && message.role === "user" && message.turnId && !waiting.has(message.turnId))
+				entries.push({ turn: { id: message.turnId }, message });
+		}
+	}
 	const hidden = new Set(entries.flatMap(({ message }) => message && owned(message) ? [message.id] : []));
 	return { entries, hidden };
 }
@@ -44,7 +53,7 @@ export function queuedReplies(chat: ThreadSnapshot) {
 // selectable source. Older daemons ignore the body, so require references.
 function reviewFor(chat: Conversation, count: number): Promotion | undefined {
 	const active = activeTurn(chat);
-	if (!active?.providerTurnId || !chat.capabilities?.includes("steer") || !acceptsMessages(chat)) return;
+	if (chat.turnsDeferred || !active?.providerTurnId || !chat.capabilities?.includes("steer") || !acceptsMessages(chat)) return;
 	const prefix: Promotion["prefix"] = [];
 	for (const turn of waitingTurns(chat).slice(0, count)) {
 		const ref = turn.queuedPrompt;
@@ -83,7 +92,8 @@ function QueuedTime({ clock, turn, message }: Entry & { clock: Clock }) {
 
 function Content({ message, uploads, gallery }: { message: Message; uploads: Uploads[]; gallery?: Gallery }) {
 	const { body, content } = promptParts(message.text, message.content, message.clientMessageId, message.promptFiles?.length ? [] : uploads);
-	return <><PromptFiles gallery={gallery} content={content} files={message.promptFiles} sequence={message.sequence} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} /></>;
+	return <><PromptFiles gallery={gallery} content={content} files={message.promptFiles} sequence={message.sequence} /><PlainPrompt text={body} /><ReadBody item={message} author={queuedAuthor(message)} />
+		<ReadBody item={message} author="Message details" metadata="Message details" /></>;
 }
 
 interface Props {
@@ -123,7 +133,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 		const guidance = chat.activities.find(a => a.detail?.event === "steer" && a.detail.sourceTurnId === attempt.source);
 		const landed = guidance && guidance.turnId === attempt.active && destination?.providerTurnId === attempt.provider &&
 			(!attempt.activity || guidance.id === attempt.activity);
-		const gone = !entries.some(e => e.turn.id === attempt.source);
+		const gone = !chat.turnsDeferred && !entries.some(e => e.turn.id === attempt.source);
 		if (gone && (landed || attempt.activity && !guidance)) {
 			save(undefined);
 			report("");
@@ -134,7 +144,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	}, [attempt, posting, chat]);
 
 	const unavailable = scope.kind === "review" ? "Reviewer messages queue for the next turn. Steering is unavailable." : !client || client.signal.aborted ? "Offline · Reconnect to steer." :
-		!chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
+		chat.turnsDeferred ? "Queue details incomplete. Check Conversation details." : !chat.capabilities?.includes("steer") ? "This agent can’t take guidance." :
 		!activeTurn(chat)?.providerTurnId ? "No confirmed running turn." : !eligible ? "Steer unavailable. Check the task status." : "";
 	// A single native image supplies no steer text. File references, excerpts
 	// and a reviewed multi-message batch are formatted by the host.
@@ -191,12 +201,12 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 	const parts = first && promptParts(first.text, first.content, first.clientMessageId, first.promptFiles?.length ? [] : uploads);
 	const preview = (first ? parts?.body || promptAttachments(parts?.content, first.promptFiles)[0]?.file.name || "Attachment" :
 		entries.length ? "Waiting for message details…" : pending[0]?.text)?.slice(0, 200);
-	const label = count === 1 ? "Queued" : count + " queued";
+	const label = chat.turnsDeferred || count === 1 ? "Queued" : count + " queued";
 	const sending = pending.some(e => e.status === "Sending…");
 	const pendingLabel = sending ? " · Pending confirmation" : "";
 	return <>
 		<div className="queued-replies">
-			<button className="ghost" aria-label={"Show " + count + " queued " + (count === 1 ? "message" : "messages") + " · " + preview + pendingLabel}
+			<button className="ghost" aria-label={(chat.turnsDeferred ? "Show queued messages" : "Show " + count + " queued " + (count === 1 ? "message" : "messages")) + " · " + preview + pendingLabel}
 				onClick={() => show(true)}>
 				<strong role="status">{label}</strong><span>{sending && <b>Pending · </b>}{preview && (parts?.body || !entries.length) ? <PlainPrompt text={preview} /> : preview}</span>
 			</button>
@@ -209,7 +219,7 @@ export function QueuedReplies({ uploads, clock, client, scope, view, row, lead, 
 				attempt.activity ? "Guidance accepted. Refreshing…" : uncertain : "Queue details unverified. Refresh or update the host before steering.")}</p>}
 			{entries.slice(0, valid ? through : entries.length).map(({ turn, message }, i) =>
 				<section key={turn.id} className="queued-entry">
-					<strong>{i + 1}. {queuedAuthor(message)}</strong>
+					<strong>{!chat.turnsDeferred && (i + 1) + ". "}{queuedAuthor(message)}</strong>
 					<QueuedTime clock={clock} turn={turn} message={message} />
 					{message && matchesPrompt(turn, message) ? <Content gallery={gallery} uploads={uploads} message={message} /> : "Waiting for message details…"}
 					{!valid && !i && needsText && <small>Steering this attachment alone requires text. It stays queued.</small>}

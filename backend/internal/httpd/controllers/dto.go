@@ -3725,6 +3725,10 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	// Queued preserves prompt membership independently of the page's turn budget.
+	Queued bool `json:"queued,omitempty"`
+	// MetadataRef reads the complete display metadata separately from the timeline body.
+	MetadataRef *ConversationBodyRef `json:"metadataRef,omitempty"`
 	// HasStoredText distinguishes a hidden staged-file footer from a native image-only prompt for queued steering.
 	HasStoredText bool                 `json:"hasStoredText,omitempty"`
 	PromptFiles   []PromptFileResponse `json:"promptFiles,omitempty"`
@@ -3763,6 +3767,8 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
+	// MetadataRef reads the complete display metadata separately from the timeline body.
+	MetadataRef *ConversationBodyRef `json:"metadataRef,omitempty"`
 	PromptFiles []PromptFileResponse `json:"promptFiles,omitempty"`
 	// BodyRef identifies the full stored body when this row contains an excerpt.
 	BodyRef        *ConversationBodyRef `json:"bodyRef,omitempty"`
@@ -3824,6 +3830,14 @@ type ConversationActivityResponse struct {
 
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
+	// QueueRevision covers the entire ordered mobile queue, including omitted prompts and edits.
+	QueueRevision string `json:"queueRevision,omitempty"`
+	// TurnsDeferred means running or queued turn evidence is incomplete.
+	TurnsDeferred bool `json:"turnsDeferred,omitempty"`
+	// LiveStateIncomplete forbids mutations when the target or state could not be represented.
+	LiveStateIncomplete bool `json:"liveStateIncomplete,omitempty"`
+	// MetadataRef reads the complete display metadata separately from the timeline body.
+	MetadataRef *ConversationBodyRef `json:"metadataRef,omitempty"`
 	// MobilePage confirms bounded paging. DesktopDetails flags extra metadata available on Desktop.
 	MobilePage     bool `json:"mobilePage,omitempty"`
 	DesktopDetails bool `json:"desktopDetails,omitempty"`

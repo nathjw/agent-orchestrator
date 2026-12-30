@@ -7107,9 +7107,15 @@ export interface components {
             projectId: string;
         };
         ControllersConversationBodyRef: {
+            /** Format: int64 */
+            afterSequence?: number;
+            /** Format: int64 */
+            beforeSequence?: number;
             bytes: number;
             /** @enum {string} */
-            format: "markdown" | "output" | "details";
+            format: "markdown" | "output" | "details" | "metadata";
+            /** Format: int64 */
+            pageLimit?: number;
             partial: boolean;
             token: string;
             truncated: boolean;
@@ -7592,6 +7598,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "activity";
+            metadataRef?: components["schemas"]["ControllersConversationBodyRef"];
             presentation?: components["schemas"]["MessagePresentation"];
             promptFiles?: components["schemas"]["ControllersPromptFileResponse"][];
             providerItemId?: string;
@@ -7779,10 +7786,12 @@ export interface components {
             /** @enum {string} */
             kind: "message";
             messageMetadata?: components["schemas"]["MessageMetadata"];
+            metadataRef?: components["schemas"]["ControllersConversationBodyRef"];
             /** @enum {string} */
             origin: "human" | "automation" | "daemon" | "provider";
             presentation?: components["schemas"]["MessagePresentation"];
             promptFiles?: components["schemas"]["ControllersPromptFileResponse"][];
+            queued?: boolean;
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -7900,8 +7909,10 @@ export interface components {
             hasMoreBefore: boolean;
             /** Format: int64 */
             latestSequence: number;
+            liveStateIncomplete?: boolean;
             mcpServers?: components["schemas"]["ConversationMCPServerPayload"][];
             messages: components["schemas"]["ConversationMessageResponse"][];
+            metadataRef?: components["schemas"]["ControllersConversationBodyRef"];
             mobilePage?: boolean;
             /** @enum {string} */
             mode: "chat" | "tui";
@@ -7910,6 +7921,7 @@ export interface components {
             nativeForkAvailableAfterSequence: number;
             /** Format: int64 */
             oldestSequence?: number;
+            queueRevision?: string;
             rateLimits?: components["schemas"]["ConversationRateLimitsPayload"];
             reviewBranchGuard?: boolean;
             reviewId?: string;
@@ -7918,6 +7930,7 @@ export interface components {
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];
+            turnsDeferred?: boolean;
             usage?: components["schemas"]["ConversationUsagePayload"];
         };
         ConversationThreadStatePayload: {
@@ -23601,8 +23614,12 @@ export interface operations {
     getReviewerConversationSection: {
         parameters: {
             query: {
-                /** @description Sequence carrying this body reference. */
+                /** @description Sequence carrying this reference, or zero for snapshot metadata. */
                 sequence: number;
+                /** @description Original limit when supplied by the metadata reference. */
+                pageLimit?: null | number;
+                beforeSequence?: null | number;
+                afterSequence?: null | number;
                 /** @description Opaque body reference from a mobile page. */
                 token: string;
                 /** @description UTF-8 byte offset, initially zero. */
@@ -26680,8 +26697,12 @@ export interface operations {
     getSessionConversationSection: {
         parameters: {
             query: {
-                /** @description Sequence carrying this body reference. */
+                /** @description Sequence carrying this reference, or zero for snapshot metadata. */
                 sequence: number;
+                /** @description Original limit when supplied by the metadata reference. */
+                pageLimit?: null | number;
+                beforeSequence?: null | number;
+                afterSequence?: null | number;
                 /** @description Opaque body reference from a mobile page. */
                 token: string;
                 /** @description UTF-8 byte offset, initially zero. */

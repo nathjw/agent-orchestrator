@@ -87,6 +87,26 @@ class SessionTransferTest {
         }
     }
 
+    @Test fun largeTaskAndQueueReadsReachTheirLastRowWithoutReplay() {
+        for ((index, operation) in listOf("listSessions", "getProjectWorkQueue").withIndex()) {
+            val tasks = index == 0
+            val key = if (tasks) "sessions" else "items"
+            val rows = (1..40).joinToString(",") {
+                val detail = if (tasks) "summary" else "prompt"
+                """{"id":"lab-$it","$detail":"${"🌊".repeat(21000)}-end-$it"}"""
+            }
+            val raw = """{"$key":[$rows]}"""
+            assertTrue(raw.toByteArray().size > 3 * 1024 * 1024)
+            val id = (index + 1).toString()
+            request(id, MockResponse().setChunkedBody(raw, 8191), operation, if (tasks) list else mapOf("projectId" to "lab"))
+            val body = receive(id)["body"] as Map<*, *>
+            val last = (body[key] as List<*>).last() as Map<*, *>
+            assertEquals("lab-40", last["id"])
+            assertTrue((last[if (tasks) "summary" else "prompt"] as String).endsWith("-end-40"))
+        }
+        assertEquals(6, server.requestCount)
+    }
+
     @Test fun slowCompressedLegacyPagesAndDetailStayOnOneVerifiedTransactionEach() {
         val compressed = Buffer()
         GzipSink(compressed).buffer().use { it.writeUtf8(page) }

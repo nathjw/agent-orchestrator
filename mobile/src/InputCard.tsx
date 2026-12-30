@@ -142,7 +142,7 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 	}
 	const attempt = useRef<AbortController | undefined>(undefined);
 	const pending = item.status === "pending";
-	const current = pending && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
+	const current = pending && !chat.turnsDeferred && chat.controller === "busy" && !!item.requestId && !!chat.conversationId && !!item.turnId &&
 		item.turnId === turn?.id && Number.isSafeInteger(item.revision);
 	useLayoutEffect(() => () => attempt.current?.abort(), [client, reviewed, current]);
 	function offersResponse({ reviewId, capabilities }: Conversation) {
@@ -202,8 +202,8 @@ export function InputCard({ item, chat, lead, row, client, scope, enabled, answe
 				const page = fresh.hasMoreBefore && item.sequence < (fresh.oldestSequence ?? 0)
 					? await readPage(client, row.id, controller.signal, item.sequence + 1, reviewer) : fresh;
 				const actual = page.activities.find(a => requestKey(page, a) === key);
-				if (!actual || actual.bodyRef || actual.desktopDetails || actual.sequence !== item.sequence || actual.status !== "pending" ||
-					!acceptsMessages(fresh) || !acceptsMessages(page) ||
+				if (!actual || actual.bodyRef || actual.metadataRef || actual.desktopDetails || actual.sequence !== item.sequence || actual.status !== "pending" ||
+					fresh.turnsDeferred || page.turnsDeferred || !acceptsMessages(fresh) || !acceptsMessages(page) ||
 					fresh.controller !== "busy" || actual.turnId !== activeTurn(fresh)?.id ||
 					page.controller !== "busy" || actual.turnId !== activeTurn(page)?.id ||
 					activeTurn(fresh)?.providerTurnId !== turn?.providerTurnId || activeTurn(page)?.providerTurnId !== turn?.providerTurnId ||

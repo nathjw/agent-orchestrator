@@ -122,6 +122,14 @@ class AndroidTransportTest {
                 val section = next("2802")["body"] as Map<*, *>
                 assertEquals(16384.0, section["next"])
                 assertTrue(section["text"] == "🌊".repeat(4096))
+                val metadata = largePage["metadataRef"] as Map<*, *>
+                val end = (metadata["bytes"] as Double).toInt()
+                assertTrue(end > 262144)
+                send("2803", "getReviewerConversationSection", largeOwner + mapOf(
+                    "token" to metadata["token"] as String, "sequence" to 0, "pageLimit" to 12, "offset" to end - 1))
+                val last = next("2803")["body"] as Map<*, *>
+                assertEquals("}", last["text"])
+                assertEquals(end.toDouble(), last["next"])
                 send("801", "getReviewerConversation", reviewer)
                 val reviewSnapshot = next("801")["body"] as Map<*, *>
                 assertEquals("panel-b", reviewSnapshot["reviewId"])

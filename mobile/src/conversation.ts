@@ -13,7 +13,7 @@ export const recorded = (chat: ThreadSnapshot, id: string) => chat.offPage?.some
 	chat.activities.some(a => a.detail?.event === "steer" && a.detail.clientMessageId === id);
 
 export function canQuote(message: Message, turn?: Turn) {
-	return message.role === "assistant" && !message.streaming && message.revision >= 0 &&
+	return message.role === "assistant" && !message.streaming && !message.id.startsWith("mobile:") && message.revision >= 0 &&
 		(!message.turnId || turn?.state === "completed" && !turn.rolledBack);
 }
 
@@ -45,15 +45,32 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 			// sessionId in a reviewer snapshot is the worker, never the review ID.
 			if (reviewer && (body.mobilePage && !body.reviewId || body.reviewId && body.reviewId !== reviewer.reviewId ||
 				body.harness && body.harness !== reviewer.harness)) throw new HostError(operation, 409);
+			signal.throwIfAborted();
+			api.signal?.throwIfAborted();
 			if (!reviewer && body.reviewId || body.sessionId !== sessionId || body.mode !== "chat" || typeof body.conversationId !== "string" ||
 				(body.activeBranchId != null && typeof body.activeBranchId !== "string") ||
 				![body.messages, body.turns, body.activities].every(Array.isArray) ||
 				!body.messages.every(m => m?.kind === "message" && m.id && typeof m.text === "string") ||
 				!body.activities.every(a => a?.kind === "activity" && a.id && typeof a.activityKind === "string") ||
 				!body.turns.every(t => t?.id && typeof t.state === "string") ||
-				!body.mobilePage && (body.messages.some(m => m.bodyRef) || body.activities.some(a => a.bodyRef)) ||
-				body.hasMoreBefore && (!body.oldestSequence || body.oldestSequence >= (beforeSequence ?? Infinity)))
+				!body.mobilePage && (body.metadataRef || body.messages.some(m => m.bodyRef || m.metadataRef) ||
+					body.activities.some(a => a.bodyRef || a.metadataRef)) ||
+				body.metadataRef && (body.metadataRef.format !== "metadata" || body.metadataRef.pageLimit !== limit ||
+					body.metadataRef.beforeSequence !== beforeSequence || body.metadataRef.afterSequence !== undefined) ||
+				body.hasMoreBefore && (!Number.isSafeInteger(body.oldestSequence) || !(body.oldestSequence! > 0)) ||
+				beforeSequence !== undefined && ((body.oldestSequence ?? 0) >= beforeSequence ||
+					body.mobilePage && [...body.messages, ...body.activities].some(row =>
+						!Number.isSafeInteger(row.sequence) || !body.oldestSequence || row.sequence < body.oldestSequence || row.sequence >= beforeSequence)))
 				throw new HostError(operation, 409);
+			// Some hosts mark only projected prompts. Carry the evidence from
+			// a complete range before merging it into a deferred live page.
+			if (body.mobilePage && !body.turnsDeferred && !body.queueRevision) {
+				const queued = new Map(waitingTurns(body).map(turn => [turn.id, turn]));
+				for (const message of body.messages) {
+					const turn = message.turnId && queued.get(message.turnId);
+					if (turn && matchesPrompt(turn, message)) message.queued = true;
+				}
+			}
 			return body;
 		} catch (error) {
 			if (signal.aborted || !conversationPageLimit(error) || limit === 1 || api.signal?.aborted) throw error;
@@ -64,8 +81,8 @@ export async function readPage(api: PairedClient, sessionId: string, signal: Abo
 
 // New snapshots own the overlapping range, including removals. Turns may
 // span pages. Never let a preceding page replace a live turn with stale data.
-export function mergeHistory(older: Conversation, newer: Conversation): Conversation {
-	if (!newer.hasMoreBefore || identity(older) !== identity(newer) || older.sessionId !== newer.sessionId ||
+export function mergeHistory(older: ThreadSnapshot, newer: ThreadSnapshot): ThreadSnapshot {
+	if (!newer.hasMoreBefore || older.reviewId !== newer.reviewId || identity(older) !== identity(newer) || older.sessionId !== newer.sessionId ||
 		(older.oldestSequence ?? Infinity) >= newer.oldestSequence!) return newer;
 	function combine<T extends Message | Activity>(left: T[], right: T[]) {
 		const items = new Map<string, T>();
@@ -73,8 +90,8 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 		for (const item of right) items.set(item.id, item);
 		return [...items.values()];
 	}
-	// The host includes every live turn in each page. A queued/running
-	// entry absent from the head has finished or been removed on Desktop.
+	// Only the head can provide current live turns. A deferred queue also
+	// carries membership on individual prompts, never promotion authority.
 	const past = older.turns.filter(t => t.state !== "running" && t.state !== "queued");
 	// requestedAt is truncated to seconds on the wire. Only the daemon
 	// knows the sub-second order and its row-id tie breaker.
@@ -82,12 +99,21 @@ export function mergeHistory(older: Conversation, newer: Conversation): Conversa
 	const turns = [...past.filter(t => !current.has(t.id)), ...newer.turns];
 	const deliveries = new Map([...(older.batchedDeliveries ?? []), ...(newer.batchedDeliveries ?? [])]
 		.map(d => [d.turnId, d]));
-	return { ...newer, batchedDeliveries: [...deliveries.values()], messages: combine(older.messages, newer.messages), activities: combine(older.activities, newer.activities),
+	// Keep the original request cursor even if a later read replaces part
+	// of its range. When the live head shifts, the old token is no longer
+	// replayable. Retain its displaced interval for an on-demand page read.
+	const ranges = [...(older.historyDetails ?? [])];
+	if (older.metadataRef) {
+		ranges.push({ start: older.headStart ?? older.oldestSequence!, end: older.metadataRef.beforeSequence ?? newer.oldestSequence!, ref: older.metadataRef });
+	}
+	const historyDetails = ranges.filter(r => r.start < newer.oldestSequence!)
+		.map(r => ({ ...r, end: Math.min(r.end, newer.oldestSequence!) })).concat(newer.historyDetails ?? []);
+	return { ...newer, historyDetails, batchedDeliveries: [...deliveries.values()], messages: combine(older.messages, newer.messages), activities: combine(older.activities, newer.activities),
 		turns, hasMoreBefore: older.hasMoreBefore, oldestSequence: older.oldestSequence };
 }
 
 export const waitingTurns = (chat: Conversation) => chat.turns.filter(t => t.state === "queued" && !t.rolledBack);
-export function matchesPrompt(turn: Turn, message?: Message) {
+export function matchesPrompt(turn: Pick<Turn, "id" | "queuedPrompt">, message?: Message) {
 	const ref = turn.queuedPrompt;
 	return message?.role === "user" && message.turnId === turn.id && (!ref ||
 		message.id === ref.messageId && message.revision === ref.revision && message.sequence === ref.sequence);
@@ -98,6 +124,7 @@ export function matchesPrompt(turn: Turn, message?: Message) {
 // Re-read departures inside retained history too: a cancellation disappears,
 // a batch member stays in sequence and a promoted source becomes an activity.
 export type ThreadSnapshot = Conversation & {
+	historyDetails?: { start: number; end: number; ref: NonNullable<Conversation["metadataRef"]> }[];
 	offPage?: Message[]; pendingDepartures?: number[];
 	gaps?: number[]; historyLimited?: { cursor: number; signal: AbortSignal };
 	headStart?: number; headRead?: number; settledTurn?: string;
@@ -146,6 +173,16 @@ export function retainHistory(chat: ThreadSnapshot, keepStart: boolean, anchor?:
 		for (let i = 0; i < rows.length && selected.size < 600 && budget > 2 * 1024 * 1024; i++) take(rows[i]);
 	}
 	for (let i = rows.length - 1; i >= 0 && selected.size < 1200 && budget > 0; i--) take(rows[i]);
+	// At most one reference per retained page. Evict its cursor together
+	// with the last visible row, including after a queue cancellation.
+	if (chat.historyDetails?.length) {
+		let index = 0;
+		const historyDetails = chat.historyDetails.filter(range => {
+			while (index < rows.length && (rows[index].sequence < range.start || !selected.has(rows[index]))) index++;
+			return index < rows.length && rows[index].sequence < range.end;
+		});
+		if (historyDetails.length !== chat.historyDetails.length) chat = { ...chat, historyDetails };
+	}
 	if (selected.size === rows.length) return chat;
 	const gaps: number[] = [];
 	let previous = -1, first = -1;
@@ -169,12 +206,13 @@ function prependHistory(older: Conversation, current: ThreadSnapshot): ThreadSna
 	if (merged === current) return current;
 	merged.historyLimited = undefined;
 	const queued = new Set(waitingTurns(older).map(t => t.id));
-	if (!queued.size) return merged;
+	if (!queued.size && !older.turnsDeferred) return merged;
 	const live = new Map(waitingTurns(current).map(t => [t.id, t]));
 	const departures = new Set(current.pendingDepartures);
 	merged.messages = merged.messages.flatMap(message => {
 		if (message.sequence >= current.oldestSequence! || message.role !== "user" ||
-			!message.turnId || !queued.has(message.turnId)) return [message];
+			!message.turnId || !queued.has(message.turnId) && !message.queued) return [message];
+		if (current.turnsDeferred && message.queued && older.queueRevision === current.queueRevision) return [message];
 		const turn = live.get(message.turnId);
 		if (turn && matchesPrompt(turn, message)) return [message];
 		const cached = turn && current.offPage?.find(m => matchesPrompt(turn, m));
@@ -195,30 +233,40 @@ async function refreshQueue(next: ThreadSnapshot, previous: ThreadSnapshot | und
 	// A burst can consume the entire read budget before we verify a departure.
 	// Keep its sequence until a fresh page covers it or it leaves the retained range.
 	const departures = new Set(previous?.pendingDepartures?.filter(n => n >= floor && n < headStart));
-	if (!queued.length && !prior.length && !departures.size) return;
+	if (!queued.length && !prior.length && !departures.size && !previous?.turnsDeferred) return;
 	const live = new Set(queued.map(t => t.id));
 	const messages = new Map(next.messages.map(m => [m.id, m]));
 	const cached = new Map(previous?.offPage?.map(m => [m.id, m]));
+	const unresolved = new Set(departures);
 	const needed = new Set(departures);
 	for (const turn of queued) {
 		const ref = turn.queuedPrompt;
 		if (!ref || matchesPrompt(turn, messages.get(ref.messageId))) continue;
 		const old = cached.get(ref.messageId);
 		if (old && matchesPrompt(turn, old)) messages.set(old.id, old);
-		else needed.add(ref.sequence);
+		// Avoid speculative reads for an entire deferred prefix. Retained
+		// prompts and unresolved departures still need reconciliation.
+		else if (!next.turnsDeferred || ref.sequence >= floor) needed.add(ref.sequence);
 	}
-	for (const turn of prior) {
-		const ref = turn.queuedPrompt;
-		if (ref && ref.sequence < headStart && !live.has(turn.id) && messages.has(ref.messageId)) {
-			messages.delete(ref.messageId);
-			departures.add(ref.sequence);
-			needed.add(ref.sequence);
-		}
+	// Only reuse membership when the full queue (including edits outside
+	// the prefix) is unchanged. Outstanding departures still need a read.
+	const stable = next.turnsDeferred && /^[a-f0-9]{64}$/.test(next.queueRevision ?? "") && next.queueRevision === previous?.queueRevision;
+	const priorIDs = new Set(prior.map(t => t.id));
+	for (const m of previous?.messages ?? []) {
+		if (stable && m.queued) continue;
+		if (m.role !== "user" || !m.turnId || m.sequence >= headStart || m.sequence < floor ||
+			!m.queued && !priorIDs.has(m.turnId) || live.has(m.turnId) || !messages.has(m.id)) continue;
+		// A missing turn in a prefix proves neither cancellation nor delivery.
+		// Hide the old text until a fresh page covers its sequence.
+		messages.delete(m.id);
+		departures.add(m.sequence);
+		needed.add(m.sequence);
 	}
-	for (const seq of [...needed].sort((a, b) => b - a)) {
+	// Give previously unverified departures the first reads in this poll.
+	for (const seq of [...needed].sort((a, b) => Number(unresolved.has(b)) - Number(unresolved.has(a)) || b - a)) {
 		if (!needed.has(seq)) continue;
 		const range = await page(seq + 1);
-		if (!range) continue;
+		if (!range || next.queueRevision && range.queueRevision !== next.queueRevision) continue;
 		for (const m of range.messages) if (needed.delete(m.sequence)) messages.set(m.id, m);
 		// Sequences absent inside this authoritative range were removed.
 		for (const n of needed) if (n <= seq && n >= (range.oldestSequence ?? 0)) needed.delete(n);
@@ -349,8 +397,14 @@ export function useConversation(api: PairedClient | undefined, scope: ChatScope,
 		const stale = changed.current;
 		if (stale && !signal.aborted) {
 			changed.current = undefined;
+			const history = stale.sequence === 0 && next.historyDetails?.find(r => r.ref.token === stale.token);
+			if (history && history.ref.beforeSequence && stale.instance === scope.instance && stale.branch === identity(next)) {
+				const range = await optionalPage(history.ref.beforeSequence);
+				if (range) next.historyDetails = next.historyDetails?.flatMap(r => r !== history ? [r] :
+					range.metadataRef ? [{ ...r, ref: range.metadataRef }] : []);
+			}
 			const match = (row: Message | Activity) => row.sequence === stale.sequence &&
-				(row.bodyRef?.token === stale.token || row.promptFiles?.some(file => file.token === stale.token));
+				(row.bodyRef?.token === stale.token || row.metadataRef?.token === stale.token || row.promptFiles?.some(file => file.token === stale.token));
 			if (same && stale.instance === scope.instance && stale.branch === identity(next) && stale.sequence < headStart &&
 				(next.messages.some(match) || next.activities.some(match))) {
 				let range: Conversation | undefined;
@@ -479,8 +533,8 @@ export function canReply(session: Session) {
 	return !restriction(session) && liveChatSession(session);
 }
 
-export const acceptsMessages = (chat: Conversation) => ["ready", "busy", "hibernated"].includes(chat.controller) &&
-	chat.threadState?.status !== "closed" && !chat.threadState?.archivedAt && !chat.threadState?.closedAt;
+export const acceptsMessages = (chat: Conversation) => !chat.liveStateIncomplete && ["ready", "busy", "hibernated"].includes(chat.controller) &&
+	chat.threadState?.status !== "system_error" && chat.threadState?.status !== "closed" && !chat.threadState?.archivedAt && !chat.threadState?.closedAt;
 
 export class ChatChanged extends HostError {
 	constructor(readonly reason: "recipient" | "branch" | "access" | "closed") {
@@ -531,6 +585,7 @@ export async function checkDestination(api: PairedClient, scope: ChatScope, sign
 		checkAccess(lead, true);
 	} else if (expectedLead && instance(session) !== instance(expectedLead)) throw new ChatChanged("recipient");
 	const current = await readPage(api, sessionId, signal);
+	if (current.liveStateIncomplete || current.harness && current.harness !== session.harness) throw new ChatChanged("access");
 	if (expected && (expected.mobilePage && !current.mobilePage || expected.sessionId !== sessionId || identity(current) !== identity(expected))) throw new ChatChanged("branch");
 	return current;
 }

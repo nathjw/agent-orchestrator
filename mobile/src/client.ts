@@ -156,9 +156,9 @@ interface TaskWrites {
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
 	getReviewerConversationSection: Path<"getReviewerConversationSection"> &
-		Required<NonNullable<operations["getReviewerConversationSection"]["parameters"]["query"]>>;
+		operations["getReviewerConversationSection"]["parameters"]["query"];
 	getSessionConversationSection: Path<"getSessionConversationSection"> &
-		Required<NonNullable<operations["getSessionConversationSection"]["parameters"]["query"]>>;
+		operations["getSessionConversationSection"]["parameters"]["query"];
 	getReviewerConversation: Path<"getReviewerConversation"> &
 		Pick<NonNullable<operations["getReviewerConversation"]["parameters"]["query"]>, "beforeSequence" | "limit">;
 	listReviewerConversationModels: Path<"listReviewerConversationModels">;

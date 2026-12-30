@@ -15,7 +15,10 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
-func (f *fakeConversationService) SnapshotPage(_ context.Context, _ domain.SessionID, before, _, _ int64) (chatsvc.Snapshot, error) {
+func (f *fakeConversationService) SnapshotPage(_ context.Context, _ domain.SessionID, before, after, limit int64) (chatsvc.Snapshot, error) {
+	if f.page != nil {
+		return f.page(before, after, limit), nil
+	}
 	p := f.snapshot
 	for before > 0 && len(p.Messages) > 0 && p.Messages[len(p.Messages)-1].Sequence >= before {
 		p.Messages = p.Messages[:len(p.Messages)-1]
@@ -238,5 +241,333 @@ func TestMobileSteerProjection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each case exceeds the original 192 KiB budget even at limit=1,
+// independently of the message body and desktop-only diagnostics.
+func TestMobileOversizedStateAndRow(t *testing.T) {
+	huge := strings.Repeat("🌊<&", 36000) + "last"
+	for _, tc := range []string{"envelope", "row", "decision", "queue"} {
+		t.Run(tc, func(t *testing.T) {
+			snapshot := chatsvc.Snapshot{
+				SessionID: "task", Mode: "chat", Controller: "busy",
+				Conversation: domain.ConversationRecord{ID: "chat", ActiveBranchID: "branch", LatestSequence: 3,
+					ThreadState: &domain.ConversationThreadState{Status: "active", WaitingOn: []string{"waiting_on_user_input"}}},
+				Turns: []domain.ConversationTurn{{ID: "live", State: "running", ProviderTurnID: "provider"}},
+				Messages: []domain.ConversationMessage{{ID: "old", Sequence: 1, Role: "user", Text: "Question"},
+					{ID: "report", Sequence: 2, Revision: 7, Role: "assistant", Text: "Report", TurnID: "live"}},
+				Activities: []domain.ConversationActivity{{ID: "question", Kind: "user_input", Status: "pending", RequestID: "request", Sequence: 3,
+					Revision: 2, TurnID: "live", Detail: []byte(`{"message":"Which route?","interactionToken":"private"}`)}},
+			}
+			switch tc {
+			case "envelope":
+				snapshot.Conversation.Settings.Model = huge
+			case "row":
+				snapshot.Activities = nil
+				snapshot.Conversation.LatestSequence = 2
+				m := &snapshot.Messages[1]
+				m.SenderProjectID = huge
+				m.Text = huge
+				m.Streaming = true
+			case "decision":
+				snapshot.Activities[0].RequestID = huge
+				snapshot.Activities[0].Detail, _ = json.Marshal(map[string]string{"message": huge, "interactionToken": "private"})
+			case "queue":
+				for i := range 2500 {
+					snapshot.Turns = append(snapshot.Turns, domain.ConversationTurn{ID: fmt.Sprint("queued-", i), State: "queued"})
+				}
+			}
+			for _, route := range []string{"/api/v1/sessions/task/conversation", "/api/v1/reviews/panel/conversation"} {
+				fake := &fakeConversationService{snapshot: snapshot, reviewSnapshot: snapshot}
+				srv := conversationTestServer(t, fake)
+				get := func(path string, out any) {
+					t.Helper()
+					raw, status, _ := doRequest(t, srv, "GET", route+path, "")
+					if status != 200 || len(raw) > 192<<10 || strings.Contains(string(raw), "private") || json.Unmarshal(raw, out) != nil {
+						t.Fatalf("%s: status=%d bytes=%d", route, status, len(raw))
+					}
+				}
+				var page controllers.ConversationSnapshotResponse
+				get("?mobilePage=true&limit=1", &page)
+				if page.ConversationID != "chat" || page.ActiveBranchID != "branch" || page.Controller != "busy" || page.LiveStateIncomplete ||
+					len(page.Turns) == 0 || page.Turns[0].ProviderTurnID != "provider" || len(page.ThreadState.WaitingOn) != 1 ||
+					(route == "/api/v1/reviews/panel/conversation") != (page.ReviewID == "panel") {
+					t.Fatal("lost live state")
+				}
+				ref, seq, query := page.MetadataRef, 0, "&pageLimit=1"
+				if tc == "row" {
+					m := page.Messages[len(page.Messages)-1]
+					if m.ID != "report" || m.Sequence != 2 || m.Revision != 7 || m.BodyRef == nil || !m.BodyRef.Partial || !strings.HasPrefix(huge, m.Text) {
+						t.Fatal("lost latest row or partial reply")
+					}
+					ref, seq, query = m.MetadataRef, 2, ""
+				} else {
+					if len(page.Activities) != 1 || page.Activities[0].Status != "pending" {
+						t.Fatal("lost pending question")
+					}
+					a := page.Activities[0]
+					if tc == "decision" {
+						if len(a.Detail) > 0 || !a.DesktopDetails {
+							t.Fatal("partial question actionable")
+						}
+						ref, seq, query = a.MetadataRef, 3, ""
+					} else if a.RequestID != "request" || a.Detail["message"] != "Which route?" {
+						t.Fatal("ordinary question changed")
+					}
+				}
+				if ref == nil || ref.Format != "metadata" || ref.Bytes <= 192<<10 || (tc == "queue") != page.TurnsDeferred {
+					t.Fatal("missing bounded continuation")
+				}
+				path := fmt.Sprintf("/section?sequence=%d&token=%s%s", seq, ref.Token, query)
+				if seq == 0 {
+					for suffix, want := range map[string]int{"&beforeSequence=4": 409, "&pageLimit=1": 400, "&extra=1": 400} {
+						_, got, _ := doRequest(t, srv, "GET", route+path+"&offset=0"+suffix, "")
+						if got != want {
+							t.Fatalf("metadata cursor %s: %d", suffix, got)
+						}
+					}
+				}
+				var all strings.Builder
+				for all.Len() < ref.Bytes {
+					var part controllers.ConversationSectionResponse
+					get(fmt.Sprintf("%s&offset=%d", path, all.Len()), &part)
+					if part.Offset != all.Len() || part.Token != ref.Token || len(part.Text) == 0 || len(part.Text) > 16<<10 || !utf8.ValidString(part.Text) {
+						t.Fatal("invalid section")
+					}
+					all.WriteString(part.Text)
+					if part.Next != all.Len() {
+						t.Fatal("wrong cursor")
+					}
+				}
+				want := huge
+				if tc == "queue" {
+					want = "queued-2499"
+				}
+				if all.Len() != ref.Bytes || !json.Valid([]byte(all.String())) || !strings.Contains(all.String(), want) || strings.Contains(all.String(), "private") {
+					t.Fatal("lossy metadata")
+				}
+				fake.snapshot.Conversation.ActiveBranchID = "changed"
+				fake.reviewSnapshot.Conversation.ActiveBranchID = "changed"
+				_, status, _ := doRequest(t, srv, "GET", route+path+"&offset=0", "")
+				if status != 409 {
+					t.Fatal("accepted changed branch")
+				}
+			}
+		})
+	}
+}
+
+func TestMobileConversationStructuredHistory(t *testing.T) {
+	quote := strings.Repeat("🧭", 55000) + "end of quote"
+	content, _ := json.Marshal([]map[string]string{{"type": "excerpt", "text": quote}, {"type": "file", "name": "first.txt"}, {"type": "file", "name": "last.txt"}})
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready",
+		Conversation: domain.ConversationRecord{ID: "chat", ActiveBranchID: "branch", LatestSequence: 14},
+		Messages:     []domain.ConversationMessage{{ID: "prompt", Role: "user", Origin: "human", Sequence: 1, Revision: 3, ClientMessageID: "sent", Text: "Compare", DeliveryContentJSON: string(content)}},
+		Activities:   []domain.ConversationActivity{{ID: "step", Kind: "command", Sequence: 2, ProviderItemID: quote, Status: "completed", CommandOutput: "final output"}}}
+	for i := 3; i <= 14; i++ {
+		s.Messages = append(s.Messages, domain.ConversationMessage{ID: fmt.Sprint(i), Sequence: int64(i), Role: "assistant", Text: strings.Repeat("x", 31000)})
+	}
+	fake := &fakeConversationService{snapshot: s}
+	srv := conversationTestServer(t, fake)
+	const base = "/api/v1/sessions/task/conversation"
+	before := int64(15)
+	var ref *controllers.ConversationBodyRef
+	for before > 1 {
+		raw, status, _ := doRequest(t, srv, "GET", fmt.Sprintf("%s?mobilePage=true&beforeSequence=%d&limit=12", base, before), "")
+		var p controllers.ConversationSnapshotResponse
+		if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &p) != nil || p.OldestSequence <= 0 || p.OldestSequence >= before ||
+			int64(len(p.Messages)+len(p.Activities)) != before-p.OldestSequence || p.HasMoreBefore != (p.OldestSequence > 1) {
+			t.Fatal("gap or stalled cursor")
+		}
+		for _, a := range p.Activities {
+			if a.Sequence != 2 || a.MetadataRef == nil || a.BodyRef == nil {
+				t.Fatal("missing oversized step")
+			}
+		}
+		if p.OldestSequence == 1 {
+			m := p.Messages[0]
+			if m.ID != "prompt" || m.Revision != 3 || m.ClientMessageID != "sent" || len(m.Content) != 3 || m.Content[0].Type != "excerpt" ||
+				m.Content[1].Name != "first.txt" || m.Content[2].Name != "last.txt" || m.MetadataRef == nil {
+				t.Fatal("lost prompt context")
+			}
+			ref = m.MetadataRef
+		}
+		before = p.OldestSequence
+	}
+	path := fmt.Sprintf("%s/section?sequence=1&token=%s&offset=%d", base, ref.Token, ref.Bytes-1)
+	raw, status, _ := doRequest(t, srv, "GET", path, "")
+	var last controllers.ConversationSectionResponse
+	if status != 200 || json.Unmarshal(raw, &last) != nil || last.Text != "}" || last.Next != ref.Bytes {
+		t.Fatal("last byte unreachable")
+	}
+	fake.snapshot.Messages[0].Revision++
+	if _, status, _ := doRequest(t, srv, "GET", path, ""); status != 409 {
+		t.Fatal("accepted stale metadata")
+	}
+}
+
+func TestMobileDeferredQueueMembership(t *testing.T) {
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "busy", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 1000}}
+	for i := int64(1); i <= 1000; i++ {
+		id := fmt.Sprint(i)
+		s.Turns = append(s.Turns, domain.ConversationTurn{ID: id, State: "queued", QueuedPrompt: &domain.QueuedPromptReference{MessageID: id, Sequence: i, Revision: 1}})
+	}
+	s.Messages = []domain.ConversationMessage{{ID: "1000", TurnID: "1000", Sequence: 1000, Revision: 1, Role: "user", Origin: "human", Text: "From phone", ClientMessageID: "local"}}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: s})
+	raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=1", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &page) != nil || !page.TurnsDeferred || len(page.Messages) != 1 || len(page.Turns) == 0 || page.Turns[len(page.Turns)-1].ID == "1000" {
+		t.Fatal("expected newest message outside the retained queue prefix")
+	}
+	if !page.Messages[0].Queued {
+		t.Fatal("newest prompt lost queue membership")
+	}
+}
+
+func TestMobileProjectedTurnArtifacts(t *testing.T) {
+	s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 1, ProviderTitle: strings.Repeat("t", 200<<10)},
+		Turns:    []domain.ConversationTurn{{ID: "done", State: "completed", Artifacts: &domain.ConversationTurnArtifacts{Files: []domain.ConversationTurnArtifact{{Path: "report.html", Status: "added"}}}}},
+		Messages: []domain.ConversationMessage{{ID: "m", TurnID: "done", Sequence: 1, Role: "assistant", Text: "Results"}}}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: s})
+	raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=1", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &page) != nil || page.MetadataRef == nil || len(page.Turns) != 1 || page.Turns[0].Artifacts == nil || len(page.Turns[0].Artifacts.Files) != 1 || page.Turns[0].Artifacts.Files[0].Path != "report.html" {
+		t.Fatal("large title removed a small report link")
+	}
+}
+
+func TestMobileReportCapMetadata(t *testing.T) {
+	// Model SQLite's shared 64-report projection. In isolation the second
+	// message has 40 reports. The original history page attaches only 24.
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 3}}
+		left := 64
+		for seq := max(1, before-limit); seq < before; seq++ {
+			p := &domain.MessagePresentation{Metadata: &domain.MessageMetadata{}}
+			for n := 0; n < 40; n++ {
+				if left == 0 {
+					p.ReportsTruncated = true
+					break
+				}
+				p.Reports = append(p.Reports, domain.MessagePresentationReport{ID: fmt.Sprintf("%d-%d", seq, n), Text: strings.Repeat("x", 2048)})
+				left--
+			}
+			s.Messages = append(s.Messages, domain.ConversationMessage{ID: fmt.Sprint(seq), Sequence: seq, Role: "user", Origin: "automation", Text: "Reports", Presentation: p})
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	const path = "/api/v1/sessions/task/conversation"
+	raw, status, _ := doRequest(t, srv, "GET", path+"?mobilePage=true&beforeSequence=3&limit=2", "")
+	var page controllers.ConversationSnapshotResponse
+	if status != 200 || json.Unmarshal(raw, &page) != nil || len(page.Messages) != 2 || page.Messages[1].MetadataRef == nil {
+		t.Fatal("missing report metadata")
+	}
+	ref := page.Messages[1].MetadataRef
+	if ref.PageLimit != 2 || ref.BeforeSequence != 3 {
+		t.Fatal("missing original report range")
+	}
+	query := "/section?sequence=2&token=" + ref.Token
+	if _, status, _ := doRequest(t, srv, "GET", path+query+"&offset=0", ""); status != 409 {
+		t.Fatal("accepted a mismatched single-row projection")
+	}
+	query += fmt.Sprintf("&pageLimit=%d&beforeSequence=%d", ref.PageLimit, ref.BeforeSequence)
+	var all strings.Builder
+	for all.Len() < ref.Bytes {
+		raw, status, _ = doRequest(t, srv, "GET", path+query+fmt.Sprintf("&offset=%d", all.Len()), "")
+		var part controllers.ConversationSectionResponse
+		if status != 200 || json.Unmarshal(raw, &part) != nil || part.Text == "" {
+			t.Fatalf("unchanged report metadata returned %d", status)
+		}
+		all.WriteString(part.Text)
+	}
+	var m controllers.ConversationMessageResponse
+	if json.Unmarshal([]byte(all.String()), &m) != nil || m.Presentation == nil || len(m.Presentation.Reports) != 24 || !m.Presentation.ReportsTruncated {
+		t.Fatal("wrong report projection")
+	}
+}
+
+func TestMobileEarlierTurnMetadata(t *testing.T) {
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "ready", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 2}}
+		if before == 2 {
+			s.Turns = []domain.ConversationTurn{{ID: "done", State: "completed", Plan: &domain.ConversationPlan{Explanation: "Original plan" + strings.Repeat("x", 200<<10)}}}
+			s.Messages = []domain.ConversationMessage{{ID: "old", Sequence: 1, Role: "assistant", TurnID: "done", Text: "Results"}}
+		} else {
+			s.Messages = []domain.ConversationMessage{{ID: "new", Sequence: 2, Role: "assistant", Text: "Latest"}}
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	const path = "/api/v1/sessions/task/conversation"
+	read := func(query string) controllers.ConversationSnapshotResponse {
+		t.Helper()
+		raw, status, _ := doRequest(t, srv, "GET", path+"?mobilePage=true&limit=1"+query, "")
+		var page controllers.ConversationSnapshotResponse
+		if status != 200 || json.Unmarshal(raw, &page) != nil || len(raw) > 192<<10 {
+			t.Fatal("invalid page")
+		}
+		return page
+	}
+	head := read("")
+	older := read("&beforeSequence=2")
+	ref := older.MetadataRef
+	if head.MetadataRef != nil || ref == nil || ref.PageLimit != 1 || ref.BeforeSequence != 2 {
+		t.Fatal("missing earlier range")
+	}
+	raw, status, _ := doRequest(t, srv, "GET", path+"/section?sequence=0&offset=0&beforeSequence=2&pageLimit=1&token="+ref.Token, "")
+	if status != 200 || !strings.Contains(string(raw), "Original plan") {
+		t.Fatal("earlier plan inaccessible")
+	}
+}
+
+// The queue alone fits the ordinary state budget, but not the smaller
+// projected turn budget on the head carrying the oversized completed plan.
+func TestMobileDeferredQueueAcrossPages(t *testing.T) {
+	var turns []domain.ConversationTurn
+	for i := 1; i <= 400; i++ {
+		id := fmt.Sprintf("prompt-%04d", i)
+		turns = append(turns, domain.ConversationTurn{ID: id, State: "queued",
+			QueuedPrompt: &domain.QueuedPromptReference{MessageID: id, Sequence: int64(i), Revision: 1}})
+	}
+	fake := &fakeConversationService{page: func(before, after, limit int64) chatsvc.Snapshot {
+		s := chatsvc.Snapshot{SessionID: "task", Mode: "chat", Controller: "busy", Conversation: domain.ConversationRecord{ID: "chat", LatestSequence: 401}, Turns: turns}
+		if before == 0 {
+			s.Turns = append(s.Turns, domain.ConversationTurn{ID: "done", State: "completed", Plan: &domain.ConversationPlan{Explanation: strings.Repeat("x", 100<<10)}})
+			s.Messages = []domain.ConversationMessage{{ID: "head", TurnID: "done", Sequence: 401, Role: "assistant"}}
+		} else {
+			s.Messages = []domain.ConversationMessage{{ID: "prompt-0400", TurnID: "prompt-0400", Sequence: 400, Role: "user", Origin: "human", Revision: 1}}
+		}
+		return s
+	}}
+	srv := conversationTestServer(t, fake)
+	read := func(cursor string) controllers.ConversationSnapshotResponse {
+		t.Helper()
+		raw, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/task/conversation?mobilePage=true&limit=12"+cursor, "")
+		var p controllers.ConversationSnapshotResponse
+		if status != 200 || len(raw) > 192<<10 || json.Unmarshal(raw, &p) != nil || len(p.Messages) != 1 {
+			t.Fatal("invalid page")
+		}
+		return p
+	}
+	head, older := read(""), read("&beforeSequence=401")
+	if !head.TurnsDeferred || older.TurnsDeferred || len(older.Turns) != len(turns) || len(head.Turns) >= len(turns) {
+		t.Fatalf("expected mixed projections, got %d and %d turns", len(head.Turns), len(older.Turns))
+	}
+	if !older.Messages[0].Queued {
+		t.Fatal("complete earlier page lost prompt membership")
+	}
+	if len(head.QueueRevision) != 64 || head.QueueRevision != older.QueueRevision || read("").QueueRevision != head.QueueRevision {
+		t.Fatal("unstable queue revision")
+	}
+	turns[399].QueuedPrompt.Revision++
+	edited := read("")
+	if edited.QueueRevision == head.QueueRevision || read("&beforeSequence=401").Messages[0].Queued {
+		t.Fatal("missed edit outside prefix")
+	}
+	turns = turns[:399]
+	if read("").QueueRevision == edited.QueueRevision {
+		t.Fatal("missed cancellation outside prefix")
 	}
 }

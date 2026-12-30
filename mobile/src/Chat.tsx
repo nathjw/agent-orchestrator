@@ -8,7 +8,7 @@ import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../front
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Gallery, type Uploads } from "./PromptFiles";
-import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
+import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader, validBodyRef } from "./ReplyReader";
 import { ChevronUp, CircleCheck, CircleStop, CloudAlert, History, Lock, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
@@ -26,7 +26,7 @@ import { ArtifactLinks, artifactReference, PromptRefresh, type ReportLink, useEv
 import type { FileEntry } from "./files";
 import { ApprovalMenu } from "./ApprovalPolicy";
 import { ModelEffortMenu } from "./ModelEffort";
-import { ChatContext, HeaderScope } from "./Header";
+import { ChatContext, HeaderOptions, HeaderScope } from "./Header";
 import { Companion, type Navigation } from "./Shell";
 import { Confirmation, PortalSheets, Sheet } from "./Surface";
 import { QueryState } from "./TaskList";
@@ -59,6 +59,7 @@ interface Props {
 }
 
 function readOnlyStatus(row: Session, chat: Conversation, reason?: string) {
+	if (chat.liveStateIncomplete) return <small>Read-only · Conversation state unverified</small>;
 	if (reason) return <small>Read-only · {reason}</small>;
 	if (row.needsResume) return <small>Read-only · Resume from the task menu</small>;
 	if (row.provisionState === "failed") return <small>Read-only · Setup failed</small>;
@@ -93,7 +94,7 @@ function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, 
 	const assistant = message.role === "assistant";
 	const author = human ? "You" : message.senderDisplayName || (assistant ? name : message.origin);
 	const time = useMemo(() => stamp && <TimeButton stamp={stamp} clock={clock} turn={turn} />, [stamp, clock, turn]);
-	const feedback = useMemo(() => pullRequestEvent(message, open), [message, open]);
+	const feedback = useMemo(() => !message.metadataRef && pullRequestEvent(message, open), [message, open]);
 	if (feedback) return <article data-anchor={message.id} data-sequence={message.sequence}>{feedback}
 		<ArtifactLinks reports={reports} handle={handle} open={preview} /></article>;
 	const { body, content: parts } = promptParts(message.text, message.content, message.clientMessageId, message.promptFiles?.length ? [] : uploads);
@@ -137,6 +138,7 @@ function Bubble({ message, gallery, uploads, turn, stamp, clock, name, receipt, 
 				<ReplyExcerpt item={message} author={[author, stamp?.short].filter(Boolean).join(" · ")} /> :
 				<Markdown text={body} open={open} />}</div>
 			{opening && files}
+			<ReadBody item={message} author="Message details" metadata="Message details" />
 			{(links || reports?.length) ? <ArtifactLinks reports={reports} text={links} handle={handle} open={preview} /> : null}
 		</div>
 		{human && time}
@@ -205,7 +207,8 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			!chat.reviewBranchGuard || !chat.reviewId ? "Update AO on the host to reply to reviewers" :
 			!chat.activeBranchId ? "Reviewer branch unverified" : !reviewerLive(chat) ?
 			chat.controller === "stopped" ? "Reviewer stopped" : "Reviewer not accepting messages" : undefined));
-	const closed = reviewer ? !!reviewReason : !!props.restoring || !canReply(row) || !!restriction(lead) || !acceptsMessages(chat);
+	const closed = reviewer ? !!reviewReason : !!props.restoring || !canReply(row) || !!restriction(lead) ||
+		!!chat.harness && chat.harness !== row.harness || !acceptsMessages(chat);
 	const eligible = !closed && !stale && readiness !== "offline";
 	const enabled = eligible && readiness === "ready";
 	const [posting, setPosting] = useState(false);
@@ -278,7 +281,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			await chatWrite(client, scope, lead, controller.signal, guard, reviewer ? "interruptReviewerConversationTurn" : "interruptSessionConversationTurn", async checked => {
 				const latest = await checkDestination(client, scope, controller.signal, chat, lead, row);
 				const active = activeTurn(latest);
-				if (active?.id !== confirm.turn || active.providerTurnId !== confirm.provider || !acceptsMessages(latest)) {
+				if (latest.turnsDeferred || active?.id !== confirm.turn || active.providerTurnId !== confirm.provider || !acceptsMessages(latest)) {
 					report("The active turn changed. Review the latest reply.");
 					return;
 				}
@@ -354,9 +357,11 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		return reports;
 	}, [rows, chat.turns]);
 	const ended = chat.turns.at(-1);
+	const details = chat.metadataRef;
+	const historyDetails = chat.historyDetails?.filter(({ ref }) => validBodyRef(ref) && ref.format === "metadata");
 	const name = reviewer?.name || agent(row);
 	const closedLead = !reviewer && row.kind === "worker" && !row.taskParentId && (row.taskLifecycle === "completed" || row.taskLifecycle === "archived");
-	const canInterrupt = turn && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
+	const canInterrupt = turn && !chat.turnsDeferred && !closed && (!reviewer || turn.providerTurnId && chat.capabilities?.includes("interrupt"));
 	const interruptStatus = waiting ? "Waiting for the turn to stop…" : retry ? "Interrupt unconfirmed. Review the turn in More." : "";
 	const recipient = row.taskParentId ? "Child · " + name + " · " + row.id : name;
 	const target = reviewer ? reviewTarget(reviewer) : [recipient, title(row) !== row.id && title(row), !row.taskParentId && row.id].filter(Boolean).join(" · ");
@@ -397,7 +402,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 				turn={turns.get(item.turnId ?? "")} open={visit} handle={handle} preview={open}
 				receipt={recordedId && recordedId === id ? "Message recorded" : undefined} />;
 		}
-		const feedback = steer && pullRequestEvent(item, visit);
+		const feedback = steer && !item.metadataRef && pullRequestEvent(item, visit);
 		if (feedback) return <article data-anchor={item.id} data-sequence={item.sequence}>{feedback}</article>;
 		if (item.activityKind === "system" && !item.bodyRef) {
 			if (compaction(item)) {
@@ -439,16 +444,35 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		return <article ref={request.target === item ? request.observe : undefined} data-anchor={item.id} data-sequence={item.sequence}>
 			{!decision && <div className="activity-line"><small>{steer ? "Guidance" : activityLabel(item)}</small>
 				{sender && <small>{sender}</small>}</div>}
-			{decision && (item.desktopDetails || item.bodyRef || item.status === "pending" && request.unverified(item)) ? <p role="status">Review the complete request on Desktop.</p> :
+			{decision && item.metadataRef ? <>
+				<strong>{item.activityKind === "approval" ? "Approval request" : "Question"}</strong>
+				{item.summary && <p>{item.summary}</p>}
+				<ReadBody item={item} author="Request details" metadata="Read full request" />
+				{item.status === "pending" && <small>Respond on Desktop.</small>}
+			</> : decision && (item.desktopDetails || item.bodyRef || item.status === "pending" && request.unverified(item)) ? <p role="status">Review the complete request on Desktop.</p> :
 				decision ? inputCard?.(item, chat) ?? <InputCard key={requestKey(chat, item)} item={item} chat={chat}
 				client={requestClient} row={row} lead={lead} enabled={!!requestClient} scope={scope} answers={answers} /> : <>
 				{steer && <PromptFiles content={item.content} files={item.promptFiles} sequence={item.sequence} gallery={gallery} />}
 				{item.bodyRef ? <><p>{steer ? <PlainPrompt text={text} /> : text}</p><ReadBody item={item} author={sender || undefined} /></> :
 					<Markdown text={text} open={visit} />}
+				<ReadBody item={item} author="Entry details" metadata="Entry details" />
 			</>}
 		</article>;
 	}
 	return <OpenReply.Provider value={{ open: read, reading, setOwner }}>
+		{details && validBodyRef(details) && details.format === "metadata" &&
+			<HeaderOptions more section="links">
+				<button className="ghost" aria-haspopup="dialog" onClick={() => read({ sequence: 0, ref: details, author: "Conversation details" })}>
+					<History />Conversation details
+				</button>
+			</HeaderOptions>}
+		{!!historyDetails?.length && <HeaderOptions more section="links">
+			{historyDetails.map(({ start, end, ref }) => {
+				const label = "Earlier conversation details · " + start + (end > start + 1 ? "–" + (end - 1) : "");
+				return <button key={start} className="ghost" aria-haspopup="dialog"
+					onClick={() => read({ sequence: 0, ref, author: label, historyBefore: ref.beforeSequence ? undefined : end })}><History />{label}</button>;
+			})}
+		</HeaderOptions>}
 		{(!reviewer || chat.reviewId === reviewer.reviewId) && <ChatContext usage={chat.usage} />}
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
@@ -488,11 +512,11 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 							if (!messageId) recent();
 						}}>Return to recent history</button>
 					</div>}<Day stamp={times.get(id)} />{entry(item, reports)}
-						{!Array.isArray(item) && item.desktopDetails && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
+						{!Array.isArray(item) && item.desktopDetails && !item.metadataRef && item.kind === "message" && <small>Additional message details are available on Desktop.</small>}
 						{first.kind !== "message" && !!reports.length && <ArtifactLinks reports={reports} handle={handle} open={open} />}
 					</Fragment>;
 				})}
-				{chat.desktopDetails && <small>Additional conversation details are available on Desktop.</small>}
+				{chat.desktopDetails && !chat.metadataRef && <small>Additional conversation details are available on Desktop.</small>}
 				{answers.previous}
 				{ended && ["failed", "interrupted", "cancelled"].includes(ended.state) && <>
 					<div className="activity-line"><p>Turn {ended.state}{ended.errorMessage && " · " + ended.errorMessage}</p></div>

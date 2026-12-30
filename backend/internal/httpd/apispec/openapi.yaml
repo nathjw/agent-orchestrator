@@ -8771,15 +8771,39 @@ paths:
         schema:
           description: Reviewer conversation identifier.
           type: string
-      - description: Sequence carrying this body reference.
+      - description: Sequence carrying this reference, or zero for snapshot metadata.
         in: query
         name: sequence
         required: true
         schema:
-          description: Sequence carrying this body reference.
+          description: Sequence carrying this reference, or zero for snapshot metadata.
           format: int64
-          minimum: 1
+          minimum: 0
           type: integer
+      - description: Original limit when supplied by the metadata reference.
+        in: query
+        name: pageLimit
+        schema:
+          description: Original limit when supplied by the metadata reference.
+          maximum: 500
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      - in: query
+        name: beforeSequence
+        schema:
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      - in: query
+        name: afterSequence
+        schema:
+          minimum: 1
+          type:
+          - "null"
+          - integer
       - description: Opaque body reference from a mobile page.
         in: query
         name: token
@@ -11544,15 +11568,39 @@ paths:
         schema:
           description: Session identifier, e.g. project-1.
           type: string
-      - description: Sequence carrying this body reference.
+      - description: Sequence carrying this reference, or zero for snapshot metadata.
         in: query
         name: sequence
         required: true
         schema:
-          description: Sequence carrying this body reference.
+          description: Sequence carrying this reference, or zero for snapshot metadata.
           format: int64
-          minimum: 1
+          minimum: 0
           type: integer
+      - description: Original limit when supplied by the metadata reference.
+        in: query
+        name: pageLimit
+        schema:
+          description: Original limit when supplied by the metadata reference.
+          maximum: 500
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      - in: query
+        name: beforeSequence
+        schema:
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      - in: query
+        name: afterSequence
+        schema:
+          minimum: 1
+          type:
+          - "null"
+          - integer
       - description: Opaque body reference from a mobile page.
         in: query
         name: token
@@ -22052,6 +22100,12 @@ components:
       type: object
     ControllersConversationBodyRef:
       properties:
+        afterSequence:
+          format: int64
+          type: integer
+        beforeSequence:
+          format: int64
+          type: integer
         bytes:
           type: integer
         format:
@@ -22059,7 +22113,11 @@ components:
           - markdown
           - output
           - details
+          - metadata
           type: string
+        pageLimit:
+          format: int64
+          type: integer
         partial:
           type: boolean
         token:
@@ -23288,6 +23346,8 @@ components:
           enum:
           - activity
           type: string
+        metadataRef:
+          $ref: '#/components/schemas/ControllersConversationBodyRef'
         presentation:
           $ref: '#/components/schemas/MessagePresentation'
         promptFiles:
@@ -23771,6 +23831,8 @@ components:
           type: string
         messageMetadata:
           $ref: '#/components/schemas/MessageMetadata'
+        metadataRef:
+          $ref: '#/components/schemas/ControllersConversationBodyRef'
         origin:
           enum:
           - human
@@ -23784,6 +23846,8 @@ components:
           items:
             $ref: '#/components/schemas/ControllersPromptFileResponse'
           type: array
+        queued:
+          type: boolean
         revision:
           format: int64
           type: integer
@@ -24084,6 +24148,8 @@ components:
         latestSequence:
           format: int64
           type: integer
+        liveStateIncomplete:
+          type: boolean
         mcpServers:
           items:
             $ref: '#/components/schemas/ConversationMCPServerPayload'
@@ -24092,6 +24158,8 @@ components:
           items:
             $ref: '#/components/schemas/ConversationMessageResponse'
           type: array
+        metadataRef:
+          $ref: '#/components/schemas/ControllersConversationBodyRef'
         mobilePage:
           type: boolean
         mode:
@@ -24107,6 +24175,8 @@ components:
         oldestSequence:
           format: int64
           type: integer
+        queueRevision:
+          type: string
         rateLimits:
           $ref: '#/components/schemas/ConversationRateLimitsPayload'
         reviewBranchGuard:
@@ -24125,6 +24195,8 @@ components:
           items:
             $ref: '#/components/schemas/ConversationTurnResponse'
           type: array
+        turnsDeferred:
+          type: boolean
         usage:
           $ref: '#/components/schemas/ConversationUsagePayload'
       required:

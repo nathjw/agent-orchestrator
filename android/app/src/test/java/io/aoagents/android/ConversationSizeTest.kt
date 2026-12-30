@@ -15,6 +15,14 @@ class ConversationSizeTest {
             assertEquals("/api/v1/$path/owner/conversation/section", read.url.encodedPath)
             assertEquals("0", read.url.queryParameter("offset"))
             assertFalse(read.largeRead)
+            val metadata = args + mapOf("sequence" to 0.0, "pageLimit" to 12.0, "beforeSequence" to 20.0)
+            assertEquals("20", op(metadata).url.queryParameter("beforeSequence"))
+            assertEquals("12", op(metadata).url.queryParameter("pageLimit"))
+            assertEquals("1", op(metadata + ("sequence" to 1.0)).url.queryParameter("sequence"))
+            for (bad in listOf("pageLimit" to 25.0, "beforeSequence" to 0.0, "sequence" to 20.0, "other" to 1.0)) {
+                assertThrows(Exception::class.java) { op(metadata + bad) }
+            }
+            if (name == "Reviewer") assertThrows(Exception::class.java) { op(metadata + ("afterSequence" to 1.0)) }
             for (bad in listOf(key to "../other", "sequence" to 0.0, "offset" to -1.0, "token" to "?", "url" to "/")) {
                 assertThrows(Exception::class.java) { op(args + bad) }
             }
