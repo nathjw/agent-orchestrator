@@ -217,7 +217,7 @@ class ViewStore {
 				if (!valid() || this.get(name) !== next) throw new Error("Activity changed");
 			} catch (error) {
 				this.write(name, previous);
-				if (!this.closed) this.checkpoint();
+				if (!this.closed && !this.deferred) this.checkpoint();
 				throw error;
 			} finally {
 				this.pendingMarks = undefined;
@@ -624,7 +624,7 @@ function useNavigationTap() {
 	const press = useRef<{ id: number; button: HTMLButtonElement; identity: string }>(undefined);
 	const [missing, report] = useState(false);
 	const identity = (button: HTMLButtonElement) => JSON.stringify([
-		button.dataset.anchor, button.dataset.created, button.dataset.destination,
+		button.dataset.anchor, button.dataset.created, button.dataset.destination, button.dataset.activityAction,
 	]);
 	return {
 		missing,
@@ -632,10 +632,10 @@ function useNavigationTap() {
 			press.current = undefined;
 			report(false);
 			if (!event.isPrimary || !(event.target instanceof Element)) return;
-			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination]");
+			const button = event.target.closest<HTMLButtonElement>("button.task-row[data-anchor], button[data-destination], button[data-activity-action]");
 			// Mouse and pen presses on a chat also need to reject a changed
 			// request, but only touch gets synthetic click redirection.
-			if (event.pointerType !== "touch" && !button?.matches(".chat-row")) return;
+			if (event.pointerType !== "touch" && !button?.matches(".chat-row, [data-activity-action]")) return;
 			if (button && !button.matches(":disabled")) press.current = { id: event.pointerId, button, identity: identity(button) };
 		},
 		onPointerCancelCapture() { press.current = undefined; },
@@ -649,6 +649,9 @@ function useNavigationTap() {
 			if (available && button.contains(event.target as Node)) return;
 			event.preventDefault();
 			event.stopPropagation();
+			// An Activity opener can mark its row read too. Never redirect
+			// either action if the row moved or its version changed.
+			if (button.hasAttribute("data-activity-action")) return;
 			if (!available) { report(true); return; }
 			if ((event.nativeEvent as PointerEvent).pointerType !== "touch") return;
 			button.focus({ preventScroll: true });

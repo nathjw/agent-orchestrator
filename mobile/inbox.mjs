@@ -29,7 +29,8 @@ export function inboxHost() {
 				const updates = JSON.parse(sessionStorage.clamped);
 				const entries = args.view === "activity" ? updates : updates.slice(0, 2).map(e =>
 					({ ...e, kind: "waiting_input", status: undefined, updated: undefined }));
-				reply({ status: 200, body: { entries, hasMore: false, activitySnapshot: "a".repeat(32) + ":11" } });
+				const activitySnapshot = "a".repeat(32) + ":" + Math.max(...updates.map(e => e.activityVersion));
+				reply({ status: 200, body: { entries, hasMore: false, activitySnapshot } });
 				return true;
 			}
 			if (sessionStorage.merges) {
@@ -578,7 +579,36 @@ async function checkReadActions({ page, button, capture, before }) {
 	await button("Activity · 11 unread").tap();
 	await compare("initial");
 	if (!before) {
+		// Refresh between pointer down and Chromium's synthesized click. A
+		// revised notice can keep both the original DOM button and timestamp.
 		assert.equal(await dots.count(), 11);
+		const original = updates[2];
+		const replace = async entry => {
+			updates[2] = entry;
+			await page.evaluate(updates => {
+				sessionStorage.clamped = JSON.stringify(updates);
+				window.ordered("lab-0");
+			}, updates);
+			await rows.nth(2).getByText(entry.title, { exact: true }).waitFor();
+			await settle(page);
+		};
+		const changedTap = async (selector, entry) => {
+			await observeControl(rows.nth(2).locator(selector));
+			await dispatchTouch(page, () => replace(entry));
+			assert.ok(await page.getByRole("region", { name: "Activity" }).isVisible());
+			assert.equal(await dots.count(), entry.status === "read" ? 10 : 11);
+			assert.equal(await rows.nth(2).locator(".inbox-mark").count(), entry.status === "read" ? 0 : 1);
+		};
+		await changedTap(".inbox-mark", { ...original, activityVersion: 12, title: "Revised check" });
+		// The original dot still exists one row down. Don't forward the click.
+		const revised = updates[2];
+		const fourth = updates[3];
+		updates[3] = revised;
+		await changedTap(".inbox-mark", fourth);
+		updates[3] = fourth;
+		await changedTap(".inbox-mark", { ...revised, status: "read", title: "Already read" });
+		await replace({ ...revised, task: undefined, agent: undefined, title: "Deleted task" });
+		await changedTap(".inbox-open", { ...original, activityVersion: 13 });
 		await dots.first().tap();
 		await button(/^Choose view · Activity · 10 unread/).waitFor();
 		assert.equal(await dots.count(), 10);

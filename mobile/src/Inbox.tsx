@@ -232,7 +232,9 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 				if (!detail && !activity) return <div key={key} data-anchor={key} className={className}>{copy}</div>;
 				const pending = activity && unread(e);
 				const selected = detail && JSON.stringify(nav.route.detail) === JSON.stringify(detail);
+				const version = activity && JSON.stringify([key, epoch, e.activityVersion, e.updated, pending]);
 				const main = <button key={key} data-anchor={key} data-destination={JSON.stringify(detail)}
+					data-activity-action={activity ? "open:" + version : undefined}
 					className={activity ? "inbox-open" : className} data-tone={activity ? undefined : "attention"}
 					aria-pressed={selected} onClick={event => open(e, event.currentTarget)}>
 					{copy}
@@ -243,7 +245,7 @@ export function Inbox({ project, client, attention, nav, other, switchProject }:
 					{time?.day && <h2 className="inbox-day">{time.day}</h2>}
 					<div className={className} data-tone={eventTone(e.kind)}>
 						{main}
-						{pending && <button className="ghost inbox-mark"
+						{pending && <button className="ghost inbox-mark" data-activity-action={"read:" + version}
 							aria-label={["Mark as read", subjectOf(e), labels[e.kind], actorOf(e), hint.owner, hint.pr, time?.exact].filter(Boolean).join(" · ")}
 							onClick={event => void save(e, event.currentTarget)}><span className="unread" /></button>}
 					</div>

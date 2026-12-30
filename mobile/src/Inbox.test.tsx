@@ -1,3 +1,4 @@
+import { full } from "./test/setup";
 import { choose, header, menu, pull } from "./test/navigation";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -20,13 +21,14 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const host = { handle, label: handle, address: "https://lab.invalid", status: "ONLINE" as const };
 	const data = { ...scope, synced: 1, projects: ["same", "other"].map(id => ({ id, name: id })) as Projects["projects"] };
 	const calls: string[] = [];
-	const feed = { snapshot: undefined as string | undefined, status: 200 };
+	const feed = { beforePage: (_page: number) => {}, snapshot: undefined as string | undefined, status: 200 };
 	const attention = { hasMore: false, status: 200, hold: false, release: () => {} };
 	const port: NativePort = { onmessage: null, postMessage(raw) {
 		const request = JSON.parse(raw);
 		const { op, args } = request;
 		if (op === "cancel") return;
 		calls.push(op);
+		if (op === "getInbox" && args.view === "activity") feed.beforePage(args.page);
 		const body = op === "getInbox" ? args.view === "activity" ?
 			{ activitySnapshot: feed.snapshot, entries: activity.slice((args.page - 1) * 60, args.page * 60), hasMore: activity.length > args.page * 60 } :
 			{ entries, hasMore: attention.hasMore } :
@@ -56,7 +58,7 @@ function fixture(handle: string, entries: Entry[], saved = "", activity: Entry[]
 	const view = (cold = true) => <Workspace handle={handle} initial={saved} port={registry}>
 		<ProjectHome {...{ data, host, client, cold }} warning="" manage={vi.fn()} reconnect={vi.fn()} />
 	</Workspace>;
-	return { attention, feed, writes, calls, view, client, data, saved: () => saved };
+	return { attention, feed, writes, registry, calls, view, client, data, saved: () => saved };
 }
 
 it("keeps colliding task and project IDs isolated by pairing and restores Activity on recreation", async () => {
@@ -619,6 +621,66 @@ async function openFeed() {
 	header(/^Choose view/);
 	fireEvent.click(await screen.findByRole("button", { name: /^Activity · \d/ }));
 }
+
+it("keeps the original send identity after a refused read mark and a concurrent failed draft deletion", async () => {
+	const home = fixture("Home", []);
+	const editor = { project: "same", instance: "lead", form: "chat/reply" };
+	const setup = () => renderHook(() => ({
+		marks: useActivityMarks("same"),
+		draft: useDraft(editor),
+		intent: useView(editor, "intentId", ""),
+	}), { wrapper: ({ children }) =>
+		<Workspace handle="Home" port={home.registry} initial={home.saved()}>{children}</Workspace> });
+	const app = setup();
+	await act(async () => {
+		app.result.current.draft[1]({ ...app.result.current.draft[0], text: "Send once" });
+		app.result.current.intent[1]("original-request");
+	});
+	home.writes.hold = home.writes.refused = true;
+	let pending!: Promise<void>;
+	await act(async () => {
+		pending = app.result.current.marks[1](() => ({ through: point(1) }), new AbortController().signal, () => true);
+	});
+	full.add("Home");
+	await act(async () => {
+		app.result.current.draft[1](undefined);
+		app.result.current.intent[1](undefined);
+	});
+	expect(button("Retry save")).toBeVisible();
+	await act(async () => {
+		home.writes.release();
+		await expect(pending).rejects.toThrow();
+	});
+	app.unmount();
+	const restored = setup();
+	expect(restored.result.current.draft[0].text).toBe("Send once");
+	expect(restored.result.current.intent[0]).toBe("original-request");
+	expect(restored.result.current.marks[0]).toEqual({});
+	home.client.close();
+});
+
+it("keeps a partial count when dismissal moves the last unread update onto the previous page", async () => {
+	const events: Entry[] = Array.from({ length: 61 }, (_, i) =>
+		({ ...notice, ref: String(i), status: i === 60 ? "unread" : "read", activityVersion: i + 1 }));
+	const home = fixture("Home", [gate], "", events);
+	home.feed.snapshot = point(61);
+	home.feed.beforePage = page => {
+		if (page === 2) {
+			events.shift();
+			home.feed.snapshot = point(62);
+		}
+	};
+	render(home.view());
+	await openFeed();
+	await act(async () => fireEvent.click(screen.getByText(/Load more activity/)));
+	expect(screen.queryByText(/Load more activity/)).toBeNull();
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 0+ unread");
+	expect(button(all)).toBeEnabled();
+	await act(async () => pull("Inbox"));
+	expect(button(/^Choose view/)).toHaveTextContent("Activity · 1 unread");
+	expect(button(/^Mark as read ·/)).toBeVisible();
+	home.client.close();
+});
 
 it("marks a single version in place and keeps later tied notices, sessions and checks unread during a bulk save", async () => {
 	const task = { ...gate, run: undefined, revision: undefined, evidence: undefined, updated: time };
