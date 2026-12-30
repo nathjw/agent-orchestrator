@@ -1,3 +1,4 @@
+import { DaemonUpdateEntry } from "./DaemonUpdates";
 import { AgentActions } from "./AgentActions";
 import { capitalise, Disclosure, ExecutionFacts, Fact, join } from "./WorkFacts";
 import logo from "../../frontend/assets/ao-logo.svg";
@@ -518,6 +519,7 @@ export function Settings({ host, project, manage }: Context & { manage: () => vo
 				<WorkspaceIcon name="server" /><span><strong>Manage hosts</strong><small>{host.label} · {host.status === "ONLINE" ? "Connected" : connection(host)}</small></span>
 				<ChevronIcon direction="right" />
 			</button>
+			<DaemonUpdateEntry manage={manage} />
 			<h3>About</h3>
 			<div className="task-row"><img alt="" width="48" height="48" src={logo} /><span>Agent Orchestrator<small>Android {version ?? "development build"}</small>
 				{commit && <small>Source commit <code>{commit}</code></small>}</span>

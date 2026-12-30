@@ -28,7 +28,10 @@ Forward only the authenticated port. Never expose the primary API.
 
 ## Managing daemon updates
 
-Open **Settings → Remote hosts** or select **Manage** on a version notice.
+On Android, [check or force a daemon update](android-release.md#update-the-daemon-from-android)
+from **Settings → Connections → Daemon updates** or the selected host in **Paired hosts**.
+
+On Desktop, open **Settings → Remote hosts** or select **Manage** on a version notice.
 
 | Action | Effect |
 | --- | --- |

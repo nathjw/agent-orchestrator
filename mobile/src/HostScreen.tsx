@@ -1,3 +1,4 @@
+import { DaemonUpdateEntry, UpdateProvider } from "./DaemonUpdates";
 import { DownloadProvider } from "./Download";
 import { Startup } from "./Startup";
 import { PlusIcon } from "../../packages/product-ui/src/icons";
@@ -446,6 +447,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 						<WorkspaceIcon name="shield" />{messages[selected.status]}
 					</p>}
 					{status}
+					<DaemonUpdateEntry />
 					{selected.status !== "REVOKED" && <button disabled={!!busy} onClick={() => run({ op: "reconnect", handle: active })}>Reconnect</button>}
 					{selected.status !== "REVOKED" && <ProjectStatus feed={feed} />}
 				</>}
@@ -459,6 +461,8 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			preserveAppearance={draftsUnavailable && selected?.status !== "REVOKED"}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			<DownloadProvider key={selected?.status === "REVOKED" ? "" : active} client={feed.client}>
+			<UpdateProvider host={selected && { ...selected, status: feed.accessLost ? "DENIED" : disconnected?.status ?? selected.status }}
+				client={showing ? undefined : feed.client} retryBlocked={feed.retryBlocked} reconnect={refreshActive}>
 			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :
 			browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} checking={feed.checking} offline={feed.offline} manage={(source, restore) => {
@@ -479,6 +483,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					Your edits to the host name and address will be lost.
 				</Confirmation>}
 			</Frame>}
+			</UpdateProvider>
 			</DownloadProvider>
 		</Workspace>
 	</Connections.Provider>;

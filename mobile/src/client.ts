@@ -159,6 +159,7 @@ interface TaskWrites {
 }
 type PullRequest = Required<Pick<Schema["WorkspaceCommitSelectionRequest"], "prNumber" | "sourceUrl">>;
 interface Reads {
+	getDaemonUpdate: { inspect?: "1" };
 	getReviewerConversationSection: Path<"getReviewerConversationSection"> &
 		operations["getReviewerConversationSection"]["parameters"]["query"];
 	getSessionConversationSection: Path<"getSessionConversationSection"> &
@@ -225,11 +226,15 @@ interface Reads {
 	getSessionArtifactVersion: Path<"getSessionArtifactVersion"> &
 		Required<NonNullable<operations["getSessionArtifactVersion"]["parameters"]["query"]>>;
 }
+export type UpdateDecision = { action: "check"; requestId: string } |
+	{ action: "force"; requestId: string; offeredTag: string; forceToken: string };
+
 export interface Writes {
 	createDraft: Path<"createWorkQueueItem"> & { body: Draft };
 	moveWorkQueueItem: Path<"moveWorkQueueItem"> & { body: Input<"moveWorkQueueItem"> };
 }
-type Args = Reads & Writes & FileWrites & TaskWrites & QueueWrites & { events: Record<string, never>; openPullRequest: { url: string } };
+type Mutations = Writes & FileWrites & TaskWrites & QueueWrites & { requestDaemonUpdate: UpdateDecision };
+type Args = Reads & Mutations & { events: Record<string, never>; openPullRequest: { url: string } };
 type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openPullRequest" ? Record<string, never> :
 	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
 	K extends "resumeMember" | "resumeOrchestrator" ? Output<"resumeAgent"> :
@@ -379,6 +384,7 @@ export class PairedClient {
 		};
 	}
 	get laneUpdatesUnavailable() { return this.missing.has("updateWorkQueueLane"); }
+	get updateDecisionsUnavailable() { return this.missing.has("requestDaemonUpdate"); }
 	get writable() { return this.ready && !this.signal.aborted; }
 
 	close() {
@@ -399,7 +405,7 @@ export class PairedClient {
 	stream(consume: (frame: Frame) => void) {
 		return this.call("events", {}, undefined, { consume });
 	}
-	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal, dispatched?: () => void) {
+	write<K extends keyof Mutations>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal, dispatched?: () => void) {
 		if (!this.canDispatch(checked)) throw new StaleWrite(op);
 		return this.call(op, args, signal, { checked, dispatched });
 	}

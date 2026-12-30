@@ -1,3 +1,4 @@
+import { interruptedInstalled, matchesTarget } from "../../api/daemon-updates";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
@@ -37,9 +38,7 @@ function hostAdvice(status?: UpdateStatus) {
 // A separate deployment can install the target without verifying the interrupted request.
 function interruptedTargetInstalled(host: DaemonHost, { status, fresh, expected }: Snapshot) {
 	return fresh && host.status === "connected" && host.hostId === status?.hostId &&
-		status.phase === "idle" && status.lastResult === "interrupted" &&
-		status.installedTag.trim() !== "" && status.installedTag === status.lastTag &&
-		(!expected || expected === status.installedTag);
+		!!status && interruptedInstalled(status, expected);
 }
 
 function outcome(status: UpdateStatus, expected = status.lastTag) {
@@ -47,7 +46,7 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 	const { lastResult, lastTag, installedTag } = status;
 	if (!lastResult) return "";
 	if (lastResult === "ready") {
-		return expected && installedTag === expected && lastTag === expected
+		return matchesTarget(status, expected)
 			? `Verified daemon ${installedTag} is running.`
 			: `Could not verify ${expected || "the update"}. Running ${installedTag || "an unknown version"}. ${advice}`;
 	}

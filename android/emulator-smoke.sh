@@ -6,9 +6,9 @@ workspace=$PWD
 cd "$(dirname "$0")"
 suite=${1-all}
 case "$suite" in
-  all|pairing|adaptive|downloads|media|policy) ;;
+  all|pairing|adaptive|downloads|media|policy|updates) ;;
   upgrade) : "${AO_ANDROID_CANDIDATES:?Set AO_ANDROID_CANDIDATES for the upgrade suite}" ;;
-  *) echo "Usage: $0 [all|pairing|upgrade|adaptive|downloads|media|policy] [build-command ...]" >&2; exit 2 ;;
+  *) echo "Usage: $0 [all|pairing|upgrade|adaptive|downloads|media|policy|updates] [build-command ...]" >&2; exit 2 ;;
 esac
 # sdkmanager installs adb here, but the runner may omit it from PATH.
 export PATH="${ANDROID_HOME:?Set ANDROID_HOME}/platform-tools:$PATH"
@@ -60,9 +60,9 @@ phase() {
   fi
   return "$result"
 }
-if [[ $suite == policy ]]; then
+if [[ $suite == policy || $suite == updates ]]; then
   phase install 120 bash smoke.sh
-  phase policy 180 python3 -u pairing-smoke.py --policy
+  phase "$suite" 180 python3 -u pairing-smoke.py "--$suite"
   exit 0
 fi
 if [[ $suite == all || $suite == pairing ]]; then
@@ -70,7 +70,8 @@ if [[ $suite == all || $suite == pairing ]]; then
   # The paired journey now covers legacy list paging, guarded agent restarts
   # and draft recovery. Keep its milestones visible even on a slow AVD.
   phase pairing 360 python3 -u pairing-smoke.py
-  phase secondary 240 python3 -u pairing-smoke.py --live
+  # The paired listener now covers update review and foreground reconnection too.
+  phase secondary 330 python3 -u pairing-smoke.py --live
 else
   # The candidate and fixture tests install their own APKs on a fresh AVD.
   phase offline 120 bash smoke.sh --offline-only

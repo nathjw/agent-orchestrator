@@ -1,3 +1,4 @@
+import { blockerLabels as labels } from "../../api/daemon-updates";
 import { agentLabel } from "../../renderer/lib/agent-options";
 import { Button } from "../../renderer/components/ui/button";
 import type { UpdateBlocker, UpdateStatus } from "./daemon-updates";
@@ -5,17 +6,6 @@ import type { UpdateBlocker, UpdateStatus } from "./daemon-updates";
 export type UpdateNavigation = {
 	openSession: (projectId: string, sessionId: string, hostId: string) => void;
 	openQueue: (projectId: string, hostId: string) => void;
-};
-
-const labels: Record<UpdateBlocker["kind"], string> = {
-	startup: "Startup reconciliation", "task-agent": "Task agent", session: "Agent session", turn: "Chat turn",
-	launch: "Session launch", "terminal-missing": "Terminal handle missing", "terminal-input": "Unfinished terminal input",
-	"review-run": "Review run", reviewer: "Reviewer", install: "Agent installation", automation: "Automation run",
-	"task-operation": "Task operation", interface: "Interface change", account: "Account switch",
-	coordination: "Coordination request", "queue-attention": "Queue attention", queue: "Queue item",
-	"runtime-install": "Host installation", login: "Sign-in", "terminal-live": "Live terminal",
-	"terminal-unknown": "Terminal activity unknown", provider: "Chat provider", "side-chat": "Side chat",
-	dispatch: "Dispatch in progress", unknown: "Activity unknown",
 };
 
 const probes: Record<string, [string, string]> = {

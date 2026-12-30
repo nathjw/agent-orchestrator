@@ -2,8 +2,8 @@ import type { components } from "../../api/schema";
 import { clientForHost, connectedHost, connectionRevisionForHost } from "../../renderer/lib/host-clients";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 
-export type UpdateBlocker = components["schemas"]["DaemonUpdateBlocker"];
-export type UpdateStatus = components["schemas"]["DaemonUpdateStatus"];
+import { canForce, validUpdate, waitingForIdle, type UpdateStatus } from "../../api/daemon-updates";
+export { canForce, waitingForIdle, type UpdateBlocker, type UpdateStatus } from "../../api/daemon-updates";
 type Decision = components["schemas"]["DaemonUpdateRequest"];
 export type DaemonHost = RemoteHost & { updates?: DaemonUpdates };
 
@@ -23,24 +23,6 @@ function failure(status: number) {
 	}
 }
 
-function validBlocker(row: UpdateBlocker) {
-	return row && typeof row.kind === "string" && Number.isFinite(row.evaluatedAt) &&
-		(row.terminated === undefined || typeof row.terminated === "boolean") &&
-		(row.omitted === undefined || Number.isSafeInteger(row.omitted) && row.omitted >= 0) &&
-		[row.id, row.state, row.probe, row.projectId, row.sessionId, row.sessionState, row.lifecycle, row.reviewId,
-			row.reviewerState, row.harness, row.turnId, row.turnState, row.itemId, row.itemState]
-			.every(value => value === undefined || typeof value === "string");
-}
-
-export function canForce(status: UpdateStatus) {
-	return Boolean(status.forceToken && status.offeredTag && !status.forced && status.mode !== "pinned" &&
-		["idle", "pending", "deferred", "preparing"].includes(status.phase));
-}
-
-export function waitingForIdle(status: UpdateStatus) {
-	return !status.forced && (status.phase === "pending" || status.phase === "deferred");
-}
-
 const longWaitThresholdMs = 15 * 60_000;
 
 // Both timestamps come from this daemon. Decisions, inspections and even
@@ -52,22 +34,6 @@ export function longWaitMs(status: UpdateStatus): number | undefined {
 		(decisionAt ?? 0) > hostTime || (idleCheckedAt ?? 0) > hostTime) return undefined;
 	const duration = hostTime - waitingSince;
 	return duration >= longWaitThresholdMs ? duration : undefined;
-}
-
-function valid(status: UpdateStatus) {
-	return ["systemd", "launchd", "windows", "pinned"].includes(status.mode) &&
-		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
-		typeof status.installedTag === "string" && typeof status.offeredTag === "string" &&
-		(status.forced === undefined || typeof status.forced === "boolean") &&
-		(status.canCancel === undefined || typeof status.canCancel === "boolean") &&
-		typeof status.autoUpdateWhenIdle === "boolean" && typeof status.automatic === "boolean" &&
-		["idle", "checking"].includes(status.checkState) &&
-		[status.nextCheckAt, status.waitingSince, status.decisionAt, status.hostTime, status.idleCheckedAt, status.nextIdleRetryAt]
-			.every(value => value === undefined || Number.isFinite(value)) &&
-		(status.blockers === undefined || Array.isArray(status.blockers) && status.blockers.every(validBlocker)) &&
-		Number.isFinite(status.checkedAt) && Number.isFinite(status.finishedAt) &&
-		[status.reason, status.checkError, status.forceToken, status.lastFailure, status.requestId, status.lastTag, status.lastResult]
-			.every(value => value === undefined || typeof value === "string");
 }
 
 type Snapshot = {
@@ -208,7 +174,7 @@ export class DaemonUpdates {
 				if ([401, 403, 426].includes(response.status)) delay = 300_000;
 				return;
 			}
-			if (!data || data.hostId !== this.hostId || !valid(data)) {
+			if (!data || data.hostId !== this.hostId || !validUpdate(data)) {
 				this.fail(data?.hostId && data.hostId !== this.hostId ? identityChanged : incompatible);
 				return;
 			}

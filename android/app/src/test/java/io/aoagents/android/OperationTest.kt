@@ -787,6 +787,56 @@ class OperationTest {
         assertThrows(Exception::class.java) { operation("archiveCompletedSession", project.replace("lab", "../lab")) }
     }
 
+    @Test fun daemonUpdateUsesTheVerifiedIdentityForBothDirections() {
+        val id = java.util.UUID.randomUUID().toString()
+        val check = mapOf("action" to "check", "requestId" to id)
+        val force = check + mapOf("action" to "force", "offeredTag" to "v2.0.0", "forceToken" to "selection")
+        for (args in listOf(check + ("offeredTag" to ""), check + ("forceToken" to "x"), check + ("action" to "apply"),
+            force + ("action" to "cancel"), force - "forceToken", force + ("hostId" to "other"), force + ("url" to "/"),
+            force + ("requestId" to "arbitrary"), force + ("offeredTag" to "../release"), force + ("body" to "{}"))) {
+            assertThrows(Exception::class.java) { Operation.from(url, "requestDaemonUpdate", args) }
+        }
+        for (args in listOf("""{"inspect":true}""", """{"inspect":"0"}""", """{"token":"x"}"""))
+            assertThrows(Exception::class.java) { operation("getDaemonUpdate", args) }
+        MockWebServer().use { server ->
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val origin = server.url("/")
+            val host = Host("phone-handle", "Lab", origin.toString(), "lab", "aod_" + "a".repeat(64), Status.ONLINE)
+            fun invoke(args: Map<String, String>, response: String, code: Int = 200, failure: Status? = null) {
+                val write = "action" in args
+                val operation = Operation.from(origin, if (write) "requestDaemonUpdate" else "getDaemonUpdate", args)
+                server.enqueue(MockResponse().setBody("""{"hostId":"lab","apiVersion":1}"""))
+                server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"BAD_PASSWORD"}"""))
+                server.enqueue(MockResponse().setResponseCode(code).setBody(response))
+                Daemon(origin, Work()).use { daemon ->
+                    fun execute() = daemon.execute(host, operation, transfer = JsonTransfer {
+                        assertFalse("chunk" in it)
+                    }) {}
+                    if (failure != null)
+                        assertEquals(failure, assertThrows(Failure::class.java) { execute() }.status)
+                    else assertEquals(code, execute()["status"])
+                }
+                repeat(2) { assertNull(server.takeRequest().getHeader("Authorization")) }
+                val request = server.takeRequest()
+                assertEquals("lab", request.getHeader("X-AO-Expected-Host-ID"))
+                assertTrue(request.getHeader("Authorization") == "Bearer " + host.token)
+                assertEquals("/api/v1/daemon-update" + if ("inspect" in args) "?inspect=1" else "", request.path)
+                assertEquals(if (write) "POST" else "GET", request.method)
+                if (write) {
+                    val expected = if (args == check) check + ("offeredTag" to "") else force
+                    assertTrue(json.fromJson(request.body.readUtf8()) == expected + ("hostId" to "lab"))
+                } else assertEquals(0L, request.bodySize)
+            }
+            invoke(emptyMap(), """{"hostId":"lab"}""")
+            invoke(mapOf("inspect" to "1"), """{"hostId":"lab"}""")
+            invoke(check, """{"hostId":"lab"}""")
+            invoke(force, "{", failure = Status.MALFORMED)
+            invoke(force, """{"hostId":"other"}""", failure = Status.IDENTITY)
+            invoke(emptyMap(), """{"padding":"${"x".repeat(540000)}","hostId":"other"}""", failure = Status.IDENTITY)
+            invoke(force, """{"code":"UPDATE_CONFLICT"}""", 409)
+        }
+    }
+
     @Test fun finishRequestsPostOnceToThePairedHost() {
         MockWebServer().use { server ->
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
@@ -909,6 +959,11 @@ class OperationTest {
             fun receive(raw: String, origin: String = ORIGIN, main: Boolean = true) {
                 channel.receive(origin, main, raw) { replies.add(it) }
             }
+            val update = msg.replace("unknown", "getDaemonUpdate")
+            receive(update, main = false)
+            receive(update, origin = "https://example.invalid")
+            receive(update.replace(host.handle, "b".repeat(36)))
+            receive(update.replace(channel.generation, "old"))
             receive(msg, main = false)
             receive(msg, origin = "null")
             receive(msg.replace(channel.generation, "stale"))

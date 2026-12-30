@@ -126,6 +126,7 @@ node mobile/discovery.mjs --refresh
 node mobile/discovery.mjs --busy
 node mobile/adaptive.mjs
 node mobile/discovery.mjs --navigation
+node mobile/discovery.mjs --updates
 node mobile/discovery.mjs --task-rows
 node mobile/discovery.mjs --menus
 node mobile/discovery.mjs
@@ -354,6 +355,21 @@ throughout a transfer.
    recorded or conflicting items before preparing any new intent. Keep
    only editable fields in the encrypted workspace. Add duplicate tap,
    conflict and interrupted response cases to `client.test.ts`.
+
+#### Android daemon updates
+
+Run `npm --prefix mobile test -- src/DaemonUpdates.test.tsx` for selected-host
+consent, conflicts and lost replies. After a production build,
+`node mobile/discovery.mjs --updates` covers Settings, Paired hosts, review,
+folding and verification. Use `AO_CAPTURE` and `--baseline` with a base build
+in `mobile/.cache/base` to compare the same entry screens.
+
+With the disposable Go fixture above, run `OperationTest` and
+`AndroidTransportTest`. To run just the update journey on a fresh AVD, use
+`bash android/emulator-smoke.sh updates android/gradlew -p android assembleDebug`.
+The pairing job also exercises it. The test pipe advances an in-process fake
+installer, disconnects the device and reopens the stored update on the same
+listener. No real service or release download is involved.
 
 #### Android task discovery
 

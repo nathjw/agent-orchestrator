@@ -56,6 +56,31 @@ revoking its device on the host and uninstalling it. Uninstalling destroys
 local credentials and drafts. For a downgrade, including a return from preview,
 wait for a higher release. Never bypass signer or downgrade checks.
 
+## Update the daemon from Android
+
+Open **Settings → Connections → Daemon updates**. The host is the one named
+in **Manage hosts**. You can also open **Daemon updates** under the selected
+host in **Paired hosts**. To update another host, select it first. The gear
+edits the saved connection. Desktop can stay closed.
+
+- Opening the sheet reads the running version. **Check for updates** asks
+  the host to look for a compatible release. A failed check may show a
+  last known offer. A pinned installation must be updated on the host.
+  The host's existing automatic update policy still applies.
+- If an update is waiting for idle, expand **Active work** to refresh the
+  activity details. **Keep waiting** just closes the sheet.
+- **Update now** opens a review. Check the saved name, full address and
+  version change. Save your work first. The red **Update now** skips the
+  idle check once. Running agents, terminals and jobs may stop. You can't
+  cancel a forced update or change its target after confirming. Future
+  auto-update settings stay the same.
+
+You can close the sheet during restart. Leave the route to the host available.
+**Update verified** means the paired host confirmed a new successful result
+and the requested running version. If a reply was lost, check status before
+reviewing a retry. If the host rolled back or needs recovery, check its
+[update logs and recovery steps](release-install.md#recovery).
+
 ## Identity and order
 
 The release ID is `io.aoagents.android`. Every preview and stable update must

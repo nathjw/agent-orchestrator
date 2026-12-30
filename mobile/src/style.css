@@ -1045,3 +1045,76 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .no-preview > svg { width: 2rem; height: 2rem; stroke-width: 1.5; color: var(--muted-foreground); margin-bottom: .5rem; }
 .no-preview strong { font-size: 1.125rem; }
 .no-preview .download-fallback { width: auto; }
+
+.hosts .daemon-entry {
+	gap: .75rem; padding: .5rem .875rem; min-height: max(48px, 4rem);
+	border: 1px solid var(--border); border-radius: .9375rem; background: var(--card);
+}
+.hosts .daemon-entry strong { display: block; font-weight: 500; }
+.daemon-entry span { flex: 1; }
+.daemon-entry.offered small, .daemon-entry.offered svg:first-child { color: var(--blue); }
+
+.sheet.small:has(.daemon-update) { align-items: end; padding: 12px 11px 14px; }
+.sheet.small:has(.daemon-update)::backdrop { background: #0009; }
+.sheet.small:has(.daemon-update) .sheet-content {
+	width: min(100%, 432px); padding: 8px 16px 14px; border: 0; border-radius: 22px;
+	background: var(--card); overflow: auto; overscroll-behavior: contain; box-shadow: 0 12px 48px #0004;
+}
+.sheet.small:has(.daemon-update) .sheet-body { flex: none; padding: 0; overflow: visible; }
+.sheet.small:has(.daemon-update) .bar { border: 0; padding: 0; margin-right: -8px; min-height: 51px; }
+.sheet.small:has(.daemon-update) .bar h2 {
+	display: flex; align-items: center; gap: 10px; font-size: 1.125rem; line-height: 1.24;
+	font-weight: 600; letter-spacing: -.02em; outline: none;
+}
+.sheet.small:has(.daemon-warning) .bar h2 { font-size: 1.1875rem; }
+.sheet.small:has(.daemon-warning) h2 svg { width: 20px; height: 20px; color: var(--red); }
+.sheet.small:has(.daemon-update) .bar .ghost { width: 48px; min-height: 48px; color: var(--muted-foreground); }
+.sheet.small:has(.daemon-update) .bar .ghost svg { width: 19px; height: 19px; }
+.daemon-host, .daemon-versions, .daemon-state, .daemon-work summary, .daemon-work p { display: flex; align-items: center; gap: 10px; }
+.daemon-host, .daemon-versions { background: var(--background); padding: 12px 13px; }
+.daemon-host { margin-top: 4px; gap: 12px; border-radius: 14px 14px 0 0; line-height: 1.35; }
+.daemon-host svg, .daemon-versions svg { color: var(--muted-foreground); width: 18px; height: 18px; }
+.daemon-update strong { display: block; font-size: .9375rem; font-weight: 600; }
+.daemon-update small { display: block; font-size: .8125rem; line-height: 1.42; margin-top: 1px; }
+.daemon-versions { flex-wrap: wrap; margin-top: 1px; border-radius: 0 0 14px 14px; padding-block: 11px; }
+.daemon-versions span { flex: 1 0 auto; max-width: 100%; color: var(--muted-foreground); font-size: .8125rem; }
+.daemon-versions b { font-size: .9375rem; font-weight: 550; font-variant-numeric: tabular-nums; }
+.daemon-versions svg { width: 15px; height: 15px; }
+.daemon-versions b + svg + b { color: var(--blue); }
+.daemon-state { align-items: flex-start; gap: 11px; margin: 16px 1px 13px; }
+.daemon-state small { margin-top: 3px; }
+.daemon-state > svg { width: 18px; height: 18px; margin-top: 2px; }
+.daemon-state.ok svg { color: var(--green); }
+.daemon-state.info :is(svg, .busy-icon) { color: var(--blue); }
+.daemon-state.warn svg { color: var(--amber); }
+.daemon-state.bad svg { color: var(--red); }
+.daemon-work { border-top: 1px solid var(--border); margin-bottom: 5px; }
+.daemon-work summary { min-height: 48px; padding: 0 2px; gap: 12px; font-size: .875rem; font-weight: 500; list-style: none; }
+.daemon-work summary::-webkit-details-marker { display: none; }
+.daemon-work svg { width: 17px; height: 17px; color: var(--muted-foreground); }
+.daemon-work summary svg:last-child { margin-left: auto; }
+.daemon-work[open] summary svg:last-child { transform: rotate(180deg); }
+.daemon-work p { gap: 7px; padding: 4px 4px 8px 31px; font-size: .8125rem; line-height: 1.35; }
+.daemon-warning { margin: 15px 1px 13px; font-size: .875rem; line-height: 1.45; }
+.daemon-warning small { margin-top: 8px; }
+.sheet.small:has(.daemon-update) .actions {
+	justify-content: end; border-top: 1px solid var(--border); padding: 9px 0 0; container-type: inline-size;
+}
+.sheet.small:has(.daemon-update) .actions:has(button + button) { justify-content: space-between; }
+.sheet.small:has(.daemon-update) .actions button {
+	width: auto; flex: none; min-width: 48px; max-width: 100%; min-height: 48px; gap: 7px; padding: 8px 14px;
+	font-weight: 550; font-size: .875rem; line-height: 1.35; border-radius: 14px;
+}
+.sheet.small:has(.daemon-update) .actions .ghost { font-weight: 500; padding-inline: 3px; }
+.sheet.small:has(.daemon-update) .actions .secondary { border: 0; background: var(--selected); }
+.sheet.small:has(.daemon-update) .actions svg { width: 17px; height: 17px; }
+@container (max-width: 265px) {
+	.sheet.small:has(.daemon-update) .actions:has(button + button) button { gap: 6px; padding-inline: 7px; font-size: .8125rem; }
+	.sheet.small:has(.daemon-update) .actions .ghost svg { display: none; }
+}
+@media (min-width: 600px) {
+	.sheet.small:has(.daemon-update) { align-items: center; }
+	.sheet.small:has(.daemon-update) .sheet-content { padding: 10px 20px 16px; }
+	.sheet.small:has(.daemon-update) .bar h2 { font-size: 1.1875rem; }
+	.sheet.small:has(.daemon-update) .actions button, .daemon-warning { font-size: .9375rem; }
+}
