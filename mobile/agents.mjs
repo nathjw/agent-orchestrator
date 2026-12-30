@@ -16,7 +16,10 @@ export function agentHost() {
 	const lab = window.agents = { writes: [], member, lead, chat, orch, others: [lead, reader, editor, reviewer] };
 	window.agentReply = ({ op, args, handle }, reply) => {
 		const ok = body => { reply({ status: 200, body }); return true; };
-		if (op === "listSessions") return ok({ sessions: args.kind === "orchestrator" ? [current] : [args.project ? lead : chat] });
+		if (op === "listSessions") {
+			const listed = args.kind === "orchestrator" ? current : args.project ? lead : chat;
+			return ok({ sessions: [{ ...listed, interactionState: undefined }] });
+		}
 		const row = rows.find(r => r.id === args.sessionId);
 		// SQLite rebinds one project conversation. A retired owner reads
 		// its retained branch and cannot access the live composer.
@@ -52,9 +55,12 @@ export function agentHost() {
 				for (const agent of project) agent.activity.state = "exited";
 				return ok({ agents: project.map(r => ({ sessionId: r.id, state: "stopped" })) });
 			}
-			if (lab.stopFailure === "unsupported" || lab.stopFailure === "refuse") {
-				reply(lab.stopFailure === "unsupported" ? { status: 501, body: { code: "AGENT_STOP_UNSUPPORTED" } } :
-					{ status: 409, body: { code: "TASK_CHANGED" } });
+			if (lab.stopFailure === "unsupported" || lab.stopFailure === "missing") {
+				reply({ status: lab.stopFailure === "missing" ? 501 : 409, body: { code: "AGENT_STOP_UNSUPPORTED" } });
+				return true;
+			}
+			if (lab.stopFailure === "refuse") {
+				reply({ status: 409, body: { code: "TASK_CHANGED" } });
 				return true;
 			}
 			revision++;
@@ -66,6 +72,7 @@ export function agentHost() {
 				return true;
 			}
 			if (lab.stopFailure === "mismatch") return ok({ agents: [{ sessionId: lead.id, state: "stopped" }] });
+			if (lab.stopFailure === "contradictory") return ok({ agents: [{ sessionId: row.id, state: "stopped", errorCode: "STOP_FAILED" }] });
 			return ok({ agents: [{ sessionId: row.id, state: "stopped" }] });
 		}
 		if (lab.offline) {
@@ -296,7 +303,7 @@ export async function checkAgents({ page, button, capture, back, before }) {
 	await page.getByText(/Agent resumed/).waitFor();
 	assert.equal(await page.locator(".reply textarea").inputValue(), "Keep this draft");
 	assert.deepEqual(await writes(), [stop("agent", "orch"), write("resumeOrchestrator", { sessionId: "orch" })]);
-	for (const failure of ["lost", "mismatch", "unsupported", "refuse"]) {
+	for (const failure of ["lost", "mismatch", "contradictory", "unsupported", "missing", "refuse"]) {
 		await open("orch");
 		await page.evaluate(value => { window.agents.stopFailure = value; }, failure);
 		await more();
@@ -305,12 +312,14 @@ export async function checkAgents({ page, button, capture, back, before }) {
 		if (failure === "refuse") {
 			await page.getByText(/host refused/).waitFor();
 			await page.locator(".reply textarea").waitFor();
-		} else if (failure === "unsupported") {
+			await more();
+			assert.ok(await stopOnly.isEnabled());
+		} else if (failure === "unsupported" || failure === "missing") {
 			await page.getByText(/Action unavailable/).waitFor();
 			await more();
 			assert.equal(await stopOnly.count(), 0);
 		} else {
-			if (failure === "mismatch") {
+			if (failure === "mismatch" || failure === "contradictory") {
 				await dialog.getByText("Stop unconfirmed").waitFor();
 				await button("Done").click();
 			}
@@ -320,6 +329,9 @@ export async function checkAgents({ page, button, capture, back, before }) {
 			await back();
 			await button("Check status").click();
 			await page.getByText(/earlier request is unconfirmed/).waitFor();
+			await button("More").click();
+			await button("Resume agent").waitFor();
+			assert.ok(await button("Resume agent").isEnabled());
 		}
 		assert.deepEqual(await writes(), [stop("agent", "orch")]);
 	}

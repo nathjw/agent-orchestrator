@@ -650,6 +650,26 @@ it("sends only reviewed lifecycle fields and never falls back to an unguarded re
 	client.close();
 });
 
+it("keeps a changed target retryable and caches an explicit stop capability conflict", async () => {
+	const f = fixture();
+	const client = new PairedClient(f.port, a, vi.fn());
+	client.reconciled(0);
+	const guard = client.guard("same");
+	const stop = () => client.write("stopAgents", { scope: "agent", sessionId: "orch", expectedAgentRevision: "a".repeat(64) }, guard);
+	const changed = stop();
+	f.reply({ code: "TASK_CHANGED" }, 409);
+	await expect(changed).rejects.toMatchObject({ unsupported: false });
+	expect(client.stopAgentsUnavailable).toBe(false);
+	const unsupported = stop();
+	f.reply({ code: "AGENT_STOP_UNSUPPORTED" }, 409);
+	await expect(unsupported).rejects.toMatchObject({ unsupported: true });
+	expect(client.stopAgentsUnavailable).toBe(true);
+	await expect(stop()).rejects.toMatchObject({ unsupported: true });
+	expect(f.ops()).toEqual(["stopAgents", "stopAgents"]);
+	guard.dispose();
+	client.close();
+});
+
 it("binds stop, guarded resumes and clean replacement to the paired write guard without replay", async () => {
 	const f = fixture();
 	const client = new PairedClient(f.port, a, vi.fn());

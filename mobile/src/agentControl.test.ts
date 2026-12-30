@@ -106,6 +106,10 @@ it.each(["idle", "active", "waiting_input", "blocked"] as const)("stops only the
 	const f = orchestrator();
 	f.lead.activity.state = state;
 	f.lead.status = state === "idle" ? "idle" : state === "active" ? "working" : "needs_input";
+	// Only getSession supplies interactionState on the daemon.
+	const listed = { ...f.lead };
+	delete listed.interactionState;
+	f.list.sessions[0] = listed;
 	f.conversation.controller = state === "idle" ? "ready" : "busy";
 	const review = (await f.inspect())!;
 	expect(permits(review, "stop")).toBe(true);
@@ -125,12 +129,16 @@ it("keeps single stop off leads, unverified orchestrators and exited sessions", 
 	const f = orchestrator();
 	f.lead.mode = "tui";
 	expect(permits((await f.inspect())!, "stop")).toBe(true);
-	for (const patch of [{ agentRevision: undefined }, { status: "unknown" }, { interactionState: "transition" },
+	for (const patch of [{ agentRevision: undefined }, { agentRevision: "b".repeat(64) }, { statusReadiness: "checking" },
+		{ status: "unknown" }, { interactionState: "transition" }, { activity: { state: "exited" } },
 		{ mode: "unknown" }, { activity: { state: "unknown" } }, { needsResume: true }]) {
 		f.list.sessions[0] = Object.assign({ ...f.lead }, patch);
 		expect(permits((await f.inspect())!, "stop")).toBe(false);
 	}
 	f.list.sessions[0] = f.lead;
+	delete f.lead.interactionState;
+	expect(await f.inspect()).toBeUndefined();
+	f.lead.interactionState = "available";
 	f.lead.mode = "chat";
 	f.lead.activity.state = "exited";
 	f.lead.status = "exited";
@@ -166,6 +174,12 @@ it("requires exactly one consistent outcome for the selected orchestrator", asyn
 	for (const rows of [[], [other], [stopped, other], [stopped, stopped], [{ ...stopped, agentState: "failed" as const }]])
 		expect(outcomes(review, false, rows)[0].state).toBe("unknown");
 	expect(outcomes(review, false, [{ ...stopped, state: "failed" }])[0].state).toBe("failed");
+});
+
+it.each(["stopped", "already_stopped"] as const)("keeps contradictory %s receipts unconfirmed", async state => {
+	const review = (await orchestrator().inspect())!;
+	for (const failure of [{ errorCode: "STOP_FAILED" }, { error: "Stop failed" }, { reviewerFailed: true }])
+		expect(outcomes(review, false, [{ sessionId: "lead", state, ...failure }])[0].state).toBe("unknown");
 });
 
 it("requires the sole current orchestrator, same project and verified new session", async () => {

@@ -14,11 +14,15 @@ export interface Target {
 	projectLabel?: string;
 }
 
-export function eligible(row: Session) {
+function eligibleRuntime(row: Session) {
 	return valid(row) && /^[a-f0-9]{64}$/.test(row.agentRevision ?? "") && known(row.harness ?? "") &&
-		!archived(row) && !restriction(row) && !row.queueBlockerId && !row.queueRequestResolved &&
+		!archived(row) && !row.queueBlockerId && !row.queueRequestResolved &&
 		row.statusReadiness === "ready" && !row.hibernatedAt && !!row.status && row.status !== "no_signal" &&
 		(!row.provisionState || row.provisionState === "ready") && ["chat", "tui"].includes(row.mode);
+}
+
+export function eligible(row: Session) {
+	return eligibleRuntime(row) && !restriction(row);
 }
 
 export const agentName = (row: Session) => row.taskParentId ? title(row) :
@@ -47,7 +51,7 @@ async function currentOrchestrator(api: PairedClient, signal: AbortSignal, proje
 }
 
 function runningOrchestrator(row: Session) {
-	return eligible(row) && !row.taskParentId && !row.needsResume &&
+	return !row.taskParentId && !row.needsResume &&
 		["working", "idle", "needs_input"].includes(row.status) &&
 		["idle", "active", "waiting_input", "blocked"].includes(row.activity?.state);
 }
@@ -65,7 +69,10 @@ export async function inspectAgent(api: PairedClient, signal: AbortSignal, targe
 		const matching = projects.filter(p => p.id === project);
 		if (matching.length !== 1 || projectNames(projects)(matching[0]) !== projectLabel) return;
 		lead = session;
-		canStopOrchestrator = !api.stopAgentsUnavailable && listed.agentRevision === session.agentRevision &&
+		// listSessions confirms the current runtime. Only getSession supplies
+		// interactionState, checked on the displayed and fresh detail rows.
+		canStopOrchestrator = !api.stopAgentsUnavailable && eligible(expected) && eligibleRuntime(listed) &&
+			(listed.interactionState === undefined || !restriction(listed)) && listed.agentRevision === session.agentRevision &&
 			[expected, listed, session].every(runningOrchestrator);
 	} else if (expected.queueOwned) {
 		// Reuse the reopen checks for the remaining start only. A settled
@@ -141,7 +148,9 @@ export function outcomes(review: Review, all: boolean, agents: StoppedAgent[]): 
 		const value = results.get(id);
 		const name = names.indexOf(label) !== names.lastIndexOf(label) ? label + " · " + id : label;
 		if (invalid || !value) return { name, state: "unknown" };
-		if (!all && review.orchestrator && value.agentState !== undefined && value.agentState !== value.state)
+		const success = value.state === "stopped" || value.state === "already_stopped";
+		const error = value.error || value.errorCode || value.reviewerFailed;
+		if (!all && review.orchestrator && (value.agentState !== undefined && value.agentState !== value.state || success && error))
 			return { name, state: "unknown" };
 		if (all && value.reviewerFailed) {
 			// Older servers only report the aggregate failure.
@@ -149,8 +158,7 @@ export function outcomes(review: Review, all: boolean, agents: StoppedAgent[]): 
 			return [{ name, state: state === "stopped" || state === "already_stopped" || state === "failed" ? state : "unknown" },
 				{ name: name + " · reviewer", state: "failed" }];
 		}
-		const state = value.error || value.errorCode || value.reviewerFailed || value.state === "failed" ? "failed" :
-			["already_stopped", "stopped"].includes(value.state) ? value.state : "unknown";
+		const state = error || value.state === "failed" ? "failed" : success ? value.state : "unknown";
 		return { name, state };
 	});
 }
