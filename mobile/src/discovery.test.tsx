@@ -2211,6 +2211,32 @@ it("rechecks the task revision, prevents offline holds and keeps incompatible ho
 	expect(calls.filter(c => c.op === "applyTaskCommand")).toHaveLength(1);
 });
 
+it.each([
+	{ lifecycle: "open" }, { revision: 4 }, { revision: 5.5 }, { epoch: 2 },
+	{ operation: { command: "hold", phase: "recovery_required" } },
+])("keeps a hold unconfirmed for an incomplete command receipt %j", async patch => {
+	const { client, port, respond, host } = paired();
+	const lead: Session = { ...task, taskLifecycle: "open" };
+	const workflow = { taskId: lead.id, lifecycle: "open", epoch: 1, revision: 4 };
+	const read = async () => {
+		await respond("getSession", { session: lead });
+		await respond("getTaskWorkflow", { task: workflow });
+		await respond("getTaskCostLimit", { taskId: lead.id, revision: 0, reached: false, stopPending: false });
+	};
+	client.reconciled(0);
+	render(<Workspace port={port} handle="Home"><Frame host={host} project="p" search={vi.fn()}>
+		<TaskControls client={client} lead={lead} stale={false} />
+	</Frame></Workspace>);
+	await read();
+	more("Put on hold");
+	fireEvent.click(button("Put on hold"));
+	await read();
+	await respond("applyTaskCommand", { task: { ...workflow, lifecycle: "on_hold", revision: 5, ...patch } });
+	expect(screen.getByText("Request unconfirmed")).toBeVisible();
+	await read();
+	expect(button("Check status")).toBeEnabled();
+});
+
 it("keeps member identity, availability and assignment history separate on Team", async () => {
 	const { client, respond, calls } = paired();
 	const first = { ...task, id: "private-one", taskParentId: task.id, displayName: "Route map" };

@@ -65,18 +65,17 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 	const readiness = useWriteState(client);
 	const active = useRef<AbortController | undefined>(undefined);
 	useEffect(() => () => active.current?.abort(), []);
-	// The receipt keeps the reader active even after More closes. Retire it
-	// only once the read requested by Check status has been verified.
-	useEffect(() => {
-		if (checking && state.verified) {
-			setChecking(false);
-			setUncertain(undefined);
-		}
-	}, [checking, state.verified]);
-	useRefreshRead(() => details && !pending && state.refreshIfIdle());
 	const data = state.value?.task.lifecycle === lead.taskLifecycle ? state.value : undefined;
 	const action = data?.action;
 	const refreshing = data?.task.operation || data?.budget.stopPending || data?.lead.taskOperationId;
+	// Checking an unsettled shutdown must leave the receipt available.
+	useEffect(() => {
+		if (checking && state.verified) {
+			setChecking(false);
+			if (data && !refreshing) setUncertain(undefined);
+		}
+	}, [checking, state.verified, data, refreshing]);
+	useRefreshRead(() => details && !pending && state.refreshIfIdle());
 	useEffect(() => {
 		if (!api || state.loading || state.error) return;
 		const timer = setTimeout(state.refresh, refreshing ? 3000 : 15000);
@@ -126,7 +125,10 @@ export function TaskControls({ client, lead, stale, details = true, finish }: {
 				} else {
 					const { body } = await client.write("applyTaskCommand", { sessionId, command: action,
 						expectedRevision: data.task.revision, requestId }, guard, controller.signal, dispatched);
-					if (body.task.taskId !== sessionId || body.task.epoch !== data.task.epoch) throw new Error();
+					const task = body.task;
+					if (task.taskId !== sessionId || task.epoch !== data.task.epoch || task.operation ||
+						!Number.isSafeInteger(task.revision) || task.revision <= data.task.revision ||
+						task.lifecycle !== (action === "hold" ? "on_hold" : "open")) throw new Error();
 				}
 				setUncertain(undefined);
 				if (!controller.signal.aborted && client.writable && client.continuity === continuity) finish?.nav.confirmed(

@@ -1,7 +1,6 @@
-import { drawer } from "./screen-space.mjs";
+import { drawer, measure, settle } from "./screen-space.mjs";
 import { pull } from "./pull.mjs";
 import { coordinateTap, observeControl, tapDuringRefresh } from "./refresh.mjs";
-import { measure } from "./screen-space.mjs";
 import assert from "node:assert/strict";
 
 // All data stays inside the isolated browser fixture.
@@ -123,9 +122,12 @@ export function teamHost() {
 			case "applyTaskCommand":
 				if (args.expectedRevision !== revision) throw new Error("Wrong revision");
 				writes.push(args.command);
-				if (args.command === "hold") stopping = true;
-				else { lifecycle = "open"; exited = true; revision++; }
-				return { task };
+				if (args.command === "hold") {
+					stopping = true;
+					return { task }; // Pre-command snapshot, followed by recovery_required.
+				}
+				lifecycle = "open"; exited = true; revision++;
+				return { task: { ...task, lifecycle, revision } };
 			case "resumeAgent":
 				if (args.expectedOpenRevision !== revision) throw new Error("Wrong resume revision");
 				writes.push(op); exited = false; return { ok: true, sessionId: lead.id };
@@ -584,6 +586,10 @@ export async function checkTeam(context) {
 	await tapDuringRefresh(page, page.getByRole("dialog").getByRole("button", { exact: true, name: "Put on hold" }),
 		["getTaskCostLimit"], "getTaskWorkflow");
 	await page.getByText(/recovery required/).waitFor();
+	assert.equal(await page.getByText("Task on hold", { exact: true }).count(), 0);
+	await button("Check status").click();
+	await settle(page);
+	assert.ok(await button("Check status").isVisible());
 	await button("More").click();
 	assert.equal(await button("Move to active").count(), 0);
 	await back();
@@ -591,10 +597,13 @@ export async function checkTeam(context) {
 	await page.evaluate(() => window.finishStop());
 	await pull(page, "details");
 	await page.getByText("Releasing a hold does not resume the agent.").waitFor();
+	await button("Check status").click();
+	await button("Check status").waitFor({ state: "hidden" });
 	await button("More").click();
 	assert.equal(await button("Resume agent").count(), 0);
 	await button("Move to active").click();
 	await page.getByRole("dialog").getByRole("button", { exact: true, name: "Move to active" }).click();
+	await page.locator(".header-success").filter({ hasText: "Hold released" }).waitFor();
 	await button("More").click();
 	await button("Resume agent").waitFor();
 	assert.deepEqual(await page.evaluate(() => window.teamWrites), ["resolveSessionConversationInput", "allow", "hold", "release_hold"]);
