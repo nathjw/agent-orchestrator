@@ -154,6 +154,14 @@ internal class Previews(private val files: Documents,
         progress: ((Long) -> Unit)? = null): Map<String, Any> {
         if (spec.size !in 0..FILE_LIMIT || spec.thumbnail && spec.size > PREVIEW_LIMIT) fail(Status.LIMIT)
         val expected = spec.queue?.fingerprint(headers, spec.name, spec.size) ?: requireNotNull(spec.fingerprint)
+        if (spec.size > PREVIEW_LIMIT) {
+            work.check()
+            // WebP has the longest signature. Leave the prefix in the source
+            // so accepted downloads still verify every byte from offset zero.
+            if (!source.request(12)) fail(Status.STALE)
+            val prefix = source.peek().readByteArray(12)
+            if (mediaType(prefix) == null && !zipSignature(prefix)) fail(Status.LIMIT)
+        }
         val file = snapshot(files.dir) { verifyDownload(it, source, work, spec.size.toLong(), expected, progress) }
         var retained = false
         try {

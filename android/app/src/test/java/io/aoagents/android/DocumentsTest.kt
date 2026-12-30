@@ -5,6 +5,8 @@ import okio.Buffer
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
+import okio.buffer
+import okio.source
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -17,13 +19,14 @@ class DocumentsTest {
     @get:Rule val temp = TemporaryFolder()
     private val scope = FileScope("a", "lab", "task", "task/1", "reply", "1", "chat")
     private val url = destination("https://example.invalid", false)
-    private fun stream(length: Int) = object : InputStream() {
+    private fun stream(length: Int, value: Byte = 0) = object : InputStream() {
         var remaining = length
         override fun read(): Int = error("expected bounded chunks")
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             assertTrue(len in 1..32768)
             if (remaining == 0) return -1
             val n = minOf(len, remaining)
+            b.fill(value, off, off + n)
             remaining -= n
             return n
         }
@@ -65,6 +68,45 @@ class DocumentsTest {
         assertTrue(png("tEXt"))
         assertTrue(png("acTL"))
         assertFalse(png("IDAT"))
+    }
+
+    @Test fun oversizedTextStopsAtTheSignatureBeforeAllocatingStorage() {
+        val size = 45 * 1024 * 1024
+        val text = stream(size, 'x'.code.toByte())
+        val spec = Preview("notes.md", 0, "a".repeat(64), size)
+        val reader = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("unexpected render") }
+        text.source().buffer().use { source ->
+            val failure = assertThrows(Failure::class.java) {
+                reader.download(spec, source, Work(), Headers.headersOf())
+            }
+            assertTrue("Read ${size - text.remaining} bytes", size - text.remaining in 12..8192)
+            assertEquals(Status.LIMIT, failure.status)
+            assertEquals('x'.code.toByte(), source.readByte())
+        }
+        assertTrue(temp.root.listFiles()!!.isEmpty())
+    }
+
+    @Test fun largeMediaStillVerifiesTheEntireBodyBeforeRendering() {
+        val pdf = ByteArray(PREVIEW_LIMIT + 1)
+        "%PDF-1.7".toByteArray().copyInto(pdf)
+        val spec = Preview("survey.pdf", 0, pdf.toByteString().sha256().hex(), pdf.size)
+        var renders = 0
+        val reader = Previews(Documents(temp.root)) { input, output, _, isPdf, _ ->
+            renders++
+            assertTrue(isPdf)
+            assertEquals('%'.code, input.read())
+            output.write(1)
+            RasterResult(1)
+        }
+        fun download() = reader.download(spec, Buffer().write(pdf), Work(), Headers.headersOf())
+        try {
+            pdf[pdf.lastIndex] = 1
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) { download() }.status)
+            assertEquals(0, renders)
+            pdf[pdf.lastIndex] = 0
+            assertEquals("pdf", download()["kind"])
+            assertEquals(1, renders)
+        } finally { reader.clear() }
     }
 
     @Test fun verifyQueueIdentityAndEntireBodyBeforePreview() {
