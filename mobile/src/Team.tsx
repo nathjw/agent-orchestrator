@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect } from "react";
 import { ActionRow } from "./ActionRow";
 import { BusyIcon } from "./BusyIcon";
 import { EvidenceText } from "./EvidenceText";
@@ -88,14 +88,13 @@ function Member({ stale, handle, preview, lead, row, name, client, nav, work, re
 	const [earlier, toggle] = useView(scope, "assignments", false);
 	const [showReports, toggleReports] = useView(scope, "reports", false);
 	// A follow-up can move the opener into history while Chat is on screen.
-	// Consume the return target once so a later collapse stays closed.
-	const restore = useRef(nav.route?.sourceAnchor);
 	useLayoutEffect(() => {
-		if (!restore.current || !work.length) return;
-		const index = work.findIndex(w => assignmentPin(row, w) === restore.current);
-		restore.current = undefined;
+		const anchor = nav.route?.sourceAnchor;
+		if (!anchor) return;
+		const index = work.findIndex(w => assignmentPin(row, w) === anchor);
+		if (index < 0 || !nav.consumeReturn(anchor)) return;
 		if (index > 0 && !earlier) toggle(true);
-	}, [row, work, earlier, toggle]);
+	}, [nav, row, work, earlier, toggle]);
 
 	function assignment(w: Assignment, index: number) {
 		const { Icon, tone, label } = responseStatus(w);

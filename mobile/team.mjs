@@ -320,6 +320,18 @@ async function finishedTurns({ page, button, back, before, capture, metrics }) {
 		await earlier.waitFor();
 		assert.equal(await history.getAttribute("aria-expanded"), "true");
 		assert.ok(await earlier.evaluate(el => el === document.activeElement));
+		await history.press("Enter");
+		assert.equal(await history.getAttribute("aria-expanded"), "false");
+		// Picking another project unmounts Team but keeps its navigation history.
+		await page.setViewportSize({ width: 351, height: 758 });
+		for (const project of [/^Project 1\b/, /^River Atlas/]) {
+			await drawer(button);
+			await button(/Switch project or host/).tap();
+			await button(project).tap();
+		}
+		await team.getByText("In progress").waitFor();
+		assert.equal(await history.getAttribute("aria-expanded"), "false");
+		assert.equal(await earlier.count(), 0);
 		await page.emulateMedia({ reducedMotion: "no-preference" });
 		await page.setViewportSize({ width: 292, height: 540 });
 		await page.evaluate(() => {
