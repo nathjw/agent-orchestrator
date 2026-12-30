@@ -64,13 +64,31 @@ private fun kind(name: String): String = when (name.substringAfterLast('/').subs
     else -> "unsupported"
 }
 
-private val htmlMarkup = Regex("""(?i)<(?:!doctype\s+html|html|head|body|script|iframe|object|embed|frameset)\b""")
+private val htmlStart = Regex("""(?i)<(?:!doctype\s+html|html|head|body|script|iframe|object|embed|frameset|meta|title|link|style)\b""")
+
+// Inspect the first token after a possible BOM, XML declaration or comments.
+// The literal and Markdown readers can safely show embedded code examples.
+private fun startsHtmlDocument(text: String): Boolean {
+    var at = 0
+    while (at < text.length) {
+        while (at < text.length && (text[at].isWhitespace() || text[at] == '\uFEFF')) at++
+        val terminator = when {
+            text.startsWith("<!--", at) -> "-->"
+            text.startsWith("<?xml", at, ignoreCase = true) -> "?>"
+            else -> return htmlStart.matchesAt(text, at)
+        }
+        val end = text.indexOf(terminator, at + 4)
+        if (end < 0) return false
+        at = end + terminator.length
+    }
+    return false
+}
 
 internal fun checkMemberType(name: String, mime: String?, prefix: ByteArray) {
     // Do not let a disguised document fall through to the literal reader.
     when (kind(name)) {
         "image", "pdf" -> checkedMime(name, null, prefix)
-        "text", "markdown" -> if (mime != null || htmlMarkup.containsMatchIn(prefix.toString(Charsets.UTF_8)))
+        "text", "markdown" -> if (mime != null || startsHtmlDocument(prefix.toString(Charsets.UTF_8)))
             fail(Status.DENIED)
         else -> fail(Status.DENIED)
     }

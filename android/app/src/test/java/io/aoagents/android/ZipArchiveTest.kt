@@ -152,6 +152,23 @@ class ZipArchiveTest {
         assertEquals("package main", previews.member(listing.args("safe.go"), Work())["text"])
     }
 
+    @Test fun allowJavaGenericsInSource() {
+        val source = "class Example { List<Object> values; }"
+        val listing = download(zip("Example.java" to source))
+        assertEquals(source, previews.member(listing.args("Example.java"), Work())["text"])
+    }
+
+    @Test fun allowFencedMarkupButDenyDisguisedDocuments() {
+        val markdown = "# Usage\n\n```html\n<script>alert(1)</script>\n```"
+        val listing = download(zip("README.md" to markdown,
+            "page.md" to "\uFEFF  <!-- saved -->\n<HTML lang=en><body>hidden</body></HTML>",
+            "page.xml" to "<?xml version=\"1.0\"?>\n<!-- exported --><html xmlns=\"http://www.w3.org/1999/xhtml\"/>",
+            "script.txt" to " \t\n<ScRiPt>alert(1)</ScRiPt>"))
+        for (name in listOf("page.md", "page.xml", "script.txt"))
+            rejects(Status.DENIED) { previews.member(listing.args(name), Work()) }
+        assertEquals(markdown, previews.member(listing.args("README.md"), Work())["text"])
+    }
+
     @Test fun rejectAmbiguousPathsLinksBoundariesAndHeaders() {
         for (name in listOf("../a", "ab/../c", "/a", "C:/a", "ab//c", "a\\b", "./a", "a./b", "a/ /b",
             "a\u0000b", "a\u202eb", "a\uff0fb")) rejects(Status.MALFORMED) { download(zip(name to "x")) }
