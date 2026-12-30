@@ -1741,6 +1741,29 @@ it.each(["host", "generation", "instance", "project", "child"])("blocks a stale 
 	expect(calls.some(c => c.op === "renameSession")).toBe(false);
 });
 
+it("detects a competing rename even when only the line breaks changed", async () => {
+	const { view, client, respond, calls } = paired();
+	client.reconciled(0);
+	const lead = { ...chat, displayName: "Compare the routes\r\nCheck access" };
+	render(view([]));
+	fireEvent.click(button("General Chat"));
+	await respond("listSessions", { sessions: [lead] });
+	fireEvent.click(button(/Compare the routes/));
+	await respond("getSession", { session: lead });
+	await respond("listTaskAgents", { agents: [] });
+	more("Rename chat");
+	const name = "Compare the routes Check access";
+	expect(renameField()).toHaveValue(name);
+	expect(screen.getByText(name.length + " / 100")).toBeVisible();
+	expect(button("Save")).toBeDisabled();
+	typeName(name + " tomorrow");
+	fireEvent.click(button("Save"));
+	await respond("getSession", { session: { ...lead, displayName: name } });
+	expect(screen.getByText(/Name changed to/)).toBeVisible();
+	expect(renameField()).toHaveValue(name + " tomorrow");
+	expect(calls.some(c => c.op === "renameSession")).toBe(false);
+});
+
 it("requires another Save for a competing rename and keeps the edit on an old host", async () => {
 	const { respond, calls } = await openChat();
 	more("Rename task");

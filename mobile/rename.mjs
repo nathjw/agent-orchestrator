@@ -165,5 +165,25 @@ export async function checkRename({ page, button, before, capture, back }) {
 		await page.evaluate(() => sessionStorage.clear());
 		await page.reload();
 	}
+	if (!before) {
+		await page.evaluate(() => { sessionStorage["chat-1"] = "Compare the routes\nCheck access"; });
+		await page.reload();
+		await button("General Chat").tap();
+		await row("Compare the routes").tap();
+		await button("More").tap();
+		await button("Rename chat").tap();
+		const name = "Compare the routes Check access";
+		await capture("rename-multiline");
+		assert.equal(await field.inputValue(), name);
+		assert.equal(await page.locator(".rename-session small").textContent(), name.length + " / 100");
+		assert.ok(await button("Save").isDisabled());
+		await field.press("End");
+		await page.keyboard.type(" tomorrow");
+		await button("Save").tap();
+		await page.getByRole("heading", { name: name + " tomorrow" }).waitFor();
+		assert.deepEqual(await page.evaluate(() => window.renames), [
+			{ sessionId: "chat-1", body: { displayName: name + " tomorrow" } },
+		]);
+	}
 	console.log("Rename menus, folds, saving, search, reopen and active conversation passed");
 }

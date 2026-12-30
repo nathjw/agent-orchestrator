@@ -10,6 +10,9 @@ function nameOf(row: Session) {
 	return display === row.id ? "" : display.trim();
 }
 
+// A chat's first message can span lines. Keep host names intact for conflict checks.
+const singleLine = (name: string) => name.replace(/\r\n?|\n/g, " ");
+
 async function readLead(client: PairedClient, expected: Session, signal: AbortSignal) {
 	const { body: { session } } = await client.read("getSession", { sessionId: expected.id }, signal);
 	if (!valid(session) || instance(session) !== instance(expected) || session.projectId !== expected.projectId ||
@@ -24,7 +27,7 @@ export function RenameSession({ label, lead, client, verified, refresh, close }:
 	const field = useRef<HTMLInputElement>(null);
 	const id = useId();
 	const [original] = useState(() => nameOf(lead));
-	const [value, edit] = useState(original);
+	const [value, edit] = useState(() => singleLine(original));
 	const [error, report] = useState("");
 	const [unsupported, disable] = useState<PairedClient>();
 	const [pending, setPending] = useState(false);
@@ -39,7 +42,7 @@ export function RenameSession({ label, lead, client, verified, refresh, close }:
 	const count = [...name].length;
 	const tooLong = count > 100;
 	const unavailable = !!client && unsupported === client;
-	const disabled = !ready || pending || unavailable || !count || tooLong || name === current;
+	const disabled = !ready || pending || unavailable || !count || tooLong || name === singleLine(current);
 	useLayoutEffect(() => {
 		field.current?.select();
 		return () => active.current?.abort();
