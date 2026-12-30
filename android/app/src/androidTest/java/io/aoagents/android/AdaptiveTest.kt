@@ -7,6 +7,8 @@ import android.provider.MediaStore
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import java.io.ByteArrayOutputStream
 import android.os.SystemClock
@@ -281,7 +283,7 @@ class AdaptiveTest {
                 Triple("photo.jpg", "image/jpg", jpg.toByteArray()),
             )) {
                 val result = render(name, bytes)
-                check(result["pages"] == 1 && result["frameOnly"] == false)
+                check(result["pages"] == 1 && result["frameOnly"] == false && "detail" !in result)
                 val src = result["src"] as String
                 check(previews.take(src + "?wrong") == null)
                 requireNotNull(previews.take(src)).data.use { check(it.read() == 137) }
@@ -297,6 +299,37 @@ class AdaptiveTest {
                 check(saved["kind"] == result["kind"])
                 previews.clear("previous")
                 requireNotNull(previews.take(saved["src"] as String)).data.use { check(it.read() == 137) }
+            }
+            // A portrait JPEG stored sideways and a transparent panorama.
+            val target = Bitmap.createBitmap(1800, 300, Bitmap.Config.ARGB_8888)
+            val wide = ByteArrayOutputStream()
+            target.eraseColor(Color.TRANSPARENT)
+            target.setPixel(82, 70, Color.RED)
+            check(target.compress(Bitmap.CompressFormat.PNG, 100, wide))
+            val sideways = ByteArrayOutputStream()
+            target.eraseColor(Color.BLUE)
+            android.graphics.Canvas(target).drawRect(0f, 0f, 900f, 300f,
+                android.graphics.Paint().apply { color = Color.RED })
+            check(target.compress(Bitmap.CompressFormat.JPEG, 100, sideways))
+            target.recycle()
+            val exif = "ffe1002245786966000049492a0008000000010012010300010000000600000000000000".decodeHex()
+            val rotated = sideways.toByteArray().let { it.copyOfRange(0, 2) + exif.toByteArray() + it.copyOfRange(2, it.size) }
+            for ((name, data) in listOf("wide.png" to wide.toByteArray(), "rotated.jpg" to rotated)) {
+                val result = render(name, data)
+                val detail = result["detail"] as Map<*, *>
+                check(detail["width"] == if (name == "wide.png") 1800 else 300)
+                requireNotNull(previews.take(result["src"] as String)).data.close()
+                val args = mapOf("source" to detail["source"], "left" to 80.0, "top" to 60.0,
+                    "right" to 120.0, "bottom" to 90.0, "sample" to 1.0)
+                val url = previews.region(args, Work("region"))["src"] as String
+                val bitmap = requireNotNull(previews.take(url)).data.use { BitmapFactory.decodeStream(it) }
+                check(previews.take(url) == null)
+                check(bitmap.width == 40 && bitmap.height == 30)
+                check(Color.red(bitmap.getPixel(2, 10)) > 245)
+                if (name == "wide.png") check(bitmap.getPixel(3, 10) == Color.TRANSPARENT)
+                bitmap.recycle()
+                previews.clear()
+                check(runCatching { previews.region(args, Work("expired")) }.exceptionOrNull() is Failure)
             }
             // Two one-pixel frames played once, without an application loop extension.
             val gif = ("47494638396101000100800000000000ffffff" +

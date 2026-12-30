@@ -602,6 +602,7 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 	gap: 2px;
 	border-bottom: 1px solid var(--border);
 }
+.bar.file-heading:has([data-image]) { min-height: max(53px, 3.25rem); gap: 0; }
 .file-heading:has([aria-label="Expand image"]) h2 { font-size: .875rem; }
 .file-heading:has([aria-label="Expand image"]) bdi { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .file-heading .ghost, .media .bar .ghost {
@@ -620,7 +621,14 @@ button.pull-action:not(:focus-visible, [data-pull]) svg { visibility: hidden; }
 .media .bar h2 { flex: 1; font-size: .9375rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .media .bar .ghost { color: #a6adba; }
 .media .sheet-body { display: block; padding: 0; overflow: hidden; flex: 1; min-height: 0; }
-.image-stage { touch-action: none; }
+.image-stage { touch-action: none; position: relative; display: flex; align-items: center; justify-content: center; }
+.image-stage .page-image { flex: none; }
+.image-detail, .image-detail img { position: absolute; inset: 0 auto auto 0; pointer-events: none; }
+.image-detail { background: #0c0d0f; }
+.media.image .bar { min-height: max(53px, 3.25rem); gap: 0; background: var(--background); color: var(--foreground); }
+.media.image .bar h2 { font-weight: 600; }
+.media.image .bar .ghost { color: var(--muted-foreground); }
+.media-fit { position: absolute; right: 1rem; bottom: 1rem; width: 48px; height: 48px; padding: 0; border-radius: 50%; background: #18191cde; color: #f4f4f5; box-shadow: 0 2px 8px #0005; }
 .media-zoom { position: absolute; bottom: 1rem; left: 50%; transform: translateX(-50%); width: auto; }
 .media-zoom:not(:focus-visible) { background: transparent; color: transparent; pointer-events: none; }
 .sheet.files { background: transparent; display: flex; align-items: end; }

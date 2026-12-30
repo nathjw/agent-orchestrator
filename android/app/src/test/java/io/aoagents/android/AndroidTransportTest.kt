@@ -40,7 +40,7 @@ class AndroidTransportTest {
             val ui = LinkedBlockingQueue<() -> Unit>()
             val replies = mutableListOf<Map<*, *>>()
             val documents = Documents(temp.root)
-            val previews = Previews(documents) { _, _, _, _ -> error("Unexpected media") }
+            val previews = Previews(documents) { _, _, _, _, _ -> error("Unexpected media") }
             val viewer = object : HtmlViewer {
                 var page: HtmlDocument? = null
                 lateinit var done: (String?) -> Unit

@@ -1,5 +1,6 @@
 package io.aoagents.android
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -103,33 +104,40 @@ internal fun textPreview(bytes: ByteArray, truncated: Boolean): Map<String, Any>
 }
 
 internal class Previews(private val files: Documents,
-    private val raster: (RandomAccessFile, RandomAccessFile, Int, Boolean) -> Int) {
-    private var ticket = ""
-    private var rendered: RandomAccessFile? = null
-
-    private var owner: String? = null
+    private val raster: (RandomAccessFile, RandomAccessFile, Int, Boolean, ImageRegion?) -> RasterResult) {
+    // A random capability owns exactly one verified snapshot. It lives until
+    // the originating preview is released, independent of the one-use PNGs.
+    private class Source(val owner: String, val file: RandomAccessFile, val size: RasterResult)
+    private class Output(val owner: String, val source: Source?, val file: RandomAccessFile, var taken: Boolean = false)
+    private val sources = mutableMapOf<String, Source>()
+    private val outputs = mutableMapOf<String, Output>()
+    private val decoder = Any()
 
     @Synchronized fun clear(id: String? = null) {
-        if (id != null && owner != id) return
-        owner = null
-        ticket = ""
-        rendered?.close()
-        rendered = null
+        outputs.values.removeAll {
+            val remove = id == null || it.owner == id || it.source?.owner == id
+            if (remove) it.file.close()
+            remove
+        }
+        sources.values.removeAll {
+            val remove = id == null || it.owner == id
+            if (remove) it.file.close()
+            remove
+        }
     }
 
-    // The only extra asset allowed by LocalClient is a single-use PNG,
-    // freshly rasterized by the isolated service. Never serve source bytes.
     @Synchronized fun take(url: String): WebResourceResponse? {
-        val output = rendered ?: return null
-        if (url != ticket) return null
-        rendered = null
-        owner = null
-        ticket = ""
+        val entry = outputs[url]?.takeUnless { it.taken } ?: return null
+        entry.taken = true
+        val output = entry.file
         output.seek(0)
         val stream = object : java.io.InputStream() {
             override fun read() = output.read()
             override fun read(b: ByteArray, off: Int, len: Int) = output.read(b, off, len)
-            override fun close() = output.close()
+            override fun close() {
+                synchronized(this@Previews) { outputs.remove(url) }
+                output.close()
+            }
         }
         return WebResourceResponse("image/png", null, 200, "OK",
             mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff",
@@ -138,9 +146,15 @@ internal class Previews(private val files: Documents,
 
     fun download(spec: Preview, source: BufferedSource, work: Work, headers: Headers): Map<String, Any> {
         require(spec.html == null)
-        scratch(files.dir).use { file ->
+        val file = scratch(files.dir)
+        var retained = false
+        try {
             verify(file, spec, source, work, headers)
-            return preview(file, spec.name, spec.page, work, disposable = true, declared = spec.queue?.mime)
+            val body = preview(file, spec.name, spec.page, work, spec.queue?.mime, downloaded = true)
+            retained = "detail" in body
+            return body
+        } finally {
+            if (!retained) file.close()
         }
     }
 
@@ -166,10 +180,10 @@ internal class Previews(private val files: Documents,
     }
 
     fun render(file: RandomAccessFile, name: String, page: Int, work: Work) =
-        preview(file, name, page, work, disposable = false)
+        preview(file, name, page, work)
 
     private fun preview(file: RandomAccessFile, name: String, page: Int, work: Work,
-        disposable: Boolean, declared: String? = null): Map<String, Any> {
+        declared: String? = null, downloaded: Boolean = false): Map<String, Any> {
         work.check()
         val length = file.length()
         if (length > PREVIEW_LIMIT) fail(Status.LIMIT)
@@ -191,77 +205,143 @@ internal class Previews(private val files: Documents,
                 setOf("png", "jpg", "jpeg", "gif", "webp", "pdf")) fail(Status.DENIED)
             return textPreview(bytes, length > bytes.size)
         }
-        val output = scratch(files.dir)
+        return renderPng(file, work, page, mime, needsStillWarning(mime, bytes), downloaded)
+    }
+
+    fun region(args: Map<*, *>, work: Work): Map<String, Any> {
+        val source = synchronized(this) { sources[args["source"] as? String] } ?: fail(Status.STALE)
+        val crop = try {
+            ImageRegion.parse(args).also { it.check(source.size.width, source.size.height) }
+        } catch (_: Exception) { fail(Status.DENIED) }
+        return renderPng(source.file, work, source = source, crop = crop)
+    }
+
+    private fun copy(file: RandomAccessFile, work: Work): RandomAccessFile {
+        val copy = scratch(files.dir)
         try {
-            val pdf = mime == "application/pdf"
-            // Binder duplicates the descriptor with its original write access.
-            // Only disposable inputs may leave the process, never the upload.
-            val pages = if (disposable) {
+            val length = file.length()
+            require(length <= PREVIEW_LIMIT)
+            val buffer = ByteBuffer.allocate(32768)
+            var offset = 0L
+            while (offset < length) {
+                work.check()
+                buffer.clear()
+                buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
+                val n = file.channel.read(buffer, offset)
+                if (n <= 0) fail(Status.STALE)
+                copy.write(buffer.array(), 0, n)
+                offset += n
+            }
+            copy.seek(0)
+            return copy
+        } catch (e: Throwable) {
+            copy.close()
+            throw e
+        }
+    }
+
+    private fun renderPng(file: RandomAccessFile, work: Work, page: Int = 0, mime: String? = null,
+        warning: Boolean = false, downloaded: Boolean = false, source: Source? = null,
+        crop: ImageRegion? = null): Map<String, Any> = synchronized(decoder) {
+        work.check()
+        val pdf = mime == "application/pdf"
+        val canRefine = crop == null && !pdf && mime != "image/gif"
+        var output: RandomAccessFile? = null
+        var retained: RandomAccessFile? = null
+        var published = false
+        try {
+            output = scratch(files.dir)
+            // Binder duplicates write access. Never give the decoder an upload
+            // or the source retained for future region requests.
+            val result = if (downloaded && !canRefine) {
                 file.seek(0)
-                raster(file, output, page, pdf)
-            } else scratch(files.dir).use { copy ->
-                val buffer = ByteBuffer.allocate(32768)
-                var offset = 0L
-                while (offset < length) {
-                    work.check()
-                    buffer.clear()
-                    buffer.limit(minOf(buffer.capacity().toLong(), length - offset).toInt())
-                    val n = file.channel.read(buffer, offset)
-                    if (n <= 0) fail(Status.STALE)
-                    copy.write(buffer.array(), 0, n)
-                    offset += n
-                }
-                copy.seek(0)
-                raster(copy, output, page, pdf)
+                raster(file, output, page, pdf, null)
+            } else copy(file, work).use { input ->
+                work.check()
+                raster(input, output, page, pdf, crop)
             }
             work.check()
-            if (pages <= page || output.length() !in 1L..(12L shl 20)) fail(Status.DENIED)
+            require(result.pages > page && output.length() in 1L..RASTER_BYTES)
+            if (!pdf) dimensions(result.width, result.height)
+            if (source != null) require(result == source.size)
+            if (canRefine && overviewSample(result.width, result.height) > 1) {
+                retained = if (downloaded) file else copy(file, work)
+            }
             synchronized(this) {
                 work.check()
-                clear()
-                ticket = "$ORIGIN/preview/" + UUID.randomUUID()
-                owner = work.id
-                rendered = output
-                return mapOf("kind" to if (pdf) "pdf" else "image", "pages" to pages, "src" to ticket,
-                    "frameOnly" to needsStillWarning(mime, bytes))
+                if (source != null && source !in sources.values) fail(Status.STALE)
+                require(outputs.size < 4)
+                val ticket = "$ORIGIN/preview/" + UUID.randomUUID()
+                val body = mutableMapOf<String, Any>("src" to ticket)
+                if (crop == null) {
+                    body["kind"] = if (pdf) "pdf" else "image"
+                    body["pages"] = result.pages
+                    body["frameOnly"] = warning
+                }
+                retained?.let {
+                    require(sources.size < 4)
+                    val token = UUID.randomUUID().toString()
+                    sources[token] = Source(work.id, it, result)
+                    body["detail"] = mapOf("source" to token, "width" to result.width, "height" to result.height)
+                }
+                outputs[ticket] = Output(work.id, source, output)
+                published = true
+                body
             }
         } catch (e: Exception) {
-            output.close()
             work.check()
             fail(Status.DENIED)
+        } finally {
+            if (!published) {
+                output?.close()
+                retained?.close()
+            }
         }
     }
 }
 
 internal class IsolatedRenderer(private val context: Context) {
-    fun raster(input: RandomAccessFile, output: RandomAccessFile, page: Int, pdf: Boolean): Int {
+    fun raster(input: RandomAccessFile, output: RandomAccessFile, page: Int, pdf: Boolean, region: ImageRegion?): RasterResult {
+        if (region != null) {
+            val memory = ActivityManager.MemoryInfo()
+            context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+            if (memory.lowMemory) return RasterResult(0)
+        }
         val connected = ArrayBlockingQueue<IBinder>(1)
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) { connected.offer(binder) }
             override fun onServiceDisconnected(name: ComponentName) = Unit
         }
-        if (!context.bindService(Intent(context, RenderService::class.java), connection, Context.BIND_AUTO_CREATE)) return 0
+        if (!context.bindService(Intent(context, RenderService::class.java), connection, Context.BIND_AUTO_CREATE)) return RasterResult(0)
         val data = Parcel.obtain()
-        val completed = ArrayBlockingQueue<Int>(1)
+        val completed = ArrayBlockingQueue<RasterResult>(1)
         val callback = object : Binder() {
             override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
                 if (code != FIRST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
-                completed.offer(data.readInt())
+                completed.offer(RasterResult(data.readInt(), data.readInt(), data.readInt()))
                 return true
             }
         }
         try {
-            val service = connected.poll(4, TimeUnit.SECONDS) ?: return 0
+            val service = connected.poll(4, TimeUnit.SECONDS) ?: return RasterResult(0)
             // Keep malformed decoders off the caller's synchronous binder
             // stack. Death and timeouts retire the binding without a page.
-            service.linkToDeath({ completed.offer(0) }, 0)
+            service.linkToDeath({ completed.offer(RasterResult(0)) }, 0)
             data.writeStrongBinder(callback)
             data.writeFileDescriptor(input.fd)
             data.writeFileDescriptor(output.fd)
             data.writeInt(page)
             data.writeInt(if (pdf) 1 else 0)
-            if (!service.transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY)) return 0
-            return completed.poll(10, TimeUnit.SECONDS) ?: 0
+            data.writeInt(if (region == null) 0 else 1)
+            if (region != null) {
+                data.writeInt(region.left)
+                data.writeInt(region.top)
+                data.writeInt(region.right)
+                data.writeInt(region.bottom)
+                data.writeInt(region.sample)
+            }
+            if (!service.transact(IBinder.FIRST_CALL_TRANSACTION, data, null, IBinder.FLAG_ONEWAY)) return RasterResult(0)
+            return completed.poll(10, TimeUnit.SECONDS) ?: RasterResult(0)
         } finally {
             data.recycle()
             context.unbindService(connection)

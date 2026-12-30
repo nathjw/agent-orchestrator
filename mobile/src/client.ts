@@ -43,8 +43,11 @@ export interface FileScope {
 }
 export type QueueDownload = Path<"downloadWorkQueueAttachment"> & operations["downloadWorkQueueAttachment"]["parameters"]["query"] &
 	Pick<Schema["WorkQueueAttachment"], "name" | "bytes" | "mimeType">;
+export interface ImageSource { source: string; width: number; height: number }
+export interface ImageRegion { left: number; top: number; right: number; bottom: number; sample: number }
+export const rasterUrl = (src: string) => /^https:\/\/appassets\.androidplatform\.net\/preview\/[a-f0-9-]{36}$/.test(src);
 export type Preview = { kind: "text"; text: string; truncated: boolean } |
-	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean };
+	{ kind: "pdf" | "image"; src: string; pages: number; frameOnly: boolean; detail?: ImageSource };
 interface Upload {
 	scope: FileScope;
 	ids: string[];
@@ -187,6 +190,7 @@ interface Reads {
 	};
 	previewVersion: Path<"getSessionArtifactVersion"> & { path: string; fingerprint: string; size: number; page: number };
 	downloadWorkQueueAttachment: QueueDownload & { page: number };
+	imageRegion: ImageRegion & { source: string };
 	previewLocal: { scope: FileScope; file: string; page: number };
 	listSessions: Required<Pick<SessionQuery, "project" | "kind" | "limit" | "cursor">> & Pick<SessionQuery, "sort"> & { active: boolean };
 	getSession: Path<"getSession">;
@@ -207,6 +211,7 @@ type Reply<K extends keyof Args> = K extends "events" ? never : K extends "openP
 	K extends "setProjectPermissions" | "forgetProjectPermissions" ? Record<string, never> :
 	K extends "spawnStandalone" ? Output<"spawnSession"> :
 	K extends "openHtmlArtifact" ? { closed: true } | { versions: true } | { verified: true } :
+	K extends "imageRegion" ? { src: string } :
 	K extends "previewWorkflow" ? Schema["WorkflowPreview"] :
 	K extends "previewVersion" | "previewLocal" | "downloadWorkQueueAttachment" ? Preview :
 	K extends "interruptReviewerConversationTurn" | "resolveReviewerConversationApproval" | "resolveReviewerConversationInput" |
@@ -423,7 +428,8 @@ export class PairedClient {
 				const requestId = typeof reply.requestId === "string" ? reply.requestId : undefined;
 				if (!consume && status >= 200 && status < 300 && reply.body && typeof reply.body === "object") {
 					// The native raster may still be waiting for its single image request.
-					if (op === "downloadWorkQueueAttachment" && "src" in reply.body)
+					if (["downloadWorkQueueAttachment", "previewLocal", "previewVersion", "imageRegion"].includes(op) &&
+						"src" in reply.body)
 						signal?.addEventListener("abort", release, { once: true });
 					// Let the snapshot consumer see removals or access loss before
 					// the next queued write takes this operation's slot.

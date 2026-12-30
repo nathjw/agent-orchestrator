@@ -69,7 +69,7 @@ class HtmlArtifactTest {
 
     @Test fun completeDigestAndStrictDecodeBeforeHandOff() {
         val bytes = "<p>Field report</p>"
-        val previews = Previews(Documents(temp.root)) { _, _, _, _ -> error("Unexpected raster") }
+        val previews = Previews(Documents(temp.root)) { _, _, _, _, _ -> error("Unexpected raster") }
         val preview = requireNotNull(operation(args + mapOf("size" to bytes.length.toDouble(),
             "fingerprint" to bytes.encodeUtf8().sha256().hex())).preview)
         for (bad in listOf(bytes.dropLast(1), bytes + "!", bytes.replace("p", "b"))) {

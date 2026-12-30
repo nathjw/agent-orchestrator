@@ -1,4 +1,7 @@
 import { useLayoutEffect, useRef, type PointerEvent } from "react";
+import { Minimize2, MoreHorizontal } from "lucide-react";
+import type { ImageSource, PairedClient } from "./client";
+import { imageDetail } from "./imageDetail";
 import { Sheet } from "./Surface";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
@@ -7,30 +10,41 @@ const origin = { x: 0, y: 0 };
 const fit = { ...origin, scale: 1 };
 const bound = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
 
-// The same HTMLImageElement moves into and out of this dialog. Its native
-// ticket has already been consumed. Only transform the fitted raster.
-export function ImageViewer({ image, name, close }: { image: HTMLImageElement; name: string; close: () => void }) {
+// The original image stays mounted beneath optional regions. Moving it back
+// to the reader never reuses the single-use overview ticket.
+export function ImageViewer({ image, name, close, api, detail, actions }: {
+	image: HTMLImageElement; name: string; close: () => void;
+	api?: PairedClient; detail?: ImageSource; actions?: () => void;
+}) {
+	const refinement = useRef<ReturnType<typeof imageDetail> | undefined>(undefined);
+	const fitted = useRef(0);
 	const area = useRef<HTMLDivElement>(null);
 	const view = useRef(fit);
 	const fingers = useRef(new Map<number, Point>());
 	const tap = useRef<(Point & { time: number }) | undefined>(undefined);
 	const down = useRef<Point | undefined>(undefined);
+	function update() {
+		refinement.current?.update(view.current, fingers.current.size > 0);
+	}
 	function reset() {
 		view.current = fit;
 		image.style.removeProperty("transform");
+		update();
 	}
 	function zoom(requested: number, from = origin, to = from) {
 		const { clientWidth: w, clientHeight: h } = area.current!;
 		if (!w || !h || !image.naturalWidth) return;
-		const ratio = Math.min(w / image.naturalWidth, h / image.naturalHeight);
+		const width = detail?.width ?? image.naturalWidth, height = detail?.height ?? image.naturalHeight;
+		const ratio = Math.min(w / width, h / height);
 		const scale = Math.min(6, Math.max(1, requested));
 		if (scale === 1) return reset();
 		const previous = view.current;
 		const change = scale / previous.scale;
-		const x = bound(to.x + (previous.x - from.x) * change, Math.max(0, (image.naturalWidth * ratio * scale - w) / 2));
-		const y = bound(to.y + (previous.y - from.y) * change, Math.max(0, (image.naturalHeight * ratio * scale - h) / 2));
+		const x = bound(to.x + (previous.x - from.x) * change, Math.max(0, (width * ratio * scale - w) / 2));
+		const y = bound(to.y + (previous.y - from.y) * change, Math.max(0, (height * ratio * scale - h) / 2));
 		view.current = { scale, x, y };
 		image.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+		update();
 	}
 	function cancel() {
 		fingers.current.clear();
@@ -39,17 +53,56 @@ export function ImageViewer({ image, name, close }: { image: HTMLImageElement; n
 	useLayoutEffect(() => {
 		const stage = area.current!;
 		stage.replaceChildren(image);
-		reset();
-		const observer = new ResizeObserver(() => { cancel(); zoom(view.current.scale); });
+		fitted.current = 0;
+		function resize() {
+			cancel();
+			const w = stage.clientWidth, h = stage.clientHeight;
+			if (!w || !h || !image.naturalWidth) return;
+			const width = detail?.width ?? image.naturalWidth, height = detail?.height ?? image.naturalHeight;
+			const ratio = Math.min(w / width, h / height);
+			if (detail) {
+				image.style.width = width * ratio + "px";
+				image.style.height = height * ratio + "px";
+				image.style.objectFit = "fill";
+			}
+			const change = fitted.current ? ratio / fitted.current : 1;
+			fitted.current = ratio;
+			// Keep the same source point at the viewport centre across a fold.
+			const { x, y, scale } = view.current;
+			view.current = { x: x * change, y: y * change, scale };
+			zoom(scale);
+		}
+		function background() {
+			cancel();
+			refinement.current?.clear();
+		}
+		const observer = new ResizeObserver(resize);
 		observer.observe(stage);
-		window.addEventListener("ao-background", cancel);
+		image.addEventListener("load", resize);
+		window.addEventListener("resize", resize);
+		window.addEventListener("ao-window", resize);
+		window.addEventListener("ao-background", background);
+		resize();
 		return () => {
-			window.removeEventListener("ao-background", cancel);
+			image.removeEventListener("load", resize);
+			window.removeEventListener("resize", resize);
+			window.removeEventListener("ao-window", resize);
+			window.removeEventListener("ao-background", background);
 			observer.disconnect();
 			cancel();
-			reset();
+			view.current = fit;
+			image.removeAttribute("style");
 		};
-	}, [image]);
+	}, [image, detail]);
+	useLayoutEffect(() => {
+		if (!detail || !api) return;
+		refinement.current = imageDetail(area.current!, image, detail, api);
+		update();
+		return () => {
+			refinement.current?.close();
+			refinement.current = undefined;
+		};
+	}, [image, detail, api]);
 	function point(e: PointerEvent) {
 		const box = area.current!.getBoundingClientRect();
 		return { x: e.clientX - box.x - box.width / 2, y: e.clientY - box.y - box.height / 2 };
@@ -64,6 +117,7 @@ export function ImageViewer({ image, name, close }: { image: HTMLImageElement; n
 		if (e.button !== 0) return;
 		e.currentTarget.setPointerCapture(e.pointerId);
 		fingers.current.set(e.pointerId, point(e));
+		update();
 		if (fingers.current.size === 1) down.current = point(e);
 		else down.current = tap.current = undefined;
 	}
@@ -77,7 +131,9 @@ export function ImageViewer({ image, name, close }: { image: HTMLImageElement; n
 		zoom(view.current.scale * to.span / from.span, from.center, to.center);
 	}
 	function end(e: PointerEvent) {
-		if (!fingers.current.delete(e.pointerId) || !down.current) return;
+		if (!fingers.current.delete(e.pointerId)) return;
+		update();
+		if (!down.current) return;
 		const next = point(e);
 		down.current = undefined;
 		if (tap.current && e.timeStamp - tap.current.time < 330 && distance(next, tap.current) < 32) {
@@ -85,10 +141,16 @@ export function ImageViewer({ image, name, close }: { image: HTMLImageElement; n
 			zoom(view.current.scale === 1 ? 2 : 1, next);
 		} else tap.current = { ...next, time: e.timeStamp };
 	}
-	return <Sheet title={name} panel="media" close={close} tools={
-		<button className="ghost" aria-label="Fit image" onClick={reset}><WorkspaceIcon name="fit" /></button>}>
+	const fitButton = <button className={actions ? "media-fit" : "ghost"} aria-label="Fit image" onClick={reset}>
+		<WorkspaceIcon name="fit" /></button>;
+	return <Sheet title={name} panel={actions ? "image" : "media"} close={close} tools={actions ? <>
+		<button className="ghost" aria-label="Exit full screen" onClick={close}><Minimize2 /></button>
+		<button className="ghost" aria-label="File actions" onClick={() => { close(); actions(); }}><MoreHorizontal /></button>
+	</> : fitButton}>
 		<div className="image-stage" ref={area} onPointerDown={start} onPointerMove={move} onPointerUp={end}
-			onLostPointerCapture={event => { if (fingers.current.has(event.pointerId)) cancel(); }} onPointerCancel={cancel} />
+			onLostPointerCapture={event => { if (fingers.current.has(event.pointerId)) { cancel(); update(); } }}
+			onPointerCancel={() => { cancel(); update(); }} />
+		{actions && fitButton}
 		<button className="media-zoom" aria-label="Zoom image" aria-keyshortcuts="+ - 0"
 			onClick={() => zoom(view.current.scale >= 6 ? 1 : view.current.scale * 2)}
 			onKeyDown={event => {
