@@ -143,3 +143,100 @@ func TestMobileConversationPageCursor(t *testing.T) {
 		before = p.OldestSequence
 	}
 }
+
+func TestMobileSteerProvenance(t *testing.T) {
+	text := "Orchestrator review feedback (v1):\n" + strings.Repeat("界", 12000)
+	snapshot := chatsvc.Snapshot{SessionID: "task", Mode: "chat"}
+	for i, extra := range []string{"", `,"textTruncated":true`, `,"outputMayBePartial":true`, `,"senderSessionId":"other"`, `,"senderProjectId":"other"`,
+		`,"senderDisplayName":"Other"`, `,"messageMetadata":{"sender":{}}`, `,"authoredByUser":true`} {
+		detail := fmt.Sprintf(`{"event":"steer","origin":"automation","text":%q%s}`, text, extra)
+		snapshot.Activities = append(snapshot.Activities, domain.ConversationActivity{
+			ID: fmt.Sprint(i), Sequence: int64(i + 1), Kind: "system", Detail: []byte(detail),
+		})
+	}
+	srv := conversationTestServer(t, &fakeConversationService{snapshot: snapshot})
+	resp, err := http.Get(srv.URL + "/api/v1/sessions/task/conversation?mobilePage=true&limit=12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var page controllers.ConversationSnapshotResponse
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil || len(page.Activities) != len(snapshot.Activities) {
+		t.Fatalf("mobile page: %v (%d)", err, resp.StatusCode)
+	}
+	for i, a := range page.Activities {
+		prefix, ok := a.Detail["text"].(string)
+		if !ok || len(prefix) < 318 || len(prefix) > 320 || !strings.HasPrefix(text, prefix) ||
+			a.DesktopDetails != (i >= 3) || a.BodyRef == nil || a.BodyRef.Bytes != len(text) ||
+			a.BodyRef.Truncated != (i == 1) || a.BodyRef.Partial != (i == 2) {
+			t.Fatalf("wrong projection for steer %d", i)
+		}
+	}
+}
+
+func TestMobileSteerProjection(t *testing.T) {
+	// The encoded string fits the row budget by itself. The enclosing
+	// activity pushes it over even with an ordinary summary.
+	const template = "Orchestrator review feedback (v1):\n" +
+		`{"pr":"https://github.com/example/atlas/pull/84","comments":[{"author":"lee","body":"%s"}],"reviews":[]}` +
+		"\n\nAddress the entire feedback set, including any feedback received while working."
+	empty, _ := json.Marshal(fmt.Sprintf(template, ""))
+	text := fmt.Sprintf(template, strings.Repeat("x", 32760-len(empty)))
+	for _, tc := range []struct {
+		name, summary, extra, format string
+	}{
+		{"row overhead", "Guidance", "", "markdown"},
+		{"malformed flag", "Guidance", `,"textTruncated":"true"`, "markdown"},
+		{"large metadata", strings.Repeat("x", 33000), `,"senderSessionId":12`, "details"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail := fmt.Sprintf(`{"event":"steer","origin":"automation","text":%q%s,"providerInputText":"private replay","providerInputContent":[{"data":"private image"}]}`, text, tc.extra)
+			srv := conversationTestServer(t, &fakeConversationService{snapshot: chatsvc.Snapshot{
+				SessionID: "task", Mode: "chat", Activities: []domain.ConversationActivity{{
+					ID: "guide", Sequence: 1, Kind: "system", Summary: tc.summary, Detail: []byte(detail),
+				}},
+			}})
+			const route = "/api/v1/sessions/task/conversation"
+			get := func(suffix string, out any) {
+				t.Helper()
+				raw, status, _ := doRequest(t, srv, "GET", route+suffix, "")
+				if status != 200 || strings.Contains(string(raw), "providerInput") || strings.Contains(string(raw), "private") ||
+					json.Unmarshal(raw, out) != nil {
+					t.Fatalf("invalid or unsanitized response for %s (status %d)", suffix, status)
+				}
+			}
+			var page controllers.ConversationSnapshotResponse
+			get("?mobilePage=true&limit=12", &page)
+			if len(page.Activities) != 1 {
+				t.Fatal("missing steer")
+			}
+			a := page.Activities[0]
+			ref := a.BodyRef
+			if ref == nil || ref.Format != tc.format || a.DesktopDetails != (tc.extra != "") {
+				t.Fatalf("unexpected projection: ref=%+v desktopDetails=%v", ref, a.DesktopDetails)
+			}
+			var joined strings.Builder
+			for joined.Len() < ref.Bytes {
+				var section controllers.ConversationSectionResponse
+				get(fmt.Sprintf("/section?sequence=1&offset=%d&token=%s", joined.Len(), ref.Token), &section)
+				if section.Token != ref.Token || section.Offset != joined.Len() || len(section.Text) == 0 {
+					t.Fatal("invalid section")
+				}
+				joined.WriteString(section.Text)
+				if section.Next != joined.Len() {
+					t.Fatal("incorrect cursor")
+				}
+			}
+			if tc.format == "markdown" {
+				if a.Detail["text"] != text[:320] || joined.String() != text {
+					t.Fatal("wrong prefix or body")
+				}
+			} else {
+				var data struct{ Detail map[string]any }
+				if json.Unmarshal([]byte(joined.String()), &data) != nil || data.Detail["text"] != text || len(data.Detail) != 3 {
+					t.Fatal("details should contain only display fields")
+				}
+			}
+		})
+	}
+}

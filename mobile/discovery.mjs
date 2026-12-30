@@ -8,7 +8,7 @@ import { largeHost, checkLarge } from "./large-chat.mjs";
 import { checkSteps, stepHost } from "./steps.mjs";
 import { checkGeneral, generalHost } from "./general-chat.mjs";
 import { checkProjects } from "./projects.mjs";
-import { checkFeedback, feedbackRows } from "./feedback.mjs";
+import { checkFeedback, feedbackRows, feedbackHost, feedbackBodies } from "./feedback.mjs";
 import { checkGestures } from "./gestures.mjs";
 import { checkRefresh } from "./refresh.mjs";
 import { checkBusy } from "./busy.mjs";
@@ -48,7 +48,7 @@ const times = process.argv.includes("--times");
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 810 }, hasTouch: true,
 	...((times || commands) && { locale: "en-AU" }),
-	...(process.argv.includes("--reviewers") && { locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
+	...((process.argv.includes("--reviewers") || process.argv.includes("--feedback")) && { locale: "en-AU", timezoneId: "Australia/Brisbane" }) });
 try {
 	page.setDefaultTimeout(4500);
 	const errors = [];
@@ -70,7 +70,7 @@ try {
 	const budget = process.argv.includes("--budget");
 	const queued = process.argv.includes("--queued");
 	const feedback = process.argv.includes("--feedback");
-	if (feedback) await page.addInitScript(rows => { window.feedbackRows = rows; }, feedbackRows);
+	if (feedback) await page.addInitScript(feedbackHost, { rows: feedbackRows, bodies: feedbackBodies });
 	const steps = process.argv.includes("--steps");
 	if (steps) await page.addInitScript(stepHost);
 	const device = times && await page.context().newCDPSession(page);
@@ -185,7 +185,10 @@ try {
 		}
 		window.prepareTaskRows?.(tasks);
 		if (menus) tasks[0].displayName = "Survey creek crossings and check the northern footbridge after heavy rain";
-		if (window.feedbackRows) tasks[3].taskLifecycle = "completed";
+		if (window.feedbackRows) {
+			tasks[3].taskLifecycle = "completed";
+			Object.assign(tasks[0], { displayName: "Route export", status: "idle" });
+		}
 		if (screens) {
 			tasks[0].status = "working";
 			tasks[1].displayName = "Add elevation profiles to the printable route summary";
@@ -298,6 +301,7 @@ try {
 				}
 				return reply({ status: 200, body: { hasMore: busy && args.page < 5 && !(extra && args.page === 2), entries } });
 			}
+			if (window.feedbackReply?.(op, args, reply)) return;
 			if (window.largeReply?.(op, args, reply)) return;
 			if (window.commandReply?.(op, args, tasks, reply)) return;
 			if (window.reviewerReply?.(op, args, tasks, reply, request.handle)) return;

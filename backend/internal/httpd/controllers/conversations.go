@@ -1834,13 +1834,15 @@ func conversationPageResponse(s chatsvc.Snapshot, steerSummaries bool) Conversat
 	for _, activity := range s.Activities {
 		var detail map[string]any
 		var content []ConversationContentSummaryResponse
+		var omittedProvenance bool
 		if steerSummaries && activity.Kind == domain.ActivityKindSystem {
-			detail, content = steerSummaryPayload(activity.Detail)
+			detail, content, omittedProvenance = steerSummaryPayload(activity.Detail)
 		}
 		if detail == nil {
 			detail = activityDetailPayload(activity)
 		}
 		out.Activities = append(out.Activities, ConversationActivityResponse{
+			DesktopDetails: omittedProvenance,
 			Presentation:   activity.Presentation,
 			Kind:           "activity",
 			ID:             activity.ID,
@@ -1894,17 +1896,39 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 
 // Read only display fields from a steer. The provider input can contain a
 // second copy of every image in a promoted batch and belongs to host replay.
-func steerSummaryPayload(raw []byte) (map[string]any, []ConversationContentSummaryResponse) {
+func steerSummaryPayload(raw []byte) (map[string]any, []ConversationContentSummaryResponse, bool) {
 	var steer struct {
-		Event           string              `json:"event"`
-		Text            string              `json:"text"`
-		Origin          string              `json:"origin"`
-		ClientMessageID string              `json:"clientMessageId"`
-		SourceTurnID    string              `json:"sourceTurnId"`
-		Content         []ports.ChatContent `json:"content"`
+		Event              string              `json:"event"`
+		Text               string              `json:"text"`
+		Origin             string              `json:"origin"`
+		ClientMessageID    string              `json:"clientMessageId"`
+		SourceTurnID       string              `json:"sourceTurnId"`
+		AuthoredByUser     bool                `json:"authoredByUser"`
+		TextTruncated      bool                `json:"textTruncated"`
+		OutputMayBePartial bool                `json:"outputMayBePartial"`
+		SenderSessionID    string              `json:"senderSessionId"`
+		SenderProjectID    string              `json:"senderProjectId"`
+		SenderDisplayName  string              `json:"senderDisplayName"`
+		MessageMetadata    json.RawMessage     `json:"messageMetadata"`
+		Content            []ports.ChatContent `json:"content"`
 	}
-	if json.Unmarshal(raw, &steer) != nil || steer.Event != "steer" {
-		return nil, nil
+	if err := json.Unmarshal(raw, &steer); err != nil {
+		// A malformed optional field must not send a steer through the
+		// generic detail path, which includes provider replay data.
+		var display struct {
+			Event  string `json:"event"`
+			Text   any    `json:"text"`
+			Origin any    `json:"origin"`
+		}
+		if json.Unmarshal(raw, &display) != nil || display.Event != "steer" {
+			return nil, nil, false
+		}
+		text, _ := display.Text.(string)
+		origin, _ := display.Origin.(string)
+		return map[string]any{"event": display.Event, "text": text, "origin": origin}, nil, true
+	}
+	if steer.Event != "steer" {
+		return nil, nil, false
 	}
 	detail := map[string]any{"event": steer.Event, "text": steer.Text, "origin": steer.Origin}
 	if steer.ClientMessageID != "" {
@@ -1913,7 +1937,16 @@ func steerSummaryPayload(raw []byte) (map[string]any, []ConversationContentSumma
 	if steer.SourceTurnID != "" {
 		detail["sourceTurnId"] = steer.SourceTurnID
 	}
-	return detail, contentSummaries(steer.Content)
+	if steer.TextTruncated {
+		detail["textTruncated"] = true
+	}
+	if steer.OutputMayBePartial {
+		detail["outputMayBePartial"] = true
+	}
+	// A summary must never turn an attributed steer into anonymous automation.
+	omitted := steer.AuthoredByUser || steer.SenderSessionID != "" || steer.SenderProjectID != "" ||
+		steer.SenderDisplayName != "" || len(steer.MessageMetadata) != 0
+	return detail, contentSummaries(steer.Content), omitted
 }
 
 func contentSummaries(content []ports.ChatContent) []ConversationContentSummaryResponse {
