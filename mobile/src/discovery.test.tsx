@@ -61,7 +61,10 @@ function paired(label = "Home", editor = false, saved = "") {
 					chatHarnesses: ["codex", "claude-code"], outputs: [] },
 				getAgentReadiness: { agents: ["codex", "claude-code"].map(id => ({ id, installation: { state: "installed" }, authentication: { state: "configured" } })) },
 				listChatPermissionModes: { agents: [{ agent: request.args.agents, modes }] },
-				getAgentModels: { agentId: request.args.agent, models: [] }, listAgentAccounts: { accounts: [] },
+				getAgentModels: { agentId: request.args.agent, models: [
+					{ id: "ridge", label: "Ridge", efforts: ["low", "xhigh"] },
+					{ id: "retired", label: "Summit", unavailableReason: "Removed" },
+				] }, listAgentAccounts: { accounts: [] },
 				getTaskTypes: { types: [{ type: "implementation" }, { type: "planning" }] },
 				previewWorkflow:{definition,readerKey:"checked",digest:"pin"},
  getWorkflowCatalogue: { definitions: [definition], launchInputs: true, launchChecks: true },
@@ -1213,22 +1216,124 @@ it("keeps a missing model fixable after draft review while allowing an unapprove
 		.toMatchObject({ draft: true, settings: { lead: { agentConfig: { model: "test" } } } }));
 });
 
+const reviewerOverview = () => within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: /^Reviewers/ });
+
+it("keeps just automation for an empty roster until a reviewer is required", async () => {
+	const item = { ...draft, settings: { ...draft.settings, reviewer: { harness: "" }, autoMerge: true } };
+	await editQueue(item);
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/^Reviewers.*Auto Review off · Auto Merge on$/);
+	fireEvent.click(overview);
+	fireEvent.click(screen.getByLabelText(/Auto Review eligible/));
+	expect(reviewerOverview()).toHaveAccessibleName(/Primary.*Not configured/);
+	expect(button("Save draft")).toBeDisabled();
+});
+
+it("keeps model labels scoped to the reviewer harness after closing its picker", async () => {
+	const item = { ...draft, settings: { ...draft.settings, autoReview: true,
+		reviewer: { harness: "claude-code", agentConfig: { model: "ridge" } } } };
+	await editQueue(item);
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/Claude Code · ridge/);
+	fireEvent.click(overview);
+	await within(screen.getByLabelText("Primary reviewer model")).findByRole("option", { name: "Ridge" });
+	back();
+	expect(overview).toHaveAccessibleName(/Claude Code · Ridge.*Default effort · Read-only · Fixed by Claude Code/);
+});
+
+it("previews unsaved reviewer settings on create and restores them from the phone draft", async () => {
+	await openQueue();
+	fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Explore" } });
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/^Reviewers.*Auto Review off · Auto Merge off.*Primary.*Codex · Provider default.*Inactive · Default effort · Read-only \(default\)/);
+	fireEvent.click(overview);
+	fireEvent.click(screen.getByLabelText(/Auto Review eligible/));
+	fireEvent.click(button("Add supporting reviewer"));
+	expect(reviewerOverview()).toHaveAccessibleName(/Supporting 1.*Not configured/);
+	fireEvent.change(screen.getByLabelText("Supporting reviewer 1"), { target: { value: "codex" } });
+	await within(screen.getByLabelText("Supporting reviewer 1 model")).findByRole("option", { name: "Ridge" });
+	fireEvent.change(screen.getByLabelText("Supporting reviewer 1 model"), { target: { value: "ridge" } });
+	fireEvent.change(screen.getByLabelText("Supporting reviewer 1 effort"), { target: { value: "xhigh" } });
+	fireEvent.click(reviewerOverview());
+	const expected = /^Reviewers.*Auto Review on · Auto Merge off.*Primary.*Codex · Provider default.*Default effort · Read-only \(default\).*Supporting 1.*Codex · Ridge.*Extra high · Read-only \(default\)$/;
+	expect(reviewerOverview()).toHaveAttribute("aria-expanded", "false");
+	expect(reviewerOverview()).toHaveAccessibleName(expected);
+	back();
+	await act(async () => back());
+	fireEvent.click(button(/Continue phone draft/));
+	await screen.findByRole("button", { name: expected });
+});
+
+it("matches Review for the edited item and leaves every saved reviewer unchanged after expansion", async () => {
+	const item = { ...draft, settings: { ...draft.settings, autoReview: true, autoMerge: true, workflowRef: "ao.implementation@1",
+		lead: { agent: "codex", agentConfig: { model: "ridge", permissions: "auto" } },
+		reviewer: { harness: "codex", agentConfig: { model: "summit-v2", effort: "xhigh" } },
+		additionalReviewers: [{ harness: "codex", agentConfig: { model: "valley", permissions: "accept-edits" } },
+			{ harness: "claude-code", agentConfig: { model: "rain", effort: "medium", permissions: "auto" } }] } };
+	const { calls, respond } = await editQueue(item);
+	const overview = button(/^Reviewers/);
+	const slots = [
+		["Codex · summit-v2", "Extra high", "Read-only (default)"],
+		["Codex · valley", "Default effort", "Accept edits"],
+		["Claude Code · rain", "Medium", "Read-only · Fixed by Claude Code"],
+	];
+	expect(overview.querySelector("button, input, select, a, div")).toBeNull();
+	expect(overview).toHaveAccessibleName(/^Reviewers.*Auto Review on · Auto Merge on.*Primary.*Supporting 1.*Supporting 2/);
+	slots.forEach(([model, effort, policy], i) => {
+		const row = within(overview).getByText(i ? "Supporting " + i : "Primary").parentElement!;
+		expect(row).toHaveTextContent(model);
+		expect(row).toHaveTextContent(effort + " · " + policy);
+	});
+	fireEvent.click(overview);
+	back();
+	const check = async () => {
+		await respond("getProjectWorkQueue", { ...queue, items: [item] });
+		await respond("getWorkQueueItem", { item });
+	};
+	fireEvent.click(button("Review"));
+	await check();
+	await respond("ensureAgentReadiness", { agents: ["codex", "claude-code"].map(id => ({
+		id, installation: { state: "installed" }, authentication: { state: "configured" },
+	})) });
+	const review = within(await screen.findByRole("dialog", { name: "Approve this work?" }));
+	slots.forEach(([model, effort, policy], i) => {
+		const row = review.getByText(i ? "Supporting reviewer " + i : "Primary reviewer", { selector: ".execution-facts dt" }).parentElement!;
+		expect(row).toHaveTextContent(model + " · " + effort);
+		expect(row).toHaveTextContent(policy);
+	});
+	back();
+	fireEvent.click(button("Save draft"));
+	await check();
+	await waitFor(() => expect(calls.find(c => c.op === "editWorkQueueItem")?.args.body).toHaveProperty("settings", item.settings));
+});
+
+it("keeps unavailable models and invalid policies distinct from defaults in the overview", async () => {
+	const item = { ...draft, settings: { ...draft.settings, autoMerge: true,
+		reviewer: { harness: "codex", agentConfig: { model: "retired", permissions: "unknown" } },
+		additionalReviewers: [{ harness: "claude-code", agentConfig: { mode: "custom" } }] } };
+	await editQueue(item);
+	expect(button(/^Reviewers/)).toHaveAccessibleName(/Auto Review off · Auto Merge on.*Primary.*Codex · Summit.*Inactive · Model unavailable · Default effort · Unsupported policy/);
+	expect(button(/^Reviewers/)).toHaveAccessibleName(/Supporting 1.*Claude Code · custom · Model unavailable.*Inactive · Effort unavailable · Read-only · Fixed by Claude Code/);
+});
+
 it("restores read-only after switching a DeepSeek reviewer to Codex and keeps an omitted supporting policy", async () => {
 	const item = { ...draft, settings: { ...draft.settings, workflowRef: "ao.implementation@1",
 		reviewer: { harness: "deepseek-harness", agentConfig: { permissions: "default" } },
 		additionalReviewers: [{ harness: "codex" }] } };
 	const { calls, respond, modes } = await editQueue(item);
 	modes.push("bypass-permissions");
-	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/^Reviewers/));
 	fireEvent.click(button(/Saved reviewers/));
 	fireEvent.change(screen.getByLabelText("Primary reviewer"), { target: { value: "codex" } });
 	const primary = () => button(/Approval policy.*Primary reviewer/);
 	expect(primary()).toHaveTextContent("Choose again");
+	expect(reviewerOverview()).toHaveAccessibleName(/Primary.*Codex · Provider default.*Inactive · Default effort · Choose approval policy again/);
 	for (const name of [/Read-only/, /^Auto/, /Bypass permissions/, /Read-only/]) {
 		fireEvent.click(primary());
 		fireEvent.click(await screen.findByRole("radio", { name }));
 	}
 	expect(primary()).toHaveTextContent("Read-only (default)");
+	expect(reviewerOverview()).toHaveAccessibleName(/Primary.*Codex · Provider default.*Inactive · Default effort · Read-only \(default\)/);
 	for (const role of [/Approval policy.*Primary reviewer/, /Approval policy.*Supporting reviewer/]) {
 		const field = button(role);
 		expect(field).toHaveAttribute("aria-haspopup", "dialog");
@@ -1254,7 +1359,7 @@ it.each([true, false])("checks only the surviving reviewer's own policy after re
 	const second = { harness: "codex", agentConfig: { model: "second", permissions: "auto" } };
 	const item = { ...draft, settings: { ...draft.settings, additionalReviewers: [first, second] } };
 	const { calls, respond, modes } = await editQueue(item);
-	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/^Reviewers/));
 	fireEvent.click(button(/Saved reviewers/));
 	if (edited) {
 		modes.push("bypass-permissions");
@@ -1285,7 +1390,7 @@ it("edits a disabled reviewer without enabling automation and follows the row th
 	const second = { harness: "codex", agentConfig: { permissions: "auto", model: "saved", useMemories: true } };
 	const item = { ...draft, settings: { ...draft.settings, additionalReviewers: [first, second] } };
 	const { calls, respond } = await editQueue(item);
-	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/^Reviewers/));
 	fireEvent.click(button(/Saved reviewers/));
 	fireEvent.click(button(/Approval policy.*Supporting reviewer 2/));
 	expect(await screen.findByRole("radio", { name: /Bypass permissions/ })).toBeDisabled();
@@ -1293,6 +1398,7 @@ it("edits a disabled reviewer without enabling automation and follows the row th
 	expect(screen.getByLabelText(/Auto Review eligible/)).not.toBeChecked();
 	fireEvent.click(button("Remove reviewer 1"));
 	expect(button(/Approval policy.*Supporting reviewer 1/)).toHaveTextContent("Accept edits");
+	expect(reviewerOverview()).toHaveAccessibleName(/Supporting 1.*Codex · saved.*Inactive · Default effort · Accept edits$/);
 	for (let n = 0; n < 2; n++) fireEvent.click(screen.getByLabelText(/Auto Review eligible/));
 	back();
 	expect(calls.some(c => c.op === "editWorkQueueItem")).toBe(false);
@@ -1336,7 +1442,7 @@ it("preserves both reviewers’ permissions and memory flags when switching harn
 		reviewer: { harness: "codex", agentConfig: { ...primary, model: "original", effort: "high" } },
 		additionalReviewers: [{ harness: "claude-code", agentConfig: { ...support, model: "backup", effort: "low" } }] } };
 	const { calls, respond } = await editQueue(item);
-	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/^Reviewers/));
 	for (const [label, away, back] of [["Primary reviewer", "claude-code", "codex"], ["Supporting reviewer 1", "codex", "claude-code"]]) {
 		fireEvent.change(screen.getByLabelText(label), { target: { value: away } });
 		expect(screen.getByLabelText(label)).toHaveValue(away);
@@ -1354,7 +1460,7 @@ it("preserves both reviewers’ permissions and memory flags when switching harn
 
 it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", async mode => {
 	const { calls, respond } = await editQueue();
-	fireEvent.click(button(/Reviewers ·/));
+	fireEvent.click(button(/^Reviewers/));
 	const auto = screen.getByLabelText(/Auto Review eligible/);
 	fireEvent.click(auto);
 	fireEvent.click(button("Add supporting reviewer"));
@@ -1365,9 +1471,10 @@ it.each(["disable", "planning"])("drops only blank supporting reviewers on %s", 
 	else {
 		fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: /^Implementation/ }));
 		fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "planning" } });
-		fireEvent.click(within(screen.getByRole("dialog", { name: "Settings" })).getByRole("button", { name: /Reviewers ·/ }));
+		fireEvent.click(reviewerOverview());
 	}
 	expect(screen.queryByLabelText("Supporting reviewer 2")).toBeNull();
+	expect(reviewerOverview()).toHaveAccessibleName(/Auto Review off · Auto Merge off.*Primary.*Inactive.*Supporting 1.*Inactive · Default effort · Read-only \(default\)$/);
 	expect(button("Save draft")).toBeEnabled();
 	back();
 	fireEvent.click(button("Save draft"));
