@@ -667,10 +667,11 @@ it("keeps saved HTML scoped to the owner and generation across reconnect, includ
 	expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it.each(["unregistered", "oversized", "ambiguous", "empty", "renamed"])("fails closed for %s HTML", async problem => {
-	const target = { ...artifactReference(handle, artifactLink("lab", "archived", "report.html"), 1)!, artifactId: "stable" };
+it.each(["unregistered", "unsafe size", "changed size", "ambiguous", "empty", "renamed"])("fails closed for %s HTML", async problem => {
+	const target = { ...artifactReference(handle, artifactLink("lab", "archived", "report.html"), 1)!, artifactId: "stable",
+		size: problem === "changed size" ? 21810381 : undefined };
 	const path = problem === "renamed" ? "report.txt" : target.path;
-	const version = { version: 1, fileFingerprint: "1".repeat(64), size: problem === "oversized" ? 16777217 : problem === "empty" ? 0 : 12 };
+	const version = { version: 1, fileFingerprint: "1".repeat(64), size: problem === "unsafe size" ? Number.MAX_SAFE_INTEGER + 1 : problem === "empty" ? 0 : 12 };
 	const { client, calls } = paired(op => {
 		if (op === "getSession") return { body: { session: { projectId: "lab", id: "archived", createdAt: "one",
 			artifactFiles: [{ path, id: "stable", registered: problem !== "unregistered" }] } } };

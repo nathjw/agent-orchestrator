@@ -9,7 +9,7 @@ import java.nio.charset.CharacterCodingException
 
 internal data class HtmlArtifact(
     val project: String, val session: String, val createdAt: String, val id: String,
-    val path: String, val version: Long, val size: Int, val fingerprint: String, val light: Boolean,
+    val path: String, val version: Long, val size: Long, val fingerprint: String, val light: Boolean,
     val saved: Boolean = false, val verifyOnly: Boolean = false,
 ) {
     fun checkOwner(body: Map<*, *>): Boolean {
@@ -40,18 +40,21 @@ internal data class HtmlArtifact(
 
 internal fun validateHtml(stream: InputStream, work: Work, token: String) {
     val reader = java.io.InputStreamReader(stream, Charsets.UTF_8.newDecoder())
-    val buffer = CharArray(16384)
-    var tail = ""
+    // Retain just enough overlap to catch a credential split across reads.
+    val buffer = CharArray(16384 + token.length)
+    var overlap = 0
     var empty = true
     try {
         while (true) {
             work.check()
-            val count = reader.read(buffer)
+            val count = reader.read(buffer, overlap, buffer.size - overlap)
             if (count < 0) break
-            val chunk = tail + String(buffer, 0, count)
+            val end = overlap + count
+            val chunk = String(buffer, 0, end)
             if ('\u0000' in chunk || token in chunk) fail(Status.DENIED)
-            if (chunk.any { !it.isWhitespace() && it != '\ufeff' }) empty = false
-            tail = chunk.takeLast(token.length)
+            if (empty && chunk.any { !it.isWhitespace() && it != '\ufeff' }) empty = false
+            overlap = minOf(end, token.length)
+            buffer.copyInto(buffer, 0, end - overlap, end)
         }
     } catch (_: CharacterCodingException) {
         fail(Status.DENIED)
@@ -72,9 +75,10 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
     override fun close() = file.close()
 
     companion object {
-        fun load(dir: File, url: HttpUrl, host: Host, work: Work, operation: Operation, previews: Previews,
+        fun load(dir: File, url: HttpUrl, host: Host, work: Work, operation: Operation,
+            progress: (Map<String, Any>) -> Unit,
             ready: (HtmlDocument) -> Unit): Map<String, Any> {
-            val artifact = requireNotNull(operation.preview?.html)
+            val artifact = requireNotNull(operation.html)
             val session = mapOf("sessionId" to artifact.session)
             fun read(name: String, args: Map<String, String>, check: (Map<*, *>) -> Unit): Map<String, Any>? {
                 work.check()
@@ -84,15 +88,19 @@ internal class HtmlDocument private constructor(val artifact: HtmlArtifact, priv
                 return null
             }
             read("getSession", session) { artifact.checkOwner(it) }?.let { return it }
-            val file = scratch(dir)
+            // Free-space estimates can change while downloading. Handle both
+            // creation and each actual write without reserving the whole file.
+            val file = fileAccess { scratch(dir) }
             var transferred = false
             try {
-                val result = Daemon(url, work).use { it.execute(host, operation, previews, file) {} }
+                val result = Daemon(url, work).use { it.execute(host, operation, html = file, emit = progress) }
                 if (result["status"] != 200) return result
                 val page = HtmlDocument(artifact, file)
-                file.seek(0)
-                validateHtml(page.stream, work, host.token)
-                file.seek(0)
+                fileAccess {
+                    file.seek(0)
+                    validateHtml(page.stream, work, host.token)
+                    file.seek(0)
+                }
                 // Detect replacement or a new save during a slow transfer.
                 var latest = false
                 read("listSessionArtifactVersions", session + ("path" to artifact.path)) {

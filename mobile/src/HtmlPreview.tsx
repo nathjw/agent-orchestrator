@@ -11,7 +11,8 @@ type Version = History["versions"][number];
 function failure(error: unknown) {
 	if (error instanceof HostError) {
 		if (error.status === 401 || error.status === 403) return "Access revoked or denied. Check the pairing.";
-		if (error.failure === "LIMIT" || error.status === 413) return "Preview limit is 16 MiB. Open the report on Desktop.";
+		if (error.failure === "LIMIT" || error.status === 413) return "The host couldn’t serve this report. Check the saved version and retry.";
+		if (error.failure === "FILE_STORAGE") return "Free space on this device and retry preview.";
 		if (error.failure === "DENIED") return "Invalid HTML. Save as UTF-8 and register the report again.";
 		if (error.failure === "STALE" || [404, 409, 410].includes(error.status)) return "This saved revision changed or is unavailable. Check the owner or choose another version.";
 		if (error.failure === "UNSUPPORTED" || error.unsupported) return "Isolated preview unavailable. Update AO and Android System WebView.";
@@ -32,6 +33,7 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	// in split view. Retain the companion portal across that entire lifetime.
 	const present = useContext(PortalSheets)?.present;
 	useLayoutEffect(() => present?.(), [present]);
+	const [received, progress] = useState(0);
 	const [picker, show] = useState(false);
 	const [problem, report] = useState<string>();
 	// Resolving a live link checkpoints its identity before native verification.
@@ -42,14 +44,14 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	const row = file.version === undefined ? latest : rows.find(v => v.version === file.version);
 	const live = (v: Version) => v === latest && v.fileFingerprint === record?.current && v.size === record?.size;
 	const selected = row && (!file.fingerprint || row.fileFingerprint === file.fingerprint) &&
-		(!requireLatest || live(row)) ? row : undefined;
+		(file.size === undefined || file.size === row.size) && (!requireLatest || live(row)) ? row : undefined;
 	const name = record?.path ?? file.path;
 	const valid = record?.registered === true && record.artifactId && isHtmlArtifact({ path: name });
 	const delivered = file.deliveredVersion ?? (file.pinned ? file.version : undefined);
 	function choose(v: Version, fromLive = false) {
 		if (!record) return;
 		select({ ...file, path: name, artifactId: record.artifactId, instance: record.owner,
-			version: v.version, fingerprint: v.fileFingerprint, html: true, deliveredVersion: delivered,
+			version: v.version, size: v.size, fingerprint: v.fileFingerprint, html: true, deliveredVersion: delivered,
 			requireLatest: fromLive });
 	}
 	const close = useRef(() => select());
@@ -63,14 +65,14 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 	useLayoutEffect(() => {
 		if (!api || !resolved || !selected || !record?.artifactId || error || picker) return;
 		const { version, fileFingerprint: fingerprint, size } = selected;
-		if (size > 16 * 1048576) { report(failure(new HostError("openHtmlArtifact", 413))); return; }
+		progress(0);
 		if (size === 0) { report("Empty report. Choose another version."); return; }
 		const controller = new AbortController();
 		const { signal } = controller;
 		report(undefined);
 		void api.read("openHtmlArtifact", { projectId: file.project, sessionId: file.sessionId, createdAt: record.session.createdAt,
 			artifactId: record.artifactId, path: name, version, fingerprint, size, light: document.documentElement.dataset.theme === "light",
-			...(!requireLatest && { saved: true }) }, signal).then(({ body }) => {
+			...(!requireLatest && { saved: true }) }, signal, progress).then(({ body }) => {
 			if (signal.aborted || api.signal.aborted) return;
 			if ("closed" in body && body.closed) close.current();
 			else if ("versions" in body && body.versions) { show(true); refresh(); }
@@ -90,7 +92,11 @@ export function HtmlPreview({ api, file, record, error, refresh, select }: {
 			{unavailable && <><p role="alert">{unavailable}</p><button onClick={() => {
 				report(undefined); refresh();
 			}}>Retry preview</button></>}
-			{!picker && !unavailable && <p role="status">Verifying report…</p>}
+			{!picker && !unavailable && <>
+				<p role="status">Verifying report…{received > 0 && selected && received < selected.size &&
+					<span aria-live="off"> {Math.floor(100 * received / selected.size)}%</span>}</p>
+				<button className="secondary" onClick={() => select()}>Cancel</button>
+			</>}
 			{(picker || unavailable) && valid && <>
 				<strong>Report versions</strong>
 				{rows.map(v => <button key={v.version} className="secondary" aria-current={selected === v}

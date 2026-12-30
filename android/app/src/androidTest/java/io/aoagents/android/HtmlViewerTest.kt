@@ -44,7 +44,7 @@ class HtmlViewerTest {
         test.runOnMainSync { check(profiles().isEmpty()) }
     }
 
-    @Test fun interactiveReport() {
+    private fun survey(): android.app.Activity {
         val context = test.targetContext
         check(context.packageName == "io.aoagents.android.fixture")
         device.executeShellCommand("wm size reset")
@@ -63,6 +63,13 @@ class HtmlViewerTest {
         text("Choose view · Tasks")
         text("Review Planning result")
         text("Survey creek crossings").click()
+        return activity
+    }
+
+    @Test fun interactiveReport() {
+        val context = test.targetContext
+        val activity = survey()
+        fun browser() = requireNotNull(visibleBrowser(activity.window.decorView))
         checkImageDetail(browser())
         val draft = By.clazz("android.widget.EditText")
         checkNotNull(device.wait(Until.findObject(draft), 10000)).click()
@@ -171,5 +178,99 @@ class HtmlViewerTest {
         device.pressHome()
         check(device.wait(Until.gone(By.text("Change chart")), 10000))
         device.executeShellCommand("wm size reset")
+    }
+
+    @Test fun largeReports() {
+        device.setOrientationNatural()
+        device.executeShellCommand("wm density 320")
+        val activity = survey()
+        val shell = requireNotNull(visibleBrowser(activity.window.decorView))
+        fun resize(width: Int, height: Int) {
+            // The taskbar inset changes between phone and tablet mode.
+            // Measure the current window again after that transition settles.
+            fun matches(): Boolean {
+                var ready = false
+                test.runOnMainSync { ready = shell.width == 2 * width && shell.height == 2 * height }
+                return ready
+            }
+            repeat(3) {
+                if (matches()) return
+                val insets = activity.window.decorView.height - shell.height
+                device.executeShellCommand("wm size ${2 * width}x${2 * height + insets}")
+                if (device.wait(Condition<UiDevice, Boolean> { matches() }, 2500)) {
+                    device.waitForIdle()
+                    if (matches()) return
+                }
+            }
+            check(matches())
+        }
+        fun capture(name: String) {
+            if (name.endsWith("wide")) resize(692, 716) else resize(351, 758)
+            // Accessibility can see the marker a frame before WebView paints it.
+            val painted = java.util.concurrent.CountDownLatch(1)
+            test.runOnMainSync {
+                val view = requireNotNull(visibleBrowser(activity.window.decorView))
+                view.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        view.postOnAnimation { view.postOnAnimation { painted.countDown() } }
+                    }
+                })
+            }
+            check(painted.await(5, TimeUnit.SECONDS))
+            device.waitForIdle()
+            val location = IntArray(2)
+            test.runOnMainSync { shell.getLocationOnScreen(location) }
+            val screen = test.uiAutomation.takeScreenshot()
+            val content = Bitmap.createBitmap(screen, location[0], location[1], shell.width, shell.height)
+            File(activity.cacheDir, "$name.png").outputStream().use {
+                check(content.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            content.recycle()
+            screen.recycle()
+        }
+        val baseline = InstrumentationRegistry.getArguments().getString("baseline") == "true"
+        fun compare(theme: String) {
+            resize(351, 758)
+            text("Saved survey").click()
+            val marker = if (baseline) "Preview limit" else "End of survey v6 / 21810381 bytes"
+            text(marker)
+            capture("$theme-cover")
+            resize(692, 716)
+            text(marker)
+            capture("$theme-wide")
+            if (!baseline && theme == "dark") {
+                val split = checkNotNull(device.findObject(By.desc("Show beside task")))
+                check(split.visibleBounds.width() >= 96 && split.visibleBounds.height() >= 96)
+                for ((index, size) in listOf(52428799, 16777217, 16777215, 4194305, 4194303).withIndex()) {
+                    val version = 5 - index
+                    checkNotNull(device.findObject(By.descContains("Version history"))).click()
+                    text("Saved · v$version").click()
+                    val end = "End of survey v$version / $size bytes"
+                    text(end)
+                    text("Saved · v$version")
+                    if (version == 5) {
+                        resize(351, 758)
+                        text(end)
+                        capture("pinned")
+                        resize(692, 716)
+                    }
+                }
+            }
+            device.pressBack()
+            text("Saved survey")
+        }
+        try {
+            compare("dark")
+            device.executeShellCommand("settings put system font_scale 1.3")
+            check(device.wait(Condition<UiDevice, Boolean> {
+                activity.resources.configuration.fontScale == 1.3f
+            }, 10000))
+            test.runOnMainSync { shell.evaluateJavascript("document.documentElement.dataset.theme = 'light'", null) }
+            compare("light")
+        } finally {
+            device.executeShellCommand("settings put system font_scale 1")
+            device.executeShellCommand("wm size reset")
+            device.executeShellCommand("wm density reset")
+        }
     }
 }

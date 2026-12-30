@@ -180,7 +180,7 @@ internal class IsolatedHtmlViewer(
                 setPadding(dp(8), 0, dp(8), 0)
                 setOnClickListener { action() }
             }
-            val split = control("") { layout(!beside) }
+            val split = control("") { layout(!beside) }.apply { textSize = 24f }
             var sharing: Boolean? = null
             changeLayout = update@{ fits, shared ->
                 split.visibility = if (fits) View.VISIBLE else View.GONE

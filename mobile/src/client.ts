@@ -383,26 +383,28 @@ export class PairedClient {
 		this.port.onmessage = null;
 	}
 
-	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal) {
-		return this.call(op, args, signal);
+	read<K extends keyof Reads>(op: K, args: Args[K], signal?: AbortSignal, progress?: (received: number) => void) {
+		return this.call(op, args, signal, { progress });
 	}
 	openPullRequest(url: string) {
 		return this.call("openPullRequest", { url });
 	}
 	stream(consume: (frame: Frame) => void) {
-		return this.call("events", {}, undefined, consume);
+		return this.call("events", {}, undefined, { consume });
 	}
 	write<K extends keyof (Writes & FileWrites & TaskWrites & QueueWrites)>(op: K, args: Args[K], checked: WriteGuard, signal?: AbortSignal, dispatched?: () => void) {
 		if (!this.canDispatch(checked)) throw new StaleWrite(op);
-		return this.call(op, args, signal, undefined, checked, dispatched);
+		return this.call(op, args, signal, { checked, dispatched });
 	}
 
 	private canDispatch(guard: WriteGuard) {
 		return this.writable && guard.signal === this.signal && guard.continuity === this.epoch && guard.current();
 	}
 
-	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal, consume?: (frame: Frame) => void,
-		checked?: WriteGuard, dispatched?: () => void) {
+	private call<K extends keyof Args>(op: K, args: Args[K], signal?: AbortSignal,
+		{ consume, checked, dispatched, progress }: {
+			consume?: (frame: Frame) => void; checked?: WriteGuard; dispatched?: () => void; progress?: (received: number) => void;
+		} = {}) {
 		return new Promise<Response<Reply<K>>>((resolve, reject) => {
 			if (this.signal.aborted || signal?.aborted) return reject(new DOMException("Cancelled", "AbortError"));
 			if (this.missing.has(op)) return reject(new HostError(op, 501));
@@ -458,6 +460,10 @@ export class PairedClient {
 				// Chunks belong only to this pending call on this generation.
 				// Acknowledge one at a time and publish only a complete result.
 				if (jsonRead && reply.progress === true) return arm();
+				if (op === "openHtmlArtifact" && typeof reply.received === "number" && Number.isSafeInteger(reply.received)) {
+					progress?.(reply.received);
+					return arm();
+				}
 				if ("chunk" in reply) {
 					const { index, chunk } = reply;
 					if (!jsonRead || index !== chunks.length || typeof chunk !== "string" || !chunk.length || chunk.length > 32768)

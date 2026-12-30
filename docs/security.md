@@ -195,9 +195,10 @@ Activity with the same scope checks. After process death, saved metadata
 requires a fresh selection. Only handles cross into upload requests.
 Kotlin streams the endpoint-specific JSON body to the verified connection.
 
-Saved previews verify the exact version, size and SHA-256. Downloads stop at
-16 MiB. UTF-8 text is limited to 96 KiB with explicit truncation. React renders
-a text-only Markdown subset. Raster and PDF decoders run in an isolated
+Saved previews verify the exact version, size and SHA-256. The media and
+text readers limit downloads to 16 MiB. Registered HTML uses the host’s
+exact version length instead. UTF-8 text is limited to 96 KiB with explicit
+truncation. React renders a text-only Markdown subset. Raster and PDF decoders run in an isolated
 service with no app permissions. Only a bounded rasterized PNG is served once
 to an image element from a random same-origin path.
 
@@ -219,9 +220,10 @@ remain unavailable. A ZIP member has no independent report registration.
 Registered HTML artifacts open on explicit request from Chat, Files, Team,
 Results and workflow evidence. Live links resolve to an exact saved revision.
 Kotlin checks the paired generation, session creation time, project, registration,
-artifact ID and path. It downloads the pinned revision into an unlinked file,
-checks the ETag, length, digest and complete UTF-8, then rechecks the owner
-and revision. A live open must also still match the latest file. A saved
+artifact ID and path. It streams the pinned revision into an unlinked file
+with a 32 KiB buffer, checks the strong ETag, exact length, digest and
+complete UTF-8, then rechecks the owner and revision. A live open must also
+still match the latest file. A saved
 selection stays pinned until changed. The version picker disposes of the
 page before returning to the shell. Planning can verify a delivery without
 opening a page. No HTML bytes cross back to React.
