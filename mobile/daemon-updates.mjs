@@ -19,7 +19,7 @@ export function updateHost() {
 			if (op === "requestDaemonUpdate") {
 				this.decisions.push(args);
 				if (this.lost === "before") return { failure: "UNCERTAIN" };
-				if (args.action === "check") this.state = { ...current, checkState: "checking" };
+				if (args.action === "check") this.state = { ...this.state, checkState: "checking" };
 				else this.state = { ...this.state, phase: "preparing", requestId: args.requestId, forced: true, forceToken: undefined };
 				if (this.lost === "after") return { failure: "UNCERTAIN" };
 			} else if (args.inspect === "1") this.inspections++;
@@ -158,7 +158,7 @@ export async function checkUpdates({ page, button, before, capture, back }) {
 	await back();
 	await page.getByLabel("Light", { exact: true }).check();
 	await page.evaluate(() => {
-		window.updateLab.long = { label: "Northern survey and river restoration build host",
+		window.updateLab.host = { label: "Northern survey and river restoration build host",
 			address: "https://" + "very-long-address-".repeat(3) + "lab.invalid:3011" };
 		window.updateLab.state = window.updateLab.offer;
 		window.dispatchEvent(new Event("ao-network"));
@@ -182,7 +182,7 @@ export async function checkUpdates({ page, button, before, capture, back }) {
 	await resize(351, 758);
 	await page.getByLabel("Dark", { exact: true }).check();
 	await page.evaluate(() => {
-		window.updateLab.long = { label: "Linux lab", address: "https://lab.invalid" };
+		window.updateLab.host = { label: "Linux lab", address: "https://lab.invalid" };
 		window.updateLab.state = { ...window.updateLab.offer, checkError: "unavailable" };
 		window.dispatchEvent(new Event("ao-network"));
 	});
@@ -229,6 +229,61 @@ export async function checkUpdates({ page, button, before, capture, back }) {
 	await entry.tap();
 	await status("Update rolled back");
 	await capture("daemon-rollback");
+	await back();
+	await page.evaluate(() => {
+		const lab = window.updateLab;
+		lab.lost = undefined;
+		lab.state = { ...lab.offer, lastTag: lab.offer.offeredTag, lastResult: "verification-failed",
+			checkedAt: lab.current.checkedAt, finishedAt: lab.current.hostTime - 60000 };
+	});
+	await entry.tap();
+	await status("Update failed verification");
+	await button("Check again").tap();
+	await status("Checking for updates");
+	await page.evaluate(() => {
+		const lab = window.updateLab;
+		lab.state = { ...lab.state, checkState: "idle", checkedAt: lab.current.hostTime, offeredTag: "v1.8.5", forceToken: "new" };
+	});
+	await status("Update available");
+	await sheet.getByText("v1.8.5", { exact: true }).waitFor();
+	await sheet.getByText(/v1.8.4 failed verification/).waitFor();
+	await checkFit();
+	await capture("daemon-newer-check");
+
+	// A different device wins the restart. Recover from a stopped reconnect
+	// and show its running version without attributing its result to this phone.
+	await page.evaluate(() => { window.updateLab.lost = "before"; });
+	await now.tap();
+	await page.waitForTimeout(450);
+	await now.tap();
+	await status("Request unconfirmed");
+	await page.evaluate(() => {
+		const lab = window.updateLab;
+		lab.state = { ...lab.offer, phase: "switching", requestId: "other", forced: true, forceToken: undefined };
+	});
+	await button("Check status").tap();
+	await status("Restarting the daemon");
+	await page.evaluate(() => {
+		window.updateLab.host.status = "TLS";
+		window.dispatchEvent(new Event("ao-network"));
+	});
+	await status("Reconnect failed");
+	await sheet.getByText(/certificate/).waitFor();
+	assert.equal(await sheet.locator(".chat-lattice-dot").count(), 0);
+	await checkFit();
+	await capture("daemon-reconnect-failed");
+	await page.evaluate(() => {
+		const lab = window.updateLab;
+		lab.host.status = "ONLINE";
+		window.savedGeneration = "f".repeat(36);
+		lab.state = { ...lab.current, installedTag: "v1.8.4", lastTag: "v1.8.4", lastResult: "ready",
+			finishedAt: lab.current.hostTime, requestId: "other" };
+	});
+	await sheet.getByRole("button", { name: "Reconnect" }).tap();
+	await status("The update changed");
+	await sheet.getByText("The host reports v1.8.4 running.").waitFor();
+	assert.equal((await decisions()).length, 6);
+	await capture("daemon-competing");
 	await back();
 	await page.evaluate(() => { window.updateLab.state = { ...window.updateLab.current, mode: "pinned" }; });
 	await entry.tap();

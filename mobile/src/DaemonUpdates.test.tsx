@@ -39,6 +39,7 @@ function fixture(initial: UpdateStatus) {
 		decide: (_decision: UpdateDecision): Result => ({ status: 200, body: data.status }),
 		hold: false,
 		holdPost: false,
+		invalidProjects: false,
 		release: () => {},
 	};
 	const port: NativePort = { onmessage: null, postMessage(raw) {
@@ -49,7 +50,7 @@ function fixture(initial: UpdateStatus) {
 			queueMicrotask(() => port.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ ...request, ...value }) })));
 		}
 		if (op === "events") reply({ event: { type: "cursor", seq: "0" } });
-		if (op === "listProjects") reply({ status: 200, body: { projects: [{ id: "river", name: "River Atlas" }] } });
+		if (op === "listProjects") reply(data.invalidProjects ? { failure: "MALFORMED" } : { status: 200, body: { projects: [{ id: "river", name: "River Atlas" }] } });
 		if (op === "listSessions") reply({ status: 200, body: { sessions: [] } });
 		if (op === "listTaskGroups") reply({ status: 200, body: { groups: [] } });
 		if (op === "getInbox") reply({ status: 200, body: { entries: [], hasMore: false } });
@@ -233,6 +234,95 @@ it("does not credit a previous wait that completes just as the escalation confli
 	expect(screen.queryByText("Update verified")).toBeNull();
 });
 
+it.each([
+	["conflict", "waiting", "v2.0.0"],
+	["lost reply", "other-device", "v3.0.0"],
+] as const)("shows the actual version without verifying a competing restart after %s", async (response, requestId, tag) => {
+	const { data, posts, rebind } = await setup(waiting);
+	data.decide = () => {
+		data.status = { ...waiting, phase: "switching", requestId, offeredTag: tag, forceToken: undefined };
+		return response === "conflict" ? { status: 409, body: {} } : { failure: "OFFLINE" };
+	};
+	await click("Update now");
+	await click("Update now");
+	if (response === "lost reply") await rebind();
+	expect(dialog().getByRole("status")).toHaveTextContent("Restarting");
+	expect(dialog().getByText(tag)).toBeVisible();
+	await advance(2000);
+	data.status = { ...current, installedTag: tag, lastTag: tag, requestId, finishedAt: 820_000, lastResult: "ready" };
+	await advance(2000);
+	expect(dialog().getByRole("status")).not.toHaveTextContent("Update verified");
+	expect(dialog().getByText(tag)).toBeVisible();
+	expect(button(/^Daemon updates/)).toHaveTextContent(tag + " installed");
+	expect(posts()).toHaveLength(1);
+});
+
+it.each([
+	["TLS", /certificate/],
+	["LOCKED", /temporarily locked/],
+	["MALFORMED", /daemon version/],
+] as const)("offers a manual reconnect after a forced restart stops at %s", async (status, message) => {
+	const { port, data, posts, reads } = fixture(waiting);
+	window.aoData = port;
+	const initial = { active: host.handle, hosts: [host], workspace: "" };
+	const connections = ["ONLINE", status === "MALFORMED" ? "ONLINE" : status, "ONLINE"];
+	const bootstrap: NativePort = { onmessage: null, postMessage(raw) {
+		const { id, op } = JSON.parse(raw);
+		if (op !== "reconnect") return;
+		const next = connections.shift();
+		data.invalidProjects = status === "MALFORMED" && connections.length === 1;
+		const result = { ...initial, hosts: [{ ...host, status: next }], error: next === "ONLINE" ? "" : next };
+		const generation = next === "ONLINE" ? (connections.length ? "c" : "d").repeat(36) : undefined;
+		queueMicrotask(() => this.onmessage?.(new MessageEvent("message", { data: JSON.stringify({ v: 1, id, result, generation }) })));
+	} };
+	render(<HostScreen port={bootstrap} initial={initial} />);
+	await advance(0);
+	await advance(500);
+	await click(/River Atlas/);
+	menu("Settings");
+	await advance(0);
+	await click(/^Daemon updates/);
+	data.decide = decision => ({ status: 200, body: { ...waiting, phase: "switching", forced: true,
+		requestId: decision.requestId, forceToken: undefined } });
+	await click("Update now");
+	await click("Update now");
+	expect(dialog().getByRole("status")).toHaveTextContent("Restarting");
+	await act(async () => { window.dispatchEvent(new Event("ao-network")); });
+	await advance(30_000);
+	expect(connections).toEqual(["ONLINE"]);
+	expect(dialog().getByRole("status")).toHaveTextContent("Reconnect failed");
+	expect(dialog().getByText(message)).toBeVisible();
+	expect(dialog().getByText("v2.0.0")).toBeVisible();
+	expect(document.querySelector(".daemon-state .busy-icon")).toBeNull();
+	data.status = { ...current, installedTag: "v2.0.0", lastTag: "v2.0.0", requestId: posts()[0].requestId,
+		finishedAt: 820_000, lastResult: "ready" };
+	await act(async () => { fireEvent.click(dialog().getByRole("button", { name: "Reconnect" })); });
+	await advance(0);
+	await advance(500);
+	expect(reads().at(-1)?.generation).toBe("d".repeat(36));
+	expect(dialog().getByRole("status")).toHaveTextContent("Update verified");
+	expect(posts()).toHaveLength(1);
+});
+
+it.each([
+	["Update available", "v3.0.0"],
+	["Up to date", ""],
+])("shows %s for a new successful check after a failed installation", async (title, tag) => {
+	const failed: UpdateStatus = { ...offer, lastResult: "verification-failed", lastTag: offer.offeredTag, finishedAt: 700_000 };
+	const { data, posts } = await setup(failed);
+	expect(dialog().getByRole("status")).toHaveTextContent("Update failed verification");
+	data.decide = () => ({ status: 200, body: { ...failed, checkState: "checking" } });
+	await click("Check again");
+	data.status = { ...failed, checkedAt: 820_000, offeredTag: tag, forceToken: tag ? "next" : undefined };
+	await advance(2000);
+	expect(dialog().getByRole("status")).toHaveTextContent(title);
+	expect(dialog().getByText(/Checked just now/)).toBeVisible();
+	expect(dialog().getByText(/v2.0.0 failed verification/)).toBeVisible();
+	if (tag) expect(dialog().getByText(tag)).toBeVisible();
+	else expect(screen.queryByText("Update now")).toBeNull();
+	expect(posts().map(p => p.action)).toEqual(["check"]);
+});
+
 it("keeps actions unavailable on a host that only supports status", async () => {
 	const { data, posts } = await setup(offer);
 	data.decide = () => ({ status: 405, body: {} });
@@ -348,6 +438,10 @@ it("follows independent auto policy without forcing or submitting a second check
 	await advance(2000);
 	expect(dialog().getByRole("status")).toHaveTextContent("Waiting for idle");
 	expect(button("Update now")).toBeEnabled();
+	data.status = { ...current, requestId: waiting.requestId, installedTag: waiting.offeredTag,
+		lastResult: "ready", lastTag: waiting.offeredTag, finishedAt: 820_000 };
+	await advance(2000);
+	expect(dialog().getByRole("status")).toHaveTextContent("Running v2.0.0");
 	expect(posts().map(d => d.action)).toEqual(["check"]);
 });
 

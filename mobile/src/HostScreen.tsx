@@ -462,7 +462,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
 			<DownloadProvider key={selected?.status === "REVOKED" ? "" : active} client={feed.client}>
 			<UpdateProvider host={selected && { ...selected, status: feed.accessLost ? "DENIED" : disconnected?.status ?? selected.status }}
-				client={showing ? undefined : feed.client} reconnect={refreshActive}>
+				client={showing ? undefined : feed.client} retryBlocked={feed.retryBlocked} reconnect={refreshActive}>
 			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :
 			browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} checking={feed.checking} offline={feed.offline} manage={(source, restore) => {

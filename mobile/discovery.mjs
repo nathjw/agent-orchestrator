@@ -171,7 +171,7 @@ try {
 			}
 			if (op === "remember") return;
 			if (op === "reconnect") host.status = sessionStorage.offline || window.runLab?.offline ? "OFFLINE" : "ONLINE";
-			if (window.updateLab?.long) Object.assign(host, window.updateLab.long);
+			if (window.updateLab?.host) Object.assign(host, window.updateLab.host);
 			const result = op === "bootstrap" ? "started" : op === "ready" ? "ready" :
 				{ hosts: window.updateLab ? [host, window.updateLab.other] : [host], active: handle, error: "", workspace: sessionStorage.getItem("view") ?? "" };
 			const data = JSON.stringify({ v: 1, id, result, coldLaunch: (!!window.inbox || screens) && !sessionStorage.getItem("view"), generation: window.savedGeneration ?? "b".repeat(36) });

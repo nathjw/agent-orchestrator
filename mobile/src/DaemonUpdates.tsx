@@ -11,12 +11,12 @@ import { Sheet } from "./Surface";
 
 const Updates = createContext<UpdateObserver | undefined>(undefined);
 
-export function UpdateProvider({ host, client, reconnect, children }: {
-	host?: Host; client?: PairedClient; reconnect: () => void; children: ReactNode;
+export function UpdateProvider({ host, client, retryBlocked, reconnect, children }: {
+	host?: Host; client?: PairedClient; retryBlocked?: boolean; reconnect: () => void; children: ReactNode;
 }) {
 	const observer = useMemo(() => new UpdateObserver(host?.handle ?? ""), [host?.handle, host?.address, host?.label]);
 	const status = host?.status ?? "STALE";
-	useLayoutEffect(() => observer.bind(client, status), [observer, client, status]);
+	useLayoutEffect(() => observer.bind(client, status, retryBlocked), [observer, client, status, retryBlocked]);
 	return <Updates.Provider value={observer}>
 		{children}
 		{host && <UpdateSheet observer={observer} host={host} reconnect={reconnect} />}
@@ -84,11 +84,28 @@ function ActiveWork({ status: s, inspect }: { status: UpdateStatus; inspect: () 
 	</details>;
 }
 
+// Release checks leave the last installation result intact. Keep its version
+// attached to the explanation even when a newer release is available.
+function installFailure(s: UpdateStatus, label: string, expected?: string) {
+	if (!s.lastResult || s.lastResult === "ready" || s.lastResult === "cancelled") return;
+	const tag = s.lastTag || "The last update";
+	switch (s.lastResult) {
+		case "rolled-back": return { title: "Update rolled back", note: label + " restored " + s.installedTag +
+			" after " + (s.lastTag || "the update") + " failed." };
+		case "recovery-required": return { title: "Recovery required", note: tag + " requires recovery. Restore the daemon on the host before retrying." };
+		case "verification-failed": return { title: "Update failed verification", note: tag + " failed verification." };
+		case "interrupted": return interruptedInstalled(s, expected) ? undefined :
+			{ title: "Update interrupted", note: "Installation of " + (s.lastTag || "the update") + " was interrupted." };
+		default: return { title: "Update failed", note: tag + " failed to install." };
+	}
+}
+
 function describe({ status: s, fresh, feedback, problem, sending, expired, expected }: UpdateView, label: string) {
 	const busy = (title: string, note: string) => ({ title, note, icon: BusyIcon, tone: "info" });
 	const warn = (title: string, note: string) => ({ title, note, icon: CircleAlert, tone: "warn" });
 	const failure = (title: string, note: string) => ({ title, note, icon: CircleAlert, tone: "bad" });
 	const target = s?.phase === "idle" ? s.offeredTag : expected || s?.offeredTag;
+	if (typeof problem === "object") return failure("Reconnect failed", problem.reconnectError);
 	if (problem === "identity") return { title: "Host identity changed", note: "Verify the saved address before reconnecting.", icon: ShieldAlert, tone: "bad" };
 	if (problem === "access") return failure("Access lost", "Check this phone’s pairing in Manage hosts. Pair again if revoked.");
 	if (problem === "unsupported") return { title: "Updates unavailable", note: "This daemon doesn’t support remote updates. Update it on the host.", icon: Info, tone: "info" };
@@ -113,20 +130,20 @@ function describe({ status: s, fresh, feedback, problem, sending, expired, expec
 	if (waitingForIdle(s)) return { title: "Waiting for idle", note: waiting(s), icon: Clock3, tone: "warn" };
 	if (feedback === "verified") return { title: "Update verified", note: label + " is running the new version.", icon: CircleCheck, tone: "ok" };
 	const checked = s.checkedAt ? "Checked " + ago(s.hostTime ?? 0, s.checkedAt) : "";
-	const advice = "Check the host logs before retrying." +
-		(s.checkError || feedback === "checkFailed" ? " The release check also failed." : "");
+	const advice = "Check the host logs before retrying.";
+	const checkFailed = s.checkError || feedback === "checkFailed";
 	if (feedback === "unverified") return failure("Couldn’t verify the update",
-		"Expected " + expected + ". Running " + s.installedTag + ". " + advice);
-	if (s.lastResult === "rolled-back") return failure("Update rolled back", label + " restored " + s.installedTag +
-		" after " + (s.lastTag || "the update") + " failed. " + advice);
-	if (s.lastResult === "recovery-required") return failure("Recovery required", "Restore the daemon on the host before retrying.");
-	if (s.lastResult === "verification-failed") return failure("Update failed verification", advice);
-	if (s.lastResult && !["cancelled", "ready"].includes(s.lastResult) && !interruptedInstalled(s, expected))
-		return failure(s.lastResult === "interrupted" ? "Update interrupted" : "Update failed", advice);
-	if (s.checkError || feedback === "checkFailed") return warn("Couldn’t check for updates",
-		"Check that the host can reach GitHub, then try again." + (checked ? " Last successful check " + ago(s.hostTime ?? 0, s.checkedAt) + "." : ""));
-	if (target) return { title: "Update available", note: checked, icon: ArrowDownToLine, tone: "info" };
-	if (s.checkedAt > s.finishedAt) return { title: "Up to date", note: checked, icon: CircleCheck, tone: "ok" };
+		"Expected " + expected + ". Running " + s.installedTag + ". " + advice + (checkFailed ? " The release check also failed." : ""));
+	const install = installFailure(s, label, expected);
+	const history = install ? " " + install.note : "";
+	if (checkFailed) return warn("Couldn’t check for updates",
+		"Check that the host can reach GitHub, then try again." +
+		(checked ? " Last successful check " + ago(s.hostTime ?? 0, s.checkedAt) + "." : "") + history);
+	if (install && s.checkedAt <= s.finishedAt) return failure(install.title,
+		install.note + (s.lastResult === "recovery-required" ? "" : " " + advice));
+	const note = install ? checked + "." + history : checked;
+	if (target) return { title: "Update available", note, icon: ArrowDownToLine, tone: "info" };
+	if (s.checkedAt > s.finishedAt) return { title: "Up to date", note, icon: CircleCheck, tone: "ok" };
 	return { title: "Running " + s.installedTag, note: checked || "No release check yet.", icon: Info, tone: "info" };
 }
 
@@ -167,7 +184,7 @@ function UpdateSheet({ observer, host, reconnect }: { observer: UpdateObserver; 
 			<button className="secondary" onClick={() => { observer.close(); view.manage?.(); }}><Server />Manage hosts</button> : done;
 		if (problem === "unsupported" || s?.mode === "pinned") return done;
 		if (problem === "offline" && (s?.forced || s?.phase === "switching")) return;
-		if (problem === "offline") return <button className="secondary" onClick={reconnect}><RotateCw />Reconnect</button>;
+		if (problem === "offline" || typeof problem === "object") return <button className="secondary" onClick={reconnect}><RotateCw />Reconnect</button>;
 		if (problem || view.expired) return <button className="secondary" onClick={() => observer.refresh()}><RotateCw />Check status</button>;
 		if (!s || !fresh || sending || s.checkState === "checking") return;
 		if (verified) return <button className="secondary" onClick={observer.close}><Check />Done</button>;

@@ -15,6 +15,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	const [cached, cache] = useState<{ data: SnapshotData; signal: AbortSignal; loss?: HostError | "OFFLINE" }>();
 	const [failure, setFailure] = useState<HostError>();
 	const malformed = failure?.failure === "MALFORMED";
+	const retryBlocked = malformed || failure?.unsupported || failure?.failure === "LIMIT" || failure?.failure === "IDENTITY" || failure?.status === 421;
 	const retries = useRef(0);
 	const handle = host?.handle;
 	const status = host?.status;
@@ -40,7 +41,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 	useEffect(() => {
 		if (!window.aoData || !handle || busy || background || document.hidden || status === "REVOKED") return;
 		if (status === "OFFLINE" || status === "ONLINE" && !generation) {
-			if (malformed || failure?.unsupported || failure?.failure === "LIMIT" || failure?.failure === "IDENTITY" || failure?.status === 421) return;
+			if (retryBlocked) return;
 			const timer = setTimeout(() => {
 				if (!document.hidden) callbacks.current.reconnect();
 			}, computeSseRetryDelayMs(++retries.current));
@@ -63,7 +64,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		current.current = connection;
 		setClient(connection);
 		return () => connection.close();
-	}, [generation, status, handle, busy, failure, malformed, background]);
+	}, [generation, status, handle, busy, failure, retryBlocked, background]);
 
 	useEffect(() => {
 		function hide() { setBackground(true); pause(); }
@@ -94,7 +95,7 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 		(!writable || active?.signal !== snapshot?.signal);
 	return {
 		pause, client: snapshot && snapshot.signal !== active?.signal ? undefined : active,
-		writable, checking, failure: connectionFailure(failure),
+		writable, checking, retryBlocked, failure: connectionFailure(failure),
 		accessLost: failure?.status === 401 || failure?.status === 403 || failure?.failure === "STORAGE",
 		data: snapshot?.data, offline: status === "OFFLINE" || !!snapshot?.loss,
 		warning: snapshot?.loss instanceof HostError ? connectionFailure(snapshot.loss)?.warning : undefined,

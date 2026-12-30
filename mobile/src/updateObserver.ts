@@ -2,12 +2,12 @@ import {
 	canForce, interruptedInstalled, matchesTarget, validUpdate, type UpdateStatus,
 } from "../../frontend/src/api/daemon-updates";
 import { HostError, type PairedClient, type UpdateDecision, type WriteGuard } from "./client";
-import type { Host } from "./hosts";
+import { messages, type Host } from "./hosts";
 
 type Force = Extract<UpdateDecision, { action: "force" }>;
 type Attempt = { decision: Force; selection: UpdateStatus };
-type Target = { tag: string; requestId?: string; finishedAt: number; requested?: boolean };
-type Problem = "offline" | "identity" | "access" | "unsupported" | "unavailable" | "invalid";
+type Target = { tag: string; requestId: string; finishedAt: number };
+type Problem = "offline" | "identity" | "access" | "unsupported" | "unavailable" | "invalid" | { reconnectError: string };
 type Feedback = "changed" | "unconfirmed" | "retry" | "verified" | "unverified" | "checkFailed";
 export interface UpdateView {
 	status?: UpdateStatus;
@@ -45,6 +45,15 @@ function problem(error: unknown): Problem {
 		if (error.failure === "OFFLINE") return "offline";
 	}
 	return "unavailable";
+}
+
+function disconnected(status: Host["status"], retryBlocked: boolean): Problem {
+	if (status === "IDENTITY") return "identity";
+	if (status === "REVOKED" || status === "DENIED") return "access";
+	if (status === "INCOMPATIBLE") return "unsupported";
+	if (status !== "ONLINE" && status !== "OFFLINE") return { reconnectError: messages[status] };
+	if (retryBlocked) return { reconnectError: "Check the host connection and daemon version before retrying." };
+	return "offline";
 }
 
 // Pending, deferred and preparing can all describe the same transaction.
@@ -101,13 +110,12 @@ export class UpdateObserver {
 			...(this.attempt && { feedback: "unconfirmed" }) });
 	}
 
-	bind(client: PairedClient | undefined, status: Host["status"]) {
+	bind(client: PairedClient | undefined, status: Host["status"], retryBlocked = false) {
 		const sync = () => {
 			this.stop();
 			this.client = client?.scope.handle === this.handle && client.writable && status === "ONLINE" ? client : undefined;
 			if (!this.client) {
-				this.fail(status === "IDENTITY" ? "identity" : status === "REVOKED" || status === "DENIED" ? "access" :
-					status === "INCOMPATIBLE" ? "unsupported" : "offline");
+				this.fail(disconnected(status, retryBlocked));
 			} else {
 				this.publish({ fresh: false, sending: undefined, review: undefined });
 				if (this.visible || this.view.opener) void this.load();
@@ -192,7 +200,7 @@ export class UpdateObserver {
 		if (this.attempt) {
 			const { selection, decision: force } = this.attempt;
 			if (status.requestId === force.requestId) {
-				this.target = { tag: force.offeredTag, requestId: force.requestId, finishedAt: selection.finishedAt, requested: true };
+				this.target = { tag: force.offeredTag, requestId: force.requestId, finishedAt: selection.finishedAt };
 				this.attempt = undefined;
 				next = undefined;
 			} else if (sameSelection(selection, status)) {
@@ -205,12 +213,10 @@ export class UpdateObserver {
 		}
 		let expected = this.view.expected;
 		if (status.phase !== "idle") {
-			// Independent auto-update work can start during discovery. Once our
-			// decision is acknowledged, never substitute a later host target.
-			if (!this.target?.requested) {
-				this.target = { tag: status.offeredTag, requestId: status.requestId, finishedAt: status.finishedAt };
-			}
-			expected = this.target.tag;
+			// Show independent host activity, but only a matching phone decision
+			// above can establish a target for verification.
+			expected = this.target?.tag ?? status.offeredTag;
+			if (next === "verified" || next === "unverified") next = undefined;
 		} else if (this.target) {
 			const { tag, requestId, finishedAt } = this.target;
 			expected = tag;
