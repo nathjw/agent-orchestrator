@@ -1232,6 +1232,14 @@ it("keeps just automation for an empty roster until a reviewer is required", asy
 	expect(button("Save draft")).toBeDisabled();
 });
 
+it("shows the lead review instruction without inventing slots for an empty roster", async () => {
+	const item = { ...draft, settings: { ...draft.settings, taskType: "implementation", reviewer: { harness: "" }, autoMerge: true } };
+	await editQueue(item, { workersRequestReview: true });
+	const overview = button(/^Reviewers/);
+	expect(overview).toHaveAccessibleName(/Auto Review off · Auto Merge on · Lead instructed to request PR reviews$/);
+	expect(overview).not.toHaveTextContent(/Primary|Supporting|Not configured/);
+});
+
 it("keeps model labels scoped to the reviewer harness after closing its picker", async () => {
 	const item = { ...draft, settings: { ...draft.settings, autoReview: true,
 		reviewer: { harness: "claude-code", agentConfig: { model: "ridge" } } } };

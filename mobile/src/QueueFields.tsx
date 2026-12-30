@@ -187,7 +187,7 @@ function ReviewerSummary({ form, options, models }: {
 	const sources = reviewerSources(form);
 	return <>
 		Auto Review {autoReview ? "on" : "off"} · Auto Merge {!planning && q.autoMerge ? "on" : "off"}
-		{configured && active && !autoReview && " · Lead instructed to request PR reviews"}
+		{active && !autoReview && " · Lead instructed to request PR reviews"}
 		{(autoReview || configured) && <span className="reviewer-summary">
 			{reviewers.map((reviewer, i) => {
 				const { harness } = reviewer;
