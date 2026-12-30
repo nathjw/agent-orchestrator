@@ -7279,6 +7279,8 @@ export interface components {
             mimeType: string;
             name: string;
             opening?: boolean;
+            /** @description One-based attachment position of an extracted inline image, including staged files and excluding excerpts. */
+            ordinal?: number;
             projectId: string;
             token?: string;
         };

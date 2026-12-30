@@ -171,6 +171,59 @@ func TestMobilePromptImages(t *testing.T) {
 	require.Len(t, native.Content, 2)
 	require.Equal(t, "keep", native.Content[1].FileReference.Comment)
 	require.Equal(t, png+"C", request(image(native.PromptFiles[0].Token), "", 200))
+	for _, tc := range []struct {
+		name, layout string
+		ordinals     []int
+		staged       bool
+	}{
+		{"alternating", "DIDI", []int{2, 4}, false},
+		{"adjacent", "DIID", []int{2, 3}, false},
+		{"broken between images", "DIBI", []int{2, 4}, false},
+		{"staged then inline", "DI", []int{3}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := []map[string]string{{"type": "text", "text": "Context"}, {"type": "excerpt", "text": "Quote"}}
+			var bodies []string
+			for i, part := range tc.layout {
+				block := map[string]string{"type": "file", "name": "Notes.txt"}
+				if part != 'D' {
+					data := "broken"
+					if part == 'I' {
+						data = fmt.Sprintf("%s%d", png, i)
+						bodies = append(bodies, data)
+					}
+					block = map[string]string{"type": "image", "name": "Map.png", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString([]byte(data))}
+				}
+				blocks = append(blocks, block)
+			}
+			raw, err := json.Marshal(blocks)
+			require.NoError(t, err)
+			m := msg
+			if !tc.staged {
+				m.Text = ""
+			}
+			m.DeliveryContentJSON = string(raw)
+			chat.snapshot.Messages[0] = m
+			old := read("").Messages[0]
+			require.Empty(t, old.PromptFiles)
+			require.Len(t, old.Content, len(tc.layout)+1)
+			row := page().Messages[0]
+			require.Len(t, row.Content, len(old.Content)-len(bodies))
+			require.Equal(t, "Quote", row.Content[0].Text)
+			files := row.PromptFiles
+			if tc.staged {
+				require.NotEmpty(t, files)
+				require.Zero(t, files[0].Ordinal)
+				files = files[1:]
+			}
+			require.Len(t, files, len(tc.ordinals))
+			for i, file := range files {
+				require.Equal(t, tc.ordinals[i], file.Ordinal)
+				require.Equal(t, "Map.png", file.Name)
+				require.Equal(t, bodies[i], request(image(file.Token), "", 200))
+			}
+		})
+	}
 	chat.snapshot.Messages[0] = msg
 	owner.ID = "other"
 	chat.snapshot.SessionID, chat.snapshot.Conversation.SessionID = owner.ID, owner.ID

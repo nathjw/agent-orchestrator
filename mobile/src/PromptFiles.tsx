@@ -1,5 +1,5 @@
 import { ChevronRight, ImageOff, Images, Paperclip } from "lucide-react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactElement } from "react";
 import { withAttachmentReferences } from "../../frontend/src/renderer/components/chat/messageAttachments";
 import { FileIcon } from "./ActionRow";
 import { HostError, rasterUrl, type PairedClient, type PromptImage, type Session } from "./client";
@@ -82,40 +82,72 @@ function Thumbnail({ gallery, request, label, position }: {
 	</button>;
 }
 
-export function PromptFiles({ content, files = [], gallery, sequence = 0 }: {
-	content: Message["content"]; files?: Message["promptFiles"]; gallery?: Gallery; sequence?: number;
+// Extracted inline images have positions among the non-quote attachments.
+// With older hosts only the order within each list is known. Keep the
+// projected list first in that case, without matching names or paths.
+export function promptAttachments(content: Message["content"], files: Message["promptFiles"] = []) {
+	const parts = content?.filter(part => part.type !== "excerpt").map(file => ({ file, projected: false as const })) ?? [];
+	const projected = files.map(file => ({ file, projected: true as const }));
+	const ordered: (typeof projected[number] | typeof parts[number])[] = [];
+	let next = 0;
+	for (const entry of projected) {
+		const ordinal = entry.file.ordinal ?? ordered.length + 1;
+		const gap = ordinal - ordered.length - 1;
+		if (!Number.isSafeInteger(ordinal) || gap < 0 || next + gap > parts.length) return [...projected, ...parts];
+		while (ordered.length < ordinal - 1) ordered.push(parts[next++]);
+		ordered.push(entry);
+	}
+	return ordered.concat(parts.slice(next));
+}
+
+export function PromptFiles({ content, files = [], gallery, sequence = 0, pending }: {
+	content: Message["content"]; files?: Message["promptFiles"]; gallery?: Gallery; sequence?: number; pending?: boolean;
 }) {
-	const other = content?.filter(part => part.type !== "excerpt") ?? [];
-	const count = files.length + other.length;
-	const images = files.every(file => file.mimeType.startsWith("image/")) &&
-		other.every(file => file.type === "image" || file.mimeType?.startsWith("image/"));
-	const tiles = [], rows = [];
-	for (const [i, file] of files.entries()) {
-		const request = gallery && imageRequest(file, sequence, gallery.row);
-		if (request && gallery) {
-			const label = file.opening || file.name.length > 16 || /^attachment-/i.test(file.name) ? "#" + (i + 1) : file.name;
-			tiles.push(<Thumbnail key={request.token} gallery={gallery} request={request} label={label} position={i + 1 + " of " + count} />);
+	const attachments = promptAttachments(content, files);
+	const count = attachments.length;
+	const images = attachments.every(({ file, projected }) => (!projected && file.type === "image") || file.mimeType?.startsWith("image/"));
+	const numbered = !images && count > 1;
+	const rows: ReactElement[] = [];
+	let tiles: ReactElement[] = [];
+	function flushGallery() {
+		if (!tiles.length) return;
+		rows.push(<div key={"gallery-" + tiles[0].key} className="prompt-gallery"
+			style={{ gridTemplateColumns: "repeat(" + Math.min(4, tiles.length) + ", minmax(0, 1fr))" }}>{tiles}</div>);
+		tiles = [];
+	}
+	for (const [i, { file, projected }] of attachments.entries()) {
+		const position = i + 1 + " of " + count;
+		const ordinal = "#" + (i + 1);
+		const request = gallery && projected && imageRequest(file, sequence, gallery.row);
+		if (projected && request && gallery) {
+			const short = !file.opening && request.name.length <= 16 && !/^attachment-/i.test(request.name);
+			const label = short ? (numbered ? ordinal + " " : "") + request.name : ordinal;
+			tiles.push(<Thumbnail key={request.token} gallery={gallery} request={request} label={label} position={position} />);
+			continue;
+		}
+		flushGallery();
+		const number = numbered && <span className="prompt-ordinal" aria-hidden="true">{ordinal} </span>;
+		if (!projected) {
+			rows.push(<small key={i}>
+				<span className="sr-only">{position} · </span>{number}
+				<bdi>{file.fileReference?.path || file.name || file.mimeType || file.type}</bdi>
+				{file.uri && !file.uri.startsWith("data:") && !file.uri.startsWith(".ao/attachments/") && file.uri !== file.name && <bdi> · {file.uri}</bdi>}
+				{file.fileReference?.comment && " · " + file.fileReference.comment}
+				{!pending && (file.type === "image" || file.mimeType?.startsWith("image/")) && " · Preview unavailable"}
+			</small>);
 		} else rows.push(<details key={i} className="prompt-file">
-			<summary><FileIcon path={file.name} /><bdi>{file.name}</bdi><ChevronRight /></summary>
+			<summary><FileIcon path={file.name} />{number}<bdi>{file.name}</bdi><span className="sr-only"> · {position}</span><ChevronRight /></summary>
 			<small>{file.mimeType} · {sizeLabel(file.bytes)} · {file.bytes > 16 * 1048576 ? "Too large to preview here." : "Preview unavailable. Check Desktop."}</small>
 		</details>);
 	}
+	flushGallery();
 	return <>
 		{content?.map((part, i) => part.type === "excerpt" && <blockquote key={i}>
 			{part.text}{part.comment && <small>{part.comment}</small>}
 		</blockquote>)}
-		{!!count && <details className="prompt-files" open={!!files.length}>
+		{!!count && <details className="prompt-files" open={pending || !!files.length}>
 			<summary>{images ? <Images /> : <Paperclip />}{count} {images ? "image" : "attachment"}{count !== 1 && "s"}<ChevronRight /></summary>
-			<div className="prompt-set">
-				{!!tiles.length && <div className="prompt-gallery" style={{ gridTemplateColumns: "repeat(" + Math.min(4, tiles.length) + ", minmax(0, 1fr))" }}>{tiles}</div>}
-				{rows}
-				{other.map((file, i) => <small key={i}>
-					<bdi>{file.fileReference?.path || file.name || file.mimeType || file.type}</bdi>
-					{file.uri && !file.uri.startsWith("data:") && !file.uri.startsWith(".ao/attachments/") && file.uri !== file.name && <bdi> · {file.uri}</bdi>}
-					{file.fileReference?.comment && " · " + file.fileReference.comment}
-					{(file.type === "image" || file.mimeType?.startsWith("image/")) && " · Preview unavailable"}
-				</small>)}
-			</div>
+			<div className={numbered ? "prompt-set mixed" : "prompt-set"}>{rows}</div>
 		</details>}
 	</>;
 }

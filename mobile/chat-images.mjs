@@ -22,6 +22,15 @@ export function imageHost(before) {
 		})) : undefined,
 	});
 	const context = "Keep the writing area clear on both displays and preserve drafts while settings are open. Use the attached examples for the screen layout.";
+	const [brief, left, right, notes] = files(4);
+	Object.assign(brief, { name: "Brief.md", mimeType: "text/markdown", token: undefined });
+	Object.assign(notes, { name: "Notes.txt", mimeType: "text/plain", token: undefined });
+	left.name = right.name = "Screen.png";
+	const mixed = (sequence, promptFiles, content) => ({
+		...m(sequence, "Check the brief first, then compare the two screens with the notes.", promptFiles),
+		promptFiles: promptFiles.map(file => ({ ...file, opening: true })), content,
+	});
+	const documents = [brief, notes].map(({ name, mimeType }) => ({ type: "file", name, mimeType }));
 	const messages = [
 		m(1, "Check the initial screen.", files(1)),
 		m(2, "Review all examples.", files(60)),
@@ -33,7 +42,13 @@ export function imageHost(before) {
 		m(8, "• Remove the separate Manage lanes screen.  \n• Add Add lane to the Work queue menu.  \n• Keep editing and other lane actions in each lane’s menu.\n\nI’ll wait for the remaining feedback."),
 		m(9, "Task and work item confirmation screens  \n• Use icons to make each confirmation visually appealing and easy to read.", files(3)),
 		m(10, "I’ll wait for the rest of your feedback."),
-		m(11, "Later notes\n\n".repeat(22)),
+		m(11, "Later notes\n\n".repeat(22) + "I checked the new task list and the reviewer settings on both displays."),
+		mixed(12, [brief, left, right, notes]),
+		m(13, "I’ll check the cover and unfolded views against the same brief."),
+		mixed(14, [{ ...left, ordinal: 2 }, { ...right, ordinal: 4 }], documents),
+		mixed(15, [brief, left, { ...right, token: undefined }, notes]),
+		mixed(16, [brief, left], [documents[1]]),
+		m(17, "End notes\n\n".repeat(24)),
 	];
 	window.imageReads = [];
 	window.imageReply = (op, args) => {
@@ -44,6 +59,7 @@ export function imageHost(before) {
 		if (args.sessionId !== "river-200" || !file || args.identity !== file.identity || args.name !== file.name || args.path) throw Error("Wrong image");
 		const src = "https://appassets.androidplatform.net/preview/" + crypto.randomUUID();
 		window.imageReads.push({ ...args, src });
+		if (args.sequence === 15 && args.thumbnail) return { kind: "image", src: "" };
 		return { kind: "image", pages: 1, src, frameOnly: false };
 	};
 }
@@ -114,6 +130,10 @@ export async function checkImages({ page, button, back, capture, before }) {
 			const summary = row.locator(".prompt-files > summary");
 			await summary.focus();
 			await page.keyboard.press("Tab");
+			if (id === 4) {
+				assert.ok(await row.locator(".prompt-file summary").evaluate(el => el === document.activeElement));
+				await page.keyboard.press("Tab");
+			}
 			assert.ok(await tiles.first().evaluate(el => el === document.activeElement));
 			await tap.tap();
 			await button("Expand image").waitFor();
@@ -150,8 +170,69 @@ export async function checkImages({ page, button, back, capture, before }) {
 			await summary.click();
 		}
 	}
+	if (!before) assert.ok((await reads()).every(r => r.sequence === 4 || r.sequence === 9));
+	await editor.fill("");
+	await editor.blur();
+	for (const [width, height] of [[351, 758], [692, 716]]) {
+		await page.setViewportSize({ width, height });
+		for (const [theme, size] of [["dark", 16], ["light", 16], ["light", 22]]) {
+			await page.evaluate(([theme, size]) => {
+				document.documentElement.dataset.theme = theme;
+				document.documentElement.style.fontSize = size + "px";
+			}, [theme, size]);
+			assert.equal(await page.locator("html").getAttribute("data-density"), "compact");
+			for (const [id, names, groups] of [
+				[12, ["Brief.md", "Screen.png", "Screen.png", "Notes.txt"], [2]],
+				[14, ["Brief.md", "Screen.png", "Notes.txt", "Screen.png"], [1, 1]],
+				[15, ["Brief.md", "Screen.png", "Screen.png", "Notes.txt"], [1]],
+				[16, ["Brief.md", "Screen.png", "Notes.txt"], [1]],
+			]) {
+				if (id !== 12 && theme !== "dark") continue;
+				const row = pane.locator("[data-anchor=img" + id + "]");
+				await row.evaluate(el => el.scrollIntoView({ block: "center" }));
+				await settle(page);
+				const tiles = row.locator(".prompt-tile");
+				if (id === 15) await row.getByRole("button", { name: /2 of 4 · Thumbnail unavailable/ }).waitFor();
+				else {
+					await tiles.last().locator("img").waitFor();
+					await tiles.evaluateAll(nodes => Promise.all(nodes.map(n => n.querySelector("img").decode())));
+				}
+				const scenario = { 12: "mixed", 14: "alternating", 15: "unavailable", 16: "legacy" }[id];
+				await capture(scenario + "-" + width + "-" + theme + "-" + size + (before ? "-before" : "-after"));
+				if (before) continue;
+				const set = row.locator(".prompt-set");
+				assert.ok(await set.evaluate(el => el.scrollWidth <= el.clientWidth));
+				if (id === 12) assert.ok(await set.evaluate(el => el.scrollHeight <= el.clientHeight), "Mixed files fit the bounded gallery");
+				assert.deepEqual(await set.locator(".prompt-gallery").evaluateAll(nodes => nodes.map(n => n.childElementCount)), groups);
+				const items = set.locator(".prompt-file summary, .prompt-tile, :scope > small");
+				assert.deepEqual(await items.locator("bdi").allTextContents(), names.map((name, i) =>
+					name === "Screen.png" && !(id === 15 && i === 2) ? "#" + (i + 1) : name));
+				const tree = await set.ariaSnapshot();
+				assert.deepEqual(tree.match(/\d+ of \d+/g), names.map((_, i) => i + 1 + " of " + names.length), tree);
+				const boxes = await items.evaluateAll(nodes => nodes.map(n => {
+					const { x, y, width, height } = n.getBoundingClientRect();
+					return { x, y, width, height, control: !n.matches("small") };
+				}));
+				for (const [i, rect] of boxes.entries()) {
+					if (rect.control) assert.ok(rect.width >= 48 && rect.height >= 48);
+					if (i) assert.ok(rect.y > boxes[i - 1].y || rect.y === boxes[i - 1].y && rect.x > boxes[i - 1].x);
+					assert.ok((await items.nth(i).innerText()).includes("#" + (i + 1)));
+				}
+				if (theme !== "dark") continue;
+				for (const [i, tile] of (await tiles.all()).entries()) {
+					await tile.tap();
+					await button("Expand image").waitFor();
+					const original = (await reads()).filter(r => !r.thumbnail).at(-1);
+					assert.equal(original.token, String(401 + i).padStart(64, "0"));
+					assert.equal(original.sequence, id);
+					await back();
+					await settle(page);
+					assert.ok(await tile.evaluate(el => document.activeElement === el));
+				}
+			}
+		}
+	}
 	if (before) return;
-	assert.ok((await reads()).every(r => r.sequence === 4 || r.sequence === 9));
 	await page.evaluate(() => {
 		document.documentElement.dataset.theme = "light";
 		document.documentElement.style.fontSize = "22px";

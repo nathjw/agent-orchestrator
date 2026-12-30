@@ -22430,6 +22430,11 @@ components:
           type: string
         opening:
           type: boolean
+        ordinal:
+          description: One-based attachment position of an extracted inline image,
+            including staged files and excluding excerpts.
+          minimum: 1
+          type: integer
         projectId:
           type: string
         token:
