@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Bot, ChevronDown, CodeXml, Gauge, GitMerge, ListTree, ShieldCheck, UserCheck, type LucideIcon } from "lucide-react";
 import type { components } from "../../frontend/src/api/schema";
 import { getAgentIdentity } from "../../packages/product-ui/src/agents";
@@ -40,13 +40,17 @@ export function ExecutionFacts({ children, autoReview, autoMerge }: {
 	</div>;
 }
 
-export function Disclosure({ children, open, toggle, technical, anchor }: {
-	children: ReactNode; open: boolean; toggle: (button: HTMLButtonElement) => void; technical?: boolean; anchor?: string;
+export function Disclosure({ children, open, toggle, technical, anchor, scrollOnOpen }: {
+	children: ReactNode; open: boolean; toggle: (button: HTMLButtonElement) => void; technical?: boolean; anchor?: string; scrollOnOpen?: boolean;
 }) {
 	const id = useId();
+	const trigger = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		if (open && scrollOnOpen) trigger.current?.scrollIntoView?.({ block: "start" });
+	}, [open, scrollOnOpen]);
 	const Icon = technical ? CodeXml : ListTree;
 	return <div className="execution-details">
-		<button data-anchor={anchor} aria-controls={id} aria-expanded={open} onClick={event => toggle(event.currentTarget)}>
+		<button ref={trigger} data-anchor={anchor} aria-controls={id} aria-expanded={open} onClick={event => toggle(event.currentTarget)}>
 			<Icon aria-hidden />{technical ? "Technical details" : "Execution details"}<ChevronDown aria-hidden />
 		</button>
 		<div id={id} hidden={!open}>{children}</div>
@@ -57,14 +61,19 @@ export function roleLabel(harness?: string, config?: Schema["AgentConfig"], curr
 	if (!harness) return "Not configured";
 	const model = current?.model || config?.model;
 	const effort = current?.effort || config?.effort;
+	// An empty role configuration defers to the provider. A missing historical
+	// configuration gives no evidence of what was selected.
 	const inherited = config && !config.mode;
-	return join(agentName(harness), config?.mode, model || (inherited ? "Provider default" : "Model unavailable"),
-		effort ? effort === "xhigh" ? "Extra high" : capitalise(effort) : inherited ? "Default effort" : "Effort unavailable");
+	const modelLabel = model === "default" ? "Provider default" : model || (inherited ? "Provider default" : "Model unavailable");
+	const effortLabel = effort === "xhigh" ? "Extra high" : effort === "default" ? "Default effort" :
+		effort ? capitalise(effort) : inherited ? "Default effort" : "Effort unavailable";
+	return join(agentName(harness), config?.mode, modelLabel, effortLabel);
 }
 
 export function AgentFacts({ agents }: { agents?: Schema["AgentPreset"][] }) {
 	return agents?.map(a => <Fact key={a.name} name={"Agent · " + a.name} icon={Bot}
-		note={join("On demand", rolePolicy(a.harness, a.agentConfig?.permissions).summary, a.useMemories && "Memories requested")}>
+		note={join("On demand", a.agentConfig?.permissions ? rolePolicy(a.harness, a.agentConfig.permissions).summary : "Policy unavailable",
+			a.useMemories && "Memories requested")}>
 		{roleLabel(a.harness, a.agentConfig)}
 	</Fact>);
 }

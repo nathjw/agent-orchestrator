@@ -841,6 +841,7 @@ it.each([true, false])("shows the manual review instruction only when effective 
 	fireEvent.click(button("Review & start"));
 	await screen.findByText("Start when you confirm");
 	expect(!!screen.queryByText("Request PR reviews")).toBe(!enabled);
+	expect(within(document.querySelector<HTMLElement>(".execution-facts")!).getByText("Primary reviewer")).toBeVisible();
 });
 
 it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...policy }))))(
@@ -866,6 +867,7 @@ it.each([false, true].flatMap(project => policies.map(policy => ({ project, ...p
 		fireEvent.click(button("Review & start"));
 		const review = await screen.findByRole("dialog", { name: "Start this task?" });
 		await waitFor(() => expect(review).toHaveTextContent("Auto Review" + (effective ? "On" : "Off") + "Auto Merge" + (autoMerge ? "On" : "Off")));
+		expect(!!within(review).queryByText("Primary reviewer", { selector: ".execution-facts dt" })).toBe(effective);
 		expect(review).toHaveTextContent("need your request or a project rule");
 		expect(review).toHaveTextContent(autoMerge ? "The host can merge when required checks pass." : "Auto Merge is off.");
 		expect(review).not.toHaveTextContent(/eligible|Prerequisites|Mark pending/);
@@ -1299,4 +1301,17 @@ it("reviews each ordered current slot, keeps permissions and memory local, and s
 		expectedApprovalMode: "auto", expectedLaunchKey: state.defaults.key, useMemories: false, accountId: "a",
 		workflowRef: "lab.design@2", workflowReaderKey: state.readerKey, workflowPanelKey: "panel", workflowPublisher: state.publisher,
 	});
+});
+
+it("preserves the exact reviewer blocker in the details without enabling a start", async () => {
+	const { view, state, writes } = fixture();
+	const blocker = "Review account cannot use the selected model.";
+	Object.assign(state.panel, { rows: [{ action: "Change", blocker }] });
+	render(view);
+	await openReview(true);
+	await screen.findByText(/Only a matching panel/);
+	expect(button("Start task")).toBeDisabled();
+	fireEvent.click(button("Execution details"));
+	expect(screen.getByText(blocker)).toBeVisible();
+	expect(writes()).toEqual([]);
 });

@@ -33,7 +33,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 }) {
 	const queue = useQueue()!;
 	const group = queue.state?.lanes.find(g => g.lane.id === item.laneId);
-	const lane = group?.lane.name || (item.state === "completed" ? "History" : item.laneId);
+	const lane = group?.lane.name || (item.state === "completed" ? "History" : "Unavailable");
 	const byId = useMemo(() => new Map(queue.view?.items.map(i => [i.id, i])), [queue.view]);
 	// Only the matching queue summary knows whether follow-up cleanup is still outstanding.
 	const summary = byId.get(item.id);
@@ -144,7 +144,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 			{row && <small>Lead · <TaskStatus row={row} />{row.taskOperationId && " · Operation pending"}</small>}
 			{item.state === "in_progress" && row?.mode === "chat" && !lead.error &&
 				<p>These are the saved settings. Open Lead to change approval policy in an eligible conversation. Live reviewer policies are fixed.</p>}
-			<Settings item={item} lane={group?.lane.name} scope={scope} />
+			<Settings item={item} lane={lane} scope={scope} />
 			<ArtifactLinks text={item.prompt} handle={handle} open={open} />
 		</Disclosure>
 		{source && <Sheet title="Brief source" subtitle={lane + " · Revision " + item.revision} close={() => show(false)}>
@@ -156,7 +156,7 @@ export function ItemInfo({ item, nav, remove, scope, stale, review, preview, han
 	</>;
 }
 
-function Settings({ item, lane, scope }: { item: Item; lane?: string; scope: Scope }) {
+function Settings({ item, lane, scope }: { item: Item; lane: string; scope: Scope }) {
 	const s = item.settings;
 	const [technical, show] = useView(scope, "technical", false);
 	const clock = useLocalClock();
@@ -166,11 +166,12 @@ function Settings({ item, lane, scope }: { item: Item; lane?: string; scope: Sco
 	const policy = lead?.agent && lead.agentConfig?.permissions ? rolePolicy(lead.agent, lead.agentConfig.permissions).summary : "Unavailable";
 	function timestamp(value: string) {
 		const date = new Date(value);
-		return <time dateTime={value}>{Number.isFinite(date.getTime()) ? join(clock.date.format(date), clock.clock.format(date)) : value}</time>;
+		if (!Number.isFinite(date.getTime())) return value;
+		return <time dateTime={value}>{join(clock.date.format(date), clock.clock.format(date))}<small>{value}</small></time>;
 	}
 	return <>
-		<ExecutionFacts autoReview={s && !planning && s.autoReview} autoMerge={!planning && s?.autoMerge}>
-			<Fact name="Lane" icon={ListOrdered}>{lane || (item.state === "completed" ? "History" : "Unavailable")} · Revision {item.revision}</Fact>
+		<ExecutionFacts autoReview={planning ? false : s?.autoReview} autoMerge={!planning && s?.autoMerge}>
+			<Fact name="Lane" icon={ListOrdered}>{lane} · Revision {item.revision}</Fact>
 			{item.category && <Fact name="Category" icon={Tag}>{capitalise(item.category)}</Fact>}
 			{s ? <>
 				<Fact name="Workflow" icon={Workflow}>{join(workflow === implementationRef ? "Implementation v1 · Default" :

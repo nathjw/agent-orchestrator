@@ -80,6 +80,7 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 			assert.equal((await saved.innerText()).split("lab-101").length, 2);
 		}
 		await shot("technical");
+		const technicalTop = !before && (await button("Technical details").boundingBox()).y;
 		await button("More").tap();
 		await button("Review").tap();
 		await approve.getByLabel("Brief to send").waitFor();
@@ -103,12 +104,19 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 		}
 		await shot("details");
 		if (!before) {
+			await approve.getByText("Workflow action IDs").evaluate(el => el.scrollIntoView({ block: "end" }));
+			await shot("references");
 			await details.tap();
 			await settle(page);
 			assert.equal(await body.evaluate(el => el.scrollTop), top);
 			await button("Cancel").tap();
 			assert.equal(await brief.inputValue(), "Check route labels.");
 			assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
+			await back();
+			await page.getByRole("dialog", { name: "Edit work item" }).waitFor({ state: "detached" });
+			await settle(page);
+			assert.equal(await button("Technical details").getAttribute("aria-expanded"), "true");
+			assert.ok(Math.abs((await button("Technical details").boundingBox()).y - technicalTop) < 2);
 		}
 		await load();
 		await button("New task").tap();
@@ -161,7 +169,11 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 	assert.match(await pending.innerText(), /Previous item error · Implementation workflow approval required/);
 	assert.deepEqual(await pending.locator(".review-automation dd").allTextContents(), ["Off", "On"]);
 	await checkButtons(pending);
+	assert.doesNotMatch(await pending.innerText(), /Primary reviewer/);
 	await capture("pending-update");
+	await details.tap();
+	assert.match(await pending.innerText(), /Primary reviewer\s*Codex · atlas · High\s*Inactive · Auto · Memories requested/);
+	assert.equal(await page.evaluate(() => window.editorLab.writes.length), 0);
 	await back();
 
 	await load();
@@ -236,6 +248,12 @@ export async function checkWorkReview({ page, button, before, capture, back, met
 	await settle(page);
 	await checkButtons(start);
 	await capture("light-compact-consent");
+	await page.setViewportSize({ width: 320, height: 758 });
+	const support = start.locator(".execution-facts").getByText("Supporting reviewer 1");
+	await support.evaluate(el => el.scrollIntoView({ block: "center" }));
+	await settle(page);
+	await checkButtons(start);
+	await capture("large-reviewers");
 	await page.setViewportSize({ width: 320, height: 275 });
 	await details.click();
 	await checkButtons(start);

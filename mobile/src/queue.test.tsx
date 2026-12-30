@@ -1396,7 +1396,10 @@ it.each([true, false])("reads execution facts only from the saved item, includin
 	expect(detail.getByText(saved.laneId)).toBeVisible();
 	expect(detail.getByText(draft ? "lab-1" : "lab-1 · lab-2")).toBeVisible();
 	expect(detail.getByText("field-group")).toBeVisible();
-	if (!draft) expect(detail.getByText("Finished")).toBeVisible();
+	if (!draft) {
+		expect(detail.getByText("Finished")).toBeVisible();
+		expect(detail.getByText("2026-08-02T04:00:00Z")).toBeVisible();
+	}
 	fireEvent.click(execution);
 	expect(detail.getByText(id)).not.toBeVisible();
 	fireEvent.click(execution);

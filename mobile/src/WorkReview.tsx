@@ -48,14 +48,13 @@ function ReviewBrief({ prompt }: { prompt: string }) {
 function ExecutionDetails({ children }: { children: ReactNode }) {
 	const anchor = useRef(0);
 	const [open, setOpen] = useState(false);
-	return <Disclosure open={open} toggle={button => {
+	return <Disclosure open={open} scrollOnOpen toggle={button => {
 		const body = button.closest(".sheet-body");
 		if (body) {
 			if (open) body.scrollTop = anchor.current;
 			else anchor.current = body.scrollTop;
 		}
 		setOpen(!open);
-		if (!open) requestAnimationFrame(() => button.scrollIntoView?.({ block: "start" }));
 	}}>
 		<dl className="review-facts">{children}</dl>
 	</Disclosure>;
@@ -117,6 +116,7 @@ export function WorkSummary(props: ReviewProps) {
 	const active = !planning && (autoReview || !!defaults.workersRequestReview);
 	const reviewers = saved ? [saved.reviewer, ...saved.additionalReviewers ?? []] : defaults.reviewers;
 	const panel = preview?.panel;
+	const warnings = new Set([panel?.blocker, panel?.currentIssue, ...panel?.rows?.map(row => row.blocker) ?? []]);
 	return <section className="launch-summary">
 		<div className="review-intro">
 			<div className="review-target"><Server aria-hidden /><span>{host.label} / {project}{lane && " · " + lane}</span></div>
@@ -150,12 +150,15 @@ export function WorkSummary(props: ReviewProps) {
 		</ExecutionFacts>
 		<ExecutionDetails>
 			<Fact name="Workflow" icon={Workflow} note={<>
-				{workflow && join(purpose(workflow), requirements(workflow))}
-				{preview?.maxTurns != null && <div>Up to {preview.maxTurns} initial agent {preview.maxTurns === 1 ? "turn" : "turns"}. Later events can add work.</div>}
+				{workflow && <>{purpose(workflow)} {requirements(workflow)}</>}
+				{preview?.maxTurns != null && <span className="review-turns">Up to {preview.maxTurns} initial agent {preview.maxTurns === 1 ? "turn" : "turns"}. Later events can add work.</span>}
 			</>}>{workflow ? join(workflow.ref, "Revision " + workflow.revision) : workflowTitle}</Fact>
 			{!planning && <Fact name="Auto Review" icon={UserCheck}>{queue ? "Work item" : s.autoReview === undefined ? "Project default" : "Task override"}</Fact>}
 			<Fact name="Account" icon={CircleUserRound} stack>{join(lead, login, account?.email && account.id, !s.account && "Host default")}</Fact>
 			{(queue || active) && <ReviewerFacts reviewers={reviewers} active={active} panel={panel} agents={options.agents} />}
+			{[...warnings].map(warning => warning && <Fact key={warning} name="Review panel" icon={ShieldCheck} stack>
+				<span role="alert">{warning}</span>
+			</Fact>)}
 			<AgentFacts agents={saved?.taskAgents} />
 			{preview?.readers?.map((r, i) => <Fact key={i} name={r.role} icon={Bot} stack note={r.account}>
 				{join(agentName(r.harness), r.model, r.effort)}
