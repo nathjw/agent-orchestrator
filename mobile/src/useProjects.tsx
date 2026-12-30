@@ -71,14 +71,21 @@ export function useProjects(host: Host | undefined, busy: string, reconnect: () 
 			setBackground(false);
 			if (!document.hidden && !malformed) callbacks.current.reconnect();
 		}
+		function revocationFailed() {
+			pause();
+			cache(undefined);
+			callbacks.current.revoked(true);
+		}
 		function visibility() { if (document.hidden) hide(); else resume(); }
 		document.addEventListener("visibilitychange", visibility);
 		window.addEventListener("ao-background", hide);
 		window.addEventListener("ao-network", resume);
+		window.addEventListener("ao-revocation-storage-failure", revocationFailed);
 		return () => {
 			document.removeEventListener("visibilitychange", visibility);
 			window.removeEventListener("ao-background", hide);
 			window.removeEventListener("ao-network", resume);
+			window.removeEventListener("ao-revocation-storage-failure", revocationFailed);
 		};
 	}, [malformed]);
 

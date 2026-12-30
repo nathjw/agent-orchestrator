@@ -1,3 +1,4 @@
+import { DownloadProvider } from "./Download";
 import { Startup } from "./Startup";
 import { PlusIcon } from "../../packages/product-ui/src/icons";
 import { WorkspaceIcon } from "./WorkspaceIcon";
@@ -109,6 +110,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	});
 	const needsRefresh = useRef(true);
 	const pending = useRef<AbortController | null>(null);
+	const revocationPending = useRef(false);
 	const detail = useRef<HTMLElement>(null);
 	const list = useRef<HTMLElement>(null);
 	const { hosts, active } = snapshot;
@@ -150,7 +152,11 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 	}
 
 	async function execute(command: Command, refresh?: "refresh" | "revocationStorageFailure") {
-		if (pending.current && command.op !== "forget") return;
+		if (pending.current && command.op !== "forget") {
+			// A picker reconnect may already be reading the in-memory registry.
+			if (refresh === "revocationStorageFailure") revocationPending.current = true;
+			return;
+		}
 		feed.pause();
 		pending.current?.abort();
 		const handle = "handle" in command ? command.handle : undefined;
@@ -215,7 +221,14 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					"Connection interrupted. Reopen AO to check the saved pairing.");
 			}
 		} finally {
-			if (pending.current === controller) { pending.current = null; setBusy(""); }
+			if (pending.current === controller) {
+				pending.current = null;
+				setBusy("");
+				if (revocationPending.current && !controller.signal.aborted) {
+					revocationPending.current = false;
+					void run({ op: "hosts" }, "revocationStorageFailure");
+				}
+			}
 		}
 	}
 
@@ -444,6 +457,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 		{/* Keep the picker usable without binding a writable workspace to an unreadable pairing. */}
 		<Workspace guard={guard} handle={draftsUnavailable || selected?.status === "REVOKED" ? "" : active}
 			port={port} initial={snapshot.workspace} onOpenError={() => unavailable(true)}>
+			<DownloadProvider key={selected?.status === "REVOKED" ? "" : active} client={feed.client}>
 			{starting ? <Startup stage={feed.client ? "Loading projects…" : "Checking host…"} /> :
 			browse && displayed && feed.data ? <ProjectHome cold={firstHost.current === active} started={() => { firstHost.current = undefined; }} host={displayed} data={feed.data}
 				client={feed.client} checking={feed.checking} offline={feed.offline} manage={(source, restore) => {
@@ -464,6 +478,7 @@ export function HostScreen({ port, initial, view, coldLaunch }: Props) {
 					Your edits to the host name and address will be lost.
 				</Confirmation>}
 			</Frame>}
+			</DownloadProvider>
 		</Workspace>
 	</Connections.Provider>;
 }

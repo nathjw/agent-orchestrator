@@ -906,15 +906,20 @@ it("pins once on Download, keeps ownership through the chooser and retries the s
 	reply(sent[0].id, "SAVING");
 	expect(screen.getByRole("progressbar")).toHaveValue(42);
 	reply(sent[0].id, "ERROR");
+	expect(screen.getByText("Choose another location.")).toBeVisible();
 	const next = paired(() => { throw new Error("Must not resolve latest on Retry"); }).client;
 	rerender(view(next));
 	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 	expect(sent[1].source).toEqual(sent[0].source);
+	reply(sent[1].id, "INTERRUPTED");
+	expect(screen.getByText("Transfer interrupted. Try again.")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+	expect(sent[2].source).toEqual(sent[0].source);
 	reply(sent[0].id, "SAVED", "late.bin");
 	expect(screen.getByRole("status")).toHaveTextContent("Saving Design.bin");
 	vi.useFakeTimers();
 	try {
-		reply(sent[1].id, "SAVED", "Design (1).bin");
+		reply(sent[2].id, "SAVED", "Design (1).bin");
 		expect(screen.getByRole("status")).toHaveTextContent("Saved Design (1).bin");
 		act(() => vi.advanceTimersByTime(4000));
 		expect(screen.queryByRole("status")).toBeNull();

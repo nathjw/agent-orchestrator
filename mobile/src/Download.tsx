@@ -16,8 +16,14 @@ export type DownloadSource = Readonly<{
 	artifactId: string; path: string; fingerprint: string; size: number; version?: number;
 }>;
 
+export function canDownload(source: DownloadSource) {
+	return !!(source.handle && source.sessionId && source.createdAt && source.artifactId && source.path) &&
+		/^[a-f0-9]{64}$/.test(source.fingerprint) && Number.isSafeInteger(source.size) && source.size >= 0 &&
+		(source.version === undefined || Number.isSafeInteger(source.version) && source.version > 0);
+}
+
 type Notice = {
-	source: DownloadSource; state: "saving" | "saved" | "error" | "offline" | "stale";
+	source: DownloadSource; state: "saving" | "saved" | "error" | "interrupted" | "offline" | "stale";
 	progress?: number; name?: string;
 };
 const Downloads = createContext<((source: DownloadSource) => void) | undefined>(undefined);
@@ -26,7 +32,7 @@ let sequence = 0;
 export function Download({ source }: { source: DownloadSource }) {
 	const start = useContext(Downloads);
 	return <button type="button" className="ghost download" aria-label={"Download " + source.path}
-		disabled={!start} onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
+		disabled={!start || !canDownload(source)} onClick={() => start?.(source)}><DownloadIcon aria-hidden /></button>;
 }
 
 // Lives at pairing scope. A foreground client is needed to start, but its
@@ -60,8 +66,6 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 		});
 		show({ source, state: "saving" });
 		try {
-			if (!source.artifactId || !source.createdAt || !/^[a-f0-9]{64}$/.test(source.fingerprint))
-				return finish({ source, state: "stale" });
 			if (source.version === undefined) {
 				const { path, sessionId } = source;
 				const { body } = await client.read("listSessionArtifactVersions", { path, sessionId }, job.signal);
@@ -85,7 +89,8 @@ export function DownloadProvider({ client, children }: { client?: PairedClient; 
 					case "CANCELLED": return finish();
 					case "STALE": return finish({ source, state: "stale" });
 					case "OFFLINE": return finish({ source, state: "offline" });
-					default: return finish({ source, state: "error" });
+					case "ERROR": return finish({ source, state: "error" });
+					default: return finish({ source, state: "interrupted" });
 				}
 			};
 			const { handle: _, ...pin } = source;
@@ -107,7 +112,7 @@ function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () =
 	const { safe } = useWindow();
 	const { source, state, progress } = notice;
 	const saving = state === "saving";
-	const retryable = state === "error" || state === "offline";
+	const retryable = state === "error" || state === "offline" || state === "interrupted";
 	const name = state === "saved" ? notice.name : source.path.split("/").at(-1);
 	return <div className="download-layer" style={safe}>
 		<div className={"download-notice " + state}>
@@ -120,6 +125,7 @@ function DownloadNotice({ notice, retry, close }: { notice: Notice; retry?: () =
 					<bdi>{name || "file"}</bdi>{saving && "…"}
 				</span>
 				{state === "error" && <small>Choose another location.</small>}
+				{state === "interrupted" && <small>Transfer interrupted. Try again.</small>}
 				{state === "offline" && <small>Check the host connection.</small>}
 				{state === "stale" && <small>Select the file again.</small>}
 				{saving && progress !== undefined && <progress aria-label="Save progress" value={progress} max={100} />}

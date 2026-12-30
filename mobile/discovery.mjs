@@ -215,8 +215,10 @@ try {
 		if (downloads) {
 			tasks[0].artifactFiles = ["Survey.html", "Review.md", "Cover.png", "Checks.pdf", "comparisons.zip", "Notes.txt", "Design.bin"]
 				.map((path, i) => ({ path, id: "file-" + i, registered: true, size: 1842, sha256: "3".repeat(64) }));
+			window.cancelledDownloads = [];
 			window.aoDownloads = { postMessage(raw) {
-				const { id, handle } = JSON.parse(raw);
+				const { id, handle, op } = JSON.parse(raw);
+				if (op === "cancel") return window.cancelledDownloads.push(handle);
 				window.downloadReply = (status, name) => this.onmessage?.({ data: JSON.stringify({ v: 1, id, handle, status, name, progress: 42 }) });
 			} };
 		}
@@ -236,7 +238,8 @@ try {
 		}
 		if (map) tasks[0].artifactFiles.push({ path: "comparisons.zip", size: 1842, sha256: "3".repeat(64) },
 			{ path: "Map.pdf", size: 1842, sha256: "3".repeat(64) },
-			{ path: "reports/northern-footbridge-survey-notes.md", size: 1842, sha256: "3".repeat(64) });
+			{ path: "reports/northern-footbridge-survey-notes.md", size: 1842, sha256: "3".repeat(64) },
+			{ path: "Uncaptured.bin", id: "pending", size: 64 * 1024 * 1024, registered: true });
 		const selection = [
 			{ name: "Field report.md", id: "one", mimeType: "text/markdown", bytes: 1842 },
 			{ name: "Crossings.csv", id: "two", mimeType: "text/csv", bytes: 4532 },
