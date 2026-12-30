@@ -38,6 +38,12 @@ internal class DataChannel(
     private val browse: (String) -> Boolean = { false },
 ) : AutoCloseable {
     private val workers = ThreadPoolExecutor(5, 5, 30, TimeUnit.SECONDS, ArrayBlockingQueue(5))
+    // A native decode can finish after cancellation. Keep subsequent region
+    // requests off the shared workers and remove obsolete pans before dispatch.
+    private class RegionTask(val work: Work, task: Runnable) : Runnable by task
+    private val regions = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(4)).apply {
+        allowCoreThreadTimeOut(true)
+    }
     private val jobs = mutableMapOf<String, Work>()
     private var html: Work? = null
     private var stream: Work? = null
@@ -48,6 +54,7 @@ internal class DataChannel(
     fun bind(host: Host?) {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
+        regions.queue.clear()
         html = null
         viewer?.close()
         previews?.clear()
@@ -70,6 +77,7 @@ internal class DataChannel(
         if (name == "cancel" && args.isEmpty()) {
             val old = jobs.remove(id)
             old?.cancel()
+            regions.queue.removeIf { it is RegionTask && it.work === old }
             previews?.clear(id)
             if (html != null && html === old) {
                 html = null
@@ -112,13 +120,13 @@ internal class DataChannel(
             }
         }
         try {
-            workers.execute {
+            val task = Runnable {
                 try {
                     work.check()
                     if (name == "imageRegion") {
                         val body = requireNotNull(previews).region(args, work)
                         deliver(mapOf("status" to 200, "body" to body), true)
-                        return@execute
+                        return@Runnable
                     }
                     val url = destination(host.address, true)
                     if (name == "previewLocal") {
@@ -132,7 +140,7 @@ internal class DataChannel(
                         val body = try { requireNotNull(previews).render(doc.file, doc.name, page - 1, work) }
                             catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.STALE) }
                         deliver(mapOf("status" to 200, "body" to body), true)
-                        return@execute
+                        return@Runnable
                     }
                     val operation = try { Operation.from(url, name, args, host.handle, files) }
                         catch (e: Failure) { throw e } catch (_: Exception) { fail(Status.CANCELLED) }
@@ -155,7 +163,7 @@ internal class DataChannel(
                             }
                         }
                         // The outstanding call owns both the download and the displayed page.
-                        if (result["status"] == 200) return@execute
+                        if (result["status"] == 200) return@Runnable
                         result
                     } else Daemon(url, work).use { daemon ->
                         daemon.execute(host, operation, previews) { frame ->
@@ -172,6 +180,8 @@ internal class DataChannel(
                     deliver(mapOf("failure" to reason.name), true, reason == Status.STORAGE)
                 }
             }
+            if (name == "imageRegion") regions.execute(RegionTask(work, task))
+            else workers.execute(task)
         } catch (_: RejectedExecutionException) {
             jobs.remove(id)
             if (html === work) html = null
@@ -182,6 +192,7 @@ internal class DataChannel(
 
     override fun close() {
         bind(null)
+        regions.shutdownNow()
         workers.shutdownNow()
     }
 }

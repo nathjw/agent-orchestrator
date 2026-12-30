@@ -246,10 +246,11 @@ internal class Previews(private val files: Documents,
         work.check()
         val pdf = mime == "application/pdf"
         val canRefine = crop == null && !pdf && mime != "image/gif"
-        val output = scratch(files.dir)
+        var output: RandomAccessFile? = null
         var retained: RandomAccessFile? = null
         var published = false
         try {
+            output = scratch(files.dir)
             // Binder duplicates write access. Never give the decoder an upload
             // or the source retained for future region requests.
             val result = if (downloaded && !canRefine) {
@@ -292,7 +293,7 @@ internal class Previews(private val files: Documents,
             fail(Status.DENIED)
         } finally {
             if (!published) {
-                output.close()
+                output?.close()
                 retained?.close()
             }
         }
