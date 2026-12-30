@@ -130,7 +130,7 @@ describe("required Android PR checks", () => {
 				expect(result.status, result.stderr).toBe(0);
 				return readFileSync(trace, "utf8").trim().split("\n");
 			};
-			const pairing = ["install", "pairing-smoke.py", "-u pairing-smoke.py --live"];
+			const pairing = ["install", "-u pairing-smoke.py", "-u pairing-smoke.py --live"];
 			const upgrade = "-u pairing-smoke.py --upgrade candidates";
 			const adaptive = "-u pairing-smoke.py --adaptive";
 			expect(run(["pairing"])).toEqual(["offline", ...pairing]);
