@@ -482,7 +482,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	// Folds and editor resizes can restore a saved reading position. Use
 	// the app's jump action to clear it before measuring the live tail.
 	async function followStream() {
-		const writing = pane.getByText("Writing…", { exact: true });
+		const writing = fallback.getByText("Writing…", { exact: true });
 		await writing.filter({ visible: true }).or(jump).first().waitFor();
 		await settle(page);
 		if (await jump.isVisible()) await jump.tap();
@@ -581,7 +581,7 @@ export async function checkChat({ page, button, before, capture, back, cover, un
 	await reach(jump);
 	const latest = await jump.boundingBox();
 	const away = await pane.boundingBox();
-	assert.deepEqual(away, { ...reading, height: reading.height - 33 });
+	assert.deepEqual(away, reading);
 	assert.equal((await fallback.boundingBox()).y, away.y + away.height);
 	assert.ok(latest.y >= reading.y && latest.y + latest.height <= away.y + away.height &&
 		reading.y + reading.height <= (await editor.boundingBox()).y);
@@ -825,19 +825,12 @@ export async function checkQueued({ page, button, before, capture, back }) {
 			[draft, true, draft.length - 1, draft.length]);
 		const strip = await page.locator(".queued-replies").boundingBox();
 		assert.equal(strip.height, 48);
-		// Large text can push the streaming byline above the short IME pane.
-		// Only the Writing fallback may separate the queue from the reply.
 		const line = page.locator(".chat-work");
-		const inline = await pane.getByText("Writing…", { exact: true }).isVisible();
-		assert.equal(await line.count(), Number(!inline));
-		let bottom = strip.y + strip.height;
-		if (!inline) {
-			assert.equal(await line.innerText(), "Writing…");
-			const box = await line.boundingBox();
-			assert.equal(box.y, bottom);
-			bottom += box.height;
-		}
-		assert.equal(bottom, (await page.locator(".reply").boundingBox()).y);
+		assert.equal(await line.innerText(), "Writing…");
+		assert.equal(await pane.getByText("Writing…", { exact: true }).count(), 0);
+		const box = await line.boundingBox();
+		assert.equal(box.y, strip.y + strip.height);
+		assert.equal(box.y + box.height, (await page.locator(".reply").boundingBox()).y);
 		console.log("Queue", w, h, "strip", strip.height, "reading", (await pane.boundingBox()).height);
 	}
 	if (before) return;

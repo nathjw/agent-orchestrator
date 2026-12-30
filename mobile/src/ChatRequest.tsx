@@ -1,4 +1,4 @@
-import { ChevronRight, Clock, MessageCircleQuestionMark, ShieldQuestion } from "lucide-react";
+import { Clock, MessageCircleQuestionMark, ShieldQuestion } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PairedClient, Session } from "./client";
 import { activeTurn, isDecision, type Activity, type ThreadSnapshot, type useConversation } from "./conversation";
@@ -116,13 +116,13 @@ export function useChatRequest(chat: ThreadSnapshot, search: RequestSearch, clie
 	const [expanded, expand] = useState(false);
 	const boundary = !expanded && chat.requestBoundary;
 	const approval = target?.activityKind === "approval";
-	const signal = target ? visible !== key && <button type="button" key={key} className="chat-work request-link"
-		onPointerDown={event => event.preventDefault()} onClick={() => {
+	const signal = target && visible !== key ? {
+		Icon: approval ? ShieldQuestion : MessageCircleQuestionMark,
+		label: approval ? "Approval needed" : "Answer needed",
+		jump: () => {
 			expand(true);
 			locate({ id: target.id, sequence: target.sequence });
-		}}>
-		{approval ? <ShieldQuestion /> : <MessageCircleQuestionMark />}
-		{approval ? "Approval needed" : "Answer needed"}<ChevronRight />
-	</button> : waiting && <div className="chat-work request-wait"><Clock />Waiting for input</div>;
+		},
+	} : waiting || target ? { Icon: Clock, label: "Waiting for input" } : undefined;
 	return { target, observe, withdrawn, unverified, pin, boundary, reveal: () => expand(true), signal, waiting };
 }

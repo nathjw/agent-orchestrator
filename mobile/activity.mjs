@@ -3,8 +3,8 @@ import { reach, settle } from "./screen-space.mjs";
 
 export function activityHost() {
 	const scene = sessionStorage.requestScene;
-	let phase = "working";
-	window.setPhase = value => { phase = value; window.burstEvents(); };
+	let phase = "working", revision = 1;
+	window.setPhase = value => { phase = value; revision++; window.burstEvents(); };
 	window.commandReply = (op, args, tasks, reply) => {
 		Object.assign(tasks[0], { displayName: scene ? "Trail checks" : "Trail survey", status: "working", taskType: "implementation", artifactFiles: [] });
 		if (op !== "getSessionConversation") return;
@@ -68,23 +68,33 @@ export function activityHost() {
 			return true;
 		}
 		const messages = [note(1, "Check the route for tomorrow", true),
-			note(2, "I’ll compare the trail map with the latest river report and check which crossings are open."),
-			note(8, "The lower ford is closed. I’ll check the northern approach for a safe detour.")];
+			note(2, "I’ll compare the trail map with the latest river report and check which crossings are open. " +
+				"The river is still rising after the storm. The latest ranger report lists fallen branches on the west bank, " +
+				"so I’ll check the route along the ridge and the path through the forest as well. " +
+				"Both tracks lead back to the picnic area. The short one crosses the creek twice. " +
+				"The longer one follows the contour and joins the main trail at the top of the hill."),
+			{ ...note(8, "The lower ford is closed. I’ll check the northern approach for a safe detour. " +
+				"The footbridge is still open. There’s a second crossing near the trailhead and I’ll check that one too."),
+				revision, streaming: phase === "writing" }];
 		const activities = [read(3, "trail.md"), read(4, "map.md"),
 			{ ...read(5, ""), status: "failed", detail: { command: "npm test", exitCode: 1 } },
-			read(6, "forecast.md"), read(7, "river.md"), read(9, "bridge.md"), read(10, "detour.md")];
+			read(6, "forecast.md"), read(7, "river.md"), read(9, "bridge.md"),
+			{ ...row(10), revision, kind: "activity", activityKind: "reasoning", summary: "Reasoning",
+				status: phase === "thinking" ? "running" : "completed", detail: { text: "Checking signs." } },
+			{ ...read(11, "signs.md"), revision, status: phase === "tool" ? "running" : "completed" },
+			read(12, "detour.md")];
 		if (phase === "compacting" || phase === "finished") {
 			const done = phase === "finished";
-			activities.push({ ...row(11), kind: "activity", activityKind: "system", revision: done ? 2 : 1,
+			activities.push({ ...row(13), kind: "activity", activityKind: "system", revision,
 				status: done ? "completed" : "running", summary: done ? "Compacted the conversation history" : "Compacting conversation history",
 				detail: { event: done ? "compaction" : "compaction.started" } });
 		}
-		if (phase === "tool") activities.push({ ...read(11, "signs.md"), status: "running" });
-		if (phase === "stream") messages.push({ ...note(12, "The bridge is open. ".repeat(120)), streaming: true });
+		if (phase === "stream") messages.push({ ...note(14, "The bridge is open. ".repeat(120)), streaming: true });
 		reply({ status: 200, body: { sessionId: args.sessionId, conversationId: "field", activeBranchId: window.nextBranch ? "next" : "field:root",
 			harness: "codex", mode: "chat", settings: {}, controller: turn.state === "completed" ? "ready" : "busy",
 			usage: { contextUsed: phase === "finished" ? 16000 : 98000, contextWindow: 128000 },
-			turns: [turn], messages, activities, latestSequence: phase === "working" ? 10 : phase === "stream" ? 12 : 11,
+			threadState: { waitingOn: phase === "waiting" ? ["waiting_on_user_input"] : [] },
+			turns: [turn], messages, activities, latestSequence: phase === "stream" ? 14 : 13,
 			oldestSequence: 1, hasMoreBefore: false } });
 		return true;
 	};
@@ -94,7 +104,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	const pane = page.getByRole("region", { name: "Conversation" });
 	const field = page.locator(".reply textarea");
 	const line = page.locator(".chat-work");
-	const lattice = page.locator(".chat-lattice");
+	const icon = line.locator("svg");
 	const views = button(/^Choose view/);
 	const menu = page.getByRole("dialog", { name: "Views" });
 	const choose = phase => page.evaluate(value => window.setPhase(value), phase);
@@ -124,12 +134,12 @@ export async function checkActivity({ page, button, before, capture, back }) {
 			const reading = await pane.boundingBox();
 			const composer = await page.locator(".reply").boundingBox();
 			const active = state !== "finished";
-			assert.equal(await lattice.count(), Number(active));
-			assert.equal(composer.y - reading.y - reading.height, active ? 33 : 0);
+			assert.equal(await icon.count(), Number(active));
+			assert.equal(composer.y - reading.y - reading.height, active ? 29 : 0);
 			if (active) {
-				const icon = await lattice.boundingBox();
-				assert.equal(icon.x, width === 351 ? 17 : 22);
-				assert.equal((await line.boundingBox()).y + 33, composer.y);
+				const bounds = await icon.boundingBox();
+				assert.ok(Math.abs(bounds.x + bounds.width / 2 - (width === 351 ? 25 : 30)) < 1);
+				assert.equal((await line.boundingBox()).y + 29, composer.y);
 			}
 		}
 	};
@@ -139,32 +149,71 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await button(/^Trail survey/).first().tap();
 	await field.waitFor();
 	await record("working");
-	if (!before) {
-		assert.equal(await line.innerText(), "Working…");
-		await page.waitForFunction(() => document.querySelector(".chat-work .in-view"));
-		const trail = lattice.locator("[data-trail-step]").first();
-		await trail.evaluate(el => {
-			window.trail = el.getAnimations()[0];
-			window.changes = 0;
-			new MutationObserver(() => window.changes++).observe(el.closest(".chat-work").querySelector("[aria-live]"),
-				{ childList: true, characterData: true, subtree: true });
-			window.burstEvents();
-		});
-		await page.waitForFunction(() => window.calls.filter(op => op === "getSessionConversation").length >= 2);
+	const phases = [
+		["working", "Working…"], ["thinking", "Thinking…"], ["tool", "Running command…"],
+		["writing", "Writing…"], ["compacting", "Compacting…"], ["waiting", "Waiting for input"],
+	];
+	const anchor = pane.locator('[data-anchor="entry-8"]');
+	const group = pane.locator('[data-start="entry-9"] > button');
+	const geometry = async () => {
 		await settle(page);
-		assert.ok(await trail.evaluate(el => window.changes === 0 && window.trail === el.getAnimations()[0] && window.trail.currentTime > 0));
+		const [answer, step, viewport, slot, composer] = await Promise.all(
+			[anchor, group, pane, line, page.locator(".reply")].map(el => el.boundingBox()));
+		assert.equal(await page.locator(".chat > [aria-live=polite]").count(), 1);
+		assert.equal(await pane.locator("[aria-live], .chat-lattice").count(), 0);
+		assert.equal(await line.evaluate(el => el === window.statusSlot), true);
+		assert.equal(await group.innerText(), historyTitle);
+		assert.ok(Math.abs(slot.y + slot.height - composer.y) <= 1);
+		assert.ok(Math.abs(viewport.y + viewport.height - slot.y) <= 1);
+		return [answer.y + answer.height, step.y, viewport.height, slot.y, slot.height, composer.y];
+	};
+	const historyTitle = await group.innerText();
+	if (before) {
+		await choose("thinking");
+		await group.getByText("Thinking").waitFor();
+		await record("thinking");
+		await choose("compacting");
+		await line.getByText("Compacting conversation…").waitFor();
+		await record("compacting");
+		return;
 	}
+	await line.evaluate(el => {
+		window.statusSlot = el;
+		window.changes = 0;
+		new MutationObserver(() => window.changes++).observe(el, { childList: true, characterData: true, subtree: true });
+	});
+	const refresh = async () => {
+		const reads = await page.evaluate(() => window.calls.filter(op => op === "getSessionConversation").length);
+		await page.evaluate(() => window.burstEvents());
+		await page.waitForFunction(n => window.calls.filter(op => op === "getSessionConversation").length > n, reads);
+		await settle(page);
+	};
+	await refresh();
+	assert.equal(await page.evaluate(() => window.changes), 0);
+	assert.ok(await icon.evaluate(el => el.getAnimations().length === 1));
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	assert.equal(await icon.evaluate(el => el.getAnimations().length), 0);
+	await capture("reduced-motion");
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	for (const [width, height, scale] of [...sizes, [351, 398, 1.4]]) {
+		await size(width, height, scale);
+		const base = await geometry();
+		let drift = 0;
+		for (let pass = 0; pass < 2; pass++) for (const [phase, label] of phases) {
+			await choose(phase);
+			await line.getByText(label, { exact: true }).waitFor();
+			const current = await geometry();
+			drift = Math.max(drift, ...current.map((v, i) => Math.abs(v - base[i])));
+			assert.ok(drift <= 1, phase + " drift: " + JSON.stringify({ base, current }));
+			if (!pass) await capture(["after", phase, width, height].join("-"));
+		}
+		console.log("Progress", width, height, "slot", base[4], "max drift", drift);
+	}
+	await size(...sizes[0]);
 	await choose("compacting");
-	await page.getByText("Compacting conversation…", { exact: true }).waitFor();
+	await line.getByText("Compacting…").waitFor();
 	await record("compacting");
-	if (!before) {
-		assert.doesNotMatch(await pane.innerText(), /Update · Running|Compacting conversation/);
-		await page.emulateMedia({ reducedMotion: "reduce" });
-		assert.deepEqual(await lattice.evaluate(el => [el.getAnimations({ subtree: true }).length,
-			getComputedStyle(el.querySelector("[data-trail-step]")).opacity]), [0, "0.45"]);
-		await capture("reduced-motion");
-		await page.emulateMedia({ reducedMotion: "no-preference" });
-	}
+	assert.doesNotMatch(await pane.innerText(), /Update · Running|Compacting conversation/);
 	await choose("finished");
 	await page.getByText("16k / 128k").waitFor();
 	await record("finished");
@@ -202,31 +251,34 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await line.getByText("Working…").waitFor();
 	await record("working", "light");
 	await choose("compacting");
-	await line.getByText("Compacting conversation…").waitFor();
+	await line.getByText("Compacting…").waitFor();
 	await record("compacting", "light");
 	await choose("tool");
 	await line.getByText("Running command…").waitFor();
-	const toggle = pane.locator(".step-group").last().locator(":scope > button");
-	await toggle.tap();
-	await pane.locator(".working.in-view").waitFor();
-	await toggle.tap();
-	await line.getByText("Running command…").waitFor();
-	await toggle.tap();
-	await pane.locator(".working.in-view").waitFor();
-	assert.equal(await line.count(), 0);
 	await size(...sizes[0]);
-	await choose("stream");
-	const writing = pane.getByText("Writing…");
-	await writing.waitFor({ state: "attached" });
-	await writing.evaluate(el => el.scrollIntoView({ block: "center" }));
-	await writing.waitFor();
-	await reach(button("Jump to latest"));
-	await line.waitFor({ state: "hidden" });
-	const top = await pane.evaluate(el => el.scrollTop);
-	const reads = await page.evaluate(() => window.calls.filter(op => op === "getSessionConversation").length);
-	await page.evaluate(() => window.burstEvents());
-	await page.waitForFunction(n => window.calls.filter(op => op === "getSessionConversation").length > n, reads);
+	await group.tap();
+	const live = pane.locator('[data-anchor="entry-11"]');
+	await live.evaluate(el => el.scrollIntoView({ block: "center" }));
 	await settle(page);
+	const visible = await line.boundingBox();
+	assert.ok((await live.boundingBox()).y < visible.y);
+	await pane.evaluate(el => el.scrollTop = 0);
+	await reach(button("Jump to latest"));
+	assert.ok((await live.boundingBox()).y >= visible.y);
+	assert.deepEqual(await line.boundingBox(), visible);
+	await refresh();
+	assert.equal(await pane.evaluate(el => el.scrollTop), 0);
+	await button("Jump to latest").tap();
+	await settle(page);
+	assert.deepEqual(await line.boundingBox(), visible);
+	await group.tap();
+	await choose("stream");
+	await line.getByText("Writing…").waitFor();
+	const stream = pane.locator('[data-anchor="entry-14"]');
+	await stream.evaluate(el => el.scrollIntoView({ block: "start" }));
+	await reach(button("Jump to latest"));
+	const top = await pane.evaluate(el => el.scrollTop);
+	await refresh();
 	assert.equal(await pane.evaluate(el => el.scrollTop), top);
 	await button("Jump to latest").tap();
 	await line.getByText("Writing…").waitFor();
@@ -235,7 +287,7 @@ export async function checkActivity({ page, button, before, capture, back }) {
 	await capture("light-regular-large");
 	await page.evaluate(() => window.dispatchEvent(new Event("ao-background")));
 	await page.getByText(/Last known data/).waitFor();
-	assert.equal(await lattice.count(), 0);
+	assert.equal(await icon.count(), 0);
 	assert.equal(await line.count(), 0);
 	console.log("Chat activity passed across revisions, hidden steps, streaming, host loss, folds and reduced motion");
 }
@@ -283,7 +335,7 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 				assert.equal(await action.count(), 0);
 				assert.equal(await page.locator(".chat-lattice").count(), 0);
 				const box = await line.boundingBox();
-				assert.equal(box.height, 48);
+				assert.equal(box.height, scene === "unknown" ? 29 : 48);
 				assert.equal(box.y + box.height, (await page.locator(".reply").boundingBox()).y);
 				assert.equal((await line.locator("svg").first().boundingBox()).x, width === 351 ? 17 : 22);
 				if (scene === "unknown") {
@@ -302,7 +354,7 @@ async function checkRequests({ page, button, before, capture, back, size, sizes,
 			await button("Jump to latest").waitFor();
 		} else await cue.tap();
 		await action.waitFor();
-		await line.waitFor({ state: "hidden" });
+		if (!before) await line.getByText("Waiting for input").waitFor();
 		for (const [width, height] of sizes) {
 			await size(width, height);
 			await reach(action, button("Jump to latest"));

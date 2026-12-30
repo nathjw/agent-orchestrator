@@ -180,6 +180,10 @@ export async function checkLarge({ page, button, before, capture, back }) {
 	await page.evaluate(() => { window.showLog = true; window.burstEvents(); });
 	await button(/1 step.*tests/i).tap();
 	const output = button("Read full output");
+	if (!before) {
+		assert.equal(await output.count(), 0);
+		await button(/^Ran tests/).tap();
+	}
 	await output.waitFor();
 	await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.playState === "running" && a.effect.getTiming().iterations === 1).map(a => a.finished)));
 	assert.equal(await page.getByLabel("Command", { exact: true }).textContent(), "npm test");

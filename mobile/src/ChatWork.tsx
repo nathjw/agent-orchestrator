@@ -1,18 +1,25 @@
-import { useCallback, useEffect, useRef, useState, type RefCallback } from "react";
-import { LatticeLoader } from "../../frontend/src/renderer/components/chat/LatticeLoader";
+import { useEffect, useRef, useState } from "react";
+import { Brain, ChevronRight, FilePenLine, LoaderCircle, Minimize2, PenLine, Search, Terminal, Wrench, type LucideIcon } from "lucide-react";
 import { stepInProgress } from "../../frontend/src/renderer/components/chat/activity-summary";
 import type { Conversation } from "./client";
 import { acceptsMessages, activeTurn, type Activity, type Message, type ThreadSnapshot } from "./conversation";
-import "../../frontend/src/renderer/components/chat/lattice.css";
 
-export const compactLabel = "Compacting conversation…";
+export const compactLabel = "Compacting…";
 export const compaction = (a: Activity) => a.activityKind === "system" &&
 	(a.detail?.event === "compaction.started" || a.detail?.event === "compaction");
 
-const labels = { reasoning: "Thinking…", command: "Running command…", mcp_tool: "Using tool…",
-	file_change: "Editing files…", auto_review: "Reviewing…", ao_action: "Working…" };
+type Work = { label: string; Icon: LucideIcon; jump?: () => void };
 
-type Work = { label: string; inline?: string };
+const working = { label: "Working…", Icon: LoaderCircle };
+const compacting = { label: compactLabel, Icon: Minimize2 };
+const actions = {
+	reasoning: { label: "Thinking…", Icon: Brain },
+	command: { label: "Running command…", Icon: Terminal },
+	mcp_tool: { label: "Using tool…", Icon: Wrench },
+	file_change: { label: "Editing files…", Icon: FilePenLine },
+	auto_review: { label: "Reviewing…", Icon: Search },
+	ao_action: working,
+};
 
 // A 202 can arrive before the provider starts its turn. Allow one lagging
 // head after acceptance, then retire the local signal on the next read.
@@ -43,7 +50,7 @@ export function currentWork(chat: ThreadSnapshot, manual: boolean, withdrawn: Se
 	if (!chat.conversationId || !acceptsMessages(chat) || chat.controller === "hibernated" ||
 		chat.threadState?.status === "system_error" || chat.threadState?.waitingOn?.length) return;
 	const turn = activeTurn(chat);
-	if (manual && !turn) return { label: compactLabel };
+	if (manual && !turn) return compacting;
 	if (!turn || turn.completedAt || turn.id === chat.settledTurn) return;
 	if (chat.activities.some(a => a.turnId === turn.id && a.status === "pending" && !withdrawn.has(a.id) &&
 		(a.activityKind === "approval" || a.activityKind === "user_input"))) return;
@@ -61,51 +68,20 @@ export function currentWork(chat: ThreadSnapshot, manual: boolean, withdrawn: Se
 		}
 		if (!stepInProgress(item) || item.detail?.error || item.detail?.success === false ||
 			typeof item.detail?.exitCode === "number" && item.detail.exitCode !== 0) continue;
-		if (Object.hasOwn(labels, item.activityKind) ||
+		if (Object.hasOwn(actions, item.activityKind) ||
 			compaction(item) && item.status === "running" && item.detail?.event === "compaction.started") latest = item;
 	}
-	if (latest?.kind === "message") return { label: "Writing…", inline: latest.id };
-	if (latest) {
-		if (compaction(latest)) return { label: compactLabel };
-		return { label: labels[latest.activityKind as keyof typeof labels], inline: latest.id };
-	}
-	return { label: "Working…" };
+	if (!latest) return working;
+	if (latest.kind === "message") return { label: "Writing…", Icon: PenLine };
+	return compaction(latest) ? compacting : actions[latest.activityKind as keyof typeof actions];
 }
 
-export type InlineWork = { id: string; observe: RefCallback<HTMLElement>; visible: boolean };
-
-// Follow the actual label in the clipped reading pane, including sticky
-// group summaries. Revisions of the same step keep the observer and trail.
-export function useWorkSignal(work?: Work) {
-	const [visible, setVisible] = useState(false);
-	const observe = useCallback((node: HTMLElement | null) => {
-		if (!node) return;
-		if (typeof IntersectionObserver !== "function") {
-			setVisible(true);
-			return () => setVisible(false);
-		}
-		const observer = new IntersectionObserver(([entry]) => {
-			if (node.isConnected) setVisible(entry.intersectionRatio >= .75);
-		}, { threshold: .75 });
-		observer.observe(node);
-		return () => { observer.disconnect(); setVisible(false); };
-	}, []);
-	const inline = work?.inline ? { id: work.inline, observe, visible } : undefined;
-	const fallback = work && !inline?.visible;
-	// Keep one live region. Scrolling moves the visual indicator without
-	// changing its accessible text or announcing every provider revision.
-	const signal = <div className={fallback ? "chat-work" : "sr-only"}>
-		{fallback && <Working />}<span aria-live="polite" aria-atomic="true">{work?.label}</span>
+// Keep the live region mounted across turn changes, even when it takes no space.
+export function WorkSignal({ work }: { work?: Work }) {
+	const Icon = work?.Icon;
+	return <div className={work ? "chat-work" : "sr-only"} aria-live="polite" aria-atomic="true">
+		{work?.jump ? <button className="request-link" onPointerDown={event => event.preventDefault()} onClick={work.jump}>
+			<work.Icon aria-hidden />{work.label}<ChevronRight aria-hidden />
+		</button> : Icon && <><Icon aria-hidden /><span>{work?.label}</span></>}
 	</div>;
-	return { inline, signal };
-}
-
-export function Working() {
-	const observe = useCallback((node: HTMLSpanElement | null) => {
-		if (!node || typeof IntersectionObserver !== "function") return;
-		const observer = new IntersectionObserver(([entry]) => node.classList.toggle("in-view", entry.isIntersecting));
-		observer.observe(node);
-		return () => observer.disconnect();
-	}, []);
-	return <span ref={observe} className="working"><LatticeLoader /></span>;
 }

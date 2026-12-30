@@ -6,9 +6,10 @@ import { HostError, type PairedClient } from "./client";
 import type { Activity, ChatScope, Message } from "./conversation";
 import { copyMessage } from "./ChatText";
 import { createMarkdownRenderer, Markdown } from "./Markdown";
-import { Sheet } from "./Surface";
+import { Sheet, sheetPortal } from "./Surface";
 
 type Target = { sequence: number; ref: NonNullable<Message["bodyRef"]>; author?: string };
+export const ReaderSource = createContext<Pick<Parameters<typeof ReplyReader>[0], "client" | "scope" | "refreshEntry"> | null>(null);
 export const OpenReply = createContext<(target: Target) => void>(() => {});
 
 export function validBodyRef(ref: Target["ref"]) {
@@ -30,12 +31,26 @@ export async function readSection(api: PairedClient, scope: ChatScope, { sequenc
 	return body;
 }
 
-export function ReadBody({ item, author }: { item: Message | Activity; author?: string }) {
+export function ReadBody({ item, author, visit }: { item: Message | Activity; author?: string; visit?: (href: string) => void }) {
+	const source = useContext(ReaderSource);
+	const [reading, read] = useState<Target>();
 	const open = useContext(OpenReply);
 	const ref = item.bodyRef;
 	if (!ref) return null;
 	if (!validBodyRef(ref)) return <small>Open the full entry on Desktop.</small>;
 	const reply = ref.format === "markdown";
+	// A step owns the reader lifetime. Removing its disclosure aborts any
+	// outstanding section, including a retry, before a sibling can open.
+	if (visit && source) return <>
+		<button className="step-part read-body" aria-haspopup="dialog" data-destination={ref.token}
+			onClick={event => {
+				event.currentTarget.focus({ preventScroll: true });
+				read({ sequence: item.sequence, ref, author });
+			}}>
+			{reply ? <BookOpen /> : <Terminal />}<span>{reply ? "Read full reply" : "Read full output"}</span><ChevronDown />
+		</button>
+		{reading && sheetPortal(<ReplyReader {...source} target={reading} close={() => read(undefined)} visit={visit} />)}
+	</>;
 	return <button className="ghost read-body" data-destination={ref.token}
 		onClick={() => open({ sequence: item.sequence, ref, author })}>
 		{reply ? <BookOpen /> : <Terminal />}{reply ? "Read full reply" : "Read full output"}<ChevronRight />

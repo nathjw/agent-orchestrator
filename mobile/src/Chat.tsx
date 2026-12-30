@@ -7,13 +7,13 @@ import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../front
 import { isHtmlArtifact } from "../../packages/shared/artifacts/deliverables";
 import { parseSessionLink } from "../../packages/shared/artifacts/links";
 import { PromptFiles, promptParts, type Uploads } from "./PromptFiles";
-import { excerptQuote, OpenReply, ReadBody, ReplyExcerpt, ReplyReader } from "./ReplyReader";
+import { excerptQuote, OpenReply, ReadBody, ReaderSource, ReplyExcerpt, ReplyReader } from "./ReplyReader";
 import { ChevronUp, CircleCheck, CloudAlert, History, Quote, RotateCw, Square } from "lucide-react";
 import { FileComposer, type Echo } from "./Attachments";
 import { Day, TimeButton, useLocalClock, type Clock, type Stamp } from "./ChatTime";
 import { InputCard, requestKey, useAnswers } from "./InputCard";
 import { string } from "./interaction";
-import { FeedbackSource, pullRequestEvent } from "./PullRequestEvent";
+import { pullRequestEvent } from "./PullRequestEvent";
 import { copyMessage, sourceSelection } from "./ChatText";
 import { Markdown, PlainPrompt } from "./Markdown";
 import { conversationPageLimit, HostError, type Conversation, type FileScope, type PairedClient, type Session } from "./client";
@@ -33,7 +33,7 @@ import { ReadingPane, useDraft, useReadingAnchor, useView, type Scope } from "./
 import { queueScope, useCreations } from "./QueueEditor";
 import { queuedReplies, QueuedReplies } from "./QueuedReplies";
 import { activityLabel, humanSteer, Steps, useTimeline } from "./Steps";
-import { compactLabel, compaction, currentWork, useManualCompact, useWorkSignal, type InlineWork } from "./ChatWork";
+import { compactLabel, compaction, currentWork, useManualCompact, WorkSignal } from "./ChatWork";
 import "./chat.css";
 
 interface Props {
@@ -62,8 +62,8 @@ function visibleActivity(item: Activity) {
 	return item.activityKind !== "system" || item.detail?.event !== "goal.updated";
 }
 
-function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
-	message: Message; inline?: InlineWork; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
+function Bubble({ message, uploads, turn, stamp, clock, name, receipt, quote, open, handle, preview, capture }: {
+	message: Message; uploads: Uploads[]; turn?: Turn; stamp?: Stamp; clock: Clock; name: string; receipt?: string; quote?: (value: string) => void; capture?: (value: string) => void; open: (href: string) => void;
 	handle: string; preview: ReturnType<typeof useEvidence>["open"];
 }) {
 	const content = useRef<HTMLDivElement>(null);
@@ -88,7 +88,6 @@ function Bubble({ message, inline, uploads, turn, stamp, clock, name, receipt, q
 			{!human && <div className="byline">
 				{assistant && <BotIcon />}<strong>{author}</strong>
 				{time}
-				{inline?.id === message.id && <small ref={inline.observe} aria-hidden="true" className={inline.visible ? undefined : "offscreen-writing"}>Writing…</small>}
 				{quote && canQuote(message, turn) && !!body.trim() && <button aria-label={message.bodyRef ? "Quote excerpt" : "Quote"} className="ghost" onPointerDown={e => { picked.current = selected(); e.preventDefault(); }}
 					onClick={e => {
 						const selection = selected() || (e.detail ? picked.current : "");
@@ -294,7 +293,6 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 	const visible = useMemo(() => ({ ...chat, activities: chat.activities.filter(visibleActivity) }), [chat]);
 	const activity = useMemo(() => verified && !request.waiting && !request.target ? currentWork(visible, manual, request.withdrawn) :
 		undefined, [visible, verified, manual, request.waiting, request.target, request.withdrawn]);
-	const { inline, signal } = useWorkSignal(activity);
 	const answers = useAnswers(lead, row, chat, !stale, reviewer && scope.instance);
 	const queue = useMemo(() => queuedReplies(chat), [chat]);
 	const clock = useLocalClock();
@@ -334,10 +332,10 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 			chat.threadState?.closedAt ? "Conversation closed" : presentation(row).label + " · " + chat.controller));
 
 	function entry(item: typeof rows[number]) {
-		if (Array.isArray(item)) return <Steps rows={item} inline={inline} scope={view} visit={visit}
+		if (Array.isArray(item)) return <Steps rows={item} scope={view} visit={visit}
 			runs={runs} save={save} />;
 		const stamp = times.get(item.id);
-		if (item.kind === "message") return <Bubble inline={inline} uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
+		if (item.kind === "message") return <Bubble uploads={uploads} message={item} name={name} stamp={stamp} clock={clock}
 			turn={turns.get(item.turnId ?? "")} open={visit} receipt={recordedId && recordedId === item.clientMessageId ? "Message recorded" : undefined}
 			capture={nav && row.kind === "orchestrator" && scope.project ? text => {
 				// Back can close the loading sheet before the editor mounts.
@@ -422,7 +420,7 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 		{!closedLead && <ModelEffortMenu {...{ client, scope, row, lead, target, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{!closedLead && !reviewer && <ApprovalMenu {...{ client, scope, row, lead, chat, stale }} closed={closed || !!props.readOnlyHeader} />}
 		{reason && <small>Read-only · {reason}</small>}
-		<FeedbackSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
+		<ReaderSource.Provider value={{ client, scope, refreshEntry }}><div className="thread document" onCopy={copyMessage}>
 			<ReadingPane jumpRef={jump} scope={readingScope(scope)} ordered label="Conversation" refresh={props.refreshTask} refreshLabel="conversation" follow messageId={request.pin ?? messageId}>
 				{request.boundary ? <div className="earlier">
 					<button className="ghost" onPointerDown={event => event.preventDefault()} onClick={request.reveal}>
@@ -470,14 +468,14 @@ function Thread({ chat, scope, earlier, recent, refreshEntry, search, ...props }
 					<small role="status">You · {echo.status}</small>{echo.quote && <blockquote>{echo.quote.text}</blockquote>}<PlainPrompt text={echo.text} />
 				</article>)}
 			</ReadingPane>
-		</div></FeedbackSource.Provider>
+		</div></ReaderSource.Provider>
 		{closed && problem && <p role="alert">{problem}</p>}
 		{reviewer ? <ReviewCopies lead={lead} member={reviewer} excludeVersion={scope.version} /> :
 			<EarlierDraft scope={{ ...view, version: "1" }} />}
 		<QueuedReplies uploads={uploads} clock={clock} client={client} scope={scope} view={view} row={row} lead={lead} target={target}
 			chat={chat} entries={queue.entries} pending={unconfirmed.filter(e => e.queued)}
 			enabled={enabled && !interruptPending} eligible={eligible && !interruptPending} report={report} />
-		{request.signal || signal}
+		<WorkSignal work={request.signal ?? activity} />
 		<FileComposer scope={fileScope} client={client} handle={handle} disabled={stale || interruptPending} closed={closed}
 			controls={{ compactRequest, compacting: activity?.label === compactLabel, snapshot: chat, row, lead, reviewer, editor, quote, removeQuote: () => setQuote(undefined), echo: show,
 				recipient, target, feedback: problem, clearFeedback: () => report(""), interruptStatus,
