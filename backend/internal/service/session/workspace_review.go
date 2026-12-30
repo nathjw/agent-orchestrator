@@ -198,6 +198,10 @@ func finalizeWorkspaceManifest(manifest WorkspaceManifest) WorkspaceManifest {
 func finalizeWorkspaceFileDetail(detail WorkspaceFileDetail) WorkspaceFileDetail {
 	detail.Editable = workspaceFileEditable(detail.Size, detail.Binary, detail.Deleted) && !detail.ContentTruncated
 	detail.FileFingerprint = hashWorkspaceReviewValue(detail.Path, detail.PreviousPath, string(detail.Status), detail.Content, detail.Diff, strconv.FormatInt(detail.Size, 10), strconv.FormatBool(detail.Binary), strconv.FormatBool(detail.Deleted))
+	// A fallback repository can advance without changing the displayed patch.
+	if detail.CompareMode == WorkspaceCompareHeadFallback && detail.CompareBaseSHA != "" {
+		detail.FileFingerprint = hashWorkspaceReviewValue(detail.FileFingerprint, detail.CompareBaseSHA)
+	}
 	// Include omitted bytes in mutable pins, even for same-size edits past the preview.
 	if !detail.Historical && (detail.Binary || detail.ContentTruncated) && detail.original != nil {
 		detail.FileFingerprint = hashWorkspaceReviewValue(detail.FileFingerprint, string(detail.original))

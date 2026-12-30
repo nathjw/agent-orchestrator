@@ -14,6 +14,7 @@ private fun Map<*, *>.artifactPath() = text("path").also { path ->
         it.isNotBlank() && it != "." && it != ".." && it.none { c -> c.isISOControl() || c == '\\' }
     })
 }
+private fun Map<*, *>.ownerProject() = text("projectId").also { require(it.isEmpty() || segment.matches(it)) }
 private fun Map<*, *>.identifier(key: String) = text(key).also { require(segment.matches(it)) }
 private fun Map<*, *>.positive(key: String) = integer(key, 1.0)
 private fun Map<*, *>.integer(key: String, minimum: Double): Long {
@@ -287,7 +288,7 @@ internal class Operation private constructor(
 
     companion object {
         private fun pin(args: Map<*, *>, saved: Boolean) = ArtifactPin(
-            args.text("projectId").also { require(it.isEmpty() || segment.matches(it)) }, args.identifier("sessionId"),
+            args.ownerProject(), args.identifier("sessionId"),
             args.text("createdAt").also { java.time.Instant.parse(it) }, args.identifier("artifactId"),
             args.artifactPath(), args.positive("version"), args.integer("size", 0.0),
             args.text("fingerprint").also { require(revisionKey.matches(it)) }, saved)
@@ -326,7 +327,7 @@ internal class Operation private constructor(
             val keys = if (pr) setOf("prNumber", "sourceUrl", "expectedTipSha", "expectedBaseSha")
                 else if (args["side"] == "before") setOf("workspaceVersion", "expectedBaseSha") else setOf("workspaceVersion")
             require(args["kind"] == "change" && args.keys == common + keys)
-            args.identifier("projectId")
+            args.ownerProject()
             java.time.Instant.parse(args.text("createdAt"))
             require(args["side"] == "before" || args["side"] == "after")
             val file = args.filterKeys { it == "sessionId" || it == "path" || pr && it in keys }

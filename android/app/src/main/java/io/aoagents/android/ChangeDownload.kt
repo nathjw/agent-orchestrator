@@ -3,11 +3,13 @@ package io.aoagents.android
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.Base64
+import okio.ByteString.Companion.encodeUtf8
 import okio.ByteString.Companion.toByteString
 
 // Only the digest and comparison pins survive DocumentsUI. Read again
 // with expectedRevision before allowing the provider to receive any bytes.
 internal class ChangeDownload(host: Host, work: Work, private val pin: Map<*, *>) : HostDownload(host, work) {
+    private val secret = host.token.encodeUtf8()
     private val initial = Operation.changeRevision(url, pin)
     private val session = Operation.from(url, "getSession", mapOf("sessionId" to pin["sessionId"]))
     private var revision: String? = null
@@ -17,8 +19,9 @@ internal class ChangeDownload(host: Host, work: Work, private val pin: Map<*, *>
 
     override fun verify(): String {
         val row = request(session)["session"] as? Map<*, *> ?: fail(Status.STALE)
+        val ownerProject = if ("projectId" in row) row["projectId"] else ""
         if (row["id"] != pin["sessionId"] || row["createdAt"] != pin["createdAt"] ||
-            row["projectId"] != pin["projectId"]) fail(Status.STALE)
+            ownerProject != pin["projectId"]) fail(Status.STALE)
         if (revision == null) read(initial)
         return suggestedName(pin["originalPath"] as String, null)
     }
@@ -45,6 +48,8 @@ internal class ChangeDownload(host: Host, work: Work, private val pin: Map<*, *>
                 try { Base64.getDecoder().decode(content) } catch (_: IllegalArgumentException) { fail(Status.STALE) }
             else -> fail(Status.STALE)
         }
+        // Wire checks see only the base64 envelope. Guard the actual file on both reads.
+        if (bytes.toByteString().indexOf(secret) >= 0) fail(Status.IDENTITY)
         if (bytes.size > 2 * 1024 * 1024 || body["size"] != bytes.size.toDouble()) fail(Status.STALE)
         // hashWorkspaceReviewValue frames each part with its decimal byte count.
         val digest = MessageDigest.getInstance("SHA-256")

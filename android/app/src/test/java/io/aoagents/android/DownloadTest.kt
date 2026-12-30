@@ -42,20 +42,70 @@ class DownloadTest {
             assertThrows(Exception::class.java) { Operation.changeRevision(url, bad) }
     }
 
+    private val standalone = mapOf("id" to "chat", "createdAt" to fields["createdAt"])
+    private val owner = mapOf("session" to (standalone + ("projectId" to "lab")))
+    private fun MockWebServer.send(body: Map<*, *>) = response(MockResponse().setBody(json.toJson(body)))
+
+    private fun revision(text: String, pin: Map<*, *> = change): Map<String, Any?> {
+        val data = text.toByteArray()
+        val binary = text.contains('\u0000')
+        return mapOf("sessionId" to "chat", "path" to pin["path"], "side" to pin["side"], "originalPath" to pin["originalPath"],
+            "revision" to ("${data.size}:" + text).encodeUtf8().sha256().hex(), "fileFingerprint" to hash,
+            "workspaceVersion" to pin["workspaceVersion"], "size" to data.size, "exists" to true, "truncated" to false,
+            "binary" to binary, "encoding" to if (binary) "base64" else "utf-8",
+            "content" to if (binary) java.util.Base64.getEncoder().encodeToString(data) else text)
+    }
+
+    @Test fun decodedPairingTokenBlocksBothReadsBeforeOpeningDestination() {
+        for (duringSave in listOf(false, true)) MockWebServer().use { server ->
+            val host = server.host()
+            val source = ChangeDownload(host, Work(), change)
+            val unsafe = revision("prefix\u0000${host.token}\u0000suffix")
+            server.send(owner)
+            server.send(if (duringSave) revision("safe") else unsafe)
+            server.send(unsafe)
+            server.send(owner)
+            var opened = false
+            if (duringSave) source.verify()
+            assertEquals(Status.IDENTITY, assertThrows(Failure::class.java) {
+                if (!duringSave) source.verify()
+                saveOriginal(temp.root, source, {}, {}) { opened = true; ByteArrayOutputStream() }
+            }.status)
+            assertFalse(opened)
+        }
+    }
+
+    @Test fun standaloneWorkingFileRequiresAnUnassignedOwnerThroughoutSave() {
+        val pin = change - "expectedBaseSha" + mapOf("projectId" to "", "side" to "after", "originalPath" to change["path"])
+        MockWebServer().use { server ->
+            val source = ChangeDownload(server.host(), Work(), pin)
+            val session = mapOf("session" to standalone)
+            val row = revision("scratch", pin)
+            server.send(session)
+            server.send(row)
+            assertEquals("new.txt", source.verify())
+            server.send(row)
+            server.send(session)
+            val output = ByteArrayOutputStream()
+            saveOriginal(temp.root, source, {}, {}) { output }
+            assertArrayEquals("scratch".toByteArray(), output.toByteArray())
+            server.send(row)
+            server.send(owner)
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                saveOriginal(temp.root, source, {}, {}) { error("Changed project") }
+            }.status)
+            server.send(session)
+            assertEquals(Status.STALE, assertThrows(Failure::class.java) {
+                ChangeDownload(server.host(), Work(), change).verify()
+            }.status)
+        }
+    }
+
     @Test fun changesReverifyOriginalBytesAndOwnerAfterPicker() {
-        val owner = mapOf("session" to mapOf("id" to "chat", "projectId" to "lab", "createdAt" to fields["createdAt"]))
-        fun MockWebServer.send(body: Map<*, *>) = response(MockResponse().setBody(json.toJson(body)))
         MockWebServer().use { server ->
             for (text in listOf("", "Café 🏔\r\n", "a".repeat(300000), "PNG\u0000")) {
                 val source = ChangeDownload(server.host(), Work(), change)
-                val data = text.toByteArray()
-                val digest = ("${data.size}:" + text).encodeUtf8().sha256().hex()
-                val binary = text.contains('\u0000')
-                val row = mapOf("sessionId" to "chat", "path" to change["path"], "side" to "before", "originalPath" to "old.txt",
-                    "revision" to digest, "fileFingerprint" to hash, "workspaceVersion" to change["workspaceVersion"],
-                    "size" to data.size, "exists" to true, "truncated" to false, "binary" to binary,
-                    "encoding" to if (binary) "base64" else "utf-8",
-                    "content" to if (binary) java.util.Base64.getEncoder().encodeToString(data) else text)
+                val row = revision(text)
                 server.send(owner)
                 server.send(row)
                 assertEquals("old.txt", source.verify())
@@ -63,8 +113,8 @@ class DownloadTest {
                 server.send(owner)
                 val output = ByteArrayOutputStream()
                 saveOriginal(temp.root, source, {}, {}) { output }
-                assertArrayEquals(data, output.toByteArray())
-                if (binary) for (bad in listOf("content" to "", "content" to "AAAAAA==", "binary" to false,
+                assertArrayEquals(text.toByteArray(), output.toByteArray())
+                if (row["binary"] == true) for (bad in listOf("content" to "", "content" to "AAAAAA==", "binary" to false,
                     "encoding" to "utf-8", "side" to "after", "path" to "another", "originalPath" to "new.txt",
                     "fileFingerprint" to "", "revision" to "", "truncated" to true, "exists" to false,
                     "workspaceVersion" to "d".repeat(64), "size" to 3)) {

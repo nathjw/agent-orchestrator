@@ -164,16 +164,19 @@ function validPath(path: string) {
 // Keep the lookup path even when the suggested name comes from the old side.
 export function changeDownloads(handle: string, lead: Pick<Session, "id" | "projectId" | "createdAt">,
 	source: Source, pin: Revision, entry: FileSummary | undefined, file: FileDetail): ChangeSource[] {
-	if (!handle || !lead.projectId || !lead.createdAt || !entry || entry.path !== file.path || !validPath(file.path) ||
+	const projectId = lead.projectId === undefined ? "" : lead.projectId;
+	// Status is relative to the base, but Git may also report a rename in the index.
+	const renamed = file.status === "renamed" || (!source.url && file.status === "added" && !!file.previousPath);
+	if (!handle || typeof projectId !== "string" || !lead.createdAt || !entry || entry.path !== file.path || !validPath(file.path) ||
 		file.sessionId !== lead.id || entry.status !== file.status || !["modified", "added", "deleted", "renamed"].includes(file.status) ||
-		entry.previousPath !== file.previousPath || (file.status === "renamed" ? !validPath(file.previousPath ?? "") : !!file.previousPath) ||
+		entry.previousPath !== file.previousPath || (renamed ? !validPath(file.previousPath ?? "") : !!file.previousPath) ||
 		!digest.test(entry.fileFingerprint) || !digest.test(file.fileFingerprint) || !!file.historical !== !!source.url ||
 		(pin.base && file.compareBaseSha !== pin.base) || file.deleted !== (file.status === "deleted")) return [];
-	const common = { kind: "change" as const, handle, projectId: lead.projectId, sessionId: lead.id, createdAt: lead.createdAt,
+	const common = { kind: "change" as const, handle, projectId, sessionId: lead.id, createdAt: lead.createdAt,
 		path: file.path, expectedEntryFingerprint: entry.fileFingerprint, expectedFileFingerprint: file.fileFingerprint };
 	const result: ChangeSource[] = [];
 	// A multi-repository manifest may have no single base across its files.
-	const base = file.compareBaseSha || pin.head;
+	const base = file.compareBaseSha || "";
 	if (source.url ? !Number.isSafeInteger(source.number) || source.number < 1 || !commit.test(pin.head) || !commit.test(pin.base) ||
 		pin.workspace !== undefined : source.number !== 0 || !digest.test(pin.workspace ?? "") || !!base && !commit.test(base)) return [];
 	for (const side of ["after", "before"] as const) {

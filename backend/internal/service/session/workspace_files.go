@@ -1398,7 +1398,16 @@ func workspaceFileDetail(ctx context.Context, id domain.SessionID, root, prefix,
 	if untracked {
 		detail.Additions = textLineCount(detail.Content)
 	}
-	diff, truncated, err := workspaceFileDiff(ctx, root, compare.gitBase(), rel, status, section, previousPath, detail.Content, detail.Binary, untracked)
+	// A workspace can span repositories with different HEADs. Pin the
+	// combined patch to this file's repository, even without a named base.
+	base := compare.gitBase()
+	if section == "" && compare.Mode == WorkspaceCompareHeadFallback && status != WorkspaceFileUnmodified {
+		if head, ok := gitRevision(ctx, root, "HEAD"); ok {
+			base = head
+			detail.CompareBaseSHA = head
+		}
+	}
+	diff, truncated, err := workspaceFileDiff(ctx, root, base, rel, status, section, previousPath, detail.Content, detail.Binary, untracked)
 	if err != nil {
 		return WorkspaceFileDetail{}, err
 	}

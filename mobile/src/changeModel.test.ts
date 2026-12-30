@@ -116,3 +116,27 @@ it("pins only the selected manifest entry and maps the original name for each av
 		expect(changeDownloads("phone", owner, workspace, revision, selected, live)).toEqual([]);
 	}
 });
+
+it("keeps standalone and index-renamed additions on the working side and pins a deleted child's own HEAD", () => {
+	const owner = { id: "chat", createdAt: "2026-01-01T00:00:00Z" };
+	const workspace = { number: 0, url: "" };
+	const pin = { base: "", head: "", workspace: "d".repeat(64) };
+	const added = { path: "b.txt", status: "added", fileFingerprint: "e".repeat(64) } as FileSummary;
+	function targets(entry: FileSummary, projectId?: string, previousPath = entry.previousPath) {
+		const file = { ...entry, sessionId: owner.id, previousPath, deleted: entry.status === "deleted",
+			compareMode: "head_fallback", compareBaseSha: entry.status === "deleted" ? revision.head : undefined,
+			fileFingerprint: "f".repeat(64) } as FileDetail;
+		return changeDownloads("phone", { ...owner, projectId }, workspace, pin, entry, file);
+	}
+	expect(targets(added)).toEqual([expect.objectContaining({ projectId: "", side: "after", originalPath: "b.txt" })]);
+	const renamed = { ...added, previousPath: "a.txt" };
+	expect(targets(renamed, "lab")).toEqual([expect.objectContaining({ projectId: "lab", side: "after", originalPath: "b.txt" })]);
+	expect(targets(renamed, "lab", "other.txt")).toEqual([]);
+	expect(targets({ ...renamed, previousPath: "../unsafe" }, "lab")).toEqual([]);
+	const deleted = { ...added, path: "alpha/service.go", status: "deleted" as const };
+	expect(targets(deleted, "lab")).toEqual([
+		expect.objectContaining({ side: "before", originalPath: "alpha/service.go", expectedBaseSha: revision.head }),
+	]);
+	const unresolved = { ...deleted, sessionId: owner.id, deleted: true, compareMode: "head_fallback" } as FileDetail;
+	expect(changeDownloads("phone", owner, workspace, { ...pin, head: revision.head }, deleted, unresolved)).toEqual([]);
+});
